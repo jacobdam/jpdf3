@@ -417,8 +417,20 @@ fn std_refusal_try_filled() {
 #[test]
 fn std_refusal_try_collect() {
     let m = Meter::new();
-    let it = std::iter::repeat_n(0u16, BIG);
-    assert_eq!(m.try_collect(it).map(|_| ()), Err(MemError::Alloc));
+    // Claims `isize::MAX` items but yields 3: a `try_collect` that skipped the size-hint
+    // reservation would return them instead of failing (and never allocate without bound).
+    struct Liar(u16);
+    impl Iterator for Liar {
+        type Item = u16;
+        fn next(&mut self) -> Option<u16> {
+            self.0 = self.0.checked_sub(1)?;
+            Some(self.0)
+        }
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (BIG, None)
+        }
+    }
+    assert_eq!(m.try_collect(Liar(3)).map(|_| ()), Err(MemError::Alloc));
 }
 
 #[test]
