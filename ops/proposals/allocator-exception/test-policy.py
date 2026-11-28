@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Tests of ops/judge/policy.py's allocator exception (ops/proposals/allocator-exception.md).
+
+usage: test-policy.py [--policy PATH] [--protected PATH] [--work DIR]
+
+--policy is the policy under test (default: the live ops/judge/policy.py); --protected is the
+protected list it reads (default: the protected.txt next to it). Each case copies the policy
+into a scratch judge directory with the list it needs, builds a fixture tree and runs the
+policy on it. The fixture's jpdf-alloc files come from the proposal's BEGIN/END blocks, so the
+files the owner commits are the files tested. Exit 0 when every case passes.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+PROPOSAL = HERE.parent / "allocator-exception.md"
+SYS = "crates/jpdf-alloc/src/sys.rs"
+LIB = "crates/jpdf-alloc/src/lib.rs"
+PKG = "crates/jpdf-alloc/Cargo.toml"
+FAILS: list[str] = []
+COUNT = [0]
+
+
+def block(name: str) -> str:
+    text = PROPOSAL.read_text()
+    m = re.search(rf"<!-- BEGIN {re.escape(name)} -->\n```\w+\n(.*?)```\n<!-- END {re.escape(name)} -->", text, re.S)
+    if not m:
+        sys.exit(f"test-policy: no {name} block in {PROPOSAL}")
+    return m.group(1)
+
+
+class Tree:
+    """A fixture tree: path -> text. `run` writes it and runs the policy on it."""
+
+    def __init__(self, files: dict[str, str]):
+        self.files = dict(files)
+
+    def set(self, path: str, text: str) -> "Tree":
+        t = Tree(self.files)
+        t.files[path] = text
+        return t
+
+    def edit(self, path: str, old: str, new: str) -> "Tree":
+        src = self.files[path]
+        if src.count(old) != 1:
+            sys.exit(f"test-policy: fixture edit of {path} does not match exactly once: {old!r}")
+        return self.set(path, src.replace(old, new))
+
+    def append(self, path: str, text: str) -> "Tree":
+        return self.set(path, self.files[path] + text)
+
+    def drop(self, path: str) -> "Tree":
+        t = Tree(self.files)
+        del t.files[path]
+        return t
+
+
+def base() -> Tree:
+    return Tree({
+        "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_text(),
+        "Cargo.toml": (REPO / "Cargo.toml").read_text(),
+        "supply-chain/config.toml": "\n",
+        "crates/x/Cargo.toml": '[package]\nname = "x"\nversion = "0.0.0"\n\n[lints]\nworkspace = true\n',
+        "crates/x/src/lib.rs": "#![forbid(unsafe_code)]\npub fn f() {}\n",
+        PKG: block("Cargo.toml"),
+        LIB: block("lib.rs"),
+        SYS: block("sys.rs"),
+    })
+
+
+def run(args, tree: Tree, protected: str) -> tuple[int, str]:
+    COUNT[0] += 1
+    d = Path(tempfile.mkdtemp(prefix=f"case{COUNT[0]}-", dir=args.work))
+    judge = d / "judge"
+    judge.mkdir()
+    shutil.copyfile(args.policy, judge / "policy.py")
+    (judge / "protected.txt").write_text(protected)
+    root = d / "tree"
+    for rel, text in tree.files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    p = subprocess.run([sys.executable, "-I", str(judge / "policy.py"), "--root", str(root)],
+                       capture_output=True, text=True, check=False)
+    shutil.rmtree(d)
+    return p.returncode, p.stdout + p.stderr
+
+
+def expect(name: str, ok: bool, out: str) -> None:
+    if not ok:
+        FAILS.append(name)
+        print(f"FAIL: {name}\n{out}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--policy", type=Path, default=REPO / "ops/judge/policy.py")
+    ap.add_argument("--protected", type=Path)
+    ap.add_argument("--work", type=Path)
+    args = ap.parse_args()
+    args.protected = args.protected or args.policy.parent / "protected.txt"
+    prot = args.protected.read_text()
+    if not re.search(rf"^{re.escape(SYS)}$", prot, re.M):
+        sys.exit(f"test-policy: {args.protected} doesn't list {SYS}")
+    unlisted = re.sub(rf"^{re.escape(SYS)}\n", "", prot, flags=re.M)
+    if args.work:
+        args.work.mkdir(parents=True, exist_ok=True)
+
+    def passes(name: str, tree: Tree, protected: str = prot) -> None:
+        rc, out = run(args, tree, protected)
+        expect(name, rc == 0 and "## Policy: PASS" in out, out)
+
+    def fails(name: str, tree: Tree, needle: str, protected: str = prot) -> None:
+        rc, out = run(args, tree, protected)
+        expect(name, rc == 1 and needle in out, out)
+
+    b = base()
+    sys_src = b.files[SYS]
+
+    # The exception, and its protected-list condition.
+    passes("base tree", b)
+    fails("sys.rs not in protected.txt", b, f"{SYS}:", unlisted)
+    fails("sys.rs not in protected.txt: reported as plain unsafe", b, "`unsafe` is forbidden", unlisted)
+
+    # The same text anywhere else.
+    for where in ("crates/x/src/sys.rs", "crates/jpdf-alloc/src/other.rs", "crates/jpdf-alloc/tests/t.rs"):
+        fails(f"sys.rs text in {where}", b.set(where, sys_src), f"{where}:")
+    fails("unsafe block in jpdf-alloc lib.rs", b.append(LIB, "pub fn g() { unsafe {} }\n"),
+          f"{LIB}:9: `unsafe` is forbidden")
+    fails("allow(unsafe_code) in jpdf-alloc lib.rs", b.append(LIB, "#[allow(unsafe_code)]\nfn g() {}\n"),
+          f"{LIB}:9: relaxing denied lint(s) ['unsafe_code']")
+    fails("allow(unwrap_used) in sys.rs", b.append(SYS, "#[allow(clippy::unwrap_used)]\nfn g() {}\n"),
+          "relaxing denied lint(s) ['unwrap_used']")
+    passes("allow(unsafe_code) in sys.rs (near miss)", b.append(SYS, "#[allow(unsafe_code)]\nfn g() {}\n"))
+
+    # Banned tokens in sys.rs, each named; the same in comments, strings and longer words pass.
+    bad = [
+        ('extern "C" fn e() {}\n', "extern"),
+        ('core::arch::global_asm!("");\n', "global_asm!"),
+        ('fn a() { core::arch::asm!(""); }\n', "asm!"),
+        ("#[no_mangle]\nfn n() {}\n", "no_mangle"),
+        ('#[export_name = "e"]\nfn n() {}\n', "export_name"),
+        ('#[link_section = ".x"]\nstatic S: u8 = 0;\n', "link_section"),
+        ('#[link(name = "m")]\nfn l() {}\n', "#[link"),
+        ('include!("x.txt");\n', "include!"),
+        ('const T: &str = include_str!("x.txt");\n', "include_str!"),
+        ('const B: &[u8] = include_bytes!("x.txt");\n', "include_bytes!"),
+        ('#[path = "x.txt"]\nstruct P;\n', "#[path"),
+        ("macro_rules! m { () => {}; }\n", "macro_rules!"),
+        ("mod m {}\n", "mod"),
+    ]
+    for text, token in bad:
+        fails(f"banned in sys.rs: {token}", b.append(SYS, text), f"`{token}` is not allowed in the allocator exception")
+        commented = "".join(f"// {line}\n" for line in text.splitlines())
+        passes(f"banned token in a comment (near miss): {token}", b.append(SYS, commented))
+    passes("banned tokens in a string (near miss)",
+           b.append(SYS, 'const S: &str = "extern mod include! macro_rules! #[path asm! no_mangle";\n'))
+    passes("banned tokens inside longer words (near miss)",
+           b.append(SYS, "fn external_module_paths() { let linked = 0; let _ = linked; }\n"))
+
+    # unsafe forms outside the allowed three.
+    forms = [
+        "fn a(l: Layout) -> *mut u8 { unsafe { System.alloc(Layout::new::<u8>()) } }\n",
+        "fn a(l: Layout) -> *mut u8 { unsafe { let p = System.alloc(l); p } }\n",
+        "fn a(p: *mut u8) { unsafe { p.write(0) } }\n",
+        "fn a(l: Layout) -> *mut u8 { unsafe { std::alloc::alloc(l) } }\n",
+        "fn a(p: *mut u8) { unsafe { System.grow(p) } }\n",
+        "unsafe fn other() {}\n",
+        "unsafe impl Send for CappedAlloc {}\n",
+        "unsafe trait T {}\n",
+        "#[unsafe(export_name = \"e\")]\nfn n() {}\n",
+    ]
+    for i, text in enumerate(forms, 1):
+        fails(f"unsafe form {i} outside the allowed ones", b.append(SYS, text),
+              "`unsafe` here is not the GlobalAlloc impl")
+    fails("unsafe extern block", b.append(SYS, 'unsafe extern "C" {}\n'), "`unsafe` here is not the GlobalAlloc impl")
+    fails("second unsafe impl GlobalAlloc", b.append(SYS, "unsafe impl GlobalAlloc for CappedAlloc {}\n"),
+          "more than one `unsafe impl`")
+    passes("allowed forms with a trailing comma and no spaces (near miss)",
+           b.edit(SYS, "unsafe { System.realloc(ptr, layout, new_size) }", "unsafe{System.realloc(ptr,layout,new_size,)}"))
+
+    # The 150-line cap: non-blank lines of code, comments and blank lines not counted.
+    code_lines = sum(1 for line in sys_src.splitlines() if line.strip() and not line.strip().startswith("//"))
+    if code_lines >= 150:
+        sys.exit(f"test-policy: the draft sys.rs has {code_lines} lines of code already")
+    pad = "const _: () = ();\n" * (150 - code_lines)
+    passes("sys.rs at exactly 150 lines of code", b.append(SYS, pad))
+    passes("150 lines of code plus comments and blank lines", b.append(SYS, pad + "// note\n\n" * 20 + "/* a\nb */\n"))
+    fails("sys.rs at 151 lines of code", b.append(SYS, pad + "const _: () = ();\n"), "151 lines of code, over")
+
+    # jpdf-alloc's manifest.
+    cargo = b.files[PKG]
+    for old, new, what in (
+        ('unsafe_code = "deny"', 'unsafe_code = "allow"', "unsafe_code allow"),
+        ('unsafe_code = "deny"', 'unsafe_code = "forbid"', "unsafe_code forbid"),
+        ('arithmetic_side_effects = "deny"\n', "", "a clippy lint missing"),
+        ('missing_debug_implementations = "warn"\n', "", "a rust lint missing"),
+    ):
+        fails(f"jpdf-alloc Cargo.toml: {what}", b.edit(PKG, old, new), "jpdf-alloc lints must equal")
+    head = cargo.split("[lints.rust]")[0]
+    fails("jpdf-alloc Cargo.toml: workspace = true", b.set(PKG, head + "[lints]\nworkspace = true\n"),
+          "jpdf-alloc lints must equal")
+    fails("jpdf-alloc Cargo.toml: no [lints]", b.set(PKG, head), "jpdf-alloc lints must equal")
+    no_build = "jpdf-alloc has no build script"
+    fails("jpdf-alloc build.rs", b.set("crates/jpdf-alloc/build.rs", "fn main() {}\n"), no_build)
+    fails("jpdf-alloc build key", b.edit(PKG, "publish.workspace = true\n", 'publish.workspace = true\nbuild = "b.rs"\n'),
+          no_build)
+    fails("jpdf-alloc proc-macro", b.append(PKG, "\n[lib]\nproc-macro = true\n"), no_build)
+    fails("jpdf-alloc [lib] path", b.append(PKG, '\n[lib]\npath = "src/other.rs"\n'), no_build)
+    passes("jpdf-alloc [lib] name only (near miss)", b.append(PKG, '\n[lib]\nname = "jpdf_alloc"\n'))
+    fails("ordinary crate with jpdf-alloc's lints", b.set("crates/x/Cargo.toml", cargo.replace("jpdf-alloc", "x")),
+          "crates/x/Cargo.toml: must contain exactly `[lints] workspace = true`")
+
+    # Crate roots.
+    fails("jpdf-alloc lib.rs with forbid", b.edit(LIB, "#![deny(unsafe_code)]", "#![forbid(unsafe_code)]"),
+          f"{LIB}: missing #![deny(unsafe_code)]")
+    fails("ordinary crate root with deny", b.edit("crates/x/src/lib.rs", "forbid", "deny"),
+          "crates/x/src/lib.rs: missing #![forbid(unsafe_code)]")
+    fails("jpdf-alloc main.rs with deny", b.set("crates/jpdf-alloc/src/main.rs", "#![deny(unsafe_code)]\nfn main() {}\n"),
+          "crates/jpdf-alloc/src/main.rs: missing #![forbid(unsafe_code)]")
+    passes("jpdf-alloc main.rs with forbid (near miss)",
+           b.set("crates/jpdf-alloc/src/main.rs", "#![forbid(unsafe_code)]\nfn main() {}\n"))
+
+    # Unchanged rules.
+    fails("workspace unsafe_code deny", b.edit("Cargo.toml", 'unsafe_code = "forbid"', 'unsafe_code = "deny"'),
+          'workspace.lints.rust.unsafe_code must be "forbid"')
+
+    print(f"test-policy: {COUNT[0] - len(FAILS)}/{COUNT[0]} passed")
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == "__main__":
+    main()
