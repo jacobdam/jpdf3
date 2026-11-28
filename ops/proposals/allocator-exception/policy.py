@@ -49,11 +49,16 @@ _ALLOC_BAD = re.compile(r"\bextern\b|\b(?:global_)?asm!|\bno_mangle\b|\bexport_n
 _ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
 _ALLOC_OK = re.compile(rf"unsafe\s+impl\s+GlobalAlloc\s+for\s+CappedAlloc\s*\{{|unsafe\s+fn\s+{_ALLOC_METHOD}\s*\("
                        rf"|unsafe\s*\{{\s*System\s*\.\s*{_ALLOC_METHOD}\s*\(\s*\w+(?:\s*,\s*\w+)*\s*,?\s*\)\s*\}}")
-# Every other file under the crate (any extension, raw text, nothing stripped: the crate only
-# denies unsafe_code, so a file it mounts or includes must not hold any of these anywhere).
+# The rest of the crate is kept safe by the compiler, not by a text scan: lib.rs (the one scope
+# that only denies unsafe_code) is fixed code that mounts sys.rs and safe.rs, and every other .rs
+# file in the crate starts with #![forbid(unsafe_code)], which no allow, mounted file, include or
+# macro expansion inside it can lift.
 ALLOC_DIR = "crates/jpdf-alloc"
 ALLOC_DENY = "#![deny(unsafe_code)]"
-_ALLOC_RAW_BAD = re.compile(r"\bunsafe\b|#!?\s*\[\s*path\b|\binclude(?:_str|_bytes)?!")
+ALLOC_FORBID = "#![forbid(unsafe_code)]"
+ALLOC_SAFE = "crates/jpdf-alloc/src/safe.rs"
+ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
+_ALLOC_REEXPORT = re.compile(r"pub use safe::[\w:{}, *]+;")
 
 
 def strip_rust(src: str) -> str:
@@ -224,31 +229,41 @@ def check_alloc_unsafe(src: str, r: Report) -> None:
         r.add(f"{ALLOC_UNSAFE}: {n} lines of code, over the allocator exception's {ALLOC_MAX_LINES}")
 
 
+def code_lines(text: str) -> list[str]:
+    """The stripped lines of `text` that are neither blank nor `//` comments."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("//")]
+
+
 def check_alloc_crate(root: Path, r: Report) -> None:
-    """Every file under crates/jpdf-alloc/ except sys.rs and the manifest, whatever its extension
-    (the crate only denies unsafe_code, so a file it mounts with #[path] or include! compiles
-    under an allow): no `unsafe`, #[path] or include! anywhere in its raw text, unsafe_code only in
-    lib.rs's own deny line or a forbid line, and no symlinks."""
+    """crates/jpdf-alloc only denies unsafe_code, so everything in it but sys.rs must sit under a
+    forbid: lib.rs's code is exactly ALLOC_LIB_CODE plus `pub use safe::...;` re-exports;
+    src/safe.rs exists (not src/safe/mod.rs); every other .rs file in the crate, in any directory
+    but the crate's own target/, starts with #![forbid(unsafe_code)] (after `//` comment lines);
+    no symlinks."""
     top = root / ALLOC_DIR
     if not top.exists():
         return
+    lib = root / ALLOC_LIB
+    code = code_lines(lib.read_bytes().decode("utf-8", "replace")) if lib.is_file() and not lib.is_symlink() else []
+    n = len(ALLOC_LIB_CODE)
+    if code[:n] != ALLOC_LIB_CODE or not all(_ALLOC_REEXPORT.fullmatch(line) for line in code[n:]):
+        r.add(f"{ALLOC_LIB}: its code must be exactly {' '.join(ALLOC_LIB_CODE)} and then only "
+              f"`pub use safe::...;` lines")
+    if not (root / ALLOC_SAFE).is_file() or (top / "src/safe/mod.rs").exists():
+        r.add(f"{ALLOC_SAFE}: must exist, and src/safe/mod.rs must not")
     for dp, dns, fns in os.walk(top):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        if Path(dp) == top:
+            dns[:] = [d for d in dns if d != "target"]
         for name in [*dns, *fns]:
             p = Path(dp) / name
             rel = p.relative_to(root).as_posix()
             if p.is_symlink():
                 r.add(f"{rel}: symlinks are not allowed in {ALLOC_DIR}")
                 continue
-            if name not in fns or rel in (ALLOC_UNSAFE, ALLOC_PKG):
-                continue
-            for i, line in enumerate(p.read_bytes().decode("utf-8", "replace").splitlines(), 1):
-                for m in _ALLOC_RAW_BAD.finditer(line):
-                    r.add(f"{rel}:{i}: `{m.group(0)}` is not allowed in {ALLOC_DIR} outside {ALLOC_UNSAFE}")
-                if "unsafe_code" in line and line.strip() != "#![forbid(unsafe_code)]" \
-                        and not (rel == ALLOC_LIB and line.strip() == ALLOC_DENY):
-                    r.add(f"{rel}:{i}: `unsafe_code` is allowed in {ALLOC_DIR} only as {ALLOC_LIB}'s {ALLOC_DENY} "
-                          f"or a #![forbid(unsafe_code)] line")
+            if name in fns and name.endswith(".rs") and rel not in (ALLOC_LIB, ALLOC_UNSAFE):
+                first = next(iter(code_lines(p.read_bytes().decode("utf-8", "replace"))), "")
+                if first != ALLOC_FORBID:
+                    r.add(f"{rel}: must start with {ALLOC_FORBID} (after `//` comment lines)")
 
 
 def check_specs(root: Path, r: Report):

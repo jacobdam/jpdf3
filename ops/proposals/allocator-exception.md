@@ -37,9 +37,10 @@ file, `crates/jpdf-alloc/src/sys.rs`, which is added to the protected paths. The
 it (the draft below); agents never write `unsafe`, so CONSTITUTION 3's "never write `unsafe`
 for any reason" stays true for them and the guard keeps its rule unchanged (the file is simply
 protected). The judge accepts `unsafe` there only while its own `protected.txt` lists the file,
-and only in three textual forms (below); every other file of the crate is scanned raw, whatever
-its extension. The rest of `jpdf-alloc` (its `Gauge` impl, tests, jpdf-cli's installation;
-task 7) is safe code under `#![deny(unsafe_code)]`.
+and only in three textual forms (below). The rest of `jpdf-alloc` (its `Gauge` impl, tests;
+task 7) is safe code that the compiler holds to `#![forbid(unsafe_code)]`: the crate root is
+fixed code that mounts `sys.rs` and a `safe.rs` module, and every other Rust file of the crate
+starts with that attribute.
 
 **B: an agent-written file with a guard exemption.** The guard skips `check_rust`'s `unsafe`
 rule for `crates/jpdf-alloc/src/sys.rs`, and task 7 writes it. Every later agent edit of that
@@ -143,14 +144,21 @@ against main (3fa1f9b). It adds:
   none of `extern`, `asm!`/`global_asm!`, `no_mangle`, `export_name`, `link_section`, `#[link`,
   `include!`/`include_str!`/`include_bytes!`, `#[path`, `macro_rules!` or `mod`; at most 150
   non-blank lines of code.
-- **`check_alloc_crate`**, for every other file under `crates/jpdf-alloc/` (all but `sys.rs` and
-  `Cargo.toml`, whatever the extension, `target/` skipped), on its raw text with nothing
-  stripped: no `unsafe` word, `#[path` or `include*!` anywhere (comments and strings included),
-  `unsafe_code` only as `src/lib.rs`'s own `#![deny(unsafe_code)]` line, and no symlinks. This
-  is what keeps the rest of the crate safe now that it only denies `unsafe_code`: a module
-  mounted with `#[path = "x.txt"]` or text pulled in by `include!` compiles under an `allow`,
-  and `strip_rust`'s comment-before-string order lets a `"//"` in a string hide the rest of its
-  line from the `.rs` scan; the raw scan sees both (PR #553 R1.1, R1.2).
+- **`check_alloc_crate`**, the structure that keeps the rest of the crate safe now that the
+  crate only denies `unsafe_code`. `src/lib.rs` is the one scope at `deny`, so its code (all
+  but blank lines and `//` comment lines) must be exactly `#![deny(unsafe_code)]`, `mod safe;`,
+  `mod sys;`, `pub use sys::CappedAlloc;`, then only `pub use safe::...;` re-exports; `src/safe.rs`
+  must exist (and `src/safe/mod.rs` must not); every other `.rs` file in the crate, in any
+  directory but the crate's own top-level `target/`, must start with `#![forbid(unsafe_code)]`
+  (after `//` comment lines); and no symlinks. Everything but `sys.rs` then compiles under
+  `forbid`, which no `allow` inside it can lift (E0453): not one in a file mounted with
+  `#[path]` or `#[cfg_attr(..., path = ...)]` from anywhere, nor in text pulled in by `include!`
+  under any name or spelling, nor in a macro from another crate expanded there. A text scan
+  can't see those: PR #553's rounds 1 and 2 found `#[path = "x.txt"]`, `include!`, a `"//"` in a
+  string hiding the rest of its line from `strip_rust`, `cfg_attr` paths, a renamed `include`,
+  directories the walk prunes (`build/`, `dist/`) and `#[macro_export]` macros (R1.1, R1.2,
+  R2.1 to R2.3). Every target root of the crate is one of those `.rs` files, since the manifest
+  allows no target `path`.
 
 What it accepts and rejects:
 
@@ -158,7 +166,8 @@ What it accepts and rejects:
 |---|---|---|
 | `crates/jpdf-alloc/src/sys.rs`, listed in the judge's own `protected.txt` | every `unsafe` and `allow(unsafe_code)` reported | accepted in the three forms above; everything else of `check_alloc_unsafe` reported |
 | the same path while `protected.txt` doesn't list it | reported | reported, as today |
-| any other file in `crates/jpdf-alloc/` (its `lib.rs`, `tests/`, a `.txt` file) | `.rs` files scanned after stripping | also scanned raw: `unsafe`, `#[path`, `include*!`, another `unsafe_code`, a symlink reported |
+| `crates/jpdf-alloc/src/lib.rs` | `.rs` scan | also: code other than the fixed lines and `pub use safe::...;` reported |
+| every other `.rs` file in `crates/jpdf-alloc/` (`safe.rs` and its modules, `tests/`, `src/build/`) | `.rs` scan (`build/`, `target/`, `dist/` and the other `SKIP_DIRS` pruned) | also: a first code line other than `#![forbid(unsafe_code)]` reported, in every directory but the crate's own `target/`; a missing `safe.rs`, a `safe/mod.rs`, a symlink reported |
 | any `.rs` file elsewhere (a `sys.rs` in another crate) | reported | reported, as today |
 | `crates/jpdf-alloc/Cargo.toml` | must be `[lints] workspace = true` | the workspace lints with `unsafe_code = "deny"`; no build script, proc-macro or target `path` |
 | `crates/jpdf-alloc/src/lib.rs` root | `#![forbid(unsafe_code)]` | `#![deny(unsafe_code)]` |
@@ -180,18 +189,20 @@ too. Those are the owner's review of the one file, which only the owner can chan
 in the file can still panic, and a global allocator that unwinds is undefined behavior: the
 draft below uses only atomics and checked, saturating or wrapping arithmetic, and the workspace
 lints (`arithmetic_side_effects`, `indexing_slicing`, `panic`, `unwrap_used`, `expect_used`)
-apply to it as to every crate. The raw scan of the rest of the crate is deliberately blunt:
-task 7's tests and comments can't use the word `unsafe` at all.
+apply to it as to every crate.
 
-The guard's `strip_code` has the same comment-before-string order, so it lets an agent write
-the R1.2 fragment into a Rust file; under option A the judge's raw scan reports it in
-`jpdf-alloc`, and every other crate still forbids `unsafe_code`, so it can't compile there. The
-guard is a first layer (AUTOMATION.md §6.5) and this proposal doesn't change its tokenizer.
+The judge's `.rs` scan and the guard's `strip_code` both remove comments before strings, so an
+agent can write `unsafe` hidden behind a `"//"` in a string into any Rust file (PR #553 R1.2).
+That is no worse after this proposal: every such file outside `sys.rs` still compiles under
+`forbid` (every other crate, and every file of `jpdf-alloc` but `lib.rs`, whose code is fixed),
+so the hidden `unsafe` doesn't compile, and a macro hiding it in another crate fails where it is
+expanded (R2.3). The guard is a first layer (AUTOMATION.md §6.5); this proposal doesn't change
+its tokenizer or the scan's.
 
 ### 4. The crate skeleton (non-protected; the second apply PR)
 
 So the owner's `sys.rs` is compiled and linted by CI from the start, the second apply PR also
-adds the crate and makes it a workspace member. Task 7 then adds the `Gauge` impl (with the
+adds the crate (four files) and makes it a workspace member. Task 7 then adds the `Gauge` impl (with the
 `jpdf-mem` dependency), the tests and jpdf-cli's installation, all in safe code.
 
 `crates/jpdf-alloc/Cargo.toml`:
@@ -232,21 +243,33 @@ arithmetic_side_effects = "deny"
 ```
 <!-- END Cargo.toml -->
 
-`crates/jpdf-alloc/src/lib.rs` (no "unsafe" word in it: the judge scans the crate's other
-files raw):
+`crates/jpdf-alloc/src/lib.rs` (the judge holds its code to these lines, plus any
+`pub use safe::...;` re-exports):
 
 <!-- BEGIN lib.rs -->
 ```rust
 //! `jpdf-alloc`: the counting and capping global allocator (ADR 0017 §1, P8). Its
-//! `GlobalAlloc` impl is in `sys.rs`, CONSTITUTION 3's allocator exception and a protected
-//! file; the rest of the crate is safe Rust, which the lint level below and the judge keep so.
+//! `GlobalAlloc` impl is in `sys.rs`, CONSTITUTION 3's allocator exception and a protected file.
+//! Everything else is in `safe.rs` and its modules, which forbid `unsafe_code`, as every other
+//! Rust file of the crate does (ops/judge/policy.py).
 #![deny(unsafe_code)]
 
+mod safe;
 mod sys;
 
 pub use sys::CappedAlloc;
 ```
 <!-- END lib.rs -->
+
+`crates/jpdf-alloc/src/safe.rs` (task 7 adds the `Gauge` impl here):
+
+<!-- BEGIN safe.rs -->
+```rust
+//! The safe part of `jpdf-alloc`. Every Rust file of the crate but `lib.rs` and `sys.rs` starts
+//! with the attribute below (ops/judge/policy.py).
+#![forbid(unsafe_code)]
+```
+<!-- END safe.rs -->
 
 `crates/jpdf-alloc/src/sys.rs` (the owner's file; agents don't write it):
 
@@ -426,7 +449,7 @@ on main. One PR with everything would be judged by today's policy and fail (the 
 
    Merge it once CI passes.
 2. **PR 2, the crate**, from main after PR 1: signed commits (`sys.rs` is protected now) with
-   the three files of section 4, the workspace member, `Cargo.lock` and the doc lines of
+   the four files of section 4, the workspace member, `Cargo.lock` and the doc lines of
    section 5. Before pushing: `/opt/homebrew/bin/python3.14 -I ops/judge/policy.py --root .`
    (PASS), `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets --locked -- -D warnings`,
@@ -437,8 +460,10 @@ on main. One PR with everything would be judged by today's policy and fail (the 
    `ops/judge/policy.py`, so it needs no edit when it moves. It reads the crate's files from
    this document's blocks, so this `.md` stays with it.
 
-Between the two PRs, main's rules allow a crate that doesn't exist yet: nothing is weaker,
-since the exemption only covers the one protected path.
+Between the two PRs, an agent PR could create `crates/jpdf-alloc` without `sys.rs` (it can't
+add `sys.rs`, which is protected from PR 1 on). It gets nothing from the exception: its `lib.rs`
+can only mount `safe.rs` and `sys.rs`, and every other Rust file it adds, `src/sys/mod.rs`
+included, must forbid `unsafe_code`, so no hand-written `unsafe` compiles in it.
 
 ## Test plan
 
@@ -447,7 +472,7 @@ fixture trees and runs the policy under test on each (`--policy`, default the li
 `ops/judge/policy.py`; `--protected`, default the `protected.txt` next to it). It copies the
 policy into a scratch judge directory beside the protected list it needs, so a case can run it
 with a list that lacks `sys.rs`. The base tree is the repo's root `Cargo.toml` and
-`rust-toolchain.toml`, one ordinary crate, and `crates/jpdf-alloc` with the three files above,
+`rust-toolchain.toml`, one ordinary crate, and `crates/jpdf-alloc` with the four files above,
 read from this document's `BEGIN`/`END` markers, so the files the owner commits are the files
 tested. Cases, each with its near miss:
 
@@ -455,12 +480,16 @@ tested. Cases, each with its near miss:
 - `sys.rs`'s text in `crates/x/src/sys.rs`, `crates/jpdf-alloc/src/other.rs` and
   `crates/jpdf-alloc/tests/t.rs` is reported; an `unsafe` block and an `allow(unsafe_code)` in
   `jpdf-alloc`'s `lib.rs` are reported; `allow(clippy::unwrap_used)` in `sys.rs` is reported;
-- the rest of the crate, raw (R1.1, R1.2): `#[path = "evil.txt"] mod evil;` in `lib.rs` with
-  `evil.txt` holding an `unsafe` block; `include!("evil.txt")`; the `"//"`-in-a-string fragment
-  in `lib.rs` and in `tests/t.rs`; a `.txt` file holding `unsafe` alone; the word in a comment
-  of `lib.rs`; a second `unsafe_code` line (an `allow`, or `deny` written twice in another
-  file); a file symlink and a directory symlink: each reported. A `.txt` file without them and
-  the skeleton's own `lib.rs` pass;
+- the crate's structure (R1.1, R1.2, R2.1 to R2.3): each line the reviews used, added to
+  `lib.rs`, is reported (`#[path = "evil.txt"] mod evil;`, `#[cfg_attr(all(), path = ...)]`,
+  `include!`, `include !`, a renamed `include`, `mod build;`, a macro from another crate, the
+  `"//"`-in-a-string fragment), and so are a reordered, missing or extra fixed line and a
+  `pub use` of another module; `pub use safe::*;` and `pub use safe::{A, B};` pass. A `.rs` file
+  without `#![forbid(unsafe_code)]` first is reported in `src/safe/`, `tests/`, `tests/t/`,
+  `examples/`, `benches/`, `src/bin/`, `src/build/`, `src/target/` and `src/dist/`, and so is
+  one with the attribute after a `use`, after a block comment, or as `deny`; one with `//!`
+  lines before it passes, and a file in the crate's own top-level `target/` is not checked. A
+  missing `safe.rs`, a `src/safe/mod.rs`, a file symlink and a directory symlink are reported;
 - each `_ALLOC_BAD` token added to `sys.rs` is reported by name, and the same tokens in a
   comment or a string, or as parts of longer words (`external`, `module`), are not;
 - each `unsafe` form outside `_ALLOC_OK` is reported (a block with an expression argument, a
@@ -483,13 +512,14 @@ tested. Cases, each with its near miss:
 
 | Run | Result |
 |---|---|
-| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 92/92 pass |
-| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/92 pass: the cases that are reported today too; the base tree and every case that needs the exception, or one of its new messages, fail on purpose |
-| 49 hand mutants of the proposed `policy.py` (the protected-list condition, the form check's call, the line cap and its `>`, the line-keeping strip, `deny` against `allow`/`forbid`, the lint equality, each manifest term and each target kind, the `allow` exemption, the `unsafe impl` count, each part of `_ALLOC_OK`, the root attribute both ways, each `_ALLOC_BAD` and `_ALLOC_RAW_BAD` alternative, the raw scan's call, its symlink check, its extension filter and both `unsafe_code` line exemptions) | 49/49 make `test-policy.py` fail |
+| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 135/135 pass |
+| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/135 pass: the cases that are reported today too; the base tree and every case that needs the exception, or one of its new messages, fail on purpose |
+| 57 hand mutants of the proposed `policy.py` (the protected-list condition, the form check's call, the line cap and its `>`, the line-keeping strip, `deny` against `allow`/`forbid`, the lint equality, each manifest term and each target kind, the `allow` exemption, the `unsafe impl` count, each part of `_ALLOC_OK`, the root attribute both ways, each `_ALLOC_BAD` alternative, the structure check's call, each fixed `lib.rs` line, their order, the re-export pattern and its full match, both `safe.rs` terms, the `target/` pruning, the symlink check, the forbid-first test and the comment-line rule) | 57/57 make `test-policy.py` fail |
 | `ops/judge/selftest.py`'s `policy_unit` (and the `signed_unit` it calls) from a scratch copy of `ops/judge/` holding the proposed `policy.py` and `protected.txt` | no failures (the full self-test needs `numpy`, which this machine's Pythons lack; the live self-test stops at the same `diff_fraction` import) |
 | the proposed and today's `policy.py` on this branch's tree (PR 1's tree is this one plus the judge files) | PASS, both |
 | `.claude/hooks/guard.py --selftest` from a scratch copy with the diff of section 2, and the proposed `protected.txt` | 215/215 pass; with today's `protected.txt` it fails `PROTECTED differs from ops/judge/protected.txt`, as it should |
 | the safe half of the draft `sys.rs` (everything but the `unsafe impl` block, with `charge` and `release` public) in a scratch crate with the workspace lints, Rust 1.100.0 | `cargo clippy --all-targets -- -D warnings` clean; tests pass for: the cap boundary (at the cap passes, one byte more is refused, a refused charge adds nothing), `usize` overflow as a refusal, `lower_cap` (a higher value leaves the cap, the lowered cap passes exactly and refuses one byte more, it can't be raised back, a zero charge passes below the count), and 8 threads charging against one cap |
+| the skeleton's `Cargo.toml`, `lib.rs` and `safe.rs` (from the blocks above) with a stand-in `sys.rs` holding only `#[derive(Debug)] pub struct CappedAlloc;`, in a scratch crate, Rust 1.100.0 | `cargo clippy --all-targets -- -D warnings` clean; `rustfmt --check` clean on `lib.rs` and `safe.rs` |
 
 The `unsafe impl` block itself wasn't compiled: agents don't write `unsafe` (CONSTITUTION 3),
 and the guard refuses a `.rs` file that holds it. The owner's apply step 2 builds and lints it,
@@ -499,14 +529,15 @@ and task 7's tests count it exactly.
 
 Task 7 no longer writes the `GlobalAlloc` impl: the owner's PR 2 has it, with `new`,
 `lower_cap`, `cap`, `used` and `peak`. Task 7 writes, in safe code: the `Gauge` impl in
-`lib.rs` (it reads `used`); jpdf-cli's `#[global_allocator] static` at `H`, with
+`safe.rs` (it reads `used`); jpdf-cli's `#[global_allocator] static` at `H`, with
 `JPDF_MEM_CAP_MIB` parsed and passed to `lower_cap` (a value above `H` is clamped by
 `lower_cap` itself, which never raises the cap) and `JPDF_MEM_REPORT` reading `peak`; and the
 tests ADR 0017's Verification lists: a `harness = false` integration test installs
 `CappedAlloc` with `#[global_allocator]`, which needs no `unsafe`, and counts `Vec` and `Box`
 allocations exactly; `try_reserve` past the cap returns an error, which is how "refusal at
-`H` + 1 byte while `H` passes" is reached without `unsafe`. Its tests and comments can't use
-the word `unsafe` (the raw scan, section 3). A change it needs in `sys.rs` is a new proposal.
+`H` + 1 byte while `H` passes" is reached without `unsafe`. Its files start with
+`#![forbid(unsafe_code)]` first in every new Rust file (section 3). A change it needs in
+`sys.rs` or in `lib.rs`'s fixed lines is a new proposal.
 
 ## Risk if not applied
 

@@ -25,6 +25,7 @@ REPO = HERE.parents[2]
 PROPOSAL = HERE.parent / "allocator-exception.md"
 SYS = "crates/jpdf-alloc/src/sys.rs"
 LIB = "crates/jpdf-alloc/src/lib.rs"
+SAFE = "crates/jpdf-alloc/src/safe.rs"
 PKG = "crates/jpdf-alloc/Cargo.toml"
 FAILS: list[str] = []
 COUNT = [0]
@@ -80,6 +81,7 @@ def base() -> Tree:
         PKG: block("Cargo.toml"),
         LIB: block("lib.rs"),
         SYS: block("sys.rs"),
+        SAFE: block("safe.rs"),
     })
 
 
@@ -143,42 +145,71 @@ def main() -> None:
     # The same text anywhere else.
     for where in ("crates/x/src/sys.rs", "crates/jpdf-alloc/src/other.rs", "crates/jpdf-alloc/tests/t.rs"):
         fails(f"sys.rs text in {where}", b.set(where, sys_src), f"{where}:")
+    nl = len(b.files[LIB].splitlines()) + 1  # the line an appended line of lib.rs lands on
     fails("unsafe block in jpdf-alloc lib.rs", b.append(LIB, "pub fn g() { unsafe {} }\n"),
-          f"{LIB}:9: `unsafe` is forbidden")
+          f"{LIB}:{nl}: `unsafe` is forbidden")
     fails("allow(unsafe_code) in jpdf-alloc lib.rs", b.append(LIB, "#[allow(unsafe_code)]\nfn g() {}\n"),
-          f"{LIB}:9: relaxing denied lint(s) ['unsafe_code']")
+          f"{LIB}:{nl}: relaxing denied lint(s) ['unsafe_code']")
     fails("allow(unwrap_used) in sys.rs", b.append(SYS, "#[allow(clippy::unwrap_used)]\nfn g() {}\n"),
           "relaxing denied lint(s) ['unwrap_used']")
     passes("allow(unsafe_code) in sys.rs (near miss)", b.append(SYS, "#[allow(unsafe_code)]\nfn g() {}\n"))
 
-    # The rest of jpdf-alloc, scanned raw whatever the extension (PR #553 R1.1, R1.2).
+    # The crate's structure: lib.rs is fixed code, every other .rs file starts with forbid
+    # (PR #553 R1.1, R1.2, R2.1 to R2.3).
+    fixed = "its code must be exactly"
     evil = "#![allow(unsafe_code)]\npub fn g(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n"
-    raw = "is not allowed in crates/jpdf-alloc outside crates/jpdf-alloc/src/sys.rs"
-    only = "`unsafe_code` is allowed in crates/jpdf-alloc only as"
-    fails("#[path] module in lib.rs", b.append(LIB, '#[path = "evil.txt"]\nmod evil;\n')
-          .set("crates/jpdf-alloc/src/evil.txt", evil), f"{LIB}:9: `#[path` {raw}")
-    fails("the #[path] module's .txt file", b.append(LIB, '#[path = "evil.txt"]\nmod evil;\n')
-          .set("crates/jpdf-alloc/src/evil.txt", evil), f"crates/jpdf-alloc/src/evil.txt:3: `unsafe` {raw}")
-    fails("include! in lib.rs", b.append(LIB, 'include!("evil.txt");\n').set("crates/jpdf-alloc/src/evil.txt", evil),
-          f"{LIB}:9: `include!` {raw}")
-    fails("an allow(unsafe_code) in a .txt file", b.set("crates/jpdf-alloc/src/evil.txt", evil),
-          f"crates/jpdf-alloc/src/evil.txt:1: {only}")
+    with_evil = b.set("crates/jpdf-alloc/src/evil.txt", evil).set("docs/e.txt", evil)
     trick = ('#[allow(unsafe_code, reason = "//")]\npub fn g(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n'
              'const _: &str = "";\n')
-    fails("string-hidden unsafe in lib.rs", b.append(LIB, trick), f"{LIB}:11: `unsafe` {raw}")
-    fails("string-hidden allow in lib.rs", b.append(LIB, trick), f"{LIB}:9: {only}")
-    fails("string-hidden unsafe in tests/t.rs", b.set("crates/jpdf-alloc/tests/t.rs", trick),
-          f"crates/jpdf-alloc/tests/t.rs:3: `unsafe` {raw}")
-    fails("the word in a lib.rs comment", b.append(LIB, "// no unsafe here\n"), f"{LIB}:9: `unsafe` {raw}")
-    fails("deny(unsafe_code) in another file", b.set("crates/jpdf-alloc/tests/t.rs", "#![deny(unsafe_code)]\n"),
-          f"crates/jpdf-alloc/tests/t.rs:1: {only}")
-    fails("include_str! in a test", b.set("crates/jpdf-alloc/tests/t.rs", 'const S: &str = include_str!("x");\n'),
-          f"`include_str!` {raw}")
+    for what, line in (
+        ("#[path] module", '#[path = "evil.txt"]\nmod evil;\n'),
+        ("cfg_attr path module", '#[cfg_attr(all(), path = "../../../docs/e.txt")]\nmod e;\n'),
+        ("include!", 'include!("evil.txt");\n'),
+        ("include with a space", 'include !("../../../docs/e.txt");\n'),
+        ("renamed include", 'use core::include as inc;\ninc!("../../../docs/e.txt");\n'),
+        ("mod build", "mod build;\n"),
+        ("a macro from another crate", "x::m!(g);\n"),
+        ("the string-hidden fragment", trick),
+        ("a pub use of another module", "pub use sys::*;\n"),
+        ("a plain item", "pub const N: usize = 1;\n"),
+    ):
+        fails(f"lib.rs with {what}", with_evil.append(LIB, line), f"{LIB}: {fixed}")
+    passes("lib.rs with pub use safe::* (near miss)", b.append(LIB, "pub use safe::*;\n"))
+    passes("lib.rs with pub use safe::{A, B} (near miss)", b.append(LIB, "pub use safe::{A, B};\n"))
+    fails("lib.rs with an item after a re-export on its line",
+          with_evil.append(LIB, '#[path = "evil.txt"] mod evil; pub use safe::A;\n'), f"{LIB}: {fixed}")
+    passes("lib.rs with more // comment lines (near miss)", b.append(LIB, "// note\n\n/// doc\n"))
+    fails("lib.rs with a block comment", b.append(LIB, "/* note */\n"), f"{LIB}: {fixed}")
+    fails("lib.rs with mod sys before mod safe", b.edit(LIB, "mod safe;\nmod sys;", "mod sys;\nmod safe;"),
+          f"{LIB}: {fixed}")
+    fails("lib.rs without mod safe", b.edit(LIB, "mod safe;\n", ""), f"{LIB}: {fixed}")
+    fails("lib.rs without the re-export", b.edit(LIB, "pub use sys::CappedAlloc;\n", ""), f"{LIB}: {fixed}")
+    fails("lib.rs missing", b.drop(LIB), f"{LIB}: {fixed}")
+    fails("safe.rs missing", b.drop(SAFE), f"{SAFE}: must exist")
+    fails("safe/mod.rs instead", b.drop(SAFE).set("crates/jpdf-alloc/src/safe/mod.rs", b.files[SAFE]),
+          f"{SAFE}: must exist")
+    fails("safe/mod.rs beside safe.rs", b.set("crates/jpdf-alloc/src/safe/mod.rs", b.files[SAFE]),
+          "src/safe/mod.rs must not")
+    fails("safe.rs without forbid", b.set(SAFE, "//! doc\npub fn f() {}\n"), f"{SAFE}: must start with")
+    first = "must start with #![forbid(unsafe_code)]"
+    for where in ("src/safe/x.rs", "tests/t.rs", "tests/t/main.rs", "examples/e.rs", "benches/b.rs",
+                  "src/bin/b.rs", "src/build/mod.rs", "src/target/x.rs", "src/dist/x.rs", "src/sys/mod.rs",
+                  "dist/x.rs", "build/x.rs"):
+        rel = f"crates/jpdf-alloc/{where}"
+        fails(f"{where} without forbid first", b.set(rel, evil), f"{rel}: {first}")
+        passes(f"{where} with forbid first (near miss)", b.set(rel, "#![forbid(unsafe_code)]\npub fn f() {}\n"))
+    t = "crates/jpdf-alloc/tests/t.rs"
+    fails("forbid after a use", b.set(t, "use std::mem;\n#![forbid(unsafe_code)]\n"), f"{t}: {first}")
+    fails("forbid after a block comment", b.set(t, "/* x */\n#![forbid(unsafe_code)]\n"), f"{t}: {first}")
+    fails("deny instead of forbid", b.set(t, "#![deny(unsafe_code)]\n"), f"{t}: {first}")
+    fails("an empty .rs file", b.set(t, ""), f"{t}: {first}")
+    passes("forbid after //! lines (near miss)", b.set(t, "//! doc\n\n// note\n#![forbid(unsafe_code)]\n"))
+    passes("the crate's own target/ is not checked (near miss)", b.set("crates/jpdf-alloc/target/x.rs", "fn f() {}\n"))
+    passes("a .txt file (near miss: only forbid scopes can mount it)", b.set("crates/jpdf-alloc/src/e.txt", evil))
     fails("a file symlink", b.link("crates/jpdf-alloc/src/l.rs", "../../x/src/lib.rs"),
           "crates/jpdf-alloc/src/l.rs: symlinks are not allowed")
-    fails("a directory symlink", b.link("crates/jpdf-alloc/src/d", "../../x/src"),
-          "crates/jpdf-alloc/src/d: symlinks are not allowed")
-    passes("a .txt file without them (near miss)", b.set("crates/jpdf-alloc/src/notes.txt", "safe code only\n"))
+    fails("a directory symlink", b.link("crates/jpdf-alloc/tests", "../x/src"),
+          "crates/jpdf-alloc/tests: symlinks are not allowed")
     passes("a symlink outside the crate (near miss)", b.link("crates/x/src/l.rs", "lib.rs"))
 
     # Banned tokens in sys.rs, each named; the same in comments, strings and longer words pass.
