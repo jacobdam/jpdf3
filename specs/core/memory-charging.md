@@ -28,7 +28,13 @@ refuse (item 1).
    is larger. The sum saturates at `usize::MAX`, so an overflow is refused, never wrapped.
    `reserved` is the sum of live reservations (item 3).
 3. **`admit(bytes) -> Result<Reservation, MemError>`:** checks `bytes` (item 2) and adds them to
-   `reserved` in one atomic compare-and-swap, so two threads can't both pass on the same room.
+   `reserved` in one atomic compare-and-swap, so two `admit` calls on different threads can't
+   both pass on the same room. That holds only between `admit` calls: `check`, `checkpoint`
+   and the helpers of item 5 read the counted and reserved bytes without reserving, so a
+   helper's check racing another thread's check or `admit` can pass on the same room, and
+   both then allocate, past `S` by up to the smaller request. ADR 0017 §2 gives such races
+   the 128 MiB margin, which bounds only small requests; code that allocates large buffers
+   on several threads at once (none today) takes an `admit` reservation for them first.
    The `Reservation` (`#[must_use]`) holds them until it is dropped, then subtracts exactly
    them. The reserved total is an exact sum: an `admit` that would overflow it returns
    `MemError::Overflow` and reserves nothing. A reservation is not drawn down while the code
@@ -66,6 +72,10 @@ refuse (item 1).
    structures without a fallible std API (B-tree nodes, `Box`, `Arc`), and for the bytes a
    B-tree split or a hash table's control bytes add beyond the estimate, the 128 MiB between
    `S` and `H` is the margin (ADR 0017 §2), and the measurement (task 8) checks it.
+   `try_reserve` checks only the growth: while a moving reallocation copies, the old buffer
+   and the new one are both live, so the bytes handed out can briefly pass the checked sum by
+   the old capacity. How the allocator counts a reallocation is task 7's, and whether that
+   passes the margin is a measurement (task 8, #517), not a term here (P8).
 6. **`Meter`**: the state above (an installed gauge, the reserved total) as a value. The free
    functions use one global `Meter<'static>`; `Meter::new()` gives tests (and a front end that
    divides the cap among documents later, ADR 0017 Requirements 2) their own with
@@ -146,8 +156,9 @@ Same on every target. On wasm32 (later) `usize` is 32 bits, so the checked arith
 more there; no test runs on wasm32 yet.
 
 ## Performance
-One atomic load per check (two when a gauge is installed: its count and the reserved total),
-one compare-and-swap per `admit` and per release. Growth is amortized as std's.
+Per check: a read of the gauge's `OnceLock` and a load of the reserved total, plus the gauge's
+`counted()` when one is installed; one compare-and-swap per `admit` and per release (a retry
+when another thread changed the total first). Growth is amortized as std's.
 
 ## Tests
 Unit tests in `crates/jpdf-mem/src/tests.rs` with a fake gauge on a local `Meter` (item 6), named

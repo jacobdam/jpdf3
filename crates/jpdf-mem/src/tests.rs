@@ -93,6 +93,9 @@ fn sums_saturate() {
     g.set(0);
     let r = m.admit(1).expect("1 byte fits");
     assert_eq!(m.check(usize::MAX), refused(usize::MAX));
+    // The first addition: counted + reserved = usize::MAX + 1 must not wrap to 0.
+    g.set(usize::MAX);
+    assert_eq!(m.checkpoint(), refused(0));
     drop(r);
 }
 
@@ -150,16 +153,28 @@ fn concurrent_admits_never_pass_soft_cap() {
     let g = Fake::new(H);
     let m = meter(&g);
     g.room(50);
-    let held: Vec<Reservation<'_>> = std::thread::scope(|s| {
-        let hs: Vec<_> = (0..8).map(|_| s.spawn(|| m.admit(10))).collect();
-        hs.into_iter()
-            .filter_map(|h| h.join().expect("join").ok())
-            .collect()
-    });
-    assert_eq!(held.len(), 5);
-    assert_eq!(m.reserved(), 50);
-    drop(held);
-    assert_eq!(m.reserved(), 0);
+    // A barrier releases the 8 threads together, and 200 runs give a load-check-store admit
+    // many chances to let a sixth one through.
+    for run in 0..200 {
+        let start = std::sync::Barrier::new(8);
+        let held: Vec<Reservation<'_>> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        start.wait();
+                        m.admit(10)
+                    })
+                })
+                .collect();
+            hs.into_iter()
+                .filter_map(|h| h.join().expect("join").ok())
+                .collect()
+        });
+        assert_eq!(held.len(), 5, "run {run}");
+        assert_eq!(m.reserved(), 50, "run {run}");
+        drop(held);
+        assert_eq!(m.reserved(), 0, "run {run}");
+    }
 }
 
 #[test]
@@ -382,6 +397,20 @@ fn soft_cap_boundary_try_hash_reserve() {
     let mut map: HashMap<u8, u8> = HashMap::new();
     boundary(&g, 48, || m.try_hash_reserve(&mut map, 5));
     assert!(map.capacity() >= 5);
+    // A full map counts its length too: len 3 = capacity 3, one more: buckets = next power
+    // of two of 2 × 4 = 8, 8 × 3 = 24 bytes (from `additional` alone it would be 4 × 3).
+    let full = || {
+        let mut f: HashMap<u8, u8> = HashMap::new();
+        f.extend([(1, 1), (2, 2), (3, 3)]);
+        assert_eq!((f.len(), f.capacity()), (3, 3));
+        f
+    };
+    let mut f = full();
+    boundary(&g, 24, || m.try_hash_reserve(&mut f, 1));
+    let mut f = full();
+    g.room(23);
+    assert_eq!(m.try_hash_insert(&mut f, 4, 4).map(|_| ()), refused(24));
+    assert_eq!(f.len(), 3, "unchanged on refusal");
 }
 
 // std's refusal: with no gauge every check passes, so these reach `try_reserve*` and must come
