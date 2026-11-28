@@ -52,7 +52,7 @@ refuse (item 1).
    | `try_box(x) -> Box<T>` | `size_of::<T>()` | `Box::new` (std has no stable fallible `Box`) |
    | `try_arc(x) -> Arc<T>` | `size_of::<T>() + 2 × size_of::<usize>()` (the two counts) | `Arc::new` (no stable fallible `Arc`) |
    | `try_btree_insert(&mut BTreeMap, k, v) -> Option<V>` | one internal node: `11 × (size_of::<K>() + size_of::<V>()) + 13 × size_of::<usize>()` | `insert` (no fallible B-tree API) |
-   | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4 | `HashMap::try_reserve` |
+   | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4, all saturating (an estimate only makes a refusal likelier) | `HashMap::try_reserve` |
    | `try_hash_insert(&mut HashMap, k, v) -> Option<V>` | `try_hash_reserve(map, 1)` | `insert` into reserved room |
 
    **Growth** (`try_reserve`): when `len + additional` passes the capacity, the new capacity is
@@ -99,8 +99,11 @@ total is exact), and std's fallible APIs take the place of the panicking ones.
 - **The reserved total:** an `admit` that would overflow it is `Overflow` and leaves it
   unchanged (`reserved_total_is_exact`).
 - **std's refusal:** `try_with_capacity`, `try_reserve`, `try_filled`, `try_collect` and
-  `try_hash_reserve` each return `Alloc` for a request of `isize::MAX` bytes with no gauge
-  installed (`std_refusal_*` tests), so a helper that checks the gauge and then allocates
+  `try_hash_reserve` each return `Alloc` with no gauge installed for a request std refuses
+  before calling the allocator (`isize::MAX` elements of `u16`, past `isize::MAX` bytes; for
+  the map, `isize::MAX` entries) (`std_refusal_*` tests; `try_collect`'s iterator claims
+  `isize::MAX` items but yields 3, so a `try_collect` that skipped its size-hint reservation
+  returns them and fails the test), so a helper that checks the gauge and then allocates
   infallibly panics in its test. `try_push`, `try_extend_from_slice` and `try_hash_insert` reach
   std only through `try_reserve` and `try_hash_reserve`; `try_box`, `try_arc` and
   `try_btree_insert` have no fallible std API, so only their gauge refusal is tested.
@@ -109,8 +112,9 @@ total is exact), and std's fallible APIs take the place of the panicking ones.
 
 ## Security
 Self-check:
-- **Arithmetic:** every product (`n × size_of`, the node and table formulas, the growth) uses
-  `checked_mul`/`checked_add` (overflow is `MemError::Overflow`); the soft-cap sum saturates
+- **Arithmetic:** every product (`n × size_of`, the node formula, the growth) uses
+  `checked_mul`/`checked_add` (overflow is `MemError::Overflow`), except the hash table
+  estimate and the doubled capacity, which saturate; the soft-cap sum saturates
   (item 2); the reserved total uses `checked_add` and its release `saturating_sub`. The crate
   inherits the workspace's `arithmetic_side_effects = "deny"`.
 - **What broken implementation still passes?**
@@ -146,7 +150,7 @@ One atomic load per check (two when a gauge is installed: its count and the rese
 one compare-and-swap per `admit` and per release. Growth is amortized as std's.
 
 ## Tests
-Unit tests in `crates/jpdf-mem/src/lib.rs` with a fake gauge on a local `Meter` (item 6), named
+Unit tests in `crates/jpdf-mem/src/tests.rs` with a fake gauge on a local `Meter` (item 6), named
 in Limits above; `crates/jpdf-mem/tests/global.rs` checks the global meter in one test: checks
 pass and std refuses before any install, the first install succeeds, the second returns
 `AlreadyInstalled`, and the free functions then refuse at `S + 1` and pass at `S`.
