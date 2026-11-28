@@ -90,6 +90,10 @@ name = "jpdf-fsio"
 version = "0.0.0"
 
 [[package]]
+name = "jpdf-mem"
+version = "0.0.0"
+
+[[package]]
 name = "jpdf-render"
 version = "0.0.0"
 

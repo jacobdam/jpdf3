@@ -1,0 +1,452 @@
+//! Unit tests with a fake gauge on a local meter (specs/core/memory-charging.md, Limits).
+
+use super::*;
+use std::collections::{BTreeMap, HashMap};
+
+/// `H`, not a multiple of the margin, so a check against `H` or the margin alone fails.
+const H: usize = 209_715_207; // 200 MiB + 7
+/// `S = H − 128 MiB`.
+const S: usize = 75_497_479;
+
+struct Fake {
+    counted: AtomicUsize,
+    cap: usize,
+}
+
+impl Fake {
+    fn new(cap: usize) -> Self {
+        Self {
+            counted: AtomicUsize::new(0),
+            cap,
+        }
+    }
+
+    fn set(&self, counted: usize) {
+        self.counted.store(counted, Ordering::SeqCst);
+    }
+
+    /// Leaves exactly `n` bytes below `S` (no reservations live).
+    fn room(&self, n: usize) {
+        self.set(S.checked_sub(n).expect("room below S"));
+    }
+}
+
+impl Gauge for Fake {
+    fn counted(&self) -> usize {
+        self.counted.load(Ordering::SeqCst)
+    }
+    fn hard_cap(&self) -> usize {
+        self.cap
+    }
+}
+
+fn meter(g: &Fake) -> Meter<'_> {
+    let m = Meter::new();
+    m.install(g).expect("first install");
+    m
+}
+
+fn refused(n: usize) -> Result<(), MemError> {
+    Err(MemError::SoftCap { requested: n })
+}
+
+const BIG: usize = isize::MAX.unsigned_abs();
+
+#[test]
+fn soft_cap_is_hard_cap_minus_margin() {
+    let g = Fake::new(H);
+    assert_eq!(meter(&g).soft_cap(), Some(S));
+    assert_eq!(Meter::new().soft_cap(), None);
+}
+
+#[test]
+fn soft_cap_boundary_check_and_checkpoint() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    g.room(100);
+    assert_eq!(m.check(100), Ok(()));
+    assert_eq!(m.check(101), refused(101));
+    g.set(S);
+    assert_eq!(m.checkpoint(), Ok(()));
+    assert_eq!(m.check(1), refused(1));
+    g.set(S.checked_add(1).expect("S + 1"));
+    assert_eq!(m.checkpoint(), refused(0));
+}
+
+#[test]
+fn hard_cap_below_margin() {
+    let g = Fake::new(100);
+    let m = meter(&g);
+    assert_eq!(m.soft_cap(), Some(0));
+    assert_eq!(m.check(0), Ok(()));
+    assert_eq!(m.check(1), refused(1));
+}
+
+#[test]
+fn sums_saturate() {
+    let g = Fake::new(usize::MAX);
+    let m = meter(&g);
+    g.set(usize::MAX);
+    assert_eq!(m.checkpoint(), refused(0));
+    g.set(1);
+    assert_eq!(m.check(usize::MAX), refused(usize::MAX));
+    g.set(0);
+    let r = m.admit(1).expect("1 byte fits");
+    assert_eq!(m.check(usize::MAX), refused(usize::MAX));
+    drop(r);
+}
+
+#[test]
+fn soft_cap_boundary_admit() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    g.room(100);
+    assert_eq!(m.admit(101).map(|r| r.bytes()), refused(101).map(|()| 0));
+    assert_eq!(m.reserved(), 0);
+    let r = m.admit(100).expect("exactly S");
+    assert_eq!((r.bytes(), m.reserved()), (100, 100));
+    assert_eq!(m.checkpoint(), Ok(()));
+    assert_eq!(m.check(1), refused(1));
+}
+
+#[test]
+fn reservation_counts_until_dropped() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    g.room(100);
+    let r = m.admit(60).expect("60 of 100");
+    assert_eq!(m.check(40), Ok(()));
+    assert_eq!(m.check(41), refused(41));
+    assert_eq!(m.admit(41).map(|r| r.bytes()), refused(41).map(|()| 0));
+    let r2 = m.admit(40).expect("the last 40");
+    assert_eq!(m.reserved(), 100);
+    drop(r);
+    assert_eq!(m.reserved(), 40);
+    assert_eq!(m.check(60), Ok(()));
+    assert_eq!(m.check(61), refused(61));
+    drop(r2);
+    assert_eq!(m.reserved(), 0);
+    assert_eq!(m.check(100), Ok(()));
+}
+
+#[test]
+fn reserved_total_is_exact() {
+    let m = Meter::new();
+    let r = m.admit(usize::MAX).expect("no gauge: any size fits");
+    assert_eq!(m.admit(1).map(|r| r.bytes()), Err(MemError::Overflow));
+    assert_eq!(m.reserved(), usize::MAX);
+    drop(r);
+    assert_eq!(m.reserved(), 0);
+    let a = m.admit(5).expect("5");
+    let b = m.admit(7).expect("7");
+    assert_eq!(m.reserved(), 12);
+    drop(b);
+    drop(a);
+    assert_eq!(m.reserved(), 0);
+}
+
+#[test]
+fn concurrent_admits_never_pass_soft_cap() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    g.room(50);
+    let held: Vec<Reservation<'_>> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..8).map(|_| s.spawn(|| m.admit(10))).collect();
+        hs.into_iter()
+            .filter_map(|h| h.join().expect("join").ok())
+            .collect()
+    });
+    assert_eq!(held.len(), 5);
+    assert_eq!(m.reserved(), 50);
+    drop(held);
+    assert_eq!(m.reserved(), 0);
+}
+
+#[test]
+fn install_once() {
+    let a = Fake::new(H);
+    let b = Fake::new(usize::MAX);
+    let m = Meter::new();
+    assert_eq!(m.install(&a), Ok(()));
+    assert_eq!(m.install(&b), Err(AlreadyInstalled));
+    assert_eq!(m.soft_cap(), Some(S), "the first gauge stays");
+}
+
+#[test]
+fn no_gauge_passes_every_check() {
+    let m = Meter::new();
+    assert_eq!(m.check(usize::MAX), Ok(()));
+    assert_eq!(m.checkpoint(), Ok(()));
+    assert_eq!(*m.try_box(3u8).expect("box"), 3);
+    assert_eq!(*m.try_arc(4u8).expect("arc"), 4);
+    let mut t = BTreeMap::new();
+    assert_eq!(m.try_btree_insert(&mut t, 1u8, 2u8), Ok(None));
+    assert_eq!(m.try_filled(7u8, 3), Ok(vec![7, 7, 7]));
+}
+
+/// Runs `op` with exactly `need` bytes of room (passes) and `need − 1` (refused with
+/// `SoftCap { requested: need }`).
+fn boundary<R: fmt::Debug>(g: &Fake, need: usize, mut op: impl FnMut() -> Result<R, MemError>) {
+    g.room(need.checked_sub(1).expect("need ≥ 1"));
+    assert_eq!(op().map(|_| ()), refused(need), "one byte short of {need}");
+    g.room(need);
+    assert!(op().is_ok(), "exactly {need}");
+}
+
+#[test]
+fn soft_cap_boundary_try_with_capacity() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    boundary(&g, 100, || m.try_with_capacity::<u32>(25));
+    g.set(usize::MAX);
+    assert_eq!(m.try_with_capacity::<u32>(0).map(|v| v.capacity()), Ok(0));
+    assert_eq!(m.try_with_capacity::<()>(BIG).map(|v| v.len()), Ok(0));
+}
+
+#[test]
+fn soft_cap_boundary_try_reserve() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    let full = || {
+        let mut v: Vec<u32> = Vec::with_capacity(10);
+        v.extend(0..10);
+        assert_eq!(v.capacity(), 10);
+        v
+    };
+    // len 10 = capacity 10: one more doubles to 20, a growth of 10 × 4 bytes.
+    g.room(39);
+    let mut v = full();
+    assert_eq!(m.try_reserve(&mut v, 1), refused(40));
+    assert_eq!((v.len(), v.capacity()), (10, 10), "unchanged on refusal");
+    g.room(40);
+    assert_eq!(m.try_reserve(&mut v, 1), Ok(()));
+    assert_eq!(v.capacity(), 20);
+    // Past twice the capacity, the request itself sets the growth: 25 - 10 = 15 elements.
+    let mut w = full();
+    g.room(59);
+    assert_eq!(m.try_reserve(&mut w, 15), refused(60));
+    g.room(60);
+    assert_eq!(m.try_reserve(&mut w, 15), Ok(()));
+    assert_eq!(w.capacity(), 25);
+    // No growth needed: nothing is checked, even past S.
+    g.set(usize::MAX);
+    assert_eq!(m.try_reserve(&mut v, 10), Ok(()));
+    assert_eq!(m.try_reserve(&mut v, 0), Ok(()));
+    assert_eq!(m.try_reserve(&mut v, usize::MAX), Err(MemError::Overflow));
+}
+
+#[test]
+fn soft_cap_boundary_try_push() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // An empty Vec<u8> grows to std's minimum of 8.
+    let mut v: Vec<u8> = Vec::new();
+    boundary(&g, 8, || m.try_push(&mut v, 1).map(|()| v.len()));
+    assert_eq!((v.as_slice(), v.capacity()), (&[1u8][..], 8));
+    g.set(usize::MAX);
+    for i in 2..=8 {
+        assert_eq!(m.try_push(&mut v, i), Ok(()), "within capacity");
+    }
+    // Full at 8: doubling to 16 grows by 8 bytes.
+    boundary(&g, 8, || {
+        let mut w = v.clone();
+        m.try_push(&mut w, 9).map(|()| w.capacity())
+    });
+    // A large element type starts at capacity 1.
+    let mut big: Vec<[u8; 2000]> = Vec::new();
+    boundary(&g, 2000, || {
+        m.try_push(&mut big, [0; 2000]).map(|()| big.len())
+    });
+    assert_eq!(big.capacity(), 1);
+}
+
+#[test]
+fn soft_cap_boundary_try_extend_from_slice() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // 3 u16 into an empty vector: max(3, 0, 4) = 4 elements, 8 bytes.
+    let mut v: Vec<u16> = Vec::new();
+    boundary(&g, 8, || {
+        v.clear();
+        m.try_extend_from_slice(&mut v, &[1, 2, 3])
+    });
+    assert_eq!((v.as_slice(), v.capacity()), (&[1u16, 2, 3][..], 4));
+    let mut w: Vec<u16> = Vec::new();
+    g.room(7);
+    assert_eq!(m.try_extend_from_slice(&mut w, &[1, 2, 3]), refused(8));
+    assert!(w.is_empty());
+}
+
+#[test]
+fn soft_cap_boundary_try_filled() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    boundary(&g, 40, || m.try_filled(9u64, 5));
+    assert_eq!(m.try_filled(9u64, 5), Ok(vec![9; 5]));
+    assert_eq!(m.try_filled(0u32, usize::MAX), Err(MemError::Overflow));
+}
+
+#[test]
+fn soft_cap_boundary_try_collect() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // Exact size hint: one reservation of 3 × 4 bytes, no growth after it.
+    boundary(&g, 12, || m.try_collect([1u32, 2, 3]));
+    assert_eq!(m.try_collect([1u32, 2, 3]), Ok(vec![1, 2, 3]));
+    // Lower bound 0: the first push grows to std's minimum of 4 (16 bytes).
+    let odd = || (1u32..=5).filter(|x| x % 2 == 1);
+    boundary(&g, 16, || m.try_collect(odd()));
+    assert_eq!(m.try_collect(odd()), Ok(vec![1, 3, 5]));
+    // A fifth element doubles 4 to 8.
+    assert_eq!(
+        m.try_collect((1u32..=5).filter(|_| true))
+            .map(|v| v.capacity()),
+        Ok(8)
+    );
+}
+
+#[test]
+fn soft_cap_boundary_try_box() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    boundary(&g, 64, || m.try_box([5u8; 64]));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn soft_cap_boundary_try_arc() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // 8 bytes of value plus the strong and weak counts.
+    boundary(&g, 24, || m.try_arc(5u64));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn soft_cap_boundary_try_btree_insert() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // 11 × (4 + 8) + 13 × 8 = 236 bytes, checked on every insert.
+    let mut t: BTreeMap<u32, u64> = BTreeMap::new();
+    boundary(&g, 236, || m.try_btree_insert(&mut t, 1, 2));
+    assert_eq!(t.len(), 1);
+    g.room(235);
+    assert_eq!(m.try_btree_insert(&mut t, 2, 3).map(|_| ()), refused(236));
+    assert_eq!(t.len(), 1, "unchanged on refusal");
+}
+
+#[test]
+fn soft_cap_boundary_try_hash_insert() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // Empty map, one entry: buckets = max(4, next power of two of 2) = 4, 4 × (8 + 1) = 36.
+    let mut map: HashMap<u32, u32> = HashMap::new();
+    boundary(&g, 36, || {
+        map.clear();
+        m.try_hash_insert(&mut map, 1, 2)
+    });
+    assert_eq!(map.get(&1), Some(&2));
+    let mut other: HashMap<u32, u32> = HashMap::new();
+    g.room(35);
+    assert_eq!(m.try_hash_insert(&mut other, 1, 2).map(|_| ()), refused(36));
+    assert!(
+        other.is_empty() && other.capacity() == 0,
+        "unchanged on refusal"
+    );
+    // Within capacity: nothing is checked, even past S.
+    let cap = map.capacity();
+    assert!(cap >= 2, "{cap}");
+    g.set(usize::MAX);
+    assert_eq!(m.try_hash_insert(&mut map, 2, 3), Ok(None));
+    assert_eq!(m.try_hash_insert(&mut map, 2, 4), Ok(Some(3)));
+}
+
+#[test]
+fn soft_cap_boundary_try_hash_reserve() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // 5 entries: buckets = next power of two of 10 = 16, 16 × (2 + 1) = 48 bytes.
+    let mut map: HashMap<u8, u8> = HashMap::new();
+    boundary(&g, 48, || m.try_hash_reserve(&mut map, 5));
+    assert!(map.capacity() >= 5);
+}
+
+// std's refusal: with no gauge every check passes, so these reach `try_reserve*` and must come
+// back as `Alloc`. A helper that checked and then allocated infallibly would panic here.
+// `Vec<u16>` of `isize::MAX` elements is past `isize::MAX` bytes, which std refuses as a
+// capacity overflow before calling the allocator.
+
+#[test]
+fn std_refusal_try_with_capacity() {
+    let m = Meter::new();
+    assert_eq!(
+        m.try_with_capacity::<u16>(BIG).map(|_| ()),
+        Err(MemError::Alloc)
+    );
+}
+
+#[test]
+fn std_refusal_try_reserve() {
+    let m = Meter::new();
+    let mut v: Vec<u16> = Vec::new();
+    assert_eq!(m.try_reserve(&mut v, BIG), Err(MemError::Alloc));
+    let mut w: Vec<u16> = vec![1, 2];
+    assert_eq!(m.try_reserve(&mut w, BIG), Err(MemError::Alloc));
+    assert_eq!(w, [1, 2]);
+}
+
+#[test]
+fn std_refusal_try_filled() {
+    let m = Meter::new();
+    assert_eq!(m.try_filled(1u16, BIG).map(|_| ()), Err(MemError::Alloc));
+}
+
+#[test]
+fn std_refusal_try_collect() {
+    let m = Meter::new();
+    let it = std::iter::repeat_n(0u16, BIG);
+    assert_eq!(m.try_collect(it).map(|_| ()), Err(MemError::Alloc));
+}
+
+#[test]
+fn std_refusal_try_hash_reserve() {
+    let m = Meter::new();
+    let mut map: HashMap<u8, u8> = HashMap::new();
+    assert_eq!(m.try_hash_reserve(&mut map, BIG), Err(MemError::Alloc));
+}
+
+#[test]
+fn size_overflow_is_overflow() {
+    let m = Meter::new();
+    assert_eq!(
+        m.try_with_capacity::<u32>(usize::MAX).map(|_| ()),
+        Err(MemError::Overflow)
+    );
+    let mut v: Vec<u8> = vec![1];
+    assert_eq!(m.try_reserve(&mut v, usize::MAX), Err(MemError::Overflow));
+    let mut map: HashMap<u8, u8> = HashMap::new();
+    map.insert(1, 1);
+    assert_eq!(
+        m.try_hash_reserve(&mut map, usize::MAX),
+        Err(MemError::Overflow)
+    );
+}
+
+#[test]
+fn display() {
+    let cases = [
+        (
+            MemError::SoftCap { requested: 7 },
+            "memory: soft cap reached (7 bytes requested)",
+        ),
+        (MemError::Alloc, "memory: allocation refused"),
+        (MemError::Overflow, "memory: size overflow"),
+    ];
+    for (e, text) in cases {
+        assert_eq!(e.to_string(), text);
+    }
+    assert_eq!(
+        AlreadyInstalled.to_string(),
+        "memory gauge already installed"
+    );
+}
