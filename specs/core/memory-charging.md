@@ -28,18 +28,22 @@ refuse (item 1).
    is larger. The sum saturates at `usize::MAX`, so an overflow is refused, never wrapped.
    `reserved` is the sum of live reservations (item 3).
 3. **`admit(bytes) -> Result<Reservation, MemError>`:** checks `bytes` (item 2) and adds them to
-   `reserved` in one atomic compare-and-swap, so two `admit` calls on different threads can't
-   both pass on the same room. That holds only between `admit` calls: `check`, `checkpoint`
-   and the helpers of item 5 read the counted and reserved bytes without reserving, so a
-   helper's check racing another thread's check or `admit` can pass on the same room, and
-   both then allocate, past `S` by up to the smaller request. ADR 0017 §2 gives such races
-   the 128 MiB margin, which bounds only small requests; code that allocates large buffers
-   on several threads at once (none today) takes an `admit` reservation for them first.
-   The `Reservation` (`#[must_use]`) holds them until it is dropped, then subtracts exactly
+   `reserved` with a compare-and-swap on the reserved total, retrying with a fresh check when
+   another thread changed the total first. That keeps the reserved total exact; it doesn't make
+   the check and the reservation one step. The gauge's count is read before the swap, so bytes
+   allocated between that read and the swap (by another thread, with or without a reservation
+   of its own taken and released meanwhile) aren't seen: an `admit` racing other threads can
+   pass `S` by up to its own request (`stale_gauge_lets_admit_pass_s_by_its_request`). The same
+   holds for `check`, `checkpoint` and the helpers of item 5, which read the counted and
+   reserved bytes without reserving: a helper's check racing another thread can pass `S` by up
+   to its request. ADR 0017 §2 gives such races the 128 MiB margin, which bounds only small
+   requests; no code allocates on several threads today, and code that later does is a P8
+   reviewer check.
+   The `Reservation` (`#[must_use]`) holds the bytes until it is dropped, then subtracts exactly
    them. The reserved total is an exact sum: an `admit` that would overflow it returns
    `MemError::Overflow` and reserves nothing. A reservation is not drawn down while the code
    it admits allocates (ADR 0017 §2: the bytes count twice during the call, which can refuse a
-   call early but never let one past `S`).
+   call early).
 4. **`checkpoint() -> Result<(), MemError>`:** a check of 0 bytes: it fails once the counted and
    reserved bytes alone pass `S`. Input loops that allocate call it (P8; the callers come in
    tasks 4 and 5).
@@ -52,14 +56,20 @@ refuse (item 1).
    | `try_with_capacity::<T>(n) -> Vec<T>` | `n × size_of::<T>()` | `try_reserve_exact(n)` |
    | `try_reserve(&mut Vec<T>, additional)` | the growth in bytes: `(new_cap − capacity) × size_of::<T>()`, nothing when `len + additional ≤ capacity` | `try_reserve_exact` to `new_cap` |
    | `try_push(&mut Vec<T>, x)` | `try_reserve(v, 1)` | `push` into reserved room |
-   | `try_extend_from_slice(&mut Vec<T>, &[T])` | `try_reserve(v, s.len())` | `extend_from_slice` into reserved room |
-   | `try_filled(x, n) -> Vec<T>` | `try_with_capacity(n)` | `resize(n, x)` into reserved room |
+   | `try_extend_from_slice(&mut Vec<T>, &[T])`, `T: Copy` | `try_reserve(v, s.len())` | `extend_from_slice` into reserved room |
+   | `try_filled(x, n) -> Vec<T>`, `T: Copy` | `try_with_capacity(n)` | `resize(n, x)` into reserved room |
    | `try_collect(iter) -> Vec<T>` | `try_with_capacity(lower size hint)`, then `try_push` per item | as those |
    | `try_box(x) -> Box<T>` | `size_of::<T>()` | `Box::new` (std has no stable fallible `Box`) |
    | `try_arc(x) -> Arc<T>` | `size_of::<T>() + 2 × size_of::<usize>()` (the two counts) | `Arc::new` (no stable fallible `Arc`) |
    | `try_btree_insert(&mut BTreeMap, k, v) -> Option<V>` | one internal node: `11 × (size_of::<K>() + size_of::<V>()) + 13 × size_of::<usize>()` | `insert` (no fallible B-tree API) |
    | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4, all saturating (an estimate only makes a refusal likelier) | `HashMap::try_reserve` |
    | `try_hash_insert(&mut HashMap, k, v) -> Option<V>` | `try_hash_reserve(map, 1)` | `insert` into reserved room |
+
+   **Copies, not clones.** The two helpers that duplicate elements take `T: Copy`: a `Clone`
+   element (a `Vec<u8>`, say) would allocate its own payload once per copy, outside the check.
+   A deep copy of an owning value goes through these helpers one level down (a
+   `try_extend_from_slice` per payload), and a `clone` of input-sized data outside them is a
+   P8 reviewer check (ADR 0017 §3).
 
    **Growth** (`try_reserve`): when `len + additional` passes the capacity, the new capacity is
    the largest of `len + additional`, twice the capacity (saturating), and std's minimum
@@ -157,8 +167,9 @@ more there; no test runs on wasm32 yet.
 
 ## Performance
 Per check: a read of the gauge's `OnceLock` and a load of the reserved total, plus the gauge's
-`counted()` when one is installed; one compare-and-swap per `admit` and per release (a retry
-when another thread changed the total first). Growth is amortized as std's.
+`counted()` and `hard_cap()` when one is installed. An `admit` makes one check per attempt and
+one compare-and-swap per attempt that passes it (a refused `admit` makes none; a swap that
+loses to another thread retries); a release is one atomic update. Growth is amortized as std's.
 
 ## Tests
 Unit tests in `crates/jpdf-mem/src/tests.rs` with a fake gauge on a local `Meter` (item 6), named

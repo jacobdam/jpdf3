@@ -2,6 +2,7 @@
 
 use super::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicBool;
 
 /// `H`, not a multiple of the margin, so a check against `H` or the margin alone fails.
 const H: usize = 209_715_207; // 200 MiB + 7
@@ -153,21 +154,25 @@ fn concurrent_admits_never_pass_soft_cap() {
     let g = Fake::new(H);
     let m = meter(&g);
     g.room(50);
-    // A barrier releases the 8 threads together, and 200 runs give a load-check-store admit
-    // many chances to let a sixth one through.
+    // A start gate releases the 8 threads together, and 200 runs give a load-check-store admit
+    // many chances to let a sixth one through. The gate opens after the spawn loop whatever it
+    // returned, so a refused spawn fails the test instead of leaving started threads waiting.
     for run in 0..200 {
-        let start = std::sync::Barrier::new(8);
+        let go = AtomicBool::new(false);
         let held: Vec<Reservation<'_>> = std::thread::scope(|s| {
             let hs: Vec<_> = (0..8)
                 .map(|_| {
-                    s.spawn(|| {
-                        start.wait();
+                    std::thread::Builder::new().spawn_scoped(s, || {
+                        while !go.load(Ordering::SeqCst) {
+                            std::thread::yield_now();
+                        }
                         m.admit(10)
                     })
                 })
                 .collect();
+            go.store(true, Ordering::SeqCst);
             hs.into_iter()
-                .filter_map(|h| h.join().expect("join").ok())
+                .filter_map(|h| h.expect("spawn").join().expect("join").ok())
                 .collect()
         });
         assert_eq!(held.len(), 5, "run {run}");
@@ -175,6 +180,45 @@ fn concurrent_admits_never_pass_soft_cap() {
         drop(held);
         assert_eq!(m.reserved(), 0, "run {run}");
     }
+}
+
+/// A gauge whose count grows by `bump` right after its first read, as if another thread
+/// allocated between an `admit`'s check and its swap (spec item 3, S2.1 of PR #551).
+struct Stale {
+    counted: AtomicUsize,
+    bump: AtomicUsize,
+}
+
+impl Gauge for Stale {
+    fn counted(&self) -> usize {
+        let now = self.counted.load(Ordering::SeqCst);
+        let bump = self.bump.swap(0, Ordering::SeqCst);
+        self.counted
+            .store(now.saturating_add(bump), Ordering::SeqCst);
+        now
+    }
+    fn hard_cap(&self) -> usize {
+        H
+    }
+}
+
+#[test]
+fn stale_gauge_lets_admit_pass_s_by_its_request() {
+    // 10 bytes of room; another thread's 10-byte allocation lands after the admit's read.
+    let g = Stale {
+        counted: AtomicUsize::new(S.checked_sub(10).expect("room")),
+        bump: AtomicUsize::new(10),
+    };
+    let m = Meter::new();
+    m.install(&g).expect("install");
+    let r = m.admit(10).expect("the read saw 10 bytes of room");
+    // Now counted = S and reserved = 10: past S by exactly the admitted request, no more.
+    assert_eq!(m.checkpoint(), refused(0));
+    assert_eq!(g.counted.load(Ordering::SeqCst), S);
+    assert_eq!(m.reserved(), 10);
+    drop(r);
+    assert_eq!(m.check(0), Ok(()));
+    assert_eq!(m.check(1), refused(1));
 }
 
 #[test]

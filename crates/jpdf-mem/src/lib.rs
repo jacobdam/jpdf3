@@ -252,15 +252,16 @@ impl<'g> Meter<'g> {
         Ok(())
     }
 
-    /// Appends `s` after making room for it.
-    pub fn try_extend_from_slice<T: Clone>(&self, v: &mut Vec<T>, s: &[T]) -> Result<(), MemError> {
+    /// Appends `s` after making room for it. `T: Copy`, so no element owns memory the check
+    /// didn't see (a `Clone` element would allocate its payload per copy).
+    pub fn try_extend_from_slice<T: Copy>(&self, v: &mut Vec<T>, s: &[T]) -> Result<(), MemError> {
         self.try_reserve(v, s.len())?;
         v.extend_from_slice(s);
         Ok(())
     }
 
     /// `n` copies of `x` (the fallible `vec![x; n]`).
-    pub fn try_filled<T: Clone>(&self, x: T, n: usize) -> Result<Vec<T>, MemError> {
+    pub fn try_filled<T: Copy>(&self, x: T, n: usize) -> Result<Vec<T>, MemError> {
         let mut v = self.try_with_capacity(n)?;
         v.resize(n, x);
         Ok(v)
@@ -383,12 +384,12 @@ pub fn try_push<T>(v: &mut Vec<T>, x: T) -> Result<(), MemError> {
 }
 
 /// [`Meter::try_extend_from_slice`] on the global meter.
-pub fn try_extend_from_slice<T: Clone>(v: &mut Vec<T>, s: &[T]) -> Result<(), MemError> {
+pub fn try_extend_from_slice<T: Copy>(v: &mut Vec<T>, s: &[T]) -> Result<(), MemError> {
     GLOBAL.try_extend_from_slice(v, s)
 }
 
 /// [`Meter::try_filled`] on the global meter.
-pub fn try_filled<T: Clone>(x: T, n: usize) -> Result<Vec<T>, MemError> {
+pub fn try_filled<T: Copy>(x: T, n: usize) -> Result<Vec<T>, MemError> {
     GLOBAL.try_filled(x, n)
 }
 
