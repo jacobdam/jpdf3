@@ -150,7 +150,8 @@ against main (3fa1f9b). It adds:
   `mod sys;`, `pub use sys::CappedAlloc;`, then only `pub use safe::...;` re-exports; `src/safe.rs`
   must exist (and `src/safe/mod.rs` must not); every other `.rs` file in the crate, in any
   directory but the crate's own top-level `target/`, must start with `#![forbid(unsafe_code)]`
-  (after `//` comment lines); and no symlinks. Everything but `sys.rs` then compiles under
+  (after `//` comment lines, which end at `\n` only, as in Rust: a `\r`, form feed or U+2028
+  doesn't end one, PR #553 R3.1); and no symlinks. Everything but `sys.rs` then compiles under
   `forbid`, which no `allow` inside it can lift (E0453): not one in a file mounted with
   `#[path]` or `#[cfg_attr(..., path = ...)]` from anywhere, nor in text pulled in by `include!`
   under any name or spelling, nor in a macro from another crate expanded there. A text scan
@@ -487,8 +488,11 @@ tested. Cases, each with its near miss:
   `pub use` of another module; `pub use safe::*;` and `pub use safe::{A, B};` pass. A `.rs` file
   without `#![forbid(unsafe_code)]` first is reported in `src/safe/`, `tests/`, `tests/t/`,
   `examples/`, `benches/`, `src/bin/`, `src/build/`, `src/target/` and `src/dist/`, and so is
-  one with the attribute after a `use`, after a block comment, or as `deny`; one with `//!`
-  lines before it passes, and a file in the crate's own top-level `target/` is not checked. A
+  one with the attribute after a `use`, after a block comment, or as `deny`, and one whose
+  attribute follows `//` or `//!` on the same line after any of `\r`, `\x0b`, `\x0c`, `\x1c` to
+  `\x1e`, `\x85`, U+2028 or U+2029 (in `tests/t.rs`, `safe.rs` and `src/main.rs`; R3.1); one with
+  `//!` lines before it, or with CRLF line ends, passes, and a file in the crate's own top-level
+  `target/` is not checked. A
   missing `safe.rs`, a `src/safe/mod.rs`, a file symlink and a directory symlink are reported;
 - each `_ALLOC_BAD` token added to `sys.rs` is reported by name, and the same tokens in a
   comment or a string, or as parts of longer words (`external`, `module`), are not;
@@ -512,9 +516,9 @@ tested. Cases, each with its near miss:
 
 | Run | Result |
 |---|---|
-| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 135/135 pass |
-| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/135 pass: the cases that are reported today too; the base tree and every case that needs the exception, or one of its new messages, fail on purpose |
-| 57 hand mutants of the proposed `policy.py` (the protected-list condition, the form check's call, the line cap and its `>`, the line-keeping strip, `deny` against `allow`/`forbid`, the lint equality, each manifest term and each target kind, the `allow` exemption, the `unsafe impl` count, each part of `_ALLOC_OK`, the root attribute both ways, each `_ALLOC_BAD` alternative, the structure check's call, each fixed `lib.rs` line, their order, the re-export pattern and its full match, both `safe.rs` terms, the `target/` pruning, the symlink check, the forbid-first test and the comment-line rule) | 57/57 make `test-policy.py` fail |
+| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 172/172 pass |
+| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/172 pass: the cases that are reported today too; the base tree and every case that needs the exception, or one of its new messages, fail on purpose |
+| 58 hand mutants of the proposed `policy.py` (the protected-list condition, the form check's call, the line cap and its `>`, the line-keeping strip, `deny` against `allow`/`forbid`, the lint equality, each manifest term and each target kind, the `allow` exemption, the `unsafe impl` count, each part of `_ALLOC_OK`, the root attribute both ways, each `_ALLOC_BAD` alternative, the structure check's call, each fixed `lib.rs` line, their order, the re-export pattern and its full match, both `safe.rs` terms, the `target/` pruning, the symlink check, the forbid-first test, the comment-line rule and its `\n`-only split) | 58/58 make `test-policy.py` fail |
 | `ops/judge/selftest.py`'s `policy_unit` (and the `signed_unit` it calls) from a scratch copy of `ops/judge/` holding the proposed `policy.py` and `protected.txt` | no failures (the full self-test needs `numpy`, which this machine's Pythons lack; the live self-test stops at the same `diff_fraction` import) |
 | the proposed and today's `policy.py` on this branch's tree (PR 1's tree is this one plus the judge files) | PASS, both |
 | `.claude/hooks/guard.py --selftest` from a scratch copy with the diff of section 2, and the proposed `protected.txt` | 215/215 pass; with today's `protected.txt` it fails `PROTECTED differs from ops/judge/protected.txt`, as it should |
@@ -535,8 +539,8 @@ Task 7 no longer writes the `GlobalAlloc` impl: the owner's PR 2 has it, with `n
 tests ADR 0017's Verification lists: a `harness = false` integration test installs
 `CappedAlloc` with `#[global_allocator]`, which needs no `unsafe`, and counts `Vec` and `Box`
 allocations exactly; `try_reserve` past the cap returns an error, which is how "refusal at
-`H` + 1 byte while `H` passes" is reached without `unsafe`. Its files start with
-`#![forbid(unsafe_code)]` first in every new Rust file (section 3). A change it needs in
+`H` + 1 byte while `H` passes" is reached without `unsafe`. Every new Rust file of it starts
+with `#![forbid(unsafe_code)]` (section 3). A change it needs in
 `sys.rs` or in `lib.rs`'s fixed lines is a new proposal.
 
 ## Risk if not applied

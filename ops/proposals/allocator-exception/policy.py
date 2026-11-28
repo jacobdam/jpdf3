@@ -230,8 +230,10 @@ def check_alloc_unsafe(src: str, r: Report) -> None:
 
 
 def code_lines(text: str) -> list[str]:
-    """The stripped lines of `text` that are neither blank nor `//` comments."""
-    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("//")]
+    """The stripped lines of `text` that are neither blank nor `//` comments. Lines end at "\n" only,
+    as a Rust `//` comment does: splitlines() also breaks at \r, \f, U+2028 and others, which would
+    let a comment hide the line after the separator from rustc but not from this check."""
+    return [line.strip() for line in text.split("\n") if line.strip() and not line.strip().startswith("//")]
 
 
 def check_alloc_crate(root: Path, r: Report) -> None:

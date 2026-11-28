@@ -203,6 +203,15 @@ def main() -> None:
     fails("forbid after a block comment", b.set(t, "/* x */\n#![forbid(unsafe_code)]\n"), f"{t}: {first}")
     fails("deny instead of forbid", b.set(t, "#![deny(unsafe_code)]\n"), f"{t}: {first}")
     fails("an empty .rs file", b.set(t, ""), f"{t}: {first}")
+    # A Rust `//` comment ends only at "\n": a forbid after another line separator is part of the comment
+    # (PR #553 R3.1).
+    for sep in "\r \x0b \x0c \x1c \x1d \x1e \x85 \u2028 \u2029".split(" "):
+        hidden = f"//{sep}#![forbid(unsafe_code)]\n{trick}"
+        for rel in (t, SAFE, "crates/jpdf-alloc/src/main.rs"):
+            fails(f"forbid hidden in a comment by U+{ord(sep):04X} in {rel}", b.set(rel, hidden), f"{rel}: {first}")
+        fails(f"forbid hidden in a //! comment by U+{ord(sep):04X}", b.set(t, f"//! doc{sep}#![forbid(unsafe_code)]\n"),
+              f"{t}: {first}")
+    passes("CRLF line ends (near miss)", b.set(t, "//! doc\r\n#![forbid(unsafe_code)]\r\npub fn f() {}\r\n"))
     passes("forbid after //! lines (near miss)", b.set(t, "//! doc\n\n// note\n#![forbid(unsafe_code)]\n"))
     passes("the crate's own target/ is not checked (near miss)", b.set("crates/jpdf-alloc/target/x.rs", "fn f() {}\n"))
     passes("a .txt file (near miss: only forbid scopes can mount it)", b.set("crates/jpdf-alloc/src/e.txt", evil))
