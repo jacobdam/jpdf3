@@ -1,7 +1,7 @@
 //! jpdf-mem — the one fallible charging path for runtime-sized allocations (ADR 0017 §2,
 //! docs/PRINCIPLES.md P8; specs/core/memory-charging.md).
 //!
-//! Every helper checks its request against the soft cap `S = H − SOFT_CAP_MARGIN` of an
+//! Every helper admits its request (one at a time, under a lock) against the soft cap `S = H − SOFT_CAP_MARGIN` of an
 //! installed [`Gauge`] (the counted bytes plus live reservations plus the request), then
 //! allocates, through std's fallible API where one exists. With no gauge installed every check
 //! passes and only std's `try_reserve` can refuse.
@@ -229,7 +229,7 @@ impl<'g> Meter<'g> {
         }
     }
 
-    /// Grows `v`'s capacity to `new_cap` if it is smaller, checking the growth in bytes.
+    /// Grows `v`'s capacity to `new_cap` if it is smaller, admitting the growth in bytes.
     fn grow_to<T>(&self, v: &mut Vec<T>, new_cap: usize) -> Result<(), MemError> {
         let growth = match new_cap.checked_sub(v.capacity()) {
             Some(g) if g > 0 => g,
@@ -295,13 +295,13 @@ impl<'g> Meter<'g> {
         Ok(v)
     }
 
-    /// Boxes `x` after checking `size_of::<T>()` (std has no stable fallible `Box`).
+    /// Boxes `x` after admitting `size_of::<T>()` (std has no stable fallible `Box`).
     pub fn try_box<T>(&self, x: T) -> Result<Box<T>, MemError> {
         let _held = self.admit(size_of::<T>())?;
         Ok(Box::new(x))
     }
 
-    /// `Arc::new(x)` after checking `T` plus its two counts (no stable fallible `Arc`).
+    /// `Arc::new(x)` after admitting `T` plus its two counts (no stable fallible `Arc`).
     pub fn try_arc<T>(&self, x: T) -> Result<Arc<T>, MemError> {
         let bytes = size_of::<T>()
             .checked_add(size_of::<[usize; 2]>())
@@ -310,7 +310,7 @@ impl<'g> Meter<'g> {
         Ok(Arc::new(x))
     }
 
-    /// `map.insert(k, v)` after checking one internal node (no fallible B-tree API).
+    /// `map.insert(k, v)` after admitting one internal node (no fallible B-tree API).
     pub fn try_btree_insert<K: Ord, V>(
         &self,
         map: &mut BTreeMap<K, V>,
@@ -321,7 +321,7 @@ impl<'g> Meter<'g> {
         Ok(map.insert(k, v))
     }
 
-    /// Room for `additional` more entries. When the map must grow, checks an estimate of the
+    /// Room for `additional` more entries. When the map must grow, admits an estimate of the
     /// new table (saturating): `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power
     /// of two of `2 × (len + additional)`, at least 4.
     pub fn try_hash_reserve<K: Eq + Hash, V, S: BuildHasher>(

@@ -28,17 +28,23 @@ refuse (item 1).
    is larger. The sum saturates at `usize::MAX`, so an overflow is refused, never wrapped.
    `reserved` is the sum of live reservations (item 3).
 3. **`admit(bytes) -> Result<Reservation, MemError>`:** checks `bytes` (item 2) and adds them to
-   `reserved` with a compare-and-swap on the reserved total, retrying with a fresh check when
-   another thread changed the total first. That keeps the reserved total exact; it doesn't make
-   the check and the reservation one step. The gauge's count is read before the swap, so bytes
-   allocated between that read and the swap (by another thread, with or without a reservation
-   of its own taken and released meanwhile) aren't seen: an `admit` racing other threads can
-   pass `S` by up to its own request (`stale_gauge_lets_admit_pass_s_by_its_request`). The same
-   holds for `check`, `checkpoint` and the helpers of item 5, which read the counted and
-   reserved bytes without reserving: a helper's check racing another thread can pass `S` by up
-   to its request. ADR 0017 §2 gives such races the 128 MiB margin, which bounds only small
-   requests; no code allocates on several threads today, and code that later does is a P8
-   reviewer check.
+   `reserved`. Admissions run one at a time: a lock in the meter covers the gauge read, the
+   check and the reservation, so two `admit` calls never pass on the same room, even when a
+   reservation is taken and released between another admit's read and its reservation
+   (`admits_never_pass_on_the_same_room`). The lock guards no data, so a poisoned lock is
+   taken as it is. Releases don't take it: they only lower the total, and a compare-and-swap
+   that loses to one retries with the lower value. The helpers of item 5 admit their request
+   and hold the reservation while they allocate (`helpers_hold_their_reservation_while_allocating`),
+   so concurrent helpers never pass on the same room either: once a helper's allocation
+   returns, the gauge counts it (task 7's allocator counts synchronously) and the reservation
+   drops; until then it counts twice, which can refuse another call early.
+   **What the lock can't see:** bytes allocated outside this crate (std internals, code not yet
+   migrated, a backend past its admission) between an admit's gauge read and its reservation.
+   Each such window lets that admit pass `S` by up to its own request; overlapping windows on
+   several threads add up, by up to the sum of the requests admitted in them
+   (`allocation_outside_the_path_passes_s_by_one_request`). These are the allocations ADR 0017
+   §2 gives the 128 MiB margin, and the measurement (task 8) checks it. `check` and
+   `checkpoint` take no lock and reserve nothing: they answer for the moment of their read.
    The `Reservation` (`#[must_use]`) holds the bytes until it is dropped, then subtracts exactly
    them. The reserved total is an exact sum: an `admit` that would overflow it returns
    `MemError::Overflow` and reserves nothing. A reservation is not drawn down while the code
@@ -48,10 +54,10 @@ refuse (item 1).
    reserved bytes alone pass `S`. Input loops that allocate call it (P8; the callers come in
    tasks 4 and 5).
 5. **Allocation helpers.** Each computes its request in bytes with checked arithmetic
-   (`MemError::Overflow` on overflow), checks it (item 2), then allocates; where std has a
+   (`MemError::Overflow` on overflow), admits it (item 3), allocates, then releases it; where std has a
    fallible API it uses it, and its refusal is `MemError::Alloc`:
 
-   | Helper | Request checked | Allocation |
+   | Helper | Request admitted | Allocation |
    |---|---|---|
    | `try_with_capacity::<T>(n) -> Vec<T>` | `n × size_of::<T>()` | `try_reserve_exact(n)` |
    | `try_reserve(&mut Vec<T>, additional)` | the growth in bytes: `(new_cap − capacity) × size_of::<T>()`, nothing when `len + additional ≤ capacity` | `try_reserve_exact` to `new_cap` |
@@ -65,8 +71,10 @@ refuse (item 1).
    | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4, all saturating (an estimate only makes a refusal likelier) | `HashMap::try_reserve` |
    | `try_hash_insert(&mut HashMap, k, v) -> Option<V>` | `try_hash_reserve(map, 1)` | `insert` into reserved room |
 
-   **Copies, not clones.** The two helpers that duplicate elements take `T: Copy`: a `Clone`
-   element (a `Vec<u8>`, say) would allocate its own payload once per copy, outside the check.
+   **Copies, not clones.** The two helpers that duplicate elements take `T: Copy` and copy with
+   `resize_with(n, || x)` and `extend(s.iter().copied())`, never calling `Clone`: a `Clone`
+   element (a `Vec<u8>`, say), or a `Copy` type with a hand-written `Clone`, would run its own
+   code once per copy, outside the check.
    A deep copy of an owning value goes through these helpers one level down (a
    `try_extend_from_slice` per payload), and a `clone` of input-sized data outside them is a
    P8 reviewer check (ADR 0017 §3).
@@ -149,6 +157,16 @@ Self-check:
   - A helper that charges length instead of the growth in capacity: caught by
     `soft_cap_boundary_try_reserve`, which sets the gauge so that the growth fits exactly and one
     byte less doesn't.
+  - A copy helper that calls `Clone` again (`resize`, `extend_from_slice`): no test, since one
+    needs a hand-written `Clone` on a `Copy` type, which the workspace's clippy run
+    (`-D warnings`, `non_canonical_clone_impl`) rejects; the code comments say why the
+    copying calls are what they are.
+  - A helper that checks instead of holding its reservation: caught for `try_btree_insert`
+    (its key's `Ord` runs inside the insert and records the reserved total); the `Vec`, `Box`
+    and `Arc` helpers run no caller code while they allocate, so nothing observes the hold
+    there, and they share `admit` with the tested path.
+  - A meter without the admission lock: caught by `admits_never_pass_on_the_same_room` (a
+    gauge that pauses the first admit's read until a second admit has had time to run).
   - Nothing here sees whether the gauge's `counted()` is true: that is `jpdf-alloc`'s tests
     (task 7) and the measurement (task 8).
 - **Filters, gates, parsers:** `install`'s once rule has a should-reject case (the second call)
@@ -166,13 +184,18 @@ Same on every target. On wasm32 (later) `usize` is 32 bits, so the checked arith
 more there; no test runs on wasm32 yet.
 
 ## Performance
-Per check: a read of the gauge's `OnceLock` and a load of the reserved total, plus the gauge's
-`counted()` and `hard_cap()` when one is installed. An `admit` makes one check per attempt and
-one compare-and-swap per attempt that passes it (a refused `admit` makes none; a swap that
-loses to another thread retries); a release is one atomic update. Growth is amortized as std's.
+A `check`: a load of the reserved total and a read of the gauge's `OnceLock`, plus the gauge's
+`counted()` and `hard_cap()` when one is installed. An `admit` takes the meter's lock, loads the
+reserved total once, then per attempt reads the gauge as a check does and, if the attempt passes,
+tries one weak compare-and-swap (an attempt refused by its check tries none; earlier attempts of
+the same call may have); a failed swap, because a release lowered the total or the weak swap
+failed spuriously, retries with the value it returned. A release is an atomic update loop that
+retries only while other threads change the total. Every growing allocation through item 5 pays
+one admission (so one lock); growth is amortized as std's, so a `try_push` loop takes it about
+log₂ n times.
 
 ## Tests
-Unit tests in `crates/jpdf-mem/src/tests.rs` with a fake gauge on a local `Meter` (item 6), named
+Unit tests in `crates/jpdf-mem/src/tests.rs` with fake gauges on local meters (item 6), named
 in Limits above; `crates/jpdf-mem/tests/global.rs` checks the global meter in one test: checks
 pass and std refuses before any install, the first install succeeds, the second returns
 `AlreadyInstalled`, and the free functions then refuse at `S + 1` and pass at `S`.
