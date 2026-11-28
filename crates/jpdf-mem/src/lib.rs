@@ -12,7 +12,7 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// The bytes between the soft cap `S` and the hard cap `H` (128 MiB, ADR 0017 §2): room for
 /// allocations that don't pass through this crate, so the allocator's own refusal at `H` is
@@ -101,6 +101,9 @@ impl Drop for Reservation<'_> {
 pub struct Meter<'g> {
     gauge: OnceLock<&'g dyn Gauge>,
     reserved: AtomicUsize,
+    /// Serializes admissions: the gauge read, the check and the reservation are one step
+    /// against every other `admit` (spec item 3).
+    admitting: Mutex<()>,
 }
 
 impl fmt::Debug for Meter<'_> {
@@ -146,6 +149,7 @@ impl<'g> Meter<'g> {
         Self {
             gauge: OnceLock::new(),
             reserved: AtomicUsize::new(0),
+            admitting: Mutex::new(()),
         }
     }
 
@@ -190,8 +194,18 @@ impl<'g> Meter<'g> {
         self.check(0)
     }
 
-    /// Checks `bytes` and reserves them in one compare-and-swap, until the reservation drops.
+    /// Checks `bytes` and reserves them until the reservation drops. Admissions run one at a
+    /// time (a lock over the gauge read, the check and the reservation), so two admits never
+    /// pass on the same room; an allocation outside this crate between the read and the
+    /// reservation is not seen (spec item 3).
     pub fn admit(&self, bytes: usize) -> Result<Reservation<'_>, MemError> {
+        // A poisoned lock guards no data (`()`), so it is taken as it is.
+        let _one_at_a_time = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Under the lock only releases change the total (they lower it), so a lost swap
+        // retries with the lower value.
         let mut current = self.reserved();
         loop {
             let next = current.checked_add(bytes).ok_or(MemError::Overflow)?;
@@ -221,7 +235,7 @@ impl<'g> Meter<'g> {
             Some(g) if g > 0 => g,
             _ => return Ok(()),
         };
-        self.check(bytes_of::<T>(growth)?)?;
+        let _held = self.admit(bytes_of::<T>(growth)?)?;
         let additional = new_cap.checked_sub(v.len()).ok_or(MemError::Overflow)?;
         v.try_reserve_exact(additional).map_err(|_| MemError::Alloc)
     }
@@ -252,18 +266,21 @@ impl<'g> Meter<'g> {
         Ok(())
     }
 
-    /// Appends `s` after making room for it. `T: Copy`, so no element owns memory the check
-    /// didn't see (a `Clone` element would allocate its payload per copy).
+    /// Appends `s` after making room for it. `T: Copy`, copied without calling `Clone`, so no
+    /// element owns memory the check didn't see.
     pub fn try_extend_from_slice<T: Copy>(&self, v: &mut Vec<T>, s: &[T]) -> Result<(), MemError> {
         self.try_reserve(v, s.len())?;
-        v.extend_from_slice(s);
+        // `copied`, not `extend_from_slice`: a `Copy` type may still have a custom `Clone`,
+        // which `extend_from_slice` would call.
+        v.extend(s.iter().copied());
         Ok(())
     }
 
     /// `n` copies of `x` (the fallible `vec![x; n]`).
     pub fn try_filled<T: Copy>(&self, x: T, n: usize) -> Result<Vec<T>, MemError> {
         let mut v = self.try_with_capacity(n)?;
-        v.resize(n, x);
+        // `resize_with` copies `x`; `resize` would call a custom `Clone`.
+        v.resize_with(n, || x);
         Ok(v)
     }
 
@@ -280,7 +297,7 @@ impl<'g> Meter<'g> {
 
     /// Boxes `x` after checking `size_of::<T>()` (std has no stable fallible `Box`).
     pub fn try_box<T>(&self, x: T) -> Result<Box<T>, MemError> {
-        self.check(size_of::<T>())?;
+        let _held = self.admit(size_of::<T>())?;
         Ok(Box::new(x))
     }
 
@@ -289,7 +306,7 @@ impl<'g> Meter<'g> {
         let bytes = size_of::<T>()
             .checked_add(size_of::<[usize; 2]>())
             .ok_or(MemError::Overflow)?;
-        self.check(bytes)?;
+        let _held = self.admit(bytes)?;
         Ok(Arc::new(x))
     }
 
@@ -300,7 +317,7 @@ impl<'g> Meter<'g> {
         k: K,
         v: V,
     ) -> Result<Option<V>, MemError> {
-        self.check(btree_node_bytes::<K, V>()?)?;
+        let _held = self.admit(btree_node_bytes::<K, V>()?)?;
         Ok(map.insert(k, v))
     }
 
@@ -325,7 +342,7 @@ impl<'g> Meter<'g> {
             .unwrap_or(usize::MAX)
             .max(4);
         let slot = size_of::<(K, V)>().saturating_add(1);
-        self.check(buckets.saturating_mul(slot))?;
+        let _held = self.admit(buckets.saturating_mul(slot))?;
         map.try_reserve(additional).map_err(|_| MemError::Alloc)
     }
 

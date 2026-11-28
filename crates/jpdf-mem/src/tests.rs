@@ -182,8 +182,8 @@ fn concurrent_admits_never_pass_soft_cap() {
     }
 }
 
-/// A gauge whose count grows by `bump` right after its first read, as if another thread
-/// allocated between an `admit`'s check and its swap (spec item 3, S2.1 of PR #551).
+/// A gauge whose count grows by `bump` right after its first read, as if code outside this
+/// crate allocated between an `admit`'s read and its reservation (spec item 3).
 struct Stale {
     counted: AtomicUsize,
     bump: AtomicUsize,
@@ -203,8 +203,8 @@ impl Gauge for Stale {
 }
 
 #[test]
-fn stale_gauge_lets_admit_pass_s_by_its_request() {
-    // 10 bytes of room; another thread's 10-byte allocation lands after the admit's read.
+fn allocation_outside_the_path_passes_s_by_one_request() {
+    // 10 bytes of room; a 10-byte allocation outside jpdf-mem lands after the admit's read.
     let g = Stale {
         counted: AtomicUsize::new(S.checked_sub(10).expect("room")),
         bump: AtomicUsize::new(10),
@@ -219,6 +219,112 @@ fn stale_gauge_lets_admit_pass_s_by_its_request() {
     drop(r);
     assert_eq!(m.check(0), Ok(()));
     assert_eq!(m.check(1), refused(1));
+}
+
+/// A gauge whose first read waits until another thread has started its own `admit` and had
+/// time to finish it (S2.1, S3.1 of PR #551).
+struct Paused {
+    counted: AtomicUsize,
+    armed: AtomicBool,
+    reading: AtomicBool,
+    other_started: AtomicBool,
+}
+
+impl Gauge for Paused {
+    fn counted(&self) -> usize {
+        let now = self.counted.load(Ordering::SeqCst);
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.reading.store(true, Ordering::SeqCst);
+            while !self.other_started.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            // Without the lock the other admit, its allocation and its release take
+            // microseconds; with it, the other admit waits here.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        now
+    }
+    fn hard_cap(&self) -> usize {
+        H
+    }
+}
+
+#[test]
+fn admits_never_pass_on_the_same_room() {
+    // 10 bytes of room. A pauses inside its gauge read. B admits 10, allocates them (the
+    // count grows by 10) and releases its reservation, so the reserved total is back to 0
+    // while B's bytes stay counted. Without the lock A would still pass on its stale read.
+    let g = Paused {
+        counted: AtomicUsize::new(S.checked_sub(10).expect("room")),
+        armed: AtomicBool::new(true),
+        reading: AtomicBool::new(false),
+        other_started: AtomicBool::new(false),
+    };
+    let m = Meter::new();
+    m.install(&g).expect("install");
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| m.admit(10));
+        while !g.reading.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        let b = s.spawn(|| {
+            g.other_started.store(true, Ordering::SeqCst);
+            let r = m.admit(10)?;
+            g.counted.fetch_add(10, Ordering::SeqCst);
+            drop(r);
+            Ok::<usize, MemError>(10)
+        });
+        (a.join().expect("join a"), b.join().expect("join b"))
+    });
+    // A's reservation is still held here, as its allocation would be.
+    assert_eq!(
+        a.as_ref().map(Reservation::bytes),
+        Ok(10),
+        "A read first and holds the lock"
+    );
+    assert_eq!(b, refused(10).map(|()| 0), "B sees A's reservation");
+    drop(a);
+    assert_eq!(m.reserved(), 0);
+}
+
+/// The meter of `helpers_hold_their_reservation_while_allocating`, and the reserved total its
+/// key's comparison saw (the comparison runs inside the insert, after the check).
+static DURING: Meter<'static> = Meter::new();
+static SEEN: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(PartialEq, Eq)]
+struct Spy(u8);
+
+impl PartialOrd for Spy {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Spy {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        SEEN.fetch_max(DURING.reserved(), Ordering::SeqCst);
+        self.0.cmp(&other.0)
+    }
+}
+
+/// A helper holds its reservation while it allocates, so a concurrent admit sees it, and
+/// releases it after.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn helpers_hold_their_reservation_while_allocating() {
+    let mut t = BTreeMap::new();
+    assert_eq!(
+        DURING.try_btree_insert(&mut t, Spy(1), ()).map(|_| ()),
+        Ok(())
+    );
+    assert_eq!(
+        DURING.try_btree_insert(&mut t, Spy(2), ()).map(|_| ()),
+        Ok(())
+    );
+    // One internal node of (Spy, ()): 11 × 1 + 0 + 13 × 8 = 115 bytes.
+    assert_eq!(SEEN.load(Ordering::SeqCst), 115);
+    assert_eq!(DURING.reserved(), 0, "released once inserted");
 }
 
 #[test]
