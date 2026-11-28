@@ -136,7 +136,8 @@ the #25 harness size formula, and the #317 filter-bucket test, which the templat
   edges from an empty corpus), so give each target a structure template like
   `jpdf_testgen::from_fuzz_chunks` (about 1000 edges), not just seeds in `xtask/src/fuzz.rs`
   ([journal](journal/2026-11-21.md), PR #58).
-- Proposing a `supply-chain/`, `deny.toml` or other pinned-config change → the judge's `policy` job copies those files from the base commit before it runs, so a PR's own copy is never checked: the owner's change lands on main first, and a dependent PR must be based on it (PR #444 R1.2, [journal](journal/2026-11-28/0304-304-backend-selection.md)).
+- Proposing a `supply-chain/`, `deny.toml` or other pinned-config change → the judge's `policy` job copies those files from the base commit before it runs, so a PR's own copy is never checked: the owner's change lands on main first, and a dependent PR must be based on it (PR #444 R1.2, [journal](journal/2026-11-28/0304-304-backend-selection.md)). The same holds for `ops/judge/` itself: a proposal that changes the policy and adds code only the new policy accepts is applied in two PRs, the rules first (PR #553 R1.3, [journal](journal/2026-11-28/2153-511-alloc-exception.md)).
+- Relaxing `forbid(unsafe_code)` to `deny` anywhere (a crate, an exception) → the judge's `.rs` text scan stops being enough: `#[path = "x.txt"]` and `include!` mount non-`.rs` files that compile under an `allow`, and `strip_rust` removes comments before strings, so a `"//"` in a string hides the rest of its line. Scan that crate's files raw, whatever their extension, and ban custom target `path`s (PR #553 R1.1, R1.2, [journal](journal/2026-11-28/2153-511-alloc-exception.md)).
 
 ## Specs & journeys
 - Writing journeys (append-only gates) → give every step one checkable result and a test

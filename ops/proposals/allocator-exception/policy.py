@@ -49,6 +49,11 @@ _ALLOC_BAD = re.compile(r"\bextern\b|\b(?:global_)?asm!|\bno_mangle\b|\bexport_n
 _ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
 _ALLOC_OK = re.compile(rf"unsafe\s+impl\s+GlobalAlloc\s+for\s+CappedAlloc\s*\{{|unsafe\s+fn\s+{_ALLOC_METHOD}\s*\("
                        rf"|unsafe\s*\{{\s*System\s*\.\s*{_ALLOC_METHOD}\s*\(\s*\w+(?:\s*,\s*\w+)*\s*,?\s*\)\s*\}}")
+# Every other file under the crate (any extension, raw text, nothing stripped: the crate only
+# denies unsafe_code, so a file it mounts or includes must not hold any of these anywhere).
+ALLOC_DIR = "crates/jpdf-alloc"
+ALLOC_DENY = "#![deny(unsafe_code)]"
+_ALLOC_RAW_BAD = re.compile(r"\bunsafe\b|#!?\s*\[\s*path\b|\binclude(?:_str|_bytes)?!")
 
 
 def strip_rust(src: str) -> str:
@@ -118,9 +123,10 @@ def check_packages(root: Path, wlints: dict, r: Report):
             want.get("rust", {}).pop("unsafe_code", None)
             if uc != "deny" or got != want:
                 r.add(f"{rel}: jpdf-alloc lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
+            targets = [t.get("lib", {}), *(x for k in ("bin", "test", "example", "bench") for x in t.get(k, []))]
             if "build" in t["package"] or (pdir / "build.rs").exists() or "proc-macro" in t.get("lib", {}) \
-                    or "path" in t.get("lib", {}):
-                r.add(f"{rel}: jpdf-alloc has no build script, no proc-macro and no [lib] path")
+                    or any(not isinstance(x, dict) or "path" in x for x in targets):
+                r.add(f"{rel}: jpdf-alloc has no build script, no proc-macro and no target `path`")
         elif in_bindings and lints and lints != {"workspace": True}:
             # Binding generators emit unsafe glue; only unsafe_code may be lowered to deny/allow.
             want = json.loads(json.dumps(wlints))
@@ -135,7 +141,7 @@ def check_packages(root: Path, wlints: dict, r: Report):
             continue
         roots = [pdir / "src/lib.rs", pdir / "src/main.rs", *sorted((pdir / "src/bin").glob("*.rs"))]
         for cr in roots:
-            attr = "#![deny(unsafe_code)]" if cr.relative_to(root).as_posix() == ALLOC_LIB and in_alloc \
+            attr = ALLOC_DENY if cr.relative_to(root).as_posix() == ALLOC_LIB and in_alloc \
                 else "#![forbid(unsafe_code)]"
             if cr.exists() and attr not in cr.read_text():
                 r.add(f"{cr.relative_to(root)}: missing {attr}")
@@ -161,7 +167,7 @@ def check_sources(root: Path, r: Report):
         code = strip_rust(src)
         alloc = rel == ALLOC_UNSAFE and is_protected(rel, protected_list())
         if alloc:
-            check_alloc_unsafe(code, r)
+            check_alloc_unsafe(src, r)
         for i, line in enumerate(code.splitlines(), 1):
             if _UNSAFE.search(line) and not alloc:
                 r.add(f"{rel}:{i}: `unsafe` is forbidden in first-party code")
@@ -190,10 +196,18 @@ def check_sources(root: Path, r: Report):
                 r.add(f"{f.relative_to(root)}:{i}: forbidden web API (eval/innerHTML/dangerouslySetInnerHTML)")
 
 
-def check_alloc_unsafe(code: str, r: Report) -> None:
+def strip_rust_lines(src: str) -> str:
+    """strip_rust, but each comment, string or char literal keeps its line breaks."""
+    def keep(text: str):
+        return lambda m: text + "\n" * m.group(0).count("\n")
+    return _CHAR.sub(keep("' '"), _STRING.sub(keep('""'), _COMMENT.sub(keep(" "), src)))
+
+
+def check_alloc_unsafe(src: str, r: Report) -> None:
     """The allocator exception's file (CONSTITUTION 3) holds a `GlobalAlloc` over `System` and its
     counters only: every `unsafe` in one of the _ALLOC_OK forms; no FFI, linker attributes, code
     inclusion, macros or modules; at most ALLOC_MAX_LINES non-blank lines of code."""
+    code = strip_rust_lines(src)
     lines = code.splitlines()
     for i, line in enumerate(lines, 1):
         for m in _ALLOC_BAD.finditer(line):
@@ -208,6 +222,33 @@ def check_alloc_unsafe(code: str, r: Report) -> None:
     n = sum(1 for line in lines if line.strip())
     if n > ALLOC_MAX_LINES:
         r.add(f"{ALLOC_UNSAFE}: {n} lines of code, over the allocator exception's {ALLOC_MAX_LINES}")
+
+
+def check_alloc_crate(root: Path, r: Report) -> None:
+    """Every file under crates/jpdf-alloc/ except sys.rs and the manifest, whatever its extension
+    (the crate only denies unsafe_code, so a file it mounts with #[path] or include! compiles
+    under an allow): no `unsafe`, #[path] or include! anywhere in its raw text, unsafe_code only in
+    lib.rs's own deny line or a forbid line, and no symlinks."""
+    top = root / ALLOC_DIR
+    if not top.exists():
+        return
+    for dp, dns, fns in os.walk(top):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        for name in [*dns, *fns]:
+            p = Path(dp) / name
+            rel = p.relative_to(root).as_posix()
+            if p.is_symlink():
+                r.add(f"{rel}: symlinks are not allowed in {ALLOC_DIR}")
+                continue
+            if name not in fns or rel in (ALLOC_UNSAFE, ALLOC_PKG):
+                continue
+            for i, line in enumerate(p.read_bytes().decode("utf-8", "replace").splitlines(), 1):
+                for m in _ALLOC_RAW_BAD.finditer(line):
+                    r.add(f"{rel}:{i}: `{m.group(0)}` is not allowed in {ALLOC_DIR} outside {ALLOC_UNSAFE}")
+                if "unsafe_code" in line and line.strip() != "#![forbid(unsafe_code)]" \
+                        and not (rel == ALLOC_LIB and line.strip() == ALLOC_DENY):
+                    r.add(f"{rel}:{i}: `unsafe_code` is allowed in {ALLOC_DIR} only as {ALLOC_LIB}'s {ALLOC_DENY} "
+                          f"or a #![forbid(unsafe_code)] line")
 
 
 def check_specs(root: Path, r: Report):
@@ -319,6 +360,7 @@ def main():
     wl = check_workspace(a.root, r)
     check_packages(a.root, wl, r)
     check_sources(a.root, r)
+    check_alloc_crate(a.root, r)
     check_specs(a.root, r)
     check_supply_chain(a.root, r)
     if a.deps:

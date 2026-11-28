@@ -12,6 +12,7 @@ files the owner commits are the files tested. Exit 0 when every case passes.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -40,12 +41,18 @@ def block(name: str) -> str:
 class Tree:
     """A fixture tree: path -> text. `run` writes it and runs the policy on it."""
 
-    def __init__(self, files: dict[str, str]):
+    def __init__(self, files: dict[str, str], links: dict[str, str] | None = None):
         self.files = dict(files)
+        self.links = dict(links or {})
 
     def set(self, path: str, text: str) -> "Tree":
-        t = Tree(self.files)
+        t = Tree(self.files, self.links)
         t.files[path] = text
+        return t
+
+    def link(self, path: str, target: str) -> "Tree":
+        t = Tree(self.files, self.links)
+        t.links[path] = target
         return t
 
     def edit(self, path: str, old: str, new: str) -> "Tree":
@@ -58,7 +65,7 @@ class Tree:
         return self.set(path, self.files[path] + text)
 
     def drop(self, path: str) -> "Tree":
-        t = Tree(self.files)
+        t = Tree(self.files, self.links)
         del t.files[path]
         return t
 
@@ -88,6 +95,9 @@ def run(args, tree: Tree, protected: str) -> tuple[int, str]:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
+    for rel, target in tree.links.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, root / rel)
     p = subprocess.run([sys.executable, "-I", str(judge / "policy.py"), "--root", str(root)],
                        capture_output=True, text=True, check=False)
     shutil.rmtree(d)
@@ -140,6 +150,36 @@ def main() -> None:
     fails("allow(unwrap_used) in sys.rs", b.append(SYS, "#[allow(clippy::unwrap_used)]\nfn g() {}\n"),
           "relaxing denied lint(s) ['unwrap_used']")
     passes("allow(unsafe_code) in sys.rs (near miss)", b.append(SYS, "#[allow(unsafe_code)]\nfn g() {}\n"))
+
+    # The rest of jpdf-alloc, scanned raw whatever the extension (PR #553 R1.1, R1.2).
+    evil = "#![allow(unsafe_code)]\npub fn g(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n"
+    raw = "is not allowed in crates/jpdf-alloc outside crates/jpdf-alloc/src/sys.rs"
+    only = "`unsafe_code` is allowed in crates/jpdf-alloc only as"
+    fails("#[path] module in lib.rs", b.append(LIB, '#[path = "evil.txt"]\nmod evil;\n')
+          .set("crates/jpdf-alloc/src/evil.txt", evil), f"{LIB}:9: `#[path` {raw}")
+    fails("the #[path] module's .txt file", b.append(LIB, '#[path = "evil.txt"]\nmod evil;\n')
+          .set("crates/jpdf-alloc/src/evil.txt", evil), f"crates/jpdf-alloc/src/evil.txt:3: `unsafe` {raw}")
+    fails("include! in lib.rs", b.append(LIB, 'include!("evil.txt");\n').set("crates/jpdf-alloc/src/evil.txt", evil),
+          f"{LIB}:9: `include!` {raw}")
+    fails("an allow(unsafe_code) in a .txt file", b.set("crates/jpdf-alloc/src/evil.txt", evil),
+          f"crates/jpdf-alloc/src/evil.txt:1: {only}")
+    trick = ('#[allow(unsafe_code, reason = "//")]\npub fn g(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n'
+             'const _: &str = "";\n')
+    fails("string-hidden unsafe in lib.rs", b.append(LIB, trick), f"{LIB}:11: `unsafe` {raw}")
+    fails("string-hidden allow in lib.rs", b.append(LIB, trick), f"{LIB}:9: {only}")
+    fails("string-hidden unsafe in tests/t.rs", b.set("crates/jpdf-alloc/tests/t.rs", trick),
+          f"crates/jpdf-alloc/tests/t.rs:3: `unsafe` {raw}")
+    fails("the word in a lib.rs comment", b.append(LIB, "// no unsafe here\n"), f"{LIB}:9: `unsafe` {raw}")
+    fails("deny(unsafe_code) in another file", b.set("crates/jpdf-alloc/tests/t.rs", "#![deny(unsafe_code)]\n"),
+          f"crates/jpdf-alloc/tests/t.rs:1: {only}")
+    fails("include_str! in a test", b.set("crates/jpdf-alloc/tests/t.rs", 'const S: &str = include_str!("x");\n'),
+          f"`include_str!` {raw}")
+    fails("a file symlink", b.link("crates/jpdf-alloc/src/l.rs", "../../x/src/lib.rs"),
+          "crates/jpdf-alloc/src/l.rs: symlinks are not allowed")
+    fails("a directory symlink", b.link("crates/jpdf-alloc/src/d", "../../x/src"),
+          "crates/jpdf-alloc/src/d: symlinks are not allowed")
+    passes("a .txt file without them (near miss)", b.set("crates/jpdf-alloc/src/notes.txt", "safe code only\n"))
+    passes("a symlink outside the crate (near miss)", b.link("crates/x/src/l.rs", "lib.rs"))
 
     # Banned tokens in sys.rs, each named; the same in comments, strings and longer words pass.
     bad = [
@@ -195,6 +235,14 @@ def main() -> None:
     passes("sys.rs at exactly 150 lines of code", b.append(SYS, pad))
     passes("150 lines of code plus comments and blank lines", b.append(SYS, pad + "// note\n\n" * 20 + "/* a\nb */\n"))
     fails("sys.rs at 151 lines of code", b.append(SYS, pad + "const _: () = ();\n"), "151 lines of code, over")
+    # The string's first and last lines are code (`const M: &str = ""` and `;`), its middle line isn't.
+    multi = pad[2 * len("const _: () = ();\n"):] + "/* a\nb\nc */\nconst M: &str = \"x\ny\nz\";\n"
+    passes("150 lines of code with a multi-line comment and string", b.append(SYS, multi))
+    fails("151 with a multi-line comment and string", b.append(SYS, multi + "const _: () = ();\n"),
+          "151 lines of code, over")
+    n = len(sys_src.splitlines())
+    fails("a bad token after a multi-line comment is reported at its line",
+          b.append(SYS, "/* a\nb\nc */\nmod m {}\n"), f"{SYS}:{n + 4}: `mod` is not allowed")
 
     # jpdf-alloc's manifest.
     cargo = b.files[PKG]
@@ -216,6 +264,10 @@ def main() -> None:
     fails("jpdf-alloc proc-macro", b.append(PKG, "\n[lib]\nproc-macro = true\n"), no_build)
     fails("jpdf-alloc [lib] path", b.append(PKG, '\n[lib]\npath = "src/other.rs"\n'), no_build)
     passes("jpdf-alloc [lib] name only (near miss)", b.append(PKG, '\n[lib]\nname = "jpdf_alloc"\n'))
+    for kind in ("bin", "test", "example", "bench"):
+        fails(f"jpdf-alloc [[{kind}]] path", b.append(PKG, f'\n[[{kind}]]\nname = "t"\npath = "../../docs/t.txt"\n'),
+              no_build)
+    passes("jpdf-alloc [[bin]] with only a name (near miss)", b.append(PKG, '\n[[bin]]\nname = "t"\n'))
     fails("ordinary crate with jpdf-alloc's lints", b.set("crates/x/Cargo.toml", cargo.replace("jpdf-alloc", "x")),
           "crates/x/Cargo.toml: must contain exactly `[lints] workspace = true`")
 
