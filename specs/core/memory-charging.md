@@ -40,11 +40,19 @@ refuse (item 1).
    drops; until then it counts twice, which can refuse another call early.
    **What the lock can't see:** bytes allocated outside this crate (std internals, code not yet
    migrated, a backend past its admission) between an admit's gauge read and its reservation.
-   Each such window lets that admit pass `S` by up to its own request; overlapping windows on
-   several threads add up, by up to the sum of the requests admitted in them
-   (`allocation_outside_the_path_passes_s_by_one_request`). These are the allocations ADR 0017
-   §2 gives the 128 MiB margin, and the measurement (task 8) checks it. `check` and
-   `checkpoint` take no lock and reserve nothing: they answer for the moment of their read.
+   The bytes past `S` are then those outside allocations plus at most the admitted request:
+   each admit adds at most its own size to the excess
+   (`allocation_outside_the_path_passes_s_by_one_request`: a 10-byte outside allocation and a
+   10-byte admit end exactly 10 past `S`). On one meter the windows don't overlap, since the
+   lock serializes them. The outside allocations are what ADR 0017 §2 gives the 128 MiB margin,
+   and the measurement (task 8) checks it. `check` and `checkpoint` take no lock and reserve
+   nothing: they read the reserved total and the gauge's count at two different instants, so
+   their answer is advisory and can match no single instant (a reservation taken and counted
+   bytes freed between the two reads can make a check pass that no instant would).
+   The guarantee between helpers rests on an order: `admit` loads the reserved total before it
+   reads the gauge, and a helper allocates before it releases, so a release the total misses
+   follows an allocation the gauge read counts. No test pins that order; a comment in `admit`
+   states it. A gauge runs under the lock and must not call back into a meter.
    The `Reservation` (`#[must_use]`) holds the bytes until it is dropped, then subtracts exactly
    them. The reserved total is an exact sum: an `admit` that would overflow it returns
    `MemError::Overflow` and reserves nothing. A reservation is not drawn down while the code
@@ -62,8 +70,8 @@ refuse (item 1).
    | `try_with_capacity::<T>(n) -> Vec<T>` | `n × size_of::<T>()` | `try_reserve_exact(n)` |
    | `try_reserve(&mut Vec<T>, additional)` | the growth in bytes: `(new_cap − capacity) × size_of::<T>()`, nothing when `len + additional ≤ capacity` | `try_reserve_exact` to `new_cap` |
    | `try_push(&mut Vec<T>, x)` | `try_reserve(v, 1)` | `push` into reserved room |
-   | `try_extend_from_slice(&mut Vec<T>, &[T])`, `T: Copy` | `try_reserve(v, s.len())` | `extend_from_slice` into reserved room |
-   | `try_filled(x, n) -> Vec<T>`, `T: Copy` | `try_with_capacity(n)` | `resize(n, x)` into reserved room |
+   | `try_extend_from_slice(&mut Vec<T>, &[T])`, `T: Copy` | `try_reserve(v, s.len())` | `extend(s.iter().copied())` into reserved room |
+   | `try_filled(x, n) -> Vec<T>`, `T: Copy` | `try_with_capacity(n)` | `resize_with(n, || x)` into reserved room |
    | `try_collect(iter) -> Vec<T>` | `try_with_capacity(lower size hint)`, then `try_push` per item | as those |
    | `try_box(x) -> Box<T>` | `size_of::<T>()` | `Box::new` (std has no stable fallible `Box`) |
    | `try_arc(x) -> Arc<T>` | `size_of::<T>() + 2 × size_of::<usize>()` (the two counts) | `Arc::new` (no stable fallible `Arc`) |
@@ -162,9 +170,10 @@ Self-check:
     (`-D warnings`, `non_canonical_clone_impl`) rejects; the code comments say why the
     copying calls are what they are.
   - A helper that checks instead of holding its reservation: caught for `try_btree_insert`
-    (its key's `Ord` runs inside the insert and records the reserved total); the `Vec`, `Box`
-    and `Arc` helpers run no caller code while they allocate, so nothing observes the hold
-    there, and they share `admit` with the tested path.
+    (its key's `Ord` runs inside the insert and records the reserved total); not tested for
+    `try_hash_reserve`, whose rehash runs the caller's hasher and could be observed the same
+    way; the `Vec`, `Box` and `Arc` helpers run no caller code while they allocate, so nothing
+    observes the hold there. All of them share `admit` with the tested path.
   - A meter without the admission lock: caught by `admits_never_pass_on_the_same_room` (a
     gauge that pauses the first admit's read until a second admit has had time to run).
   - Nothing here sees whether the gauge's `counted()` is true: that is `jpdf-alloc`'s tests
@@ -190,7 +199,7 @@ reserved total once, then per attempt reads the gauge as a check does and, if th
 tries one weak compare-and-swap (an attempt refused by its check tries none; earlier attempts of
 the same call may have); a failed swap, because a release lowered the total or the weak swap
 failed spuriously, retries with the value it returned. A release is an atomic update loop that
-retries only while other threads change the total. Every growing allocation through item 5 pays
+retries when its weak swap fails, because another thread changed the total or spuriously. Every growing allocation through item 5 pays
 one admission (so one lock); growth is amortized as std's, so a `try_push` loop takes it about
 log₂ n times.
 

@@ -267,13 +267,16 @@ fn admits_never_pass_on_the_same_room() {
         while !g.reading.load(Ordering::SeqCst) {
             std::thread::yield_now();
         }
-        let b = s.spawn(|| {
+        let b = std::thread::Builder::new().spawn_scoped(s, || {
             g.other_started.store(true, Ordering::SeqCst);
             let r = m.admit(10)?;
             g.counted.fetch_add(10, Ordering::SeqCst);
             drop(r);
             Ok::<usize, MemError>(10)
         });
+        // A refused spawn releases A before the test fails, so the scope can end.
+        g.other_started.store(true, Ordering::SeqCst);
+        let b = b.expect("spawn b");
         (a.join().expect("join a"), b.join().expect("join b"))
     });
     // A's reservation is still held here, as its allocation would be.

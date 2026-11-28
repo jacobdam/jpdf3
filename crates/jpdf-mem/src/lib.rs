@@ -1,10 +1,10 @@
 //! jpdf-mem — the one fallible charging path for runtime-sized allocations (ADR 0017 §2,
 //! docs/PRINCIPLES.md P8; specs/core/memory-charging.md).
 //!
-//! Every helper admits its request (one at a time, under a lock) against the soft cap `S = H − SOFT_CAP_MARGIN` of an
-//! installed [`Gauge`] (the counted bytes plus live reservations plus the request), then
-//! allocates, through std's fallible API where one exists. With no gauge installed every check
-//! passes and only std's `try_reserve` can refuse.
+//! Every helper admits its request (one at a time, under a lock) against the soft cap
+//! `S = H − SOFT_CAP_MARGIN` of an installed [`Gauge`] (the counted bytes plus live
+//! reservations plus the request), then allocates, through std's fallible API where one
+//! exists. With no gauge installed every check passes and only std's `try_reserve` can refuse.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, HashMap};
@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 pub const SOFT_CAP_MARGIN: usize = 134_217_728;
 
 /// The process's memory counter (ADR 0017 §2). `jpdf-alloc` implements it (task 7); tests
-/// implement a fake one.
+/// implement a fake one. Both methods run while the meter's admission lock is held, so a
+/// gauge must not call back into a meter (`admit` or any helper would deadlock).
 pub trait Gauge: Sync {
     /// Bytes the global allocator has handed out and not taken back.
     fn counted(&self) -> usize;
@@ -205,7 +206,9 @@ impl<'g> Meter<'g> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         // Under the lock only releases change the total (they lower it), so a lost swap
-        // retries with the lower value.
+        // retries with the lower value. The total is loaded before `fits` reads the gauge, and
+        // a helper allocates before it releases: a release seen as missing here was preceded
+        // by an allocation the gauge read already counts, so no bytes are seen in neither.
         let mut current = self.reserved();
         loop {
             let next = current.checked_add(bytes).ok_or(MemError::Overflow)?;
