@@ -154,11 +154,11 @@ against main (3fa1f9b). It adds:
   doesn't end one, PR #553 R3.1); and no symlinks. Everything but `sys.rs` then compiles under
   `forbid`, which no `allow` inside it can lift (E0453): not one in a file mounted with
   `#[path]` or `#[cfg_attr(..., path = ...)]` from anywhere, nor in text pulled in by `include!`
-  under any name or spelling, nor in a macro from another crate expanded there. A text scan
-  can't see those: PR #553's rounds 1 and 2 found `#[path = "x.txt"]`, `include!`, a `"//"` in a
-  string hiding the rest of its line from `strip_rust`, `cfg_attr` paths, a renamed `include`,
-  directories the walk prunes (`build/`, `dist/`) and `#[macro_export]` macros (R1.1, R1.2,
-  R2.1 to R2.3). Every target root of the crate is one of those `.rs` files, since the manifest
+  under any name or spelling, nor in a macro from another crate whose body carries its own
+  `allow`. A text scan can't see those: PR #553's rounds 1 and 2 found `#[path = "x.txt"]`,
+  `include!`, a `"//"` in a string hiding the rest of its line from `strip_rust`, `cfg_attr`
+  paths, a renamed `include`, directories the walk prunes (`build/`, `dist/`) and
+  `#[macro_export]` macros (R1.1, R1.2, R2.1 to R2.3). Every target root of the crate is one of those `.rs` files, since the manifest
   allows no target `path`.
 
 What it accepts and rejects:
@@ -196,9 +196,11 @@ The judge's `.rs` scan and the guard's `strip_code` both remove comments before 
 agent can write `unsafe` hidden behind a `"//"` in a string into any Rust file (PR #553 R1.2).
 That is no worse after this proposal: every such file outside `sys.rs` still compiles under
 `forbid` (every other crate, and every file of `jpdf-alloc` but `lib.rs`, whose code is fixed),
-so the hidden `unsafe` doesn't compile, and a macro hiding it in another crate fails where it is
-expanded (R2.3). The guard is a first layer (AUTOMATION.md §6.5); this proposal doesn't change
-its tokenizer or the scan's.
+so the hidden `unsafe` doesn't compile. One hole stays, in every crate as today: rustc doesn't
+report `unsafe_code` inside another crate's macro expansion, so plain `unsafe` hidden that way in
+a `macro_rules!` body compiles where it is expanded, even under `forbid` (PR #553 round 4; #554).
+The guard is a first layer (AUTOMATION.md §6.5); this proposal doesn't change its tokenizer or
+the scan's.
 
 ### 4. The crate skeleton (non-protected; the second apply PR)
 
@@ -490,10 +492,10 @@ tested. Cases, each with its near miss:
   `examples/`, `benches/`, `src/bin/`, `src/build/`, `src/target/` and `src/dist/`, and so is
   one with the attribute after a `use`, after a block comment, or as `deny`, and one whose
   attribute follows `//` or `//!` on the same line after any of `\r`, `\x0b`, `\x0c`, `\x1c` to
-  `\x1e`, `\x85`, U+2028 or U+2029 (in `tests/t.rs`, `safe.rs` and `src/main.rs`; R3.1); one with
-  `//!` lines before it, or with CRLF line ends, passes, and a file in the crate's own top-level
-  `target/` is not checked. A
-  missing `safe.rs`, a `src/safe/mod.rs`, a file symlink and a directory symlink are reported;
+  `\x1e`, `\x85`, U+2028 or U+2029 (after `//` in `tests/t.rs`, `safe.rs` and `src/main.rs`,
+  after `//!` in `tests/t.rs`; R3.1); one with `//!` lines before it, or with CRLF line ends,
+  passes, and a file in the crate's own top-level `target/` is not checked. A missing
+  `safe.rs`, a `src/safe/mod.rs`, a file symlink and a directory symlink are reported;
 - each `_ALLOC_BAD` token added to `sys.rs` is reported by name, and the same tokens in a
   comment or a string, or as parts of longer words (`external`, `module`), are not;
 - each `unsafe` form outside `_ALLOC_OK` is reported (a block with an expression argument, a

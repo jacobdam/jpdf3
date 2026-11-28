@@ -51,8 +51,7 @@ _ALLOC_OK = re.compile(rf"unsafe\s+impl\s+GlobalAlloc\s+for\s+CappedAlloc\s*\{{|
                        rf"|unsafe\s*\{{\s*System\s*\.\s*{_ALLOC_METHOD}\s*\(\s*\w+(?:\s*,\s*\w+)*\s*,?\s*\)\s*\}}")
 # The rest of the crate is kept safe by the compiler, not by a text scan: lib.rs (the one scope
 # that only denies unsafe_code) is fixed code that mounts sys.rs and safe.rs, and every other .rs
-# file in the crate starts with #![forbid(unsafe_code)], which no allow, mounted file, include or
-# macro expansion inside it can lift.
+# file in the crate starts with #![forbid(unsafe_code)], which no allow inside it can lift.
 ALLOC_DIR = "crates/jpdf-alloc"
 ALLOC_DENY = "#![deny(unsafe_code)]"
 ALLOC_FORBID = "#![forbid(unsafe_code)]"
