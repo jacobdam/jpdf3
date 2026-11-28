@@ -228,6 +228,19 @@ fn soft_cap_boundary_try_reserve() {
     g.room(60);
     assert_eq!(m.try_reserve(&mut w, 15), Ok(()));
     assert_eq!(w.capacity(), 25);
+    // Spare capacity: len 5, capacity 10, 6 more doubles to 20. The growth is counted from
+    // the capacity (10 × 4 = 40 bytes), not from the length (15 × 4).
+    let half = || {
+        let mut v = full();
+        v.truncate(5);
+        v
+    };
+    let mut h = half();
+    g.room(39);
+    assert_eq!(m.try_reserve(&mut h, 6), refused(40));
+    g.room(40);
+    assert_eq!(m.try_reserve(&mut h, 6), Ok(()));
+    assert_eq!((h.len(), h.capacity()), (5, 20));
     // No growth needed: nothing is checked, even past S.
     g.set(usize::MAX);
     assert_eq!(m.try_reserve(&mut v, 10), Ok(()));
