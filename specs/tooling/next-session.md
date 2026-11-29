@@ -239,8 +239,8 @@ unrouted owner comment on the same PR.
        doesn't hold the review back, and the review comes before every route, owner issue and
        older comment elsewhere. That includes a pending owner issue the review's PR closes: an
        owner issue's feed line has no time, so it can't be older, and the review's session
-       reads that issue as its PR's linked issue anyway. Both picks are owner-comment picks: the repeat-pick alarm below
-       applies to them. A review body is never routed (the next term), so a review on a failing
+       reads that issue as its PR's linked issue anyway. Both picks are owner-comment picks:
+       the repeat-pick alarm below applies to them. A review body is never routed (the next term), so a review on a failing
        routed PR is picked, not the route. A review URL whose number doesn't parse (no feed
        review has one) has no subjects and is picked itself. Load: the URL and `gh pr list
        --state all --search "<id> in:body"`, as the owner comment term's;
@@ -1369,9 +1369,9 @@ of inputs where no step before 11 applies (→ `planner`):
   `/issues/60` is picked first; the same comment newer, or before the floor, leaves the
   review first; one on #42, #61, #4, #410 or #6 doesn't hold it back; in the same second the
   URL order decides (`…/issues/60#…` before `…/pull/41#…`); without PR #41 in `prs.json` a
-  comment on #60 doesn't hold it back, and one on `/pull/41` still does (R1.1); a pending
-  owner issue #60 that failing PR #41 closes doesn't hold it back, and without the review is
-  picked (R1.3); the older comment once routed (by a parked route issue)
+  comment on #60 doesn't hold it back, and one on `/pull/41` still does; a pending owner
+  issue #60 that failing PR #41 closes doesn't hold it back, and without the review, #60 is
+  picked; the older comment once routed (by a parked route issue)
   or held by a green PR's body leaves the review first; of two reviews the oldest, held back
   only by its own PR's older text; and the brief's waiting note. A handled review (a `done:`
   reply) and a stranger's or tagged one are not in the feed (`ops/driver/owner-issues.sh`
