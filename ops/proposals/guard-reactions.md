@@ -107,7 +107,7 @@ Results on 2026-11-29 (macOS, `/usr/bin/python3` 3.9.6):
 
 Hand mutants of the copy's pattern (`mutants.py`, 14 replacements, each a line of its
 `MUTANTS` list): `match` or `search` for `fullmatch`, the collapsed
-command for the raw one, any number with a leading zero or of any length, any content word,
+command for the raw one, any number with a leading zero or of any length, any content word, any text after it,
 `pulls/<n>` added, `-X DELETE` added, any flag before `content=`, any field, `\s*` for the
 leading or the trailing ` *`. 13 are killed; one survives: any `owner/repo` for
 `re.escape(REPO)`. It is masked, not missed: the guard's write check above it already blocks a
@@ -143,8 +143,9 @@ against the copy: `0 failure(s), 112 table checks`, with and without `--skip-tim
    (`python=python3`, the form of #677's `rust-lexer-strip-guard` entry: the hook in
    `.claude/settings.json` runs `python3`.)
 5. In `xtask/src/protected_tests/tests.rs`, `the_committed_manifest_passes_its_checks` counts the
-   committed entries: its `3 + <n>` grows by one, and its doc comment's count with it (`3 + 8`
-   becomes `3 + 9` on today's main; `3 + 12` if #677's three entries are applied first). In
+   committed entries: its assertion `3 + 8` (line 719) becomes `3 + 9` on today's main (`3 + 12` if
+   #677's three entries are applied first), and its doc comment's "eight entries" becomes nine
+   (or twelve). In
    `specs/tooling/protected-tests.md`, "The entries on main" counts this entry too and names it
    (written by the proposal, not moved from an applied one).
 6. ADR 0014 invariant 5: replace this file's `Status:` line with one naming the applying commit
