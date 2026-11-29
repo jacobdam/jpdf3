@@ -1538,17 +1538,58 @@ fn valid_floor(f: &str) -> bool {
         })
 }
 
+/// The owner feed's quiet period and trickle bound, in seconds (ADR 0020 step 1.3).
+const FEED_QUIET: i64 = 600;
+const FEED_TRICKLE: i64 = 3600;
+/// The most items one owner feed brief lists (ADR 0020 step 1.3); the rest wait.
+const FEED_ITEMS: usize = 25;
+
+/// The `owner-feed` pick (ADR 0020 step 1.3, #694): its Load list is every unrouted owner
+/// issue (lowest number first: an issue's feed line has no time, so none is newer), then every
+/// unrouted comment and inline review comment in step 1's order (oldest, then URL), at most
+/// `FEED_ITEMS`, then the session's section of TICK. A review body is never listed: it keeps
+/// its own pick (invariant 5).
+fn feed_pick(pending: &[u64], comments: &[(&str, &str)], notes: &mut Vec<String>) -> Pick {
+    let mut issues = pending.to_vec();
+    issues.sort_unstable();
+    let items: Vec<String> = issues
+        .iter()
+        .map(|n| format!("{ISSUE_URL}{n}"))
+        .chain(
+            comments
+                .iter()
+                .filter(|(_, u)| !u.contains("#pullrequestreview-"))
+                .map(|(_, u)| (*u).to_owned()),
+        )
+        .collect();
+    if items.len() > FEED_ITEMS {
+        notes.push(format!(
+            "owner feed: {} more unrouted owner items wait for the next owner-feed pick (at most {FEED_ITEMS} per brief, ADR 0020 step 1.3)",
+            items.len().saturating_sub(FEED_ITEMS)
+        ));
+    }
+    let mut load: Vec<String> = items.into_iter().take(FEED_ITEMS).collect();
+    load.push("ops/TICK.md §11 (the owner feed session)".to_owned());
+    pick(
+        "owner-feed".to_owned(),
+        "a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)",
+        load,
+    )
+}
+
 /// `approved`: the URLs of owner `/approve` comments that step 3's window term acts on (#372).
 /// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
 /// `parked`: the owner comments left out until new owner text (#679, `parked`).
 /// Also returns a note per routed item (ADR 0020, #685, `routes`; #686, PR routes).
+/// `now`: Unix seconds, for the owner feed's quiet period and trickle bound (#694).
 fn step1(
     inp: &Inputs,
     prs: &[Pr],
     issues: &[Issue],
     approved: &[String],
     parked: &[parked::Parked],
+    now: i64,
 ) -> Result<(Option<Pick>, Vec<String>), String> {
     let feed = parse_feed(&inp.feed)?;
     if !valid_floor(&inp.floor) {
@@ -1692,13 +1733,12 @@ fn step1(
                 notes.push(format!(
                     "owner item {review} waits behind the older {older} on PR #{n} (ADR 0020 invariant 5): a review is worked only after the older owner text on its PR"
                 ));
-                (
-                    Some(comment_pick(
-                        older,
-                        "a (an owner comment older than a pending review body on the same PR: ADR 0020 invariant 5; TICK §0 replies)",
-                    )),
-                    notes,
-                )
+                // The older item goes to the owner feed at once (ADR 0020 step 1.3: it
+                // suspends the review's pick), with every other unrouted item (#694).
+                notes.push(format!(
+                    "owner feed: {older} suspends the review's pick, so it is picked at once (ADR 0020 step 1.3)"
+                ));
+                (Some(feed_pick(&pending, &comments, &mut notes)), notes)
             }
             None => (
                 Some(comment_pick(
@@ -1769,27 +1809,53 @@ fn step1(
     {
         return Ok((Some(p), notes));
     }
-    if let Some(n) = pending.into_iter().min() {
-        return Ok((
-            Some(pick(
-                format!("worker owner-issue #{n}"),
-                "a (an owner issue without a done: reply; TICK §0 replies)",
-                vec![
-                    view_issue(n),
-                    format!("gh pr list --state all --search '\"Closes #{n}\" in:body'"),
-                ],
-            )),
-            notes,
-        ));
-    }
-    if let Some((_, url)) = comments.first() {
-        return Ok((
-            Some(comment_pick(
-                url,
-                "a (an owner comment without a done: reply; TICK §0 replies)",
-            )),
-            notes,
-        ));
+    // The owner feed (ADR 0020 step 1.3, #694): every unrouted owner issue and comment (no
+    // review body is left here: the first term took any) in one pick, when an item suspends a
+    // route (a route the term above would pick without it), an owner issue is pending (its
+    // feed line has no time), the newest comment is at least 10 minutes old (the quiet
+    // period), or the oldest is at least 60 (the trickle bound). GitHub's timestamps compare
+    // as text (`iso`, the floor term).
+    let suspended = routes
+        .iter()
+        .any(|r| !skipped(&r.labels) && !linked(r.number) && sits(r.number))
+        || pr_routes
+            .iter()
+            .filter(|p| own_pr_due(p, issues))
+            .any(|p| sits(p.number) || route_issue(p).is_some_and(sits));
+    let quiet = iso(now.saturating_sub(FEED_QUIET));
+    let trickle = iso(now.saturating_sub(FEED_TRICKLE));
+    let newest = comments.iter().map(|(at, _)| *at).max();
+    let oldest = comments.iter().map(|(at, _)| *at).min();
+    let why = if suspended {
+        Some("an item suspends a route's pick, so it is picked at once")
+    } else if !pending.is_empty() {
+        Some("an owner issue is pending (its feed line has no time), so it is picked at once")
+    } else if newest.is_some_and(|t| t <= quiet.as_str()) {
+        Some("the newest item is at least 10 minutes old (the quiet period)")
+    } else if oldest.is_some_and(|t| t <= trickle.as_str()) {
+        Some("the oldest item is at least 60 minutes old (the trickle bound)")
+    } else {
+        None
+    };
+    match why {
+        Some(why) => {
+            notes.push(format!("owner feed: {why} (ADR 0020 step 1.3)"));
+            return Ok((Some(feed_pick(&pending, &comments, &mut notes)), notes));
+        }
+        None => {
+            // One note per waiting comment, at most `FEED_ITEMS`, as the brief's Load list.
+            for (at, url) in comments.iter().take(FEED_ITEMS) {
+                notes.push(format!(
+                    "owner item {url} (created {at}) waits for the owner feed's quiet period: picked once the newest unrouted item is 10 minutes old or the oldest 60 (ADR 0020 step 1.3)"
+                ));
+            }
+            if comments.len() > FEED_ITEMS {
+                notes.push(format!(
+                    "owner feed: {} more unrouted owner items wait for the quiet period too",
+                    comments.len().saturating_sub(FEED_ITEMS)
+                ));
+            }
+        }
     }
     let mut missing = Vec::new();
     for (n, _, is_tagged, replies) in &closed {
@@ -2044,7 +2110,9 @@ fn record_work(rest: &str) -> Work {
     let (kind, step) = (words.first().copied(), words.get(1).copied());
     // A Design session: `design-technical …`, or `design product …` (Design: product, #638),
     // or `design owner-routed #N` (a routed Design: product, ADR 0020, #685).
-    if kind.is_some_and(|k| k.starts_with("design-"))
+    // An owner feed session (ADR 0020, #694): `owner-feed`.
+    if kind == Some("owner-feed")
+        || kind.is_some_and(|k| k.starts_with("design-"))
         || (kind == Some("design") && matches!(step, Some("product" | "owner-routed")))
         || (kind == Some("worker") && step.is_some_and(|s| s.starts_with("owner-")))
     {
@@ -2350,7 +2418,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
 
     // Step 1 leaves out an owner item parked after its pick (#667 ask 1, #679).
     let parked = parked::parked(&parse_feed(&inp.feed)?, &prs, &issues, &inp.parked)?;
-    let (mut chosen, route_notes) = step1(inp, &prs, &issues, &approve_urls, &parked)?;
+    let (mut chosen, route_notes) = step1(inp, &prs, &issues, &approve_urls, &parked, now)?;
     // Step 1's repeat-pick alarm (#667 ask 2, #680): the same item twice before, unchanged.
     let mut repeat_note = None;
     if let Some(p) = chosen.take() {
@@ -3131,6 +3199,8 @@ mod tests {
         assert_eq!(record_work("worker design-window #9"), Work::Pr(9));
         assert_eq!(record_work("worker design-windows #9"), Work::Issue(9));
         for excluded in [
+            // #694: the owner feed session.
+            "owner-feed",
             "worker owner-issue #1",
             "worker owner-comment https://x/1#issuecomment-2",
             "worker owner-done #1",

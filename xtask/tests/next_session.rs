@@ -81,6 +81,9 @@ fn ready(n: u64, m: &str, l: &[&str], body: &str) -> String {
 // last retro record 4 hours old (2026-11-24T02:00:00Z), so both are dated today (UTC) and the
 // daily retro (ADR 0018 clause 2) is not due.
 const NOW: i64 = 1_795_500_000;
+/// 2026-11-30T00:00:00Z: a `now.txt` after the 2026-11-29 feed times of the #679, #680 and
+/// ADR 0020 fixtures, so their owner comments are past the owner feed's quiet period (#694).
+const LATE: i64 = 1_795_996_800;
 const DAY: i64 = 86_400;
 const WEEK: i64 = 7 * DAY;
 const AUDIT_T: i64 = NOW - 2 * HOUR;
@@ -442,7 +445,7 @@ fn step3_skips_a_pr_on_the_owners_hold() {
     let feed = feed_plus(&[feed_issue(260)]);
     assert_eq!(
         pick(&[linking.clone(), feed.clone(), holds(&[(300, &[])])]),
-        "worker owner-issue #260"
+        format!("owner-feed {ISSUES}260")
     );
     assert_eq!(
         pick(&[linking.clone(), feed, holds(&[(300, &[h(T1)])])]),
@@ -656,7 +659,7 @@ fn step3_skips_the_owners_own_pr_on_an_owner_branch() {
     let feed = feed_plus(&[feed_issue(260)]);
     assert_eq!(
         pick(&[wt.clone(), linking("t/260-x"), feed.clone()]),
-        "worker owner-issue #260"
+        format!("owner-feed {ISSUES}260")
     );
     assert_eq!(
         pick(&[wt.clone(), linking("owner/x"), feed]),
@@ -756,12 +759,27 @@ fn pick(changes: &[(&str, Option<String>)]) -> String {
             o.status.code(),
             String::from_utf8_lossy(&o.stderr)
         ),
-        Ok(o) => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
+        Ok(o) => feed_line(&String::from_utf8_lossy(&o.stdout)),
     }
+}
+
+/// The first line of a brief; for an `owner-feed` pick (ADR 0020, #694), followed by the items
+/// its Load list names (each `- https://…` line, in order), so an assertion pins which items
+/// the batch holds, as the per-item picks' first lines did.
+fn feed_line(out: &str) -> String {
+    let first = out.lines().next().unwrap_or_default();
+    if first != "owner-feed" {
+        return first.to_owned();
+    }
+    // Only the Load block: the lines after `Load:` up to the next line that isn't an entry.
+    let items: Vec<&str> = out
+        .lines()
+        .skip_while(|l| *l != "Load:")
+        .skip(1)
+        .map_while(|l| l.strip_prefix("- "))
+        .filter(|l| l.starts_with("https://"))
+        .collect();
+    format!("{first} {}", items.join(" "))
 }
 
 fn set(name: &str, text: String) -> (&str, Option<String>) {
@@ -875,7 +893,7 @@ fn step11_idle_when_the_planner_ran_today() {
     );
     assert_eq!(
         pick(&[ran, feed_plus(&[feed_issue(250)])]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
 }
 
@@ -1092,7 +1110,7 @@ fn step11_rerun_needs_an_issue_that_is_new() {
             plus("issues.json", &[filed(702, &[], M0, t)]),
             feed_plus(&[feed_issue(250)]),
         ]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
 }
 
@@ -1324,7 +1342,8 @@ fn step1_owner_issue() {
     // An owner issue missing from owner-open.json counts as pending.
     assert_eq!(
         pick(&[feed_plus(&[feed_issue(251), feed_issue(250)])]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250 {ISSUES}251"),
+        "both, lowest number first (#694)"
     );
     let open = |extra: &str| {
         plus(
@@ -1337,17 +1356,21 @@ fn step1_owner_issue() {
     };
     let with = |extra: &str| pick(&[feed_plus(&[feed_issue(250)]), open(extra)]);
     assert_eq!(with(&done(250)), "planner");
-    assert_eq!(with(&done(2500)), "worker owner-issue #250", "a longer URL");
+    assert_eq!(
+        with(&done(2500)),
+        format!("owner-feed {ISSUES}250"),
+        "a longer URL"
+    );
     assert_eq!(
         with(&format!(
             r#"{{"author":{{"login":"stranger"}},"body":"{TAG} done: {ISSUES}250"}}"#
         )),
-        "worker owner-issue #250",
+        format!("owner-feed {ISSUES}250"),
         "a stranger's done: reply"
     );
     assert_eq!(
         with(&owner_reply(&format!("{TAG} picked up {ISSUES}250"))),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
     for skip in ["owner-todo", "blocked", "deferred"] {
         let l = plus(
@@ -1372,7 +1395,7 @@ fn step1_owner_issue() {
     );
     assert_eq!(
         pick(&[feed_plus(&[feed_issue(250)]), l]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
     // Linked by an open green PR: in flight. A failing or merged one doesn't count.
     let linked = |state: &str, rollup: &str| {
@@ -1385,8 +1408,8 @@ fn step1_owner_issue() {
         ])
     };
     assert_eq!(linked("OPEN", GREEN), "planner");
-    assert_eq!(linked("OPEN", "[]"), "worker owner-issue #250");
-    assert_eq!(linked("MERGED", GREEN), "worker owner-issue #250");
+    assert_eq!(linked("OPEN", "[]"), format!("owner-feed {ISSUES}250"));
+    assert_eq!(linked("MERGED", GREEN), format!("owner-feed {ISSUES}250"));
     // A green PR in conflict with its base can't land: not in flight (#270).
     let conflicted = |m: &str| {
         pick(&[
@@ -1400,7 +1423,7 @@ fn step1_owner_issue() {
             ),
         ])
     };
-    assert_eq!(conflicted("CONFLICTING"), "worker owner-issue #250");
+    assert_eq!(conflicted("CONFLICTING"), format!("owner-feed {ISSUES}250"));
     assert_eq!(conflicted("UNKNOWN"), "planner");
     assert_eq!(conflicted("MERGEABLE"), "planner");
 }
@@ -1410,10 +1433,7 @@ fn step1_owner_comment() {
     let url = format!("{ISSUES}40#issuecomment-123");
     let review = "https://github.com/jacobdam/jpdf3/pull/41#pullrequestreview-9";
     let c = |at: &str| feed_comment("comment", &url, at);
-    assert_eq!(
-        pick(&[feed_plus(&[c(FLOOR)])]),
-        format!("worker owner-comment {url}")
-    );
+    assert_eq!(pick(&[feed_plus(&[c(FLOOR)])]), format!("owner-feed {url}"));
     assert_eq!(
         pick(&[feed_plus(&[c("2026-11-22T23:59:59Z")])]),
         "planner",
@@ -1439,15 +1459,15 @@ fn step1_owner_comment() {
     );
     assert_eq!(
         in_pr("OPEN", format!("Owner instruction: {url}4"), GREEN),
-        format!("worker owner-comment {url}")
+        format!("owner-feed {url}")
     );
     assert_eq!(
         in_pr("OPEN", format!("Owner instruction: {url}"), "[]"),
-        format!("worker owner-comment {url}")
+        format!("owner-feed {url}")
     );
     assert_eq!(
         in_pr("CLOSED", format!("Owner instruction: {url}"), GREEN),
-        format!("worker owner-comment {url}")
+        format!("owner-feed {url}")
     );
     // A green PR in conflict with its base doesn't hold the comment either (#270).
     let conflicted = set_mergeable(
@@ -1463,12 +1483,12 @@ fn step1_owner_comment() {
     );
     assert_eq!(
         pick(&[feed_plus(&[c(FLOOR)]), plus("prs.json", &[conflicted])]),
-        format!("worker owner-comment {url}")
+        format!("owner-feed {url}")
     );
-    // Owner issues come before owner comments.
+    // One owner-feed pick holds both; owner issues are listed before owner comments (#694).
     assert_eq!(
         pick(&[feed_plus(&[c(FLOOR), feed_issue(260)])]),
-        "worker owner-issue #260"
+        format!("owner-feed {ISSUES}260 {url}")
     );
 }
 
@@ -1489,7 +1509,7 @@ fn step1_leaves_out_a_parked_owner_item() {
     const C: &str = "2026-11-29T02:02:56Z";
     const PICKED: &str = "2026-11-29T03:08:32Z";
     const L: &str = "2026-11-29T03:22:58Z";
-    let first = format!("worker owner-comment {x}");
+    let first = format!("owner-feed {x}");
     // #510 carries both labels; PR #551 links #510 and names the comment, and fails (no
     // ai-review). Its body names the comment without an `Owner instruction:` line, so the PR
     // routes nothing (#686) and the item keeps today's per-item terms, which this test is
@@ -1524,13 +1544,22 @@ fn step1_leaves_out_a_parked_owner_item() {
         ]
     };
     let run = |feed: &[String], issue_l: &[&str], pr_l: &[&str], tl: &[(u64, Vec<String>)]| {
-        pick(&[feed_plus(feed), issue510(issue_l), pr(pr_l), timeline(tl)])
+        pick(&[
+            feed_plus(feed),
+            issue510(issue_l),
+            pr(pr_l),
+            timeline(tl),
+            set("now.txt", format!("{LATE}\n")),
+        ])
     };
     let both = ["blocked", "owner-todo"];
+    // What the fixture picks with no owner item at LATE (#694): no step 1 pick.
+    let none = pick(&[set("now.txt", format!("{LATE}\n"))]);
+    assert!(!none.contains("owner"), "{none}");
     let at = |t: &str| feed_comment("comment", &x, t);
 
     // Parked: no step picks the item, #510 (skip labels) or PR #551 (its issue is skipped).
-    assert_eq!(run(&[at(C)], &both, &[], &[(510, real())]), "planner");
+    assert_eq!(run(&[at(C)], &both, &[], &[(510, real())]), none.as_str());
     let o = run_with(&[
         feed_plus(&[at(C)]),
         issue510(&both),
@@ -1550,11 +1579,11 @@ fn step1_leaves_out_a_parked_owner_item() {
     // Either label alone parks it.
     assert_eq!(
         run(&[at(C)], &["owner-todo"], &[], &[(510, real())]),
-        "planner"
+        none.as_str()
     );
     assert_eq!(
         run(&[at(C)], &["blocked"], &[], &[(510, real())]),
-        "planner"
+        none.as_str()
     );
 
     // Near misses, one term each.
@@ -1615,17 +1644,17 @@ fn step1_leaves_out_a_parked_owner_item() {
             &[],
             &[(510, old_blocked)]
         ),
-        "planner"
+        none.as_str()
     );
     // Same second: an item created at the label's second is newer (picked), one second
     // earlier is parked.
     assert_eq!(
         run(&[at(L)], &both, &[], &[(510, real())]),
-        format!("worker owner-comment {x}")
+        format!("owner-feed {x}")
     );
     assert_eq!(
         run(&[at("2026-11-29T03:22:57Z")], &both, &[], &[(510, real())]),
-        "planner"
+        none.as_str()
     );
 
     // The label event must follow the newest picked up reply (R1.2): a reply after the label,
@@ -1652,7 +1681,7 @@ fn step1_leaves_out_a_parked_owner_item() {
             &[],
             &[(510, reply_at("2026-11-29T03:22:57Z"))]
         ),
-        "planner"
+        none.as_str()
     );
     let mut two = real();
     two.push(pickup("jacobdam", &x, "2026-11-29T04:00:00Z"));
@@ -1672,7 +1701,7 @@ fn step1_leaves_out_a_parked_owner_item() {
     readded.push(labeled("owner-todo", L));
     assert_eq!(
         run(&[at(C)], &["owner-todo"], &[], &[(510, readded)]),
-        "planner"
+        none.as_str()
     );
     // Removed (R1.3): an `unlabeled` event after the `labeled` one and the label gone.
     let mut removed = real();
@@ -1689,17 +1718,27 @@ fn step1_leaves_out_a_parked_owner_item() {
         &format!("{ISSUES}510#issuecomment-7250608818"),
         "2026-11-29T04:21:58Z",
     );
-    assert_eq!(run(&[at(C), y510], &both, &[], &[(510, real())]), first);
+    // #694: one owner-feed pick lists both, oldest first.
+    assert_eq!(
+        run(&[at(C), y510], &both, &[], &[(510, real())]),
+        format!("{first} {ISSUES}510#issuecomment-7250608818")
+    );
     let y551 = feed_comment(
         "review_comment",
         &format!("{pr551}#discussion_r5"),
         "2026-11-29T04:21:58Z",
     );
-    assert_eq!(run(&[at(C), y551], &both, &[], &[(510, real())]), first);
+    assert_eq!(
+        run(&[at(C), y551], &both, &[], &[(510, real())]),
+        format!("{first} {pr551}#discussion_r5")
+    );
     // At the label's second it counts; a second earlier it doesn't (then it is picked itself,
     // having no picked up reply).
     let y = |t: &str| feed_comment("comment", &format!("{ISSUES}510#issuecomment-9"), t);
-    assert_eq!(run(&[at(C), y(L)], &both, &[], &[(510, real())]), first);
+    assert_eq!(
+        run(&[at(C), y(L)], &both, &[], &[(510, real())]),
+        format!("{first} {ISSUES}510#issuecomment-9")
+    );
     assert_eq!(
         run(
             &[at(C), y("2026-11-29T03:22:57Z")],
@@ -1707,7 +1746,7 @@ fn step1_leaves_out_a_parked_owner_item() {
             &[],
             &[(510, real())]
         ),
-        format!("worker owner-comment {ISSUES}510#issuecomment-9")
+        format!("owner-feed {ISSUES}510#issuecomment-9")
     );
     // Owner text on another issue doesn't.
     let other = feed_comment(
@@ -1717,7 +1756,7 @@ fn step1_leaves_out_a_parked_owner_item() {
     );
     assert_eq!(
         run(&[at(C), other], &both, &[], &[(510, real())]),
-        format!("worker owner-comment {ISSUES}511#issuecomment-9")
+        format!("owner-feed {ISSUES}511#issuecomment-9")
     );
 
     // A comment on the PR: its own number and the issue it closes are both subjects.
@@ -1739,7 +1778,7 @@ fn step1_leaves_out_a_parked_owner_item() {
     };
     assert_eq!(
         run(std::slice::from_ref(&on_pr), &both, &[], &pr_tl(510)),
-        "planner"
+        none.as_str()
     );
     // The label on the PR itself (a Planner PR has no issue).
     assert_eq!(
@@ -1749,11 +1788,11 @@ fn step1_leaves_out_a_parked_owner_item() {
             &["owner-todo"],
             &pr_tl(551)
         ),
-        "planner"
+        none.as_str()
     );
     assert_eq!(
         run(&[on_pr], &[], &[], &pr_tl(551)),
-        format!("worker owner-comment {r}")
+        format!("owner-feed {r}")
     );
     // A comment on the issue with the label on its PR only: the PR is not its subject.
     assert_eq!(
@@ -1787,9 +1826,10 @@ fn step1_leaves_out_a_parked_owner_item() {
                 feed_plus(&[at(C)]),
                 issue510(&both),
                 routed.clone(),
-                timeline(&tl)
+                timeline(&tl),
+                set("now.txt", format!("{LATE}\n")),
             ]),
-            "planner"
+            none.as_str()
         );
     }
 }
@@ -1935,7 +1975,7 @@ fn review_round_1_near_misses() {
     );
     assert_eq!(
         pick(&[feed_plus(&[feed_issue(251), feed_issue(250)]), two]),
-        "worker owner-issue #251"
+        format!("owner-feed {ISSUES}251")
     );
     // R2.2: a non-boolean is_pr is exit 1.
     for v in ["\"false\"", "null", "0"] {
@@ -2647,6 +2687,7 @@ fn step5_nightly_finding() {
 #[test]
 fn precedence_removes_each_step_in_turn() {
     let url = format!("{ISSUES}40#issuecomment-123");
+    let review = "https://github.com/jacobdam/jpdf3/pull/41#pullrequestreview-9";
     // (expected pick prefix, extra feed lines, extra issues, whole-file changes)
     type Step = (
         &'static str,
@@ -2655,15 +2696,17 @@ fn precedence_removes_each_step_in_turn() {
         Vec<(&'static str, String)>,
     );
     let steps: Vec<Step> = vec![
+        // #694: a review body first (ADR 0020 step 1.1), then owner issues and comments as one
+        // owner-feed pick.
         (
-            "worker owner-issue #250",
-            vec![feed_issue(250)],
+            "worker owner-comment",
+            vec![feed_comment("review", review, FLOOR)],
             vec![],
             vec![],
         ),
         (
-            "worker owner-comment",
-            vec![feed_comment("comment", &url, FLOOR)],
+            "owner-feed",
+            vec![feed_issue(250), feed_comment("comment", &url, FLOOR)],
             vec![],
             vec![],
         ),
@@ -3657,7 +3700,7 @@ fn new_inputs_malformed_exit_1() {
     let owner = feed_plus(&[feed_issue(250)]);
     assert_eq!(
         pick(std::slice::from_ref(&owner)),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
     for (name, text) in [
         ("blocked.json", r#"{"not":"a list"}"#),
@@ -3824,7 +3867,7 @@ fn step8_once_a_day_and_precedence() {
     assert_eq!(pick(&[audit, ("queue.md", None)]), "audit due");
     assert_eq!(
         pick(&[feed_plus(&[feed_issue(250)]), ("queue.md", None)]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
 }
 
@@ -4349,11 +4392,11 @@ fn step6_needs_design_pr_holds_its_owner_instruction() {
     // Near misses: without the label the failing PR doesn't hold them.
     assert_eq!(
         pick(&[issue, nd("Closes #250", &[])]),
-        "worker owner-issue #250"
+        format!("owner-feed {ISSUES}250")
     );
     assert_eq!(
         pick(&[comment, nd(&format!("Owner instruction: {url}"), &[])]),
-        format!("worker owner-comment {url}")
+        format!("owner-feed {url}")
     );
 }
 
@@ -4704,6 +4747,8 @@ fn work_mix_leaves_out_owner_instructions_and_design_sessions() {
     // an excluded kind: left out, the window is 14 of 20; in the window, 10 of 20. The owner
     // kinds name #9 (no milestone), so they'd not be milestone work if they were counted (R1.1).
     for kind in [
+        // #694: the owner feed session's word, and the per-item words older records carry.
+        "owner-feed",
         "worker owner-issue #9",
         "worker owner-comment https://github.com/jacobdam/jpdf3/issues/1#issuecomment-2",
         "worker owner-done #9",
@@ -6123,7 +6168,7 @@ fn step3_design_window_owner_approve() {
         with_feed(&[a("/approve", AFTER_REVIEW)], APPROVE_URL),
         PICKED
     );
-    let owner_pick = format!("worker owner-comment {APPROVE_URL}");
+    let owner_pick = format!("owner-feed {APPROVE_URL}");
     for (comments, why) in [
         (vec![a("/approve", BEFORE_REVIEW)], "before the review"),
         (
@@ -6194,13 +6239,13 @@ fn step3_design_window_owner_approve() {
     let other = "https://github.com/jacobdam/jpdf3/pull/320#issuecomment-78";
     assert_eq!(
         with_feed(&[a("/approve", AFTER_REVIEW)], other),
-        format!("worker owner-comment {other}")
+        format!("owner-feed {other}")
     );
     // An older approval, no longer the newest command, isn't skipped even if a newer one is.
     let older = comment("jacobdam", "/approve", REVIEW_AT, other);
     assert_eq!(
         with_feed(&[older, a("/approve", AFTER_REVIEW)], other),
-        format!("worker owner-comment {other}")
+        format!("owner-feed {other}")
     );
     // An approval needs a `url` (step 1 matches it); other commands don't.
     let o = run_with(&[
@@ -6436,7 +6481,7 @@ fn status_next_step_is_the_schedulers_pick() {
         (Vec::new(), "planner"),
         (
             vec![feed_plus(&[feed_comment("comment", &url, FLOOR)])],
-            "worker owner-comment",
+            "owner-feed",
         ),
         (vec![failing], "worker own-pr #300"),
         (status_fixture(), ""),
@@ -6760,7 +6805,9 @@ fn log_pick(at: &str, first: &str, state: &str) -> String {
 /// thing (the log, a label, a PR, owner text) and the item is picked as before.
 #[test]
 fn step1_repeat_pick_turns_into_owner_repeat() {
-    let x = format!("{ISSUES}510#issuecomment-7249177002");
+    // #694: a review body on PR #551 (the per-item pick the alarm still applies to; owner
+    // comments are now owner-feed picks, which name no item).
+    let x = "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-7249177002".to_owned();
     let first = format!("worker owner-comment {x}");
     const T1: &str = "2026-11-29T03:28:00Z";
     const T2: &str = "2026-11-29T03:38:00Z";
@@ -6782,7 +6829,7 @@ fn step1_repeat_pick_turns_into_owner_repeat() {
         }
     };
     let feed = |extra: &[String]| {
-        let mut l = vec![feed_comment("comment", &x, "2026-11-29T02:02:56Z")];
+        let mut l = vec![feed_comment("review", &x, "2026-11-29T02:02:56Z")];
         l.extend_from_slice(extra);
         feed_plus(&l)
     };
@@ -6986,49 +7033,35 @@ fn step1_repeat_pick_turns_into_owner_repeat() {
     assert_eq!(pick(&changes(&["bug"], true, &[], Some(near))), first);
 }
 
-/// #680 for an owner issue: `worker owner-issue #N` twice with the same state, then
-/// `worker owner-repeat #N`; a pick of another owner issue between them, or a label change, and
-/// it is picked as before. An `owner-done` pick never repeats into an alarm (it has no state).
+/// #680 and #694: an owner issue's pick is `owner-feed`, which has no state and never repeats
+/// into an alarm (as an `owner-done` pick never does).
 #[test]
 fn step1_repeat_pick_of_an_owner_issue() {
+    // #694: an owner issue is an owner-feed pick, which names no item, so it has no state and
+    // never turns into an alarm, whatever the log holds: two legacy `worker owner-issue #900`
+    // lines with a state, or two `owner-feed` lines.
     let feed = feed_plus(&[feed_issue(900)]);
-    let issues = |l: &[&str]| plus("issues.json", &[issue(900, "owner ask", l)]);
-    let first = "worker owner-issue #900";
-    let o = run_with(&[feed.clone(), issues(&["human"])]).unwrap();
-    let out = String::from_utf8(o.stdout).unwrap();
-    assert!(out.starts_with(&format!("{first}\n")), "{out}");
-    let s = item_state(&out).expect("a state note");
-    let twice = format!(
-        "{}{}",
-        log_pick("2026-11-29T03:28:00Z", first, &s),
-        log_pick("2026-11-29T03:38:00Z", first, &s)
-    );
-    assert_eq!(
-        pick(&[
-            feed.clone(),
-            issues(&["human"]),
-            set("picks.tsv", twice.clone())
-        ]),
-        "worker owner-repeat #900"
-    );
-    assert_eq!(
-        pick(&[
-            feed.clone(),
-            issues(&["human", "bug"]),
-            set("picks.tsv", twice)
-        ]),
-        first
-    );
-    let between = format!(
-        "{}{}{}",
-        log_pick("2026-11-29T03:28:00Z", first, &s),
-        log_pick("2026-11-29T03:30:00Z", "worker owner-issue #901", &s),
-        log_pick("2026-11-29T03:38:00Z", first, &s)
-    );
-    assert_eq!(
-        pick(&[feed, issues(&["human"]), set("picks.tsv", between)]),
-        first
-    );
+    let issues = plus("issues.json", &[issue(900, "owner ask", &["human"])]);
+    let legacy = "worker owner-issue #900";
+    let s = "0123456789abcdef";
+    for log in [
+        format!(
+            "{}{}",
+            log_pick("2026-11-29T03:28:00Z", legacy, s),
+            log_pick("2026-11-29T03:38:00Z", legacy, s)
+        ),
+        format!(
+            "{}{}",
+            log_pick("2026-11-29T03:28:00Z", "owner-feed", ""),
+            log_pick("2026-11-29T03:38:00Z", "owner-feed", "")
+        ),
+    ] {
+        let o = run_with(&[feed.clone(), issues.clone(), set("picks.tsv", log)]).unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert!(out.starts_with("owner-feed\n"), "{out}");
+        assert!(!out.contains("has state"), "{out}");
+        assert!(!out.contains("owner-repeat"), "{out}");
+    }
     // Not a step 1 pick: the base picks the Planner, with no state note, whatever the log says.
     let o = run_with(&[set(
         "picks.tsv",
@@ -7060,14 +7093,15 @@ fn picks_tsv_not_utf8_exit_1() {
     );
 }
 
-/// #680 for a comment on an agent PR: the issue the PR closes is a subject (a label change
+/// #680 for a review body on an agent PR (#694: an owner comment there is an owner-feed pick,
+/// which names no item, so the review body is the per-item pick left): the issue the PR closes is a subject (a label change
 /// there changes the state), and on a merged PR whose issue is closed (R1.1: the alarm's label
 /// parks nothing there) the alarm fires once, then the item is picked as before.
 #[test]
 fn step1_repeat_pick_of_a_pr_comment() {
-    let x = "https://github.com/jacobdam/jpdf3/pull/300#issuecomment-5";
+    let x = "https://github.com/jacobdam/jpdf3/pull/300#pullrequestreview-5";
     let first = format!("worker owner-comment {x}");
-    let feed = feed_plus(&[feed_comment("comment", x, "2026-11-29T02:00:00Z")]);
+    let feed = feed_plus(&[feed_comment("review", x, "2026-11-29T02:00:00Z")]);
     // #301 replaces the base fixture's (the first match counts), labels `ready` plus `l`.
     let issue301 = |l: &[&str]| {
         let mut all = vec!["ready"];
@@ -7094,7 +7128,7 @@ fn step1_repeat_pick_of_a_pr_comment() {
     );
     // New owner text on #301, which meets the item only through PR #300: the state changes.
     let more = feed_plus(&[
-        feed_comment("comment", x, "2026-11-29T02:00:00Z"),
+        feed_comment("review", x, "2026-11-29T02:00:00Z"),
         feed_comment(
             "comment",
             &format!("{ISSUES}301#issuecomment-9"),
@@ -7104,9 +7138,9 @@ fn step1_repeat_pick_of_a_pr_comment() {
     assert_eq!(pick(&[more, issue301(&[]), log]), first);
 
     // Merged PR #299 (Closes #298, not open): one alarm, then picked as before.
-    let y = "https://github.com/jacobdam/jpdf3/pull/299#issuecomment-5";
+    let y = "https://github.com/jacobdam/jpdf3/pull/299#pullrequestreview-5";
     let first = format!("worker owner-comment {y}");
-    let feed = feed_plus(&[feed_comment("comment", y, "2026-11-29T02:00:00Z")]);
+    let feed = feed_plus(&[feed_comment("review", y, "2026-11-29T02:00:00Z")]);
     let s = item_state(&out(std::slice::from_ref(&feed))).expect("a state note");
     let p = |a: &str| log_pick(a, &first, &s);
     let twice = format!("{}{}", p("2026-11-29T03:28:00Z"), p("2026-11-29T03:38:00Z"));
@@ -7150,7 +7184,7 @@ fn step1_owner_routes() {
     let c = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
     let line = format!("{TAG} work\n\nOwner instruction: {url}\n");
     let with = |w: String| pick(&[c.clone(), works(&[w])]);
-    let per_item = format!("worker owner-comment {url}");
+    let per_item = format!("owner-feed {url}");
     assert_eq!(pick(std::slice::from_ref(&c)), per_item);
     assert_eq!(
         with(work(52, Some("jacobdam"), &line, &["owner-work"])),
@@ -7256,7 +7290,7 @@ fn step1_owner_routes() {
             feed_plus(&[feed_issue(250)]),
             works(&[named(&format!("{ISSUES}250"))])
         ]),
-        "worker owner-issue #250",
+        format!("owner-feed {ISSUES}250"),
         "an owner issue's URL"
     );
     // A routed item is left out of the per-item picks while its route waits: a skip label on
@@ -7345,10 +7379,10 @@ fn step1_owner_issue_routes_itself() {
             open(&["owner-work"], ""),
             works(&[work(250, Some("jacobdam"), "please do x", &["owner-work"])]),
         ]),
-        format!("worker owner-comment {on250}")
+        format!("owner-feed {on250}")
     );
     // Without the label it is today's owner-issue pick.
-    assert_eq!(run(&["human"], ""), "worker owner-issue #250");
+    assert_eq!(run(&["human"], ""), format!("owner-feed {ISSUES}250"));
     // Not in the feed (closed, or tagged: data): no item, so no route.
     assert_eq!(
         pick(&[works(&[work(250, Some("jacobdam"), "x", &["owner-work"])])]),
@@ -7388,12 +7422,9 @@ fn step1_route_waits_for_an_unrouted_item_on_it() {
         ])
     };
     let on52 = format!("{ISSUES}52#issuecomment-7");
-    assert_eq!(on(&on52), format!("worker owner-comment {on52}"));
+    assert_eq!(on(&on52), format!("owner-feed {on52}"));
     let review_comment = "https://github.com/jacobdam/jpdf3/pull/52#discussion_r8".to_owned();
-    assert_eq!(
-        on(&review_comment),
-        format!("worker owner-comment {review_comment}")
-    );
+    assert_eq!(on(&review_comment), format!("owner-feed {review_comment}"));
     assert_eq!(
         on(&format!("{ISSUES}5#issuecomment-7")),
         "worker owner-routed #52",
@@ -7659,7 +7690,7 @@ fn step1_route_issue_prs() {
     // A PR linking an issue that is no route (no owner-work label) is step 3's, after main red.
     assert_eq!(
         pick(&[feed.clone(), route(&["human"]), linking("[]"), red]),
-        format!("worker owner-comment {ROUTED}"),
+        format!("owner-feed {ROUTED}"),
         "no route: the comment keeps its pick"
     );
     // Routes by number: an unlinked route issue #52 before failing routed PR #340, and a
@@ -7777,6 +7808,14 @@ fn step1_routed_design_pr_in_its_window() {
 /// unrouted owner item sits on it, or on the route issue it links; that item is picked.
 #[test]
 fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
+    // #694: the feed kind of a fixture URL (an inline review comment is `review_comment`).
+    let kind = |u: &str| {
+        if u.contains("#discussion_r") {
+            "review_comment"
+        } else {
+            "comment"
+        }
+    };
     let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
     let prs = |rollup: &str, extra_line: &str| {
         set(
@@ -7801,19 +7840,37 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
         pick(&[
             feed_plus(&[
                 feed_comment("comment", ROUTED, FLOOR),
-                feed_comment("comment", u, "2026-11-24T00:00:00Z"),
+                feed_comment(kind(u), u, &ago(0)),
             ]),
             prs(rollup, extra_line),
         ])
     };
     let routed = "worker owner-routed #340";
+    // What the fixture picks with the PR green and no unrouted item: no step 1 pick.
+    let green_none = pick(&[
+        feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+        prs(GREEN, ""),
+    ]);
+    assert!(!green_none.contains("owner"), "{green_none}");
     for u in [
         "https://github.com/jacobdam/jpdf3/pull/340#issuecomment-7",
         "https://github.com/jacobdam/jpdf3/pull/340#discussion_r8",
     ] {
-        assert_eq!(on(u, "[]", ""), format!("worker owner-comment {u}"));
-        // On a green routed PR the comment is picked too (no quiet period before task 2).
-        assert_eq!(on(u, GREEN, ""), format!("worker owner-comment {u}"));
+        // #694: a fresh comment on a failing routed PR suspends its pick: at once.
+        assert_eq!(on(u, "[]", ""), format!("owner-feed {u}"));
+        // On a green routed PR (not picked anyway) it waits for the quiet period, then is
+        // picked by it.
+        assert_eq!(on(u, GREEN, ""), green_none);
+        assert_eq!(
+            pick(&[
+                feed_plus(&[
+                    feed_comment("comment", ROUTED, FLOOR),
+                    feed_comment(kind(u), u, &ago(600)),
+                ]),
+                prs(GREEN, ""),
+            ]),
+            format!("owner-feed {u}")
+        );
     }
     for u in [
         "https://github.com/jacobdam/jpdf3/pull/34#issuecomment-7",
@@ -7825,17 +7882,22 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     // into the PR's body, the PR is picked as the route, and no new route issue exists.
     let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
     let on52 = format!("{ISSUES}52#issuecomment-9");
-    let with_route = |extra_line: &str| {
+    let with_route_on = |rollup: &str, extra_line: &str| {
         pick(&[
             feed_plus(&[
                 feed_comment("comment", ROUTED, FLOOR),
-                feed_comment("comment", &on52, "2026-11-24T00:00:00Z"),
+                feed_comment("comment", &on52, &ago(0)),
             ]),
             works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
-            prs("[]", extra_line),
+            prs(rollup, extra_line),
         ])
     };
-    assert_eq!(with_route(""), format!("worker owner-comment {on52}"));
+    let with_route = |extra_line: &str| with_route_on("[]", extra_line);
+    // #694: fresh, so picked at once only because the failing linking PR would be picked.
+    assert_eq!(with_route(""), format!("owner-feed {on52}"));
+    // The linking PR green (#694 R1.2): neither the route issue (linked) nor the PR (green) is
+    // picked, so the comment waits for the quiet period.
+    assert_eq!(with_route_on(GREEN, ""), green_none);
     assert_eq!(with_route(&format!("\nOwner instruction: {on52}")), routed);
     // The same comment on #52 while #52 is no route issue: the PR doesn't link a route, so it
     // waits for nothing on #52.
@@ -7873,8 +7935,8 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     };
     assert_eq!(design(&[]), "worker owner-routed #320");
     assert_eq!(
-        design(&[feed_comment("comment", &on321, "2026-11-24T00:00:00Z")]),
-        format!("worker owner-comment {on321}")
+        design(&[feed_comment("comment", &on321, &ago(0))]),
+        format!("owner-feed {on321}")
     );
 }
 
@@ -7968,7 +8030,7 @@ fn step1_review_bodies_first() {
         "https://github.com/jacobdam/jpdf3/pull/41#discussion_r8",
         "https://github.com/jacobdam/jpdf3/issues/60#issuecomment-7",
     ] {
-        assert_eq!(with(u, BEFORE), format!("worker owner-comment {u}"), "{u}");
+        assert_eq!(with(u, BEFORE), format!("owner-feed {u}"), "{u}");
         assert_eq!(with(u, AFTER), picked, "newer {u}");
         assert_eq!(with(u, "2026-11-22T23:59:59Z"), picked, "pre-floor {u}");
     }
@@ -7984,7 +8046,7 @@ fn step1_review_bodies_first() {
     // The same second: step 1's comment order breaks the tie by URL, and `…/issues/60#…`
     // sorts before the review's `…/pull/41#…`, so the comment goes first.
     let tie = "https://github.com/jacobdam/jpdf3/issues/60#issuecomment-7";
-    assert_eq!(with(tie, AT), format!("worker owner-comment {tie}"));
+    assert_eq!(with(tie, AT), format!("owner-feed {tie}"));
     // Without PR #41 in prs.json (an owner PR, say), #60 is no subject of the review.
     assert_eq!(
         pick(&[feed_plus(&[feed_comment("comment", tie, BEFORE), r()])]),
@@ -7995,7 +8057,7 @@ fn step1_review_bodies_first() {
     let on41 = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7";
     assert_eq!(
         pick(&[feed_plus(&[feed_comment("comment", on41, BEFORE), r()])]),
-        format!("worker owner-comment {on41}"),
+        format!("owner-feed {on41}"),
         "no agent PR #41, a comment on /pull/41"
     );
     // R1.3: the pending owner issue #60 that failing PR #41 closes has no time in the feed,
@@ -8007,7 +8069,7 @@ fn step1_review_bodies_first() {
     );
     assert_eq!(
         pick(&[feed_plus(&[feed_issue(60)]), p41("", "[]")]),
-        "worker owner-issue #60",
+        format!("owner-feed {ISSUES}60"),
         "owner issue #60 without the review"
     );
     // The older comment once routed (a route issue's line) or held by a green PR: the review.
@@ -8077,5 +8139,252 @@ fn step1_review_bodies_first() {
             "- owner item {review} waits behind the older {older} on PR #41 (ADR 0020 invariant 5): a review is worked only after the older owner text on its PR\n"
         )),
         "{out}"
+    );
+}
+
+/// An ISO time `secs` seconds before `NOW` (GitHub's form), for the owner feed's time terms.
+fn ago(secs: i64) -> String {
+    let t = NOW.saturating_sub(secs);
+    let day = t.div_euclid(86_400);
+    let s = t.rem_euclid(86_400);
+    // NOW is 2026-11-24T06:00:00Z; every caller stays within that day.
+    assert_eq!(day, NOW.div_euclid(86_400), "ago({secs}) leaves 2026-11-24");
+    format!(
+        "2026-11-24T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        s % 3600 / 60,
+        s % 60
+    )
+}
+
+/// The whole brief of a run that must exit 0.
+fn brief(changes: &[(&str, Option<String>)]) -> String {
+    match run_with(changes) {
+        Err(e) => format!("io error: {e}"),
+        Ok(o) => {
+            assert_eq!(
+                o.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        }
+    }
+}
+
+/// ADR 0020 Verification, *the pick* (#694): the owner feed's quiet period (the newest unrouted
+/// comment at least 10 minutes old), its trickle bound (the oldest at least 60), owner issues at
+/// once, and the waiting notes; each at its exact boundary.
+#[test]
+fn step1_owner_feed_quiet_period_and_trickle_bound() {
+    let a = format!("{ISSUES}40#issuecomment-1");
+    let b = format!("{ISSUES}41#issuecomment-2");
+    let two = |old: i64, new: i64| {
+        feed_plus(&[
+            feed_comment("comment", &a, &ago(old)),
+            feed_comment("comment", &b, &ago(new)),
+        ])
+    };
+    let both = format!("owner-feed {a} {b}");
+    // The quiet period: 10:00 picks, 9:59 waits (the oldest under 60 minutes).
+    assert_eq!(pick(&[two(1800, 600)]), both, "10:00");
+    assert_eq!(pick(&[two(1800, 599)]), "planner", "9:59");
+    // The trickle bound: the oldest at 60:00 picks though the newest is fresh; 59:59 waits.
+    assert_eq!(pick(&[two(3600, 0)]), both, "60:00");
+    assert_eq!(pick(&[two(3599, 0)]), "planner", "59:59");
+    // One comment is both the newest and the oldest.
+    let one = |at: i64| feed_plus(&[feed_comment("comment", &a, &ago(at))]);
+    assert_eq!(pick(&[one(600)]), format!("owner-feed {a}"));
+    assert_eq!(pick(&[one(599)]), "planner");
+    // A comment from the future (clock skew) waits too.
+    assert_eq!(pick(&[one(-60)]), "planner");
+    // Waiting: a note per item, and nothing in step 1.
+    let out = brief(&[two(1800, 599)]);
+    assert!(out.starts_with("planner\n"), "{out}");
+    for (u, at) in [(&a, ago(1800)), (&b, ago(599))] {
+        assert!(
+            out.contains(&format!(
+                "- owner item {u} (created {at}) waits for the owner feed's quiet period: picked once the newest unrouted item is 10 minutes old or the oldest 60 (ADR 0020 step 1.3)\n"
+            )),
+            "{out}"
+        );
+    }
+    // Picked: the reason note and the Load list, items then the TICK section.
+    let out = brief(&[two(1800, 600)]);
+    assert!(
+        out.contains("- owner feed: the newest item is at least 10 minutes old (the quiet period) (ADR 0020 step 1.3)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Load:\n- {a}\n- {b}\n- ops/TICK.md §11 (the owner feed session)\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("waits for the owner feed"), "{out}");
+    let out = brief(&[two(3600, 0)]);
+    assert!(
+        out.contains("- owner feed: the oldest item is at least 60 minutes old (the trickle bound) (ADR 0020 step 1.3)\n"),
+        "{out}"
+    );
+    // An owner issue has no time in the feed: picked at once, with a fresh comment beside it.
+    let fresh = feed_plus(&[feed_issue(250), feed_comment("comment", &a, &ago(0))]);
+    assert_eq!(
+        pick(std::slice::from_ref(&fresh)),
+        format!("owner-feed {ISSUES}250 {a}")
+    );
+    assert!(
+        brief(&[fresh]).contains("- owner feed: an owner issue is pending (its feed line has no time), so it is picked at once (ADR 0020 step 1.3)\n")
+    );
+    // A handled owner issue is no item, so the fresh comment waits.
+    let handled = plus(
+        "owner-open.json",
+        &[format!(
+            r#"{{"number":250,"labels":{},"comments":[{}]}}"#,
+            labels(&[]),
+            done(250)
+        )],
+    );
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_issue(250), feed_comment("comment", &a, &ago(0))]),
+            handled
+        ]),
+        "planner"
+    );
+    // The Rule line.
+    assert_eq!(
+        pick_and_rule(&[two(1800, 600)]).1,
+        "Rule: a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)"
+    );
+}
+
+/// ADR 0020 Verification, *the pick* (#694): at most 25 items in one brief, the rest noted.
+#[test]
+fn step1_owner_feed_lists_at_most_25_items() {
+    let items = |n: u64| -> Vec<String> {
+        (1..=n)
+            .map(|i| format!("{ISSUES}{}#issuecomment-{i}", 100 + i))
+            .collect()
+    };
+    let feed = |n: u64| {
+        feed_plus(
+            &items(n)
+                .iter()
+                .zip((0..7200).rev().step_by(60))
+                .map(|(u, at)| feed_comment("comment", u, &ago(at)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let out = brief(&[feed(25)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {}", items(25).join(" "))
+    );
+    assert!(!out.contains("more unrouted owner items"), "{out}");
+    let out = brief(&[feed(26)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {}", items(25).join(" ")),
+        "the oldest 25"
+    );
+    assert!(
+        out.contains("- owner feed: 1 more unrouted owner items wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)\n"),
+        "{out}"
+    );
+    assert!(!out.contains(&items(26)[25]), "{out}");
+    // Waiting (all fresh): at most 25 waiting notes, then one line for the rest (#694 R1.5).
+    let fresh = |n: u64| {
+        feed_plus(
+            &items(n)
+                .iter()
+                .map(|u| feed_comment("comment", u, &ago(0)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let out = brief(&[fresh(26)]);
+    assert_eq!(
+        out.matches("waits for the owner feed's quiet period")
+            .count(),
+        25,
+        "{out}"
+    );
+    assert!(
+        out.contains("- owner feed: 1 more unrouted owner items wait for the quiet period too\n"),
+        "{out}"
+    );
+    let out = brief(&[fresh(25)]);
+    assert_eq!(
+        out.matches("waits for the owner feed's quiet period")
+            .count(),
+        25,
+        "{out}"
+    );
+    assert!(!out.contains("more unrouted owner items"), "{out}");
+}
+
+/// ADR 0020 Verification, *suspension* (#694): an unrouted item that suspends a pick is picked
+/// at once, without the quiet period: one on a route the route term would pick without it, and
+/// one older than a pending review body on the review's PR. An item on a route that wouldn't be
+/// picked anyway (parked by a skip label) waits like any other.
+#[test]
+fn step1_owner_feed_suspension_at_once() {
+    let url = format!("{ISSUES}40#issuecomment-123");
+    let line = format!("{TAG} w\nOwner instruction: {url}");
+    let route = |l: &[&str]| works(&[work(52, Some("jacobdam"), &line, l)]);
+    let on = |u: &str, l: &[&str]| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", &url, FLOOR),
+                feed_comment("comment", u, &ago(0)),
+            ]),
+            route(l),
+        ])
+    };
+    let on52 = format!("{ISSUES}52#issuecomment-7");
+    // A fresh comment on the route: at once, the routed comment left out of the brief.
+    assert_eq!(on(&on52, &["owner-work"]), format!("owner-feed {on52}"));
+    // A fresh comment elsewhere: the route is picked, the comment waits.
+    let on5 = format!("{ISSUES}5#issuecomment-7");
+    assert_eq!(on(&on5, &["owner-work"]), "worker owner-routed #52");
+    // A route parked by a skip label wouldn't be picked without the comment: it waits.
+    assert_eq!(on(&on52, &["owner-work", "owner-todo"]), "planner");
+    // Ten minutes later it is picked by the quiet period.
+    assert_eq!(
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", &url, FLOOR),
+                feed_comment("comment", &on52, &ago(600)),
+            ]),
+            route(&["owner-work", "owner-todo"]),
+        ]),
+        format!("owner-feed {on52}")
+    );
+    // An older comment on a pending review's PR: at once, though both are fresh, and the
+    // review is not in the brief.
+    let review = "https://github.com/jacobdam/jpdf3/pull/41#pullrequestreview-9";
+    let older = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-8";
+    let out = brief(&[feed_plus(&[
+        feed_comment("comment", older, &ago(60)),
+        feed_comment("review", review, &ago(30)),
+    ])]);
+    assert_eq!(feed_line(&out), format!("owner-feed {older}"));
+    assert!(
+        out.contains(&format!(
+            "- owner feed: {older} suspends the review's pick, so it is picked at once (ADR 0020 step 1.3)\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains(&format!("- {review}\n")), "{out}");
+    // The same older comment and a fresh one elsewhere: both in the batch.
+    let elsewhere = format!("{ISSUES}60#issuecomment-1");
+    assert_eq!(
+        pick(&[feed_plus(&[
+            feed_comment("comment", older, &ago(60)),
+            feed_comment("review", review, &ago(30)),
+            feed_comment("comment", &elsewhere, &ago(0)),
+        ])]),
+        format!("owner-feed {older} {elsewhere}")
     );
 }
