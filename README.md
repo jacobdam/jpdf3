@@ -53,7 +53,7 @@ cargo nextest run --workspace --locked
 cargo build --release --locked -p jpdf-cli    # target/release/jpdf-cli
 cargo xtask check-specs                       # spec and journey checks
 cargo xtask ci linux --out DIR                # web build + Playwright E2E, specs, short fuzz, Arlington
-cargo xtask ci macos --out DIR                # macOS app build + XCUITest E2E (macOS only)
+cargo xtask ci macos --out DIR                # macOS app build + XCUITest E2E, protected tests (macOS only)
 ```
 
 Run `cargo xtask` with no arguments for the full list. Locally, `ci linux` expects the fuzz tools
