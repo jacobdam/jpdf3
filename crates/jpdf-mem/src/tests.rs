@@ -237,9 +237,9 @@ impl Gauge for Paused {
         let now = self.counted.load(Ordering::SeqCst);
         if self.armed.swap(false, Ordering::SeqCst) {
             self.reading.store(true, Ordering::SeqCst);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let start = std::time::Instant::now();
             while !self.other_started.load(Ordering::SeqCst) {
-                if std::time::Instant::now() >= deadline {
+                if start.elapsed() >= std::time::Duration::from_secs(10) {
                     self.timed_out.store(true, Ordering::SeqCst);
                     return now;
                 }
