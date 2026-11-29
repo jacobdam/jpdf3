@@ -2,7 +2,7 @@
 # Tests the leftover cleanup the proposal adds to driver.sh (#161, CX.11), about 20 s. Functions
 # are pulled out of the patched script by their exact text. Real signals go only to processes this
 # test spawned; the cases that name pid 0 or 1 run with `kill` swapped for a recorder.
-#   ops/proposals/codex-review-isolation/test-driver.sh <patched driver.sh>
+#   ops/protected-tests/codex-review-isolation/test-driver.sh <driver.sh>   (or cargo xtask protected-tests)
 # Run from the repository root; works in target/scratch/driver-leftovers-test (git-ignored).
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to patched driver.sh>" >&2; exit 2; }

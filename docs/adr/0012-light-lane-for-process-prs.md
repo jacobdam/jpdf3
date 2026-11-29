@@ -5,6 +5,9 @@ merges its PR. Amends ADR 0010 (rounds for light-lane PRs) and ADR 0011 (§1 tri
 §2 amended by ADR 0019 (2026-11-28): term 2 is read narrowly (the change that corrects a wrong
 pick or a scheduler failure, not work that measures or reports one), term 4 (a strict-list
 subject) is replaced by the owner pick, and `Ops` issues return by ADR 0019 clause 4's pulls.
+§2 and the Success check amended by ADR 0018 (#480): a fifth Discoveries term keeps an issue
+labeled `stall` in the current milestone, and the Success check's "retro 0004" is the next
+weekly retro, whatever its number.
 
 ## Context
 M0 started 2026-11-19. Its judge gate passes (nightly 45179218903, 2026-11-23), but its open
@@ -51,7 +54,8 @@ A PR is in the **light lane** when every file it changes is owned (longest prefi
 `records` area (so any change to `xtask/src/main.rs`, which routes the judge's `ci` and
 `nightly` commands, is strict), and it changes none of the **strict list**:
 - the paths `.claude/`, `ops/driver/`, `ops/judge/`, `ops/rulesets/` (protected anyway),
-  `ops/proposals/`, `ops/areas.toml`, `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`,
+  `ops/proposals/`, `ops/protected-tests/` (added by ADR 0014), `ops/areas.toml`,
+  `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`,
   `docs/adr/0010-review-rounds-converge.md` and this ADR;
 - in any file: who counts as the owner or which text is an instruction (TICK §0's first bullets,
   §2 rule a, ADR 0011 §7, the owner-feed filters); the tag, guard or protected-path rules;
@@ -109,7 +113,7 @@ other. Retros report the `Ops` count and its growth.
   group of related issues it sees (a follow-up chain of 3 or more, or 5 or more open issues on
   one subsystem), listing the group in its body. The mechanical area threshold (§4: the
   threshold, both replays, `design-pending`, the per-area bound) and the Gardener wait (task 4
-  part 3, #247): they are built when a retro finds a group the Planner missed for 7 days (TICK §7 step 4 counts
+  part 3, #247): they are built when a retro finds a group the Planner missed for 7 days (TICK §7 step 5 counts
   them: a chain of 3 or more follow-ups, or 5 or more open issues on one subsystem, with no
   `design` issue filed within 7 days of the group forming).
 - **§9, tasks.** Task 4 part 2 (#308: `area:`/`origin:` labels, the filing rule, per-area

@@ -299,11 +299,43 @@ jobs:
       - *judge-checkout
       - *pr-checkout
       - *pin-config
+      - name: Restore the previous night's regress results
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: prev-nightly/regress.json
+          key: nightly-regress-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nightly-regress-
+      - name: Show the restored file's checksum
+        run: sha256sum prev-nightly/regress.json || echo "no previous regress.json"
       - name: "cargo xtask nightly (agent-owned - long fuzz, regress corpus, bench, files issues)"
+        id: nightly
         working-directory: pr
         env:
           GH_TOKEN: ${{ github.token }}
-        run: cargo xtask nightly --out ../nightly --file-issues
+        run: |
+          set +e
+          cargo xtask nightly --out ../nightly --previous ../prev-nightly/regress.json --file-issues
+          code=$?
+          echo "exit=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Keep this night's regress results for the next night
+        if: always() && (steps.nightly.outputs.exit == '0' || steps.nightly.outputs.exit == '4') && hashFiles('nightly/regress.json') != ''
+        run: |
+          mkdir -p prev-nightly
+          cp nightly/regress.json prev-nightly/regress.json
+      - name: Save this night's regress results
+        if: always() && (steps.nightly.outputs.exit == '0' || steps.nightly.outputs.exit == '4') && hashFiles('nightly/regress.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: prev-nightly/regress.json
+          key: nightly-regress-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload the nightly report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-report
+          path: nightly/*.json
+          retention-days: 14
 
   # ---------------------------------------------------------------- trusted: the verdict
   verdict:

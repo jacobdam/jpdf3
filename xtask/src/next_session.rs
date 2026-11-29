@@ -1567,14 +1567,15 @@ fn step7(
 
     // The retro's inputs are parsed before the audit can return, so a malformed `blocked.json`
     // fails every run (R1.1).
-    let (since, newer, from) = match last_record(&log, &["docs/retros/"]) {
+    let (since, newer, from, has_record) = match last_record(&log, &["docs/retros/"]) {
         Some(i) => {
             let c = log.get(i).ok_or("record index")?;
-            (c.time, log.get(..i).unwrap_or_default(), short(c))
+            (c.time, log.get(..i).unwrap_or_default(), short(c), true)
         }
-        None => (root.time, &log[..], "the first commit".to_owned()),
+        None => (root.time, &log[..], "the first commit".to_owned(), false),
     };
-    // "This week" is "since the retro record": an older record is due by age already.
+    // Rule h's blocked term counts since the newest retro record: with the daily term that is at
+    // most a day or two, since an older record makes the retro due by its UTC day anyway.
     let blocked = blocked_since(&inp.blocked, &iso(since.saturating_add(1)))?;
 
     let audit = match last_record(&log, &["docs/audits/", "docs/advocate/"]) {
@@ -1613,8 +1614,18 @@ fn step7(
         return Ok((Some(p), notes));
     }
 
-    let why = if age(since)? >= WEEK {
-        Some(format!("{} days since {from}", age(since)? / 86_400))
+    // Rule h is daily (ADR 0018 clause 2): due when no retro record is dated today, the UTC day
+    // of `now` and of the record commit's `%ct` (never a 24-hour age, and never the local clock),
+    // or on an incident after the newest record (today's terms, on a day that has one).
+    let (today, dated) = (now.div_euclid(86_400), since.div_euclid(86_400));
+    let why = if !has_record {
+        Some("no retro record on origin/main".to_owned())
+    } else if dated < today {
+        Some(format!(
+            "no retro record dated {} (newest: {from}, {})",
+            crate::metrics::fmt_day(today),
+            crate::metrics::fmt_day(dated)
+        ))
     } else if let Some(c) = newer.iter().find(|c| c.subject.starts_with("Revert \"")) {
         Some(format!("incident: revert {} since {from}", short(c)))
     } else if alarm.is_some_and(|t| t > since) {

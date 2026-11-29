@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests the pieces the proposal adds to codex-review.sh (#161). Each piece is pulled out of the
 # patched script by its exact text (so a test can't drift from the diff), then exercised.
-#   ops/proposals/codex-review-isolation/test-codex.sh <patched codex-review.sh>
+#   ops/protected-tests/codex-review-isolation/test-codex.sh <codex-review.sh>   (or cargo xtask protected-tests)
+# Python with tomllib (3.11+): $JPDF_TOOL_PYTHON, which the runner sets from the manifest, else python3.
 # Run from the repository root; works in target/scratch/codex-isolation-test (git-ignored).
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to patched codex-review.sh>" >&2; exit 2; }
@@ -55,7 +56,7 @@ FS_POLICY="$(HOME='/Users/a "b"\c'; eval "$POLICY_BLOCK"; printf '%s' "$FS_POLIC
 # The exact Homebrew grant list is codex-homebrew-read/test-policy.sh's case, so run that test on
 # the same target too; this one checks the quoting: all four $HOME grants under the quoted HOME,
 # the rest normalized paths strictly inside the Homebrew prefix (no grant on the prefix itself).
-ok /opt/homebrew/bin/python3.14 -I -c '
+ok "${JPDF_TOOL_PYTHON:-python3}" -I -c '
 import os, sys, tomllib
 t = tomllib.loads("x = " + sys.argv[1])["x"]
 h = "/Users/a \"b\"\\c/"

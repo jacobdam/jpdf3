@@ -1,5 +1,8 @@
 # Proposal: stop finished sessions, and detect usage limits from the result line only
 
+> Its tests now live in `ops/protected-tests/driver-session-exit/test.sh` and `fakebin/` (manifest entry `driver-session-exit`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/driver-session-exit/` test paths below are where they were.
+
 **Applied** by the owner in PR #144 (noted by audit 0003); kept as the design record.
 
 Status: proposed for owner issue #125, 2026-11-21, revised after one TICK §4 review round. Touches

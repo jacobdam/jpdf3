@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Tests prune_worktrees from a driver.sh (default: the proposed one next to this file) on real
+# Tests prune_worktrees from a driver.sh (default: the live ops/driver/driver.sh) on real
 # git worktrees in a temp repo, with a fake `gh` (needs jq) that acts like `gh pr list --json F -q Q`
 # on a list of PRs: it keeps only the fields F, applies Q, fails unless asked for `--state open`
 # (or fails on purpose). Nothing outside the temp dir is touched.
-#   bash ops/proposals/driver-keep-open-worktrees/test.sh [driver.sh]
+#   ops/protected-tests/driver-keep-open-worktrees/test.sh [driver.sh]   (or cargo xtask protected-tests)
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
-driver="${1:-$here/driver.sh}"
+driver="${1:-$here/../../driver/driver.sh}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 funcs="$(sed -n '1,/^backoff=/p' "$driver" | sed '$d' | grep -v -E '^(REPO_DIR=|cd "\$REPO_DIR"|mkdir -p ops)')"
 mkdir -p "$tmp/bin"

@@ -1,5 +1,8 @@
 # Proposal: track owner comments until an agent marks them done (#173)
 
+> Its tests now live in `ops/protected-tests/owner-comment-tracking/test-owner-issues.sh` (manifest entry `owner-comment-tracking`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/owner-comment-tracking/` test paths below are where they were.
+
 Status: proposed by a session for owner issue #173, 2026-11-22; the owner part is #179. Touches the protected
 `ops/driver/owner-issues.sh`, so the owner applies it with a signed commit. The agent-side rule
 (the "picked up" and "done:" replies) is in `ops/TICK.md` §0 and §2 a, in the same PR.

@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
 """Tests for ops/proposals/dep-scan-every-file.md (#629): the judge's dependency `unsafe` scan.
 
-usage: test-dep-scan.py --policy PATH [--skip-time]
+usage: test-dep-scan.py [--skip-time] POLICY   (or cargo xtask protected-tests)
 
-PATH is the file under test: ops/judge/policy.py or a copy of it (Python 3.11+, for its
-tomllib import). The test copies it into a temporary directory next to a test allowlist, builds
+POLICY is the file under test: ops/judge/policy.py or a copy of it (Python 3.11+, for its
+tomllib import; the runner passes it as the entry's target and names the interpreter in
+JPDF_TOOL_PYTHON). The test copies it into a temporary directory next to a test allowlist, builds
 fixture packages there and runs its `check_deps` with `cargo metadata` replaced by a fake that
 lists them, so main's file and the patched one run the same cases. Each case is a set of
 packages and the packages whose violations it expects. Against main's file the cases with a
 hiding form fail; with the proposal applied, every case passes. Exit 0 = all pass. --skip-time
 skips the linear-time cases.
 """
+import os
+import sys
+
+# The runner (`cargo xtask protected-tests`) starts this file directly, so `env python3` picks
+# the interpreter, and macOS's /usr/bin/python3 is 3.9. Rerun once under the one the manifest's
+# `python=` tool names (JPDF_TOOL_PYTHON); run by hand without it, the plain `python3` stays.
+_PY = os.environ.get("JPDF_TOOL_PYTHON")
+if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
+    os.environ["JPDF_TEST_REEXEC"] = _PY
+    os.execv(_PY, [_PY, "-I", os.path.abspath(__file__), *sys.argv[1:]])
+
 import argparse
 import importlib.util
 import json
-import os
-import sys
 import tempfile
 import threading
 import time
@@ -72,14 +82,18 @@ CASES = [
     ("a shebang line holding a backtick, .rs (R2.1)", {"a": {"src/lib.rs": "#!`x`\npub " + CODE}}, {"a"}, set()),
     ("a shebang line holding a backtick, included file (R2.1)", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": "#!`x`\n" + CODE}}, {"a"}, set()),
     ("a shebang line after a byte order mark (R2.1)", {"a": {"src/lib.rs": "", "imp.in": "\ufeff#!`x`\n" + CODE}}, {"a"}, set()),
-    ("a shebang line alone, no line break (R2.1)", {"a": {"src/lib.rs": "", "imp.in": "#!`x` " + CODE}}, {"a"}, set()),
+    # With rust-lexer-strip (#646) applied, strip_rust drops a shebang line as rustc does, so the
+    # keyword on it is not code.
+    ("near miss: a shebang line alone, no line break, holds the keyword (R2.1, #646)", {"a": {"src/lib.rs": "", "imp.in": "#!`x` " + CODE}}, set(), set()),
     ("near miss: a backtick in code on the line after a shebang", {"a": {"src/lib.rs": "", "x.in": "#!x\n`y` " + CODE}}, set(), set()),
     ("near miss: #! not at the start is no shebang", {"a": {"src/lib.rs": "", "x.in": " #!`y` " + CODE}}, set(), set()),
     ("fail closed: a possible frontmatter block (R2.2)", {"a": {"src/lib.rs": "", "x.in": "\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after a byte order mark (R3.3)", {"a": {"src/lib.rs": "", "x.in": "\ufeff\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after a shebang line (R3.2)", {"a": {"src/lib.rs": "", "x.in": "#!/usr/bin/env cargo\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after U+200E, rustc whitespace (R3.2)", {"a": {"src/lib.rs": "", "x.in": "\u200e---\n`x`\n---\n" + CODE}}, {"a"}, set()),
-    (".rs file: a lone CR ends a line, as main's read_text reads it (R3.1)", {"a": {"src/lib.rs": b"// x\r@ fn h() {}\n"}}, {"a"}, set()),
+    # With #646, .rs files are read as read_rust reads them (no newline translation): rustc ends
+    # a // comment only at LF, so the keyword after a lone CR is still in the comment.
+    ("near miss: .rs file, a lone CR does not end a // comment (R3.1, #646)", {"a": {"src/lib.rs": b"// x\r@ fn h() {}\n"}}, set(), set()),
     ("near miss: a dash later in the file is no frontmatter", {"a": {"src/lib.rs": "", "x.in": "`x` - " + CODE}}, set(), set()),
     ("allowlisted RustCrypto crate", {"aes": {"src/lib.rs": CODE}}, set(), set()),
     ("allowlisted name, other repository", {"aes2": {"src/lib.rs": CODE}}, {"aes2"}, set()),
@@ -136,7 +150,7 @@ def verdict(v: list[str]) -> tuple[set, set]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--policy", type=Path, required=True)
+    ap.add_argument("policy", type=Path)
     ap.add_argument("--skip-time", action="store_true")
     a = ap.parse_args()
     fails = 0

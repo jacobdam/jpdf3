@@ -1,5 +1,8 @@
 # Proposal: the driver's disk check works on Linux, and an unknown reading cleans nothing
 
+> Its tests now live in `ops/protected-tests/driver-portable-df/test.sh` (manifest entry `driver-portable-df`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/driver-portable-df/` test paths below are where they were.
+
 Status: proposed 2026-11-25 (owner interactive session). Touches `ops/driver/driver.sh`
 (protected, CONSTITUTION 12), so the owner applies it with signed commits.
 

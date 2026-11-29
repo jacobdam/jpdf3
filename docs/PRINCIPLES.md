@@ -85,7 +85,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   task 2 (#361: the bench, the fuzz pass and `nightly.json` are steps of their own), and
   `cargo xtask ci linux` since #369 (`drive` in `xtask/src/ci_linux.rs` and its tests;
   specs/tooling/ci-linux.md), which ADR 0013's Requirements on future callers had left as the
-  known exception.
+  known exception, and `cargo xtask ci macos` since #426 (`drive` in `xtask/src/ci_macos.rs`
+  and its tests; specs/tooling/ci-macos.md).
 - **Reviewers check:** a new or moved step is called by the driver, not by `run` or another
   step; its real adapter maps every error of the function it wraps to `Failed` or `Infra` as
   the spec's exit codes say, and decides nothing about order; no step's result is folded into
@@ -103,12 +104,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   PR that changes `ops/protected-tests/` is in the strict lane. An applied proposal's
   `ops/proposals/<topic>/` directory holds no test and no copy of a protected file.
 - **Decided in:** ADR 0014.
-- **Enforced by:** reviewer vigilance until ADR 0014's tasks land: today the tests still sit in
-  the applied proposals' directories and nothing runs them. Then `cargo xtask protected-tests`
-  (task 2: a failing entry, a missing tool, an unlisted file, a missing or unprotected target,
-  a target or platform the platform table rejects) in `cargo xtask ci linux` for the Linux
-  entries (task 3) and `cargo xtask ci macos` for the macOS ones (task 4). "Applied" has no
-  gate.
+- **Enforced by:** `cargo xtask protected-tests` since ADR 0014 task 2 (#424); reviewer
+  vigilance for the rest. Its checks (task 2: a failing entry, a missing tool, an unlisted
+  file, a missing or unprotected target, a target or platform the platform table rejects) run
+  in `cargo xtask ci linux` with the Linux entries on every PR since task 3 (#425), and in
+  `cargo xtask ci macos` with the macOS entries on main, nightly and `workflow_dispatch` since
+  task 4 (#426). "Applied" has no gate.
 - **Reviewers check:** until ADR 0014 task 2 has merged, only that a changed test of a
   protected file still takes its target as an argument and the cases it adds or
   changes pass on the target's platform.
@@ -243,7 +244,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
 - **Decided in:** ADR 0019 (amending ADR 0012 §2).
 - **Enforced by:** the Planner's ops/TICK.md §9 step 2 on every run (ADR 0019 task 1); the
-  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 4);
+  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
 - **Reviewers check:** a TICK passage that files issues or moves them between milestones keeps
   clause 1's terms and adds none without an ADR; it doesn't file a strict-list follow-up in a

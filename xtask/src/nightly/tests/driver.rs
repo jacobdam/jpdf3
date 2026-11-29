@@ -550,7 +550,10 @@ fn the_issues_step_gets_what_the_night_found() {
         .with("limits", Step::Finding)
         .with("issues", failed());
     let log = drive(&mut f, Log::default());
-    assert_eq!(log.entries().last().unwrap(), &("issues", failed()));
+    assert_eq!(
+        log.entries().last().unwrap(),
+        &(std::borrow::Cow::from("issues"), failed())
+    );
     assert_eq!(steps::exit_code(&log), 1);
 }
 

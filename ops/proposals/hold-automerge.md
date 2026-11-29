@@ -1,5 +1,8 @@
 # Proposal: `/hold` turns auto-merge off, and the owner-commands comment reports the real state
 
+> Its tests now live in `ops/protected-tests/hold-automerge/test.sh` (manifest entry `hold-automerge`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/hold-automerge/` test paths below are where they were.
+
 Status: proposed for #210, 2026-11-23. Touches `.github/workflows/owner-commands.yml`
 (protected), so the owner applies it with signed commits.
 

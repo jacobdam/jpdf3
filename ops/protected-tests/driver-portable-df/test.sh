@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Tests disk_ok from a driver.sh (default: the proposed one next to this file) against a fake
+# Tests disk_ok from a driver.sh (default: the live ops/driver/driver.sh) against a fake
 # `df` that, like GNU df, rejects `-g` and anything but `-P -k <dir>`. `find`, `git` and
 # `cargo` are stubbed to record their calls, and REPO_DIR is a temp dir, so nothing is cleaned.
-#   bash ops/proposals/driver-portable-df/test.sh [driver.sh]
+#   ops/protected-tests/driver-portable-df/test.sh [driver.sh]   (or cargo xtask protected-tests)
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
-driver="${1:-$here/driver.sh}"
+driver="${1:-$here/../../driver/driver.sh}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/repo"
 for c in find git cargo; do printf '#!/bin/sh\necho %s >> "%s/calls"\n' "$c" "$tmp" > "$tmp/bin/$c"; done

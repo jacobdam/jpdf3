@@ -5,6 +5,7 @@ mod admit;
 mod arlington;
 mod bench;
 mod ci_linux;
+mod ci_macos;
 mod dashboard;
 mod fuzz;
 mod issue_lint;
@@ -13,6 +14,7 @@ mod macos;
 mod metrics;
 mod next_session;
 mod nightly;
+mod protected_tests;
 mod specs;
 mod steps;
 mod web;
@@ -27,6 +29,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
      | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
      | next-session [--from DIR] | status [--from DIR] | issue-lint [--from DIR] \
+     | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
      | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
 
 fn main() -> ExitCode {
@@ -45,17 +48,9 @@ fn main() -> ExitCode {
         // specs/tooling/ci-linux.md: every check runs, in the order `ci_linux::drive` fixes.
         // Like check-specs, the web build uses the current directory as the repo root.
         (Some("ci"), Some("linux")) => ci_linux::run(Path::new("."), &out),
-        (Some("ci"), Some("macos")) => match macos::ci(Path::new("."), &out) {
-            // specs/ui-macos/app-skeleton.md. check-specs runs in `ci linux`.
-            Ok(()) => {
-                eprintln!("xtask: macos: ok");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("xtask: macos: {e}");
-                ExitCode::from(1)
-            }
-        },
+        // specs/tooling/ci-macos.md: the app's checks and the macOS protected-tests entries,
+        // in the order `ci_macos::drive` fixes. check-specs runs in `ci linux`.
+        (Some("ci"), Some("macos")) => ExitCode::from(ci_macos::run(Path::new("."), &out)),
         // specs/tooling/nightly.md item 10: exit 1 = a tool failure, 75 = corpus fetch infra
         // failure, 4 = a failed limits case; what jpdf-cli did with a regress file never
         // changes the exit code. The code is `steps::exit_code` of the driver's log.
@@ -257,6 +252,17 @@ fn main() -> ExitCode {
         (Some("arlington"), Some(_)) => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+        // specs/tooling/protected-tests.md: exit 1 = a manifest check or an entry failed.
+        (Some("protected-tests"), _) => {
+            let opts = match protected_tests::parse(args.get(1..).unwrap_or_default()) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("xtask: protected-tests: {e}\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            };
+            ExitCode::from(protected_tests::run(Path::new("."), &opts))
         }
         (Some("check-specs"), _) => {
             let known = match args.len() {
