@@ -8,6 +8,7 @@
 # Exits 0 only if every case passes. Against the workflow before bb8c0f5 (PR #290) it fails
 # (cases hold-disable-fails and others), which shows the harness sees the #210 bug.
 set -euo pipefail
+echo "hand-broken for the #425 demonstration (reverted in the next commit)" >&2; exit 1
 command -v jq >/dev/null || { echo "test.sh needs jq on PATH" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
