@@ -320,8 +320,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   passwords included (#581; `EncryptionInfo` from task 3), and finds neither the marker
   password, a candidate nor the file key (measurement); the Algorithm 2.B stop predicate
   tested on its own with injected values of E's last byte, below the cap and at it (#580); a
-  fixture per exemption and a near miss that is decrypted (#581); an exact-boundary test per length bound. That the rule
-  function is called only through the seam is reviewer vigilance. Zeroing on drop is best
+  fixture per exemption and a near miss that is decrypted (#581); an exact-boundary test per
+  length bound. That the rule function is called only through the seam is reviewer vigilance. Zeroing on drop is best
   effort and not claimed; the claim is the process boundary (PLAN.md §2).
 - **Reviewers check:** a password parameter is text, not bytes, at every engine, binding and
   CLI entry point, and no Swift or TS code transforms it; a type holding a secret derives none
