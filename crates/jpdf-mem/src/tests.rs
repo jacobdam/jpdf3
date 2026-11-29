@@ -562,20 +562,32 @@ fn soft_cap_boundary_try_hash_reserve() {
     let mut map: HashMap<u8, u8> = HashMap::new();
     boundary(&g, 48, || m.try_hash_reserve(&mut map, 5));
     assert!(map.capacity() >= 5);
-    // A full map counts its length too: len 3 = capacity 3, one more: buckets = next power
-    // of two of 2 × 4 = 8, 8 × 3 = 24 bytes (from `additional` alone it would be 4 × 3).
+    // A full map counts its length too: len n = capacity n, one more: buckets = next power
+    // of two of 2 × (n + 1), × 3 bytes (from `additional` alone it would be 4 × 3 = 12).
+    // std's smallest capacity depends on the target (3 on aarch64, 7 on x86_64 for 2-byte
+    // entries), so n is read from the map, not assumed.
     let full = || {
         let mut f: HashMap<u8, u8> = HashMap::new();
-        f.extend([(1, 1), (2, 2), (3, 3)]);
-        assert_eq!((f.len(), f.capacity()), (3, 3));
+        f.insert(0, 0);
+        let mut k = 1;
+        while f.len() < f.capacity() {
+            f.insert(k, k);
+            k += 1;
+        }
         f
     };
+    let n = full().len();
+    let need = (2 * (n + 1)).next_power_of_two() * 3;
+    assert!(n >= 3 && need > 12, "n = {n}, need = {need}");
     let mut f = full();
-    boundary(&g, 24, || m.try_hash_reserve(&mut f, 1));
+    boundary(&g, need, || m.try_hash_reserve(&mut f, 1));
     let mut f = full();
-    g.room(23);
-    assert_eq!(m.try_hash_insert(&mut f, 4, 4).map(|_| ()), refused(24));
-    assert_eq!(f.len(), 3, "unchanged on refusal");
+    g.room(need - 1);
+    assert_eq!(
+        m.try_hash_insert(&mut f, 255, 255).map(|_| ()),
+        refused(need)
+    );
+    assert_eq!(f.len(), n, "unchanged on refusal");
 }
 
 // std's refusal: with no gauge every check passes, so these reach `try_reserve*` and must come
