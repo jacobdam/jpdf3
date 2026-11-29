@@ -277,6 +277,7 @@ the #25 harness size formula, and the #317 filter-bucket test, which the templat
   resolve after each kind of failure must fail the same way and cache nothing), pin cost formulas with literals and
   spare-capacity buffers (an expected value built from the constant under test pins nothing), and let the control
   case assert where the uncached path first fails ([journal](journal/2026-11-21.md), PR #139).
+- Designing a lenient-read or repair rule from reference-engine "consensus" → run every engine on the near misses too (an unused bad entry, a hidden later definition, the rule's own exception such as `/Prev 0` with a section at offset 0) before round 1: PR #584's eager open-time check followed mutool against qpdf and poppler (R1.1), and the fix's `/Prev 0` exception dropped a real section at offset 0 (R2.1) ([journal](journal/2026-11-29/0035-567-repair-design.md)).
 - Workspace lints in tests → clippy's `allow-expect-in-tests` covers `#[test]` functions only, not helpers of an
   integration test file, so write those helpers to return `io::Result` and use `?`
   ([journal](journal/2026-11-24/0309-246-issue-lint.md)); `as` casts are denied in tests too, so convert floats with a
