@@ -73,7 +73,8 @@ impl Decimal {
     }
 }
 
-/// The canonical form: what was written, except that `-0` prints as `0` (and `-0.0` as `0.0`).
+/// The canonical form: what was written, except that leading zeros of the whole part are
+/// dropped (`007` prints as `7`, `00.50` as `0.50`) and `-0` prints as `0` (`-0.0` as `0.0`).
 impl fmt::Display for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sign = if self.mantissa < 0 { "-" } else { "" };
@@ -188,9 +189,9 @@ pub fn interpret(key: &KeyDef) -> Values {
     let me = key.key.to_string();
     let over = |f: &str| f.len() > MAX_FIELD_BYTES;
     let too_long = || unsupported("malformed", "field over the parser's limit");
-    let list = |f: &str| match over(f) {
+    let list = |f: &str, ranges_only: bool| match over(f) {
         true => PerType::All(vec![ungated(Item::Unsupported(too_long()))]),
-        false => list_column(f, &types, &me),
+        false => list_column(f, &types, &me, ranges_only),
     };
     let default = match over(&key.default_value) {
         true => PerType::All(Some(DefaultValue::Unsupported(too_long()))),
@@ -198,31 +199,9 @@ pub fn interpret(key: &KeyDef) -> Values {
     };
     Values {
         default,
-        possible: list(&key.possible_values),
-        special: ranges_only(list(&key.special_case)),
-    }
-}
-
-/// SpecialCase is read for its ranges only: any other item it holds is `not a range`.
-fn ranges_only(list: PerType<Vec<Gated<Item>>>) -> PerType<Vec<Gated<Item>>> {
-    let keep = |items: Vec<Gated<Item>>| -> Vec<Gated<Item>> {
-        items
-            .into_iter()
-            .map(|g| match g.value {
-                Item::Value(_) | Item::AnyOther => {
-                    let text = format!("{:?}", g.value);
-                    Gated {
-                        gates: g.gates,
-                        value: Item::Unsupported(unsupported("not a range", &text)),
-                    }
-                }
-                _ => g,
-            })
-            .collect()
-    };
-    match list {
-        PerType::All(items) => PerType::All(keep(items)),
-        PerType::Each(lists) => PerType::Each(lists.into_iter().map(keep).collect()),
+        possible: list(&key.possible_values, false),
+        // SpecialCase is read for its ranges only.
+        special: list(&key.special_case, true),
     }
 }
 
@@ -361,7 +340,10 @@ fn default_value(s: &str, ty: Option<ValueType>) -> DefaultValue {
     }
     if let Some(inner) = bracketed(s) {
         let mut elements = Vec::new();
-        for token in inner.split_ascii_whitespace() {
+        let Some(tokens) = split_items(inner, Sep::Space) else {
+            return malformed_default(s);
+        };
+        for token in tokens {
             match literal(token, None) {
                 Ok(l) => elements.push(l),
                 Err(u) => return DefaultValue::Unsupported(unsupported(u.form, s)),
@@ -376,7 +358,13 @@ fn default_value(s: &str, ty: Option<ValueType>) -> DefaultValue {
 }
 
 /// `[a,b];[c]`: one list for all types, or one per type.
-fn list_column(field: &str, types: &[ValueType], me: &str) -> PerType<Vec<Gated<Item>>> {
+/// With `ranges_only` (SpecialCase), a literal or `*` is `not a range`.
+fn list_column(
+    field: &str,
+    types: &[ValueType],
+    me: &str,
+    ranges_only: bool,
+) -> PerType<Vec<Gated<Item>>> {
     let malformed = |text: &str| PerType::All(vec![ungated(malformed_item(text))]);
     if field.is_empty() {
         return PerType::All(Vec::new());
@@ -387,9 +375,9 @@ fn list_column(field: &str, types: &[ValueType], me: &str) -> PerType<Vec<Gated<
     let one = |part: &str, ty: Option<ValueType>| -> Vec<Gated<Item>> {
         match bracketed(part) {
             Some("") => Vec::new(),
-            Some(inner) => match split_top(inner, ',') {
-                Ok(items) => items.iter().map(|i| item(i, ty, me)).collect(),
-                Err(_) => vec![ungated(malformed_item(part))],
+            Some(inner) => match split_items(inner, Sep::Comma) {
+                Some(items) => items.iter().map(|i| item(i, ty, me, ranges_only)).collect(),
+                None => vec![ungated(malformed_item(part))],
             },
             None => vec![ungated(malformed_item(part))],
         }
@@ -422,7 +410,7 @@ fn malformed_item(text: &str) -> Item {
 
 /// One list item: gates (`fn:SinceVersion(1.5,X)` …) around `*`, a range, a literal or
 /// another predicate.
-fn item(s: &str, ty: Option<ValueType>, me: &str) -> Gated<Item> {
+fn item(s: &str, ty: Option<ValueType>, me: &str, ranges_only: bool) -> Gated<Item> {
     let mut gates = Vec::new();
     let mut rest = s;
     loop {
@@ -451,7 +439,9 @@ fn item(s: &str, ty: Option<ValueType>, me: &str) -> Gated<Item> {
         gates.push(gate);
         rest = inner;
     }
-    let value = if rest == "*" {
+    let value = if ranges_only && !rest.starts_with("fn:") {
+        Item::Unsupported(unsupported("not a range", rest))
+    } else if rest == "*" {
         Item::AnyOther
     } else if rest.starts_with("fn:") {
         match call(rest) {
@@ -479,6 +469,63 @@ fn function_form(s: &str) -> String {
         Some((head, _)) if head.strip_prefix("fn:").is_some_and(is_ident) => head.into(),
         _ => "malformed".into(),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sep {
+    /// List items: `,`; an empty item is malformed.
+    Comma,
+    /// Array elements: runs of ASCII whitespace.
+    Space,
+}
+
+/// Splits list items or array elements outside `()`, `[]` and single-quoted strings, so
+/// `'a,b'` and `'a b'` stay one string. `None` for an unclosed quote, unbalanced or too deeply
+/// nested brackets (the parser's depth limit), or an empty `,` item.
+fn split_items(s: &str, sep: Sep) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut stack: Vec<char> = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    fn push<'a>(parts: &mut Vec<&'a str>, item: &'a str, sep: Sep) -> Option<()> {
+        match (sep, item.is_empty()) {
+            (Sep::Comma, true) => None,
+            (Sep::Space, true) => Some(()),
+            _ => {
+                parts.push(item);
+                Some(())
+            }
+        }
+    }
+    for (i, c) in s.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '[' => {
+                if stack.len() >= crate::parse::MAX_DEPTH {
+                    return None;
+                }
+                stack.push(c);
+            }
+            ')' if stack.pop() != Some('(') => return None,
+            ']' if stack.pop() != Some('[') => return None,
+            _ if stack.is_empty()
+                && match sep {
+                    Sep::Comma => c == ',',
+                    Sep::Space => c.is_ascii_whitespace(),
+                } =>
+            {
+                push(&mut parts, s.get(start..i)?, sep)?;
+                start = i.checked_add(c.len_utf8())?;
+            }
+            _ => {}
+        }
+    }
+    if quoted || !stack.is_empty() {
+        return None;
+    }
+    push(&mut parts, s.get(start..)?, sep)?;
+    Some(parts)
 }
 
 /// `[inner]` → `inner`, when the outer brackets enclose the whole text.
@@ -604,6 +651,20 @@ fn range(expr: &str, me: &str, ty: Option<ValueType>) -> Option<Range> {
         *slot = bound;
     }
     if let (Some(lo), Some(hi)) = (r.min, r.max) {
+        if integer {
+            // Whole bounds: the least and greatest whole numbers the range admits.
+            let least = match lo.inclusive {
+                true => lo.value.mantissa,
+                false => lo.value.mantissa.checked_add(1)?,
+            };
+            let greatest = match hi.inclusive {
+                true => hi.value.mantissa,
+                false => hi.value.mantissa.checked_sub(1)?,
+            };
+            if least > greatest {
+                return None;
+            }
+        }
         match lo.value.compare(hi.value)? {
             std::cmp::Ordering::Greater => return None,
             std::cmp::Ordering::Equal if !(lo.inclusive && hi.inclusive) => return None,
@@ -752,7 +813,9 @@ mod tests {
             ("null", "0", "not null"),
             ("name", "a/b", "not name"),
             ("string", "abc", "not string"),
-            ("string-ascii", "'it's'", "not string-ascii"),
+            ("string-ascii", "'it''s'", "not string-ascii"),
+            // An odd quote leaves the list unsplittable: the whole list is one malformed item.
+            ("string-ascii", "'it's'", "malformed"),
             ("date", "'D:2020'", "date literal"),
             ("rectangle", "0", "rectangle literal"),
         ];
@@ -822,7 +885,7 @@ mod tests {
         // A gate with a bad version, the wrong arguments or a bad extension name, or a bad
         // call, is malformed, not a guess.
         let bad = "fn:SinceVersion(1.9,A) fn:SinceVersion(1.5) fn:SinceVersion(1.5,A,B) \
-                   fn:Deprecated(2.0) fn:Extension(a-b,A) fn:Extension(X) fn:(A) fn:SinceVersion(1.5,A";
+                   fn:Deprecated(2.0) fn:BeforeVersion(1.5) fn:IsPDFVersion(1.7) fn:Extension(a-b,A) fn:Extension(X) fn:(A) fn:SinceVersion(1.5,A";
         for text in bad.split_whitespace() {
             let v = interpret(&key("name", "", &format!("[{text}]"), ""));
             let got = v.possible.for_type(0).and_then(|l| l.first()).map(form);
@@ -1059,6 +1122,8 @@ mod tests {
         for (ty, expr) in [
             ("number", "@K>=1 && @K<=1"),
             ("integer", "@K>=0 && @K<=1"),
+            ("integer", "@K>0 && @K<2"),
+            ("integer", "@K>=1 && @K<=1"),
             ("bitmask", "@K>=0"),
             ("number", "@K>=0.5 && @K<0.6"),
             ("integer;name", "@K>=0.5"),
@@ -1072,6 +1137,9 @@ mod tests {
             ("boolean", "@K>0"),
             ("string-text", "@K>0"),
             ("number", "@K>0.6 && @K<0.5"),
+            ("integer", "@K>0 && @K<1"),
+            ("bitmask", "@K>=1 && @K<1"),
+            ("integer", "@K>0 && @K<=0"),
         ] {
             assert_eq!(read(ty, expr), Some(false), "{ty} {expr}");
         }
@@ -1106,6 +1174,9 @@ mod tests {
         assert_eq!(row("0", "@1>=0"), Some(false));
         assert_eq!(row("2*", "@2>=0"), Some(false));
         assert_eq!(row("*", "@K>0"), Some(false));
+        // An index is matched as the parser prints it: row `01` is index 1.
+        assert_eq!(row("01", "@1>=0"), Some(true));
+        assert_eq!(row("01", "@01>=0"), Some(false));
     }
 
     #[test]
@@ -1126,7 +1197,7 @@ mod tests {
             }
         };
         assert_eq!(
-            forms("[1234567890123456789,1e3,.5,+1,-x,'it's',1.4]"),
+            forms("[1234567890123456789,1e3,.5,+1,-x,'it''s',1.4]"),
             [
                 "malformed",
                 "malformed",
@@ -1137,19 +1208,29 @@ mod tests {
                 "Number(Decimal { mantissa: 14, scale: 1 })"
             ]
         );
-        // A quoted string with a `,` splits into halves that are no literal (the spec's blind
-        // spot): never names.
-        assert_eq!(forms("['a,b']"), ["malformed", "malformed"]);
+        // A quoted string keeps its `,` (items split outside quotes); an unclosed quote or an
+        // empty item is malformed.
+        assert_eq!(forms("['a,b']"), ["String(\"a,b\")"]);
+        assert_eq!(forms("['a,*,b',*]"), ["String(\"a,*,b\")", ""]);
+        assert_eq!(forms("['a,b]"), ["malformed"]);
+        assert_eq!(forms("[a,,b]"), ["malformed"]);
         assert_eq!(
             forms("[A1,'x y',null]"),
             ["name A1", "String(\"x y\")", "Null"]
         );
         let v = interpret(&key("string-text", "", "['a,b']", ""));
-        let got: Vec<&str> = match &v.possible {
-            PerType::All(l) => l.iter().map(form).collect(),
-            PerType::Each(_) => vec![],
-        };
-        assert_eq!(got, ["not string-text", "not string-text"]);
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![plain(Item::Value(Literal::String("a,b".into())))])
+        );
+        // Array elements split on whitespace outside quotes too.
+        assert_eq!(
+            interpret(&key("rectangle", "['a b' 1]", "", "")).default,
+            PerType::All(Some(DefaultValue::Array(vec![
+                Literal::String("a b".into()),
+                Literal::Number(num(1, 0)),
+            ])))
+        );
         // Array defaults are read without a type too: `...` is no literal.
         let d = interpret(&key("rectangle", "[0 1 ...]", "", "")).default;
         assert!(matches!(
@@ -1160,17 +1241,56 @@ mod tests {
 
     #[test]
     fn special_case_reads_ranges_only() {
-        let v = interpret(&key("integer", "", "", "[fn:Eval(@K>0),3,*]"));
-        let PerType::All(items) = &v.special else {
-            panic!("one list")
+        let v = interpret(&key(
+            "integer",
+            "",
+            "",
+            "[fn:IsPDFVersion(1.7,fn:Eval(@K>0)),3,fn:SinceVersion(1.5,*)]",
+        ));
+        let v17 = Version { major: 1, minor: 7 };
+        let v15 = Version { major: 1, minor: 5 };
+        let not_range = |text: &str| {
+            Item::Unsupported(Unsupported {
+                form: "not a range".into(),
+                text: text.into(),
+            })
         };
-        assert!(matches!(
-            items.first().map(|i| &i.value),
-            Some(Item::Range(_))
+        assert_eq!(
+            v.special,
+            PerType::All(vec![
+                Gated {
+                    gates: vec![Gate::IsPdfVersion(v17)],
+                    value: Item::Range(Range {
+                        min: Some(Bound {
+                            value: num(0, 0),
+                            inclusive: false
+                        }),
+                        max: None,
+                    }),
+                },
+                plain(not_range("3")),
+                Gated {
+                    gates: vec![Gate::SinceVersion(v15)],
+                    value: not_range("*"),
+                },
+            ])
+        );
+        // Per type, the text is the item's own spelling, gates kept.
+        let v = interpret(&key(
+            "integer;name",
+            "",
+            "",
+            "[fn:SinceVersion(1.5,003)];[*]",
         ));
         assert_eq!(
-            items.iter().skip(1).map(form).collect::<Vec<_>>(),
-            ["not a range", "not a range"]
+            v.special,
+            PerType::Each(vec![
+                vec![Gated {
+                    gates: vec![Gate::SinceVersion(v15)],
+                    value: not_range("003"),
+                }],
+                vec![plain(not_range("*"))],
+            ])
         );
         // The same items in PossibleValues are values.
         let v = interpret(&key("integer", "", "[3,*]", ""));
@@ -1185,6 +1305,8 @@ mod tests {
 
     #[test]
     fn hand_built_fields_over_the_parser_limit_are_not_read() {
+        // Pinned as a literal, so raising the cap fails here.
+        assert_eq!(MAX_FIELD_BYTES, 16 << 10);
         let mut row = key("name", "", "", "");
         let at = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 2));
         let past = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 1));
@@ -1213,7 +1335,8 @@ mod tests {
         }
         assert!(matches!(
             v.default,
-            PerType::All(Some(DefaultValue::Unsupported(ref u))) if u.text == too_long
+            PerType::All(Some(DefaultValue::Unsupported(ref u)))
+                if u.text == too_long && u.form == "malformed"
         ));
     }
 

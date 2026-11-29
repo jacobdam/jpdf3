@@ -1601,9 +1601,17 @@ fn vendored_value_forms_match_the_spec_list() {
     let summary = jpdf_arlington::values::summarize(&model).to_string();
     let spec =
         std::fs::read_to_string(root.join("../../specs/tooling/arlington.md")).expect("spec reads");
-    // Rows `| Column | Form | Items |` of item 11's table, in `Summary`'s line format.
+    // Rows `| Column | Form | Items |` of item 11's table, in `Summary`'s line format and
+    // order, read only between item 11's start and the next section.
+    let start = spec
+        .find("11. **Typed value columns**")
+        .expect("item 11 is in the spec");
+    let item11 = spec.get(start..).unwrap_or_default();
+    let item11 = item11
+        .get(..item11.find("\n## ").unwrap_or(item11.len()))
+        .unwrap_or_default();
     let mut table = String::new();
-    for line in spec.lines() {
+    for line in item11.lines() {
         let cells: Vec<&str> = line.trim().split('|').map(str::trim).collect();
         if let ["", column, form, n, ""] = cells.as_slice()
             && ["DefaultValue", "PossibleValues", "SpecialCase"].contains(column)
@@ -1612,15 +1620,9 @@ fn vendored_value_forms_match_the_spec_list() {
             table.push_str(&format!("{column} {form}: {n}\n"));
         }
     }
-    let sorted = |s: &str| {
-        let mut v: Vec<String> = s.lines().map(String::from).collect();
-        v.sort();
-        v
-    };
     assert!(!table.is_empty(), "item 11's table is in the spec");
     assert_eq!(
-        sorted(&table),
-        sorted(&summary),
+        table, summary,
         "specs/tooling/arlington.md item 11's table differs from the summary"
     );
 }

@@ -224,12 +224,13 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       `op` is `>`, `>=`, `<` or `<=`, and `N` a decimal: at most one lower and one upper bound.
       A range is read only for a numeric key (integer, bitmask or number, or a list read
       without a type), with whole bounds for an integer or bitmask key, and only if some value
-      meets it (`@K>5 && @K<1` and `@K>1 && @K<1` are not ranges).
+      meets it, a whole number for an integer or bitmask key (`@K>5 && @K<1`, `@K>1 && @K<1`
+      and, on an integer key, `@K>0 && @K<1` are not ranges).
       Anything else (`==`, `mod`, `||`, another key, a function such as `fn:NumberOfPages()`) is
       an unsupported `fn:Eval`, never partly read. Other predicates are unsupported under their
       function name (`fn:RequiredValue`).
-    - **SpecialCase** items are read the same way, and then every item that is not a range or
-      already unsupported (a literal, `*`) becomes `not a range`: only its ranges are
+    - **SpecialCase** items are read the same way, except that an item that isn't a predicate
+      (a literal, `*`) is `not a range`, kept with its text and gates: only its ranges are
       interpreted.
     - **DefaultValue**: a literal, an array of literals `[…]` (space-separated, untyped), or
       `@Key` (the value of another key, `KeyRef`; `Key` follows the name rule above, so a key
@@ -264,11 +265,13 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     `not <type>` item occurs, the `fn:Eval` rows are expressions that are not a range on the
     key, and the 2 `array literal` items are array-valued possible values (`[0 1]` and `[1 0]`
     in one list): PossibleValues has no array literal form, while the same text as a
-    DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. Known
-    blind spot: the list splitter doesn't know quotes, so a string possible value containing
-    `,` (none at the pin) splits into halves such as `'a` and `b'`; neither is a literal of any
-    type (a name can't hold `'`), so each half is `not <type>` or, read without a type,
-    `malformed`, never a value.
+    DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. List
+    items and array elements are split outside `()`, `[]` and single quotes, so `'a,b'` and
+    `'a b'` stay one string; an unclosed quote (`'it's'`) makes the whole list, or the array
+    default, one `malformed` item. The per-type split on `;` and the outer brackets don't know
+    quotes, so a string holding `;` or an unbalanced bracket (none at the pin) makes the column
+    `malformed`. Read without a type, a name that starts with a digit (`3D`) is `malformed`
+    too, since it starts like a number (none at the pin; #596).
 
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
@@ -463,14 +466,15 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   keys, whole bounds on integer and bitmask keys; an index (`@0`), repeat (`@2*`) and wildcard
   (`@*`) key's own name, and their near misses; untyped text that starts like a number or a
   string and isn't one (`1e3`, `.5`, 19 digits, `+1`, `-x`, `'it's'`, the halves of `'a,b'`)
-  is `malformed`; per-type lists, one list for several types, and wrong counts; defaults
+  is `malformed`; quoted strings keep `,` and spaces, and an unclosed quote or empty item
+  makes the list malformed; per-type lists, one list for several types, and wrong counts; defaults
   (literal, array, `KeyRef`, string, per type, `[[]]`, predicates, malformed, `...`);
   `summarize` counts each item once; `MAX_GATES` is pinned as the literal 8, with whole items
   at 8 gates and 9; unsupported items keep their exact text and gates; SpecialCase literals
   and `*` are `not a range` while the same items in PossibleValues are values; a hand-built
   field at 16 KiB is read and one byte past it is one `malformed` item in each column.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
-  read from this file.
+  read from this file between item 11's start and the next section, row for row in order.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`
   and `vendor` each carry only their own fields; including `--vendored`, `vendor --cache`,
   and refused combinations).
