@@ -146,9 +146,11 @@ against main (b04e295, which has #672's dependency scan and #675's one-pass lexe
   or a block `unsafe { System.<one of those>(<plain variables>) }`; at most one `unsafe impl`;
   none of `extern`, `asm!`/`global_asm!`, `no_mangle`, `export_name`, `link_section`, `#[link`,
   `include!`/`include_str!`/`include_bytes!`, `#[path`, `macro_rules!` or `mod`, matched over the
-  whole text, so a macro's name may be followed by whitespace, line breaks or a comment before
-  its `!` (but not `!=`; #632 CX.8); at most 150 non-blank lines of code, in the view with the
-  most.
+  whole text, so Rust's whitespace (U+200E and U+200F included, which Python's `\s` lacks), line
+  breaks or a comment may stand between a macro's name and its `!`, or inside `#[link` and
+  `#[path` (#632 CX.8); and none of the bare words `asm`, `global_asm`, `include`,
+  `include_str`, `include_bytes`, so a `use std::include as inc;` that renames one is reported
+  too; at most 150 non-blank lines of code, in the view with the most.
 - **`check_alloc_crate`**, the structure that keeps the rest of the crate safe now that the
   crate only denies `unsafe_code`. `src/lib.rs` is the one scope at `deny`, so its code (all
   but blank lines and `//` comment lines) must be exactly `#![deny(unsafe_code)]`, `mod safe;`,
@@ -190,7 +192,9 @@ pass a variable holding a wrong pointer or layout to `System` (for example
 `let p = null_mut(); unsafe { System.dealloc(p, layout) }`), and an `unsafe fn alloc(` outside
 the impl passes the form test (its body's unsafe operations still need allowed blocks: edition
 2024 warns on an unsafe operation outside an `unsafe {}` block, `unsafe_op_in_unsafe_fn`, and
-`clippy -D warnings` makes that an error). Those are the owner's review of the one file, which only the owner can change. Safe code
+`clippy -D warnings` makes that an error). A macro that expands to `include!` or `asm!` and is
+defined elsewhere (a dependency's macro, invoked by its own name) is not named in the file. Those
+are the owner's review of the one file, which only the owner can change. Safe code
 in the file can still panic, and a global allocator that unwinds is undefined behavior: the
 draft below uses only atomics and checked, saturating or wrapping arithmetic, and the workspace
 lints (`arithmetic_side_effects`, `indexing_slicing`, `panic`, `unwrap_used`, `expect_used`)
@@ -466,9 +470,10 @@ on main. One PR with everything would be judged by today's policy and fail (the 
    `cargo clippy --workspace --all-targets --locked -- -D warnings`,
    `cargo nextest run --workspace --locked`. CI's `policy` job now runs PR 1's policy.
 3. **Afterwards** (ADR 0014): `test-policy.py` tests a protected file, so it moves to
-   `ops/protected-tests/` with a manifest entry once ADR 0014 task 2 (#424) has merged; until
-   then it stays here and #424 moves it with the others. Its default target is already the live
-   `ops/judge/policy.py`, so it needs no edit when it moves. It reads the crate's files from
+   `ops/protected-tests/` with a manifest entry targeting `ops/judge/policy.py`. #424 has merged
+   and the manifest exists, but the entry can't be added before PR 1 (today's policy fails the
+   suite on purpose), so it is the first agent PR after PR 1 merges: it moves the script, takes
+   its target as the runner passes it (specs/tooling/protected-tests.md), and adds the entry. It reads the crate's files from
    this document's blocks, so this `.md` stays with it.
 
 Between the two PRs, an agent PR could create `crates/jpdf-alloc` without `sys.rs` (it can't
@@ -506,10 +511,12 @@ tested. Cases, each with its near miss:
   passes, and a file in the crate's own top-level `target/` is not checked. A missing
   `safe.rs`, a `src/safe/mod.rs`, a file symlink and a directory symlink are reported;
 - each `_ALLOC_BAD` token added to `sys.rs` is reported by name, and the same tokens in a
-  comment or a string, or as parts of longer words (`external`, `module`), are not; a macro name
-  with a space, a comment, a line break, or a space on both sides, before its bang
-  (`global_asm !`, `asm /* c */ !`, `include` then `!` on the next line, `include_str ! (`,
-  `macro_rules !m`) is reported, and `asm != 0`, `include !=0` pass (#632 CX.8);
+  comment or a string, or as parts of longer words (`external`, `module`, `asm_n`, `included`),
+  are not; a macro name with a space, a comment, a line break, a space on both sides, U+200E or
+  U+200F before its bang (`global_asm !`, `asm /* c */ !`, `include` then `!` on the next line,
+  `include_str ! (`, `macro_rules !m`, `include` U+200E `!`, `global_asm` U+200F `!`), and
+  `#` U+200E `[link` and `#[` U+200F `path` are reported (#632 CX.8, PR #678 R1.1), and so are
+  `use` lines renaming `include`, `global_asm` and `asm` (R1.2);
 - a string holding `//` before an `unsafe` block, an `extern` block between strings holding
   `/*` and `*/`, and a raw string holding `"//` before an `unsafe` block are reported (#632
   AS.2), and so is an `extern` that only the edition 2015/2018 view sees as code
@@ -536,10 +543,10 @@ tested. Cases, each with its near miss:
 
 | Run | Result |
 |---|---|
-| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 183/183 pass |
-| the same against the first version of the copy (as merged in PR #553) | 174/183 pass: the 9 new string and bang cases fail (5 spaced bangs, the `"//"` string, the `"/*"` pair, the raw string, the 2015/2018-only `extern`), as they should |
-| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/183 pass, the same 12 as before |
-| 7 hand mutants of the changed code: `\s*` dropped before `asm`'s bang, the `(?!=)` dropped after `include`'s, `\s*` dropped before `macro_rules`'s, the form check not called, only the first or only the last view read, the line cap taken from the view with the fewest lines, only the first message reported | each makes `test-policy.py` fail. The rest of the change is the first version's code, line for line (`diff` of the two `diff -u` outputs against their bases), so the first version's mutants of those parts (below) still apply; its line-keeping strip mutant is gone with `strip_rust_lines` |
+| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 190/190 pass |
+| the same against the first version of the copy (as merged in PR #553) | 174/190 pass: the 16 new string, bang and rename cases fail (5 spaced bangs, 4 U+200E/U+200F cases, 3 renames, the `"//"` string, the `"/*"` pair, the raw string, the 2015/2018-only `extern`), as they should; the new near miss and the one-view cap case pass there |
+| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/190 pass, the same 12 as before |
+| 13 hand mutants of the changed code: Rust's whitespace dropped before the bang of `asm`, of `include` and of `macro_rules`, and inside `#[link` and `#[path`; U+200E and U+200F dropped from `_ALLOC_WS`; the bare `asm` words dropped; the bare `include` words dropped; the form check not called; only the first or only the last view read; the line cap taken from the view with the fewest lines; only the first message reported | each makes `test-policy.py` fail. The rest of the change is the first version's code, line for line (`diff` of the two `diff -u` outputs against their bases), so the first version's mutants of those parts (below) still apply; its line-keeping strip mutant is gone with `strip_rust_lines` |
 | `ops/proposals/rust-lexer-strip/test-strip.py` and `ops/proposals/dep-scan-every-file/test-dep-scan.py` on the proposed `policy.py` | 0 failures (56 table checks), 0 failed: #675's lexer and #672's dependency scan are kept |
 | `ops/judge/selftest.py`'s `policy_unit` from a scratch copy of `ops/judge/` holding the proposed `policy.py` and `protected.txt` | 15 ok, no failures |
 | the proposed and today's `policy.py` on this branch's tree | PASS, both |

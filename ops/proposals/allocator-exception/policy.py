@@ -40,11 +40,16 @@ ALLOC_PKG = "crates/jpdf-alloc/Cargo.toml"
 ALLOC_LIB = "crates/jpdf-alloc/src/lib.rs"
 ALLOC_UNSAFE = "crates/jpdf-alloc/src/sys.rs"
 ALLOC_MAX_LINES = 150
-# A macro is named by its word, then whitespace (a comment counts: strip_rust blanks it) and a
-# bang that doesn't start `!=` (#632 CX.8).
-_ALLOC_BAD = re.compile(r"\bextern\b|\b(?:global_)?asm\s*!(?!=)|\bno_mangle\b|\bexport_name\b|\blink_section\b"
-                        r"|#!?\s*\[\s*link\b|\binclude(?:_str|_bytes)?\s*!(?!=)|#!?\s*\[\s*path\b"
-                        r"|\bmacro_rules\s*!(?!=)|\bmod\b")
+# Rust's whitespace (Pattern_White_Space; Python's \s lacks its U+200E and U+200F), and a comment,
+# which strip_rust blanks, may stand before a macro's bang (#632 CX.8). A macro renamed with
+# `use ... as` is invoked by another name, but the `use` names it, so the bare words of `asm`,
+# `global_asm` and the `include` macros are banned too (`macro_rules` can't be renamed); a false
+# positive costs little in the one file this checks.
+_ALLOC_WS = "[\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029]*"
+_ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
+                        rf"|#!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
+                        rf"|#!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
+                        r"|\b(?:global_)?asm\b|\binclude(?:_str|_bytes)?\b")
 # Each `unsafe` there starts one of: the impl, an `unsafe fn` named like one of its methods, or a
 # block that only passes plain variables to one of those methods of `System`.
 _ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
@@ -327,7 +332,6 @@ def check_packages(root: Path, wlints: dict, r: Report):
                 else "#![forbid(unsafe_code)]"
             if cr.exists() and attr not in cr.read_text():
                 r.add(f"{cr.relative_to(root)}: missing {attr}")
-
 
 
 def issue_open(n: int) -> bool | None:

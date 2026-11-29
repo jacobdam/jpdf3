@@ -252,12 +252,21 @@ def main() -> None:
         ('include\n!("x.txt");\n', "include !"),
         ('const T: &str = include_str ! ("x.txt");\n', "include_str !"),
         ("macro_rules !m { () => {}; }\n", "macro_rules !"),
+        # Rust's whitespace also holds U+200E and U+200F, which Python's \s doesn't (R1.1).
+        ('include\u200e!("x.txt");\n', "include\u200e!"),
+        ('core::arch::global_asm\u200f!("");\n', "global_asm\u200f!"),
+        ('#\u200e[link(name = "m")]\nfn l() {}\n', "#\u200e[link"),
+        ('#[\u200fpath = "x.txt"]\nstruct P;\n', "#[\u200fpath"),
+        # A renamed macro is invoked by another name; its `use` still names it (R1.2).
+        ('use std::include as inc;\nfn i() { inc!("x.txt"); }\n', "include"),
+        ("use core::arch::global_asm as g;\n", "global_asm"),
+        ("use core::arch::asm as a;\n", "asm"),
     ]
     for text, token in spaced:
         fails(f"banned in sys.rs, spaced bang: {token!r}", b.append(SYS, text),
               f"`{token}` is not allowed in the allocator exception")
-    passes("a `!=` after a macro's name (near miss: not a bang)",
-           b.append(SYS, "fn c(asm: u8, include: u8) -> bool { asm != 0 && include !=0 }\n"))
+    passes("a macro's name inside longer words (near miss)",
+           b.append(SYS, "fn c(asm_n: u8, included: u8) -> bool { asm_n != 0 && included != 0 }\n"))
     # #632 AS.2: a string literal holding `//` or `/*` hides no code from the form check.
     fails("unsafe after a \"//\" string", b.append(SYS, 'fn h(p: *mut u8) { let _s = "//"; unsafe { p.write(0) } }\n'),
           "`unsafe` here is not the GlobalAlloc impl")
