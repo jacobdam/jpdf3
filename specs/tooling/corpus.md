@@ -68,9 +68,9 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      The `open` is non-blocking where `OPEN_FLAGS` is set (specs/tooling/fsio.md), so a FIFO
      swapped in after that check opens without waiting for a writer and the opened handle,
      checked again, is refused; where `OPEN_FLAGS` is `None` the open is plain, and such a
-     swapped-in FIFO with no writer blocks it. A refused file fails verification and is
-     downloaded again. A verified download replaces it only if the rename over it succeeds;
-     a failed rename (a directory there, or an immutable file) is `rename: <OS error>`, the
+     swapped-in FIFO with no writer blocks it. A refused file fails verification, and a
+     download is attempted (it can fail like any other). A verified download replaces it only
+     if the rename over it succeeds; a failed rename (a directory there, or an immutable file) is `rename: <OS error>`, the
      entry stays, and the `.part` file is removed (best effort);
    - otherwise `curl -q --proto =https --proto-redir =https --fail --silent --show-error
      --location --max-redirs 0 --connect-timeout 30 --max-time 300 --max-filesize <size>

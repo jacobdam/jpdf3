@@ -1211,10 +1211,10 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
-/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte regular file with a 1000-byte
-/// cap, exactly 1001 bytes are read from the opened handle before the cap error (a scan
-/// that read the whole file, or checked the length and then read without the cap, reads
-/// more), and a file of exactly the cap reads whole.
+/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte
+/// regular file with a 1000-byte cap, exactly 1001 bytes are read from the opened handle before
+/// the cap error (a scan that read the whole file, or checked the length and then read without
+/// the cap, reads more), and a file of exactly the cap reads whole.
 #[test]
 fn scanned_files_are_read_through_the_cap() {
     /// Counts the bytes read through it.
