@@ -80,7 +80,7 @@ trailer's `/Root` wins, and a catalog object is the fallback; a readable cross-r
 as is, even when the file holds an unlisted later definition; an entry that is *used* and
 doesn't hold its object starts a rebuild; and a subsection count the table can't hold is damage,
 not a size. They disagree on an *unused* bad entry and on `/Prev 0`: qpdf and poppler keep the
-cross-reference (rows 4, 6, 10), mutool rebuilds. This ADR follows qpdf and poppler, the
+cross-reference (rows 4, 6 and 10), mutool rebuilds. This ADR follows qpdf and poppler, the
 majority, which also keeps the view of a readable cross-reference that serves the open.
 
 ## Decision
@@ -102,8 +102,10 @@ majority, which also keeps the view of a readable cross-reference that serves th
      `Malformed` error from it starts the rebuild inside `parse`. Causes: no `startxref`; a
      `startxref` or `/Prev` offset that holds no section; a section that fails to parse
      (including a subsection whose count is larger than the entries that follow it, row 11); a
-     `/Prev` loop; overlapping sections. `/Prev 0` is not a cause: it is read as no `/Prev` (a
-     tolerance, rows 6 and 10; #558 item 2).
+     `/Prev` loop; overlapping sections. `/Prev 0` where offset 0 holds no section (the usual
+     case: the file header is there) is not a cause: it is read as no `/Prev` (a tolerance,
+     row 6; #558 item 2). When offset 0 does hold a section (a file without a header), `/Prev 0`
+     is followed like any other `/Prev`, as on main today.
    - **An entry the open uses doesn't hold its object.** When a `resolve` made by the open (the
      catalog, the page tree; later milestones add what their open resolves) finds no `N G obj`
      with the entry's number and generation at the entry's offset, an offset at or past the end
@@ -171,9 +173,12 @@ majority, which also keeps the view of a readable cross-reference that serves th
    short or padded field); an update trailer without `/Root` or `/Size`, taken from an older
    trailer; `/Size` lower than an in-use entry's number, the entry read as listed (#558 item 3);
    a page-tree kid without `/Type` inferred from its shape; a `/Count` that disagrees with the
-   kids; an in-use offset past the end read as free (until #577: then it holds for unused
-   entries only, point 2); a hybrid file's `/XRefStm` ignored (until #575 merges it, §7.5.8.4).
-   New ones come with their issues: `/Prev 0` read as no `/Prev` (#577, point 2); a stream
+   kids; an in-use offset past the end read as free (until #577, which removes this tolerance:
+   such an entry stays in use, a resolve of it during the open starts the rebuild, point 2, one
+   after the open is `Malformed`, point 5, and an entry nothing resolves has no effect); a
+   hybrid file's `/XRefStm` ignored (until #575 merges it, §7.5.8.4).
+   New ones come with their issues: `/Prev 0` read as no `/Prev` when offset 0 holds no section
+   (#577, point 2); a stream
    `/Length` recovered by searching for `endstream` (#571); any shape #555 admits for the
    catalog or the `/Pages` node. A kid that is the catalog or one of its own ancestors is
    `Malformed` (#555).
@@ -208,7 +213,8 @@ byte lexed for it.
   sets none (assert the whole `Recovery`, not one bit), plus a test that an intact file reports
   nothing. #577: one fixture per cause of point 2, each asserting the cause; rows 4, 7 and 10
   (an unused bad entry and an unlisted later definition keep the xref's view); row 6's `/Prev
-  0`; row 11's subsection count; an untyped catalog with a `/Pages` entry found by the scan; a
+  0` and its near miss, a headerless file with a section at offset 0 that `/Prev 0` reaches;
+  row 11's subsection count; an untyped catalog with a `/Pages` entry found by the scan; a
   file the scan can't repair, which returns the error that started the rebuild; the
   `max_xref_sections` trailer cap at the cap and one past (the oldest dropped); each other
   bound at the limit and one past; the scan's bytes, read through the `#[cfg(test)]` budget
@@ -226,10 +232,10 @@ byte lexed for it.
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
-| #78 | closed (PR #540) | Its five reads are point 7's tolerances; item 3 (offset past the end read as free) is superseded for used entries by point 2 once #577 lands. |
+| #78 | closed (PR #540) | Its five reads are point 7's tolerances; item 3 (offset past the end read as free) is removed by #577: a used entry past the end starts the rebuild (point 2), one resolved after the open is `Malformed` (point 5). |
 | #555 | kept | An indirect `/Kids` is valid, not a tolerance; the catalog and node shapes it admits follow point 1 and are listed in task 1's spec; a kid that is the catalog or an ancestor is `Malformed` (point 7). |
 | #556 | kept | Item 1 is point 4's "the budget covers every answer"; item 2 is a point fix. |
-| #558 | kept | Item 1 is spec (§7.3.7), not a tolerance; item 2 (`/Prev 0`) is read as no `/Prev`, built and tested in #577 (point 2); item 3 is a tolerance on main (point 7). |
+| #558 | kept | Item 1 is spec (§7.3.7), not a tolerance; item 2 (`/Prev 0`) is read as no `/Prev` when offset 0 holds no section, built and tested in #577 with the near miss of a section at offset 0 (point 2); item 3 is a tolerance on main (point 7). |
 | #559 | kept | Test strength; item 15 is answered by point 3 until #568 rules. |
 | #26 | kept | The scan builds every object in the file, not only those the walk resolves, so a rebuilt document can spend far more of `max_objects_per_document` than an intact one; no limit changes here (Consequences). |
 | #545 | kept | A doc comment; unchanged. |
