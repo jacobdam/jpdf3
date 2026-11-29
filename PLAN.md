@@ -115,6 +115,7 @@ crates/
   jpdf-sign        # CMS/PAdES verify + create, DSS/LTV, timestamps (crypto via traits)
   jpdf-engine      # facade: sessions, command protocol, validation, limits, undo/redo, jobs
   jpdf-backends    # default adapters wrapping vetted third-party crates (§3)
+  jpdf-mem         # the one fallible charging path for runtime-sized allocations (ADR 0017 §2)
 bindings/
   jpdf-uniffi      # Swift bindings (macOS/iOS), later Kotlin (Android)
   jpdf-wasm        # wasm-bindgen + worker glue

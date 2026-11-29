@@ -17,6 +17,7 @@ members = [
     "crates/jpdf-write",
     "crates/jpdf-sign",
     "crates/jpdf-engine",
+    "crates/jpdf-mem",
     "crates/jpdf-backends",
     "tools/bench",
     "tools/jpdf-cli",
