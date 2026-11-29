@@ -41,7 +41,9 @@ const CONFIGS: [&[&str]; 6] = [
 ];
 
 /// Runs `cargo check --message-format=json` on `packages` of the workspace at `ws` (into
-/// `target_dir`) in each of [`CONFIGS`] and checks every compiled unit's dep-info
+/// `target_dir`) in each of [`CONFIGS`], once for all of them together and once for each one
+/// alone (cargo unifies the features of a package's dependents, so a package built on its own
+/// can compile code the joint build doesn't), and checks every compiled unit's dep-info
 /// ([`unit_inputs`]); a build script or a proc-macro anywhere in the graph is a finding: what
 /// they read when they run is not in any dep-info.
 ///
@@ -56,15 +58,20 @@ fn shipped_reads(
         .canonicalize()
         .map_err(|e| format!("{}: {e}", ws.display()))?;
     let mut reads = Reads::default();
-    for config in CONFIGS {
+    let mut sets: Vec<&[String]> = vec![packages];
+    sets.extend(packages.chunks(1));
+    for (config, set) in CONFIGS
+        .iter()
+        .flat_map(|c| sets.iter().map(move |s| (c, s)))
+    {
         let mut cmd = Command::new(env!("CARGO"));
         cmd.args(["check", "--offline", "--message-format=json"]);
-        cmd.args(config);
+        cmd.args(*config);
         if locked {
             cmd.arg("--locked");
         }
         cmd.arg("--target-dir").arg(target_dir);
-        for p in packages {
+        for p in *set {
             cmd.args(["-p", p]);
         }
         let out = cmd
@@ -319,7 +326,14 @@ fn shipped_compilations_read_only_their_own_package() {
     dirs.sort();
     let mut seen: Vec<PathBuf> = pkgs.iter().map(|(_, d)| d.clone()).collect();
     seen.sort();
-    assert_eq!(seen, dirs);
+    // (Nested members such as `bindings/native/demo` are shipped packages too.)
+    for d in &dirs {
+        assert!(
+            seen.contains(d),
+            "{} is not a workspace member",
+            d.display()
+        );
+    }
     let names: Vec<String> = pkgs.iter().map(|(n, _)| n.clone()).collect();
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads");
     let reads = shipped_reads(&root, &names, &target, true).unwrap();
@@ -390,8 +404,9 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     let r = fixture_reads(&ws);
     assert!(r.findings.is_empty(), "{:#?}", r.findings);
     let own = ws.canonicalize().unwrap().join("shipped/data/own.txt");
-    // One lib unit per configuration, each listing the package's own data.
-    assert_eq!(r.units.len(), CONFIGS.len(), "{:#?}", r.units);
+    // One lib unit per configuration and package set (all together, the one alone), each
+    // listing the package's own data.
+    assert_eq!(r.units.len(), 2 * CONFIGS.len(), "{:#?}", r.units);
     for (unit, inputs) in &r.units {
         assert!(unit.ends_with(" lib"), "{unit}");
         assert!(inputs.contains(&own), "{inputs:#?}");
@@ -538,6 +553,47 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
         "{f}"
     );
 
+    // A dependency whose own default build reads outside, while the shipped package that
+    // depends on it always enables a feature that turns the read off: only checking the
+    // dependency alone compiles it.
+    fixture(&ws, "pub const A: u8 = 1;\n");
+    std::fs::create_dir_all(ws.join("leaf/src")).unwrap();
+    std::fs::write(
+        ws.join("leaf/Cargo.toml"),
+        "[package]\nname = \"leaf\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [features]\nfast = []\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("leaf/src/lib.rs"),
+        "#[cfg(not(feature = \"fast\"))]\npub const D: &[u8] = include_bytes!(\"../../outside.txt\");\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"shipped\", \"leaf\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("shipped/Cargo.toml"),
+        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [dependencies]\nleaf = { path = \"../leaf\", features = [\"fast\"] }\n",
+    )
+    .unwrap();
+    let both = ["shipped".to_owned(), "leaf".to_owned()];
+    let f = only(
+        &shipped_reads(&ws, &both, &ws.join("target"), false)
+            .unwrap()
+            .findings,
+    );
+    assert!(
+        f.contains(&format!(
+            "leaf#0.0.0 lib: reads {} outside",
+            outside.display()
+        )),
+        "{f}"
+    );
+
     // A compile error is an error, not a clean result.
     fixture(&ws, "pub const A: u8 = ;\n");
     assert!(shipped_reads(&ws, &["shipped".to_owned()], &ws.join("target"), false).is_err());
@@ -585,16 +641,19 @@ fn unit_failures_are_findings() {
             "{text}"
         );
     }
-    // A FIFO in place of the dep-info file is refused without waiting for a writer.
+    // A FIFO in place of the dep-info file is refused without waiting for a writer, where
+    // the non-blocking open flags are known (elsewhere the open would wait).
     std::fs::remove_file(d.join("u-1.d")).unwrap();
-    assert!(
-        Command::new("mkfifo")
-            .arg(d.join("u-1.d"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(only(&run().1).ends_with("u-1.d: not a regular file"));
+    if jpdf_fsio::OPEN_FLAGS.is_some() {
+        assert!(
+            Command::new("mkfifo")
+                .arg(d.join("u-1.d"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(only(&run().1).ends_with("u-1.d: not a regular file"));
+    }
     // A package directory that doesn't resolve.
     let mut f = BTreeSet::new();
     unit_inputs(

@@ -187,11 +187,13 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       file over 64 MiB is a finding, read no further than one byte past the cap.
     - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
       --locked --message-format=json` of every workspace package under `crates/` or
-      `bindings/` (from `cargo metadata --no-deps`; a positive control requires every
-      `crates/*` and `bindings/*` directory with a `Cargo.toml` among them), into its own
-      target directory under `CARGO_TARGET_TMPDIR`, in six configurations: the dev and the
-      release profile, each with `--all-features`, the default features and
-      `--no-default-features`. For every unit cargo reports (the shipped packages and every
+      `bindings/` at any depth (from `cargo metadata --no-deps`; a positive control requires
+      every `crates/*` and `bindings/*` directory with a `Cargo.toml` among them), into its
+      own target directory under `CARGO_TARGET_TMPDIR`, in six configurations: the dev and
+      the release profile, each with `--all-features`, the default features and
+      `--no-default-features`; each configuration runs once for all the packages together
+      and once for each package alone (cargo unifies a package's features over its
+      dependents, so a package built on its own can compile code the joint build doesn't). For every unit cargo reports (the shipped packages and every
       package they depend on, lib and bin targets), the dep-info file rustc wrote next to its
       artifact lists each file the compiler read: modules, `#[path]` modules,
       `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
@@ -202,18 +204,21 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       stale one); a build script (its compile or its run) or a proc-macro anywhere in the
       graph, since what they read when they run is in no dep-info; a dep-info file that is
       missing, not a regular file (opened non-blocking where `OPEN_FLAGS` is set, so a FIFO
-      doesn't wait for a writer), unreadable, over 16 MiB (read no further than one byte past
-      it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII spaces
+      doesn't wait for a writer; cargo itself still reads its cached dep-info files, so a FIFO
+      planted in the test's build cache can hang `cargo check` before this read, local
+      tampering of the kind the Security section leaves out of scope for the git cache),
+      unreadable, over 16 MiB (read no further than one byte past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII spaces
       only; a `\` escape or a line with no target `:` fails closed). A failing `cargo check`
       fails the test. Positive controls require every shipped package to have a unit that
       read a file in its directory, and jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: an edited or embedded copy of a TSV in the package directory of any
-    unit in the graph, shipped or a dependency such as a `tools/` crate (only whole files
+    comments. Not seen: a copy of a TSV, whole, edited or embedded, in the package directory
+    of any unit in the graph, shipped or a dependency such as a `tools/` crate (only whole files
     are compared, the word scan doesn't walk `tools/`, and a copy in a unit's own directory
-    is an allowed input); code that none of the six configurations compiles (another target
-    than the host, another feature combination, another profile setting, `cfg(test)`;
+    is an allowed input); code that none of the checked builds compiles (another target
+    than the host, another feature combination such as one a package's dependents outside
+    the shipped set would enable, another profile setting, `cfg(test)`;
     `cargo check` compiles the lib and bin targets for the host); a hard link (it has no
     target to resolve); and what the linker reads (`check` doesn't link). The first
     registry dependency with a build script or proc-macro fails the check until it is
@@ -492,11 +497,14 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   `concat!` path is clean and listed by one lib unit per configuration, while each of
   `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
   `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a read under a `cfg` that
-  exactly one of the six configurations compiles (one case per configuration), a `#[path]`
+  exactly one of the six configurations compiles (one case per configuration), a dependency's
+  read that only its own default build compiles (its dependent enables a feature that turns
+  it off), a `#[path]`
   module outside it, a symlink inside it to a file outside it, a bin target's read and an
   ordinary path dependency's read gives exactly one finding; a build script gives two
   (compile, run) and a proc-macro dependency one; a compile error is an error; per unit, a
-  missing, non-UTF-8, empty or root-less dep-info file, a FIFO in its place, an input that
+  missing, non-UTF-8, empty or root-less dep-info file, a FIFO in its place (where
+  `OPEN_FLAGS` is set), an input that
   doesn't resolve and a package directory that doesn't resolve each give one finding;
   dep-info parsing refuses a `\` escape, a line without a target and `target:input`, and
   keeps a name with U+00A0 whole; the dep-info file is found next to each artifact kind
