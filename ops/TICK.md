@@ -1019,17 +1019,18 @@ gate them.
    Give each one a `Depends on:` entry naming the fix, unless its line already names it or the
    entry would close a cycle (the fix depending, directly or through others, on that issue),
    and post a tagged comment on it: `🤖 jpdf-agent Depends on #<fix>: it makes latent
-   #<high> reachable (§9 step 1a)`. An untagged owner issue gets only that comment, never a
-   body edit (CONSTITUTION 1), and so does an issue whose cycle stops the entry; list both in
-   the high's entry in `ops/QUEUE.md`'s `## Deferred` section, for the owner. A high that is
-   its own fix needs no entry: its deferral already covers the path (ADR 0009: its
-   `Undefer when:` names the issue that adds it or the milestone where it appears, and the
-   latent check above undefers it once the path is on main). When no open issue adds the path yet, say so in the high's entry; the run that
+   #<high> reachable (§9 step 1a)`. An untagged owner issue gets no body edit (CONSTITUTION
+   1), and an issue whose cycle stops the entry gets none either; each gets only a comment,
+   and the high's entry in `ops/QUEUE.md`'s `## Deferred` section lists it for the owner. A high that is
+   its own fix needs no entry: its deferral already covers the path (ADR 0009: whatever
+   its `Undefer when:` names, the latent check above undefers it once the path is on main). When no open issue adds the path yet, say so in the high's entry; the run that
    readies such an issue (step 2, whoever filed it) gives it the entry. This orders picks, not
    merges: an issue that already has an open PR or a live claim gets the tagged comment on
-   the PR too, and the high's entry names it. An untagged owner issue is picked by rule a
-   before any `Depends on:` is read, so for it the guard orders nothing: its comment asks
-   the owner to wait for #<fix>, and the high's entry names it.
+   the PR too, and the high's entry names it. Rule a works an issue before any `Depends on:`
+   is read when it is an owner issue or an owner comment asks for it (§2 rule a), so for such
+   an issue the guard orders nothing. Its comment instead reads `🤖 jpdf-agent Owner: this
+   makes latent #<high> reachable; please wait for #<fix> before asking for it (§9 step 1a)`,
+   whatever the issue's body holds, and the high's entry lists it.
 1b. **Design tasks** (owner, #478; every run, reruns included): the owner can merge or close a
    `design` PR with GitHub's buttons, which no session sees (§8 step 5). List the PRs labeled
    `design` merged or closed in the last 14 days
@@ -1123,13 +1124,15 @@ gate them.
      claim; for those, post a tagged comment on each naming the overlap, and order them
      (below) where that applies. Never fold away an issue that something waits on: B is named
      on no open issue's `Depends on:` line (A's included) and is not the fix that a deferred
-     issue's body or deferral comment names (step 1a); order instead. A fold, in this order:
+     issue's body or deferral comment names (step 1a); order instead. This holds for moving
+   any item out of B, not only for closing it. A fold, in this order:
      1. Edit A's body: add B's scope under a line `Folded in: #B`, leaving out of the copy
         every line the scheduler reads as a dependency (`Depends on:`, also indented or with
         a `**` prefix, `**Depends on:**`), and add each issue B depended on, other than A, to
         A's `Depends on:` line, unless that entry would close a cycle (then don't fold).
      2. Close B as not planned with a tagged comment whose first line is
-        `🤖 jpdf-agent Folded into #A (<why>)`.
+        `🤖 jpdf-agent Folded into #A (<why>)`, naming every issue that took a part of B:
+        `Folded into #A1, #A2 (<why>)`.
 
      An issue that is cross-cutting (a list whose items belong to several issues, like a
      test-strength audit) is folded item by item: each item goes, by step 1, to the issue that
@@ -1201,8 +1204,8 @@ gate them.
        into `Mn` with a comment saying why (an `Ops` issue with the P9 marker
        `🤖 jpdf-agent Pulled from Ops: Mn (exit path, §9 step 4)`). A folded issue (step 2c:
        closed as not planned with a `Folded into #A` comment) counts as done, not as left,
-       when the last issue of its `Folded into` chain (#A, or the issue #A was folded into,
-       and so on) is closed as completed by a merged PR; it is listed with that PR. Otherwise
+       when, for every issue its `Folded into` comment names, the last issue of that chain
+       (#A, or the issue #A was folded into, and so on) is closed as completed by a merged PR; it is listed with those PRs. Otherwise
        the fold is treated like any other close of that kind.
      - (d) **Other exit criteria.** Each exit criterion of the PLAN.md §8 row that
        `gates.json` doesn't measure, with evidence (a file, a run, a closed issue).
