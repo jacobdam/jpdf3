@@ -7717,7 +7717,7 @@ fn step1_route_issue_prs() {
         out.contains(&format!("owner item {ROUTED} is routed by PR #340")),
         "{out}"
     );
-    // R1.6: a PR that is a route only by linking route issue #52 loads #52's item too.
+    // #686 R1.6: a PR that is a route only by linking route issue #52 loads #52's item too.
     let o = run_with(&[
         feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
         works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
@@ -7731,6 +7731,22 @@ fn step1_route_issue_prs() {
         )),
         "{out}"
     );
+    // #686 R2.1: with its own line for #52's item too, the PR loads that item once.
+    let o = run_with(&[
+        feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+        works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        plus(
+            "prs.json",
+            &[route_line(
+                &pr(340, "OPEN", "x\nCloses #52", "t/52-q", &[], "[]"),
+                ROUTED,
+            )],
+        ),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.starts_with("worker owner-routed #340\n"), "{out}");
+    assert_eq!(out.matches(&format!("- {ROUTED}\n")).count(), 1, "{out}");
 }
 
 /// ADR 0020 Verification, *routed PRs*: a routed design PR in its window, not a draft and
@@ -7824,7 +7840,7 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     // The same comment on #52 while #52 is no route issue: the PR doesn't link a route, so it
     // waits for nothing on #52.
     assert_eq!(on(&on52, "[]", ""), routed);
-    // Handled (out of the feed): the PR is picked again (R1.3).
+    // Handled (out of the feed): the PR is picked again (#686 R1.3).
     assert_eq!(
         pick(&[
             feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
@@ -7832,7 +7848,7 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
         ]),
         routed
     );
-    // R1.3: a comment on route issue #321, labeled `owner-todo` (its window's), whose linking
+    // #686 R1.3: a comment on route issue #321, labeled `owner-todo` (its window's), whose linking
     // design PR #320 is in its window, not a draft and failing: the comment is picked at once;
     // without it, the PR is picked as the route (step 3's #372 exception, shared).
     let on321 = format!("{ISSUES}321#issuecomment-9");

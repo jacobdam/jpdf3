@@ -1694,7 +1694,7 @@ fn step1(
         .find(|p| !sits(p.number) && !route_issue(p).is_some_and(sits))
         .map(|p| {
             // The PR's own list, then each item it carries: its own lines' and, when it links
-            // a route issue, that route's (R1.6).
+            // a route issue, that route's (#686 R1.6).
             let mut load = own_pr_load(p);
             load.extend(pr_items(p).into_iter().map(str::to_owned));
             for r in routes.iter().filter(|r| route_issue(p) == Some(r.number)) {

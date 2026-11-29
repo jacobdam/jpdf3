@@ -1293,13 +1293,15 @@ of inputs where no step before 11 applies (→ `planner`):
 - PR routes (#686, ADR 0020 Verification, *routed PRs* and *suspension*, PR half):
   `same_as_step3` reruns a fixture with its first PR's body given the line for a feed comment
   and asserts the routed run picks `worker owner-routed #N` exactly when the plain run picks
-  `worker own-pr #N`, and otherwise what the plain run picks. Every single-PR fixture of
-  `step3_own_pr`, `step3_conflicting_pr` and `step3_design_pr_failing_in_its_window` runs
-  through it (#686 R1.1: each CheckRun conclusion, a judge `FAILURE` or `ERROR`, `ai-review`
-  pending or another context's success, each `mergeable` value, the design PR's issue with
-  `blocked` or `deferred`, a draft with and without `owner-todo`, no `design` label, held,
-  and each skip label on the PR or its issue). `step1_routed_prs_follow_step3` runs it for: green (no pick); no checks, no `ai-review`, a failing check, a
-  conflict (picked); a skip label on the PR, `needs-design`, an `owner/` branch, held (no
+  `worker own-pr #N`, and otherwise what the plain run picks. Every open agent single-PR
+  fixture of `step3_own_pr`, `step3_conflicting_pr` and
+  `step3_design_pr_failing_in_its_window` runs through it (#686 R1.1: each CheckRun
+  conclusion, a judge `FAILURE` or `ERROR`, `ai-review` pending or another context's
+  success, each `mergeable` value, the design PR's issue with `blocked` or `deferred`, a
+  draft with and without `owner-todo`, no `design` label, held, and each skip label on the
+  PR or its issue; a merged, closed or untagged PR is no route, so those stay plain).
+  `step1_routed_prs_follow_step3` runs it for: green (no pick); no checks, no `ai-review`,
+  a failing check, a conflict (picked); a skip label on the PR, `needs-design`, an `owner/` branch, held (no
   pick); each skip label on the linked issue (no pick), and none (picked); a routed PR #340
   before an unrouted failing #339 in step 1, while step 3 alone takes #339 first.
   `step1_route_issue_prs`: a failing PR linking route issue #52 is picked ahead of main red,
