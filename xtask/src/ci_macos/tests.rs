@@ -262,22 +262,29 @@ fn stale_output_that_cannot_be_removed_still_writes_e2e_json() {
         fs::read_to_string(out.join("e2e.json")).ok().as_deref(),
         Some("{\"results\": {}}\n")
     );
+    assert_eq!(crate::steps::exit_code(&log), 1);
     let _ = fs::remove_dir_all(&base);
 }
 
-/// The real e2e-json adapter writes into the resolved `DIR` what the earlier steps recorded:
-/// the harness ID passes; an earlier Release failure downgrades it and fails the step.
+/// The real e2e-json adapter writes into the resolved `DIR` what the earlier steps recorded,
+/// checked against the prepared repository's journeys: the harness ID and a journey's ID
+/// pass; an earlier Release failure downgrades them and fails the step; journeys that can't
+/// be read fail it too (R1.1).
 #[test]
 fn the_real_e2e_json_step_grades_what_the_earlier_steps_recorded() {
     let base = std::env::temp_dir().join(format!("xtask-macos-e2e-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let (repo, out) = (base.join("repo"), base.join("out"));
-    assert!(fs::create_dir_all(repo.join("specs/journeys")).is_ok());
+    let journeys = repo.join("specs/journeys");
+    assert!(fs::create_dir_all(&journeys).is_ok());
+    let journey = "## J-A-1: a\n- milestone: M1\n- platform: macos\n- test: e2e.macos.a\n";
+    assert!(fs::write(journeys.join("a.md"), journey).is_ok());
     let mut real = Real::new(&repo, &out);
     assert_eq!(real.prepare(), Outcome::Ok);
     let harness = || {
         let mut r = BTreeMap::new();
         r.insert("e2e.macos.app_start_empty".to_owned(), Status::Pass);
+        r.insert("e2e.macos.a".to_owned(), Status::Pass);
         (r, Vec::new())
     };
     real.read = harness();
@@ -285,18 +292,30 @@ fn the_real_e2e_json_step_grades_what_the_earlier_steps_recorded() {
     let written = || fs::read_to_string(out.join("e2e.json")).ok();
     assert_eq!(
         written().as_deref(),
-        Some("{\"results\": {\n  \"e2e.macos.app_start_empty\": \"pass\"\n}}\n")
+        Some(
+            "{\"results\": {\n  \"e2e.macos.a\": \"pass\",\n  \"e2e.macos.app_start_empty\": \"pass\"\n}}\n"
+        )
     );
     real.read = harness();
     real.shipped = Err("jpdf.app: hardened runtime is off".to_owned());
-    assert_eq!(
-        real.e2e_json(),
-        Outcome::Failed("e2e.macos.app_start_empty: fail".into())
-    );
+    assert_eq!(real.e2e_json(), Outcome::Failed("e2e.macos.a: fail".into()));
     assert_eq!(
         written().as_deref(),
-        Some("{\"results\": {\n  \"e2e.macos.app_start_empty\": \"fail\"\n}}\n")
+        Some(
+            "{\"results\": {\n  \"e2e.macos.a\": \"fail\",\n  \"e2e.macos.app_start_empty\": \"fail\"\n}}\n"
+        )
     );
+    // Journeys that can't be read: named, and no ID passes.
+    assert!(fs::write(journeys.join("bad.md"), [0xff_u8]).is_ok());
+    real.read = harness();
+    let o = real.e2e_json();
+    assert!(
+        matches!(&o, Outcome::Failed(why)
+            if why.starts_with("cannot read the journeys' test ids: ")
+                && why.ends_with("; e2e.macos.a: fail")),
+        "{o:?}"
+    );
+    assert!(fs::remove_file(journeys.join("bad.md")).is_ok());
     // The step took the recorded results: a second call sees none.
     assert_eq!(
         real.e2e_json(),

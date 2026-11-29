@@ -84,11 +84,13 @@ runner opens no target for writing). Self-check:
   swaps two steps fails the recording-fake tests (the full order with every step `Ok`, and
   each step failing alone, five runs). A `grade` that repeats an earlier step's error, drops
   an unknown ID or the first non-pass, or reports nothing for an empty run fails its table
-  test. A protected-tests adapter that runs the Linux entries fails its adapter test on a
-  macOS host; one that runs the host's entries fails it on a Linux host (on macOS the two are
-  the same run). One that maps a runner failure to `Ok` fails the same test's second half and
+  test. A protected-tests adapter that runs the Linux entries fails its adapter test on any
+  host (the fixture's Linux-only script exits 1); one that runs the host's entries fails it on
+  a Linux host (on macOS the two are the same run). One that maps a runner failure to `Ok` fails the same test's second half and
   the exit-code mapping test. An e2e-json adapter that writes elsewhere than `DIR`, keeps a
-  `pass` after a Release failure, or maps a write error to `Ok` fails its adapter test. A
+  `pass` after a Release failure, skips the prepared repository's journeys (any journey ID
+  would then be unknown) or drops their read error, or maps a write error to `Ok` fails its
+  adapter test. A
   `main` that bypasses the driver, or a real `xcuitest` or `release` adapter that maps an
   error to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by"), and
   the hosted run below shows it once.
@@ -119,8 +121,9 @@ in order, each exit 1; `grade`'s table (a clean run, earlier errors not repeated
 ID with and without an earlier error, unreadable journeys, no ID, a skip); the xcuitest and
 protected-tests mappings; the real driver and adapter with stale output that can't be
 removed and then an unresolvable root (both write empty `e2e.json`, exit 1, the app steps
-not run); the real e2e-json adapter (the harness ID passes, a Release failure downgrades it,
-the recorded results are taken, an unwritable `e2e.json` fails first); and the real
+not run); the real e2e-json adapter (the harness ID and a fixture journey's ID pass, a
+Release failure downgrades them, unreadable journeys fail the step, the recorded results are
+taken, an unwritable `e2e.json` fails first); and the real
 protected-tests adapter in a fixture repo (a macOS-only entry that writes a marker and a
 Linux-only entry that exits 1 give `Ok` with the marker written; the macOS script made to
 exit 1 gives `Failed`). `xtask/src/macos.rs` keeps the app's pure checks and their tests.
