@@ -206,22 +206,21 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       missing, not a regular file (opened non-blocking where `OPEN_FLAGS` is set, so a FIFO
       doesn't wait for a writer; cargo itself still reads its cached dep-info files, so a FIFO
       planted in the test's target directory can hang `cargo check` before this read; that
-      directory belongs to cargo, and such a FIFO in any cargo target directory hangs any
-      cargo build),
-      unreadable, over 16 MiB (read no further than one byte past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII spaces
-      only; a `\` escape or a line with no target `:` fails closed). A failing `cargo check`
+      directory belongs to cargo), unreadable, over 16 MiB (read no further than one byte
+      past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII
+      spaces only; a `\` escape or a line with no target `:` fails closed). A failing `cargo check`
       fails the test. Positive controls require every shipped package to have a unit that
       read a file in its directory, and jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
     comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
     (only whole files are compared, and a copy in a unit's own directory is an allowed
-    input), and a whole copy in the directory of a dependency outside the scanned trees,
-    such as a `tools/` crate (the word and blob scan doesn't walk `tools/`; a whole copy
-    under `crates/` is flagged by its blob id); code that none of the checked builds compiles (another target
-    than the host, another feature combination such as one a package's dependents outside
-    the shipped set would enable, another profile setting, `cfg(test)`;
-    `cargo check` compiles the lib and bin targets for the host); a hard link (it has no
+    input), and a whole copy in a directory the word and blob scan doesn't walk (its bullet
+    above lists what it walks), such as a `tools/` crate's or a crate's top-level `tests`;
+    code that none of the checked builds compiles (another target than the host, another
+    feature combination such as one a package's dependents outside the shipped set would
+    enable, another profile setting, `cfg(test)`; `cargo check` compiles the lib and bin
+    targets for the host); a hard link (it has no
     target to resolve); and what the linker reads (`check` doesn't link). The first
     registry dependency with a build script or proc-macro fails the check until it is
     extended for it. Changing the rule itself needs the owner.
