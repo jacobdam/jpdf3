@@ -104,8 +104,11 @@ Not in this task: running it in `cargo xtask ci linux` (task 3) and `ci macos` (
 proposal life cycle, Status lines and the deletion of the applied proposals' whole-file copies
 (task 5).
 
-## Persistence, Undo, Accessibility
-Not applicable: a command-line tool that keeps no state.
+## Persistence
+None: the runner keeps no state.
+
+## Undo
+Not applicable.
 
 ## Errors
 Each failure names its step and, for an entry, the entry: an unreadable or malformed manifest
@@ -158,7 +161,7 @@ the scripts they name with the developer's or CI's permissions, as running a tes
   | `--copy`/`--test` | unknown target or entry; a missing path; a directory | a target two entries list (replaced in both); the same key under both flags |
   | manifest syntax | each key missing, repeated or unknown; bad names, paths, platforms and tools (`tests.rs`, `malformed_manifests_are_rejected`) | `near_misses_parse` |
 
-  Hand mutants (17, listed in the PR: each check above replaced with `true` or `false`, `>`
+  Hand mutants (25, listed in the PR: each check above replaced with `true` or `false`, `>`
   with `>=` at each limit, the copy substitution dropped) each fail a test; the only survivor, "the longest prefix
   decides" (unobservable while no row nests), was replaced by the first match and the
   no-nesting test.
@@ -168,6 +171,9 @@ the scripts they name with the developer's or CI's permissions, as running a tes
 - **What the tests can't see:** whether a real script tests what it claims (its review, P5),
   and macOS-only scripts on Linux CI (task 4 runs them on the hosted macOS runner; until then,
   sessions run the runner on the Mac mini).
+
+## Accessibility
+Not applicable (a command-line tool).
 
 ## Platforms
 macOS (the Mac mini and the hosted `macos-15` runner) and Linux (`ubuntu-*`). An entry's
