@@ -8,7 +8,7 @@
  import subprocess
  import sys
  import tomllib
-@@ -180,8 +181,91 @@
+@@ -180,8 +181,95 @@
          r.add("supply-chain/config.toml: exemptions are not allowed (imported audits only)")
      if aud.exists() and re.search(r"^\[\[(audits|trusted)\.", aud.read_text(), re.M):
          r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
@@ -20,6 +20,7 @@
 +# case-insensitive file system (macOS) finds `mod imp;` in src/IMP.RS. So every file of every
 +# dependency package is scanned as Rust, except a file rustc surely can't read as Rust source.
 +_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
++_RUST_WS = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Pattern_White_Space
 +_LITERAL_START = re.compile(r"\"|/\*|'(?=\\|.')", re.S)
 +
 +
@@ -30,15 +31,16 @@
 +    start a char literal: one followed by a backslash or, a character later, by another `'`;
 +    any other `'` starts a lifetime or is an error), with no `//` before it on its line, and
 +    not on a first line that starts with `#!` (after a byte order mark): rustc drops such a
-+    line as a shebang. A text that starts with `-` after whitespace could be a frontmatter
-+    block (`---`, unstable today), so it counts as Rust. This reads the raw text, not
++    line as a shebang. A text that starts with `-` after rustc's whitespace, at its start or
++    after such a shebang line, could be a frontmatter block (`---`, unstable today), so it
++    counts as Rust. This reads the raw text, not
 +    strip_rust's view (which can misread, #554). True otherwise. Linear in the length."""
 +    first = 1 if text.startswith("\ufeff") else 0
-+    if text[first:].lstrip().startswith("-"):
++    if text[first:].lstrip(_RUST_WS).startswith("-"):
 +        return True
 +    if text.startswith("#!", first):
 +        nl = text.find("\n", first)
-+        if nl < 0:
++        if nl < 0 or text[nl + 1:].lstrip(_RUST_WS).startswith("-"):
 +            return True
 +        first = nl + 1
 +    m = _LITERAL_START.search(text)
@@ -59,10 +61,12 @@
 +    """Whether a dependency file holds `unsafe` in code that rustc could compile. Every file is
 +    a candidate, whatever its name: include! and #[path] read any file, and a case-insensitive
 +    file system (macOS) finds `mod imp;` in IMP.RS. A file whose name ends in `.rs` (in any
-+    case) is scanned as main scans it. Any other file is skipped only when rustc surely can't
++    case) is scanned as main scans it: decoded with replacement characters and universal
++    newlines (`read_text`), never skipped. Any other file is skipped only when rustc surely can't
 +    read it as Rust source: it isn't valid UTF-8, or `lexes_as_rust` says no."""
 +    if name.casefold().endswith(".rs"):
-+        return bool(_UNSAFE.search(strip_rust(data.decode("utf-8", "replace"))))
++        text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
++        return bool(_UNSAFE.search(strip_rust(text)))
 +    try:
 +        text = data.decode("utf-8")
 +    except UnicodeDecodeError:
@@ -100,7 +104,7 @@
  def check_deps(root: Path, r: Report):
      allow: dict[str, str] = {}
      al = Path(__file__).resolve().parent / "unsafe-allowlist.txt"
-@@ -197,16 +281,14 @@
+@@ -197,16 +285,14 @@
      for pkg in meta["packages"]:
          if pkg.get("source") is None:
              continue  # first-party, scanned above

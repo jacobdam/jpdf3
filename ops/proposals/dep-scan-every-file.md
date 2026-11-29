@@ -61,8 +61,9 @@ scans (`check_sources`, `check_packages`) keep `walk` and `SKIP_DIRS` unchanged.
    `.rs` files on main. There is no name rule, so `include!` targets, `#[path]` targets,
    macro-built names, files that another package's literal names from outside it, and
    `IMP.RS` are all covered, because every file of every package in the graph is scanned.
-   A file whose name ends in `.rs` in any case is scanned exactly as main scans `.rs` files
-   (decoded with replacement characters, never skipped), so no file main flags passes.
+   A file whose name ends in `.rs` in any case is scanned exactly as main scans `.rs` files:
+   decoded with replacement characters and universal newlines, as `read_text` decodes, and
+   never skipped. So no `.rs` file main flags passes.
 3. **Skipped: other files rustc surely can't read as Rust source.** Without this, any README
    that mentions the keyword in prose would fail its crate. A file not named `.rs` is skipped
    only when:
@@ -76,8 +77,9 @@ scans (`check_sources`, `check_packages`) keep `walk` and `SKIP_DIRS` unchanged.
      a `/*`, or a `'` that can start a char literal. That is a `'` followed by a backslash or,
      one character later, by another `'`; any other `'` starts a lifetime or is an error, so
      "it's" opens nothing. Such a backtick counts only with no `//` before it on its line. A
-     text that starts with `-` after whitespace could open a frontmatter block (`---`,
-     feature-gated today, E0658), so it is never skipped. The pass is linear: one regex search
+     text that starts with `-` after rustc's whitespace (Pattern_White_Space), at its start
+     (after a byte order mark) or after a `#!` first line, could open a frontmatter block
+     (`---`, feature-gated today, E0658), so it is never skipped. The pass is linear: one regex search
      with no repetition, then `str.find` from backtick to backtick, reading each line's prefix
      once.
 4. The allowlist check and the message are otherwise unchanged:
@@ -98,13 +100,13 @@ miniz_oxide version is flagged (#565 plans that crate).
 ## Test plan
 
 1. `python3.14 -I ops/proposals/dep-scan-every-file/test-dep-scan.py --policy ops/judge/policy.py --skip-time`
-   before applying. It prints `41 failed`: every hiding form fails, the FIFO case hangs until
+   before applying. It prints `44 failed`: every hiding form fails, the FIFO case hangs until
    its 20 s limit, and the unreadable-file case crashes main with a `PermissionError` traceback.
    The test copies the file under test into a temporary directory next to a test allowlist,
    and replaces `cargo metadata` with a fake that lists the fixture packages. No network,
    no cargo.
 2. `git apply ops/proposals/dep-scan-every-file/policy.diff`, then the same command without
-   `--skip-time`. It prints `0 failed` (65 checks):
+   `--skip-time`. It prints `0 failed` (69 checks):
    - **Controls (pass on main too):** a keyword in `src/lib.rs`; a README holding the keyword
      in backticks; the RustCrypto allowlist; a first-party package.
    - **Hiding forms:**
@@ -125,9 +127,10 @@ miniz_oxide version is flagged (#565 plans that crate).
      - a backtick on a `//` line;
      - a backtick that main's `strip_rust` exposes after a `"//"` string;
      - backticks that come only after the first quote, or only after a `//` on their line;
-     - a text that opens with `---` after a blank line (a possible frontmatter block);
-     - `.rs` files, scanned as on main: one that isn't UTF-8, one whose backtick is code, and
-       `IMP.RS`.
+     - a text that opens with `---` (a possible frontmatter block) after a blank line, after
+       a byte order mark, after a `#!` line, and after U+200E;
+     - `.rs` files, scanned as on main: one that isn't UTF-8, one whose backtick is code,
+       `IMP.RS`, and one where a lone CR ends a `//` comment, as `read_text` reads it.
    - **Near misses (not flagged):**
      - the keyword only in a comment or a string of a `.txt` file;
      - a backtick after an apostrophe (`It's`);
@@ -144,7 +147,7 @@ miniz_oxide version is flagged (#565 plans that crate).
      `x.txt`, but not in a backticked README, give `(3 files)`.
    - **Time:** the six hostile shapes above, each under 10 s.
 
-   Each rule was checked by a hand mutant (28 of them). 25 fail the cases. One fails only
+   Each rule was checked by a hand mutant (32 of them). 29 fail the cases. One fails only
    the time cases: it never updates the previous backtick, so a long line is re-read for
    every backtick. Two are equivalent: one re-checks a line already known to hold `//`, and
    one starts the search after a shebang at its line break instead of past it.
