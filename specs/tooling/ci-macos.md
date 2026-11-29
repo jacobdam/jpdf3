@@ -85,15 +85,14 @@ runner opens no target for writing). Self-check:
   each step failing alone, five runs). A `grade` that repeats an earlier step's error, drops
   an unknown ID or the first non-pass, or reports nothing for an empty run fails its table
   test. A protected-tests adapter that runs the Linux entries fails its adapter test on any
-  host (the fixture's Linux-only script exits 1); one that runs the host's entries fails it on
-  a Linux host (on macOS the two are the same run). One that maps a runner failure to `Ok` fails the same test's second half and
-  the exit-code mapping test. An e2e-json adapter that writes elsewhere than `DIR`, keeps a
-  `pass` after a Release failure, skips the prepared repository's journeys (any journey ID
-  would then be unknown) or drops their read error, or maps a write error to `Ok` fails its
-  adapter test. A
-  `main` that bypasses the driver, or a real `xcuitest` or `release` adapter that maps an
-  error to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by"), and
-  the hosted run below shows it once.
+  host (the fixture's Linux-only script exits 1); one that runs the host's entries fails it
+  on a Linux host (on macOS the two are the same run). One that maps a runner failure to `Ok`
+  fails the same test's second half and the exit-code mapping test. An e2e-json adapter that
+  writes elsewhere than `DIR`, keeps a `pass` after a Release failure, skips the prepared
+  repository's journeys (any journey ID would then be unknown) or drops their read error, or
+  maps a write error to `Ok` fails its adapter test. A `main` that bypasses the driver, or a
+  real `xcuitest` or `release` adapter that maps an error to `Ok`, still passes: the real
+  wiring is reviewer vigilance (P4, "Enforced by"), and the PR's hosted runs show it once.
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order, except
   `xcuitest` and `release` after a failed `prepare`"; it has the should-run cases above and
   the near miss (`prepare` failing alone runs `e2e-json` and `protected-tests`).
