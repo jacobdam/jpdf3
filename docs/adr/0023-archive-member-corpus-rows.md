@@ -129,14 +129,15 @@ since nobody publishes per-file hashes.
    35 MB). The weekly shard run (#583) owns its schedule and machine; nothing here runs on a
    PR.
 9. **The nightly runs a fixed part of `regress`.** The nightly (`project-nightly` in
-   .github/workflows/ci.yml) runs on a hosted runner with a fresh cache (specs/tooling/nightly.md
-   item 3) and a 240-minute limit, so it can't download the whole tier (about 11.6 GB) every
-   night. `cargo xtask nightly`, which is agent-owned, takes every git row and the archive
-   rows whose blob id, read as a 160-bit number, is divisible by 7: about 2 100 archive rows
-   (1.6 GB) on top of the 5 250 git rows (438 MB), the same files every night so the night-to-night diff stays meaningful. The
-   whole tier (`--all-regress`, or the flag part 3 names) runs weekly with the shard run, on
-   the machine #583 chooses. Part 3 (#652) implements the selection and measures the nightly's
-   time; if it doesn't fit, it lowers the share (a larger divisor) and says so in the spec.
+   .github/workflows/ci.yml) runs on a hosted runner with a fresh cache
+   (specs/tooling/nightly.md item 3) and a 240-minute limit, so it can't download the whole
+   tier (about 11.6 GB) every night. `cargo xtask nightly`, which is agent-owned, takes every
+   git row and the archive rows whose blob id, read as a 160-bit number, is divisible by 7:
+   about 2 100 archive rows (1.6 GB) on top of the 5 250 git rows (438 MB), the same files
+   every night so the night-to-night diff stays meaningful. The whole tier (`--all-regress`, or
+   the flag part 3 names) runs weekly with the shard run, on the machine #583 chooses. Part 3
+   (#652) implements the selection and measures the nightly's time; if it doesn't fit, it
+   lowers the share (a larger divisor) and says so in the spec.
 
 ## Alternatives considered
 - **Download whole archives and extract.** The regress sample would need about 200 archives
