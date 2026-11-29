@@ -1592,37 +1592,35 @@ fn vendoring_cleans_up_only_its_own_staging() {
     assert!(out.join("tsv/Leaf.tsv").is_file() && !staged.exists());
 }
 
-/// specs/tooling/arlington.md item 11: the interpreted counts and the unsupported forms listed
-/// there, with their counts on the vendored model, are exactly what `values::summarize` finds.
+/// specs/tooling/arlington.md item 11: the table of interpreted counts and unsupported forms
+/// in the spec is exactly what `values::summarize` finds on the vendored model.
 #[test]
 fn vendored_value_forms_match_the_spec_list() {
-    let model = load(&Source::Vendored(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
-    ))
-    .expect("vendored model loads");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let model = load(&Source::Vendored(root.join("data"))).expect("vendored model loads");
     let summary = jpdf_arlington::values::summarize(&model).to_string();
-    // The same lines as the spec's table (item 11), in `Summary`'s order.
-    let expected = "\
-DefaultValue interpreted: 666
-PossibleValues interpreted: 3404
-SpecialCase interpreted: 88
-DefaultValue fn:Eval: 6
-DefaultValue fn:ImplementationDependent: 3
-PossibleValues array literal: 2
-PossibleValues fn:Eval: 31
-PossibleValues fn:RequiredValue: 12
-SpecialCase fn:Eval: 399
-SpecialCase fn:Ignore: 49
-SpecialCase fn:InKeyMap: 4
-SpecialCase fn:InNameTree: 6
-SpecialCase fn:IsMeaningful: 57
-SpecialCase fn:IsPresent: 1
-SpecialCase fn:KeyNameIsColorant: 2
-SpecialCase fn:NoCycle: 1
-SpecialCase fn:Not: 16
-";
+    let spec =
+        std::fs::read_to_string(root.join("../../specs/tooling/arlington.md")).expect("spec reads");
+    // Rows `| Column | Form | Items |` of item 11's table, in `Summary`'s line format.
+    let mut table = String::new();
+    for line in spec.lines() {
+        let cells: Vec<&str> = line.trim().split('|').map(str::trim).collect();
+        if let ["", column, form, n, ""] = cells.as_slice()
+            && ["DefaultValue", "PossibleValues", "SpecialCase"].contains(column)
+        {
+            let form = form.trim_matches('`');
+            table.push_str(&format!("{column} {form}: {n}\n"));
+        }
+    }
+    let sorted = |s: &str| {
+        let mut v: Vec<String> = s.lines().map(String::from).collect();
+        v.sort();
+        v
+    };
+    assert!(!table.is_empty(), "item 11's table is in the spec");
     assert_eq!(
-        summary, expected,
-        "update specs/tooling/arlington.md item 11 and this list together"
+        sorted(&table),
+        sorted(&summary),
+        "specs/tooling/arlington.md item 11's table differs from the summary"
     );
 }

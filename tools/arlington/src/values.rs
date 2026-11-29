@@ -57,12 +57,23 @@ impl Decimal {
         })
     }
 
+    /// Exact comparison (`None` only if scaling overflowed, which ≤ 18 digits can't).
+    pub fn compare(self, other: Self) -> Option<std::cmp::Ordering> {
+        let scaled = |d: Self, by: u8| {
+            10i128
+                .checked_pow(u32::from(by))
+                .and_then(|p| i128::from(d.mantissa).checked_mul(p))
+        };
+        Some(scaled(self, other.scale)?.cmp(&scaled(other, self.scale)?))
+    }
+
     /// Whether it was written without a fractional part (`3`, not `3.0`).
     pub fn is_integer(self) -> bool {
         self.scale == 0
     }
 }
 
+/// The canonical form: what was written, except that `-0` prints as `0` (and `-0.0` as `0.0`).
 impl fmt::Display for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sign = if self.mantissa < 0 { "-" } else { "" };
@@ -390,6 +401,10 @@ fn item(s: &str, ty: Option<ValueType>, me: &str) -> Gated<Item> {
             ("IsPDFVersion", [v, _]) => version(v).map(Gate::IsPdfVersion),
             ("Deprecated", [v, _]) => version(v).map(Gate::Deprecated),
             ("Extension", [e, _]) if is_ident(e) => Ok(Gate::Extension((*e).into())),
+            // A gate name with the wrong arguments is broken text, not another predicate.
+            ("SinceVersion" | "BeforeVersion" | "IsPDFVersion" | "Deprecated" | "Extension", _) => {
+                return ungated(malformed_item(s));
+            }
             _ => break,
         };
         let (Ok(gate), Some(inner)) = (gate, args.get(1)) else {
@@ -406,7 +421,7 @@ fn item(s: &str, ty: Option<ValueType>, me: &str) -> Gated<Item> {
     } else if rest.starts_with("fn:") {
         match call(rest) {
             Ok(Some(("Eval", args))) => match args.as_slice() {
-                [expr] => range(expr, me).map_or_else(
+                [expr] => range(expr, me, ty).map_or_else(
                     || Item::Unsupported(unsupported("fn:Eval", rest)),
                     Item::Range,
                 ),
@@ -453,11 +468,11 @@ fn balanced(s: &str) -> bool {
 }
 
 /// A name as Arlington writes it in these columns: no whitespace, no PDF delimiter
-/// (ISO 32000-2 §7.2.3), not empty, and none of Arlington's own markers (`@`, `*`, `,`, `;`).
+/// (ISO 32000-2 §7.2.3), not empty, and none of Arlington's own markers (`@`, `*`, `,`, `;`, `'`).
 fn is_name_token(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
-            .all(|b| b.is_ascii_graphic() && !b"()<>[]{}/%@*,;".contains(&b))
+            .all(|b| b.is_ascii_graphic() && !b"()<>[]{}/%@*,;'".contains(&b))
 }
 
 /// A literal of type `ty` (`None`: whatever the text looks like).
@@ -469,14 +484,17 @@ fn literal(s: &str, ty: Option<ValueType>) -> Result<Literal, Unsupported> {
             .filter(|t| !t.contains('\''))
             .map(|t| Literal::String(t.into()))
     };
+    // Without a type, text that starts like a number or a string must be one: `1e3`, `.5`,
+    // a 19-digit number or `'it's'` is malformed, never read as a name.
     let generic = || match s {
-        _ if quoted().is_some() => quoted(),
         "null" => Some(Literal::Null),
         "true" => Some(Literal::Bool(true)),
         "false" => Some(Literal::Bool(false)),
-        _ => Decimal::parse(s)
-            .map(Literal::Number)
-            .or_else(|| is_name_token(s).then(|| Literal::Name(s.into()))),
+        _ if s.starts_with('\'') => quoted(),
+        _ if s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) => {
+            Decimal::parse(s).map(Literal::Number)
+        }
+        _ => is_name_token(s).then(|| Literal::Name(s.into())),
     };
     match ty {
         // A name-typed key's values are names even when they look like numbers (`1.4`).
@@ -514,8 +532,14 @@ fn literal(s: &str, ty: Option<ValueType>) -> Result<Literal, Unsupported> {
     }
 }
 
-/// A range over the key itself, or `None` for any other expression.
-fn range(expr: &str, me: &str) -> Option<Range> {
+/// A range over the key itself, or `None` for any other expression, for a key whose type
+/// isn't numeric, for a fractional bound on an integer key, and for a range no value meets.
+fn range(expr: &str, me: &str, ty: Option<ValueType>) -> Option<Range> {
+    let integer = match ty {
+        None | Some(ValueType::Number) => false,
+        Some(ValueType::Integer | ValueType::Bitmask) => true,
+        Some(_) => return None,
+    };
     let mut r = Range {
         min: None,
         max: None,
@@ -527,6 +551,9 @@ fn range(expr: &str, me: &str) -> Option<Range> {
             .into_iter()
             .find_map(|op| rest.strip_prefix(op).map(|n| (op, n)))?;
         let value = Decimal::parse(number.trim())?;
+        if integer && !value.is_integer() {
+            return None;
+        }
         let bound = Some(Bound {
             value,
             inclusive: op.len() == 2,
@@ -540,6 +567,13 @@ fn range(expr: &str, me: &str) -> Option<Range> {
             return None;
         }
         *slot = bound;
+    }
+    if let (Some(lo), Some(hi)) = (r.min, r.max) {
+        match lo.value.compare(hi.value)? {
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Equal if !(lo.inclusive && hi.inclusive) => return None,
+            _ => {}
+        }
     }
     (r.min.is_some() || r.max.is_some()).then_some(r)
 }
@@ -715,10 +749,8 @@ mod tests {
                 vec![Gate::IsPdfVersion(Version { major: 1, minor: 7 })],
             ]
         );
-        assert!(matches!(
-            items.get(3).map(|i| &i.value),
-            Some(Item::Range(_))
-        ));
+        // The gate is read; a range on a name-typed key is not a range (R1.4).
+        assert_eq!(items.get(3).map(form), Some("fn:Eval"));
         // Exactly MAX_GATES gates pass; one more is malformed.
         let nest = |n: usize| {
             let mut s = String::from("A");
@@ -740,16 +772,14 @@ mod tests {
             past.possible.for_type(0).and_then(|l| l.first()).map(form),
             Some("malformed")
         );
-        // A gate with a bad version, or a bad call, is malformed, not a guess.
-        for text in
-            "fn:SinceVersion(1.9,A) fn:SinceVersion(1.5) fn:Extension(a-b,A) fn:(A)".split(' ')
-        {
+        // A gate with a bad version, the wrong arguments or a bad extension name, or a bad
+        // call, is malformed, not a guess.
+        let bad = "fn:SinceVersion(1.9,A) fn:SinceVersion(1.5) fn:SinceVersion(1.5,A,B) \
+                   fn:Deprecated(2.0) fn:Extension(a-b,A) fn:Extension(X) fn:(A) fn:SinceVersion(1.5,A";
+        for text in bad.split_whitespace() {
             let v = interpret(&key("name", "", &format!("[{text}]"), ""));
             let got = v.possible.for_type(0).and_then(|l| l.first()).map(form);
-            assert!(
-                matches!(got, Some("malformed" | "fn:SinceVersion" | "fn:Extension")),
-                "{text}: {got:?}"
-            );
+            assert_eq!(got, Some("malformed"), "{text}");
         }
     }
 
@@ -785,6 +815,10 @@ mod tests {
             "@K>@J",
             "@K==1",
             "@K>=0 && @K>=1",
+            "@K<5 && @K<=1",
+            "@K>5 && @K<1",
+            "@K>1 && @K<1",
+            "@K>=1 && @K<1",
             "(@K>=0) && (@K<=1) && ((@K mod 8)==0)",
             "@K<fn:NumberOfPages()",
             "(@K>0) || (@K<-1)",
@@ -925,6 +959,118 @@ mod tests {
         for (ty, text, want) in cases {
             assert_eq!(unsupported(ty, text), want, "{ty} {text}");
         }
+    }
+
+    #[test]
+    fn ranges_need_a_numeric_key_and_fitting_bounds() {
+        let read = |ty: &str, expr: &str| {
+            let v = interpret(&key(ty, "", &format!("[fn:Eval({expr})]"), ""));
+            v.possible
+                .for_type(0)
+                .and_then(|l| l.first())
+                .map(|i| matches!(i.value, Item::Range(_)))
+        };
+        // A single point is a range; integer and bitmask keys take whole bounds only.
+        for (ty, expr) in [
+            ("number", "@K>=1 && @K<=1"),
+            ("integer", "@K>=0 && @K<=1"),
+            ("bitmask", "@K>=0"),
+            ("number", "@K>=0.5 && @K<0.6"),
+            ("integer;name", "@K>=0.5"),
+        ] {
+            assert_eq!(read(ty, expr), Some(true), "{ty} {expr}");
+        }
+        for (ty, expr) in [
+            ("integer", "@K>=0.5"),
+            ("bitmask", "@K<1.0"),
+            ("name", "@K>0"),
+            ("boolean", "@K>0"),
+            ("string-text", "@K>0"),
+            ("number", "@K>0.6 && @K<0.5"),
+        ] {
+            assert_eq!(read(ty, expr), Some(false), "{ty} {expr}");
+        }
+        assert_eq!(
+            num(5, 1).compare(num(50, 2)),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(
+            num(-1, 0).compare(num(-5, 1)),
+            Some(std::cmp::Ordering::Less)
+        );
+    }
+
+    #[test]
+    fn index_and_wildcard_keys_name_themselves() {
+        let row = |k: &str, expr: &str| {
+            let text = format!(
+                "{}\n{k}\tnumber\t1.0\t\tFALSE\tFALSE\tFALSE\t\t[fn:Eval({expr})]\t\t\t\n",
+                HEADER.join("\t")
+            );
+            let obj = parse_object("Invented", &text).expect("parses");
+            let row = obj.keys.into_iter().next().expect("one row");
+            let v = interpret(&row);
+            v.possible
+                .for_type(0)
+                .and_then(|l| l.first())
+                .map(|i| matches!(i.value, Item::Range(_)))
+        };
+        assert_eq!(row("0", "@0>=0"), Some(true));
+        assert_eq!(row("*", "@*>0"), Some(true));
+        assert_eq!(row("2*", "@2*>=0"), Some(true));
+        assert_eq!(row("0", "@1>=0"), Some(false));
+        assert_eq!(row("2*", "@2>=0"), Some(false));
+        assert_eq!(row("*", "@K>0"), Some(false));
+    }
+
+    #[test]
+    fn untyped_text_that_starts_like_a_number_or_string_must_be_one() {
+        // One list for two types: read without a type.
+        let forms = |field: &str| -> Vec<String> {
+            let v = interpret(&key("integer;name", "", field, ""));
+            match v.possible {
+                PerType::All(l) => l
+                    .iter()
+                    .map(|i| match &i.value {
+                        Item::Value(Literal::Name(n)) => format!("name {n}"),
+                        Item::Value(l) => format!("{l:?}"),
+                        other => form(&plain(other.clone())).to_string(),
+                    })
+                    .collect(),
+                PerType::Each(_) => vec!["per type".into()],
+            }
+        };
+        assert_eq!(
+            forms("[1234567890123456789,1e3,.5,+1,-x,'it's',1.4]"),
+            [
+                "malformed",
+                "malformed",
+                "malformed",
+                "malformed",
+                "malformed",
+                "malformed",
+                "Number(Decimal { mantissa: 14, scale: 1 })"
+            ]
+        );
+        // A quoted string with a `,` splits into halves that are no literal (the spec's blind
+        // spot): never names.
+        assert_eq!(forms("['a,b']"), ["malformed", "malformed"]);
+        assert_eq!(
+            forms("[A1,'x y',null]"),
+            ["name A1", "String(\"x y\")", "Null"]
+        );
+        let v = interpret(&key("string-text", "", "['a,b']", ""));
+        let got: Vec<&str> = match &v.possible {
+            PerType::All(l) => l.iter().map(form).collect(),
+            PerType::Each(_) => vec![],
+        };
+        assert_eq!(got, ["not string-text", "not string-text"]);
+        // Array defaults are read without a type too: `...` is no literal.
+        let d = interpret(&key("rectangle", "[0 1 ...]", "", "")).default;
+        assert!(matches!(
+            d,
+            PerType::All(Some(DefaultValue::Unsupported(ref u))) if u.form == "malformed"
+        ));
     }
 
     #[test]

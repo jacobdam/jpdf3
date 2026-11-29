@@ -210,12 +210,20 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       when they look like numbers, as `1.4`), and strings in single quotes for the four string
       types (`'utf-8'`; no `'` inside). A literal that doesn't fit its type is `not <type>`;
       other types (date, array, dictionary, …) have no literal form here (`<type> literal`).
+      Read without a type, text that starts like a number (a digit, `-`, `+` or `.`) or a string
+      (`'`) must be one, else it is `malformed` (`1e3`, `.5`, a 19-digit number, `'it's'`);
+      only other text can be a name.
     - **PossibleValues items** are alternatives: a literal, `*` (any other value too:
       `Item::AnyOther`), or `fn:Eval` of a range on the key itself, each optionally wrapped in
       the version and extension gates of item 3 (≤ 8; a 9th, a bad version or a malformed call
-      is `malformed`). A **range** is one comparison `@K op N` or two joined by `&&`, with any
-      enclosing parentheses, where `K` is the row's own key as written (`CA`, `0`, `1*`, `*`),
+      is `malformed`, as is a gate name with the wrong arguments or a bad extension name).
+      A **range** is one comparison `@K op N` or two joined by `&&`, with any
+      enclosing parentheses, where `K` is the row's own key as the parser reads it (`CA`, `0`, `1*`, `*`; an index is
+      printed without leading zeros, so a row `01` would need `@1`),
       `op` is `>`, `>=`, `<` or `<=`, and `N` a decimal: at most one lower and one upper bound.
+      A range is read only for a numeric key (integer, bitmask or number, or a list read
+      without a type), with whole bounds for an integer or bitmask key, and only if some value
+      meets it (`@K>5 && @K<1` and `@K>1 && @K<1` are not ranges).
       Anything else (`==`, `mod`, `||`, another key, a function such as `fn:NumberOfPages()`) is
       an unsupported `fn:Eval`, never partly read. Other predicates are unsupported under their
       function name (`fn:RequiredValue`).
@@ -224,17 +232,19 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       `@Key` (the value of another key, `KeyRef`); a predicate is unsupported under its name.
 
     `values::summarize(&Model)` counts the interpreted items per column and the unsupported ones
-    per column and form. On the vendored model (a test asserts exactly these lines):
+    per column and form. On the vendored model (a test reads this table from this file and
+    asserts that it equals the summary, row for row):
 
     | Column | Form | Items |
     |---|---|---|
-    | DefaultValue | interpreted | 666 |
+    | DefaultValue | interpreted | 665 |
     | PossibleValues | interpreted | 3404 |
     | SpecialCase | interpreted | 88 |
     | DefaultValue | `fn:Eval` | 6 |
     | DefaultValue | `fn:ImplementationDependent` | 3 |
-    | PossibleValues | `array literal` (arrays of arrays) | 2 |
-    | PossibleValues | `fn:Eval` (not a range on the key) | 31 |
+    | DefaultValue | `malformed` | 1 |
+    | PossibleValues | `array literal` | 2 |
+    | PossibleValues | `fn:Eval` | 31 |
     | PossibleValues | `fn:RequiredValue` | 12 |
     | SpecialCase | `fn:Eval` | 399 |
     | SpecialCase | `fn:Ignore` | 49 |
@@ -246,9 +256,15 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     | SpecialCase | `fn:NoCycle` | 1 |
     | SpecialCase | `fn:Not` | 16 |
 
-    No `malformed` or `not <type>` item occurs at the pin. The generator (#591) skips and counts
-    unsupported items. Known blind spot: the list splitter doesn't know quotes, so a string
-    possible value containing `,` (none at the pin) would split and become `malformed`.
+    At the pin, the one `malformed` default is an array that ends in `...` (not a literal), no
+    `not <type>` item occurs, the `fn:Eval` rows are expressions that are not a range on the
+    key, and the 2 `array literal` items are array-valued possible values (`[0 1]` and `[1 0]`
+    in one list): PossibleValues has no array literal form, while the same text as a
+    DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. Known
+    blind spot: the list splitter doesn't know quotes, so a string possible value containing
+    `,` (none at the pin) splits into halves such as `'a` and `b'`; neither is a literal of any
+    type (a name can't hold `'`), so each half is `not <type>` or, read without a type,
+    `malformed`, never a value.
 
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
@@ -350,6 +366,8 @@ same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fit
     bounds of `(@K>=0) && (@K<=1) && ((@K mod 8)==0)`) is caught by that case staying
     `fn:Eval`; one that matched `@KK` for `K` or swapped inclusive and exclusive bounds, by the
     range cases; one that read `1.4` as a number for a name-typed key, by the literal cases;
+    one that read untyped `1e3` or `...` as a name, by the untyped cases and the vendored
+    table's one `malformed` default;
     one that dropped or double-counted items, by the summary test and the vendored table.
   - What these tests can't see: a crafted SHA-1 collision (out of scope, above); a git
     helper that leaves our process group (background `gc`/`maintenance` would; both are
@@ -434,12 +452,17 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is
-  `malformed`; each range form and each near miss (`@KK`, another key, `==`, two lower bounds,
-  `mod`, `||`, a function) stays `fn:Eval`; an index-repeat key's own `@1*`; per-type lists, one
-  list for several types, and wrong counts; defaults (literal, array, `KeyRef`, string, per
-  type, `[[]]`, predicates, malformed); `summarize` counts each item once.
-- `tools/arlington/tests/model.rs`: `summarize` on the vendored model prints exactly item 11's
-  table.
+  `malformed`, and so is each gate with the wrong arguments or a bad extension name; each range
+  form and each near miss (`@KK`, another key, `==`, two lower or two upper bounds, an empty
+  or one-point open range, `mod`, `||`, a function) stays `fn:Eval`; ranges only on numeric
+  keys, whole bounds on integer and bitmask keys; an index (`@0`), repeat (`@2*`) and wildcard
+  (`@*`) key's own name, and their near misses; untyped text that starts like a number or a
+  string and isn't one (`1e3`, `.5`, 19 digits, `+1`, `-x`, `'it's'`, the halves of `'a,b'`)
+  is `malformed`; per-type lists, one list for several types, and wrong counts; defaults
+  (literal, array, `KeyRef`, string, per type, `[[]]`, predicates, malformed, `...`);
+  `summarize` counts each item once.
+- `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
+  read from this file.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`
   and `vendor` each carry only their own fields; including `--vendored`, `vendor --cache`,
   and refused combinations).
