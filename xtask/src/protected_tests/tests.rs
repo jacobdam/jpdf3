@@ -470,6 +470,11 @@ fn platform_rows_and_patterns() {
     assert_eq!(platforms_of(".github/workflows/ci.yml"), Some(&[Linux][..]));
     assert_eq!(platforms_of(".github/CODEOWNERS"), None);
     assert_eq!(platforms_of("ops/driverx.sh"), None);
+    assert_eq!(platforms_of("ops/judge/policy.py"), Some(&[Linux][..]));
+    assert_eq!(platforms_of("ops/judgex/policy.py"), None);
+    assert_eq!(platforms_of(".claude/hooks/guard.py"), Some(&[Macos][..]));
+    assert_eq!(platforms_of(".claude/settings.json"), None);
+    assert_eq!(platforms_of(".claude/hooksx/guard.py"), None);
     for (a, _) in PLATFORM_TABLE {
         for (b, _) in PLATFORM_TABLE {
             assert!(a == b || !b.starts_with(a), "{a} nests {b}");
