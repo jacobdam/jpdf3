@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use jpdf_testgen::json::{self, Value};
 
+mod parked;
 mod status;
 
 const OWNER: &str = "jacobdam";
@@ -106,6 +107,8 @@ struct Inputs {
     all_issues: String,
     /// `ops/areas.toml` in the current directory: which `area:` labels are product (step 10).
     areas: String,
+    /// `parked.json`: the trimmed timelines of step 1's park candidates (#679, `parked`).
+    parked: String,
 }
 
 /// Paths of the interim product-merge rule (ADR 0011 §3): code that ships or is graded.
@@ -376,6 +379,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             pr_files: read(dir, "pr-files.json")?,
             all_issues: read(dir, "all-issues.json")?,
             areas: read(dir, "areas.toml")?,
+            parked: read(dir, "parked.json")?,
         });
     }
     let now = std::time::SystemTime::now()
@@ -403,6 +407,10 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
     let prs = gh(
         "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable",
     )?;
+    let issues = gh(
+        "issue list --state open --limit 1000 --json number,title,labels,body,milestone,createdAt",
+    )?;
+    let parked = parked::live(&feed, &prs, &issues)?;
     // The same day as `now.txt`, so a run at midnight reads the day step 11 compares with.
     let day = i64::try_from(now / 86_400)
         .map_err(|_| Error::Broken("system clock out of range".to_owned()))?;
@@ -423,9 +431,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             "issue list --state closed --author {OWNER} --search closed:>={since} --limit 1000 --json number,body,comments"
         ))?,
         prs,
-        issues: gh(
-            "issue list --state open --limit 1000 --json number,title,labels,body,milestone,createdAt",
-        )?,
+        issues,
         runs,
         nightly_jobs,
         worktrees: cmd("git", &["worktree", "list", "--porcelain"])?,
@@ -459,6 +465,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         pr_files: gh("pr list --author @me --state all --limit 200 --json number,files")?,
         all_issues: gh("issue list --state all --limit 1000 --json number,milestone")?,
         areas: read(root, AREAS)?,
+        parked,
     })
 }
 
@@ -1450,7 +1457,13 @@ fn valid_floor(f: &str) -> bool {
 /// `approved`: the URLs of owner `/approve` comments that step 3's window term acts on (#372).
 /// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
-fn step1(inp: &Inputs, prs: &[Pr], approved: &[String]) -> Result<Option<Pick>, String> {
+/// `parked`: the owner comments left out until new owner text (#679, `parked`).
+fn step1(
+    inp: &Inputs,
+    prs: &[Pr],
+    approved: &[String],
+    parked: &[parked::Parked],
+) -> Result<Option<Pick>, String> {
     let feed = parse_feed(&inp.feed)?;
     if !valid_floor(&inp.floor) {
         return Err(format!("floor {:?} is not YYYY-MM-DDTHH:MM:SSZ", inp.floor));
@@ -1497,6 +1510,7 @@ fn step1(inp: &Inputs, prs: &[Pr], approved: &[String]) -> Result<Option<Pick>, 
         .filter(|(at, url)| {
             *at >= inp.floor.as_str()
                 && !approved.iter().any(|a| a == url)
+                && !parked.iter().any(|p| p.url == *url)
                 && !prs.iter().any(|p| {
                     p.open
                         && (!p.failing || p.parked() || p.needs_design())
@@ -2035,7 +2049,9 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         .filter_map(|(p, _)| approved.get(&p.number).map(|(_, u)| u.clone()))
         .collect();
 
-    let mut chosen = step1(inp, &prs, &approve_urls)?;
+    // Step 1 leaves out an owner item parked after its pick (#667 ask 1, #679).
+    let parked = parked::parked(&parse_feed(&inp.feed)?, &prs, &issues, &inp.parked)?;
+    let mut chosen = step1(inp, &prs, &approve_urls, &parked)?;
     if chosen.is_none() && alarm.is_none() {
         chosen = red.map(|id| {
             pick(
@@ -2179,6 +2195,15 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         .collect();
     branches.sort_unstable();
     let mut notes = Vec::new();
+    for p in parked
+        .iter()
+        .filter(|p| p.created >= inp.floor && !approve_urls.contains(&p.url))
+    {
+        notes.push(format!(
+            "owner item {} left out of rule a: #{} was labeled {} at {}, after the item and its picked up reply, with no owner text since; new owner text on #{} or its PR brings it back (#667)",
+            p.url, p.on, p.label, p.since, p.on
+        ));
+    }
     for p in prs.iter().filter(|p| p.held) {
         notes.push(format!(
             "PR #{} is on the owner's /hold (no /release after it): step 3 doesn't pick it",

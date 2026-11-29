@@ -292,6 +292,8 @@ fn base() -> Vec<(&'static str, String)> {
         ("all-issues.json", "[]".to_owned()),
         // No open design PR, so no ready events (#314).
         ("design-ready.json", "[]".to_owned()),
+        // No park candidate's timeline (#679).
+        ("parked.json", "[]".to_owned()),
         ("areas.toml", AREAS.to_owned()),
         // PR 300 was held and released: not held.
         (
@@ -1461,6 +1463,279 @@ fn step1_owner_comment() {
     assert_eq!(
         pick(&[feed_plus(&[c(FLOOR), feed_issue(260)])]),
         "worker owner-issue #260"
+    );
+}
+
+/// A `commented` event of `parked.json` (#679): `login`'s comment `<TAG> picked up <url>`.
+fn pickup(login: &str, url: &str, at: &str) -> String {
+    format!(
+        r#"{{"event":"commented","created_at":{at:?},"user":{{"login":{login:?}}},"body":"{TAG} picked up {url}"}}"#
+    )
+}
+
+/// #667 ask 1 (#679): the #510 sequence of 2026-11-29. The owner's "Option 1" (02:02:56) was
+/// picked up at 03:08:32, then #510 was labeled `blocked` and `owner-todo` at 03:22:58 while
+/// its PR #551 waited for the owner (a failing draft); rule a picked it again every session.
+#[test]
+fn step1_leaves_out_a_parked_owner_item() {
+    let x = format!("{ISSUES}510#issuecomment-7249177002");
+    let pr551 = "https://github.com/jacobdam/jpdf3/pull/551";
+    const C: &str = "2026-11-29T02:02:56Z";
+    const PICKED: &str = "2026-11-29T03:08:32Z";
+    const L: &str = "2026-11-29T03:22:58Z";
+    let first = format!("worker owner-comment {x}");
+    // #510 carries both labels; PR #551 links #510 and the comment, and fails (no ai-review).
+    let issue510 = |l: &[&str]| plus("issues.json", &[issue(510, "memory", l)]);
+    let pr = |l: &[&str]| {
+        plus(
+            "prs.json",
+            &[pr(
+                551,
+                "OPEN",
+                &format!("Closes #510\n\nOwner instruction: {x}"),
+                "t/510-mem",
+                l,
+                "[]",
+            )],
+        )
+    };
+    let timeline = |entries: &[(u64, Vec<String>)]| {
+        let e: Vec<String> = entries
+            .iter()
+            .map(|(n, ev)| blocked_issue(*n, ev))
+            .collect();
+        set("parked.json", format!("[{}]", e.join(",")))
+    };
+    let real = || {
+        vec![
+            labeled("owner-todo", "2026-11-28T21:48:58Z"),
+            pickup("jacobdam", &x, PICKED),
+            labeled("blocked", L),
+            labeled("owner-todo", L),
+        ]
+    };
+    let run = |feed: &[String], issue_l: &[&str], pr_l: &[&str], tl: &[(u64, Vec<String>)]| {
+        pick(&[feed_plus(feed), issue510(issue_l), pr(pr_l), timeline(tl)])
+    };
+    let both = ["blocked", "owner-todo"];
+    let at = |t: &str| feed_comment("comment", &x, t);
+
+    // Parked: no step picks the item, #510 (skip labels) or PR #551 (its issue is skipped).
+    assert_eq!(run(&[at(C)], &both, &[], &[(510, real())]), "planner");
+    let o = run_with(&[
+        feed_plus(&[at(C)]),
+        issue510(&both),
+        pr(&[]),
+        timeline(&[(510, real())]),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!(
+            "- owner item {x} left out of rule a: #510 was labeled owner-todo at {L}, after the item and its picked up reply, with no owner text since; new owner text on #510 or its PR brings it back (#667)\n"
+        )),
+        "{out}"
+    );
+    // Before the fix (and with no timeline), rule a picks it: the loop.
+    assert_eq!(run(&[at(C)], &both, &[], &[]), first);
+    // Either label alone parks it.
+    assert_eq!(
+        run(&[at(C)], &["owner-todo"], &[], &[(510, real())]),
+        "planner"
+    );
+    assert_eq!(
+        run(&[at(C)], &["blocked"], &[], &[(510, real())]),
+        "planner"
+    );
+
+    // Near misses, one term each.
+    // No picked up reply, or one for another URL, by another login or for a longer URL.
+    let without = |ev: String| vec![labeled("blocked", L), ev];
+    for ev in [
+        labeled("ready", PICKED),
+        pickup(
+            "jacobdam",
+            &format!("{ISSUES}510#issuecomment-7249181576"),
+            PICKED,
+        ),
+        pickup("jacobdam", &format!("{x}1"), PICKED),
+        pickup("someone", &x, PICKED),
+    ] {
+        assert_eq!(
+            run(&[at(C)], &["blocked"], &[], &[(510, without(ev.clone()))]),
+            first,
+            "{ev}"
+        );
+    }
+    // The picked up reply sits in the item's own conversation: on #551 it doesn't count.
+    assert_eq!(
+        run(
+            &[at(C)],
+            &both,
+            &[],
+            &[
+                (510, vec![labeled("blocked", L)]),
+                (551, vec![pickup("jacobdam", &x, PICKED)])
+            ]
+        ),
+        first
+    );
+    // The label no longer carried, or carried but added before the item (the design window's
+    // own `owner-todo`): picked. Only the carried labels' events count.
+    assert_eq!(run(&[at(C)], &["ready"], &[], &[(510, real())]), first);
+    assert_eq!(run(&[at(C)], &["deferred"], &[], &[(510, real())]), first);
+    let early = vec![
+        labeled("owner-todo", "2026-11-28T21:48:58Z"),
+        pickup("jacobdam", &x, PICKED),
+        labeled("ready", L),
+    ];
+    assert_eq!(run(&[at(C)], &["owner-todo"], &[], &[(510, early)]), first);
+    let old_blocked = vec![
+        labeled("blocked", "2026-11-29T01:00:00Z"),
+        pickup("jacobdam", &x, PICKED),
+        labeled("owner-todo", L),
+    ];
+    assert_eq!(
+        run(&[at(C)], &["blocked"], &[], &[(510, old_blocked.clone())]),
+        first
+    );
+    assert_eq!(
+        run(
+            &[at(C)],
+            &["blocked", "owner-todo"],
+            &[],
+            &[(510, old_blocked)]
+        ),
+        "planner"
+    );
+    // Same second: an item created at the label's second is newer (picked), one second
+    // earlier is parked.
+    assert_eq!(
+        run(&[at(L)], &both, &[], &[(510, real())]),
+        format!("worker owner-comment {x}")
+    );
+    assert_eq!(
+        run(&[at("2026-11-29T03:22:57Z")], &both, &[], &[(510, real())]),
+        "planner"
+    );
+
+    // New owner text on #510 or on its PR #551 brings it back (oldest first: the item).
+    let y510 = feed_comment(
+        "comment",
+        &format!("{ISSUES}510#issuecomment-7250608818"),
+        "2026-11-29T04:21:58Z",
+    );
+    assert_eq!(run(&[at(C), y510], &both, &[], &[(510, real())]), first);
+    let y551 = feed_comment(
+        "review_comment",
+        &format!("{pr551}#discussion_r5"),
+        "2026-11-29T04:21:58Z",
+    );
+    assert_eq!(run(&[at(C), y551], &both, &[], &[(510, real())]), first);
+    // At the label's second it counts; a second earlier it doesn't (then it is picked itself,
+    // having no picked up reply).
+    let y = |t: &str| feed_comment("comment", &format!("{ISSUES}510#issuecomment-9"), t);
+    assert_eq!(run(&[at(C), y(L)], &both, &[], &[(510, real())]), first);
+    assert_eq!(
+        run(
+            &[at(C), y("2026-11-29T03:22:57Z")],
+            &both,
+            &[],
+            &[(510, real())]
+        ),
+        format!("worker owner-comment {ISSUES}510#issuecomment-9")
+    );
+    // Owner text on another issue doesn't.
+    let other = feed_comment(
+        "comment",
+        &format!("{ISSUES}511#issuecomment-9"),
+        "2026-11-29T04:21:58Z",
+    );
+    assert_eq!(
+        run(&[at(C), other], &both, &[], &[(510, real())]),
+        format!("worker owner-comment {ISSUES}511#issuecomment-9")
+    );
+
+    // A comment on the PR: its own number and the issue it closes are both subjects.
+    let r = format!("{pr551}#discussion_r7");
+    let on_pr = feed_comment("review_comment", &r, C);
+    // One entry per number, as the live input has.
+    let pr_tl = |n: u64| {
+        if n == 551 {
+            vec![(
+                551,
+                vec![pickup("jacobdam", &r, PICKED), labeled("owner-todo", L)],
+            )]
+        } else {
+            vec![
+                (n, vec![labeled("owner-todo", L)]),
+                (551, vec![pickup("jacobdam", &r, PICKED)]),
+            ]
+        }
+    };
+    assert_eq!(
+        run(std::slice::from_ref(&on_pr), &both, &[], &pr_tl(510)),
+        "planner"
+    );
+    // The label on the PR itself (a Planner PR has no issue).
+    assert_eq!(
+        run(
+            std::slice::from_ref(&on_pr),
+            &[],
+            &["owner-todo"],
+            &pr_tl(551)
+        ),
+        "planner"
+    );
+    assert_eq!(
+        run(&[on_pr], &[], &[], &pr_tl(551)),
+        format!("worker owner-comment {r}")
+    );
+    // A comment on the issue with the label on its PR only: the PR is not its subject.
+    assert_eq!(
+        run(
+            &[at(C)],
+            &[],
+            &["owner-todo"],
+            &[
+                (551, vec![labeled("owner-todo", L)]),
+                (510, vec![pickup("jacobdam", &x, PICKED)])
+            ]
+        ),
+        first
+    );
+}
+
+#[test]
+fn parked_json_malformed_exit_1() {
+    let bad = [
+        "{}",
+        r#"[{"number":510}]"#,
+        r#"[{"number":"510","events":[]}]"#,
+        r#"[{"number":510,"events":[{"event":"labeled","created_at":"2026-11-29","label":{"name":"blocked"}}]}]"#,
+        r#"[{"number":510,"events":[{"event":"labeled","created_at":"2026-11-29T00:00:00Z"}]}]"#,
+        r#"[{"number":510,"events":[{"event":"commented","created_at":"2026-11-29T00:00:00Z","body":"b"}]}]"#,
+        r#"[{"number":510,"events":[{"created_at":"2026-11-29T00:00:00Z"}]}]"#,
+    ];
+    for b in bad {
+        let got = pick(&[set("parked.json", b.to_owned())]);
+        assert!(
+            got.starts_with("exit Some(1): xtask: next-session: parked.json: "),
+            "{b}: {got}"
+        );
+    }
+    let got = pick(&[("parked.json", None)]);
+    assert!(
+        got.starts_with("exit Some(1): xtask: next-session: read "),
+        "{got}"
+    );
+    // Other event kinds are ignored, whatever their fields.
+    assert_eq!(
+        pick(&[set(
+            "parked.json",
+            r#"[{"number":1,"events":[{"event":"x"}]}]"#.to_owned()
+        )]),
+        "planner"
     );
 }
 
