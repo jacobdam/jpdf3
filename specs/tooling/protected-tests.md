@@ -25,7 +25,7 @@ or control character, and a string in an array no `,`. Each entry has:
 | `script` | path relative to `ops/protected-tests/` | yes |
 | `targets` | protected paths relative to the repo root, at least one, none twice; passed to the script in this order | yes |
 | `platforms` | `linux`, `macos`; at least one, none twice | yes |
-| `tools` | each `NAME` or `KEY=NAME\|NAME…` (below); may be empty | yes |
+| `tools` | each `KEY` or `KEY=NAME\|NAME…` (below); may be empty | yes |
 | `helpers` | paths relative to `ops/protected-tests/` (files or directories), none twice | no |
 
 A path is clean and relative: non-empty `/`-separated components, none `.` or `..`, no
@@ -33,7 +33,8 @@ leading or trailing `/`, no `\`, whitespace or control character. Any other key,
 key, a key before the first `[[entry]]`, an unclosed array or a manifest with no entry is a
 parse error.
 
-**A tool** is a key and the program names tried in order: `jq` means key `jq`, name `jq`;
+**A tool** is a key and the program names tried in order: `jq` means key `jq`, name `jq` (so
+the bare form must be a valid key too: `python3.14` or `g++` alone is rejected);
 `python=python3.14|python3.13` means key `python`, names `python3.14` then `python3.13`. A key is
 `[a-z][a-z0-9]*` (at most 64 bytes, unique in the entry); a name is `[A-Za-z0-9._+-]+` and
 doesn't start with `.`, so it is looked up on `PATH`, never as a path. The runner exports the
@@ -121,10 +122,11 @@ can't be started or exits non-zero.
 - The manifest and `ops/judge/protected.txt` are read as regular files only (a symlink, FIFO
   or device is refused) of at most 1 MiB (`specs::read_text`, shared with check-specs).
 - The `files` listing reads at most `MAX_LISTED` = 4096 files and directories in total and
-  enters directories down to level `MAX_DEPTH` = 8 (`ops/protected-tests/`'s own files are
-  level 1); one more of either fails the step. Tests: 4096 entries pass and 4097 fail (files,
-  and an empty directory counting as one); a file at level 8 passes and a directory at level
-  9 fails.
+  holds files and directories down to level `MAX_DEPTH` = 8 (`ops/protected-tests/`'s own
+  files are level 1); a directory at level 8, even an empty one, fails the step (its contents
+  would be level 9), and so does one item past `MAX_LISTED`. Tests: 4096 entries pass and 4097
+  fail (files, and an empty directory counting as one); a file at level 8 passes and a
+  directory at level 8 fails.
 - Entry names and tool keys are at most 64 bytes (test: 64 passes, 65 fails).
 - No time limit per script: a hung script hangs the run. The scripts are ours and reviewed,
   the whole run takes about 2.5 minutes on the Mac mini, and CI bounds the job (tasks 3 and 4);
@@ -150,7 +152,7 @@ the scripts they name with the developer's or CI's permissions, as running a tes
   | Check | Rejected | Near miss, accepted |
   |---|---|---|
   | target matches a protected pattern | `ops/proposals/x/driver.sh` (a proposal's copy), `ops/driverx.sh` (prefix of `ops/driver/` without the `/`), `deny.toml.bak` | `ops/driver/other.sh` (under a directory pattern), `deny.toml` (exact) |
-  | target exists | `ops/driver/gone.sh` | `ops/driver/driver.sh` |
+  | target exists | `ops/driver/gone.sh`; a symlink to a target | `ops/driver/driver.sh` |
   | platform row | `deny.toml` (protected, no row), `.github/CODEOWNERS` | `.github/workflows/w.yml` |
   | platforms cover the rows | a driver target with `linux` only; a workflow target with `macos` only | `linux, macos` |
   | entry listed for the host | not run on Linux, checks still fail a missing target there | run on macOS |

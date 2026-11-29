@@ -23,7 +23,8 @@ pub const PROTECTED: &str = "ops/judge/protected.txt";
 const MAX_NAME: usize = 64;
 /// Most files and directories the listing of [`DIR`] visits; one more fails the `files` step.
 pub const MAX_LISTED: usize = 4096;
-/// Deepest directory level under [`DIR`] the listing enters (its own files are level 1).
+/// Deepest level of a file or directory under [`DIR`] (its own files are level 1); a
+/// directory at this level fails the listing, since its contents would be one level deeper.
 pub const MAX_DEPTH: usize = 8;
 
 /// A platform an entry runs on (ADR 0014 invariant 3).
@@ -327,8 +328,9 @@ fn unlisted(root: &Path, entries: &[Entry]) -> Outcome {
 }
 
 /// Appends the files under `dir` (paths relative to [`DIR`], `/`-separated) to `out`, in name
-/// order. `seen` counts every file and directory read so far: one past [`MAX_LISTED`], or a
-/// directory at level [`MAX_DEPTH`] + 1, fails the listing.
+/// order; `depth` is the level of `dir`'s contents. `seen` counts every file and directory
+/// read so far: one past [`MAX_LISTED`], or a directory at level [`MAX_DEPTH`] (even an empty
+/// one), fails the listing.
 fn list(
     dir: &Path,
     rel: &str,

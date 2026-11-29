@@ -227,6 +227,7 @@ name = "a" ~ name = 'a' ~ expected one "string"
 "a/fakebin" ~ "a/fake bin" ~ not a clean relative path
 "ops/driver/driver.sh"] ~ ] ~ targets is empty
 "ops/driver/driver.sh"] ~ "ops/driver/driver.sh", "ops/driver/driver.sh"] ~ a path listed twice
+"a/fakebin"] ~ "a/fakebin", "a/fakebin"] ~ a path listed twice
 ["macos"] ~ ["windows"] ~ is not linux or macos
 ["macos"] ~ ["macOS"] ~ is not linux or macos
 ["macos"] ~ [] ~ platforms is empty
@@ -243,7 +244,7 @@ name = "a" ~ name = 'a' ~ expected one "string"
 #[test]
 fn malformed_manifests_are_rejected() {
     let cases = rows(MALFORMED);
-    assert_eq!(cases.len(), 35);
+    assert_eq!(cases.len(), 36);
     for c in &cases {
         let err = parse_manifest(&base_with(&c[0], &c[1])).expect_err(&c[2]);
         assert!(err.contains(&c[2]), "{c:?}: {err}");
@@ -432,6 +433,22 @@ fn entry_checks_fail_their_entry() {
         "a",
         "script ops/protected-tests/a/link.sh is not"
     ));
+    // So is a target that is a symlink to a protected file.
+    let root = fixture(
+        "symlink-target",
+        &base_with("\"ops/driver/driver.sh\"]", "\"ops/driver/link.sh\"]"),
+    );
+    symlink(
+        root.join("ops/driver/driver.sh"),
+        root.join("ops/driver/link.sh"),
+    )
+    .unwrap();
+    let log = run_all(&root, Macos);
+    assert!(fails_with(
+        &log,
+        "a",
+        "target ops/driver/link.sh is not a regular file"
+    ));
 }
 
 /// The workflow row asks for Linux: `b` listed for macOS only fails. Patterns: exact, or
@@ -484,11 +501,12 @@ fn unlisted_files_fail() {
         "files-helper",
         &base_with("\"a/fakebin\"", "\"a/fakebin/gh\""),
     );
-    assert!(passed(&run_all(&root, Macos), "files"));
+    let log = run_all(&root, Macos);
+    assert!(passed(&log, "files") && passed(&log, "a"));
 }
 
 /// Exact boundaries of the listing: 4096 files and directories pass, 4097 fail; a file at
-/// level 8 passes, a directory at level 9 fails.
+/// level 8 passes, a directory at level 8 (even empty) fails.
 #[test]
 fn listing_limits() {
     let ls = |d: &Path| {
@@ -516,6 +534,7 @@ fn listing_limits() {
     fs::create_dir_all(deep.join(&level8)).unwrap();
     fs::write(deep.join(&level8).join("f"), "").unwrap();
     assert_eq!(ls(&deep).unwrap(), ["d2/d3/d4/d5/d6/d7/d8/f"]);
+    // `d9` is a directory at level 8: its contents would be level 9.
     fs::create_dir(deep.join(&level8).join("d9")).unwrap();
     assert!(ls(&deep).unwrap_err().contains("deeper than 8"));
 }
@@ -560,6 +579,18 @@ fn copies_and_tests_replace_targets_and_scripts() {
     assert_eq!(
         h.calls[1].1,
         paths(".github/workflows/w.yml target/scratch/other.sh")
+    );
+    // A target both entries list is replaced in both calls.
+    let both = base_with("\"ops/driver/other.sh\",", "\"ops/driver/driver.sh\",");
+    let root = fixture("copy-both", &both);
+    write(&root, "target/scratch/d.sh", "copy\n");
+    let mut h = all_tools();
+    let o = opts(&[("ops/driver/driver.sh", "target/scratch/d.sh")], &[]);
+    assert_eq!(exit_code(&go(&root, Macos, &o, &mut h)), 0);
+    assert_eq!(h.calls[0].1, paths("target/scratch/d.sh"));
+    assert_eq!(
+        h.calls[1].1,
+        paths(".github/workflows/w.yml target/scratch/d.sh")
     );
 }
 

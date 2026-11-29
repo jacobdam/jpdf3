@@ -103,10 +103,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   PR that changes `ops/protected-tests/` is in the strict lane. An applied proposal's
   `ops/proposals/<topic>/` directory holds no test and no copy of a protected file.
 - **Decided in:** ADR 0014.
-- **Enforced by:** reviewer vigilance until ADR 0014's tasks land: today the tests still sit in
-  the applied proposals' directories and nothing runs them. Then `cargo xtask protected-tests`
+- **Enforced by:** `cargo xtask protected-tests` since ADR 0014 task 2 (#424), run by hand
+  until tasks 3 and 4 put it in CI; reviewer vigilance for the rest. Its checks
   (task 2: a failing entry, a missing tool, an unlisted file, a missing or unprotected target,
-  a target or platform the platform table rejects) in `cargo xtask ci linux` for the Linux
+  a target or platform the platform table rejects) will run in `cargo xtask ci linux` for the Linux
   entries (task 3) and `cargo xtask ci macos` for the macOS ones (task 4). "Applied" has no
   gate.
 - **Reviewers check:** until ADR 0014 task 2 has merged, only that a changed test of a
