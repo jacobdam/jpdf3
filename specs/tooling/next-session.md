@@ -649,9 +649,16 @@ never 2 (no command ran).
   to 10). An open PR with a skip label already does the same, so nothing new is exposed.
 - **Nightly runs and findings** (#638). The jobs input's commands take the run id from
   `runs.json` and the job id from the run's jobs only after `number` checked each is all
-  digits, so no text reaches `gh`'s arguments. Step 2's exception reads only GitHub's job names and conclusions on main's own
-  workflow, and it can only turn a red pick into a note, never skip a red verdict: a failed or
-  missing `judge-verdict` stays red. Step 5's nightly term is a label plus a body line, which
+  digits, so no text reaches `gh`'s arguments. Step 2's exception reads GitHub's job names and conclusions on main's own workflow
+  and the `project-nightly` job's check-run annotations. The job's own output can add an
+  annotation (a `::error::` workflow command), so a printed `Process completed with exit code
+  4.` line reads like the runner's. That alone can't hide a tool failure or an infrastructure
+  failure: the runner adds its own annotation for exit 1 or 75, which keeps the run red. Known
+  gap: GitHub keeps a limited number of error annotations per step, so a step that printed
+  many `::error::` lines, one of them that exit-4 text, could lose the runner's own and read
+  as findings only; the nightly would have to print such lines first. The exception can only
+  turn a red pick into a note, never skip a red verdict: a failed or missing `judge-verdict`
+  stays red. Step 5's nightly term is a label plus a body line, which
   the shared account can write on any issue (as it can add `flaky`): a forged one only orders
   a Worker session on that issue, and an owner issue is step 1's first anyway.
 - **Design: product.** Its terms read the agent account's labels and main's history, so a
