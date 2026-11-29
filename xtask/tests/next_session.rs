@@ -2105,6 +2105,82 @@ fn step1_owner_closed_issue() {
         ]),
         format!("worker owner-comment {review}")
     );
+    // A skip label on a closed item is not read: the issue is done, only its done: is owed
+    // (#695 R1.2, R1.4).
+    for skip in ["owner-todo", "blocked", "deferred"] {
+        assert_eq!(
+            one("Owner text", &["owner-work", skip], &[]),
+            feed173,
+            "{skip}"
+        );
+    }
+    // An open route goes first; the closed item waits (it doesn't suspend the route, R1.2).
+    let rurl = format!("{ISSUES}40#issuecomment-123");
+    let rline = format!("{TAG} w\nOwner instruction: {rurl}");
+    let route_and_closed = [
+        closed(&[entry(173, "b", &["owner-work"], &[])]),
+        feed_plus(&[feed_comment("comment", &rurl, FLOOR)]),
+        works(&[work(52, Some("jacobdam"), &rline, &["owner-work"])]),
+    ];
+    assert_eq!(pick(&route_and_closed), "worker owner-routed #52");
+    // An open PR that links the closed issue: its done: waits for the merge (R1.3), green or
+    // failing (a failing one is step 3's).
+    for rollup in [GREEN, "[]"] {
+        let linking = plus(
+            "prs.json",
+            &[pr(311, "OPEN", "Closes #173", "t/173-z", &[], rollup)],
+        );
+        let p = pick(&[closed(&[entry(173, "b", &["owner-work"], &[])]), linking]);
+        assert!(!p.starts_with("owner-feed"), "{p}");
+    }
+    let merged = plus(
+        "prs.json",
+        &[pr(311, "MERGED", "Closes #173", "t/173-z", &[], GREEN)],
+    );
+    assert_eq!(
+        pick(&[closed(&[entry(173, "b", &["owner-work"], &[])]), merged]),
+        feed173
+    );
+    // Closed items count toward the brief's 25 (R1.1): listed first (issues before comments);
+    // 24 comments and one closed item fill it, 25 and one leave the newest comment waiting.
+    let comments = |n: u64| -> Vec<String> {
+        (1..=n)
+            .map(|i| format!("{ISSUES}{}#issuecomment-{i}", 100 + i))
+            .collect()
+    };
+    let feed_of = |n: u64| {
+        feed_plus(
+            &comments(n)
+                .iter()
+                .zip((0..7200).rev().step_by(60))
+                .map(|(u, at)| feed_comment("comment", u, &ago(at)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let c173 = closed(&[entry(173, "b", &["owner-work"], &[])]);
+    let out = brief(&[c173.clone(), feed_of(24)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {ISSUES}173 {}", comments(24).join(" "))
+    );
+    assert!(!out.contains("more unrouted owner items"), "{out}");
+    let out = brief(&[c173, feed_of(25)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {ISSUES}173 {}", comments(24).join(" "))
+    );
+    assert!(
+        out.contains("- owner feed: 1 more unrouted owner items wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)\n"),
+        "{out}"
+    );
+    // An issue in both lists (closed between the two fetches) is listed once (R1.5).
+    assert_eq!(
+        pick(&[
+            closed(&[entry(250, "b", &["owner-work"], &[])]),
+            feed_plus(&[feed_issue(250)])
+        ]),
+        format!("owner-feed {ISSUES}250")
+    );
     // `labels` is required on owner-closed.json (#695), and must be a list of names.
     for bad in [
         r#"[{"number":173,"body":"b","comments":[]}]"#,

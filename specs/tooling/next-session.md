@@ -405,8 +405,16 @@ unrouted owner comment on the same PR.
        (ADR 0020 step 1.3)`), and its URL is listed with the open owner issues, lowest number
        first. Each gets a `Notes:` line `owner issue #<n> is closed with no done: reply
        (owner-work or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)`.
-       Its skip labels are not read (a closed issue is not worked, only answered). A review
-       body still goes first (the first term), and so does a route.
+       One that an open PR links (*Linked issue*), green or failing, is left out: its done:
+       waits for that PR's merge (TICK §0), and a failing one is step 3's (#695 R1.3). Its skip
+       labels are not read, a decision of #695 (R1.4) beside ADR 0020 invariant 1's skip-label
+       term for open items: a closed issue is not worked, only answered, so the label's "not
+       now" has nothing left to stop, and a label left on a closed issue (an `owner-todo` a
+       session added while it waited, which nobody removes after the close) would otherwise hide
+       the owed done: until the 14 days pass, as the `owner-done` term before it never did. A
+       review body still goes first (the first term), and so does a route: a closed item sits on
+       no route, so it never suspends one. An issue in both lists (closed between the feed's
+       fetch and `owner-closed.json`'s) is listed once.
   2. **Main red** (rule b): of the runs in `runs.json` with `status` `completed` and an event
      other than `pull_request`, the one with the largest `databaseId` (the newest; list order
      isn't trusted) has conclusion `failure`, `timed_out` or `startup_failure`. A newer run
@@ -1487,7 +1495,11 @@ of inputs where no step before 11 applies (→ `planner`):
   or a stranger's picked up reply → no pick; the reason and per-issue notes; two closed issues
   with an open owner issue and a fresh comment → one batch, issues lowest first, then the
   comment; a fresh comment alone waits, and with a closed item is picked at once; a review
-  body still first; `owner-closed.json` without `labels`, or with a non-list, is exit 1. The
+  body still first; an open route still first; `owner-todo`, `blocked` or `deferred` on the
+  closed item doesn't stop it; an open PR (green or failing) that links it → no owner-feed
+  pick, a merged one → picked; one closed item and 24 comments fill the brief with no note,
+  with 25 comments the closed item comes first, the newest comment waits and the note says
+  1 more; an issue in both lists is listed once; `owner-closed.json` without `labels`, or with a non-list, is exit 1. The
   `worker owner-done #173` step of `precedence_removes_each_step_in_turn` is removed (no such
   pick exists), and `review_round_1_near_misses`' R1.7 entries gain `"labels":[]` (the field
   is required now); no other assertion changed.

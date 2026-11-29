@@ -1553,6 +1553,8 @@ const FEED_ITEMS: usize = 25;
 fn feed_pick(pending: &[u64], comments: &[(&str, &str)], notes: &mut Vec<String>) -> Pick {
     let mut issues = pending.to_vec();
     issues.sort_unstable();
+    // An issue closed between the feed's fetch and owner-closed.json's is in both lists (#695 R1.5).
+    issues.dedup();
     let items: Vec<String> = issues
         .iter()
         .map(|n| format!("{ISSUE_URL}{n}"))
@@ -1684,11 +1686,16 @@ fn step1(
     // `owner-work` (routed by its own label, invariant 1) or with a legacy picked up reply,
     // and no done: reply. They are unrouted items of the owner feed with no time, so they are
     // picked at once, as an open owner issue is. `owner-closed.json` holds the last 14 days.
+    // One that an open PR links (`Closes #N`) waits: its done: waits for that PR's merge
+    // (TICK §0), and a failing one is step 3's (#695 R1.3).
     let closed_items: Vec<u64> = closed
         .iter()
         .filter(|(n, labels, is_tagged, replies)| {
             let url = format!("{ISSUE_URL}{n}");
             !is_tagged
+                && !prs
+                    .iter()
+                    .any(|p| p.open && linked_issue(&p.body) == Some(*n))
                 && (labels.iter().any(|l| l == routes::ROUTE_LABEL)
                     || reply(replies, "picked up", &url))
                 && !done_reply(replies, &url)
