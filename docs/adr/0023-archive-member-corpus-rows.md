@@ -83,7 +83,8 @@ since nobody publishes per-file hashes.
    - per archive, one ranged read of the last 65 557 bytes (22 plus the longest comment):
      the end-of-central-directory record is the one whose signature sits exactly where its
      comment length makes it end at the archive's length (from the `Content-Range` total),
-     never the first `PK\x05\x06` a backwards scan meets; no zip64 locator before it (else
+     never the first `PK\x05\x06` a backwards scan meets, and more than one such candidate
+     in the tail (a fake record inside a real one's comment) is an archive error; no zip64 locator before it (else
      the archive is an error); its central directory must end exactly at the record's offset
      (`cdoff + cdsize`, checked arithmetic), hold at most 2 MiB and 65 535 entries, and is
      read with a second ranged read when the tail doesn't contain it; every entry's offset
@@ -130,8 +131,8 @@ since nobody publishes per-file hashes.
    .github/workflows/ci.yml) runs on a hosted runner with a fresh cache (specs/tooling/nightly.md
    item 3) and a 240-minute limit, so it can't download the whole tier (about 11.6 GB) every
    night. `cargo xtask nightly`, which is agent-owned, takes every git row and the archive
-   rows whose blob id, read as a 160-bit number, is divisible by 7: about 2 100 files,
-   about 1.6 GB, the same files every night so the night-to-night diff stays meaningful. The
+   rows whose blob id, read as a 160-bit number, is divisible by 7: about 2 100 archive rows
+   (1.6 GB) on top of the 5 250 git rows (438 MB), the same files every night so the night-to-night diff stays meaningful. The
    whole tier (`--all-regress`, or the flag part 3 names) runs weekly with the shard run, on
    the machine #583 chooses. Part 3 (#652) implements the selection and measures the nightly's
    time; if it doesn't fit, it lowers the share (a larger divisor) and says so in the spec.
