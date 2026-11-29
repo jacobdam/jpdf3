@@ -52,7 +52,8 @@ refuse (item 1).
    The guarantee between helpers rests on an order: `admit` loads the reserved total before it
    reads the gauge, and a helper allocates before it releases, so a release the total misses
    follows an allocation the gauge read counts. No test pins that order; a comment in `admit`
-   states it. A gauge runs under the lock and must not call back into a meter.
+   states it. In `admit` (and so in every helper) a gauge runs under the lock and must not call
+   back into a meter; `check`, `checkpoint` and `soft_cap` call it without the lock.
    The `Reservation` (`#[must_use]`) holds the bytes until it is dropped, then subtracts exactly
    them. The reserved total is an exact sum: an `admit` that would overflow it returns
    `MemError::Overflow` and reserves nothing. A reservation is not drawn down while the code
@@ -175,7 +176,10 @@ Self-check:
     way; the `Vec`, `Box` and `Arc` helpers run no caller code while they allocate, so nothing
     observes the hold there. All of them share `admit` with the tested path.
   - A meter without the admission lock: caught by `admits_never_pass_on_the_same_room` (a
-    gauge that pauses the first admit's read until a second admit has had time to run).
+    gauge that pauses the first admit's read until a second admit has marked itself started
+    from its own thread and had 100 ms to run; a second thread that doesn't start within 10 s
+    fails the test). A second thread delayed more than 100 ms between its start and its
+    `admit` would let the test pass without the lock: the test is timing-based, not a proof.
   - Nothing here sees whether the gauge's `counted()` is true: that is `jpdf-alloc`'s tests
     (task 7) and the measurement (task 8).
 - **Filters, gates, parsers:** `install`'s once rule has a should-reject case (the second call)

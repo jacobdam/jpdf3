@@ -20,8 +20,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 pub const SOFT_CAP_MARGIN: usize = 134_217_728;
 
 /// The process's memory counter (ADR 0017 §2). `jpdf-alloc` implements it (task 7); tests
-/// implement a fake one. Both methods run while the meter's admission lock is held, so a
-/// gauge must not call back into a meter (`admit` or any helper would deadlock).
+/// implement a fake one. In `admit` (and so in every helper) both methods run while the meter's
+/// admission lock is held, so a gauge must not call back into a meter (`admit` or any helper
+/// would deadlock); `check`, `checkpoint` and `soft_cap` call them without the lock.
 pub trait Gauge: Sync {
     /// Bytes the global allocator has handed out and not taken back.
     fn counted(&self) -> usize;

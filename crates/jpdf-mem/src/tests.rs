@@ -222,12 +222,14 @@ fn allocation_outside_the_path_passes_s_by_one_request() {
 }
 
 /// A gauge whose first read waits until another thread has started its own `admit` and had
-/// time to finish it (S2.1, S3.1 of PR #551).
+/// time to finish it (S2.1, S3.1 of PR #551). The wait is bounded: a second thread that never
+/// starts sets `timed_out`, which fails the test instead of hanging it (S4.2, S5.1).
 struct Paused {
     counted: AtomicUsize,
     armed: AtomicBool,
     reading: AtomicBool,
     other_started: AtomicBool,
+    timed_out: AtomicBool,
 }
 
 impl Gauge for Paused {
@@ -235,7 +237,12 @@ impl Gauge for Paused {
         let now = self.counted.load(Ordering::SeqCst);
         if self.armed.swap(false, Ordering::SeqCst) {
             self.reading.store(true, Ordering::SeqCst);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while !self.other_started.load(Ordering::SeqCst) {
+                if std::time::Instant::now() >= deadline {
+                    self.timed_out.store(true, Ordering::SeqCst);
+                    return now;
+                }
                 std::thread::yield_now();
             }
             // Without the lock the other admit, its allocation and its release take
@@ -259,6 +266,7 @@ fn admits_never_pass_on_the_same_room() {
         armed: AtomicBool::new(true),
         reading: AtomicBool::new(false),
         other_started: AtomicBool::new(false),
+        timed_out: AtomicBool::new(false),
     };
     let m = Meter::new();
     m.install(&g).expect("install");
@@ -274,11 +282,15 @@ fn admits_never_pass_on_the_same_room() {
             drop(r);
             Ok::<usize, MemError>(10)
         });
-        // A refused spawn releases A before the test fails, so the scope can end.
-        g.other_started.store(true, Ordering::SeqCst);
+        // B marks itself started from its own body, so A's pause ends only once B runs. A
+        // refused spawn releases A before the test fails, so the scope can end.
+        if b.is_err() {
+            g.other_started.store(true, Ordering::SeqCst);
+        }
         let b = b.expect("spawn b");
         (a.join().expect("join a"), b.join().expect("join b"))
     });
+    assert!(!g.timed_out.load(Ordering::SeqCst), "B started within 10 s");
     // A's reservation is still held here, as its allocation would be.
     assert_eq!(
         a.as_ref().map(Reservation::bytes),
