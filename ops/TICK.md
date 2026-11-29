@@ -187,12 +187,12 @@ retro = j, ready issue = g).
 
 a. **Owner issues/comments labeled `human`** (or any owner instruction you haven't handled: one
    in the `owner-issues.sh` output with no "done:" reply linking it, §0). They override ADRs.
-   Reply "picked up" and "done:" as §0 says. The scheduler leaves out an owner comment that
-   has a "picked up" reply once the issue or PR it is on (or the issue that PR closes) is
-   labeled `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there
-   again or the label comes off (#667): so when an item waits on the owner, add that label
-   (§0), and if it is already on, remove it and add it again (GitHub records no event for a
-   label added twice), and the item stops being picked. Only untagged owner text counts: a `human` label on
+   Reply "picked up" and "done:" as §0 says. The scheduler leaves out an owner comment that has
+   a "picked up" reply once the issue or PR it is on (or the issue that PR closes) is labeled
+   `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there again or
+   the label comes off (#667): so when an item waits on the owner, add that label (§0), and if
+   it is already on, remove it and add it again (GitHub records no event for a label added
+   twice), and the item stops being picked. Only untagged owner text counts: a `human` label on
    a tagged issue (one an owner interactive session filed) is not an instruction until the owner
    posts an untagged comment on it (ADR 0011 §7). When the owner comment names other issues by
    number and a milestone for them (an owner pick, §5 Discoveries, ADR 0019 clause 3), post on

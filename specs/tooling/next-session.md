@@ -216,31 +216,30 @@ text (input 23).
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
        `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
        pick it first every run; the design-window session posts both replies), and that is
-       not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL.
-       *Parked:* the comment's URL is `https://github.com/jacobdam/jpdf3/issues/<n>#…` or
-       `…/pull/<n>#…`; input 23 holds, for `<n>`, an owner-account reply whose body starts
-       `🤖 jpdf-agent picked up <its URL>` (exact, followed by whitespace or the end: a
-       session took it); one of its *subjects*, `<n>` and the issue that an agent PR numbered
-       `<n>` links (*Linked issue*), carries `owner-todo` or `blocked` now (an open issue's
-       labels in `issues.json`, else an open agent PR's in `prs.json`), and the newest
-       `labeled` event in input 23 of a label it carries is later, to the second, than the
-       comment's newest `picked up` reply (the picking session parked it, not a label that was
-       already there: a session that dies after the pick-up leaves the item to rule a); and no
-       feed comment whose own subjects include that subject has a `created_at` at or after
-       that event. The comment itself is such a feed comment, so it is parked only when that
-       label was added after it; any later owner comment on the issue, or on a PR that links
-       it, brings every item there back. GitHub writes no `labeled` event when a carried
-       label is added again, so a session that ends waiting on the owner while the label is
-       already on removes it and adds it again (TICK §2 rule a). So an item whose session ended "waiting on owner" (TICK §0: it
-       adds `owner-todo`, or `blocked`) waits for the owner instead of being picked by every
-       session (#510's 25 records-only PRs on 2026-11-29). A label already on the subject when
-       the item was picked up (a design PR's window `owner-todo`, TICK §8 step 5; an answered
-       Design question's) parks nothing until it is added again. Each
-       parked comment at or after the floor, other than an approval step 3 takes, gets a
-       `Notes:` line `owner item <url> left out of rule a: #<s> was labeled <label> at <time>,
-       after the item and its picked up reply, with no owner text since; new owner text on
-       #<s> or its PR brings it back (#667)`. Removing the label (the owner's part done, TICK
-       §0) also brings it back;
+       not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL. *Parked:* the
+       comment's URL is `https://github.com/jacobdam/jpdf3/issues/<n>#…` or `…/pull/<n>#…`;
+       input 23 holds, for `<n>`, an owner-account reply whose body starts `🤖 jpdf-agent picked
+       up <its URL>` (exact, followed by whitespace or the end: a session took it); one of its
+       *subjects*, `<n>` and the issue that an agent PR numbered `<n>` links (*Linked issue*),
+       carries `owner-todo` or `blocked` now (an open issue's labels in `issues.json`, else an
+       open agent PR's in `prs.json`), and the newest `labeled` event in input 23 of a label it
+       carries is later, to the second, than the comment's newest `picked up` reply (the picking
+       session parked it, not a label that was already there: a session that dies after the
+       pick-up leaves the item to rule a); and no feed comment whose own subjects include that
+       subject has a `created_at` at or after that event. The comment itself is such a feed
+       comment, so it is parked only when that label was added after it; any later owner comment
+       on the issue, or on a PR that links it, brings every item there back. GitHub writes no
+       `labeled` event when a carried label is added again, so a session that ends waiting on
+       the owner while the label is already on removes it and adds it again (TICK §2 rule a). So
+       an item whose session ended "waiting on owner" (TICK §0: it adds `owner-todo`, or
+       `blocked`) waits for the owner instead of being picked by every session (#510's 25
+       records-only PRs on 2026-11-29). A label already on the subject when the item was picked
+       up (a design PR's window `owner-todo`, TICK §8 step 5; an answered Design question's)
+       parks nothing until it is added again. Each parked comment at or after the floor, other
+       than an approval step 3 takes, gets a `Notes:` line `owner item <url> left out of rule a:
+       #<s> was labeled <label> at <time>, after the item and its picked up reply, with no owner
+       text since; new owner text on #<s> or its PR brings it back (#667)`. Removing the label
+       (the owner's part done, TICK §0) also brings it back;
      - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
        `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
        (both exact, as above; a reply for a comment on the issue doesn't count)
