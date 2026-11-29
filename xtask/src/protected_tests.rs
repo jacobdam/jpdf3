@@ -9,7 +9,7 @@
 //! arguments (CONSTITUTION 12, ADR 0014 invariant 2).
 
 use crate::steps::{Log, Outcome};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -467,21 +467,26 @@ fn platforms_of(target: &str) -> Option<&'static [Platform]> {
 // ---------------------------------------------------------------------------------------------
 // The manifest: a strict TOML subset, like ops/areas.toml's (specs/tooling/protected-tests.md)
 
-#[derive(Default)]
-struct Partial {
+/// The keys of an entry and whether each takes an array (else one string).
+const KEYS: [(&str, bool); 6] = [
+    ("name", false),
+    ("script", false),
+    ("targets", true),
+    ("platforms", true),
+    ("tools", true),
+    ("helpers", true),
+];
+
+/// One `[[entry]]` as read: its line, and each key's value (a string as a one-item list).
+struct Table {
     line: usize,
-    name: Option<String>,
-    script: Option<String>,
-    targets: Option<Vec<String>>,
-    platforms: Option<Vec<String>>,
-    tools: Option<Vec<String>>,
-    helpers: Option<Vec<String>>,
+    keys: BTreeMap<&'static str, Vec<String>>,
 }
 
 /// The entries of a manifest, in order.
 pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
     use crate::issue_lint::{array, string};
-    let mut partials: Vec<Partial> = Vec::new();
+    let mut tables: Vec<Table> = Vec::new();
     let mut lines = (1usize..).zip(text.lines());
     while let Some((n, raw)) = lines.next() {
         let line = raw.trim();
@@ -489,9 +494,9 @@ pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
             continue;
         }
         if line == "[[entry]]" {
-            partials.push(Partial {
+            tables.push(Table {
                 line: n,
-                ..Partial::default()
+                keys: BTreeMap::new(),
             });
             continue;
         }
@@ -500,62 +505,44 @@ pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
             .split_once('=')
             .ok_or_else(|| err("expected [[entry]], a comment or key = value"))?;
         let (key, value) = (key.trim(), value.trim());
-        let cur = partials
+        let cur = tables
             .last_mut()
             .ok_or_else(|| err("a key before the first [[entry]]"))?;
-        let repeated = || err(&format!("{key} repeated"));
-        match key {
-            "name" | "script" => {
-                let s = string(value).ok_or_else(|| err("expected one \"string\""))?;
-                let slot = if key == "name" {
-                    &mut cur.name
-                } else {
-                    &mut cur.script
-                };
-                if slot.replace(s).is_some() {
-                    return Err(repeated());
-                }
+        let &(key, is_array) = KEYS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .ok_or_else(|| err(&format!("unknown key {key:?}")))?;
+        let items = if is_array {
+            // An array may span lines: gather text up to its closing `]`.
+            let mut acc = value.to_owned();
+            while !acc.contains(']') {
+                let (_, more) = lines
+                    .next()
+                    .ok_or_else(|| err(&format!("{key} array not closed")))?;
+                acc.push(' ');
+                acc.push_str(more.trim());
             }
-            "targets" | "platforms" | "tools" | "helpers" => {
-                // An array may span lines: gather text up to its closing `]`.
-                let mut acc = value.to_owned();
-                while !acc.contains(']') {
-                    match lines.next() {
-                        Some((_, more)) => {
-                            acc.push(' ');
-                            acc.push_str(more.trim());
-                        }
-                        None => return Err(err(&format!("{key} array not closed"))),
-                    }
-                }
-                let items = array(&acc).ok_or_else(|| err("expected [\"string\", …]"))?;
-                let slot = match key {
-                    "targets" => &mut cur.targets,
-                    "platforms" => &mut cur.platforms,
-                    "tools" => &mut cur.tools,
-                    _ => &mut cur.helpers,
-                };
-                if slot.replace(items).is_some() {
-                    return Err(repeated());
-                }
-            }
-            _ => return Err(err(&format!("unknown key {key:?}"))),
+            array(&acc).ok_or_else(|| err("expected [\"string\", …]"))?
+        } else {
+            vec![string(value).ok_or_else(|| err("expected one \"string\""))?]
+        };
+        if cur.keys.insert(key, items).is_some() {
+            return Err(err(&format!("{key} repeated")));
         }
     }
-    if partials.is_empty() {
+    if tables.is_empty() {
         return Err("no [[entry]]".to_owned());
     }
     let mut names = BTreeSet::new();
-    let mut entries = Vec::with_capacity(partials.len());
-    for p in partials {
-        let at = |m: String| format!("entry at line {}: {m}", p.line);
-        let no = |key: &str| at(format!("no {key}"));
-        let name = p.name.ok_or_else(|| no("name"))?;
-        let script = p.script.ok_or_else(|| no("script"))?;
-        let targets = p.targets.ok_or_else(|| no("targets"))?;
-        let platforms = p.platforms.ok_or_else(|| no("platforms"))?;
-        let tools = p.tools.ok_or_else(|| no("tools"))?;
-        let helpers = p.helpers.unwrap_or_default();
+    let mut entries = Vec::with_capacity(tables.len());
+    for mut t in tables {
+        let at = |m: String| format!("entry at line {}: {m}", t.line);
+        let mut need = |key: &str| t.keys.remove(key).ok_or_else(|| at(format!("no {key}")));
+        let [name, script] = [need("name")?, need("script")?].map(|v| v.concat());
+        let targets = need("targets")?;
+        let platforms = need("platforms")?;
+        let tools = need("tools")?;
+        let helpers = t.keys.remove("helpers").unwrap_or_default();
         if !valid_name(&name) {
             return Err(at(format!(
                 "name {name:?} is not [a-z][a-z0-9-]* of at most {MAX_NAME} bytes"
@@ -593,7 +580,7 @@ pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
             return Err(at("a tool key listed twice".to_owned()));
         }
         entries.push(Entry {
-            line: p.line,
+            line: t.line,
             name,
             script,
             targets,

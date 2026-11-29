@@ -86,21 +86,8 @@ the scripts; it never opens a target for writing, moves or replaces it (CONSTITU
 0014 invariant 2). What a script writes is the script's: the moved tests work in temp
 directories or `target/scratch/`.
 
-**The entries on main** (moved from the applied proposals' directories by this task, with
-`git mv`; ADR 0014's table):
-
-| Entry | Script | Targets | Platforms |
-|---|---|---|---|
-| `driver-keep-open-worktrees` | `driver-keep-open-worktrees/test.sh` | `ops/driver/driver.sh` | macos |
-| `driver-portable-df` | `driver-portable-df/test.sh` | `ops/driver/driver.sh` | macos |
-| `driver-session-exit` | `driver-session-exit/test.sh` (helper `fakebin/`) | `ops/driver/driver.sh` | macos |
-| `codex-review-isolation-codex` | `codex-review-isolation/test-codex.sh` | `ops/driver/codex-review.sh` | macos |
-| `codex-review-isolation-driver` | `codex-review-isolation/test-driver.sh` | `ops/driver/driver.sh` | macos |
-| `codex-homebrew-read` | `codex-homebrew-read/test-policy.sh` | `ops/driver/codex-review.sh` | macos |
-| `hold-automerge` | `hold-automerge/test.sh` | `.github/workflows/owner-commands.yml` | linux, macos |
-| `owner-comment-tracking` | `owner-comment-tracking/test-owner-issues.sh` | `ops/driver/owner-issues.sh` | macos |
-
-Changes to the scripts in the move: the defaults of the scripts that had one
+**The entries on main** are the eight tests of ADR 0014's table, moved with `git mv` from the
+applied proposals' directories (the manifest lists their targets, platforms and tools). Changes to the scripts in the move: the defaults of the scripts that had one
 (`driver-keep-open-worktrees`, `driver-portable-df`, `hold-automerge`, `owner-comment-tracking`)
 are the live targets instead of the proposals' copies; `test-codex.sh` and `test-policy.sh` take
 Python from `JPDF_TOOL_PYTHON` instead of `/opt/homebrew/bin/python3.14`; the usage comments
@@ -117,11 +104,8 @@ Not in this task: running it in `cargo xtask ci linux` (task 3) and `ci macos` (
 proposal life cycle, Status lines and the deletion of the applied proposals' whole-file copies
 (task 5).
 
-## Persistence
-None: the runner keeps no state.
-
-## Undo
-Not applicable.
+## Persistence, Undo, Accessibility
+Not applicable: a command-line tool that keeps no state.
 
 ## Errors
 Each failure names its step and, for an entry, the entry: an unreadable or malformed manifest
@@ -184,9 +168,6 @@ the scripts they name with the developer's or CI's permissions, as running a tes
 - **What the tests can't see:** whether a real script tests what it claims (its review, P5),
   and macOS-only scripts on Linux CI (task 4 runs them on the hosted macOS runner; until then,
   sessions run the runner on the Mac mini).
-
-## Accessibility
-Not applicable (a command-line tool).
 
 ## Platforms
 macOS (the Mac mini and the hosted `macos-15` runner) and Linux (`ubuntu-*`). An entry's
