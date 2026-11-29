@@ -80,6 +80,15 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   `design owner-routed #N`; §2 rule a); a route issue needs no `ready` (rule a is not gated by
   the Planner). Its work PR says `Closes #N` and `Owner instruction: <URL>` as above. When the
   route closes, the item is picked on its own again and that session posts its "done:".
+  An open agent PR whose body has that line, or that links a route issue, is a route too
+  (#686): its item stays routed while the PR is open, and when rule c's test would pick the PR
+  (failing, not held, no skip label on it or its issue, §2 rule c), it is picked as
+  `worker owner-routed #<PR>`. For rework of an open agent PR asked in an owner comment or
+  inline review comment on it or on the route issue it links, route that comment into the PR
+  itself: add its line to the PR's body (no new route issue), disable auto-merge
+  (`gh pr merge N --disable-auto`) and post `ai-review` failure on the head with the comment's
+  URL as `target_url`. Don't turn the PR into a draft: a draft design PR is parked by its
+  issue's window `owner-todo`.
 
   The link is the URL exactly as GitHub gives it (`…#issuecomment-N`, `…#discussion_rN`,
   `…#pullrequestreview-N`; the issue URL for an owner issue), one per "done:" reply.
@@ -209,7 +218,8 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    owner text sits on it (else that text is picked first). Work #N as its session type works an
    issue (§3, §8 or §10), with the PR body lines §0 names; the item's "done:" waits for the
    merge (§0). While #N waits (a skip label, an open PR) its item is not picked
-   on its own. The scheduler leaves out an owner comment that has
+   on its own. When #N is a PR (#686: a PR route that rule c's test picks), work it as rule c
+   works an own PR, and read the item first. The scheduler leaves out an owner comment that has
    a "picked up" reply once the issue or PR it is on (or the issue that PR closes) is labeled
    `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there again or
    the label comes off (#667): so when an item waits on the owner, add that label (§0), and if

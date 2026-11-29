@@ -450,9 +450,11 @@ fn step3_skips_a_pr_on_the_owners_hold() {
         "the base's ready issue #301 is no longer linked"
     );
     let comment = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
+    // #686: unheld, the failing PR routes the comment its line names, so step 1 picks the PR
+    // as the route (the comment's own pick until then); held, nothing (ADR 0020 Verification).
     assert_eq!(
         pick(&[linking.clone(), comment.clone(), holds(&[(300, &[])])]),
-        format!("worker owner-comment {url}")
+        "worker owner-routed #300"
     );
     assert_eq!(
         pick(&[linking, comment, holds(&[(300, &[h(T1)])])]),
@@ -662,9 +664,11 @@ fn step3_skips_the_owners_own_pr_on_an_owner_branch() {
         "the base's ready issue #301 is no longer linked"
     );
     let comment = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
+    // #686: on a `t/` branch the failing PR is the comment's route, picked by step 1 (the
+    // comment's own pick until then); on an `owner/` branch, nothing (ADR 0020 Verification).
     assert_eq!(
         pick(&[wt.clone(), linking("t/260-x"), comment.clone()]),
-        format!("worker owner-comment {url}")
+        "worker owner-routed #300"
     );
     assert_eq!(
         pick(&[wt.clone(), linking("owner/x"), comment]),
@@ -1486,7 +1490,10 @@ fn step1_leaves_out_a_parked_owner_item() {
     const PICKED: &str = "2026-11-29T03:08:32Z";
     const L: &str = "2026-11-29T03:22:58Z";
     let first = format!("worker owner-comment {x}");
-    // #510 carries both labels; PR #551 links #510 and the comment, and fails (no ai-review).
+    // #510 carries both labels; PR #551 links #510 and names the comment, and fails (no
+    // ai-review). Its body names the comment without an `Owner instruction:` line, so the PR
+    // routes nothing (#686) and the item keeps today's per-item terms, which this test is
+    // about; the line form is a PR route, the last assertion below.
     let issue510 = |l: &[&str]| plus("issues.json", &[issue(510, "memory", l)]);
     let pr = |l: &[&str]| {
         plus(
@@ -1494,7 +1501,7 @@ fn step1_leaves_out_a_parked_owner_item() {
             &[pr(
                 551,
                 "OPEN",
-                &format!("Closes #510\n\nOwner instruction: {x}"),
+                &format!("Closes #510\n\nOwner comment: {x}"),
                 "t/510-mem",
                 l,
                 "[]",
@@ -1761,6 +1768,30 @@ fn step1_leaves_out_a_parked_owner_item() {
         ),
         first
     );
+    // #686: with the line, PR #551 routes the comment, so no per-item term picks it, with
+    // or without the timeline; the PR, parked by #510's labels, isn't picked either.
+    let routed = plus(
+        "prs.json",
+        &[crate::pr(
+            551,
+            "OPEN",
+            &format!("Closes #510\n\nOwner instruction: {x}"),
+            "t/510-mem",
+            &[],
+            "[]",
+        )],
+    );
+    for tl in [vec![(510, real())], vec![]] {
+        assert_eq!(
+            pick(&[
+                feed_plus(&[at(C)]),
+                issue510(&both),
+                routed.clone(),
+                timeline(&tl)
+            ]),
+            "planner"
+        );
+    }
 }
 
 #[test]
@@ -6704,11 +6735,13 @@ fn step1_repeat_pick_turns_into_owner_repeat() {
     let first = format!("worker owner-comment {x}");
     const T1: &str = "2026-11-29T03:28:00Z";
     const T2: &str = "2026-11-29T03:38:00Z";
+    // PR #551 names the comment without an `Owner instruction:` line, so it routes nothing
+    // (#686) and the comment keeps its per-item pick, which the alarm is about.
     let pr551 = |draft: bool| {
         let p = pr(
             551,
             "OPEN",
-            &format!("Closes #510\n\nOwner instruction: {x}"),
+            &format!("Closes #510\n\nOwner comment: {x}"),
             "t/510-mem",
             &[],
             "[]",
@@ -6892,7 +6925,7 @@ fn step1_repeat_pick_turns_into_owner_repeat() {
         let p = pr(
             552,
             "OPEN",
-            &format!("Closes #999\n\nOwner instruction: {x}"),
+            &format!("Closes #999\n\nOwner comment: {x}"),
             "t/999-z",
             &[],
             "[]",
@@ -7219,7 +7252,9 @@ fn step1_owner_routes() {
         ])
     };
     assert_eq!(linked(GREEN), "planner");
-    assert_eq!(linked("[]"), "worker own-pr #320");
+    // #686: the route issue's failing PR is picked by step 1 through step 3's own test, as
+    // the route (it was step 3's `own-pr` until then).
+    assert_eq!(linked("[]"), "worker owner-routed #320");
     // Lowest route first, and a route before an unrouted owner issue elsewhere.
     let url2 = format!("{ISSUES}41#issuecomment-5");
     assert_eq!(
@@ -7401,4 +7436,349 @@ fn step1_route_line_naming_a_counted_approve_routes_nothing() {
     };
     assert_eq!(on(AFTER_REVIEW), "worker design-window #320");
     assert_eq!(on(BEFORE_REVIEW), "worker owner-routed #52");
+}
+
+/// The owner comment that step 1's PR-route tests route (ADR 0020, #686).
+const ROUTED: &str = "https://github.com/jacobdam/jpdf3/issues/40#issuecomment-123";
+
+/// The same `prs.json` text with the line `Owner instruction: <url>` added to the body of its
+/// first PR (the body is followed by `headRefName` in `raw_pr`'s object).
+fn route_line(prs_json: &str, url: &str) -> String {
+    let key = r#"","headRefName":"#;
+    assert!(prs_json.contains(key), "no body: {prs_json}");
+    prs_json.replacen(
+        key,
+        &format!(r#"\nOwner instruction: {url}","headRefName":"#),
+        1,
+    )
+}
+
+/// ADR 0020 Verification, *routed PRs* (#686): `changes` (whose `prs.json` lists PR `n`
+/// first) rerun with that PR routing ROUTED, and ROUTED in the feed, picks `worker
+/// owner-routed #n` exactly when the plain run picks `worker own-pr #n`, and otherwise what
+/// the plain run picks (the routed comment is no per-item pick). Returns the plain pick.
+fn same_as_step3(changes: &[(&'static str, Option<String>)], n: u64) -> String {
+    let plain = pick(changes);
+    let mut routed: Vec<(&str, Option<String>)> = changes
+        .iter()
+        .map(|(k, v)| {
+            let v = if *k == "prs.json" {
+                // A missing text is empty, which the assertion below rejects.
+                let t = v.as_deref().unwrap_or_default();
+                assert!(
+                    t.starts_with(&format!(r#"[{{"number":{n},"#)),
+                    "PR #{n} first: {t}"
+                );
+                Some(route_line(t, ROUTED))
+            } else {
+                v.clone()
+            };
+            (*k, v)
+        })
+        .collect();
+    assert!(changes.iter().all(|(k, _)| *k != "feed.jsonl"));
+    routed.push(feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]));
+    let want = plain.replace(
+        &format!("worker own-pr #{n}"),
+        &format!("worker owner-routed #{n}"),
+    );
+    assert_eq!(pick(&routed), want, "plain run picked {plain:?}");
+    plain
+}
+
+#[test]
+fn step1_routed_prs_follow_step3() {
+    let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
+    let green300 = pr(300, "OPEN", "Closes #301", "t/301-y", &[], GREEN);
+    let list = |p: String| set("prs.json", format!("[{p},{green300},{merged}]"));
+    let p340 =
+        |rollup: &str, l: &[&str], branch: &str| pr(340, "OPEN", "Closes #301", branch, l, rollup);
+    let one = |p: String| same_as_step3(&[list(p)], 340);
+    let own = "worker own-pr #340";
+    // Green: no pick. Failing (no checks, a failing check, no ai-review), or conflicting.
+    assert_eq!(one(p340(GREEN, &[], "t/301-y")), "planner");
+    assert_eq!(one(p340("null", &[], "t/301-y")), own);
+    assert_eq!(one(p340("[]", &[], "t/301-y")), own);
+    let bad = r#"[{"__typename":"StatusContext","context":"ai-review","state":"SUCCESS"},{"__typename":"CheckRun","name":"j","conclusion":"FAILURE"}]"#;
+    assert_eq!(one(p340(bad, &[], "t/301-y")), own);
+    let conflict = set_mergeable(&p340(GREEN, &[], "t/301-y"), r#""CONFLICTING""#);
+    assert_eq!(one(conflict), own);
+    // A skip label on the PR, `needs-design`, an `owner/` branch: no pick by either step.
+    for l in ["owner-todo", "blocked", "deferred"] {
+        assert_eq!(one(p340("[]", &[l], "t/301-y")), "planner", "{l}");
+    }
+    assert_ne!(one(p340("[]", &["needs-design"], "t/301-y")), own);
+    assert_ne!(one(p340("[]", &[], "owner/x")), own);
+    // Held: no pick.
+    let held = same_as_step3(
+        &[
+            list(p340("[]", &[], "t/301-y")),
+            holds(&[(340, &[cmd("jacobdam", "/hold", "2026-11-24T01:00:00Z")])]),
+        ],
+        340,
+    );
+    assert_eq!(held, "planner");
+    // A skip label on the issue it closes parks both steps; removed, one pick (the route).
+    for l in ["owner-todo", "blocked", "deferred"] {
+        let parked = set("issues.json", format!("[{}]", issue(301, "f", &[l])));
+        assert_eq!(
+            same_as_step3(&[list(p340("[]", &[], "t/301-y")), parked], 340),
+            "planner",
+            "{l} on #301"
+        );
+    }
+    let unparked = set("issues.json", format!("[{}]", issue(301, "f", &[])));
+    assert_eq!(
+        same_as_step3(&[list(p340("[]", &[], "t/301-y")), unparked], 340),
+        own
+    );
+    // Lowest number first among failing PRs, whatever their routes: PR #339 isn't routed and
+    // goes first in step 3; routed #340 goes first in step 1.
+    let two = set(
+        "prs.json",
+        format!(
+            "[{},{},{merged}]",
+            route_line(&p340("[]", &[], "t/301-y"), ROUTED),
+            pr(339, "OPEN", "", "t/1-a", &[], "[]")
+        ),
+    );
+    assert_eq!(
+        pick(&[
+            two.clone(),
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR)])
+        ]),
+        "worker owner-routed #340"
+    );
+    assert_eq!(pick(&[two]), "worker own-pr #339", "ROUTED not in the feed");
+}
+
+#[test]
+fn step1_route_issue_prs() {
+    let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
+    let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
+    let route = |l: &[&str]| works(&[work(52, Some("jacobdam"), &line, l)]);
+    let feed = feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]);
+    let linking = |rollup: &str| {
+        plus(
+            "prs.json",
+            &[pr(340, "OPEN", "x\nCloses #52", "t/52-q", &[], rollup)],
+        )
+    };
+    let red = set(
+        "runs.json",
+        format!(
+            "[{},{}]",
+            run_entry(20, "completed", "failure", "push"),
+            run_entry(10, "completed", "success", "push")
+        ),
+    );
+    // A failing PR that links an open route issue: picked as the route, ahead of main red.
+    assert_eq!(
+        pick(&[
+            feed.clone(),
+            route(&["owner-work"]),
+            linking("[]"),
+            red.clone()
+        ]),
+        "worker owner-routed #340"
+    );
+    // The same PR green: no pick; main red is next.
+    assert_eq!(
+        pick(&[
+            feed.clone(),
+            route(&["owner-work"]),
+            linking(GREEN),
+            red.clone()
+        ]),
+        "worker main-red run 20"
+    );
+    // The route issue labeled `owner-todo` (it is an open issue, so issues.json has it too):
+    // neither the route issue nor its failing PR is picked, and the comment stays routed.
+    assert_eq!(
+        pick(&[
+            feed.clone(),
+            route(&["owner-work", "owner-todo"]),
+            linking("[]"),
+            plus(
+                "issues.json",
+                &[issue(52, "w", &["owner-work", "owner-todo"])]
+            ),
+        ]),
+        "planner"
+    );
+    // An untagged owner issue labeled `owner-work` as the route issue: the same.
+    let owner_issue = |rollup: &str| {
+        pick(&[
+            feed_plus(&[feed_issue(250)]),
+            plus(
+                "owner-open.json",
+                &[format!(
+                    r#"{{"number":250,"labels":{},"comments":[]}}"#,
+                    labels(&["owner-work"])
+                )],
+            ),
+            works(&[work(250, Some("jacobdam"), "please do x", &["owner-work"])]),
+            plus(
+                "prs.json",
+                &[pr(341, "OPEN", "Closes #250", "t/250-q", &[], rollup)],
+            ),
+            red.clone(),
+        ])
+    };
+    assert_eq!(owner_issue("[]"), "worker owner-routed #341");
+    assert_eq!(owner_issue(GREEN), "worker main-red run 20");
+    // A PR linking an issue that is no route (no owner-work label) is step 3's, after main red.
+    assert_eq!(
+        pick(&[feed.clone(), route(&["human"]), linking("[]"), red]),
+        format!("worker owner-comment {ROUTED}"),
+        "no route: the comment keeps its pick"
+    );
+    // Routes by number: an unlinked route issue #52 before failing routed PR #340, and a
+    // failing routed PR #340 before an unlinked route issue #400.
+    let url2 = format!("{ISSUES}41#issuecomment-5");
+    let both = |issue_n: u64| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", ROUTED, FLOOR),
+                feed_comment("comment", &url2, FLOOR),
+            ]),
+            works(&[work(
+                issue_n,
+                Some("jacobdam"),
+                &format!("{TAG} a\nOwner instruction: {url2}"),
+                &["owner-work"],
+            )]),
+            set(
+                "prs.json",
+                format!(
+                    "[{},{merged}]",
+                    route_line(
+                        &pr(340, "OPEN", "Closes #301", "t/301-y", &[], "[]"),
+                        ROUTED
+                    )
+                ),
+            ),
+        ])
+    };
+    assert_eq!(both(52), "worker owner-routed #52");
+    assert_eq!(both(400), "worker owner-routed #340");
+    // The brief: the PR's own load list, then the item, and a note per routed item.
+    let o = run_with(&[
+        feed,
+        set(
+            "prs.json",
+            format!(
+                "[{},{merged}]",
+                route_line(
+                    &pr(340, "OPEN", "Closes #301", "t/301-y", &[], "[]"),
+                    ROUTED
+                )
+            ),
+        ),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!(
+            "- gh pr view 340 --comments\n- gh pr checks 340\n- gh issue view 301 --comments\n- {ROUTED}\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("owner item {ROUTED} is routed by PR #340")),
+        "{out}"
+    );
+}
+
+/// ADR 0020 Verification, *routed PRs*: a routed design PR in its window, not a draft and
+/// failing after the rework route, its issue with the window's `owner-todo`: picked; the same
+/// PR as a draft: no pick by step 1 or step 3.
+#[test]
+fn step1_routed_design_pr_in_its_window() {
+    let on = |p: String| {
+        same_as_step3(
+            &[
+                set("prs.json", format!("[{p}]")),
+                design_ready(&[(320, &[])]),
+                plus(
+                    "issues.json",
+                    &[issue(321, "adr", &["design", "owner-todo"])],
+                ),
+            ],
+            320,
+        )
+    };
+    let unreviewed = design_pr(320, EARLY, "[]", &[]);
+    assert_eq!(on(unreviewed.clone()), "worker own-pr #320");
+    let draft = unreviewed.replace(r#""isDraft":false"#, r#""isDraft":true"#);
+    assert_ne!(on(draft), "worker own-pr #320");
+}
+
+/// ADR 0020 Verification, *suspension*, PR half (#686): a routed PR is not picked while an
+/// unrouted owner item sits on it, or on the route issue it links; that item is picked.
+#[test]
+fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
+    let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
+    let prs = |rollup: &str, extra_line: &str| {
+        set(
+            "prs.json",
+            format!(
+                "[{},{merged}]",
+                route_line(
+                    &pr(
+                        340,
+                        "OPEN",
+                        &format!("Closes #52{extra_line}"),
+                        "t/52-q",
+                        &[],
+                        rollup
+                    ),
+                    ROUTED
+                )
+            ),
+        )
+    };
+    let on = |u: &str, rollup: &str, extra_line: &str| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", ROUTED, FLOOR),
+                feed_comment("comment", u, "2026-11-24T00:00:00Z"),
+            ]),
+            prs(rollup, extra_line),
+        ])
+    };
+    let routed = "worker owner-routed #340";
+    for u in [
+        "https://github.com/jacobdam/jpdf3/pull/340#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/pull/340#discussion_r8",
+    ] {
+        assert_eq!(on(u, "[]", ""), format!("worker owner-comment {u}"));
+        // On a green routed PR the comment is picked too (no quiet period before task 2).
+        assert_eq!(on(u, GREEN, ""), format!("worker owner-comment {u}"));
+    }
+    for u in [
+        "https://github.com/jacobdam/jpdf3/pull/34#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/pull/3400#issuecomment-7",
+    ] {
+        assert_eq!(on(u, "[]", ""), routed, "{u}");
+    }
+    // A comment on the route issue #52 that the failing PR links: picked first; once routed
+    // into the PR's body, the PR is picked as the route, and no new route issue exists.
+    let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
+    let on52 = format!("{ISSUES}52#issuecomment-9");
+    let with_route = |extra_line: &str| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", ROUTED, FLOOR),
+                feed_comment("comment", &on52, "2026-11-24T00:00:00Z"),
+            ]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+            prs("[]", extra_line),
+        ])
+    };
+    assert_eq!(with_route(""), format!("worker owner-comment {on52}"));
+    assert_eq!(with_route(&format!("\nOwner instruction: {on52}")), routed);
+    // The same comment on #52 while #52 is no route issue: the PR doesn't link a route, so it
+    // waits for nothing on #52.
+    assert_eq!(on(&on52, "[]", ""), routed);
 }

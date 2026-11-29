@@ -1542,10 +1542,11 @@ fn valid_floor(f: &str) -> bool {
 /// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
 /// `parked`: the owner comments left out until new owner text (#679, `parked`).
-/// Also returns a note per routed item (ADR 0020, #685, `routes`).
+/// Also returns a note per routed item (ADR 0020, #685, `routes`; #686, PR routes).
 fn step1(
     inp: &Inputs,
     prs: &[Pr],
+    issues: &[Issue],
     approved: &[String],
     parked: &[parked::Parked],
 ) -> Result<(Option<Pick>, Vec<String>), String> {
@@ -1593,7 +1594,27 @@ fn step1(
         })
         .collect();
     let routes = routes::routes(&inp.owner_work, &routable, &pending_issues)?;
-    let routed = |u: &str| routes.iter().any(|r| r.items.iter().any(|i| i == u));
+    // PR routes (#686): an open agent PR (tagged, by the owner account: `prs.json` holds no
+    // other) whose body has the line for a routable comment routes it; one that links
+    // (`Closes #N`) an open route issue is that route's work. Either is picked only by step
+    // 3's own test (`own_pr_due`).
+    let pr_items = |p: &Pr| -> Vec<&str> {
+        routable
+            .iter()
+            .copied()
+            .filter(|u| p.open && routes::routes_url(&p.body, u))
+            .collect()
+    };
+    let route_issue =
+        |p: &Pr| linked_issue(&p.body).filter(|n| p.open && routes.iter().any(|r| r.number == *n));
+    let pr_routes: Vec<&Pr> = prs
+        .iter()
+        .filter(|p| route_issue(p).is_some() || !pr_items(p).is_empty())
+        .collect();
+    let routed = |u: &str| {
+        routes.iter().any(|r| r.items.iter().any(|i| i == u))
+            || pr_routes.iter().any(|p| pr_items(p).contains(&u))
+    };
     let mut notes = Vec::new();
     for r in &routes {
         for u in &r.items {
@@ -1604,7 +1625,15 @@ fn step1(
             ));
         }
     }
-    let issues: Vec<u64> = pending_issues
+    for p in &pr_routes {
+        for u in pr_items(p) {
+            notes.push(format!(
+                "owner item {u} is routed by PR #{} (its body's Owner instruction: line, ADR 0020): rule a's per-item picks leave it out while the PR is open",
+                p.number
+            ));
+        }
+    }
+    let pending: Vec<u64> = pending_issues
         .iter()
         .copied()
         .filter(|n| !in_flight_issue(*n) && !routed(&format!("{ISSUE_URL}{n}")))
@@ -1635,28 +1664,55 @@ fn step1(
         prs.iter()
             .any(|p| p.open && linked_issue(&p.body) == Some(n))
     };
-    let sits =
-        |n: u64| issues.contains(&n) || comments.iter().any(|(_, u)| routes::sits_on(u) == Some(n));
-    if let Some(r) = routes
+    let sits = |n: u64| {
+        pending.contains(&n) || comments.iter().any(|(_, u)| routes::sits_on(u) == Some(n))
+    };
+    let issue_pick = routes
         .iter()
         .find(|r| !skipped(&r.labels) && !linked(r.number) && !sits(r.number))
+        .map(|r| {
+            let mut load = vec![view_issue(r.number)];
+            load.extend(r.items.iter().cloned());
+            load.push(format!(
+                "gh pr list --state all --search '\"Closes #{}\" in:body'",
+                r.number
+            ));
+            (
+                r.number,
+                pick(
+                    format!("{} owner-routed #{}", routes::kind(&r.labels), r.number),
+                    "a (an owner item's route: an owner-work issue, ADR 0020 invariant 3; TICK §0 replies)",
+                    load,
+                ),
+            )
+        });
+    // A routed PR, or a route issue's PR, that step 3's own test would pick (#686), unless an
+    // unrouted item sits on the PR or on the route issue it links (it may change the work).
+    let pr_pick = pr_routes
+        .iter()
+        .filter(|p| own_pr_due(p, issues))
+        .find(|p| !sits(p.number) && !route_issue(p).is_some_and(sits))
+        .map(|p| {
+            let mut load = own_pr_load(p);
+            load.extend(pr_items(p).into_iter().map(str::to_owned));
+            (
+                p.number,
+                pick(
+                    format!("worker owner-routed #{}", p.number),
+                    "a (a routed PR, or a route issue's PR, that step 3's own-PR test picks: ADR 0020 invariant 3; TICK §0 replies)",
+                    load,
+                ),
+            )
+        });
+    // Routes by number, lowest first (ADR 0020 step 1.2).
+    if let Some((_, p)) = [issue_pick, pr_pick]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(n, _)| *n)
     {
-        let mut load = vec![view_issue(r.number)];
-        load.extend(r.items.iter().cloned());
-        load.push(format!(
-            "gh pr list --state all --search '\"Closes #{}\" in:body'",
-            r.number
-        ));
-        return Ok((
-            Some(pick(
-                format!("{} owner-routed #{}", routes::kind(&r.labels), r.number),
-                "a (an owner item's route: an owner-work issue, ADR 0020 invariant 3; TICK §0 replies)",
-                load,
-            )),
-            notes,
-        ));
+        return Ok((Some(p), notes));
     }
-    if let Some(n) = issues.into_iter().min() {
+    if let Some(n) = pending.into_iter().min() {
         return Ok((
             Some(pick(
                 format!("worker owner-issue #{n}"),
@@ -2102,6 +2158,48 @@ fn plan_milestone(queue: Option<&str>) -> Option<&str> {
 }
 
 /// The pick and the brief's notes.
+/// The labels of open issue `n` in `issues.json` (none when it isn't there: closed).
+fn issue_labels(issues: &[Issue], n: u64) -> &[String] {
+    issues
+        .iter()
+        .find(|i| i.number == n)
+        .map(|i| i.labels.as_slice())
+        .unwrap_or_default()
+}
+
+/// Step 3's failing-own-PR test (rule c), shared with step 1's routed PRs so the two terms
+/// can't drift (ADR 0020 invariant 3, Enforcement 2; #686): open and failing (CI, a conflict,
+/// or no `ai-review` success on its head), not held, not on an `owner/` branch, not
+/// `needs-design`, no skip label on the PR, and none on the issue it closes, except that a
+/// design PR that is not a draft isn't parked by that issue's `owner-todo`: it is its 24-hour
+/// window's own (#372: else no step picks a design PR that conflicts in its window).
+fn own_pr_due(p: &Pr, issues: &[Issue]) -> bool {
+    p.open
+        && p.failing
+        && !skipped(&p.labels)
+        && !p.parked()
+        && !p.needs_design()
+        && linked_issue(&p.body).is_none_or(|n| {
+            let l = issue_labels(issues, n);
+            if p.design_label() && !p.draft {
+                !window_parked(l)
+            } else {
+                !skipped(l)
+            }
+        })
+}
+
+/// The brief's `Load:` list for a session on own PR `p` (step 3's `own-pr`, step 1's
+/// `owner-routed #<PR>`).
+fn own_pr_load(p: &Pr) -> Vec<String> {
+    let mut load = vec![
+        format!("gh pr view {} --comments", p.number),
+        format!("gh pr checks {}", p.number),
+    ];
+    load.extend(linked_issue(&p.body).map(view_issue));
+    load
+}
+
 fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let mut prs = parse_prs(&inp.prs)?;
     let held = held_prs(&inp.holds)?;
@@ -2137,13 +2235,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             .any(|p| p.open && linked_issue(&p.body) == Some(n))
     };
     let workable = |i: &&Issue| !skipped(&i.labels) && !in_flight(i.number);
-    let labels_of = |n: u64| {
-        issues
-            .iter()
-            .find(|i| i.number == n)
-            .map(|i| i.labels.as_slice())
-            .unwrap_or_default()
-    };
+    let labels_of = |n: u64| issue_labels(&issues, n);
 
     // ADR 0011 §7: the window starts at the latest of the PR marked ready, its last
     // `ai-review` success and the owner's last `/release`; at exactly 24 hours it has passed.
@@ -2206,7 +2298,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
 
     // Step 1 leaves out an owner item parked after its pick (#667 ask 1, #679).
     let parked = parked::parked(&parse_feed(&inp.feed)?, &prs, &issues, &inp.parked)?;
-    let (mut chosen, route_notes) = step1(inp, &prs, &approve_urls, &parked)?;
+    let (mut chosen, route_notes) = step1(inp, &prs, &issues, &approve_urls, &parked)?;
     // Step 1's repeat-pick alarm (#667 ask 2, #680): the same item twice before, unchanged.
     let mut repeat_note = None;
     if let Some(p) = chosen.take() {
@@ -2233,32 +2325,13 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         });
     }
     if chosen.is_none() {
-        chosen = prs
-            .iter()
-            .filter(|p| p.open && p.failing && !skipped(&p.labels) && !p.parked() && !p.needs_design())
-            // A design PR in its window: its issue's `owner-todo` is the window's own, so it
-            // doesn't hide a conflict or a missing review there (#372: else no step picks it).
-            .find(|p| {
-                linked_issue(&p.body).is_none_or(|n| {
-                    if p.design_label() && !p.draft {
-                        !window_parked(labels_of(n))
-                    } else {
-                        !skipped(labels_of(n))
-                    }
-                })
-            })
-            .map(|p| {
-                let mut load = vec![
-                    format!("gh pr view {} --comments", p.number),
-                    format!("gh pr checks {}", p.number),
-                ];
-                load.extend(linked_issue(&p.body).map(view_issue));
-                pick(
-                    format!("worker own-pr #{}", p.number),
-                    "c (own open PR failing CI, in conflict with its base, or without ai-review success on its head)",
-                    load,
-                )
-            });
+        chosen = prs.iter().find(|p| own_pr_due(p, &issues)).map(|p| {
+            pick(
+                format!("worker own-pr #{}", p.number),
+                "c (own open PR failing CI, in conflict with its base, or without ai-review success on its head)",
+                own_pr_load(p),
+            )
+        });
     }
     if chosen.is_none() {
         chosen = issues
