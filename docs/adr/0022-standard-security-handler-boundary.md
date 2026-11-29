@@ -194,9 +194,9 @@ scheme), and the one place where the decryption rule is applied.
    multiple of 16 after the IV decrypts the whole blocks and drops the tail; invalid PKCS #7
    padding keeps the decrypted bytes unstripped. Each is a tolerance kind of jpdf-crypt in the
    `Recovery` report (ADR 0021's Decision point 6; the kinds are also listed in
-   specs/core/security-handler.md), so "decrypted something" is never silent. Decryption never makes data longer than its input; its output is charged as a
-   filter stage's output is (`Limits::decode_limits`, and `jpdf-mem` once ADR 0017's tasks
-   land, P8).
+   specs/core/security-handler.md), so "decrypted something" is never silent. Decryption
+   never makes data longer than its input; its output is charged as a filter stage's output
+   is (`Limits::decode_limits`, and `jpdf-mem` once ADR 0017's tasks land, P8).
    RC4 has no malformed form.
 10. **Errors.** A password check that fails is `IncorrectPassword` when the caller gave a
     password and `PasswordRequired` when it didn't (the empty password failed); both exit 2
