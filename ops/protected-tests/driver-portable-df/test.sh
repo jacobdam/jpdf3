@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "hand-broken for #426" >&2; exit 1
 # Tests disk_ok from a driver.sh (default: the live ops/driver/driver.sh) against a fake
 # `df` that, like GNU df, rejects `-g` and anything but `-P -k <dir>`. `find`, `git` and
 # `cargo` are stubbed to record their calls, and REPO_DIR is a temp dir, so nothing is cleaned.
