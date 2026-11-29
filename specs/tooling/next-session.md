@@ -22,7 +22,9 @@ owner's `/approve`, which ends that window early, and lets step 3's first term p
 PR that fails in its window. ADR 0015 task 1 (#440) adds step 11's rerun: on a day the Planner
 already ran, `planner new-issues` for an issue filed after its newest run, at most 3 Planner
 runs a UTC day. ADR 0018 task 2 (#481) adds the pick log (Persistence) and the idle brief's
-waiting note.
+waiting note. #638 (audit 0007) leaves Design: product records out of the work mix, adds step
+5's nightly term and stops a nightly that failed only in its nightly job from counting as main
+red (step 2, input 22).
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -37,7 +39,7 @@ waiting note.
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
-    | 5 | e, f | `worker flaky #N`, `worker leftover-worktree <branch>` |
+    | 5 | e, f | `worker flaky #N`, `worker nightly #N`, `worker leftover-worktree <branch>` |
     | 6 | (§2 step 6, TICK §8) | `design-technical needs-design #N` (a PR), `design-technical design-issue #N` |
     | 7 | g, h | `audit due`, `retro due` (the reason is on the `Rule:` line) |
     | 8 | j, k | `planner due` (the reason is on the `Rule:` line), then `design product v1`, `design product v1 #N`, `design product #N` |
@@ -114,6 +116,15 @@ waiting note.
       page; other events are dropped, and each kept one only as `event` and `created_at`, which
       must be `YYYY-MM-DDTHH:MM:SSZ`), written as `[{"number":N,"events":[…]}, …]` (#314). With
       no such PR it is `[]` and no command runs.
+  22. `nightly-jobs.json`: live, only when step 2's run (below) is a nightly, event `schedule` or
+      `workflow_dispatch`, with conclusion `failure` (#638): the object
+      `{"run":R,"annotations":A}`, where R is the stdout of
+      `gh run view <databaseId> --json databaseId,jobs` and A, when R's jobs hold exactly one
+      named `project-nightly` and it concluded `failure`, the stdout of
+      `gh api repos/jacobdam/jpdf3/check-runs/<that job's databaseId>/annotations?per_page=100`
+      (a job's id is its check run's), else `[]`. Both are inserted as text, so broken output
+      fails to parse (exit 1). Otherwise no command runs and there is no such input. With `--from`, a missing file is no input, which step 2 reads as
+      red (fail closed, the behavior before #638); a file there is read only in that case.
 
   `issues.json` (input 6) also reads `body`, `milestone` and `createdAt` (step 11's rerun,
   ADR 0015):
@@ -140,8 +151,9 @@ waiting note.
     `records.txt` lines, ordered by path (a journal file's name starts with its UTC time; lines
     of one file keep their order), each (path, text) pair once (the same file on two refs). The
     words of the text after `- Session: ` (split on whitespace) classify each record:
-    - *left out:* a first word starting `design-` (a Design session; before task 4 neither
-      counted nor in the window), or `worker` with a second word starting `owner-` (an owner
+    - *left out:* a first word starting `design-`, or the first two words `design product`
+      (a Design session, technical or product, as step 6 and step 8 print them, #638; before
+      task 4 neither counted nor in the window), or `worker` with a second word starting `owner-` (an owner
       instruction, rule a);
     - *on an issue:* exactly three words, the first `worker` or `qc`, the last `#<digits>`; the
       issue is that number, except for the steps `own-pr` and `design-window`, where it is
@@ -197,7 +209,28 @@ waiting note.
   2. **Main red** (rule b): of the runs in `runs.json` with `status` `completed` and an event
      other than `pull_request`, the one with the largest `databaseId` (the newest; list order
      isn't trusted) has conclusion `failure`, `timed_out` or `startup_failure`. A newer run
-     still in progress doesn't hide it. Skipped while the judge-alarm file exists (rule b: the alarm is already
+     still in progress doesn't hide it. Exception (#638, audit 0007 AC.108):
+     when that run is a nightly (`schedule` or `workflow_dispatch`) with conclusion `failure`
+     and input 22 shows it failed only on its findings, main is not red. That holds when
+     exactly one job is named `judge-verdict` and it concluded `success`; exactly one job is
+     named `project-nightly`, it concluded `failure`, and its annotations hold one with
+     `annotation_level` `failure` and `message` exactly `Process completed with exit code 4.`
+     and none with level `failure` whose message starts `Process completed with exit code `
+     otherwise; and every other job concluded `success` or `skipped`. Exit 4 is the nightly's
+     code for a failed limits case and nothing else (specs/tooling/nightly.md item 10: a tool
+     failure is 1 and infrastructure 75, and either wins over 4), and each failed case is filed
+     as a `crash` or `bug` issue (item 16) that step 4 or step 5 picks; the verdict doesn't
+     wait for `project-nightly` (.github/workflows/ci.yml). The brief then notes `nightly run
+     <id> failed only in project-nightly, with exit 4 (a failed limits case; judge-verdict
+     passed): not main red; its findings are filed as issues (steps 4 and 5)`. Anything else
+     is red: no jobs input; the verdict missing, doubled or not `success`; `project-nightly`
+     missing, doubled or ending other than `failure`; exit 1, 75, no exit annotation, or 4
+     next to another code; another job failing, cancelled or with an empty conclusion. An
+     input about another run, or one that doesn't parse (not an object; `run`, its
+     `databaseId` or `jobs`, or `annotations` missing; a job without a string `name` and
+     `conclusion`, a `project-nightly` job without a number `databaseId`; an annotation
+     without a string `annotation_level` and `message`), is exit 1. A nightly that a newer
+     green push run follows is hidden, as any red run is. Skipped while the judge-alarm file exists (rule b: the alarm is already
      raised; the session continues with other work); the brief notes the alarm instead.
   3. **Own PRs and the scheduler** (rule c, and ADR 0011 §2 Failure):
      - an open PR in `prs.json` that is failing, where neither the PR nor its linked issue
@@ -282,8 +315,16 @@ waiting note.
      whose branch has only merged or closed PRs go into the brief's `Notes:` (they can be
      removed) and are never picked.
 
-     Ratchet regressions show up as a red judge on main (step 2). The nightly that files
-     findings as issues (#19) doesn't exist yet, so step 5 has no nightly term.
+     Between the two, a *nightly finding* (rule e, #638, audit 0007 AC.103): an open issue
+     labeled `bug` or `perf` and not `security` (rule d's, or M10's for `sev:medium` and
+     `sev:low`, ADR 0009), with no skip label and not in flight, whose body is tagged and
+     has a line starting `nightly-signature: ` (the line `cargo xtask nightly --file-issues`
+     writes, specs/tooling/nightly.md item 16; the prefix is that tool's constant). Any
+     milestone or none, with or without `ready`: the nightly files them with neither. Lowest
+     number first → `worker nightly #N`; the brief loads the issue and
+     `specs/tooling/nightly.md item 16`. Flaky comes first (it has the 5-session deadline); a
+     `crash` finding is step 4's. A finding's milestone doesn't hold it back: to postpone one,
+     label it `deferred` with an `Undefer when:` line (TICK §5), not a later milestone. Ratchet regressions show up as a red judge on main (step 2).
   6. **Design: technical** (ADR 0011 §2 step 6, TICK §8; #275), in this order:
      - a PR that needs design, where neither the PR nor its linked issue carries a skip label,
        not held and not on an `owner/` branch (as in step 3: nothing moves until `/release`,
@@ -441,10 +482,13 @@ waiting note.
   - **2**: unknown. A command could not start, failed or printed too much (gh or network
     error); the message goes to stderr and the session does no work.
   - **1**: the scheduler is broken: a usage error, an unreadable or missing `--from` file
-    (other than `judge-alarm-since` and `queue.md`; live, a missing `ops/areas.toml` too), or an
+    (other than `judge-alarm-since`, `queue.md` and `nightly-jobs.json`; live, a missing
+    `ops/areas.toml` too), or an
     input that doesn't parse (not JSON, not the
     expected shape, no `FLOOR` line, a floor not in the form `YYYY-MM-DDTHH:MM:SSZ`). Every
-    input is parsed in full whatever is picked, so a renamed field fails every run. A panic exits 101; any exit other than 0 and 2 sends the
+    input is parsed in full whatever is picked, so a renamed field fails every run, except
+    `nightly-jobs.json`, which is parsed only when step 2 reads it (input 22: live, it exists
+    only then). A panic exits 101; any exit other than 0 and 2 sends the
     session to TICK's legacy fallback and the `next-session: <first line>` bug issue.
 - **Parsing.** `feed.jsonl`: one JSON object per non-empty line, each with a string `kind`;
   `issue` lines need a boolean `is_pr` and, when it is false, a number `number`; comment kinds a string `url` and `created_at`; other
@@ -514,7 +558,8 @@ Every error goes to stderr as `xtask: next-session: <message>` with the exit cod
 log that can't be written (no repository found, `ops/state` not a directory, a write error, a
 clock before 1970) prints `xtask: next-session: warning: pick log not written: <reason>` on
 stderr and changes nothing else. With
-`--from`, a missing input file other than `judge-alarm-since` is exit 1 (the fixture is broken),
+`--from`, a missing input file other than `judge-alarm-since`, `queue.md` and
+`nightly-jobs.json` is exit 1 (the fixture is broken),
 never 2 (no command ran).
 
 ## Limits
@@ -602,6 +647,21 @@ never 2 (no command ran).
   links then waits on it, as it would on a held PR: an owner issue or comment it names (step
   1), and any other issue it closes, a `crash` or `security` one included (in flight, steps 4
   to 10). An open PR with a skip label already does the same, so nothing new is exposed.
+- **Nightly runs and findings** (#638). The jobs input's commands take the run id from
+  `runs.json` and the job id from the run's jobs only after `number` checked each is all
+  digits, so no text reaches `gh`'s arguments. Step 2's exception reads GitHub's job names
+  and conclusions on main's own workflow and the `project-nightly` job's check-run
+  annotations. The job's own output can add an
+  annotation (a `::error::` workflow command), so a printed `Process completed with exit code
+  4.` line reads like the runner's. That alone can't hide a tool failure or an infrastructure
+  failure: the runner adds its own annotation for exit 1 or 75, which keeps the run red. Known
+  gap: GitHub keeps a limited number of error annotations per step, so a step that printed
+  many `::error::` lines, one of them that exit-4 text, could lose the runner's own and read
+  as findings only; the nightly would have to print such lines first. The exception can only
+  turn a red pick into a note, never skip a red verdict: a failed or missing `judge-verdict`
+  stays red. Step 5's nightly term is a label plus a body line, which
+  the shared account can write on any issue (as it can add `flaky`): a forged one only orders
+  a Worker session on that issue, and an owner issue is step 1's first anyway.
 - **Design: product.** Its terms read the agent account's labels and main's history, so a
   session can hold them off (an open PR linking a `design-product` issue) or call one up (the
   label): the same exposure as step 7's slot rule. Nothing here is a mechanical merge gate:
@@ -747,7 +807,20 @@ of inputs where no step before 11 applies (→ `planner`):
   misses that must not select it;
 - precedence: all steps apply, then each is removed in turn and the next one is picked;
 - exit 1 for each malformed input and a missing `--from` file; exit 0 with a missing
-  `judge-alarm-since`; exit 1 for a usage error;
+  `judge-alarm-since` (and `nightly-jobs.json`, read as red);
+- #638: step 2's nightly exception (for `schedule` and `workflow_dispatch`, with the note,
+  also next to a warning annotation and a failure annotation that names no exit code) and
+  each of its red cases above (exits 1, 75, none, 4 with 1, the messages `… code 4` and
+  `… code 41.`, the exit-4 message at level `notice`), a push run or a `timed_out` nightly with
+  a jobs file, a jobs file left unread behind a newer green run, and the exit-1 inputs; a unit
+  test of the live input: the two calls and the composed text for a failed nightly, one call
+  and `[]` with no failed `project-nightly` job, no call for a push failure, a `timed_out` or
+  green nightly or a broken `runs.json`, and a failed call failing the input; step 5's nightly term with
+  `bug` and `perf`, and its misses (another label, an untagged body, no signature line, the
+  prefix mid-line, a skip label, a `security` label, in flight), its order (a crash first, flaky first, lowest
+  number, before a leftover worktree) and its brief; the work mix leaves out `design product
+  v1`, `design product v1 #N` and `design product #N`, and not `design #5`, `design products
+  #5`, `Design product #5` or `designproduct #5`; exit 1 for a usage error;
 - step 11's rerun (ADR 0015): with a record `0004-planner.md`, an M0 issue created at
   `00:04:59` is `idle` and at `00:05:00` is `planner new-issues` (also later that day; not one
   of yesterday), with the whole brief (two new issues, lowest first, no title); a Planner record

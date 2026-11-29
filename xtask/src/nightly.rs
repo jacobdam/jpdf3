@@ -1041,5 +1041,8 @@ pub(crate) fn is_executable_file(p: &Path) -> bool {
 mod extra;
 mod issues;
 
+/// The body line of a nightly finding's issue; the scheduler's step 5 finds them by it (#638).
+pub(crate) use issues::SIGNATURE;
+
 #[cfg(test)]
 mod tests;
