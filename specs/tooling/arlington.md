@@ -208,9 +208,10 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       planted in the test's target directory can hang `cargo check` before this read; that
       directory belongs to cargo), unreadable, over 16 MiB (read no further than one byte
       past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII
-      spaces only; a `\` escape or a line with no target `:` fails closed). A failing `cargo check`
-      fails the test. Positive controls require every shipped package to have a unit that
-      read a file in its directory, and jpdf-engine's lib unit to list its `src/lib.rs`.
+      spaces only; a `\` escape or a line with no target `:` fails closed). A failing
+      `cargo check` fails the test. Positive controls require every shipped package to have
+      a unit that read a file in its directory, and jpdf-engine's lib unit to list its
+      `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
     comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
