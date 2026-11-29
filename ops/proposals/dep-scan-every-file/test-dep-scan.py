@@ -24,48 +24,50 @@ from pathlib import Path
 
 KW = "un" + "safe"  # spelled in two parts so this file holds no bare keyword
 CODE = "fn g() { @ { } }"  # "@" stands for the keyword
-PROSE = "This crate has no @ code.\n"
+PROSE = "This crate has no `@` code.\n"  # a backtick: rustc can't lex it as Rust
+PLAIN = "This crate has no @ code.\n"  # no backtick: it could be Rust
 SKIP = ["target", ".git", "node_modules", "dist", "build", "DerivedData", ".build", "worktrees",
         "fuzz/corpus", "fuzz/artifacts"]
-FWD_README = {"src/lib.rs": 'a::m!(concat!("RE", "ADME.md"));', "README.md": CODE}
+NOT_UTF8 = b"\xff\xfe fn g() { @ { } }"
+NFD_NAME = "src/cáfé.in"  # a name in NFD form
 
-# (name, {package: {path: text}}, packages flagged as holding the keyword, packages with a bad file).
+# (name, {package: {path: text or bytes}}, packages flagged as holding the keyword, packages
+# with a bad file). Each hiding form puts the keyword in a file main's scan never reads.
 CASES = [
     ("control: keyword in src/lib.rs", {"a": {"src/lib.rs": "pub " + CODE}}, {"a"}, set()),
-    ("control: clean code, keyword in an unnamed README", {"a": {"src/lib.rs": "pub fn f() {}", "README.md": PROSE}}, set(), set()),
+    ("control: clean code, keyword in a README with backticks", {"a": {"src/lib.rs": "pub fn f() {}", "README.md": PROSE}}, set(), set()),
     *[(f"keyword under src/{d}/", {"a": {"src/lib.rs": "mod x;", f"src/{d}/x.rs": CODE}}, {"a"}, set()) for d in SKIP],
     ("keyword under a top-level build/", {"a": {"src/lib.rs": "", "build/x.rs": CODE}}, {"a"}, set()),
     ("include! of a literal .in file", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": CODE}}, {"a"}, set()),
-    ("a named file includes another file", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": 'include!("deep.txt");', "src/deep.txt": CODE}}, {"a"}, set()),
-    ("a computed include! inside an included file", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": 'include!(concat!("de", "ep.txt"));', "src/deep.txt": CODE}}, {"a"}, set()),
     ("#[path] to a .txt file", {"a": {"src/lib.rs": '#[path = "imp.txt"] mod imp;', "src/imp.txt": CODE}}, {"a"}, set()),
-    ("cfg_attr path to a .txt file", {"a": {"src/lib.rs": '#[cfg_attr(all(), path = "imp.txt")] mod imp;', "src/imp.txt": CODE}}, {"a"}, set()),
-    ("name through a \\x escape", {"a": {"src/lib.rs": 'include!("im\\x70.in");', "src/imp.in": CODE}}, {"a"}, set()),
-    ("name through a \\u{} escape", {"a": {"src/lib.rs": 'include!("im\\u{7_0}.in");', "src/imp.in": CODE}}, {"a"}, set()),
-    ("name through a line continuation", {"a": {"src/lib.rs": 'include!("im\\\n    p.in");', "src/imp.in": CODE}}, {"a"}, set()),
-    ("name in a raw string", {"a": {"src/lib.rs": 'include!(r#"imp.in"#);', "src/imp.in": CODE}}, {"a"}, set()),
     ("computed include!(concat!)", {"a": {"src/lib.rs": 'include!(concat!("im", "p.in"));', "src/imp.in": CODE}}, {"a"}, set()),
-    ("include and ! split by a comment", {"a": {"src/lib.rs": 'include/**/!(concat!("im", "p.in"));', "src/imp.in": CODE}}, {"a"}, set()),
-    ("include! with square brackets", {"a": {"src/lib.rs": 'include![concat!("im", "p.in")];', "src/imp.in": CODE}}, {"a"}, set()),
-    ("include renamed in the package", {"a": {"src/lib.rs": 'use core::include as inc; inc!(concat!("im", "p.in"));', "src/imp.in": CODE}}, {"a"}, set()),
-    ("computed cfg_attr path after a ] in a string", {"a": {"src/lib.rs": '#[cfg_attr(all(), doc = "]", path = concat!("im", "p.txt"))] mod imp;', "src/imp.txt": CODE}}, {"a"}, set()),
-    ("forwarding: include!($p) in another package's macro", {"a": {"src/lib.rs": "macro_rules! m { ($p:expr) => { include!($p) }; }"}, "b": FWD_README}, {"b"}, set()),
-    ("forwarding: $p nested in include!'s argument", {"a": {"src/lib.rs": 'macro_rules! m { ($p:expr) => { include!(concat!(env!("D"), $p)) }; }'}, "b": FWD_README}, {"b"}, set()),
-    ("forwarding: include re-exported under another name", {"a": {"src/lib.rs": "pub use core::include as inc;"}, "b": FWD_README}, {"b"}, set()),
-    ("forwarding: #[path = $p] in a macro", {"a": {"src/lib.rs": "macro_rules! m { ($p:literal) => { #[path = $p] mod x; }; }"}, "b": FWD_README}, {"b"}, set()),
-    ("forwarding, fail closed: an unclosed include! argument holding a $", {"a": {"src/lib.rs": "macro_rules! m { ($p:expr) => { include!(concat!($p"}, "b": FWD_README}, {"b"}, set()),
-    ("forwarding: a macro in a file a computed include! reads", {"a": {"src/lib.rs": 'include!(concat!("im", "p.in"));', "src/imp.in": "macro_rules! m { ($p:expr) => { include!($p) }; }"}, "b": FWD_README}, {"b"}, set()),
-    ("near miss: a macro with a literal include! forwards nothing", {"a": {"src/lib.rs": 'macro_rules! m { ($p:expr) => { include!("fixed.in") }; }', "src/fixed.in": ""}, "b": FWD_README}, set(), set()),
-    ("near miss: a $ after include!'s argument forwards nothing", {"a": {"src/lib.rs": 'macro_rules! m { ($p:expr) => { include!(concat!("x", "y")); $p }; }'}, "b": FWD_README}, set(), set()),
-    ("fail closed: a .include() method computes, but forwards nothing", {"a": {"src/lib.rs": "fn f(b: &mut B) { b.include(dir); }", "README.md": PROSE}, "b": FWD_README}, {"a"}, set()),
-    ("near miss: let path = x is no attribute", {"a": {"src/lib.rs": "fn f() { let path = x; }", "README.md": PROSE}}, set(), set()),
-    ("near miss: let path = x after a closed attribute", {"a": {"src/lib.rs": "#[inline] fn f() { let path = x; }", "README.md": PROSE}}, set(), set()),
-    ("near miss: a literal #[path], keyword only in an unnamed README", {"a": {"src/lib.rs": '#[path = "imp.txt"] mod imp;', "src/imp.txt": "fn g() {}", "README.md": PROSE}}, set(), set()),
-    ("near miss: a named file with the keyword in a comment", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": "// @ here\nfn g() {}"}}, set(), set()),
-    ("near miss: include_str! names the README, nothing reads it as Rust", {"a": {"src/lib.rs": '#![doc = include_str!("../README.md")]', "README.md": PROSE}}, set(), set()),
-    ("near miss: a name in a file that includes nothing", {"a": {"src/lib.rs": 'mod t;', "src/t.rs": 'const F: &str = "imp.in";', "src/imp.in": CODE}}, set(), set()),
-    ("a name in a file that holds a literal include!", {"a": {"src/lib.rs": 'mod t;', "src/t.rs": 'const F: &str = "imp.in"; include!("other.in");', "src/other.in": "", "src/imp.in": CODE}}, {"a"}, set()),
-    ("near miss: a chain stops at a file that includes nothing", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": 'const F: &str = "deep.txt";', "src/deep.txt": CODE}}, set(), set()),
+    ("macro-assembled path attribute (R1.4)", {"a": {"src/lib.rs": 'macro_rules! m { ($k:ident, $v:literal) => { #[$k = $v] mod imp; } } m!(path, "imp.txt");', "src/imp.txt": CODE}}, {"a"}, set()),
+    ("README read through another package's macro (R1.4)", {"a": {"src/lib.rs": "macro_rules! m { ($($t:tt)*) => { #[$($t)*] mod x; } }"}, "b": {"src/lib.rs": 'a::m!(path = "../README.md");', "README.md": CODE}}, {"b"}, set()),
+    ("module file in another case, IMP.RS (R1.3)", {"a": {"src/lib.rs": "mod imp;", "src/IMP.RS": CODE}}, {"a"}, set()),
+    ("module file in another case holding a backtick (R1.3)", {"a": {"src/lib.rs": "mod imp;", "src/Imp.Rs": "// `x`\n" + CODE + " const S: &str = \"`\";"}}, {"a"}, set()),
+    ("a file with an NFD name (R1.3)", {"a": {"src/lib.rs": 'include!("caf\\u{e9}.in");', NFD_NAME: CODE}}, {"a"}, set()),
+    ("CRLF file read through a line continuation (R1.5)", {"a": {"src/lib.rs": b'include!("im\\\r\n    p.in");\r\n', "src/imp.in": CODE.encode().replace(b" { }", b" {\r\n}")}}, {"a"}, set()),
+    ("a file another package includes from outside it (R1.6)", {"a": {"src/lib.rs": 'include!("../../b/x.txt");'}, "b": {"src/lib.rs": "", "x.txt": CODE}}, {"b"}, set()),
+    ("fail closed: prose without a backtick could be Rust", {"a": {"src/lib.rs": "", "README.md": PLAIN}}, {"a"}, set()),
+    ("fail closed: a backtick, but the file holds /* (strip_rust misreads nested comments)", {"a": {"src/lib.rs": "", "x.txt": "/* /* */ `x` */ " + CODE}}, {"a"}, set()),
+    ("fail closed: a backtick main's strip_rust exposes after a // string", {"a": {"src/lib.rs": "", "x.in": 'const A: &str = "//";\nconst B: &str = "`"; ' + CODE}}, {"a"}, set()),
+    ("near miss: a backtick after an apostrophe (a lifetime, not a literal)", {"a": {"src/lib.rs": "", "README.md": "It's `@` free.\n"}}, set(), set()),
+    ("fail closed: a backtick after a possible char literal 'x'", {"a": {"src/lib.rs": "", "README.md": "Use 'x' for `@` here.\n"}}, {"a"}, set()),
+    ("fail closed: a backtick after a possible escape char literal", {"a": {"src/lib.rs": "", "README.md": "A '\\n is `@` here.\n"}}, {"a"}, set()),
+    ("fail closed: a backtick inside a char literal", {"a": {"src/lib.rs": "", "x.in": "const C: char = '`'; " + CODE}}, {"a"}, set()),
+    ("fail closed: a backtick after a quote", {"a": {"src/lib.rs": "", "README.md": "See \"x\" and `@`.\n"}}, {"a"}, set()),
+    ("fail closed: a backtick on a // line", {"a": {"src/lib.rs": "", "x.in": "// `\n" + CODE}}, {"a"}, set()),
+    ("near miss: a later backtick on a line without //", {"a": {"src/lib.rs": "", "README.md": "See https://x.org/ for `y`.\nNo `@` here.\n"}}, set(), set()),
+    ("fail closed: every backtick before the first quote is after a //", {"a": {"src/lib.rs": "", "README.md": "See https://x.org/ `y`.\nA \"q\" then `@`.\n"}}, {"a"}, set()),
+    ("near miss: a single / opens no comment", {"a": {"src/lib.rs": "", "x.in": "// a\n/`\n" + CODE}}, set(), set()),
+    ("near miss: a backtick on the line after a // line", {"a": {"src/lib.rs": "", "x.md": "// x\n`y` @\n"}}, set(), set()),
+    ("module file in another case after a // string (R1.3)", {"a": {"src/lib.rs": "mod imp;", "src/IMP.RS": 'const A: &str = "//";\nconst B: &str = "`"; ' + CODE}}, {"a"}, set()),
+    ("near miss: the keyword only in a comment of a .txt file", {"a": {"src/lib.rs": "", "x.txt": "// @ here\nfn g() {}"}}, set(), set()),
+    ("near miss: the keyword only in a string of a .txt file", {"a": {"src/lib.rs": "", "x.txt": 'const S: &str = "@";'}}, set(), set()),
+    ("fail closed: a backtick only inside a string, code holds the keyword", {"a": {"src/lib.rs": "", "x.txt": 'const S: &str = "`"; ' + CODE}}, {"a"}, set()),
+    ("near miss: a file that isn't UTF-8 can't be Rust source", {"a": {"src/lib.rs": "", "x.bin": NOT_UTF8}}, set(), set()),
+    ("near miss: a .rs file that isn't UTF-8 can't compile either", {"a": {"src/lib.rs": NOT_UTF8}}, set(), set()),
+    ("near miss: a .rs file whose first backtick is code can't compile either", {"a": {"src/lib.rs": "` " + CODE}}, set(), set()),
     ("allowlisted RustCrypto crate", {"aes": {"src/lib.rs": CODE}}, set(), set()),
     ("allowlisted name, other repository", {"aes2": {"src/lib.rs": CODE}}, {"aes2"}, set()),
     ("first-party package is not scanned here", {"first": {"src/lib.rs": CODE}}, set(), set()),
@@ -94,7 +96,8 @@ def build(root: Path, pkgs: dict) -> list[dict]:
         for rel, text in files.items():
             p = pdir / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text.replace("@", KW))
+            data = text if isinstance(text, bytes) else text.encode()
+            p.write_bytes(data.replace(b"@", KW.encode()))
         meta.append({"name": name, "version": "1.0.0", "manifest_path": str(pdir / "Cargo.toml"),
                      "source": None if name == "first" else "registry+https://github.com/rust-lang/crates.io-index",
                      "repository": REPOS.get(name, f"https://example.org/{name}")})
@@ -146,21 +149,22 @@ def main() -> int:
 
         # The exact message and file count (admit prints it as a detail line).
         root = tmp / "msg"
-        meta = build(root, {"a": {"src/lib.rs": CODE, "src/build/x.rs": CODE, "README.md": PROSE}})
+        meta = build(root, {"a": {"src/lib.rs": CODE, "src/build/x.rs": CODE, "README.md": PROSE, "x.txt": PLAIN}})
         v = run(mod, root, meta)
-        want = [f"dependency a 1.0.0 contains `{KW}` (2 files) and is not allowlisted"]
+        want = [f"dependency a 1.0.0 contains `{KW}` (3 files) and is not allowlisted"]
         ok = v == want
         fails += not ok
         print(("ok   " if ok else "FAIL ") + f"message and count: {v}")
 
-        # A forwarded file's message names the forwarding package.
-        root = tmp / "fwd-msg"
-        meta = build(root, {"a": {"src/lib.rs": "macro_rules! m { ($p:expr) => { include!($p) }; }"}, "b": FWD_README})
+        # A path with a control character is printed escaped (R1.7).
+        root = tmp / "ctl"
+        meta = build(root, {"a": {"src/lib.rs": "pub fn f() {}"}})
+        os.symlink("lib.rs", root / "a" / "src" / "x\n::stop-commands::y")
         v = run(mod, root, meta)
-        want = [f"dependency b 1.0.0 contains `{KW}` (1 files; macros of a can read any of its files) and is not allowlisted"]
+        want = ["dependency a 1.0.0: src/x\\x0a::stop-commands::y can't be scanned (a symlink, not a regular file, or unreadable)"]
         ok = v == want
         fails += not ok
-        print(("ok   " if ok else "FAIL ") + f"forwarding message: {v}")
+        print(("ok   " if ok else "FAIL ") + f"control character escaped: {v}")
 
         # An unreadable directory or file fails the package, named by its path in the package
         # (as root everything is readable: skip).
@@ -192,12 +196,15 @@ def main() -> int:
 
         if not a.skip_time:
             # Hostile shapes for the token pass (comment and string shapes are #554's).
-            shapes = {"open attributes": "#[" * 200000, "include! calls": "include!(" * 100000,
-                      "nested brackets": "(" * 300000 + ")" * 300000, "path keys": "#[a(" + "path = x, " * 100000,
-                      "dollars": "include!(" + "$" * 500000, "escapes": '"' + "\\x41" * 200000 + '"'}
-            for label, text in shapes.items():
-                root = tmp / ("t-" + label.replace(" ", "-"))
-                meta = build(root, {"a": {"src/lib.rs": text}})
+            shapes = {"# then 1 MB of spaces": {"x.in": "#" + " " * 1000000 + "x"},
+                      "include! then 1 MB of spaces": {"x.in": 'include!(""' + " " * 1000000},
+                      "20,000 small files": {f"d/f{i}.dat": CODE for i in range(20000)},
+                      "a 14 MB text file": {"x.in": 'include!("");\n' * 1000000},
+                      "5 MB of backticks after // on one line": {"x.in": "//" + "`" * 5000000 + "\n" + CODE},
+                      "2 million // lines with a backtick": {"x.in": "// `\n" * 2000000 + CODE}}
+            for label, files in shapes.items():
+                root = tmp / ("t-" + label.replace(" ", "-").replace(",", ""))
+                meta = build(root, {"a": {"src/lib.rs": "", **files}})
                 t0 = time.time()
                 v = run(mod, root, meta, limit=30.0)
                 dt = time.time() - t0

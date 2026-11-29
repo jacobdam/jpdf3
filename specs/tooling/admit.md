@@ -233,9 +233,11 @@ both fail `probe` (exit 1); cargo's quoted message says which.
   package hangs the step, and an unreadable `.rs` file stops it with a Python traceback (a
   non-zero exit, so the step fails). So an `ok` here doesn't show that a crate is free of
   `unsafe`. `ops/proposals/dep-scan-every-file.md` is the fix, and the owner applies it
-  (`ops/judge/` is protected). Until then, open the candidate's `build/`, `target/` and other
-  pruned directories, and every file its Rust text names in an `include!` or a `#[path]`, before
-  admitting it.
+  (`ops/judge/` is protected). Until then, before admitting a candidate, search every file of
+  every package in its graph for `unsafe`, whatever the file's name or directory, rather than
+  following the `include!` and `#[path]` names. A name can be built by a macro, even another
+  crate's, it can point into another package (`../../other-1.0.0/x.txt`), and on macOS
+  `mod imp;` also finds `src/IMP.RS`.
 - **Crate data is data** (CONSTITUTION 1): tool output and crate metadata (names, versions,
   license expressions) are matched and printed through `clean`, never executed or used as a
   path. Only the validated `<crate>`, `<version>` and feature names reach the manifest.
