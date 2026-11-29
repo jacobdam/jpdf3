@@ -42,7 +42,7 @@ unrouted owner comment on the same PR.
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `worker owner-issue #N`, `worker owner-comment <url>`, `worker owner-repeat #N` or `<url>`, `worker owner-done #N` |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (or `#N` for an older log's item), `worker owner-done #N` |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
@@ -188,7 +188,8 @@ unrouted owner comment on the same PR.
     - *left out:* a first word starting `design-`, or the first two words `design product`
       (a Design session, technical or product, as step 6 and step 8 print them, #638; before
       task 4 neither counted nor in the window), or `worker` with a second word starting `owner-` (an owner
-      instruction, rule a);
+      instruction, rule a), or the first word `owner-feed` (the owner feed session, ADR 0020,
+      #694);
     - *on an issue:* exactly three words, the first `worker` or `qc`, the last `#<digits>`; the
       issue is that number, except for the steps `own-pr` and `design-window`, where it is
       that PR;
@@ -235,12 +236,13 @@ unrouted owner comment on the same PR.
        issue it links); then that older comment is picked instead, with a `Notes:` line `owner
        item <review> waits behind the older <url> on PR #<n> (ADR 0020 invariant 5): a review is
        worked only after the older owner text on its PR`, so no review is worked before an
-       older correction on its PR is read. A comment on another PR or issue, or a newer one,
+       older correction on its PR is read (#694: that older comment is the owner feed's,
+       below, picked at once with every other unrouted item). A comment on another PR or issue, or a newer one,
        doesn't hold the review back, and the review comes before every route, owner issue and
        older comment elsewhere. That includes a pending owner issue the review's PR closes: an
        owner issue's feed line has no time, so it can't be older, and the review's session
-       reads that issue as its PR's linked issue anyway. Both picks are owner-comment picks:
-       the repeat-pick alarm below applies to them. A review body is never routed (the next term), so a review on a failing
+       reads that issue as its PR's linked issue anyway. The review's pick is an owner-comment
+       pick: the repeat-pick alarm below applies to it, and not to the owner feed's. A review body is never routed (the next term), so a review on a failing
        routed PR is picked, not the route. A review URL whose number doesn't parse (no feed
        review has one) has no subjects and is picked itself. Load: the URL and `gh pr list
        --state all --search "<id> in:body"`, as the owner comment term's;
@@ -290,7 +292,8 @@ unrouted owner comment on the same PR.
        3's list for the PR (`gh pr view <n> --comments`, `gh pr checks <n>`, its linked
        issue's `gh issue view`), then each item its lines route. A PR that names an item any
        other way (not on such a line) keeps the in-flight tests of the two terms below;
-     - an owner issue (a feed line of kind `issue` with `is_pr` false; an owner PR is the
+     - *unrouted owner issues* (#694: no pick of their own any more; the owner feed term below
+       lists them): an owner issue (a feed line of kind `issue` with `is_pr` false; an owner PR is the
        owner's own work, and owner comments on it come as comment lines) that has no owner reply starting with
        `🤖 jpdf-agent done: <the issue's URL>` (exact URL, followed by whitespace or the end),
        carries no skip label, and isn't linked by an open PR that isn't failing, is held or
@@ -298,8 +301,10 @@ unrouted owner comment on the same PR.
        a design session, step 6; a failing one is picked here, so rule a outranks rule c for it),
        and isn't routed (the term above). Lowest number first. `owner-open.json` supplies the replies and labels; an issue missing
        from it counts as pending with no labels;
-     - an owner comment (feed kinds `comment`, `review_comment`, `review`; any pending review
-       body is taken by the first term, so this term picks the others) created at or after
+     - *unrouted owner comments* (#694: no pick of their own any more; the owner feed term
+       below lists them): an owner comment (feed kinds `comment`, `review_comment`, `review`;
+       any pending review body is taken by the first term, so this term holds the others)
+       created at or after
        the floor (earlier ones need no reply, TICK §0), whose URL appears in no open PR body
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
        `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
@@ -328,8 +333,36 @@ unrouted owner comment on the same PR.
        #<s> was labeled <label> at <time>, after the item and its picked up reply, with no owner
        text since; new owner text on #<s> or its PR brings it back (#667)`. Removing the label
        (the owner's part done, TICK §0) also brings it back;
+     - **the owner feed** (#694, ADR 0020 step 1.3 and invariant 2): when an unrouted owner
+       issue or comment exists (the two terms above) → `owner-feed`, when any of these holds,
+       in this order (the first gives the `Notes:` line `owner feed: <reason> (ADR 0020 step
+       1.3)`): an unrouted item *suspends* a route (a route issue or PR route above that would
+       be picked if no item sat on it: no skip label and no linking PR for an issue, step 3's
+       test for a PR; "an item suspends a route's pick, so it is picked at once"); an unrouted
+       owner issue exists (its feed line has no time; "an owner issue is pending (its feed line
+       has no time), so it is picked at once"); the newest unrouted comment's `created_at` is
+       at or before now − 600 s (the quiet period: "the newest item is at least 10 minutes old
+       (the quiet period)"); the oldest one's is at or before now − 3600 s (the trickle bound:
+       "the oldest item is at least 60 minutes old (the trickle bound)"). Times compare as text
+       in GitHub's `YYYY-MM-DDTHH:MM:SSZ` form, as the floor does, so a `created_at` after now
+       (clock skew) is not old. The review-body term's older comment (above) is picked here
+       too, at once, with the note `owner feed: <url> suspends the review's pick, so it is
+       picked at once (ADR 0020 step 1.3)`. Otherwise nothing in step 1 is picked for them, and
+       each unrouted comment gets `Notes:` line `owner item <url> (created <at>) waits for the
+       owner feed's quiet period: picked once the newest unrouted item is 10 minutes old or the
+       oldest 60 (ADR 0020 step 1.3)`; an item on a route that is not picked anyway (a skip
+       label, a linking PR, a green or parked PR route) waits so too. Rule: `a (the owner feed:
+       leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK
+       §11)`. Load: the unrouted owner issues' URLs (`https://github.com/jacobdam/jpdf3/issues/<n>`,
+       lowest number first: no time, so none is newer), then the unrouted comments' URLs in
+       the order above, never a review body, at most 25 in all, then `ops/TICK.md §11 (the
+       owner feed session)`; beyond 25, the note `owner feed: <k> more unrouted owner items
+       wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)`. The pick
+       names no single item, so it has no state and the repeat-pick alarm never applies to it
+       (Limits);
      - **the repeat-pick alarm** (#667 ask 2, #680), applied to the pick the two terms above
-       make (`owner-issue #N`, `owner-comment <url>`; never `owner-done`). The pick's *item* is
+       make (#694: the review body's `owner-comment <url>`, as `owner-issue #N` and the
+       comment's `owner-comment <url>` were before #694; never `owner-feed` or `owner-done`). The pick's *item* is
        `#N` or `<url>`; its *state* is FNV-1a 64 (16 lowercase hex digits) of a text that lists
        the item, then the labels (sorted) of each of its subjects (step 1's parked term: `N`;
        for a URL, its number and the issue an agent PR with that number links; `-` for one
@@ -705,8 +738,8 @@ is four tab-separated fields and a newline:
    into a space and cut to 512 bytes at a character boundary; empty on exit 1 or 2 (the error
    text stays on stderr);
 4. for an `idle` pick, the waiting issues (step 11) as `#A,#B`, lowest first; else empty;
-5. for a step 1 pick of an owner item (`owner-issue`, `owner-comment`, `owner-repeat`), the
-   item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
+5. for a step 1 pick of an owner item (`owner-comment`, `owner-repeat`; `owner-issue` before
+   #694; never `owner-feed`, which names no item), the item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
    Lines written before #680 have four fields.
 
 Every run that gets past argument parsing logs its outcome, exit 1 and 2 included; a usage
@@ -839,8 +872,14 @@ never 2 (no command ran).
   and isn't in flight either, so its item keeps its per-item pick, never a wrong route.
 - The review-body term (#687) scans the pending comments twice (the first review, then the
   first comment on its subjects), with one `prs.json` lookup: linear in the inputs.
+- The owner feed (#694) has no repeat alarm: its pick names no single item. An owner feed
+  session that dies, or leaves an item unrouted, gets the same `owner-feed` pick next run, as
+  a per-item pick did before #680; ADR 0020's journal rule makes such a session write a journal
+  entry, so the retro sees it. Its quiet period reads the feed's `created_at`, which the
+  owner's edits don't change: an edited comment is pending again (TICK §0) with its old time,
+  so it is past the quiet period at once.
 - The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
-  picks, so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
+  picks (no `owner-issue` pick is made since #694), so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
   keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
   #686 moves one case out of the alarm: a failing agent PR whose body has the line for a
   comment was `worker owner-comment <url>` (alarmed after two unchanged picks) and is now
@@ -1284,8 +1323,10 @@ of inputs where no step before 11 applies (→ `planner`):
   #300 repeats, and a label on #301 (the issue it closes) or owner text on #301 changes its
   state; a comment on merged PR #299 (its issue closed, so the alarm's label parks nothing)
   alarms once, then is picked as before after two more unchanged picks.
-  `step1_repeat_pick_of_an_owner_issue`: the same for `worker owner-issue #900` (repeat; a
-  label change and another owner issue's pick between are near misses), and a `planner` pick
+  (#694: these two use review bodies, the only per-item comment pick left; the comment and
+  issue forms they used are owner-feed picks.) `step1_repeat_pick_of_an_owner_issue` (#694):
+  an owner issue's `owner-feed` pick gets no state note and no alarm after two legacy
+  `worker owner-issue #900` lines with a state, or two `owner-feed` lines; a `planner` pick
   logged twice gets no state note. `picks_tsv_not_utf8_exit_1`. Unit tests in
   `xtask/src/next_session/repeat.rs`: the item of each first line (and eleven that name none),
   the row (exit 1 and 2 lines skipped, no final newline; an earlier alarm with this state, with
@@ -1401,4 +1442,24 @@ of inputs where no step before 11 applies (→ `planner`):
 - unit tests in `xtask/src/next_session.rs` for the `FLOOR` line, the done: URL match, the
   ISO time form, the `Depends on:` parser, the journal listing over several days, the
   `ops/QUEUE.md` listing line, the `Milestone:` line and the record words of the work mix
-  (`design-window #N` among them).
+  (`design-window #N` among them, and `owner-feed`, #694);
+- the owner feed (#694, ADR 0020 Verification, *the pick* and *suspension*):
+  `step1_owner_feed_quiet_period_and_trickle_bound`: two comments 30 and 10:00 minutes old
+  pick (the quiet period), 30 and 9:59 wait; 60:00 and 0 pick (the trickle bound), 59:59 and
+  0 wait; one comment at 10:00 picks and at 9:59 or a minute in the future waits; the waiting
+  notes, the reason notes, the Load list and the Rule line; an owner issue beside a fresh
+  comment picks at once, and the same issue handled leaves the comment waiting.
+  `step1_owner_feed_lists_at_most_25_items`: 25 comments are listed with no note; 26 list the
+  oldest 25 and note one more. `step1_owner_feed_suspension_at_once`: a fresh comment on route
+  #52 picks `owner-feed` at once (the routed comment not listed); on #5 the route is picked;
+  on #52 while the route carries `owner-todo` it waits, and at 10:00 it is picked; a comment
+  older than a pending review body on PR #41 picks `owner-feed` at once with its note and
+  without the review in the brief, and a fresh comment elsewhere joins the batch.
+  Every test's `pick` helper prints an `owner-feed` pick as `owner-feed <item> <item> …` (its
+  Load list's URLs), so each assertion that expected `worker owner-issue #N` or
+  `worker owner-comment <url>` for an owner issue or comment now names the same items in the
+  batch; where a fixture held two items (an owner issue and a comment, two issues, a parked
+  item and new owner text), the batch names both. The #679 and ADR 0020 fixtures dated
+  2026-11-29 run at `now` 2026-11-30T00:00:00Z where they expect a pick or none, so their
+  comments are past the quiet period; in `step1_leaves_out_a_parked_owner_item` "no step 1
+  pick" is the fixture's pick at that time (`retro due`), not `planner`.
