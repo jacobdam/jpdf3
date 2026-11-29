@@ -91,8 +91,8 @@ One flag on an open; nothing measurable.
   listed Linux architecture, so the FIFO tests can't skip there); `regular_files_read_normally`
   (200 000 bytes read back whole; a write through the handle fails and leaves the file
   unchanged, so the open is read-only; a missing path is `NotFound`);
-  `open_never_blocks_on_a_fifo` (a FIFO with no writer opens within 10 s and its handle is not
-  a regular file; skipped where `OPEN_FLAGS` is `None`, except that on macOS or a listed Linux
+  `open_never_blocks_on_a_fifo` (a FIFO with no writer opens within 10 s, its handle is not
+  a regular file and a one-byte write through it fails; skipped where `OPEN_FLAGS` is `None`, except that on macOS or a listed Linux
   architecture a `None` fails the test, so a filtered run of it alone can't skip; on a timeout the
   blocked reader thread is left to end with the test process: no join waits for it, so
   the timeout is reported once the scratch cleanup that follows returns).

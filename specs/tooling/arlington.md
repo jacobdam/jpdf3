@@ -459,15 +459,16 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   each a finding with the OS error (PermissionDenied, then NotADirectory), a regular file in
   place of `crates`, `apps`, `apps/web`, `apps/macos` or `bindings`, a symlink to a clean
   directory in place of each of them, the word under `apps/web/src/test-results`,
-  `apps/web/src/playwright-report`, `apps/web/public/test-results` and
-  `apps/web/public/playwright-report`, and the per-file cap one byte below the largest file
+  `apps/web/src/playwright-report`, `apps/web/public/test-results`,
+  `apps/web/public/playwright-report` and `apps/web/public/archive/apps/web/test-results` (a
+  suffix of a skipped path is scanned), and the per-file cap one byte below the largest file
   gives exactly its one finding (at that file's size: none), and an endless source read
   through the cap stops with the cap error after exactly cap + 1 bytes
   (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), and the
   scan's own read of a sparse 64 GiB file fails with the cap error within 10 s (a file of
   exactly the cap reads whole; `scanned_files_are_read_through_the_cap`), while the same word,
   copy and link inside skipped directories give none; files below the app roots
-  (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding. On the
+  (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the NotFound OS error. On the
   real tree, `apps/web/src/main.tsx` and `apps/macos/JPDF/StartView.swift` must be scanned.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking

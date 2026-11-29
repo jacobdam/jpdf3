@@ -86,9 +86,13 @@ fn open_never_blocks_on_a_fifo() {
     let (tx, rx) = mpsc::channel();
     let path = fifo.clone();
     std::thread::spawn(move || {
-        let kind = jpdf_fsio::open_nonblocking(&path)
-            .and_then(|f| f.metadata())
-            .map(|m| (m.is_file(), m.file_type()));
+        // The handle is read-only here too: a one-byte write through it fails (an `O_RDWR`
+        // open of a FIFO would also return at once on Linux, and its write would succeed).
+        let kind = jpdf_fsio::open_nonblocking(&path).and_then(|mut f| {
+            let m = f.metadata()?;
+            let write_failed = f.write(b"x").is_err();
+            Ok((m.is_file(), write_failed, m.file_type()))
+        });
         let _ = tx.send(format!("{kind:?}"));
     });
     let got = rx.recv_timeout(Duration::from_secs(10));
@@ -96,5 +100,5 @@ fn open_never_blocks_on_a_fifo() {
     // process (nothing can unblock it once the FIFO is removed below).
     let _ = fs::remove_file(&fifo);
     let got = got.expect("open of a FIFO blocked");
-    assert!(got.starts_with("Ok((false,"), "{got}");
+    assert!(got.starts_with("Ok((false, true,"), "{got}");
 }

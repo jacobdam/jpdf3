@@ -1283,7 +1283,7 @@ fn shipped_scan_finds_links_copies_and_names() {
     assert_eq!(files.len(), 6, "{files:#?}");
 
     type Plant = fn(&Path, &Path, &[u8]);
-    let cases: [(&str, Plant, &str); 10] = [
+    let cases: [(&str, Plant, &str); 11] = [
         (
             "link",
             |r, tsv, _| std::os::unix::fs::symlink(tsv, r.join("crates/a/src/data.tsv")).unwrap(),
@@ -1366,6 +1366,16 @@ fn shipped_scan_finds_links_copies_and_names() {
                 .unwrap();
             },
             "apps/web/public/playwright-report/x.txt: names Arlington",
+        ),
+        // The skipped path repeated as a suffix deeper down is scanned (not a suffix match).
+        (
+            "word-nested-test-results",
+            |r, _, _| {
+                let d = r.join("apps/web/public/archive/apps/web/test-results");
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("x.txt"), "arlington\n").unwrap();
+            },
+            "apps/web/public/archive/apps/web/test-results/x.txt: names Arlington",
         ),
     ];
     for (name, plant, want) in cases {
@@ -1515,8 +1525,10 @@ fn shipped_scan_finds_links_copies_and_names() {
     // A missing app root is a finding; a missing bindings/ isn't.
     std::fs::remove_dir_all(clean.join("apps/macos")).unwrap();
     let (_, hits) = shipped_hits(&clean, &ids, SCAN_MAX_FILE_BYTES);
-    assert_eq!(hits.len(), 1, "{hits:#?}");
-    assert!(hits[0].starts_with(&format!("{}: ", clean.join("apps/macos").display())));
+    let missing = clean.join("apps/macos");
+    let e = std::fs::symlink_metadata(&missing).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(hits, [format!("{}: {e}", missing.display())]);
     std::fs::remove_dir_all(clean).unwrap();
 }
 
