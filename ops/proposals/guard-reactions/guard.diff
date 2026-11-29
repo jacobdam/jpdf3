@@ -1,0 +1,42 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -603,6 +603,8 @@
+             if re.search(r"/(contents|git)/", target + "/"):
+                 raise Block("committing through the API is not allowed; use git in a worktree")
+             if re.search(r"/(issues|pulls)(/|$)|/comments(/|$)|/reviews(/|$)", target):
++                if _GH_REACTION.fullmatch(cmd):
++                    continue  # ADR 0020 invariant 4: a reaction is display, not text
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
+         raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
+@@ -655,6 +657,18 @@
+                 raise Block("modifying protected paths is not allowed (CONSTITUTION 12)")
+ 
+ 
++# ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
++# endpoint the guard lets through is one reaction, eyes or rocket, on an issue (a PR
++# too: GitHub keeps a PR's reactions on its issue), an issue comment or an inline review comment
++# of this repo. It is matched against the whole raw command, so nothing can be chained before or
++# after it (no newline, tab, `;`, quote or second field) and gh gets exactly these words. A
++# reaction carries no text, so it can't pass as the owner's (CONSTITUTION 1), and no script reads
++# one (P10).
++_GH_REACTION = re.compile(
++    r" *gh api (?:-X POST|--method POST|--method=POST) repos/" + re.escape(REPO)
++    + r"/(?:issues|issues/comments|pulls/comments)/[1-9][0-9]{0,18}/reactions"
++    r" (?:-f|-F|--field|--raw-field) content=(?:eyes|rocket) *")
++
+ GH_POST_VERBS = {
+     "issue": {"create", "comment", "edit", "close", "reopen"},
+     "pr": {"create", "comment", "edit", "close", "reopen", "review"},
+@@ -999,6 +1013,11 @@
+         ("Bash", {"command": "gh issue edit 5 --add-label ready"}, False),
+         ("Bash", {"command": "gh pr review 5 --approve"}, True),
+         ("Bash", {"command": "gh api repos/jacobdam/jpdf3/issues/5/comments -f body=x"}, True),
++        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes"}, False),
++        ("Bash", {"command": "gh api --method=POST repos/jacobdam/jpdf3/pulls/comments/7/reactions -f content=rocket"}, False),
++        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=heart"}, True),
++        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
++        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
+         ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
+     ]
+     failures = 0
