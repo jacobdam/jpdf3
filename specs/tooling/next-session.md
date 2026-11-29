@@ -790,6 +790,9 @@ never 2 (no command ran).
   is missed and its item keeps its per-item pick (the behavior before #685), never a wrong
   route. Each route's lines are matched against each routable comment: at most the feed's
   comments times the body's lines, both bounded by the inputs.
+- The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
+  picks, so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
+  keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
@@ -1243,9 +1246,16 @@ of inputs where no step before 11 applies (→ `planner`):
   `step1_owner_issue_routes_itself`: an untagged owner issue with `owner-work` picks `worker
   owner-routed #250` (`design-technical` with `design`); handled, a skip label, or not in the
   feed picks nothing; without the label it is `owner-issue`; the brief's Load list and routed
-  note. `step1_route_waits_for_an_unrouted_item_on_it`: a comment or inline review comment on
-  #52 is picked before route #52; one on #5 or #520 isn't on it; once handled the route is
-  picked. `step1_owner_work_malformed_exit_1`: each malformed shape and a missing file. Unit
+  note, and an unrouted owner comment on #250 picked before it.
+  `step1_route_waits_for_an_unrouted_item_on_it`: a comment on #52 (an `/issues/52` URL, and a
+  `/pull/52` URL, which tests the segment though GitHub gives an issue no inline comments) is
+  picked before route #52; one on #5 or #520 isn't on it; once handled the route is picked.
+  `step1_route_line_naming_a_counted_approve_routes_nothing` (R1.1): a line naming an owner
+  `/approve` that step 3 counts leaves step 3's `design-window` pick; one given before the
+  review it would cover is routable, so the route is picked.
+  `step1_owner_work_malformed_exit_1`: each malformed shape (not an array; `author`, `body`,
+  `labels` missing; `number` a string; `labels` not an array, a label without a string `name`;
+  `author` without a string `login`; `body` null) and a missing file. Unit
   tests in `xtask/src/next_session/routes.rs`: the exact line (whitespace before, text after a
   space, a digit or `#` after, text before, no space after the colon, a bare URL), the number
   an item sits on, and the pick word per label; `record_work_words`: the three `owner-routed`

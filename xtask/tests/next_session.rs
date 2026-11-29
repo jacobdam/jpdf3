@@ -7273,6 +7273,16 @@ fn step1_owner_issue_routes_itself() {
     for skip in ["owner-todo", "blocked", "deferred"] {
         assert_eq!(run(&["owner-work", skip], ""), "planner", "{skip}");
     }
+    // An unrouted owner comment on the owner issue itself is picked before its route.
+    let on250 = format!("{ISSUES}250#issuecomment-9");
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_issue(250), feed_comment("comment", &on250, FLOOR)]),
+            open(&["owner-work"], ""),
+            works(&[work(250, Some("jacobdam"), "please do x", &["owner-work"])]),
+        ]),
+        format!("worker owner-comment {on250}")
+    );
     // Without the label it is today's owner-issue pick.
     assert_eq!(run(&["human"], ""), "worker owner-issue #250");
     // Not in the feed (closed, or tagged: data): no item, so no route.
@@ -7315,7 +7325,7 @@ fn step1_route_waits_for_an_unrouted_item_on_it() {
     };
     let on52 = format!("{ISSUES}52#issuecomment-7");
     assert_eq!(on(&on52), format!("worker owner-comment {on52}"));
-    let review_comment = format!("{ISSUES}52#discussion_r8");
+    let review_comment = "https://github.com/jacobdam/jpdf3/pull/52#discussion_r8".to_owned();
     assert_eq!(
         on(&review_comment),
         format!("worker owner-comment {review_comment}")
@@ -7347,10 +7357,48 @@ fn step1_owner_work_malformed_exit_1() {
         r#"[{"number":52,"body":"x","labels":[]}]"#.to_owned(),
         r#"[{"number":52,"author":{"login":"jacobdam"},"labels":[]}]"#.to_owned(),
         r#"[{"number":"52","author":null,"body":"x","labels":[]}]"#.to_owned(),
+        r#"[{"number":52,"author":null,"body":"x","labels":{}}]"#.to_owned(),
+        r#"[{"number":52,"author":null,"body":"x","labels":[{"name":1}]}]"#.to_owned(),
+        r#"[{"number":52,"author":null,"body":"x","labels":[{}]}]"#.to_owned(),
+        r#"[{"number":52,"author":null,"body":"x"}]"#.to_owned(),
+        r#"[{"number":52,"author":{},"body":"x","labels":[]}]"#.to_owned(),
+        r#"[{"number":52,"author":{"login":7},"body":"x","labels":[]}]"#.to_owned(),
+        r#"[{"number":52,"author":null,"body":null,"labels":[]}]"#.to_owned(),
     ] {
         let o = run_with(&[("owner-work.json", Some(bad.clone()))]).unwrap();
         assert_eq!(o.status.code(), Some(1), "{bad}");
     }
     let o = run_with(&[("owner-work.json", None)]).unwrap();
     assert_eq!(o.status.code(), Some(1), "missing file");
+}
+
+/// #685 R1.1: a route line naming an owner `/approve` that step 3's window term counts routes
+/// nothing (step 3 picks the design PR); one that doesn't count (given before the review it
+/// would cover) is a routable comment, so the route is picked.
+#[test]
+fn step1_route_line_naming_a_counted_approve_routes_nothing() {
+    let ready = design_ready(&[(320, &[REVIEW_AT])]);
+    let issue_todo = plus(
+        "issues.json",
+        &[issue(321, "adr", &["design", "owner-todo"])],
+    );
+    let fresh = design_pr(320, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
+    let route = works(&[work(
+        52,
+        Some("jacobdam"),
+        &format!("{TAG} w\nOwner instruction: {APPROVE_URL}"),
+        &["owner-work"],
+    )]);
+    let on = |at: &str| {
+        pick(&[
+            with_pr(&fresh),
+            ready.clone(),
+            issue_todo.clone(),
+            holds(&[(320, &[comment("jacobdam", "/approve", at, APPROVE_URL)])]),
+            feed_plus(&[feed_comment("comment", APPROVE_URL, at)]),
+            route.clone(),
+        ])
+    };
+    assert_eq!(on(AFTER_REVIEW), "worker design-window #320");
+    assert_eq!(on(BEFORE_REVIEW), "worker owner-routed #52");
 }
