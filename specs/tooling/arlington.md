@@ -265,14 +265,16 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     `not <type>` item occurs, the `fn:Eval` rows are expressions that are not a range on the
     key, and the 2 `array literal` items are array-valued possible values (`[0 1]` and `[1 0]`
     in one list): PossibleValues has no array literal form, while the same text as a
-    DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. List
-    items and array elements are split outside `()`, `[]` and single quotes, so `'a,b'` and
-    `'a b'` stay one string; an unclosed quote (`'it's'`) makes the whole list, or the array
-    default, one `malformed` item. The outer brackets' balance check doesn't know quotes, so a
-    string holding an unbalanced bracket (`['a(b']`, none at the pin) makes the column
-    `malformed`; so does a `;` in an unbracketed DefaultValue string (`'a;b'`), which the
-    per-type split cuts (inside `[…]` a `;` is kept: `['a;b']` is one string). Read without a type, a name that starts with a digit (`3D`) is `malformed`
-    too, since it starts like a number (none at the pin; #596).
+    DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. Per-type
+    entries (`;`), list items and gate arguments (`,`) and array elements (whitespace) are split
+    outside `()`, `[]` and single-quoted strings, and the bracket balance checks skip strings
+    too, so `'a,b'`, `'a;b'`, `'a b'` and `'a(b'` each stay one string. A `'` opens a string
+    only where an item can start (at the beginning, or after whitespace, `,`, `(`, `[` or `=`),
+    so the `'` in a key name such as `@O'Brien` opens none; inside a string the next `'` closes
+    it, so `'it's'` is one item that is no string literal (`not <type>`, or `malformed` read
+    without a type). An unclosed quote makes the column, list or array one `malformed` item.
+    Read without a type, a name that starts with a digit (`3D`) is `malformed`,
+    since it starts like a number (none at the pin; #596).
 
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
@@ -467,15 +469,17 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   keys, whole bounds on integer and bitmask keys; an index (`@0`), repeat (`@2*`) and wildcard
   (`@*`) key's own name, and their near misses; untyped text that starts like a number or a
   string and isn't one (`1e3`, `.5`, 19 digits, `+1`, `-x`, `'it's'`, the halves of `'a,b'`)
-  is `malformed`; quoted strings keep `,` and spaces, and an unclosed quote or empty item
-  makes the list malformed; per-type lists, one list for several types, and wrong counts; defaults
+  is `malformed`; quoted strings keep `,`, `;`, spaces and brackets (also inside a gate's
+  argument), a `'` inside a key name (`@O'Brien`) opens no string, and an unclosed quote or an
+  empty item is malformed (the splitter is also tested directly, tabs included); per-type lists, one list for several types, and wrong counts; defaults
   (literal, array, `KeyRef`, string, per type, `[[]]`, predicates, malformed, `...`);
   `summarize` counts each item once; `MAX_GATES` is pinned as the literal 8, with whole items
   at 8 gates and 9; unsupported items keep their exact text and gates; SpecialCase literals
   and `*` are `not a range` while the same items in PossibleValues are values; a hand-built
   field at 16 KiB is read and one byte past it is one `malformed` item in each column.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
-  read from this file between item 11's start and the next section, row for row in order.
+  read from this file between item 11's start and the next section, row for row in order,
+  under the table's header.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`
   and `vendor` each carry only their own fields; including `--vendored`, `vendor --cache`,
   and refused combinations).

@@ -11,7 +11,7 @@ use std::fmt;
 
 use crate::Model;
 use crate::model::{Gate, Gated, KeyDef, ValueType};
-use crate::parse::{MAX_FIELD_BYTES, MAX_GATES, call, is_ident, split_top, version};
+use crate::parse::{MAX_FIELD_BYTES, MAX_GATES, is_ident, version};
 
 /// Most significant digits a [`Decimal`] holds, so every mantissa fits in `i64`.
 pub const MAX_DIGITS: usize = 18;
@@ -301,9 +301,8 @@ fn default_column(field: &str, types: &[ValueType]) -> PerType<Option<DefaultVal
     if field.is_empty() {
         return PerType::All(None);
     }
-    let parts = match split_top(field, ';') {
-        Ok(p) => p,
-        Err(_) => return PerType::All(Some(malformed_default(field))),
+    let Some(parts) = split_items(field, Sep::Semicolon) else {
+        return PerType::All(Some(malformed_default(field)));
     };
     if let [only] = parts.as_slice() {
         return PerType::All(Some(default_value(only, single(types))));
@@ -369,7 +368,7 @@ fn list_column(
     if field.is_empty() {
         return PerType::All(Vec::new());
     }
-    let Ok(parts) = split_top(field, ';') else {
+    let Some(parts) = split_items(field, Sep::Semicolon) else {
         return malformed(field);
     };
     let one = |part: &str, ty: Option<ValueType>| -> Vec<Gated<Item>> {
@@ -414,7 +413,7 @@ fn item(s: &str, ty: Option<ValueType>, me: &str, ranges_only: bool) -> Gated<It
     let mut gates = Vec::new();
     let mut rest = s;
     loop {
-        let Ok(parsed) = call(rest) else {
+        let Ok(parsed) = call_quoted(rest) else {
             return ungated(malformed_item(s));
         };
         let Some((name, args)) = parsed else { break };
@@ -444,7 +443,7 @@ fn item(s: &str, ty: Option<ValueType>, me: &str, ranges_only: bool) -> Gated<It
     } else if rest == "*" {
         Item::AnyOther
     } else if rest.starts_with("fn:") {
-        match call(rest) {
+        match call_quoted(rest) {
             Ok(Some(("Eval", args))) => match args.as_slice() {
                 [expr] => range(expr, me, ty).map_or_else(
                     || Item::Unsupported(unsupported("fn:Eval", rest)),
@@ -475,13 +474,20 @@ fn function_form(s: &str) -> String {
 enum Sep {
     /// List items: `,`; an empty item is malformed.
     Comma,
+    /// Per-type entries: `;`; an empty entry is malformed.
+    Semicolon,
     /// Array elements: runs of ASCII whitespace.
     Space,
+    /// No split: only the balance check.
+    Never,
 }
 
 /// Splits list items or array elements outside `()`, `[]` and single-quoted strings, so
-/// `'a,b'` and `'a b'` stay one string. `None` for an unclosed quote, unbalanced or too deeply
-/// nested brackets (the parser's depth limit), or an empty `,` item.
+/// `'a,b'` and `'a b'` stay one string. A `'` opens a string only where an item can start (at
+/// the beginning, or after whitespace, `,`, `(`, `[` or `=`), so the `'` of a key name such as
+/// `@O'Brien` opens none; inside a string, the next `'` closes it. `None` for an unclosed
+/// quote, unbalanced or too deeply nested brackets (the parser's depth limit), or an empty `,`
+/// item.
 fn split_items(s: &str, sep: Sep) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let mut stack: Vec<char> = Vec::new();
@@ -489,17 +495,22 @@ fn split_items(s: &str, sep: Sep) -> Option<Vec<&str>> {
     let mut start = 0;
     fn push<'a>(parts: &mut Vec<&'a str>, item: &'a str, sep: Sep) -> Option<()> {
         match (sep, item.is_empty()) {
-            (Sep::Comma, true) => None,
-            (Sep::Space, true) => Some(()),
+            (Sep::Comma | Sep::Semicolon, true) => None,
+            (Sep::Space | Sep::Never, true) => Some(()),
             _ => {
                 parts.push(item);
                 Some(())
             }
         }
     }
+    let mut prev: Option<char> = None;
     for (i, c) in s.char_indices() {
+        let can_open =
+            prev.is_none_or(|p| p.is_ascii_whitespace() || matches!(p, ',' | '(' | '[' | '='));
+        prev = Some(c);
         match c {
-            '\'' => quoted = !quoted,
+            '\'' if quoted => quoted = false,
+            '\'' if can_open => quoted = true,
             _ if quoted => {}
             '(' | '[' => {
                 if stack.len() >= crate::parse::MAX_DEPTH {
@@ -512,7 +523,9 @@ fn split_items(s: &str, sep: Sep) -> Option<Vec<&str>> {
             _ if stack.is_empty()
                 && match sep {
                     Sep::Comma => c == ',',
+                    Sep::Semicolon => c == ';',
                     Sep::Space => c.is_ascii_whitespace(),
+                    Sep::Never => false,
                 } =>
             {
                 push(&mut parts, s.get(start..i)?, sep)?;
@@ -535,18 +548,27 @@ fn bracketed(s: &str) -> Option<&str> {
     balanced(inner).then_some(inner)
 }
 
-/// Whether `()` and `[]` nest properly in `s`.
+/// Whether `()` and `[]` nest properly in `s`, outside single-quoted strings.
 fn balanced(s: &str) -> bool {
-    let mut stack = Vec::new();
-    for c in s.chars() {
-        match c {
-            '(' | '[' => stack.push(c),
-            ')' if stack.pop() != Some('(') => return false,
-            ']' if stack.pop() != Some('[') => return false,
-            _ => {}
-        }
+    split_items(s, Sep::Never).is_some()
+}
+
+/// `fn:NAME(ARGS)` like the parser's `call`, but the arguments split outside quoted strings,
+/// so a gate around `'a,b'` keeps it whole.
+fn call_quoted(s: &str) -> Result<Option<(&str, Vec<&str>)>, ()> {
+    let Some(rest) = s.strip_prefix("fn:") else {
+        return Ok(None);
+    };
+    let (name, rest) = rest.split_once('(').ok_or(())?;
+    let inner = rest.strip_suffix(')').ok_or(())?;
+    if !is_ident(name) || !balanced(inner) {
+        return Err(());
     }
-    stack.is_empty()
+    let args = match inner.is_empty() {
+        true => Vec::new(),
+        false => split_items(inner, Sep::Comma).ok_or(())?,
+    };
+    Ok(Some((name, args)))
 }
 
 /// A name as Arlington writes it in these columns: no whitespace, no PDF delimiter
@@ -814,8 +836,9 @@ mod tests {
             ("name", "a/b", "not name"),
             ("string", "abc", "not string"),
             ("string-ascii", "'it''s'", "not string-ascii"),
-            // An odd quote leaves the list unsplittable: the whole list is one malformed item.
-            ("string-ascii", "'it's'", "malformed"),
+            // The `'` after `t` closes the string and the one after `s` opens none: one item
+            // `'it's'`, which is no string literal (no `'` inside).
+            ("string-ascii", "'it's'", "not string-ascii"),
             ("date", "'D:2020'", "date literal"),
             ("rectangle", "0", "rectangle literal"),
         ];
@@ -1139,6 +1162,7 @@ mod tests {
             ("number", "@K>0.6 && @K<0.5"),
             ("integer", "@K>0 && @K<1"),
             ("bitmask", "@K>=1 && @K<1"),
+            ("bitmask", "@K>0 && @K<1"),
             ("integer", "@K>0 && @K<=0"),
         ] {
             assert_eq!(read(ty, expr), Some(false), "{ty} {expr}");
@@ -1174,6 +1198,10 @@ mod tests {
         assert_eq!(row("0", "@1>=0"), Some(false));
         assert_eq!(row("2*", "@2>=0"), Some(false));
         assert_eq!(row("*", "@K>0"), Some(false));
+        // A `'` inside a key name opens no string.
+        assert_eq!(row("O'Brien", "@O'Brien>0"), Some(true));
+        // A predicate comparing with a string stays one unsupported item.
+        assert_eq!(row("K", "@J=='a,b'"), Some(false));
         // An index is matched as the parser prints it: row `01` is index 1.
         assert_eq!(row("01", "@1>=0"), Some(true));
         assert_eq!(row("01", "@01>=0"), Some(false));
@@ -1214,6 +1242,36 @@ mod tests {
         assert_eq!(forms("['a,*,b',*]"), ["String(\"a,*,b\")", ""]);
         assert_eq!(forms("['a,b]"), ["malformed"]);
         assert_eq!(forms("[a,,b]"), ["malformed"]);
+        // Brackets inside strings don't count, and a gate keeps a quoted `,` in its argument.
+        assert_eq!(
+            forms("['[',']','a(b']"),
+            ["String(\"[\")", "String(\"]\")", "String(\"a(b\")"]
+        );
+        let v = interpret(&key(
+            "string-text",
+            "",
+            "[fn:SinceVersion(1.5,'a,*,b'),'z']",
+            "",
+        ));
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![
+                Gated {
+                    gates: vec![Gate::SinceVersion(Version { major: 1, minor: 5 })],
+                    value: Item::Value(Literal::String("a,*,b".into())),
+                },
+                plain(Item::Value(Literal::String("z".into()))),
+            ])
+        );
+        // A `;` inside a list's brackets is kept.
+        let v = interpret(&key("integer;string-text", "", "[1];['a;b']", ""));
+        assert_eq!(
+            v.possible,
+            PerType::Each(vec![
+                vec![plain(Item::Value(Literal::Number(num(1, 0))))],
+                vec![plain(Item::Value(Literal::String("a;b".into())))],
+            ])
+        );
         assert_eq!(
             forms("[A1,'x y',null]"),
             ["name A1", "String(\"x y\")", "Null"]
@@ -1312,15 +1370,25 @@ mod tests {
         let mut row = key("name", "", "", "");
         let at = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 2));
         let past = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 1));
-        row.possible_values = at;
+        row.possible_values = at.clone();
+        row.default_value = at.clone();
+        row.special_case = format!("[fn:Foo({})]", "x".repeat(MAX_FIELD_BYTES - 10));
+        assert_eq!(row.special_case.len(), MAX_FIELD_BYTES);
+        let v = interpret(&row);
         assert!(matches!(
-            interpret(&row)
-                .possible
+            v.possible
                 .for_type(0)
                 .and_then(|l| l.first())
                 .map(|i| &i.value),
             Some(Item::Value(Literal::Name(_)))
         ));
+        assert!(
+            matches!(v.default, PerType::All(Some(DefaultValue::Array(ref a))) if a.len() == 1)
+        );
+        assert_eq!(
+            v.special.for_type(0).and_then(|l| l.first()).map(form),
+            Some("fn:Foo")
+        );
         row.possible_values = past.clone();
         row.special_case = past.clone();
         row.default_value = past;

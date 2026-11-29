@@ -350,7 +350,7 @@ fn gated<T>(s: &str, leaf: impl Fn(&str) -> Option<T>) -> Result<Gated<T>, Strin
 
 /// `fn:NAME(ARGS)` → `Some((NAME, top-level comma-separated ARGS))`; text that does not start
 /// with `fn:` → `None`; a malformed call → an error.
-pub(crate) fn call(s: &str) -> Result<Option<(&str, Vec<&str>)>, String> {
+fn call(s: &str) -> Result<Option<(&str, Vec<&str>)>, String> {
     let Some(rest) = s.strip_prefix("fn:") else {
         return Ok(None);
     };

@@ -1621,6 +1621,10 @@ fn vendored_value_forms_match_the_spec_list() {
         }
     }
     assert!(!table.is_empty(), "item 11's table is in the spec");
+    assert!(
+        item11.contains("| Column | Form | Items |\n    |---|---|---|\n"),
+        "item 11's rows are a Markdown table with its header"
+    );
     assert_eq!(
         table, summary,
         "specs/tooling/arlington.md item 11's table differs from the summary"
