@@ -51,7 +51,10 @@ Status: implemented
    Release builds don't inject base entitlements (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`),
    so the shipped entitlements are exactly these files with no `get-task-allow`. Debug test
    builds get Xcode's testing exceptions added automatically; they are never shipped.
-5. **`cargo xtask ci macos --out DIR`** (CONTRACT §2), run from the repository root:
+5. **`cargo xtask ci macos --out DIR`** (CONTRACT §2), run from the repository root. Since
+   #426 these are steps of one driver (specs/tooling/ci-macos.md: `prepare` is item 1,
+   `xcuitest` items 2 to 4, `release` item 5, `e2e-json` item 6), followed by the macOS
+   protected-tests entries:
    1. deletes `DIR/e2e.json` and `DIR/macos.xcresult` from any earlier run; if one can't be
       removed (or the repository root can't be resolved), steps 2–5 don't run;
    2. checks that `apps/macos/JPDF.xcodeproj` and `xcodebuild` exist;
@@ -76,8 +79,9 @@ Status: implemented
       can't be read, every `pass` is written as `fail`: such a run may not have run every
       test, or its tests ran against a build that doesn't ship as checked, or under an ID the
       journeys don't grade (#76);
-   7. exits 0 only if every step passed, at least one ID was reported and every ID is
-      `pass`. All errors are printed; the first is the summary line.
+   7. exits 0 only if every step passed (the protected-tests step included), at least one ID
+      was reported and every ID is `pass`. Each failed step prints its errors as one
+      `xtask: macos: <reason>` line when it ends.
 
 ## Persistence
 None. The skeleton stores nothing (no defaults, no files, no recent list).
@@ -155,14 +159,17 @@ XCUITest (`apps/macos/JPDFUITests/StartWindowTests.swift`), all reporting
   check couldn't fail) and the ⌘O shortcut.
 Rust unit tests: `xtask/src/macos.rs` (test-name → ID mapping, ID validation, worst result
 per ID, unmapped and unknown results are errors, passes downgraded on a failed `xcodebuild
-test`, an unmapped result or a failed Release check (each alone), `ci` with an undeletable
-`DIR/macos.xcresult` (skipped as root), which writes empty results over a stale `e2e.json` that
-claimed a pass, and then with a repository root that can't be resolved, which writes them again
-(the repository path doesn't exist in either phase, so the test doesn't show that the steps are
-skipped: #218; the known-ID check itself is `web.rs`'s, tested there), `graded` (the path `ci` writes from: a journey
+test`, an unmapped result or a failed Release check (each alone), `graded` (the path
+`e2e-json` writes from: a journey
 plus the harness ID keep their passes, an unknown ID is named and downgrades every pass,
 unreadable journeys too, after the run's own error), entitlement check incl. extra
 `get-task-allow` and testing exceptions, hardened runtime flag parsing, tool capture: a
 `/bin/sh` tool that writes 300 000 bytes before reading 300 000 bytes of input finishes
 within 30 s, unread input is an error, a failed exit wins over it);
+`xtask/src/ci_macos/tests.rs` (the driver's order, and the real driver with an undeletable
+`DIR/macos.xcresult` (skipped as root), which writes empty results over a stale `e2e.json`
+that claimed a pass, and then with a repository root that can't be resolved, which writes them
+again; in both the log shows `xcuitest` and `release` not run, though the repository path
+doesn't exist in either phase, so a stub `xcodebuild` is still not used: #218 item 4; the
+known-ID check itself is `web.rs`'s, tested there; specs/tooling/ci-macos.md Tests);
 `tools/jpdf-testgen/src/json.rs` (moved from xtask in #235; values, escapes and surrogates, 27 malformed inputs, depth bound).

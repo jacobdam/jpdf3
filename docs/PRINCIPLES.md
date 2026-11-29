@@ -85,7 +85,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   task 2 (#361: the bench, the fuzz pass and `nightly.json` are steps of their own), and
   `cargo xtask ci linux` since #369 (`drive` in `xtask/src/ci_linux.rs` and its tests;
   specs/tooling/ci-linux.md), which ADR 0013's Requirements on future callers had left as the
-  known exception.
+  known exception, and `cargo xtask ci macos` since #426 (`drive` in `xtask/src/ci_macos.rs`
+  and its tests; specs/tooling/ci-macos.md).
 - **Reviewers check:** a new or moved step is called by the driver, not by `run` or another
   step; its real adapter maps every error of the function it wraps to `Failed` or `Infra` as
   the spec's exit codes say, and decides nothing about order; no step's result is folded into
@@ -106,8 +107,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** `cargo xtask protected-tests` since ADR 0014 task 2 (#424); reviewer
   vigilance for the rest. Its checks (task 2: a failing entry, a missing tool, an unlisted
   file, a missing or unprotected target, a target or platform the platform table rejects) run
-  in `cargo xtask ci linux` with the Linux entries on every PR since task 3 (#425); the macOS
-  entries run by hand until `cargo xtask ci macos` runs them (task 4). "Applied" has no gate.
+  in `cargo xtask ci linux` with the Linux entries on every PR since task 3 (#425), and in
+  `cargo xtask ci macos` with the macOS entries on main, nightly and `workflow_dispatch` since
+  task 4 (#426). "Applied" has no gate.
 - **Reviewers check:** until ADR 0014 task 2 has merged, only that a changed test of a
   protected file still takes its target as an argument and the cases it adds or
   changes pass on the target's platform.

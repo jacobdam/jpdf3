@@ -4,11 +4,10 @@
 //! Contract: ops/judge/CONTRACT.md §2.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::web::{Status, check_known_ids, downgrade_passes, remove_stale, render_e2e, step};
+use crate::web::{Status, check_known_ids, downgrade_passes, step};
 use jpdf_testgen::json::{self, Value};
 
 /// Largest tool output we read (xcresulttool JSON, entitlements, codesign text).
@@ -271,52 +270,6 @@ pub(crate) fn capture(
     Ok((stdout, stderr))
 }
 
-/// `cargo xtask ci macos`. Always writes `out/e2e.json` once `out` exists (empty or partial
-/// results when a step fails, with no `pass` if any step or check failed or a reported ID is
-/// unknown). Returns Err with the first failure.
-pub fn ci(repo: &Path, out: &Path) -> Result<(), String> {
-    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let out = fs::canonicalize(out).map_err(|e| format!("resolve {}: {e}", out.display()))?;
-    let e2e_json = out.join("e2e.json");
-    let bundle = out.join("macos.xcresult");
-    // If an earlier run's output can't be removed (or the repo can't be resolved), nothing
-    // runs and e2e.json still gets (empty) results (#76).
-    let ready = remove_stale(&[&e2e_json, &bundle]).and_then(|()| {
-        fs::canonicalize(repo).map_err(|e| format!("resolve {}: {e}", repo.display()))
-    });
-    let (results, mut errors) = match ready {
-        Ok(repo) => {
-            // Derived data stays out of DIR (CI uploads DIR as an artifact).
-            let derived = repo.join("target").join("xtask-macos");
-            let tests = run_tests(&repo, &derived, &bundle);
-            let read = read_results(&bundle);
-            // The shipped configuration is checked even when tests fail, so one run shows
-            // both, and before e2e.json is written, so its failure also turns every pass
-            // into a fail.
-            let shipped = check_release(&repo, &derived);
-            graded(tests, read, shipped, crate::specs::journey_test_ids(&repo))
-        }
-        Err(e) => (BTreeMap::new(), vec![e]),
-    };
-    fs::write(&e2e_json, render_e2e(&results))
-        .map_err(|e| format!("write {}: {e}", e2e_json.display()))?;
-    eprintln!(
-        "xtask: wrote {} ({} macos test ids)",
-        e2e_json.display(),
-        results.len()
-    );
-    if results.is_empty() {
-        errors.push("XCUITest reported no journey test ids".to_owned());
-    }
-    if let Some((id, s)) = results.iter().find(|(_, s)| **s != Status::Pass) {
-        errors.push(format!("{id}: {}", s.as_str()));
-    }
-    for e in errors.iter().skip(1) {
-        eprintln!("xtask: macos: {e}");
-    }
-    errors.into_iter().next().map_or(Ok(()), Err)
-}
-
 /// The architecture xtask was built for (the host's, with the usual toolchain), so `-destination` matches exactly one entry (not also the
 /// Rosetta "My Mac").
 fn destination() -> &'static str {
@@ -342,7 +295,7 @@ fn xcodebuild_args<'a>(derived: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
     args
 }
 
-fn run_tests(repo: &Path, derived: &Path, bundle: &Path) -> Result<(), String> {
+pub(crate) fn run_tests(repo: &Path, derived: &Path, bundle: &Path) -> Result<(), String> {
     if !repo.join(PROJECT).is_dir() {
         return Err(format!(
             "{PROJECT} not found (run from the repository root)"
@@ -370,7 +323,7 @@ fn path_str(p: &Path) -> Result<&str, String> {
 }
 
 /// Reads the result bundle; a missing bundle (build failed) means no results.
-fn read_results(bundle: &Path) -> (BTreeMap<String, Status>, Vec<String>) {
+pub(crate) fn read_results(bundle: &Path) -> (BTreeMap<String, Status>, Vec<String>) {
     if !bundle.exists() {
         return (BTreeMap::new(), Vec::new());
     }
@@ -391,7 +344,7 @@ fn read_results(bundle: &Path) -> (BTreeMap<String, Status>, Vec<String>) {
 
 /// Builds Release (the shipped configuration) and checks that the app and its XPC helper are
 /// signed with the hardened runtime and exactly the expected entitlements.
-fn check_release(repo: &Path, derived: &Path) -> Result<(), String> {
+pub(crate) fn check_release(repo: &Path, derived: &Path) -> Result<(), String> {
     let derived_s = path_str(derived)?;
     let args = xcodebuild_args(derived_s, &["-configuration", "Release", "build"]);
     step(repo, "release-build", "xcodebuild", &args, &[])?;
@@ -648,45 +601,6 @@ mod tests {
 
     fn err_s(e: &str) -> Result<(), String> {
         Err(e.to_owned())
-    }
-
-    #[test]
-    fn stale_output_that_cannot_be_removed_still_writes_e2e_json() {
-        use crate::web::testutil::{undeletable, unlock};
-        let base = std::env::temp_dir().join(format!("xtask-macos-ci-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let out = base.join("out");
-        assert!(fs::create_dir_all(&out).is_ok());
-        let Some(locked) = undeletable(&out.join("macos.xcresult")) else {
-            let _ = fs::remove_dir_all(&base);
-            return; // root can remove anything
-        };
-        assert!(
-            fs::write(
-                out.join("e2e.json"),
-                "{\"results\": {\"e2e.macos.a\": \"pass\"}}\n"
-            )
-            .is_ok()
-        );
-        // The repo doesn't exist either: nothing may run, and the stale error comes first.
-        let r = ci(&base.join("repo"), &out);
-        assert!(r.as_ref().is_err_and(|e| e.starts_with("remove ")), "{r:?}");
-        assert_eq!(
-            fs::read_to_string(out.join("e2e.json")).ok().as_deref(),
-            Some("{\"results\": {}}\n")
-        );
-        unlock(&locked);
-        // Stale output gone, but the repo can't be resolved: e2e.json is still written.
-        let r = ci(&base.join("repo"), &out);
-        assert!(
-            r.as_ref().is_err_and(|e| e.starts_with("resolve ")),
-            "{r:?}"
-        );
-        assert_eq!(
-            fs::read_to_string(out.join("e2e.json")).ok().as_deref(),
-            Some("{\"results\": {}}\n")
-        );
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

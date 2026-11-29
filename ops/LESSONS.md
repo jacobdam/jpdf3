@@ -178,6 +178,7 @@ the #25 harness size formula, and the #317 filter-bucket test, which the templat
   first (PR #169 round 1: 2 majors, 2 minors) ([journal](journal/2026-11-22.md), PR #169). Same for a cleanup's
   "one copy", "only", "every" claims: grep the whole tree for the duplicated shape before writing them (PR #212 spent
   rounds 1 and 2 on such a sentence) ([journal](journal/2026-11-22.md), PR #212).
+- Writing a spec's near-miss or self-check table before the tests are final → re-check every row against a test that runs it, and state a directory-depth limit as the deepest file and the deepest directory separately; PR #662 round 1 found a row with no test (R1.2) and a depth stated one level off (R1.1) ([journal](journal/2026-11-29/1405-424-protected-tests.md)).
 
 ## Apps (web, macOS)
 - Writing a check that "nothing from set X reaches the artifact" (licenses, imports) → a text

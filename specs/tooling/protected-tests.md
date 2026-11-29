@@ -103,7 +103,10 @@ a proposal's replacement test in place of the entry's script, without changing
 
 **In CI:** `cargo xtask ci linux` runs the Linux entries as its last step (task 3, #425;
 specs/tooling/ci-linux.md), through `run_for` with the `linux` platform whatever the host, so
-every PR's `project-linux` job runs them. Not yet: `ci macos` (task 4), and the proposal life
+every PR's `project-linux` job runs them. `cargo xtask ci macos` runs the macOS entries as
+its last step, after the app's checks (task 4, #426; specs/tooling/ci-macos.md), through
+`run_for` with the `macos` platform whatever the host, so `project-macos` runs them on pushes
+to main, nightly and `workflow_dispatch` (not on pull requests). Not yet: the proposal life
 cycle, Status lines and the deletion of the applied proposals' whole-file copies (task 5).
 
 ## Persistence
@@ -172,8 +175,8 @@ the scripts they name with the developer's or CI's permissions, as running a tes
   and `the_committed_manifest_passes_its_checks` asserts the committed manifest has its eight
   entries and passes every check on both platforms.
 - **What the tests can't see:** whether a real script tests what it claims (its review, P5),
-  and macOS-only scripts on Linux CI (task 4 runs them on the hosted macOS runner; until then,
-  sessions run the runner on the Mac mini).
+  and macOS-only scripts on Linux CI (`ci macos` runs them on the hosted macOS runner since
+  task 4, but not on pull requests, so a PR that breaks one shows on main).
 
 ## Accessibility
 Not applicable (a command-line tool).
