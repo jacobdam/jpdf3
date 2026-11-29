@@ -89,16 +89,18 @@ fn open_never_blocks_on_a_fifo() {
         // The handle is read-only here too: a one-byte write through it fails (an `O_RDWR`
         // open of a FIFO would also return at once on Linux, and its write would succeed).
         let kind = jpdf_fsio::open_nonblocking(&path).and_then(|mut f| {
+            use std::os::unix::fs::FileTypeExt as _;
             let m = f.metadata()?;
             let write_failed = f.write(b"x").is_err();
-            Ok((m.is_file(), write_failed, m.file_type()))
+            Ok((m.file_type().is_fifo(), write_failed))
         });
-        let _ = tx.send(format!("{kind:?}"));
+        let _ = tx.send(kind.map_err(|e| e.to_string()));
     });
     let got = rx.recv_timeout(Duration::from_secs(10));
     // On a timeout the reader thread stays blocked in its open; it ends with the test
     // process (nothing can unblock it once the FIFO is removed below).
     let _ = fs::remove_file(&fifo);
     let got = got.expect("open of a FIFO blocked");
-    assert!(got.starts_with("Ok((false, true,"), "{got}");
+    // The handle is the FIFO itself (not another non-regular file), and read-only.
+    assert_eq!(got, Ok((true, true)));
 }

@@ -1165,11 +1165,21 @@ fn shipped_hits(
 /// FIFO swapped in after the walk can't block it), the opened handle must be a regular file, and a file over `max` bytes is an error, read
 /// no further than `max + 1` bytes.
 fn read_scanned(f: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    read_scanned_through(f, max, |file| file)
+}
+
+/// [`read_scanned`] with the opened, checked handle passed through `wrap` before it is read
+/// (the identity in the scan; a byte counter in `scanned_files_are_read_through_the_cap`).
+fn read_scanned_through<R: std::io::Read>(
+    f: &Path,
+    max: u64,
+    wrap: impl FnOnce(std::fs::File) -> R,
+) -> std::io::Result<Vec<u8>> {
     let file = jpdf_fsio::open_nonblocking(f)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
-    read_capped(file, max)
+    read_capped(wrap(file), max)
 }
 
 /// Reads `r` to the end, but never more than `max + 1` bytes; more than `max` is an error.
@@ -1205,30 +1215,32 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
-/// `read_scanned` reads through the cap too: a sparse 64 GiB regular file fails with the
-/// cap error at once. A scanner that read the whole file before checking its length would
-/// run out of memory or time here (10 s timeout).
+/// `read_scanned` reads through the cap too: on a 5000-byte regular file with a 1000-byte
+/// cap, exactly 1001 bytes are read from the opened handle before the cap error (a scan
+/// that read the whole file, or checked the length and then read without the cap, reads
+/// more), and a file of exactly the cap reads whole.
 #[test]
 fn scanned_files_are_read_through_the_cap() {
-    let f = scratch("scan-sparse").join("big.txt");
-    let file = std::fs::File::create(&f).unwrap();
-    file.set_len(64 << 30).unwrap();
-    drop(file);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let path = f.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(
-            read_scanned(&path, 1000)
-                .map(|b| b.len())
-                .map_err(|e| e.to_string()),
-        );
-    });
-    let got = rx
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("read_scanned read past the cap");
-    assert_eq!(got, Err("over 1000 bytes".to_string()));
-    // Control: a file of exactly the cap reads whole.
-    std::fs::File::create(&f).unwrap().set_len(1000).unwrap();
+    /// Counts the bytes read through it.
+    struct Counting<'a>(std::fs::File, &'a std::cell::Cell<u64>);
+    impl std::io::Read for Counting<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + u64::try_from(n).unwrap());
+            Ok(n)
+        }
+    }
+    let f = scratch("scan-counted").join("big.txt");
+    std::fs::write(&f, [b'a'; 5000]).unwrap();
+    let read = std::cell::Cell::new(0);
+    let e = read_scanned_through(&f, 1000, |file| Counting(file, &read)).unwrap_err();
+    assert_eq!(e.to_string(), "over 1000 bytes");
+    assert_eq!(read.get(), 1001, "read past max + 1");
+    // Control: a file of exactly the cap reads whole, through the same path.
+    std::fs::write(&f, [b'a'; 1000]).unwrap();
+    let read = std::cell::Cell::new(0);
+    let got = read_scanned_through(&f, 1000, |file| Counting(file, &read)).unwrap();
+    assert_eq!((got.len(), read.get()), (1000, 1000));
     assert_eq!(read_scanned(&f, 1000).unwrap().len(), 1000);
     std::fs::remove_file(f).unwrap();
 }
@@ -1283,7 +1295,7 @@ fn shipped_scan_finds_links_copies_and_names() {
     assert_eq!(files.len(), 6, "{files:#?}");
 
     type Plant = fn(&Path, &Path, &[u8]);
-    let cases: [(&str, Plant, &str); 11] = [
+    let cases: [(&str, Plant, &str); 12] = [
         (
             "link",
             |r, tsv, _| std::os::unix::fs::symlink(tsv, r.join("crates/a/src/data.tsv")).unwrap(),
@@ -1376,6 +1388,15 @@ fn shipped_scan_finds_links_copies_and_names() {
                 std::fs::write(d.join("x.txt"), "arlington\n").unwrap();
             },
             "apps/web/public/archive/apps/web/test-results/x.txt: names Arlington",
+        ),
+        (
+            "word-nested-playwright-report",
+            |r, _, _| {
+                let d = r.join("apps/web/public/archive/apps/web/playwright-report");
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("x.txt"), "arlington\n").unwrap();
+            },
+            "apps/web/public/archive/apps/web/playwright-report/x.txt: names Arlington",
         ),
     ];
     for (name, plant, want) in cases {

@@ -69,7 +69,9 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      swapped in after that check opens without waiting for a writer and the opened handle,
      checked again, is refused; where `OPEN_FLAGS` is `None` the open is plain, and such a
      swapped-in FIFO with no writer blocks it. A refused file fails verification and is
-     downloaded again, and the download is renamed over it;
+     downloaded again; a verified download is renamed over a FIFO or device, while a directory
+     there makes the rename fail (`rename: <OS error>`, the `.part` file is deleted and the
+     directory stays);
    - otherwise `curl -q --proto =https --proto-redir =https --fail --silent --show-error
      --location --max-redirs 0 --connect-timeout 30 --max-time 300 --max-filesize <size>
      --url <encoded-url>`; `-q` first, so no `.curlrc` is read. A redirect fails (curl exit 47,
