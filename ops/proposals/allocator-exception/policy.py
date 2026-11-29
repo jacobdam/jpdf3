@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tomllib
@@ -26,9 +27,6 @@ DENIED = ["unsafe_code", *REQUIRED_CLIPPY]
 SPEC_SECTIONS = ["Persistence", "Undo", "Errors", "Limits", "Security", "Accessibility", "Platforms", "Performance"]
 REPO = "jacobdam/jpdf3"
 
-_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-_STRING = re.compile(r'r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"', re.S)
-_CHAR = re.compile(r"'(?:\\.|[^'\\])'")
 _UNSAFE = re.compile(r"\bunsafe\b")
 _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
 _IGNORE = re.compile(r"#\[ignore\b(?:\s*=\s*\"([^\"]*)\")?")
@@ -42,8 +40,16 @@ ALLOC_PKG = "crates/jpdf-alloc/Cargo.toml"
 ALLOC_LIB = "crates/jpdf-alloc/src/lib.rs"
 ALLOC_UNSAFE = "crates/jpdf-alloc/src/sys.rs"
 ALLOC_MAX_LINES = 150
-_ALLOC_BAD = re.compile(r"\bextern\b|\b(?:global_)?asm!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
-                        r"|#!?\s*\[\s*link\b|\binclude(?:_str|_bytes)?!|#!?\s*\[\s*path\b|\bmacro_rules!|\bmod\b")
+# Rust's whitespace (Pattern_White_Space; Python's \s lacks its U+200E and U+200F), and a comment,
+# which strip_rust blanks, may stand before a macro's bang (#632 CX.8). A macro renamed with
+# `use ... as` is invoked by another name, but the `use` names it, so the bare words of `asm`,
+# `global_asm` and the `include` macros are banned too (`macro_rules` can't be renamed); a false
+# positive costs little in the one file this checks.
+_ALLOC_WS = "[\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029]*"
+_ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
+                        r"|\b(?:global_)?asm\b|\binclude(?:_str|_bytes)?\b")
 # Each `unsafe` there starts one of: the impl, an `unsafe fn` named like one of its methods, or a
 # block that only passes plain variables to one of those methods of `System`.
 _ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
@@ -60,8 +66,185 @@ ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc
 _ALLOC_REEXPORT = re.compile(r"pub use safe::[\w:{}, *]+;")
 
 
-def strip_rust(src: str) -> str:
-    return _CHAR.sub("' '", _STRING.sub('""', _COMMENT.sub(" ", src)))
+# One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
+# literals must be found in one left-to-right pass: removing comments first lets a string that
+# holds `//` hide the rest of its line, and removing strings first lets a comment that holds `"`
+# hide code. Shared word for word by ops/judge/policy.py and .claude/hooks/guard.py.
+# Identifier characters: ASCII letters, digits and `_`, and every non-ASCII character except
+# Rust's non-ASCII whitespace (U+0085, U+200E, U+200F, U+2028, U+2029). That is a superset of
+# XID_Continue in any Unicode version, so an r or b inside an identifier is never read as a
+# literal prefix; rustc rejects the other characters outside literals and comments.
+_RS_WORD = "0-9A-Za-z_\x80-\x84\x86-\u200d\u2010-\u2027\u202a-\U0010ffff"
+_RS_NEXT = re.compile("//|/\\*|[\"']|(?<![" + _RS_WORD + "])(?:br|cr|[rbc])(?=[#\"'])")
+_RS_WORD_END = re.compile("[" + _RS_WORD + "]*")
+_RS_STR_STOP = re.compile('["\\\\]')
+_RS_BLOCK_STOP = re.compile("/\\*|\\*/")
+# Every escape a char or byte literal may hold, then its closing quote. \u{...} takes any number
+# of `_` after its first digit (Rust Reference, Tokens: UNICODE_ESCAPE), so it has no length
+# bound; this pattern accepts a superset of the digits.
+_RS_CHAR_ESCAPE = re.compile("\\\\(?:u\\{[0-9A-Fa-f_]*\\}|x[0-9A-Fa-f]{2}|[nrt\\\\0'\"])'")
+_RS_SPACE = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Rust's Pattern_White_Space
+
+
+def _word_end(src, j):
+    return _RS_WORD_END.match(src, j).end()
+
+
+def _string_end(src, i):
+    """End of the string whose opening quote is src[i], or -1 if it is unterminated."""
+    j = i + 1
+    while True:
+        m = _RS_STR_STOP.search(src, j)
+        if not m:
+            return -1
+        if m.group() == '"':
+            return m.end()
+        j = m.end() + 1  # a backslash escapes the next character
+
+
+def _char_end(src, i):
+    """End of the char literal at src[i] == "'", or None (a lifetime or a label)."""
+    n = len(src)
+    if i + 1 < n and src[i + 1] == "\\":
+        m = _RS_CHAR_ESCAPE.match(src, i + 1)
+        return m.end() if m else None
+    if i + 2 < n and src[i + 2] == "'" and src[i + 1] not in "\n'":
+        return i + 3
+    return None
+
+
+def _block_end(src, i):
+    """End of the block comment that opens at src[i]; block comments nest. -1 if unterminated."""
+    depth, j = 1, i + 2
+    while depth:
+        m = _RS_BLOCK_STOP.search(src, j)
+        if not m:
+            return -1
+        depth += 1 if m.group() == "/*" else -1
+        j = m.end()
+    return j
+
+
+def _inner_attribute(src, j):
+    """Whether the `#!` that ends at j starts an inner attribute, not a shebang line.
+
+    rustc's rule: it does when the next token past whitespace and non-doc comments is `[`. A doc
+    comment (`///` but not `////`, `//!`, `/**` but not `/***` or `/**/`, `/*!`) stops the search.
+    """
+    n = len(src)
+    while j < n:
+        if src[j] in _RS_SPACE:
+            j += 1
+        elif src.startswith("//", j) and not src.startswith("//!", j) and (
+                not src.startswith("///", j) or src.startswith("////", j)):
+            k = src.find("\n", j)
+            j = n if k < 0 else k
+        elif src.startswith("/*", j) and not src.startswith("/*!", j) and (
+                not src.startswith("/**", j) or src.startswith("/***", j) or src.startswith("/**/", j)):
+            j = _block_end(src, j)
+            if j < 0:
+                return False
+        else:
+            return src[j] == "["
+    return False
+
+
+def _prefixed_end(src, j, word, modern):
+    """End of the literal that the prefix `word` (ending at j) starts, None if none, -1 if open.
+
+    r"", r#""#, br"" and, from edition 2021, cr"" are raw: no escapes, closed by `"` and as many
+    `#` as opened them. b"" and, from edition 2021, c"" take escapes. b'' is a byte char.
+    """
+    n = len(src)
+    if word in ("r", "br") or (modern and word == "cr"):
+        k = j
+        while k < n and src[k] == "#":
+            k += 1
+        if k < n and src[k] == '"':
+            close = src.find('"' + "#" * (k - j), k + 1)
+            return -1 if close < 0 else close + 1 + (k - j)
+        return None
+    if (word == "b" or (modern and word == "c")) and src.startswith('"', j):
+        return _string_end(src, j)
+    if word == "b" and src.startswith("'", j):
+        return _char_end(src, j)
+    return None
+
+
+def strip_rust(src, modern=True):
+    """Blank Rust comments and literals in one left-to-right pass.
+
+    Each comment becomes " ", each string literal '""' and each char literal "' '", followed by
+    the newlines it held, so line numbers stay right. Raw identifiers (r#name), lifetimes
+    ('name, and from edition 2021 'r#name) and literal suffixes ("x"name) are code, so their
+    names never start a literal. An unterminated comment or literal leaves the rest of the text
+    as code (fail closed). modern=False lexes as editions 2015 and 2018 do, where c"x" is the
+    identifier c and then a string; a caller that can't tell the edition scans both ways.
+    """
+    out = []
+    if src.startswith("\ufeff"):  # rustc drops one leading byte order mark
+        out.append(" ")
+        src = src[1:]
+    i = start = 0
+    if src.startswith("#!", i) and not _inner_attribute(src, i + 2):
+        k = src.find("\n", i)  # rustc drops a shebang line, unless `#!` starts an inner attribute
+        k = len(src) if k < 0 else k
+        out.append(" ")
+        i = start = k
+    while True:
+        m = _RS_NEXT.search(src, i)
+        if not m:
+            break
+        i, tok = m.start(), m.group()
+        blank = '""'
+        if tok == "//":
+            k = src.find("\n", i)
+            end, blank = (len(src) if k < 0 else k), " "
+        elif tok == "/*":
+            end, blank = _block_end(src, i), " "
+        elif tok == '"':
+            end = _string_end(src, i)
+        elif tok == "'":
+            end, blank = _char_end(src, i), "' '"
+            if end is None:  # a lifetime or label: its name is code, never a literal prefix
+                j = _word_end(src, i + 1)
+                if modern and src[i + 1:j] == "r" and src.startswith("#", j) and _word_end(src, j + 1) > j + 1:
+                    j = _word_end(src, j + 1)
+                i = max(j, i + 1)
+                continue
+        else:
+            j = m.end()
+            if tok == "r" and src.startswith("#", j) and _word_end(src, j + 1) > j + 1:
+                i = _word_end(src, j + 1)  # a raw identifier, r#name
+                continue
+            end = _prefixed_end(src, j, tok, modern)
+            if end is None:
+                i = j
+                continue
+            if src.startswith("'", j):
+                blank = "' '"
+        if end < 0:
+            break
+        out.append(src[start:i])
+        out.append(blank + "\n" * src.count("\n", i, end))
+        i = start = end
+        if blank != " ":  # a literal's suffix ("x"r, 'a'b) is code, never a literal prefix
+            i = _word_end(src, i)
+    out.append(src[start:])
+    return "".join(out)
+
+
+def rust_views(src: str) -> list[str]:
+    """The text as code, lexed as edition 2021 and later and, where that differs, as 2015/2018."""
+    views = [strip_rust(src)]
+    old = strip_rust(src, modern=False)
+    return views if old == views[0] else [*views, old]
+
+
+def read_rust(f: Path) -> str:
+    """A Rust file's text as rustc reads it: no newline translation, so a lone CR stays a CR."""
+    with open(f, encoding="utf-8", errors="replace", newline="") as fh:
+        return fh.read()
 
 
 def walk(root: Path, suffixes: tuple[str, ...]):
@@ -167,19 +350,25 @@ def issue_open(n: int) -> bool | None:
 def check_sources(root: Path, r: Report):
     for f in walk(root, (".rs",)):
         rel = f.relative_to(root).as_posix()
-        src = f.read_text("utf-8", "replace")
-        code = strip_rust(src)
+        src = read_rust(f)
         alloc = rel == ALLOC_UNSAFE and is_protected(rel, protected_list())
         if alloc:
             check_alloc_unsafe(src, r)
-        for i, line in enumerate(code.splitlines(), 1):
-            if _UNSAFE.search(line) and not alloc:
-                r.add(f"{rel}:{i}: `unsafe` is forbidden in first-party code")
-            for m in _ALLOW.finditer(line):
-                bad = [n for n in re.findall(r"[a-z_]+", m.group(2))
-                       if n in DENIED and not (alloc and n == "unsafe_code")]
-                if bad:
-                    r.add(f"{rel}:{i}: relaxing denied lint(s) {bad}")
+        seen: set[str] = set()
+        for code in rust_views(src):
+            for i, line in enumerate(code.split("\n"), 1):  # rustc counts lines at LF only
+                msgs = []
+                if _UNSAFE.search(line) and not alloc:
+                    msgs.append(f"{rel}:{i}: `unsafe` is forbidden in first-party code")
+                for m in _ALLOW.finditer(line):
+                    bad = [n for n in re.findall(r"[a-z_]+", m.group(2))
+                           if n in DENIED and not (alloc and n == "unsafe_code")]
+                    if bad:
+                        msgs.append(f"{rel}:{i}: relaxing denied lint(s) {bad}")
+                for msg in msgs:
+                    if msg not in seen:
+                        seen.add(msg)
+                        r.add(msg)
         for m in _IGNORE.finditer(src):
             link = m.group(1) or ""
             mm = re.fullmatch(rf"https://github\.com/{REPO}/issues/(\d+)", link)
@@ -200,32 +389,32 @@ def check_sources(root: Path, r: Report):
                 r.add(f"{f.relative_to(root)}:{i}: forbidden web API (eval/innerHTML/dangerouslySetInnerHTML)")
 
 
-def strip_rust_lines(src: str) -> str:
-    """strip_rust, but each comment, string or char literal keeps its line breaks."""
-    def keep(text: str):
-        return lambda m: text + "\n" * m.group(0).count("\n")
-    return _CHAR.sub(keep("' '"), _STRING.sub(keep('""'), _COMMENT.sub(keep(" "), src)))
-
-
 def check_alloc_unsafe(src: str, r: Report) -> None:
     """The allocator exception's file (CONSTITUTION 3) holds a `GlobalAlloc` over `System` and its
     counters only: every `unsafe` in one of the _ALLOC_OK forms; no FFI, linker attributes, code
-    inclusion, macros or modules; at most ALLOC_MAX_LINES non-blank lines of code."""
-    code = strip_rust_lines(src)
-    lines = code.splitlines()
-    for i, line in enumerate(lines, 1):
-        for m in _ALLOC_BAD.finditer(line):
-            r.add(f"{ALLOC_UNSAFE}:{i}: `{m.group(0)}` is not allowed in the allocator exception")
-    for m in _UNSAFE.finditer(code):
-        if not _ALLOC_OK.match(code, m.start()):
+    inclusion, macros or modules; at most ALLOC_MAX_LINES non-blank lines of code. It reads every
+    view rust_views gives (strip_rust keeps line breaks, so line numbers and the cap count real
+    lines; lines end at LF only, as rustc counts them) and reports each finding once."""
+    msgs: list[str] = []
+    most = 0
+    for code in rust_views(src):
+        lines = code.split("\n")
+        for m in _ALLOC_BAD.finditer(code):  # the whole text: a token may span lines (`include\n!`)
             i = code.count("\n", 0, m.start()) + 1
-            r.add(f"{ALLOC_UNSAFE}:{i}: `unsafe` here is not the GlobalAlloc impl, one of its methods, or a "
-                  f"block forwarding to System")
-    if len(re.findall(r"\bunsafe\s+impl\b", code)) > 1:
-        r.add(f"{ALLOC_UNSAFE}: more than one `unsafe impl`")
-    n = sum(1 for line in lines if line.strip())
-    if n > ALLOC_MAX_LINES:
-        r.add(f"{ALLOC_UNSAFE}: {n} lines of code, over the allocator exception's {ALLOC_MAX_LINES}")
+            token = " ".join(m.group(0).split())
+            msgs.append(f"{ALLOC_UNSAFE}:{i}: `{token}` is not allowed in the allocator exception")
+        for m in _UNSAFE.finditer(code):
+            if not _ALLOC_OK.match(code, m.start()):
+                i = code.count("\n", 0, m.start()) + 1
+                msgs.append(f"{ALLOC_UNSAFE}:{i}: `unsafe` here is not the GlobalAlloc impl, one of its "
+                            f"methods, or a block forwarding to System")
+        if len(re.findall(r"\bunsafe\s+impl\b", code)) > 1:
+            msgs.append(f"{ALLOC_UNSAFE}: more than one `unsafe impl`")
+        most = max(most, sum(1 for line in lines if line.strip()))
+    if most > ALLOC_MAX_LINES:
+        msgs.append(f"{ALLOC_UNSAFE}: {most} lines of code, over the allocator exception's {ALLOC_MAX_LINES}")
+    for msg in dict.fromkeys(msgs):
+        r.add(msg)
 
 
 def code_lines(text: str) -> list[str]:
@@ -292,6 +481,93 @@ def check_supply_chain(root: Path, r: Report):
         r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
 
 
+# Dependency packages (#629): rustc reads more than the `.rs` files `walk` yields. `mod build;`
+# loads src/build/mod.rs, which `walk` prunes; include!("x") and #[path = "x"] read files of
+# any name, also in another package's directory, and the name can be built by a macro; a
+# case-insensitive file system (macOS) finds `mod imp;` in src/IMP.RS. So every file of every
+# dependency package is scanned as Rust, except a file rustc surely can't read as Rust source.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_RUST_WS = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Pattern_White_Space
+_LITERAL_START = re.compile(r"\"|/\*|'(?=\\|.')", re.S)
+
+
+def lexes_as_rust(text: str) -> bool:
+    """False when rustc's lexer surely rejects `text`: it holds a backtick, a character rustc
+    lexes only inside comments and literals, with no comment or literal open there. That is a
+    backtick before the first point where one could open (a `"`, a `/*`, or a `'` that can
+    start a char literal: one followed by a backslash or, a character later, by another `'`;
+    any other `'` starts a lifetime or is an error), with no `//` before it on its line, and
+    not on a first line that starts with `#!` (after a byte order mark): rustc drops such a
+    line as a shebang. A text that starts with `-` after rustc's whitespace, at its start or
+    after such a shebang line, could be a frontmatter block (`---`, unstable today), so it
+    counts as Rust. This reads the raw text, not
+    strip_rust's view (which can misread, #554). True otherwise. Linear in the length."""
+    first = 1 if text.startswith("\ufeff") else 0
+    if text[first:].lstrip(_RUST_WS).startswith("-"):
+        return True
+    if text.startswith("#!", first):
+        nl = text.find("\n", first)
+        if nl < 0 or text[nl + 1:].lstrip(_RUST_WS).startswith("-"):
+            return True
+        first = nl + 1
+    m = _LITERAL_START.search(text)
+    stop = m.start() if m else len(text)
+    i = text.find("`", first, stop)
+    prev = -1  # the previous backtick, which had a `//` before it on its line
+    while i >= 0:
+        nl = text.rfind("\n", prev + 1, i)
+        if prev < 0 or nl >= 0:  # a new line: only its own text decides
+            if text.find("//", nl + 1, i) < 0:
+                return False
+        prev = i
+        i = text.find("`", i + 1, stop)
+    return True
+
+
+def dep_file_hit(name: str, data: bytes) -> bool:
+    """Whether a dependency file holds `unsafe` in code that rustc could compile. Every file is
+    a candidate, whatever its name: include! and #[path] read any file, and a case-insensitive
+    file system (macOS) finds `mod imp;` in IMP.RS. A file whose name ends in `.rs` (in any
+    case) is scanned as main scans it: decoded with replacement characters and no newline
+    translation (`read_rust`), never skipped. Any other file is skipped only when rustc surely can't
+    read it as Rust source: it isn't valid UTF-8, or `lexes_as_rust` says no."""
+    if name.casefold().endswith(".rs"):
+        text = data.decode("utf-8", "replace")  # as read_rust reads it: no newline translation
+        return any(_UNSAFE.search(v) for v in rust_views(text))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False  # rustc reads only UTF-8 source
+    return any(_UNSAFE.search(v) for v in rust_views(text)) and lexes_as_rust(text)
+
+
+def scan_dep(pdir: Path) -> tuple[list[str], list[str]]:
+    """Walk one dependency package whole (no directory is pruned) and return (hits, bad): the
+    files `dep_file_hit` flags, and the entries that fail the package unread (fail closed):
+    symlinks, files that aren't regular (a FIFO would block the read), and files and
+    directories that can't be read. Files are read one at a time."""
+    hits: list[str] = []
+    bad: list[str] = []
+    for dp, dns, fns in os.walk(pdir, onerror=lambda e: bad.append(os.path.relpath(e.filename, pdir))):
+        for n in [*dns, *fns]:
+            p = Path(dp) / n
+            rel = p.relative_to(pdir).as_posix()
+            try:
+                st = os.lstat(p)  # a symlink is neither a directory nor a regular file here
+                if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+                    bad.append(rel)
+                elif stat.S_ISREG(st.st_mode) and dep_file_hit(n, p.read_bytes()):
+                    hits.append(rel)
+            except OSError:
+                bad.append(rel)
+    return hits, bad
+
+
+def safe_path(rel: str) -> str:
+    """A path from a dependency, printed with control characters escaped (it reaches the log)."""
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", rel)
+
+
 def check_deps(root: Path, r: Report):
     allow: dict[str, str] = {}
     al = Path(__file__).resolve().parent / "unsafe-allowlist.txt"
@@ -307,16 +583,14 @@ def check_deps(root: Path, r: Report):
     for pkg in meta["packages"]:
         if pkg.get("source") is None:
             continue  # first-party, scanned above
-        pdir = Path(pkg["manifest_path"]).parent
-        hits = 0
-        for f in walk(pdir, (".rs",)):
-            if _UNSAFE.search(strip_rust(f.read_text("utf-8", "replace"))):
-                hits += 1
+        hits, bad = scan_dep(Path(pkg["manifest_path"]).parent)
+        for b in bad:
+            r.add(f"dependency {pkg['name']} {pkg['version']}: {safe_path(b)} can't be scanned (a symlink, not a regular file, or unreadable)")
         if hits:
             repo = (pkg.get("repository") or "").lower()
             if pkg["name"] in allow and allow[pkg["name"]] in repo:
                 continue
-            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({hits} files) and is not allowlisted")
+            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({len(hits)} files) and is not allowlisted")
 
 
 JUDGE_DIR = Path(__file__).resolve().parent
