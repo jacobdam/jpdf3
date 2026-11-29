@@ -185,12 +185,32 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       checkout: a file swapped for a symlink after the walk is followed), the opened handle
       must be a regular file, and a
       file over 64 MiB is a finding, read no further than one byte past the cap.
+    - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
+      --locked --all-features --message-format=json` of every workspace package under
+      `crates/` or `bindings/` (from `cargo metadata --no-deps`; a positive control requires
+      every `crates/*` directory with a `Cargo.toml` among them), into its own target
+      directory under `CARGO_TARGET_TMPDIR`. For every unit cargo reports (the shipped
+      packages and every package they depend on), the dep-info file rustc wrote next to its
+      artifact lists each file the compiler read: modules, `#[path]` modules,
+      `include_str!`/`include_bytes!` and `#[doc = include_str!(…)]`, however the path was
+      built (`concat!`, `env!("CARGO_MANIFEST_DIR")`). Each input, resolved against the
+      workspace root and canonicalized (a symlink counts where it points), must lie inside
+      that unit's own package directory, by path components. Findings, too: an input that
+      doesn't resolve; a build script (its compile or its run) or a proc-macro anywhere in
+      the graph, since what they read when they run is in no dep-info; a dep-info file that
+      is missing, unreadable, over 16 MiB (read no further than one byte past it), not UTF-8,
+      or not in plain `target: inputs` lines (a `\` escape or a line with no target `:`
+      fails closed). A failing `cargo check` fails the test. A positive control requires
+      every shipped package's lib unit to list its own `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: an edited or embedded copy of a TSV (only whole files are compared),
-    and a path to the data that the word match misses (`include_str!(concat!(…))` reaching
-    `tools/` from a shipped crate); #225 tracks a check on what the compiler actually reads.
-    Changing that needs the owner.
+    comments. Not seen: an edited or embedded copy of a TSV inside a shipped package (only
+    whole files are compared, and a copy in the package's own directory is an allowed
+    input); code compiled only for another target than the host or only under `cfg(test)`
+    (`cargo check` compiles the lib and bin targets for the host); a hard link (it has no
+    target to resolve); and what the linker reads (`check` doesn't link). The first
+    registry dependency with a build script or proc-macro fails the check until it is
+    extended for it. Changing the rule itself needs the owner.
 
 11. **Typed value columns** (`values.rs`, #61). `values::interpret(&KeyDef)` reads a row's
     `DefaultValue`, `PossibleValues` and `SpecialCase` into typed form for the object generator
@@ -460,6 +480,17 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   copy and link inside skipped directories give none; files below the app roots
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding. On the
   real tree, `apps/web/src/main.tsx` and `apps/macos/JPDF/StartView.swift` must be scanned.
+- `tools/arlington/tests/shipped_reads.rs` (item 10, compiled): the real shipped packages
+  read only their own files; on a one-package fixture workspace, the package's own data
+  through a `concat!` path is clean and listed, while each of `include_str!(concat!(…))`,
+  `include_bytes!`, `#[doc = include_str!(…)]` and an `env!("CARGO_MANIFEST_DIR")` path to a
+  file outside the package, a `#[path]` module outside it and a symlink inside it to a file
+  outside it gives exactly one finding; a build script gives two (compile, run) and a
+  proc-macro dependency one; a compile error is an error; dep-info parsing refuses a `\`
+  escape, a line without a target and `target:input` with no space; the dep-info file is
+  found next to each artifact kind (`lib…rmeta`, `liblib…rlib`, `lib…dylib`, a bare
+  executable, an executable named `lib…`) and its absence is an error; and a dep-info file
+  of exactly 16 MiB is read while one byte more is refused.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

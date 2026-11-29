@@ -11,6 +11,7 @@ name = "jpdf-arlington"
 version = "0.0.0"
 dependencies = [
  "jpdf-fsio",
+ "jpdf-testgen",
 ]
 
 [[package]]
