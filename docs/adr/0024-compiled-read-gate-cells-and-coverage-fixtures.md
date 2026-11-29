@@ -1,0 +1,162 @@
+# 24. A compiled-read gate pins each configuration cell and each coverage clause with a fixture
+
+Status: proposed (design issue #658; escalated from #225 / PR #656). A design ADR merges 24
+hours after the latest of: its PR marked ready, its last `ai-review` success, the owner's last
+`/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5).
+
+## The problem class
+PR #656 (#225, from #115 item 1) adds the third not-shipped check of specs/tooling/arlington.md
+item 10: `tools/arlington/tests/shipped_reads.rs` runs `cargo check` on every shipped package
+and requires each file rustc's dep-info lists to lie inside the reading unit's own package. It
+reached the 4-round cap of ADR 0010, and its round 5 final check reported R5.1, with S4.3 still
+open, so ops/TICK.md §4 step 6 sent it to design. The ledger is linked from the escalation
+comment on #225 (https://github.com/jacobdam/jpdf3/issues/225#issuecomment-7255474323):
+rounds 1 to 4 on PR #656, then the round 5 final check
+(https://github.com/jacobdam/jpdf3/pull/656#issuecomment-7255463236 and
+https://github.com/jacobdam/jpdf3/pull/656#issuecomment-7255463526).
+
+The check's code converged: the read cap, the non-blocking open, the dep-info parser, the
+crate-root and member controls and the per-unit failure arms were each found once and fixed
+with a test (R1.2, R1.3, S1.1, S1.3 to S1.7, S2.2, S2.4, S3.2), and the rest went to #657
+(R2.1, R2.2, S2.1, R1.6). Two kinds of finding did not converge, and they are the class:
+
+1. **The coverage text.** The "Not seen" list of item 10, and the sentences about the check's
+   own limitations, drew a finding in every round: R1.1 and S1.2 (code that the checked builds
+   don't compile), R1.4, S2.5, S3.3, R4.1, S4.2 and R5.1 (where a copy of a vendored TSV goes
+   unseen), R3.1 and S4.1 (what a FIFO in the cache does). Ten findings, seven of them majors
+   for a false statement.
+2. **The configuration cells.** The check runs a cross product: two profiles (dev, release),
+   three feature modes (`--all-features`, the default features, `--no-default-features`) and
+   two package-set modes (all shipped packages together, and each package alone, one run per
+   package), 12 cells. R1.1 and
+   S1.2 found missing profiles and feature modes, S2.3 the missing standalone set, S3.1 and
+   S4.3 fixtures that more than one cell compiles, so a mutant that drops one cell passes
+   every test. S4.3 is open: the final check accepted its regrade to minor and the second
+   reviewer rejected it ("stays major").
+
+Both are one class: **a claim about what a layered, configuration-dependent check sees, stated
+in prose or tested by a fixture that several configurations satisfy, so the claim is argued
+per round instead of run.**
+
+## Why point fixes don't converge
+- **The text.** "Not seen" describes the complement of three mechanisms at once: the word
+  scan, the blob-id scan (both in `tools/arlington/tests/model.rs`, which skip a crate's
+  top-level `tests` and `target`) and the compiled check (which allows any read inside the
+  reading unit's own package). Each fix reworded a clause by reasoning about one mechanism,
+  and the next reviewer built an input through another: S3.3's fix said a whole copy under
+  `crates/` is flagged by its blob id, which R4.1 and S4.2 broke with a copy in `tests/`; the
+  round 4 fix dropped the "own package" condition, which R5.1 broke with a read from another
+  package's `tests/`. The FIFO sentence went from a borrowed security exclusion (R3.1) to an
+  untested claim about every cargo build (S4.1). No round ran the input a clause is about, so
+  each wording was as good as the reviewer's model of the three scans.
+- **The cells.** Each fix added an axis (round 1: profiles and feature modes; round 2: the
+  standalone set) or a fixture for one, and each fixture was compiled by more than one cell:
+  the six round 1 cases run in a one-package workspace, where the joint and the standalone run
+  are the same build; round 2's `leaf` read compiled in both standalone default and
+  no-default builds (S3.1); round 3's `leaf` read compiles in the standalone default build of
+  both profiles (S4.3). The missing decision is what "the check runs cell X" means as a test:
+  until each cell has a read that only it compiles, dropping that cell is invisible, and the
+  next reviewer finds the next such cell.
+
+## The invariant
+1. The compiled check runs a fixed, named set of **cells**, each a profile, a feature mode and
+   a package set. For each cell, a fixture read that **only that cell compiles** gives exactly
+   one finding, and the same read gives no finding when that cell alone is skipped. A cell for
+   which no such read exists is subsumed by the others: it is not run, and the spec says which
+   cells cover it.
+2. Each clause of item 10's coverage text (what the checks see and what they don't, and each
+   limitation of the check) names an input case and the fixture that runs it. The fixture runs
+   every item 10 check (the word and blob scans and the compiled check) on one fixture tree: a
+   "Not seen" clause is pinned by a fixture with no finding, and its nearest seen neighbour by
+   one with a finding. A clause that no fixture can build says so in the text, with the reason
+   (such as what the linker reads, since `check` doesn't link), and claims nothing more.
+
+So R5.1's case is two fixtures: a whole TSV copy in a crate's own `tests/`, read by that crate
+(no finding), and the same copy read from another package (one finding).
+
+## Enforcement
+1. **Types.** The cells are a type in the test file, a product of three enums (profile, feature
+   mode, package set), and the check iterates that type's list. The test that pins the cells
+   maps each cell to its fixture read with an exhaustive `match` (no wildcard arm), so adding
+   an axis value does not compile until its fixture exists, and the test pins the number of
+   cells as a literal (12), not from the implementation's list (as S1.7 pinned the cap).
+2. **A gate.** The fixtures are `cargo nextest` tests of `jpdf-arlington`, which `cargo xtask
+   ci` and CI run; no protected file changes. A coverage-text fixture runs the scans of
+   `model.rs` and the compiled check on one tree, so both must be callable from one test
+   binary (a shared `tests/` module, for example); that move changes no assertion.
+3. **A measurement:** none; the property is which inputs give a finding, which the fixtures
+   assert directly.
+4. **Reviewer vigilance.** No type ties a prose clause to a test, so the spec names each
+   clause's fixture by its test name, and P13's "Reviewers check" line asks for it.
+
+## Verification
+- **The cells.** One fixture workspace holds one read per cell, each of a different outside
+  file (`outside-<cell>.txt`), each under the `cfg` and feature graph that only its cell
+  compiles: a joint cell's read is in a dependency outside the shipped set, under features
+  that two shipped packages each enable one of; a standalone cell's read is under the `not`
+  of a feature that a shipped dependent always enables. The test runs each cell on its own
+  and asserts it reports exactly its own file, then runs the whole check and asserts all 12.
+  So a check that drops, merges or mislabels any one cell fails, and a fixture that two cells
+  compile fails the single-cell run. That is 12 single-cell runs and one full run of the
+  check on a workspace of a few crates (an estimate of a few seconds, from PR #656's 8 s for
+  its whole suite).
+- **The text.** Each "Not seen" fixture asserts the empty result of all three checks, and its
+  neighbour asserts the one finding; closing a gap later fails its "Not seen" fixture, so the
+  text and the code change together.
+- **What broken implementation still passes:** a cell run with other flags that compile the
+  same code on these fixtures (a release cell built as dev with `-C debug-assertions=off`),
+  which is equivalent for what the check claims; a standalone mode that skips some packages
+  but not the fixture's (on `be0d54b` the loop over packages is one uniform `chunks(1)`, so
+  only a mutant that singles out a package by name gets past it); a gap that no clause names,
+  since the fixtures pin the clauses written, not every input (the reviewer's check below);
+  and feature combinations outside the three modes, which the text lists as not seen.
+
+## Issues in the group
+| Issue | Outcome | Why |
+|---|---|---|
+| #225 | superseded (closed as folded into #658, linking this ADR) | its work is task 1, which starts from PR #656's reviewed diff |
+| #657 | kept | R2.1, R2.2, S2.1 and R1.6 are test-strength and hardening items on the same file that this ADR doesn't decide; S4.3, added to it in round 4, is task 1's. The Planner orders it after task 1 (§9 step 2c) |
+| #115 | kept (closed) | the source of #225; nothing left in it |
+
+## Tasks
+| # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
+|---|---|---|
+| 1 | Arlington not-shipped check 2, redone to ADR 0024: PR #656's diff at its last reviewed commit `be0d54b` (branch `t/225-depinfo`), with the 12 cells as a type and the per-cell fixture workspace of Verification (closes S4.3), and item 10's coverage text rewritten as clauses that each name their fixture, with a "Not seen" fixture and a seen neighbour per clause that run the word and blob scans and the compiled check on one tree (closes R5.1). Strict lane, as #225's PR was. About 850 lines from PR #656 plus 300 to 400 for the cells and the coverage fixtures | #658 |
+
+The task carries `Designed in: #225` and `Depends on: #658` (ops/TICK.md §8 step 5), so its PR
+over the cap goes to the owner (§4 step 6's Exception).
+
+## What reviewers check against
+P13 in docs/PRINCIPLES.md, added by this ADR: "A gate's configuration cells and coverage
+clauses each have a fixture". Its invariant is points 1 and 2 above, and its "Reviewers check"
+line reads:
+
+> a new configuration, axis value or package-set mode of the check has its cell and a read
+> only it compiles (a read that two cells compile pins neither); a changed or new coverage
+> clause in item 10 names its fixture pair and the pair runs all three checks; a closed gap
+> turns its "Not seen" fixture into a seen one in the same PR; a sentence about what cargo or
+> rustc does states only what the fixture or a command recorded in the PR reproduced.
+
+Paths: `tools/arlington/tests/`, `specs/tooling/arlington.md`.
+
+## Requirements on future callers
+- A later check that runs over a configuration cross product (another target triple, a
+  feature combination beyond the three modes, the #146 structural check of
+  `tools/jpdf-cli/tests/dependency_gate.rs` if it gains profiles or features) names its cells
+  the same way, with a fixture read per cell, or states why a cell is subsumed.
+- A change to item 10's coverage text (a new scan, a skipped directory, a gap closed) changes
+  its fixtures in the same PR: a new clause gets its pair, a closed gap turns its "Not seen"
+  fixture into a seen one.
+- A limitation sentence about another tool (cargo, rustc) states only what was reproduced, by
+  the fixture or a command recorded in the PR, never a general claim about that tool.
+
+## Consequences
+- Easier: a reviewer of item 10 checks a clause by reading its fixture, not by modelling three
+  scans; a mutant that drops a cell fails a named test; the next axis (a target triple) has an
+  obvious place to go.
+- Harder: every coverage clause costs a fixture pair, and the cells test adds about 13 cargo
+  runs; the word and blob scans move into a module both test files share.
+- Not covered: inputs that no clause names (the text claims nothing about them, and a reviewer
+  still has to notice a missing clause); whether the check's gaps matter (item 10 says that
+  changing the rule needs the owner); the cargo-cache FIFO hang and the read-path tests, which
+  stay in #657.
