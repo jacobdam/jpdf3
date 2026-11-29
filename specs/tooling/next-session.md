@@ -874,8 +874,9 @@ never 2 (no command ran).
 - The review-body term (#687) scans the pending comments twice (the first review, then the
   first comment on its subjects), with one `prs.json` lookup: linear in the inputs.
 - The owner feed's 25-item Load list (#694) is cut without regard to why the pick was made:
-  with 25 or more unrouted owner issues (listed first), the comment that suspends a route or
-  holds back a review body can be left out of that run's brief, and the route or review waits
+  with more than 25 unrouted owner items (issues first, then comments oldest first), the
+  comment that suspends a route or holds back a review body can be left out of that run's
+  brief, and the route or review waits
   for a later `owner-feed` run that reaches it. Each run still leaves its listed items handled
   or routed, so the backlog shrinks.
 - The owner feed (#694) has no repeat alarm: its pick names no single item. An owner feed
