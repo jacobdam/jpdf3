@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! five checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! six checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -26,6 +26,9 @@ pub trait Steps {
     fn fuzz(&mut self) -> Outcome;
     /// specs/tooling/arlington.md.
     fn arlington(&mut self) -> Outcome;
+    /// specs/tooling/protected-tests.md: the manifest checks and the Linux entries (ADR 0014
+    /// task 3).
+    fn protected_tests(&mut self) -> Outcome;
 }
 
 /// The order (specs/tooling/ci-linux.md): every step runs; `dashboard` after `web`, which
@@ -36,6 +39,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     log.push("check-specs", s.check_specs());
     log.push("fuzz", s.fuzz());
     log.push("arlington", s.arlington());
+    log.push("protected-tests", s.protected_tests());
     log
 }
 
@@ -102,6 +106,16 @@ fn print_failed(o: &Outcome) {
     }
 }
 
+/// The protected-tests step's outcome from the runner's exit code: it printed every failure
+/// itself (its log is a printing one).
+fn protected_tests_outcome(code: u8) -> Outcome {
+    if code == 0 {
+        Outcome::Ok
+    } else {
+        Outcome::Failed("protected-tests failed".to_owned())
+    }
+}
+
 /// The real checks, run in the repository `repo` with output under `out` (`DIR`).
 pub struct Real {
     pub repo: PathBuf,
@@ -151,6 +165,15 @@ impl Steps for Real {
         // `arlington_cmd` prints its own summary or error.
         failed_unless_success(crate::arlington_cmd(&self.repo), "arlington failed")
     }
+
+    fn protected_tests(&mut self) -> Outcome {
+        // The Linux entries, also on a macOS host: `ci linux` stands for the Linux job.
+        protected_tests_outcome(crate::protected_tests::run_for(
+            &self.repo,
+            crate::protected_tests::Platform::Linux,
+            &crate::protected_tests::Opts::default(),
+        ))
+    }
 }
 
 /// `Ok` for a successful exit code, else `Failed(why)`.
@@ -176,7 +199,14 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const STEPS: [&str; 5] = ["web", "dashboard", "check-specs", "fuzz", "arlington"];
+    const STEPS: [&str; 6] = [
+        "web",
+        "dashboard",
+        "check-specs",
+        "fuzz",
+        "arlington",
+        "protected-tests",
+    ];
 
     /// A fake that records each call and fails the step named `fail`, if any.
     struct Fake {
@@ -210,6 +240,9 @@ mod tests {
         }
         fn arlington(&mut self) -> Outcome {
             self.step("arlington")
+        }
+        fn protected_tests(&mut self) -> Outcome {
+            self.step("protected-tests")
         }
     }
 
@@ -346,6 +379,67 @@ mod tests {
             "no snapshot: nothing copied"
         );
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// The real adapter runs the Linux entries whatever the host: in a fixture repo, a
+    /// Linux-only entry that writes a marker and a macOS-only entry that exits 1 pass (the
+    /// marker shows the first ran); with the Linux script made to exit 1, the step fails. On a
+    /// macOS host, an adapter that ran the host's entries would fail the first run.
+    #[test]
+    fn the_real_protected_tests_step_runs_the_linux_entries() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let base =
+            std::env::temp_dir().join(format!("xtask-ci-linux-ptests-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let put = |rel: &str, text: &str, exec: bool| {
+            let p = base.join(rel);
+            assert!(p.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()));
+            assert!(fs::write(&p, text).is_ok());
+            if exec {
+                assert!(fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).is_ok());
+            }
+        };
+        put("ops/judge/protected.txt", "ops/driver/\n.github/\n", false);
+        put("ops/driver/d.sh", "target\n", false);
+        put(".github/workflows/w.yml", "target\n", false);
+        put(
+            "ops/protected-tests/manifest.toml",
+            "[[entry]]\nname = \"on-linux\"\nscript = \"l.sh\"\n\
+             targets = [\".github/workflows/w.yml\"]\nplatforms = [\"linux\"]\ntools = []\n\
+             [[entry]]\nname = \"on-macos\"\nscript = \"m.sh\"\n\
+             targets = [\"ops/driver/d.sh\"]\nplatforms = [\"macos\"]\ntools = []\n",
+            false,
+        );
+        put(
+            "ops/protected-tests/l.sh",
+            "#!/bin/sh\ntouch ran-linux\n",
+            true,
+        );
+        put("ops/protected-tests/m.sh", "#!/bin/sh\nexit 1\n", true);
+        let mut real = Real {
+            repo: base.clone(),
+            out: base.join("out"),
+        };
+        assert_eq!(real.protected_tests(), Outcome::Ok);
+        assert!(base.join("ran-linux").is_file(), "the Linux entry ran");
+        put("ops/protected-tests/l.sh", "#!/bin/sh\nexit 1\n", true);
+        assert_eq!(
+            real.protected_tests(),
+            Outcome::Failed("protected-tests failed".into())
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn protected_tests_outcomes() {
+        assert_eq!(protected_tests_outcome(0), Outcome::Ok);
+        for code in [1, 2, 4, 75] {
+            assert_eq!(
+                protected_tests_outcome(code),
+                Outcome::Failed("protected-tests failed".into()),
+                "exit {code}"
+            );
+        }
     }
 
     #[test]
