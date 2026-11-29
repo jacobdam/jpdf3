@@ -64,13 +64,14 @@ impl Platform {
 
 /// Target prefixes and the platforms where a target under each runs (ADR 0014 invariant 3):
 /// `ops/driver/` and the guard hook (`.claude/hooks/`) run on the Mac mini, and the workflows'
-/// jobs, the judge's scripts (`ops/judge/`, run by `ci.yml`) among them, run on `ubuntu-*`. A
+/// jobs run on `ubuntu-*`. The judge's scripts (`ops/judge/`) run in `ci.yml`'s jobs and on the
+/// session machines too (`cargo xtask admit` imports `policy.py`, specs/tooling/admit.md). A
 /// target no row matches fails its entry. No row's prefix starts another's, so at most one row
 /// matches.
 pub const PLATFORM_TABLE: &[(&str, &[Platform])] = &[
     ("ops/driver/", &[Platform::Macos]),
     (".github/workflows/", &[Platform::Linux]),
-    ("ops/judge/", &[Platform::Linux]),
+    ("ops/judge/", &[Platform::Linux, Platform::Macos]),
     (".claude/hooks/", &[Platform::Macos]),
 ];
 
