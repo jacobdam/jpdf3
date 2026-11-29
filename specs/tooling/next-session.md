@@ -24,7 +24,8 @@ already ran, `planner new-issues` for an issue filed after its newest run, at mo
 runs a UTC day. ADR 0018 task 2 (#481) adds the pick log (Persistence) and the idle brief's
 waiting note. #638 (audit 0007) leaves Design: product records out of the work mix, adds step
 5's nightly term and stops a nightly that failed only in its nightly job from counting as main
-red (step 2, input 22).
+red (step 2, input 22). #679 (#667 ask 1) leaves a parked owner item out of step 1 until new owner
+text (input 23).
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -125,6 +126,20 @@ red (step 2, input 22).
       (a job's id is its check run's), else `[]`. Both are inserted as text, so broken output
       fails to parse (exit 1). Otherwise no command runs and there is no such input. With `--from`, a missing file is no input, which step 2 reads as
       red (fail closed, the behavior before #638); a file there is read only in that case.
+  23. `parked.json` (#679): live, built from read commands after inputs 1, 5 and 6: for each
+      *park candidate* (step 1's parked term below: the number of each feed comment one of whose
+      subjects carries `owner-todo` or `blocked`, and each such subject; each number once), the
+      timeline of `gh api --paginate --slurp repos/jacobdam/jpdf3/issues/<n>/timeline?per_page=100`
+      (every page), trimmed to its `labeled` events of `owner-todo` or `blocked` and the
+      `commented` events whose `user.login` is `jacobdam` and whose body starts
+      `🤖 jpdf-agent picked up <token>`, rebuilt as that line alone (`<token>` up to the first
+      whitespace, kept only when it is printable ASCII without `"` or `\`), each `created_at`
+      checked to be `YYYY-MM-DDTHH:MM:SSZ`, written as `[{"number":N,"events":[…]}, …]`.
+      With no candidate it is `[]` and no command runs; when input 1, 5 or 6 doesn't parse it
+      is `[]` too, so the step that reads that input reports the error as before. Required with
+      `--from`; there, events other than `labeled` and `commented` are ignored, and a
+      `commented` event counts only with `user.login` `jacobdam`. Live, a failed call is exit 2
+      and a page or kept event that doesn't parse is exit 1.
 
   `issues.json` (input 6) also reads `body`, `milestone` and `createdAt` (step 11's rerun,
   ADR 0015):
@@ -200,8 +215,31 @@ red (step 2, input 22).
        the floor (earlier ones need no reply, TICK §0), whose URL appears in no open PR body
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
        `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
-       pick it first every run; the design-window session posts both replies). Oldest
-       `created_at` first, then by URL;
+       pick it first every run; the design-window session posts both replies), and that is
+       not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL. *Parked:* the
+       comment's URL is `https://github.com/jacobdam/jpdf3/issues/<n>#…` or `…/pull/<n>#…`;
+       input 23 holds, for `<n>`, an owner-account reply whose body starts `🤖 jpdf-agent picked
+       up <its URL>` (exact, followed by whitespace or the end: a session took it); one of its
+       *subjects*, `<n>` and the issue that an agent PR numbered `<n>` links (*Linked issue*),
+       carries `owner-todo` or `blocked` now (an open issue's labels in `issues.json`, else an
+       open agent PR's in `prs.json`), and the newest `labeled` event in input 23 of a label it
+       carries is later, to the second, than the comment's newest `picked up` reply (the picking
+       session parked it, not a label that was already there: a session that dies after the
+       pick-up leaves the item to rule a); and no feed comment whose own subjects include that
+       subject has a `created_at` at or after that event. The comment itself is such a feed
+       comment, so it is parked only when that label was added after it; any later owner comment
+       on the issue, or on a PR that links it, brings every item there back. GitHub writes no
+       `labeled` event when a carried label is added again, so a session that ends waiting on
+       the owner while the label is already on removes it and adds it again (TICK §2 rule a). So
+       an item whose session ended "waiting on owner" (TICK §0: it adds `owner-todo`, or
+       `blocked`) waits for the owner instead of being picked by every session (#510's 25
+       records-only PRs on 2026-11-29). A label already on the subject when the item was picked
+       up (a design PR's window `owner-todo`, TICK §8 step 5; an answered Design question's)
+       parks nothing until it is added again. Each parked comment at or after the floor, other
+       than an approval step 3 takes, gets a `Notes:` line `owner item <url> left out of rule a:
+       #<s> was labeled <label> at <time>, after the item and its picked up reply, with no owner
+       text since; new owner text on #<s> or its PR brings it back (#667)`. Removing the label
+       (the owner's part done, TICK §0) also brings it back;
      - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
        `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
        (both exact, as above; a reply for a comment on the issue doesn't count)
@@ -634,11 +672,22 @@ never 2 (no command ran).
   and if it was the newest, the issues it judged count as new again: the exposure the once-a-day
   bound had (one more Planner run that day). Issues the Planner files during its own run, after
   its record's minute, are new for the next run; that costs at most one rerun, inside the cap.
+- Parked items (#679): one timeline call (all pages) per park candidate, at most two per
+  feed comment and in practice one or two a run (an owner item on an issue labeled
+  `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
+  labels and `picked up` replies are kept. A subject's labels come from `issues.json` (open
+  issues) or `prs.json` (agent PRs): a comment on an issue whose label is on its PR only (a PR
+  labeled `owner-todo` that links the issue) is not parked, nor one on an owner PR (untagged,
+  not in `prs.json`'s agent PRs): the old behavior, picked again. New owner text is read from
+  the feed, which lists unhandled items only, so an owner comment already answered with a
+  "done:" reply no longer brings the older item back; the session that answered it saw the
+  older item too. An owner edit of an old comment keeps its `created_at`, so it doesn't count
+  as new text.
 - No loop runs on a count from the input except over the parsed lists themselves.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
-  narrows it (floor, done: replies, in-flight PRs). A done: reply counts only from the owner
+  narrows it (floor, done: replies, in-flight PRs, parked items). A done: reply counts only from the owner
   account and only with the exact URL followed by whitespace or the end, so a reply for
   `…/issues/1234` never handles `…/issues/123`. A stranger can't hide an instruction: their
   comments are not owner replies, and a PR counts as in flight only when it is a tagged PR
@@ -653,6 +702,17 @@ never 2 (no command ran).
   links then waits on it, as it would on a held PR: an owner issue or comment it names (step
   1), and any other issue it closes, a `crash` or `security` one included (in flight, steps 4
   to 10). An open PR with a skip label already does the same, so nothing new is exposed.
+- **Parked items** (#679). Parking only holds back step 1, and only for an item a session
+  already picked up (an owner-account reply with the exact URL, as for done: replies) whose
+  subject carries a skip label set after the owner wrote; new owner text or removing the
+  label undoes it. The labels can be set by the agent account (above), so a session that
+  labels an item's issue wrongly hides that item until the owner writes again, as a skip label
+  already hides an owner issue; the `Notes:` line names each parked item, and `cargo xtask
+  status` shows the label. A stranger can't park an item: the `picked up` reply counts only
+  from the owner account, and the labels need write access. Input 23's commands take the
+  number from the comment's URL only after it parsed as ASCII digits, so no text reaches
+  `gh`'s arguments; only fixed label names and the checked URL token are written back, so the
+  trimmed text is JSON without escaping.
 - **Nightly runs and findings** (#638). The jobs input's commands take the run id from
   `runs.json` and the job id from the run's jobs only after `number` checked each is all
   digits, so no text reaches `gh`'s arguments. Step 2's exception reads GitHub's job names
@@ -996,6 +1056,28 @@ of inputs where no step before 11 applies (→ `planner`):
   `area:Engine`, `engine`, `area: engine`, `area:`), a product issue each step 10 filter drops,
   and areas.toml deciding the kind; malformed `pr-files.json`, `all-issues.json` and
   `areas.toml` exit 1, also when step 1 picks;
+- parked items (#679), `step1_leaves_out_a_parked_owner_item`: the #510 sequence of
+  2026-11-29 (the comment at 02:02:56, its picked up reply at 03:08:32, `blocked` and
+  `owner-todo` added at 03:22:58, PR #551 failing) gives `planner`, with the Notes line; the
+  same without its timeline picks it (the loop); either label alone parks it. Near misses
+  (picked): a picked up reply after the label or at its second (one second before it: parked),
+  a second reply after the label; a label carried since before the pick-up (parked once it is
+  removed and added again after it); the label removed (`unlabeled` events, the label gone);
+  no picked up reply, one for another URL, for the URL with a digit added or by
+  another login, the reply on the PR's timeline instead of the issue's; the label not carried
+  (`ready`, `deferred`), carried but added before the comment, and an old `blocked` event when
+  only `blocked` is carried (parked again once the newer `owner-todo` is carried too); the
+  comment at the label's second (picked) and one second before it (parked); owner text on the
+  issue or on its PR at or after the label (the older item picked), one second before it
+  (that text picked) and on another issue (that text picked). A comment on the PR is parked
+  by the label on its linked issue or on the PR itself, not with neither; a comment on the
+  issue with the label on its PR only is picked. `parked_json_malformed_exit_1`: each
+  malformed shape and a missing file exit 1; an unknown event kind is ignored. Unit tests in
+  `xtask/src/next_session/parked.rs`: the URL number (issues, pull, other repo, no anchor,
+  non-digits, overflow), the candidates (a PR comment with its PR and linked issue labeled
+  gives two numbers, also when only the issue is; repeated numbers once; none unlabeled) and
+  the trimmed timeline (kept events, every dropped kind, two pages,
+  each parse error);
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,
