@@ -955,7 +955,7 @@ specs/tooling/design-technical.md.
 ## 9. PLANNER session (ADR 0011 §1; specs/tooling/next-session.md steps 8 and 11)
 Picked as `planner due` (step 8), `planner` (step 11) or `planner new-issues` (step 11, a rerun
 on a day the Planner already ran, for issues filed after its newest run, ADR 0015; the `Rule:`
-line lists them, and steps 1a, 1b, 2 and 2b are what they need). The Planner makes the current
+line lists them, and steps 1a, 1b, 2, 2b and 2c are what they need). The Planner makes the current
 milestone's backlog workable; it is **the only gate into `ready`** besides the owner. Other
 sessions file Worker issues (a split's parts, review deferrals, discoveries, a design ADR's
 tasks) without `ready`, and the next Planner run adds it. Issues for the design queue (`design`
@@ -1011,6 +1011,17 @@ gate them.
    read as step 2 says) for another milestone doesn't stop either move: ADR 0009's placement
    wins (ADR 0019 clause 3, term 3), and the move's comment names the pick, with the owner
    comment's URL, for the owner.
+
+   **Guard the path while it is latent** (every run, reruns included): for each latent high
+   kept deferred above, find the open issues whose PR would first make the named failure path
+   reachable (for #146, the first issue that decodes a stream on the `jpdf-cli` path). Give each
+   one a `Depends on:` entry naming the issue that fixes the high (the high itself, or the issue
+   its body or deferral comment names as its fix), unless its line already names it, and post a
+   tagged comment on that issue: `🤖 jpdf-agent Depends on #<fix>: it makes latent #<high>
+   reachable (§9 step 1a)`. When no open issue adds the path yet, say so in the high's entry
+   in `ops/QUEUE.md`'s `## Deferred` section; the run that files such an issue (step 4a, or a
+   later run's step 2 on an issue another session filed) gives it the line. A high is latent
+   only while no PR can merge the path before its fix: this is what keeps it so.
 1b. **Design tasks** (owner, #478; every run, reruns included): the owner can merge or close a
    `design` PR with GitHub's buttons, which no session sees (§8 step 5). List the PRs labeled
    `design` merged or closed in the last 14 days
@@ -1029,7 +1040,13 @@ gate them.
    `blocked`, `deferred`, `design` or `design-pending`, add `ready` when it is workable: its
    scope says what is done, it fits the §0 sizing rule (else split it into numbered parts first,
    each a sub-issue of it, §0, and ready part 1), and every prerequisite is an issue named on its `Depends on:` line (file a
-   missing one). An umbrella whose remaining work is in other issues gets no `ready` (rule i).
+   missing one). **A split keeps every deliverable:** before any part gets `ready`, post a
+   tagged comment on the split issue whose first line is `🤖 jpdf-agent Split map:` and that
+   lists each deliverable of its body (code, each kind of test, fuzz target, spec, ADR or
+   rationale text, owner step) with the part that carries it; add any that no part carries to
+   a part's body first. Check the same for a split another session made (§0) before you ready
+   its parts: no `Split map:` comment, or a deliverable without a part, and you write or fix
+   the map. An umbrella whose remaining work is in other issues gets no `ready` (rule i).
    Remove `in-progress` from a dead claim (no open PR links it and no worktree is on its branch),
    and `ready` from an issue that no longer qualifies. **Milestone moves** (ADR 0011 §1): an
    umbrella whose remaining work is only in issues of later milestones moves to the latest of
@@ -1085,6 +1102,32 @@ gate them.
    alone doesn't name the parent: §8 output 2's design issue carries one too and is not a part,
    and an escalated PR's tasks name the escalated issue there. A part that already has another
    parent stays where it is; note it in the journal.
+2c. **Fold and order** (every run; a `planner new-issues` rerun compares its new issues with
+   the milestone's open ones). Compare the milestone's open issues pairwise, by their text and
+   the files and spec sections they name:
+   - **Fold** issue B into issue A when B's work is part of A's (a duplicate, an item A already
+     lists, a deferral or nit on a file A changes, or a test that pins the behavior A's fix
+     changes), so that doing B alone would mean a second PR through the same code or a
+     conflict with A. Copy B's scope into A's body under a line `Folded in: #B` (kept verbatim,
+     with B's labels that matter: `security`, `sev:*`, `crash`, `human`), then close B as not
+     planned with a tagged comment whose first line is `🤖 jpdf-agent Folded into #A (<why>)`.
+     An issue that is cross-cutting (a list whose items belong to several issues, like a
+     test-strength audit) is folded item by item: each item goes to the issue that changes
+     its file, and a leftover item stays in B, which then lists only those. Never fold away an
+     untagged owner issue, an owner pick (step 2), an `owner-todo` or `design` issue, or one
+     with an open PR or a live claim; fold into it instead, or leave both and note the overlap
+     in each with a tagged comment. A fold into a strict-lane issue makes the folded work
+     strict (§4 Lanes). A fold never makes A break the §0 sizing rule: then order them instead.
+   - **Order** A before B when both change the same files or rules and B's text would be
+     wrong, or need redoing, if A merged after it (for example, a report that lists every
+     tolerance on main, before the issues that add or change tolerances): add A to B's
+     `Depends on:` line with a tagged comment saying why. Don't create a cycle.
+   - **Stale text**: when an issue names an issue, PR, file or milestone that has since changed
+     (a dependency closed elsewhere, a milestone line contradicted by its milestone), fix the
+     body or post a tagged comment correcting it.
+
+   This step is an exception to step 2's "Close nothing": it closes only folded issues, each
+   with its `Folded into` comment. List each fold and order in `ops/QUEUE.md` (step 5).
 3. **Design ahead** (ADR 0011 §6), when the milestone has no plan yet (`planner due` names it):
    list the cross-cutting concerns the milestone introduces (M2's image decoding: memory,
    untrusted input, threading, the CLI) and, for each with no `docs/PRINCIPLES.md` entry, file a
@@ -1190,7 +1233,7 @@ gate them.
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
    (the scheduler's step 8 reads it from main), a `Planned:` line with the date, the ready list
    in step 10's order (lowest number first, dependencies closed; product issues first while the
-   work mix is below 70%), the issues waiting on a dependency, the ones not workable and why, the
+   work mix is below 70%), the issues waiting on a dependency, the ones not workable and why, step 2c's folds and orders, the
    critical path to the milestone's gate, the design-ahead list, the open `deferred` issues
    with their `Undefer when:` conditions (step 1a's `## Deferred without a condition` section
    when it lists any), and the work mix (the brief's
@@ -1215,7 +1258,7 @@ gate them.
    the guard forbids): if the undo reopens `Mn`, file a separate issue `Delete tag mN` with
    `owner-todo` in the reopened milestone `Mn`, so step 4 waits for it (when `Mn` stays closed
    the tag stands, and a finding that names it is in the `discovery` issue); the owner closes it, or the next Planner does once `git ls-remote --tags origin mN`
-   prints nothing (the one exception to step 2's "Close nothing"). The retro the tag triggers
+   prints nothing (an exception to step 2's "Close nothing", like step 2c's folds). The retro the tag triggers
    (§2 h) still runs (an undone gate is an incident). The `discovery` issue is a Worker issue
    like any other: the next Planner gates it into `ready` through step 2, and a Worker closes
    it, by a PR's `Closes #N` when a finding needs a change on main, or with a comment saying so
