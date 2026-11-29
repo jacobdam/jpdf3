@@ -1301,15 +1301,17 @@ of inputs where no step before 11 applies (→ `planner`):
   draft with and without `owner-todo`, no `design` label, held, and each skip label on the
   PR or its issue; a merged, closed or untagged PR is no route, so those stay plain).
   `step1_routed_prs_follow_step3` runs it for: green (no pick); no checks, no `ai-review`,
-  a failing check, a conflict (picked); a skip label on the PR, `needs-design`, an `owner/` branch, held (no
-  pick); each skip label on the linked issue (no pick), and none (picked); a routed PR #340
-  before an unrouted failing #339 in step 1, while step 3 alone takes #339 first.
+  a failing check, a conflict (picked); a skip label on the PR, `needs-design`, an `owner/`
+  branch, held (no pick); each skip label on the linked issue (no pick), and none (picked);
+  a routed PR #340 before an unrouted failing #339 in step 1, while step 3 alone takes #339
+  first.
   `step1_route_issue_prs`: a failing PR linking route issue #52 is picked ahead of main red,
   and the same with an untagged owner issue labeled `owner-work` as the route issue; green,
   main red is picked; the route issue labeled `owner-todo` (no pick of either); a linked issue
   that is no route leaves the comment its own pick; route issue #52 before routed PR #340, and
   #340 before route issue #400; the brief's Load list and the PR's routed note, and for a PR
-  that only links route issue #52, #52's item in its Load list (R1.6).
+  that only links route issue #52, #52's item in its Load list (#686 R1.6), and for a PR
+  with its own line for that item that also links #52, the item loaded once (#686 R2.1).
   `step1_routed_design_pr_in_its_window`: a failing design PR in its window, not a draft, its
   issue with the window's `owner-todo` (picked as the route), and as a draft (no pick).
   `step1_routed_pr_waits_for_an_unrouted_item_on_it`: an owner comment or inline review
@@ -1319,7 +1321,7 @@ of inputs where no step before 11 applies (→ `planner`):
   same comment while #52 is no route issue doesn't stop it; once the comment on the PR is
   handled the PR is picked again; a comment on route issue #321 (labeled with its window's
   `owner-todo`) whose linking design PR #320 is in its window, not a draft and failing is
-  picked at once, and without it the PR is picked (R1.3). Existing assertions that changed
+  picked at once, and without it the PR is picked (#686 R1.3). Existing assertions that changed
   with it: `step3_skips_a_pr_on_the_owners_hold` and
   `step3_skips_the_owners_own_pr_on_an_owner_branch` now expect `worker owner-routed #300` for
   the unheld, `t/` branch case (the failing PR's line routes the comment); the two #551
