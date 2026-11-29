@@ -7991,6 +7991,25 @@ fn step1_review_bodies_first() {
         picked,
         "no agent PR #41"
     );
+    // R1.1: still, an older comment on `/pull/41` itself holds it back.
+    let on41 = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7";
+    assert_eq!(
+        pick(&[feed_plus(&[feed_comment("comment", on41, BEFORE), r()])]),
+        format!("worker owner-comment {on41}"),
+        "no agent PR #41, a comment on /pull/41"
+    );
+    // R1.3: the pending owner issue #60 that failing PR #41 closes has no time in the feed,
+    // so it doesn't hold the review back (the review's session reads #60 as the PR's issue).
+    assert_eq!(
+        pick(&[feed_plus(&[feed_issue(60), r()]), p41("", "[]")]),
+        picked,
+        "owner issue #60"
+    );
+    assert_eq!(
+        pick(&[feed_plus(&[feed_issue(60)]), p41("", "[]")]),
+        "worker owner-issue #60",
+        "owner issue #60 without the review"
+    );
     // The older comment once routed (a route issue's line) or held by a green PR: the review.
     let older = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7";
     let routes_older = format!("{TAG} w\nOwner instruction: {older}");

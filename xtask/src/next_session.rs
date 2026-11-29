@@ -1677,14 +1677,18 @@ fn step1(
         .iter()
         .find(|(_, u)| u.contains("#pullrequestreview-"))
     {
-        let on_pr = parked::url_number(review).map(|n| (n, parked::subjects(n, prs)));
-        let first = on_pr.as_ref().and_then(|(_, s)| {
+        // The first pending comment on the review's subjects; the review itself when nothing
+        // older sits there (it is on its own PR), and nothing when its URL has no number.
+        let older = parked::url_number(review).and_then(|n| {
+            let s = parked::subjects(n, prs);
             comments
                 .iter()
                 .find(|(_, u)| parked::url_number(u).is_some_and(|m| s.contains(&m)))
+                .filter(|(_, u)| u != review)
+                .map(|(_, u)| (n, *u))
         });
-        return Ok(match (first, on_pr) {
-            (Some((_, older)), Some((n, _))) if older != review => {
+        return Ok(match older {
+            Some((n, older)) => {
                 notes.push(format!(
                     "owner item {review} waits behind the older {older} on PR #{n} (ADR 0020 invariant 5): a review is worked only after the older owner text on its PR"
                 ));
@@ -1696,7 +1700,7 @@ fn step1(
                     notes,
                 )
             }
-            _ => (
+            None => (
                 Some(comment_pick(
                     review,
                     "a (an owner review body without a done: reply, first in step 1: ADR 0020 invariant 5; TICK §0 replies)",
