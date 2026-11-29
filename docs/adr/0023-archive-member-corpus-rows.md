@@ -14,8 +14,8 @@ What the hosts serve (checked on 2026-11-29 with `curl` and the bucket's public 
 | | GovDocs1 | SafeDocs CC-MAIN-2021-31 |
 |---|---|---|
 | Archives | `corpora/files/govdocs1/zipfiles/000.zip` … `999.zip` (also `threads/`, `by_type/`); no per-file objects (`govdocs1/000/000003.pdf` is 404) | `corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0000.zip` …, 7 933 archives |
-| Archive size | about 285–490 MB (`000.zip` 486 762 106 bytes) | about 1.0–2.8 GB (`0000.zip` 1 266 879 273 bytes) |
-| Members | about 1 000 files of every type, about 280 PDFs (`001.zip`: 977 entries, 284 `.pdf`, largest PDF 5 032 825 bytes) | up to 1 000 PDFs (`0000.zip`: 1 000 entries, mean 1 379 189 bytes, 14 over 16 MiB, largest 130 650 770) |
+| Archive size | 149 MB to 1.6 GB, mean about 333 MB (`000.zip` 486 762 106 bytes) | about 0.94–2.64 GB (`0000.zip` 1 266 879 273 bytes) |
+| Members | about 1 000 files of every type, about 280 PDFs (`001.zip`: 977 entries, 284 `.pdf`, largest PDF 5 032 825 bytes) | up to 1 000 PDFs (`0000.zip`: 1 000 entries, mean 1 379 189 bytes, 14 over 16 MiB, largest 130 650 770; mean of the rest about 0.9 MB) |
 | Compression | deflate (method 8); 5 of 977 stored (method 0) | deflate (method 8) |
 | Flags | general-purpose bits 1 (compression option), no data descriptor, no encryption | bit 11 (UTF-8 names) only |
 | Zip64 | none (no zip64 end-of-central-directory locator) | none |
@@ -39,23 +39,31 @@ since nobody publishes per-file hashes.
    - `data` is the absolute offset of the member's compressed bytes in the archive (past its
      local file header), `csize` their length, `method` 0 (stored) or 8 (deflate). The member
      name is provenance only; fetch reads it for nothing but validation (printable ASCII, no
-     `;`, `#`, `/..` or leading `/`, at most 255 bytes).
+     `;` or `#`, no leading `/`, no `..` path segment, at most 255 bytes).
+   - At parse time `csize` ≥ 1 and `data` ≥ 30 (a local file header comes first), `size` and
+     `csize` within item 3's bounds, and `data + csize` must not overflow `u64`; any other
+     row is a manifest error, so fetch never computes a range from it.
    - The form is chosen by host, so it is never ambiguous: a row whose host is an archive
      host (item 4) must carry the `#zip=` fragment, split at the URL's last `#`, and a row on
-     any other host must not. The fragment is never sent: fetch requests the URL before it.
+     any other host is never read as one: its `#` stays part of the path, percent-encoded at
+     fetch as today (the committed `regress.tsv` has `.../test/pdfs/empty#hash.pdf`). The
+     fragment is never sent: fetch requests the URL before it.
    - The judge's own reader takes three columns and would fetch the whole archive for such a
      row. It never reads `regress` or `wide` (the judge fetches `smoke` and the sealed tier
      only, through `ops/judge/fetch_corpus.py`; `cargo xtask nightly` fetches `regress` through
      the `jpdf_corpus` library), so the judge compatibility claim of
      specs/tooling/corpus.md item 2 becomes "for rows without a fragment".
 2. **Fetch reads one range, parses no zip structure.** For an archive row, `fetch` runs the
-   same hardened `curl` as today plus `--range <data>-<data + csize - 1>` (checked
-   arithmetic), copies at most `csize + 1` bytes (a server that ignores the range and sends
+   same hardened `curl` as today with `--max-filesize <csize>` in place of `<size>` (a
+   deflated member can be longer than its output: GovDocs1's `990.zip` has 103 such
+   members) plus `--range <data>-<data + csize - 1>`, copies at most `csize + 1` bytes (a server that ignores the range and sends
    the whole archive is cut there and is an integrity failure), then:
    - `method=0`: `csize` must equal `size`; the bytes are the file;
    - `method=8`: the bytes go through `jpdf_traits::Inflate` with `FlateFormat::Raw` and
-     `max_output_bytes = size`; the stream must end (`DecodeStatus` complete, no trailing
-     bytes past its end) and the output must be exactly `size` bytes;
+     `max_output_bytes = size`; the stream must end (`DecodeStatus` complete, not truncated)
+     and the output must be exactly `size` bytes. The trait reports no count of input
+     consumed, so bytes after the final block are not detected; the blob id of the output is
+     what the check rests on;
    - then the blob id is checked and the file renamed into place, as for any row.
    Every failure there is an integrity failure (no retry), like a wrong hash today. The
    member's CRC-32 is not checked: the blob id covers the same bytes and more.
@@ -65,18 +73,21 @@ since nobody publishes per-file hashes.
 3. **Limits.** An archive row has `size` ≤ 16 MiB (the regress per-file cap of item 3, now
    for both tiers) and `csize` ≤ 16 MiB + 64 KiB (deflate's worst-case expansion of 16 MiB is
    about 1.3 KiB; stored members need `csize = size`). One job holds at most `csize + 1` input
-   bytes plus `size` output bytes, so 32 jobs stay under 1.1 GiB. `data + csize` must not
-   overflow `u64`. Members over 16 MiB (14 of 1 000 in SafeDocs `0000.zip`) are not sampled;
+   bytes plus `size` output bytes, so 32 jobs stay under 1.1 GiB. Members over 16 MiB (14 of 1 000 in SafeDocs `0000.zip`) are not sampled;
    that bias is recorded in the source's header line.
 4. **Allowed hosts.** The archive hosts are `digitalcorpora.s3.amazonaws.com` only; the git
    hosts stay `raw.githubusercontent.com` and `gitlab.freedesktop.org`. `downloads.digitalcorpora.org`
    is not added: it only redirects. A later host joins either list only through an ADR.
 5. **Build hashes each member once.** `build` is the only code that parses zip structures,
    and it treats them as hostile input with its own bounded reader (no zip crate):
-   - per archive, one ranged read of the tail: the end-of-central-directory record (no
-     zip64 locator, else the archive is an error), a central directory of at most 2 MiB and
-     65 535 entries, every offset and length checked against the archive's length (from the
-     `Content-Range` total) with checked arithmetic;
+   - per archive, one ranged read of the last 65 557 bytes (22 plus the longest comment):
+     the end-of-central-directory record is the one whose signature sits exactly where its
+     comment length makes it end at the archive's length (from the `Content-Range` total),
+     never the first `PK\x05\x06` a backwards scan meets; no zip64 locator before it (else
+     the archive is an error); its central directory must end exactly at the record's offset
+     (`cdoff + cdsize`, checked arithmetic), hold at most 2 MiB and 65 535 entries, and is
+     read with a second ranged read when the tail doesn't contain it; every entry's offset
+     and length is checked against the archive's length;
    - members that are directories, encrypted (bit 0), use a data descriptor (bit 3), use
      another method, or have a name the row form refuses are skipped and counted in the
      source's header line, never guessed at;
@@ -101,19 +112,29 @@ since nobody publishes per-file hashes.
 7. **The `wide` shards.** Shard `wide-NNNN` (`NNNN` from `0001`, four digits) takes the SafeDocs
    archives numbered `64 × (NNNN − 1)` to `64 × NNNN − 1` that are **not** regress archives
    (item 6: not divisible by 80), all their members within item 3's bounds, minus every blob
-   id already in `regress` or an earlier shard. That is about 63 000 files per shard (PLAN's
+   id already in `regress` or an earlier shard. That is about 62 000 files per shard (PLAN's
    50–100k), disjoint from `regress` by construction and by blob id. SafeDocs' 7 933 archives
-   give 124 shards, about two and a half years at one new shard a week, so the rotation is "the next
+   give 124 shards, about 2.4 years at one new shard a week, so the rotation is "the next
    shard number". Each shard's manifest is `tools/corpus/manifests/wide/NNNN.tsv` (about
-   10 MB of rows, under the 32 MiB manifest cap); only the shards in use are committed (the
+   14 MB of rows at about 220 bytes each, under the 32 MiB manifest cap); only the shards in use are committed (the
    first one in part 4, #653). The fixed tier table gains the `wide-NNNN` pattern, which maps
    to that path only; there is still no sealed entry (CONSTITUTION 13), and a tier name is
    still parsed, never a path.
-8. **Sizes and cost.** A shard is about 87 GB to hash once at build and to download at each
-   run (63 000 × 1.38 MB mean); a regress build reads about 15 000 members once
-   (about 11 GB for SafeDocs' 7 700 at its mean size, plus GovDocs1's 7 000) plus 200 central
-   directories (about 20 MB). The weekly shard run (#583) owns
-   its schedule and machine; nothing here runs on a PR.
+8. **Sizes and cost** (estimates from the members kept under item 3, about 0.95 MB mean in
+   SafeDocs and about 0.55 MB in GovDocs1). A shard is about 60 GB to hash once at build and
+   to download at each run; a regress build reads about 14 750 members once (about 7.3 GB of
+   SafeDocs and 3.9 GB of GovDocs1) plus 200 archive tails and central directories (about
+   35 MB). The weekly shard run (#583) owns its schedule and machine; nothing here runs on a
+   PR.
+9. **The nightly runs a fixed part of `regress`.** The nightly (`project-nightly` in
+   .github/workflows/ci.yml) runs on a hosted runner with a fresh cache (specs/tooling/nightly.md
+   item 3) and a 240-minute limit, so it can't download the whole tier (about 11.6 GB) every
+   night. `cargo xtask nightly`, which is agent-owned, takes every git row and the archive
+   rows whose blob id, read as a 160-bit number, is divisible by 7: about 2 100 files,
+   about 1.6 GB, the same files every night so the night-to-night diff stays meaningful. The
+   whole tier (`--all-regress`, or the flag part 3 names) runs weekly with the shard run, on
+   the machine #583 chooses. Part 3 (#652) implements the selection and measures the nightly's
+   time; if it doesn't fit, it lowers the share (a larger divisor) and says so in the spec.
 
 ## Alternatives considered
 - **Download whole archives and extract.** The regress sample would need about 200 archives
@@ -142,11 +163,13 @@ since nobody publishes per-file hashes.
 - Part 2 (#651) adds the row form, the ranged fetch and the host list (depends on #446 for
   the `Inflate` adapter); part 3 (#652) the build reader, the pins and the regress sample;
   part 4 (#653) the shards and the tier pattern; part 5 (#654) the OSS-Fuzz and CVE sources.
-- specs/tooling/corpus.md item 2's "either tool can fetch either manifest" and item 4's host
-  list change with part 2; until then the spec describes main, and its Planned section cites
-  this ADR.
-- The `regress` nightly download grows from 438 MB to well over 11 GB on a cold cache; warm
-  caches keep the files (item 6 of the spec: a present file with the right size and blob id
-  is not downloaded again).
+- specs/tooling/corpus.md changes with part 2 in item 2 ("either tool can fetch either
+  manifest"), item 4 (the host list), Limits (fetch memory per job: about 32 MiB, item 3,
+  not the 64 KiB buffer), Security "Integrity" (archive rows' ids are computed by `build`,
+  not taken from a pinned git tree: the residual risk under Alternatives) and Security
+  "CONSTITUTION 8–11" (tools/corpus then depends on `jpdf-traits` and `jpdf-backends`); until
+  then the spec describes main, and its Planned section cites this ADR.
+- The nightly's cold download grows from 438 MB to about 2 GB (item 9); the whole tier is
+  about 11.6 GB and runs weekly.
 - A file that turns up a bug is minimized and kept in `regress` (PLAN §6.1) by the usual
   `tests/regress/` route; archive rows don't change that.

@@ -105,9 +105,13 @@ Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the
 above stay true until each part lands:
 - archive-member rows (`<archive URL>#zip=<member>;data=<offset>;csize=<bytes>;method=<0|8>`)
   on the archive host `digitalcorpora.s3.amazonaws.com`, fetched with one ranged request and
-  `jpdf_traits::Inflate`, with no zip parsing in `fetch` (ADR 0023 items 1 to 4; #651);
+  `jpdf_traits::Inflate`, with no zip parsing in `fetch` (ADR 0023 items 1 to 4; #651); with
+  it, item 2's judge-format claim, item 4's host list, Limits (fetch memory per job) and
+  Security ("Integrity", "CONSTITUTION 8–11") change as ADR 0023's Consequences list;
 - `build` reading archive central directories with its own bounded reader, pinned archives,
-  and the GovDocs1/SafeDocs sample that brings `regress` to about 20k (items 5 and 6; #652);
+  and the GovDocs1/SafeDocs sample that brings `regress` to about 20k (items 5 and 6; #652),
+  of which `cargo xtask nightly` runs a fixed part each night and the whole tier weekly
+  (item 9; #652);
 - the `wide-NNNN` shards from SafeDocs, disjoint from `regress`, under
   `tools/corpus/manifests/wide/` (item 7; #653);
 - OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
