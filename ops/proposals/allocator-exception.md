@@ -466,7 +466,8 @@ on main. One PR with everything would be judged by today's policy and fail (the 
 Between the two PRs, an agent PR could create `crates/jpdf-alloc` without `sys.rs` (it can't
 add `sys.rs`, which is protected from PR 1 on). It gets nothing from the exception: its `lib.rs`
 can only mount `safe.rs` and `sys.rs`, and every other Rust file it adds, `src/sys/mod.rs`
-included, must forbid `unsafe_code`, so no hand-written `unsafe` compiles in it.
+included, must forbid `unsafe_code`, so no hand-written `unsafe` compiles in it beyond the
+#554 hole every crate has.
 
 ## Test plan
 
