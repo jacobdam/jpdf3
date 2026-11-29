@@ -278,7 +278,9 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field).
        label off with no comment (the state is the alarmed one again), the item is picked as
        before #680 and no second note is posted until its state changes; an alarm session that
        dies before posting leaves the same. So an unchanged item costs two sessions before the
-       owner is asked, once per state, instead of #510's 25;
+       owner is asked, once per state, instead of #510's 25, unless the alarm session dies
+       before posting: then the owner is not asked until the state changes (the log can't tell
+       a dead alarm from one whose label parked nothing);
      - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
        `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
        (both exact, as above; a reply for a comment on the issue doesn't count)

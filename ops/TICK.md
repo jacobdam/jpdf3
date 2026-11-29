@@ -595,9 +595,10 @@ session.
   ("`ai-review` success posted on this commit, auto-merge on", "parked for the owner"). Only a
   session without a work PR (a Planner run with nothing to change in `ops/QUEUE.md`, a "done:"
   reply, an `owner-todo` update, a discovery issue closed by a comment, §9 step 6) opens a
-  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an `owner-repeat` pick (§2 rule a; its pick log line is its record: no
-  scheduler term or metrics join reads its journal, whose work mix leaves `worker owner-…`
-  records out anyway) or a scheduler exit 2 writes no record at all.
+  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an
+  `owner-repeat` pick (§2 rule a; its pick log line is its record: no scheduler term or
+  metrics join reads its journal, which the work mix leaves out anyway, `worker owner-…`) or
+  a scheduler exit 2 writes no record at all.
 - **Journal:** one new file per session, `ops/journal/YYYY-MM-DD/HHMM-<slug>.md` (UTC date and
   start time of the entry, `<slug>` = issue or PR number plus a word or two, e.g.
   `2132-279-retro.md`); never edit another session's file. Separate files don't conflict when
