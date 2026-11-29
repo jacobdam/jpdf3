@@ -245,6 +245,32 @@ def main() -> None:
            b.append(SYS, 'const S: &str = "extern mod include! macro_rules! #[path asm! no_mangle";\n'))
     passes("banned tokens inside longer words (near miss)",
            b.append(SYS, "fn external_module_paths() { let linked = 0; let _ = linked; }\n"))
+    # #632 CX.8: whitespace or a comment before a macro's bang still names the macro.
+    spaced = [
+        ('core::arch::global_asm !("");\n', "global_asm !"),
+        ('fn a() { core::arch::asm /* c */ !(""); }\n', "asm !"),
+        ('include\n!("x.txt");\n', "include !"),
+        ('const T: &str = include_str ! ("x.txt");\n', "include_str !"),
+        ("macro_rules !m { () => {}; }\n", "macro_rules !"),
+    ]
+    for text, token in spaced:
+        fails(f"banned in sys.rs, spaced bang: {token!r}", b.append(SYS, text),
+              f"`{token}` is not allowed in the allocator exception")
+    passes("a `!=` after a macro's name (near miss: not a bang)",
+           b.append(SYS, "fn c(asm: u8, include: u8) -> bool { asm != 0 && include !=0 }\n"))
+    # #632 AS.2: a string literal holding `//` or `/*` hides no code from the form check.
+    fails("unsafe after a \"//\" string", b.append(SYS, 'fn h(p: *mut u8) { let _s = "//"; unsafe { p.write(0) } }\n'),
+          "`unsafe` here is not the GlobalAlloc impl")
+    fails("extern between \"/*\" and \"*/\" strings",
+          b.append(SYS, 'fn d() { let _a = "/*"; }\nextern "C" {}\nfn e() { let _b = "*/"; }\n'),
+          "`extern` is not allowed in the allocator exception")
+    # Edition 2021 reads one raw C string; editions 2015 and 2018 read cr#, the string "a", then code.
+    fails("extern that only the 2015/2018 view sees as code",
+          b.append(SYS, 'const C: &core::ffi::CStr = cr#"a" extern "#;\n'),
+          "`extern` is not allowed in the allocator exception")
+    fails("unsafe after a raw string holding a quote",
+          b.append(SYS, 'fn h(p: *mut u8) { let _s = r#"a"//"#; unsafe { p.write(0) } }\n'),
+          "`unsafe` here is not the GlobalAlloc impl")
 
     # unsafe forms outside the allowed three.
     forms = [
@@ -280,6 +306,11 @@ def main() -> None:
     passes("150 lines of code with a multi-line comment and string", b.append(SYS, multi))
     fails("151 with a multi-line comment and string", b.append(SYS, multi + "const _: () = ();\n"),
           "151 lines of code, over")
+    # Edition 2021 reads cr"\" as a raw C string, so the block's three lines are code (151 lines;
+    # its unterminated last string stays code); editions 2015 and 2018 read cr and then a string
+    # that ends on the last line, leaving two (150). The larger count decides.
+    views = pad[2 * len("const _: () = ();\n"):] + 'const C: &core::ffi::CStr = cr"\\";\nconst _: () = ();\n";\n'
+    fails("151 lines of code in one of the two editions' views", b.append(SYS, views), "151 lines of code, over")
     n = len(sys_src.splitlines())
     fails("a bad token after a multi-line comment is reported at its line",
           b.append(SYS, "/* a\nb\nc */\nmod m {}\n"), f"{SYS}:{n + 4}: `mod` is not allowed")
