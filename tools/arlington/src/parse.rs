@@ -180,11 +180,11 @@ fn parse_row(line: &str) -> Result<KeyDef, String> {
     })
 }
 
-fn is_ident(s: &str) -> bool {
+pub(crate) fn is_ident(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn version(s: &str) -> Result<Version, String> {
+pub(crate) fn version(s: &str) -> Result<Version, String> {
     Version::parse(s).ok_or_else(|| format!("{s:?} is not a PDF version (1.0–1.7, 2.0)"))
 }
 
