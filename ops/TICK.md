@@ -1013,15 +1013,20 @@ gate them.
    comment's URL, for the owner.
 
    **Guard the path while it is latent** (every run, reruns included): for each latent high
-   kept deferred above, find the open issues whose PR would first make the named failure path
-   reachable (for #146, the first issue that decodes a stream on the `jpdf-cli` path). Give each
-   one a `Depends on:` entry naming the issue that fixes the high (the high itself, or the issue
-   its body or deferral comment names as its fix), unless its line already names it, and post a
-   tagged comment on that issue: `🤖 jpdf-agent Depends on #<fix>: it makes latent #<high>
-   reachable (§9 step 1a)`. When no open issue adds the path yet, say so in the high's entry
-   in `ops/QUEUE.md`'s `## Deferred` section; the run that files such an issue (step 4a, or a
-   later run's step 2 on an issue another session filed) gives it the line. A high is latent
-   only while no PR can merge the path before its fix: this is what keeps it so.
+   kept deferred above whose fix is another issue (one its body or deferral comment names as
+   its fix, such as #517 for #146), find every open issue whose PR could make the named
+   failure path reachable (for #146, any issue that decodes a stream on the `jpdf-cli` path).
+   Give each one a `Depends on:` entry naming the fix, unless its line already names it or the
+   entry would close a cycle (the fix depending, directly or through others, on that issue),
+   and post a tagged comment on it: `🤖 jpdf-agent Depends on #<fix>: it makes latent
+   #<high> reachable (§9 step 1a)`. An untagged owner issue gets only that comment, never a
+   body edit (CONSTITUTION 1), and so does an issue whose cycle stops the entry; list both in
+   the high's entry in `ops/QUEUE.md`'s `## Deferred` section, for the owner. A high that is
+   its own fix needs no entry: its `Undefer when:` already names the issue that adds the path
+   (ADR 0009). When no open issue adds the path yet, say so in the high's entry; the run that
+   readies such an issue (step 2, whoever filed it) gives it the entry. This orders picks, not
+   merges: an issue that already has an open PR or a live claim gets the tagged comment on
+   the PR too, and the high's entry names it.
 1b. **Design tasks** (owner, #478; every run, reruns included): the owner can merge or close a
    `design` PR with GitHub's buttons, which no session sees (§8 step 5). List the PRs labeled
    `design` merged or closed in the last 14 days
@@ -1108,23 +1113,35 @@ gate them.
    - **Fold** issue B into issue A when B's work is part of A's (a duplicate, an item A already
      lists, a deferral or nit on a file A changes, or a test that pins the behavior A's fix
      changes), so that doing B alone would mean a second PR through the same code or a
-     conflict with A. Copy B's scope into A's body under a line `Folded in: #B` (kept verbatim,
-     with B's labels that matter: `security`, `sev:*`, `crash`, `human`), then close B as not
-     planned with a tagged comment whose first line is `🤖 jpdf-agent Folded into #A (<why>)`.
+     conflict with A. Both must be agent-filed issues that no one is working on: never fold
+     away, or into, an untagged owner issue, a tagged issue labeled `human` (filed on the
+     owner's behalf), an owner pick (step 2), an issue labeled `owner-todo`, `design`,
+     `deferred`, `blocked`, `security`, `crash` or `sev:*`, or one with an open PR or a live
+     claim; for those, post a tagged comment on each naming the overlap, and order them
+     (below) where that applies. A fold, in this order:
+     1. Edit A's body: add B's scope under a line `Folded in: #B`, with B's own `Depends on:`
+        line left out of the copy (a line starting `Depends on:` is read by the scheduler),
+        and add each issue B depended on, other than A, to A's `Depends on:` line unless the
+        entry would close a cycle (then don't fold).
+     2. In every open issue whose `Depends on:` line names B, replace #B with #A (a body edit
+        on an agent-filed issue; on an untagged owner issue, don't fold).
+     3. Close B as not planned with a tagged comment whose first line is
+        `🤖 jpdf-agent Folded into #A (<why>)`.
+
      An issue that is cross-cutting (a list whose items belong to several issues, like a
-     test-strength audit) is folded item by item: each item goes to the issue that changes
-     its file, and a leftover item stays in B, which then lists only those. Never fold away an
-     untagged owner issue, an owner pick (step 2), an `owner-todo` or `design` issue, or one
-     with an open PR or a live claim; fold into it instead, or leave both and note the overlap
-     in each with a tagged comment. A fold into a strict-lane issue makes the folded work
-     strict (§4 Lanes). A fold never makes A break the §0 sizing rule: then order them instead.
+     test-strength audit) is folded item by item: each item goes to the issue that changes its
+     file, and B keeps the leftover items (B closes only when none is left). If either issue
+     is in the strict lane (§4 Lanes), A is. A fold never makes A break the §0 sizing rule:
+     then order them instead.
    - **Order** A before B when both change the same files or rules and B's text would be
      wrong, or need redoing, if A merged after it (for example, a report that lists every
      tolerance on main, before the issues that add or change tolerances): add A to B's
-     `Depends on:` line with a tagged comment saying why. Don't create a cycle.
+     `Depends on:` line with a tagged comment saying why. Don't create a cycle. On an untagged
+     owner issue, post the comment only.
    - **Stale text**: when an issue names an issue, PR, file or milestone that has since changed
-     (a dependency closed elsewhere, a milestone line contradicted by its milestone), fix the
-     body or post a tagged comment correcting it.
+     (a dependency closed elsewhere, a milestone line contradicted by its milestone), post a
+     tagged comment correcting it; on an agent-filed issue also fix the body when the stale
+     text is a line the scheduler reads (`Depends on:`, `Designed in:`).
 
    This step is an exception to step 2's "Close nothing": it closes only folded issues, each
    with its `Folded into` comment. List each fold and order in `ops/QUEUE.md` (step 5).
@@ -1178,7 +1195,10 @@ gate them.
        owner why the close waits for it, and add `owner-todo` (once: skip an issue already
        carrying that comment and label); otherwise reopen it if it is closed, or move it back
        into `Mn` with a comment saying why (an `Ops` issue with the P9 marker
-       `🤖 jpdf-agent Pulled from Ops: Mn (exit path, §9 step 4)`).
+       `🤖 jpdf-agent Pulled from Ops: Mn (exit path, §9 step 4)`). A folded issue (step 2c:
+       closed as not planned with a `Folded into #A` comment) counts as done, not as left,
+       when #A is closed as completed by a merged PR; it is listed with that PR. If #A is
+       open, or closed otherwise, the fold is treated like any other close of that kind.
      - (d) **Other exit criteria.** Each exit criterion of the PLAN.md §8 row that
        `gates.json` doesn't measure, with evidence (a file, a run, a closed issue).
 
