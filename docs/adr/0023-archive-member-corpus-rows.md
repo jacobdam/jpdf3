@@ -84,8 +84,9 @@ since nobody publishes per-file hashes.
      the end-of-central-directory record is the one whose signature sits exactly where its
      comment length makes it end at the archive's length (from the `Content-Range` total),
      never the first `PK\x05\x06` a backwards scan meets, and more than one such candidate
-     in the tail (a fake record inside a real one's comment) is an archive error; no zip64 locator before it (else
-     the archive is an error); its central directory must end exactly at the record's offset
+     in the tail (a fake record inside a real one's comment) is an archive error; no zip64
+     locator before it (else the archive is an error); its central directory must end
+     exactly at the record's offset
      (`cdoff + cdsize`, checked arithmetic), hold at most 2 MiB and 65 535 entries, and is
      read with a second ranged read when the tail doesn't contain it; every entry's offset
      and length is checked against the archive's length;
