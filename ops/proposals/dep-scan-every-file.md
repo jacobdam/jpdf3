@@ -161,8 +161,9 @@ miniz_oxide version is flagged (#565 plans that crate).
   here, not the scan.
 - **Lexer changes.** The skip rule depends on what rustc's lexer accepts today. If a
   toolchain update stabilizes frontmatter or adds another token that can hold a backtick,
-  the rule must change with it. The audit session that updates `rust-toolchain.toml`
-  re-checks the Rust Reference's Tokens chapter against `lexes_as_rust`.
+  the rule must change with it. No check enforces this: the session that updates
+  `rust-toolchain.toml` should re-read the Rust Reference's Tokens chapter against
+  `lexes_as_rust`.
 - **Files outside every package of the graph.** `include!("/abs/path")`, or a relative path
   into a directory that isn't one of the graph's packages, such as another crate unpacked in
   the same registry cache from an older lockfile. A fresh judge runner unpacks only the
