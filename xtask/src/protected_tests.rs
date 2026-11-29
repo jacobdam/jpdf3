@@ -297,7 +297,7 @@ fn arguments(root: &Path, entries: &[Entry], opts: &Opts) -> Outcome {
 /// (ADR 0014 Enforcement level 2). A symlink is a file here: it is not followed.
 fn unlisted(root: &Path, entries: &[Entry]) -> Outcome {
     let mut files = Vec::new();
-    if let Err(e) = list(&root.join(DIR), "", 1, &mut files) {
+    if let Err(e) = list(&root.join(DIR), "", 1, &mut 0, &mut files) {
         return failed(format!("{DIR}: {e}"));
     }
     let covered = |f: &str| {
@@ -326,13 +326,25 @@ fn unlisted(root: &Path, entries: &[Entry]) -> Outcome {
     }
 }
 
-/// Appends the files under `dir` (paths relative to [`DIR`], `/`-separated) to `out`.
-fn list(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) -> Result<(), String> {
+/// Appends the files under `dir` (paths relative to [`DIR`], `/`-separated) to `out`, in name
+/// order. `seen` counts every file and directory read so far: one past [`MAX_LISTED`], or a
+/// directory at level [`MAX_DEPTH`] + 1, fails the listing.
+fn list(
+    dir: &Path,
+    rel: &str,
+    depth: usize,
+    seen: &mut usize,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(format!("deeper than {MAX_DEPTH} levels at {rel}"));
     }
     let mut names = Vec::new();
     for item in fs::read_dir(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))? {
+        *seen = seen.saturating_add(1);
+        if *seen > MAX_LISTED {
+            return Err(format!("more than {MAX_LISTED} files and directories"));
+        }
         let item = item.map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
         let name = item
             .file_name()
@@ -342,9 +354,6 @@ fn list(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) -> Result<()
     }
     names.sort();
     for name in names {
-        if out.len() >= MAX_LISTED {
-            return Err(format!("more than {MAX_LISTED} files"));
-        }
         let path = dir.join(&name);
         let rel = if rel.is_empty() {
             name
@@ -354,7 +363,7 @@ fn list(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) -> Result<()
         let meta = fs::symlink_metadata(&path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         if meta.is_dir() {
-            list(&path, &rel, depth.saturating_add(1), out)?;
+            list(&path, &rel, depth.saturating_add(1), seen, out)?;
         } else {
             out.push(rel);
         }
