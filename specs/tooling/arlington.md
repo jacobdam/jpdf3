@@ -205,8 +205,9 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - **Literals**, read by the key's type (the only type, or the entry's own type; with several
       types and one entry, by how the text looks): `null`, `true`/`false` (boolean), exact
       decimals `-?[0-9]+(.[0-9]+)?` of at most 18 digits (`Decimal { mantissa, scale }`, so no
-      float rounding; integer and bitmask keys need no fractional part), names (no whitespace,
-      no ISO 32000-2 §7.2.3 delimiter, none of `@*,;`; a name-typed key's values are names even
+      float rounding; integer and bitmask keys need no fractional part), names (printable
+      ASCII only, so no whitespace and no non-ASCII letter such as `é`; no ISO 32000-2 §7.2.3
+      delimiter, none of `@*,;'`; a name-typed key's values are names even
       when they look like numbers, as `1.4`), and strings in single quotes for the four string
       types (`'utf-8'`; no `'` inside). A literal that doesn't fit its type is `not <type>`;
       other types (date, array, dictionary, …) have no literal form here (`<type> literal`).
@@ -227,9 +228,12 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       Anything else (`==`, `mod`, `||`, another key, a function such as `fn:NumberOfPages()`) is
       an unsupported `fn:Eval`, never partly read. Other predicates are unsupported under their
       function name (`fn:RequiredValue`).
-    - **SpecialCase** items are read the same way, so only its ranges are interpreted.
+    - **SpecialCase** items are read the same way, and then every item that is not a range or
+      already unsupported (a literal, `*`) becomes `not a range`: only its ranges are
+      interpreted.
     - **DefaultValue**: a literal, an array of literals `[…]` (space-separated, untyped), or
-      `@Key` (the value of another key, `KeyRef`); a predicate is unsupported under its name.
+      `@Key` (the value of another key, `KeyRef`; `Key` follows the name rule above, so a key
+      with a non-ASCII name can't be referenced and the default is `malformed`); a predicate is unsupported under its name.
 
     `values::summarize(&Model)` counts the interpreted items per column and the unsupported ones
     per column and form. On the vendored model (a test reads this table from this file and
@@ -306,7 +310,8 @@ any blob is read, tree object ≤ 1 MiB, the notice blobs too; `--tsv` and vendo
 bounded at the cap + 1 byte, and vendored `LICENSE`/`NOTICE.txt` have the same 1 MiB cap),
 ≤ 4096 rows per file, ≤ 16 KiB per field, nesting depth ≤ 16, ≤ 8 gates per value. Indexes
 must fit in `u32`. The largest pinned file is far below each cap. Item 11 adds no cap of its
-own: it reads fields the parser already bounded (16 KiB, depth 16), its gate loop stops at the
+own: it reads fields the parser already bounded (16 KiB, depth 16; a hand-built `KeyDef`
+field over 16 KiB is one `malformed` item, not read), its gate loop stops at the
 same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fits in `i64`. No panics: no `unwrap`,
 `expect` or indexing on input-derived data (workspace lints).
 
@@ -460,7 +465,10 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   string and isn't one (`1e3`, `.5`, 19 digits, `+1`, `-x`, `'it's'`, the halves of `'a,b'`)
   is `malformed`; per-type lists, one list for several types, and wrong counts; defaults
   (literal, array, `KeyRef`, string, per type, `[[]]`, predicates, malformed, `...`);
-  `summarize` counts each item once.
+  `summarize` counts each item once; `MAX_GATES` is pinned as the literal 8, with whole items
+  at 8 gates and 9; unsupported items keep their exact text and gates; SpecialCase literals
+  and `*` are `not a range` while the same items in PossibleValues are values; a hand-built
+  field at 16 KiB is read and one byte past it is one `malformed` item in each column.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
   read from this file.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`

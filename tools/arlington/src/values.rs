@@ -11,7 +11,7 @@ use std::fmt;
 
 use crate::Model;
 use crate::model::{Gate, Gated, KeyDef, ValueType};
-use crate::parse::{MAX_GATES, call, is_ident, split_top, version};
+use crate::parse::{MAX_FIELD_BYTES, MAX_GATES, call, is_ident, split_top, version};
 
 /// Most significant digits a [`Decimal`] holds, so every mantissa fits in `i64`.
 pub const MAX_DIGITS: usize = 18;
@@ -143,7 +143,7 @@ pub enum DefaultValue {
     Literal(Literal),
     /// `[0 0 1]`: an array of literals.
     Array(Vec<Literal>),
-    /// `@CropBox`: the value of another key of the same object.
+    /// `@Other`: the value of another key of the same object.
     KeyRef(String),
     Unsupported(Unsupported),
 }
@@ -181,13 +181,48 @@ pub struct Values {
 }
 
 /// Interprets one row's `DefaultValue`, `PossibleValues` and `SpecialCase`.
+/// A field over the parser's limit (only a hand-built [`KeyDef`] can hold one) is one
+/// `malformed` item, read no further.
 pub fn interpret(key: &KeyDef) -> Values {
     let types: Vec<ValueType> = key.types.iter().map(|t| t.ty.value).collect();
     let me = key.key.to_string();
+    let over = |f: &str| f.len() > MAX_FIELD_BYTES;
+    let too_long = || unsupported("malformed", "field over the parser's limit");
+    let list = |f: &str| match over(f) {
+        true => PerType::All(vec![ungated(Item::Unsupported(too_long()))]),
+        false => list_column(f, &types, &me),
+    };
+    let default = match over(&key.default_value) {
+        true => PerType::All(Some(DefaultValue::Unsupported(too_long()))),
+        false => default_column(&key.default_value, &types),
+    };
     Values {
-        default: default_column(&key.default_value, &types),
-        possible: list_column(&key.possible_values, &types, &me),
-        special: list_column(&key.special_case, &types, &me),
+        default,
+        possible: list(&key.possible_values),
+        special: ranges_only(list(&key.special_case)),
+    }
+}
+
+/// SpecialCase is read for its ranges only: any other item it holds is `not a range`.
+fn ranges_only(list: PerType<Vec<Gated<Item>>>) -> PerType<Vec<Gated<Item>>> {
+    let keep = |items: Vec<Gated<Item>>| -> Vec<Gated<Item>> {
+        items
+            .into_iter()
+            .map(|g| match g.value {
+                Item::Value(_) | Item::AnyOther => {
+                    let text = format!("{:?}", g.value);
+                    Gated {
+                        gates: g.gates,
+                        value: Item::Unsupported(unsupported("not a range", &text)),
+                    }
+                }
+                _ => g,
+            })
+            .collect()
+    };
+    match list {
+        PerType::All(items) => PerType::All(keep(items)),
+        PerType::Each(lists) => PerType::Each(lists.into_iter().map(keep).collect()),
     }
 }
 
@@ -684,12 +719,12 @@ mod tests {
     #[test]
     fn literals_take_the_key_type() {
         // A name-typed key's values are names even when they look like numbers.
-        let v = interpret(&key("name", "", "[1.4,Crypt,*]", ""));
+        let v = interpret(&key("name", "", "[1.4,Zip,*]", ""));
         assert_eq!(
             v.possible,
             PerType::All(vec![
                 plain(Item::Value(Literal::Name("1.4".into()))),
-                plain(Item::Value(Literal::Name("Crypt".into()))),
+                plain(Item::Value(Literal::Name("Zip".into()))),
                 plain(Item::AnyOther),
             ])
         );
@@ -698,6 +733,7 @@ mod tests {
             ("bitmask", "4", Item::Value(Literal::Number(num(4, 0)))),
             ("number", "0.5", Item::Value(Literal::Number(num(5, 1)))),
             ("boolean", "true", Item::Value(Literal::Bool(true))),
+            ("boolean", "false", Item::Value(Literal::Bool(false))),
             ("null", "null", Item::Value(Literal::Null)),
             (
                 "string-text",
@@ -759,18 +795,29 @@ mod tests {
             }
             interpret(&key("name", "", &format!("[{s}]"), ""))
         };
-        let at = nest(MAX_GATES);
+        // The cap is pinned as a literal, so changing the constant fails here.
+        assert_eq!(MAX_GATES, 8);
+        let v10 = Version { major: 1, minor: 0 };
         assert_eq!(
-            at.possible
-                .for_type(0)
-                .and_then(|l| l.first())
-                .map(|i| i.gates.len()),
-            Some(MAX_GATES)
+            nest(8).possible,
+            PerType::All(vec![Gated {
+                gates: vec![Gate::SinceVersion(v10); 8],
+                value: Item::Value(Literal::Name("A".into())),
+            }])
         );
-        let past = nest(MAX_GATES + 1);
+        let nine = {
+            let mut s = String::from("A");
+            for _ in 0..9 {
+                s = format!("fn:SinceVersion(1.0,{s})");
+            }
+            s
+        };
         assert_eq!(
-            past.possible.for_type(0).and_then(|l| l.first()).map(form),
-            Some("malformed")
+            nest(9).possible,
+            PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                form: "malformed".into(),
+                text: nine,
+            }))])
         );
         // A gate with a bad version, the wrong arguments or a bad extension name, or a bad
         // call, is malformed, not a guess.
@@ -828,6 +875,44 @@ mod tests {
             let got = v.special.for_type(0).and_then(|l| l.first()).map(form);
             assert_eq!(got, Some("fn:Eval"), "{expr}");
         }
+        // Unsupported items keep their text exactly.
+        let v = interpret(&key(
+            "number",
+            "",
+            "[fn:Eval(@KK>0),fn:SinceVersion(1.5,fn:Foo(1))]",
+            "",
+        ));
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![
+                plain(Item::Unsupported(Unsupported {
+                    form: "fn:Eval".into(),
+                    text: "fn:Eval(@KK>0)".into(),
+                })),
+                Gated {
+                    gates: vec![Gate::SinceVersion(Version { major: 1, minor: 5 })],
+                    value: Item::Unsupported(Unsupported {
+                        form: "fn:Foo".into(),
+                        text: "fn:Foo(1)".into(),
+                    }),
+                },
+            ])
+        );
+        let v = interpret(&key("integer", "fn:X(1)", "[1];[2]", ""));
+        assert_eq!(
+            v.default,
+            PerType::All(Some(DefaultValue::Unsupported(Unsupported {
+                form: "fn:X".into(),
+                text: "fn:X(1)".into(),
+            })))
+        );
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                form: "malformed".into(),
+                text: "[1];[2]".into(),
+            }))])
+        );
         // Other predicates are named by their function.
         let v = interpret(&key(
             "integer",
@@ -917,8 +1002,8 @@ mod tests {
             ])))
         );
         assert_eq!(
-            d("rectangle", "@CropBox"),
-            PerType::All(Some(DefaultValue::KeyRef("CropBox".into())))
+            d("rectangle", "@Other"),
+            PerType::All(Some(DefaultValue::KeyRef("Other".into())))
         );
         assert_eq!(
             d("string-text", "','"),
@@ -1070,6 +1155,65 @@ mod tests {
         assert!(matches!(
             d,
             PerType::All(Some(DefaultValue::Unsupported(ref u))) if u.form == "malformed"
+        ));
+    }
+
+    #[test]
+    fn special_case_reads_ranges_only() {
+        let v = interpret(&key("integer", "", "", "[fn:Eval(@K>0),3,*]"));
+        let PerType::All(items) = &v.special else {
+            panic!("one list")
+        };
+        assert!(matches!(
+            items.first().map(|i| &i.value),
+            Some(Item::Range(_))
+        ));
+        assert_eq!(
+            items.iter().skip(1).map(form).collect::<Vec<_>>(),
+            ["not a range", "not a range"]
+        );
+        // The same items in PossibleValues are values.
+        let v = interpret(&key("integer", "", "[3,*]", ""));
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![
+                plain(Item::Value(Literal::Number(num(3, 0)))),
+                plain(Item::AnyOther)
+            ])
+        );
+    }
+
+    #[test]
+    fn hand_built_fields_over_the_parser_limit_are_not_read() {
+        let mut row = key("name", "", "", "");
+        let at = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 2));
+        let past = format!("[{}]", "A".repeat(MAX_FIELD_BYTES - 1));
+        row.possible_values = at;
+        assert!(matches!(
+            interpret(&row)
+                .possible
+                .for_type(0)
+                .and_then(|l| l.first())
+                .map(|i| &i.value),
+            Some(Item::Value(Literal::Name(_)))
+        ));
+        row.possible_values = past.clone();
+        row.special_case = past.clone();
+        row.default_value = past;
+        let v = interpret(&row);
+        let too_long = "field over the parser's limit";
+        for list in [&v.possible, &v.special] {
+            assert_eq!(
+                list,
+                &PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                    form: "malformed".into(),
+                    text: too_long.into(),
+                }))])
+            );
+        }
+        assert!(matches!(
+            v.default,
+            PerType::All(Some(DefaultValue::Unsupported(ref u))) if u.text == too_long
         ));
     }
 
