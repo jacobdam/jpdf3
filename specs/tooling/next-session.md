@@ -256,24 +256,29 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field).
        for a URL, its number and the issue an agent PR with that number links; `-` for one
        `issues.json` doesn't list), then, for each agent PR in `prs.json` of any state that is
        a subject, links one, or (for a URL) names the URL in its body, the PR's number and the
-       FNV-1a 64 of its whole parsed object (state, draft, auto-merge, mergeability, labels,
-       body, check rollup), then each feed line on a subject (an owner issue line, or a
+       FNV-1a 64 of its whole parsed object but `mergeable`, which GitHub recomputes lazily
+       after main moves (state, draft, auto-merge, labels, body, check rollup), then each feed line on a subject (an owner issue line, or a
        comment whose own subjects meet the item's), sorted. Every such pick gets a `Notes:`
        line `owner item <item> has state <state>, logged with this pick: …` and logs the state
        as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
        exit 1 or 2 are skipped: no session worked a pick) are both well-formed five-field lines
-       whose first line names this item (as `owner-issue`, `owner-comment` or
-       `owner-repeat`) and whose state is this state, the pick becomes `worker owner-repeat
+       whose first line is this pick (`owner-issue` or `owner-comment` of this item, not
+       `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
+       with this state is anywhere in input 24 (the alarm fires once per item and state), the
+       pick becomes `worker owner-repeat
        <item>` with Rule `a (the same owner item picked twice before with nothing changed: …)`,
        its Load list plus `ops/TICK.md §2 rule a (a repeated pick)`, and, instead of the state
        note, `owner item <item> was picked at <t1> and at <t2> with the same state <state> …`.
        Any other exit-0 line among the two (another pick, an older four-field line, a bad time
        or state) means no alarm. The session posts one tagged note and adds `owner-todo` (TICK
        §2 rule a), which takes the item out of rule a: an owner issue by its skip label, an
-       owner comment by the parked term (a `labeled` event after its picked up reply). A
-       session that dies first leaves the log's newest lines naming the item with the same
-       state, so the next run picks `owner-repeat` again. So a parked or forgotten item costs at
-       most two sessions before the owner is asked, instead of #510's 25;
+       owner comment by the parked term (a `labeled` event after its picked up reply) when the
+       label is on an open issue or open agent PR among its subjects. Where it parks nothing (a
+       subject closed, or an owner PR, which `prs.json` leaves out), or once the owner takes the
+       label off with no comment (the state is the alarmed one again), the item is picked as
+       before #680 and no second note is posted until its state changes; an alarm session that
+       dies before posting leaves the same. So an unchanged item costs two sessions before the
+       owner is asked, once per state, instead of #510's 25;
      - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
        `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
        (both exact, as above; a reply for a comment on the issue doesn't count)
@@ -726,7 +731,9 @@ never 2 (no command ran).
   as new text.
 - The repeat-pick alarm (#680): input 24 reads at most 65 536 bytes (about 900 lines), from a
   seek to the end, so the log's size doesn't matter; only its two newest exit-0 lines decide.
-  "In a row" is over the whole log, not per item: two owner items picked in turn never repeat
+  The once-per-state check reads the same tail, so an alarm older than it (about 900 runs)
+  no longer counts and the item can be alarmed once more. "In a row" is over the whole log,
+  not per item: two owner items picked in turn never repeat
   (each line between breaks the other's row), which the parked term (#679) covers when their
   sessions park them. The state covers the item's subjects, their agent PRs and the owner's
   text on them, not work done elsewhere: a session that only files or edits other issues (a
@@ -735,8 +742,9 @@ never 2 (no command ran).
   alarm one session early; its cost is one tagged note and `owner-todo` for the owner to
   lift. Tagged comments are not in the state (the issue list carries no comments), so a
   session that only comments doesn't count as a change, as #510's records-only sessions
-  didn't. A PR object's digest is over gh's JSON as parsed, member order included: a
-  reordering with no change reads as a change (no alarm: the safe side).
+  didn't. A PR object's digest is over gh's JSON as parsed (without `mergeable`), member order
+  and the check rollup included: a reordering, a check rerun or a status re-posted with no
+  other change reads as a change (no alarm: the safe side).
 - No loop runs on a count from the input except over the parsed lists themselves.
 
 ## Security
@@ -1145,21 +1153,28 @@ of inputs where no step before 11 applies (→ `planner`):
   each parse error);
 - the repeat-pick alarm (#680), `step1_repeat_pick_turns_into_owner_repeat`: the #510 item
   with no log is picked and its state noted; two log lines of it with that state pick
-  `worker owner-repeat <url>` with the times note and the TICK load line; a dead alarm
-  session's `owner-repeat` line counts as the item; exit 2 lines between don't break the row;
-  an unrelated PR or owner text on another issue leaves the state as it was. Near misses
-  (picked as before): one earlier line, another pick between, an older four-field line, another
-  state on either line, another item (the URL with a digit added); a label added to or removed
-  from #510, PR #551 out of draft, new owner text on #510 or on PR #551.
+  `worker owner-repeat <url>` with the times note and the TICK load line; exit 2 lines between
+  don't break the row; an unrelated PR or owner text on another issue leaves the state as it
+  was; an earlier alarm with another state doesn't stop it. Near misses (picked as before): one
+  earlier line, another pick between, an older four-field line, another state on either line,
+  another item (the URL with a digit added); an `owner-repeat` line with this state before,
+  between or after the two picks (once per item and state); a label added to or removed from
+  #510, PR #551 out of draft, new owner text on #510 or on PR #551, and a PR that only names the
+  URL (no `Closes #510`) out of draft. `step1_repeat_pick_of_a_pr_comment`: a comment on PR
+  #300 repeats, and a label on #301 (the issue it closes) or owner text on #301 changes its
+  state; a comment on merged PR #299 (its issue closed, so the alarm's label parks nothing)
+  alarms once, then is picked as before after two more unchanged picks.
   `step1_repeat_pick_of_an_owner_issue`: the same for `worker owner-issue #900` (repeat; a
   label change and another owner issue's pick between are near misses), and a `planner` pick
   logged twice gets no state note. `picks_tsv_not_utf8_exit_1`. Unit tests in
   `xtask/src/next_session/repeat.rs`: the item of each first line (and eleven that name none),
-  the row (exit 1 and 2 lines skipped, no final newline) and its near misses (a bad time, an
-  uppercase, short, long or non-hex state, a sixth field), and the FNV-1a 64 test vectors;
-  in `xtask/src/next_session.rs`, the live tail read in a fresh repository (no file, a small
-  file whole, exactly 65 536 bytes whole, one byte more from the next line start, non-UTF-8
-  bytes replaced, `ops/state` as a file read as no history) and the fifth log field;
+  the row (exit 1 and 2 lines skipped, no final newline; an earlier alarm with this state, with
+  another state, of another item) and its near misses (a bad time, an uppercase, short, long or
+  non-hex state, a sixth field), and the FNV-1a 64 test vectors; in
+  `xtask/src/next_session.rs`, the live tail read in a fresh repository (no file, a small file
+  whole, exactly 65 536 bytes whole, one byte more from the next line start, a line starting at
+  the tail's first byte kept whole, non-UTF-8 bytes replaced, `ops/state` as a file read as no
+  history with the warning's reason naming the file) and the fifth log field;
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,

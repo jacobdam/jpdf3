@@ -481,36 +481,44 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
 /// and no history, never exit 1 or 2. Bytes that aren't UTF-8 become U+FFFD, which matches no
 /// line's item (`repeat::entry`).
 fn picks_live(root: &Path) -> Option<String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    let read = || -> Result<Option<String>, String> {
-        let path = main_checkout(root)?.join(PICK_LOG);
-        let mut f = match fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("open {}: {e}", path.display())),
-        };
-        let len = f
-            .metadata()
-            .map_err(|e| format!("stat {}: {e}", path.display()))?
-            .len();
-        let start = len.saturating_sub(repeat::LOG_TAIL);
-        let mut bytes = Vec::new();
-        f.seek(SeekFrom::Start(start))
-            .and_then(|_| f.take(repeat::LOG_TAIL).read_to_end(&mut bytes))
-            .map_err(|e| format!("read {}: {e}", path.display()))?;
-        if start > 0 {
-            let cut = bytes
-                .iter()
-                .position(|b| *b == b'\n')
-                .map_or(bytes.len(), |i| i.saturating_add(1));
-            bytes.drain(..cut);
-        }
-        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
-    };
-    read().unwrap_or_else(|e| {
+    picks_tail(root).unwrap_or_else(|e| {
         eprintln!("xtask: next-session: warning: pick log not read: {e}");
         None
     })
+}
+
+/// [`picks_live`]'s read, its failure the warning's reason. The read starts one byte before
+/// the tail, so a line that starts at the tail's first byte is kept whole (PR #682 R1.5).
+fn picks_tail(root: &Path) -> Result<Option<String>, String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let path = main_checkout(root)?.join(PICK_LOG);
+    let mut f = match fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("open {}: {e}", path.display())),
+    };
+    let len = f
+        .metadata()
+        .map_err(|e| format!("stat {}: {e}", path.display()))?
+        .len();
+    // One byte before the tail (none for a file that fits): the byte that says whether the
+    // tail's first byte starts a line.
+    let start = len.saturating_sub(repeat::LOG_TAIL.saturating_add(1));
+    let mut bytes = Vec::new();
+    f.seek(SeekFrom::Start(start))
+        .and_then(|_| {
+            f.take(repeat::LOG_TAIL.saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    if len > repeat::LOG_TAIL {
+        let cut = bytes
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(bytes.len(), |i| i.saturating_add(1));
+        bytes.drain(..cut);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// Runs the scheduler; returns the pick and brief (stdout). A live run (no `--from`) appends
@@ -847,7 +855,7 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
             held: false,
             conflict: open && conflict,
             rollup_bad,
-            digest: repeat::fnv(&format!("{p:?}")),
+            digest: repeat::fnv(&format!("{:?}", without_mergeable(p))),
         };
         // The account is shared with the owner: only tagged PRs are the agent's own.
         if tagged(body) {
@@ -856,6 +864,20 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
     }
     out.sort_by_key(|p| p.number);
     Ok(out)
+}
+
+/// A PR object without its `mergeable` member, which GitHub recomputes lazily (`UNKNOWN` for a
+/// while after main moves), so the repeat-pick state doesn't change with it (PR #682 R1.4).
+fn without_mergeable(p: &Value) -> Value {
+    match p {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .filter(|(k, _)| k != "mergeable")
+                .cloned()
+                .collect(),
+        ),
+        v => v.clone(),
+    }
 }
 
 /// The numbers of the PRs in `holds.json` whose newest owner command is a `/hold` (#295). A
@@ -3168,12 +3190,25 @@ mod tests {
         assert_eq!(picks_live(&dir).map(|t| t.len()), Some(tail));
         fs::write(dir.join(PICK_LOG), format!("h{head}{body}")).unwrap();
         assert_eq!(picks_live(&dir).as_deref(), Some(body.as_str()));
+        // A line that starts at the tail's first byte is kept whole (R1.5): the byte before the
+        // tail is a newline, one byte before the file's end or the file's first byte.
+        let whole = format!("{head}{body}");
+        fs::write(dir.join(PICK_LOG), format!("z\n{whole}")).unwrap();
+        assert_eq!(picks_live(&dir).as_deref(), Some(whole.as_str()));
+        fs::write(dir.join(PICK_LOG), format!("\n{whole}")).unwrap();
+        assert_eq!(picks_live(&dir).as_deref(), Some(whole.as_str()));
         // Bytes that aren't UTF-8 are replaced, not an error.
         fs::write(dir.join(PICK_LOG), b"\xffz\n").unwrap();
         assert_eq!(picks_live(&dir).as_deref(), Some("\u{fffd}z\n"));
         fs::remove_dir_all(dir.join("ops/state")).unwrap();
         fs::write(dir.join("ops/state"), "not a dir").unwrap();
         assert_eq!(picks_live(&dir), None);
+        // The warning's reason names the file.
+        let e = picks_tail(&dir).unwrap_err();
+        assert!(
+            e.starts_with("open ") && e.contains("ops/state/picks.tsv"),
+            "{e}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

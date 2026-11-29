@@ -104,12 +104,12 @@ pub(super) fn fingerprint(item: &str, feed: &[Feed], issues: &[Issue], prs: &[Pr
     format!("{:016x}", fnv(&text))
 }
 
-/// One pick log line as (time, item, state) when it is a picked line (exit code `0`) of five
-/// fields whose time is `YYYY-MM-DDTHH:MM:SSZ`, whose first line names an item and whose state
-/// is 16 lowercase hex digits; `Some(None)` for any other exit-0 line (a different pick, an
-/// older four-field line); `None` for a line that isn't an exit-0 line (exit 1 or 2: no session
-/// worked a pick).
-fn entry(line: &str) -> Option<Option<(&str, &str, &str)>> {
+/// One pick log line as (time, item, state, whether it is an `owner-repeat` pick) when it is a
+/// picked line (exit code `0`) of five fields whose time is `YYYY-MM-DDTHH:MM:SSZ`, whose first
+/// line names an item and whose state is 16 lowercase hex digits; `Some(None)` for any other
+/// exit-0 line (a different pick, an older four-field line); `None` for a line that isn't an
+/// exit-0 line (exit 1 or 2: no session worked a pick).
+fn entry(line: &str) -> Option<Option<(&str, &str, &str, bool)>> {
     let f: Vec<&str> = line.split('\t').collect();
     if f.get(1) != Some(&"0") {
         return None;
@@ -122,21 +122,32 @@ fn entry(line: &str) -> Option<Option<(&str, &str, &str)>> {
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
         {
-            item(first).map(|i| (*at, i, *state))
+            item(first).map(|i| (*at, i, *state, first.starts_with("worker owner-repeat ")))
         }
         _ => None,
     })
 }
 
-/// The times of the two newest exit-0 lines of `log` when both name `item` with `state`; else
-/// `None`. A partial last line (no newline yet) counts like any other.
+/// The times of the two newest exit-0 lines of `log` when both are plain picks (not
+/// `owner-repeat`) of `item` with `state`, and no `owner-repeat` line of `item` with `state` is
+/// anywhere in `log`; else `None`. So the alarm fires at most once per item and state (PR #682
+/// R1.1, R1.2): a label it can't park the item with, or one the owner took off, brings no second
+/// note until the state changes. A partial last line (no newline yet) counts like any other.
 pub(super) fn repeated<'a>(log: &'a str, item: &str, state: &str) -> Option<[&'a str; 2]> {
+    let lines: Vec<(&str, &str, &str, bool)> = log.lines().filter_map(entry).flatten().collect();
+    if lines
+        .iter()
+        .any(|(_, i, s, rep)| *rep && *i == item && *s == state)
+    {
+        return None;
+    }
     let mut newest = log.lines().rev().filter_map(entry);
-    let (Some(Some((t2, i2, s2))), Some(Some((t1, i1, s1)))) = (newest.next(), newest.next())
+    let (Some(Some((t2, i2, s2, r2))), Some(Some((t1, i1, s1, r1)))) =
+        (newest.next(), newest.next())
     else {
         return None;
     };
-    (i1 == item && i2 == item && s1 == state && s2 == state).then_some([t1, t2])
+    (!r1 && !r2 && i1 == item && i2 == item && s1 == state && s2 == state).then_some([t1, t2])
 }
 
 /// Step 1's pick with its state set and a `Notes:` line naming it (a step 1 pick that names an
@@ -222,14 +233,20 @@ mod tests {
             repeated(&log, URL, S),
             Some(["2026-11-29T03:28:00Z", "2026-11-29T03:38:00Z"])
         );
-        // The repeat pick itself counts as the item, so an alarm session that died repeats it.
-        let r = line(
-            "2026-11-29T03:44:00Z",
-            "0",
-            &format!("worker owner-repeat {URL}"),
-            S,
-        );
-        assert!(repeated(&format!("{b}{r}"), URL, S).is_some());
+        // Once per item and state: an earlier alarm with this state anywhere stops it, one with
+        // another state or another item doesn't; an alarm line is never one of the two picks.
+        let r = |state: &str, u: &str| {
+            line(
+                "2026-11-29T03:20:00Z",
+                "0",
+                &format!("worker owner-repeat {u}"),
+                state,
+            )
+        };
+        assert!(repeated(&format!("{}{a}{b}", r(S, URL)), URL, S).is_none());
+        assert!(repeated(&format!("{}{a}{b}", r("0123456789abcdee", URL)), URL, S).is_some());
+        assert!(repeated(&format!("{}{a}{b}", r(S, &format!("{URL}0"))), URL, S).is_some());
+        assert!(repeated(&format!("{b}{}", r("0123456789abcdee", URL)), URL, S).is_none());
         // Exit 1 and 2 lines are skipped; a missing final newline is fine.
         let e2 = line("2026-11-29T03:40:00Z", "2", "", "");
         let e1 = line("2026-11-29T03:41:00Z", "1", "", "");
