@@ -1092,6 +1092,10 @@ mod tests {
             PerType::All(Some(DefaultValue::KeyRef("Other".into())))
         );
         assert_eq!(
+            d("string-text", "'a;b'"),
+            PerType::All(Some(DefaultValue::Literal(Literal::String("a;b".into()))))
+        );
+        assert_eq!(
             d("string-text", "','"),
             PerType::All(Some(DefaultValue::Literal(Literal::String(",".into()))))
         );
@@ -1148,6 +1152,7 @@ mod tests {
             ("integer", "@K>0 && @K<2"),
             ("integer", "@K>=1 && @K<=1"),
             ("bitmask", "@K>=0"),
+            ("bitmask", "@K>0 && @K<2"),
             ("number", "@K>=0.5 && @K<0.6"),
             ("integer;name", "@K>=0.5"),
         ] {
@@ -1221,10 +1226,7 @@ mod tests {
             possible("number", "[fn:Foo(1,')')]").as_deref(),
             Some("fn:Foo")
         );
-        assert_eq!(
-            possible("number", "[[')']]").as_deref(),
-            Some("not number")
-        );
+        assert_eq!(possible("number", "[[')']]").as_deref(), Some("not number"));
         assert_eq!(possible("string-text", "[')']").as_deref(), Some(""));
         assert_eq!(
             interpret(&key("rectangle", "[1 'a b']", "", "")).default,
@@ -1406,19 +1408,26 @@ mod tests {
         row.special_case = format!("[fn:Foo({})]", "x".repeat(MAX_FIELD_BYTES - 10));
         assert_eq!(row.special_case.len(), MAX_FIELD_BYTES);
         let v = interpret(&row);
-        assert!(matches!(
-            v.possible
-                .for_type(0)
-                .and_then(|l| l.first())
-                .map(|i| &i.value),
-            Some(Item::Value(Literal::Name(_)))
-        ));
-        assert!(
-            matches!(v.default, PerType::All(Some(DefaultValue::Array(ref a))) if a.len() == 1)
+        // Whole values, nothing truncated.
+        let name = "A".repeat(MAX_FIELD_BYTES - 2);
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![plain(Item::Value(Literal::Name(name.clone())))])
         );
         assert_eq!(
-            v.special.for_type(0).and_then(|l| l.first()).map(form),
-            Some("fn:Foo")
+            v.default,
+            PerType::All(Some(DefaultValue::Array(vec![Literal::Name(name)])))
+        );
+        let text = row
+            .special_case
+            .get(1..MAX_FIELD_BYTES - 1)
+            .unwrap_or_default();
+        assert_eq!(
+            v.special,
+            PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                form: "fn:Foo".into(),
+                text: text.into(),
+            }))])
         );
         row.possible_values = past.clone();
         row.special_case = past.clone();
