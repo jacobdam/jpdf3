@@ -81,9 +81,9 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      bound; past it curl is killed and the download is an integrity failure,
      `size is more than <size>, expected <size> (stopped after <size + 1> bytes)`. curl's
      stderr is kept up to 64 KiB (the rest is drained) and its first 300 bytes go in the
-     error. Up to 3 attempts per file, 1 s then 2 s apart. The `.part` file must have exactly `size` bytes and
-     the right blob id (streamed through SHA-1 with a 64 KiB buffer, at most `size + 1` bytes
-     read); then it is renamed to `<blob>.pdf`. The `.part` name is
+     error. Up to 3 attempts per file, 1 s then 2 s apart. The `.part` file must have exactly
+     `size` bytes and the right blob id (streamed through SHA-1 with a 64 KiB buffer, at most
+     `size + 1` bytes read); then it is renamed to `<blob>.pdf`. The `.part` name is
      `<blob>.<pid>.<seq>.part`, so concurrent runs on one tier don't clash. A wrong size or
      hash, or curl exit 63 (`--max-filesize` exceeded), deletes the `.part` file and is an
      **integrity failure** (no retry). An error opening or reading the download is a

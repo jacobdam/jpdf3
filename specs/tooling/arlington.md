@@ -468,8 +468,9 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   scan's own read of a sparse 64 GiB file fails with the cap error within 10 s (a file of
   exactly the cap reads whole; `scanned_files_are_read_through_the_cap`), while the same word,
   copy and link inside skipped directories give none; files below the app roots
-  (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the NotFound OS error. On the
-  real tree, `apps/web/src/main.tsx` and `apps/macos/JPDF/StartView.swift` must be scanned.
+  (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding with the
+  NotFound OS error. On the real tree, `apps/web/src/main.tsx` and
+  `apps/macos/JPDF/StartView.swift` must be scanned.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is
