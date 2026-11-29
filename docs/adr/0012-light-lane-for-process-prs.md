@@ -5,6 +5,9 @@ merges its PR. Amends ADR 0010 (rounds for light-lane PRs) and ADR 0011 (§1 tri
 §2 amended by ADR 0019 (2026-11-28): term 2 is read narrowly (the change that corrects a wrong
 pick or a scheduler failure, not work that measures or reports one), term 4 (a strict-list
 subject) is replaced by the owner pick, and `Ops` issues return by ADR 0019 clause 4's pulls.
+§2 and the Success check amended by ADR 0018 (#480): a fifth Discoveries term keeps an issue
+labeled `stall` in the current milestone, and the Success check's "retro 0004" is the next
+weekly retro, whatever its number.
 
 ## Context
 M0 started 2026-11-19. Its judge gate passes (nightly 45179218903, 2026-11-23), but its open

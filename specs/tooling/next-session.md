@@ -353,17 +353,23 @@ red (step 2, input 22).
      - **Audit due** when there is no audit-slot record, or 10 or more product merges are newer
        than the newest one (its own commit not counted), or `now` is at least 7 days (604 800 s)
        after that commit's time → `audit due`.
-     - **Retro due**, with *since* the time of the newest retro record (or of the first commit,
-       the last line of the log, when there is none), when `now` is at least 7 days after
-       *since*, or there is an incident after *since*:
+     - **Retro due** (daily, ADR 0018 clause 2), with *since* the time of the newest retro
+       record (or of the first commit, the last line of the log, when there is none), when there
+       is no retro record, or no retro record is dated today (the UTC day of *since*,
+       `since div 86 400`, is before the UTC day of `now`; never a 24-hour age and never the
+       local clock: `%ct` and `now` are Unix seconds, so the Mac mini's +07:00 doesn't move the
+       day; a record dated after `now`, clock skew, is not before today), or there is an
+       incident after *since* (today's terms: on a day that already has a record, an incident
+       after it is due):
        - a revert: a first-parent commit newer than the retro record (any commit when there is
          none) whose subject starts with `Revert "` (GitHub's revert PR title);
        - a judge alarm raised after *since* (the alarm file's time);
        - a milestone tag `m<digits>` created after *since*;
        - 3 or more issues in `blocked.json` with a `labeled` event for the label `blocked`
-         created after *since* (rule h's "3 issues blocked this week": a retro record older than
-         7 days makes the retro due by age anyway, so "since the retro" is within the week).
-       → `retro due`.
+         created after *since* (rule h's "3 issues blocked since the last retro"; the daily
+         term keeps *since* within the last UTC day or two).
+       → `retro due`, with the reason `no retro record on origin/main`,
+       `no retro record dated <today> (newest: <short sha>, <its day>)` or the incident.
      - **Slot in flight** (#282): a due audit (or retro) is not picked while an open agent PR
        links an open issue (one in `issues.json`) labeled `audit` (or `retro`); the session
        doing it is already in CI or review, and picking it again writes a second record. The
@@ -599,7 +605,7 @@ never 2 (no command ran).
   every issue updated in the week would cost one events call each. At most 100 issues updated
   in the last 7 days, and one page of 100 events each
   (`gh api` returns the oldest first, so an issue with more than 100 events hides its newest
-  ones: a missed incident, and the retro still comes by age within 7 days).
+  ones: a missed incident, and the daily retro still comes the next UTC day).
 - `main-log.txt` holds the whole first-parent history, read live through the same 16 MiB cap;
   it grows by about 250 bytes per merge.
 - A `Depends on:` number that `issues.json` doesn't list counts as closed, so a list cut off at
@@ -850,8 +856,17 @@ of inputs where no step before 11 applies (→ `planner`):
 - steps 7 and 10: each record kind, product path and incident with its near misses (a changed
   record, a 3-digit name, a path that only starts like a product path, a revert before the
   retro record, a tag at the retro record's second, 2 blocked issues, an `unlabeled` event,
-  each skip label, an open dependency, a non-current milestone) and each 7-day boundary at
-  the second it is reached and one second before;
+  each skip label, an open dependency, a non-current milestone) and the audit's 7-day boundary
+  at the second it is reached and one second before;
+- step 7's daily retro (ADR 0018 Verification): a record at `2026-11-28T23:59:59Z` with `now`
+  at `2026-11-29T00:00:00Z` is due and one at `2026-11-29T00:00:00Z` is not (a 24-hour age
+  fails this pair); a record on another UTC day 30 minutes ago is due, one 23 hours old on the
+  same day is not, one second before the next midnight is not and the midnight is; a record
+  dated after `now` is not due; no record is due at once with its reason; the same fixtures
+  under `TZ` set to `Asia/Ho_Chi_Minh` (+07:00), `Pacific/Honolulu` (-10:00) and `UTC` give
+  the same picks; an incident after a record dated today is due (the incident tests' base);
+  step 7 before step 8 (no retro record today and no Planner record in 7 days: `retro due`;
+  the near miss, a retro record today: `planner due`); the slot in flight holds it;
 - step 3's hold (#295): a failing PR whose newest owner command is `/hold` is not picked and
   the brief notes it; near misses: `/release` after the `/hold` (by `createdAt`, whatever the
   list order), a tagged `/hold`, a `/hold` by another author, a body that only contains

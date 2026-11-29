@@ -1613,8 +1613,19 @@ fn step7(
         return Ok((Some(p), notes));
     }
 
-    let why = if age(since)? >= WEEK {
-        Some(format!("{} days since {from}", age(since)? / 86_400))
+    // Rule h is daily (ADR 0018 clause 2): due when no retro record is dated today, the UTC day
+    // of `now` and of the record commit's `%ct` (never a 24-hour age, and never the local clock),
+    // or on an incident after the newest record (today's terms, on a day that has one).
+    let (today, dated) = (now.div_euclid(86_400), since.div_euclid(86_400));
+    let has_record = last_record(&log, &["docs/retros/"]).is_some();
+    let why = if !has_record {
+        Some("no retro record on origin/main".to_owned())
+    } else if dated < today {
+        Some(format!(
+            "no retro record dated {} (newest: {from}, {})",
+            crate::metrics::fmt_day(today),
+            crate::metrics::fmt_day(dated)
+        ))
     } else if let Some(c) = newer.iter().find(|c| c.subject.starts_with("Revert \"")) {
         Some(format!("incident: revert {} since {from}", short(c)))
     } else if alarm.is_some_and(|t| t > since) {

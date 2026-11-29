@@ -14,7 +14,7 @@ history (a shallow checkout without credentials):
 1. **Snapshot** (run by a session, with `gh` and `git`):
    `cargo xtask dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE]`
    writes one JSON file, default `ops/metrics/dashboard.json`, which is committed. The retro
-   refreshes it (ops/TICK.md §7 step 1), so it is at most about a week old; its `generated`
+   refreshes it in its weekly part (ops/TICK.md §7 step 5), so it is at most about a week old; its `generated`
    field says when it was taken.
 2. **Page** (built by `cargo xtask ci linux`): the web app's Vite build has a second entry,
    `apps/web/dashboard/index.html` (React + MUI, `apps/web/src/dashboard/`), so the page gets
