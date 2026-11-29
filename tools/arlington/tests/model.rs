@@ -1591,3 +1591,50 @@ fn vendoring_cleans_up_only_its_own_staging() {
     );
     assert!(out.join("tsv/Leaf.tsv").is_file() && !staged.exists());
 }
+
+/// specs/tooling/arlington.md item 11: the table of interpreted counts and unsupported forms
+/// in the spec is exactly what `values::summarize` finds on the vendored model.
+#[test]
+fn vendored_value_forms_match_the_spec_list() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let model = load(&Source::Vendored(root.join("data"))).expect("vendored model loads");
+    let summary = jpdf_arlington::values::summarize(&model).to_string();
+    let spec =
+        std::fs::read_to_string(root.join("../../specs/tooling/arlington.md")).expect("spec reads");
+    // Rows `| Column | Form | Items |` of item 11's table, in `Summary`'s line format and
+    // order, read only between item 11's start and the next section.
+    let start = spec
+        .find("11. **Typed value columns**")
+        .expect("item 11 is in the spec");
+    let item11 = spec.get(start..).unwrap_or_default();
+    let item11 = item11
+        .get(..item11.find("\n## ").unwrap_or(item11.len()))
+        .unwrap_or_default();
+    // Only the table's own rows: the contiguous `|` lines right after its header.
+    let header = item11
+        .find("| Column | Form | Items |")
+        .expect("item 11's table has its header");
+    let rows = item11.get(header..).unwrap_or_default().lines().skip(2);
+    let rows = rows.take_while(|l| l.trim_start().starts_with('|'));
+    let mut table = String::new();
+    for line in rows {
+        let cells: Vec<&str> = line.trim().split('|').map(str::trim).collect();
+        if let ["", column, form, n, ""] = cells.as_slice()
+            && ["DefaultValue", "PossibleValues", "SpecialCase"].contains(column)
+        {
+            let form = form.trim_matches('`');
+            table.push_str(&format!("{column} {form}: {n}\n"));
+        }
+    }
+    assert!(!table.is_empty(), "item 11's table is in the spec");
+    let separator = item11.get(header..).and_then(|h| h.lines().nth(1));
+    assert_eq!(
+        separator.map(str::trim),
+        Some("|---|---|---|"),
+        "a Markdown table"
+    );
+    assert_eq!(
+        table, summary,
+        "specs/tooling/arlington.md item 11's table differs from the summary"
+    );
+}

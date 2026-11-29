@@ -290,3 +290,38 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`, `ops/TICK.md`,
   `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `AUTOMATION.md`,
   `ops/proposals/`.
+
+## P11. Lenient reads are listed tolerances or the one rebuild; one view per document
+- **Invariant:** every deviation from ISO 32000-2 the reader accepts is either a tolerance
+  listed in `specs/core/recovery.md` (one reading, never a choice between two objects for one
+  reference) that sets its kind in `recovery()`, or the rebuild. The file's cross-reference is
+  the view unless the chain read fails with `Malformed` or an entry that `Document::open` uses
+  doesn't hold its object; then one forward scan, at most once per open, replaces the whole
+  view and is never merged with the sections that did read. An unused bad entry changes
+  nothing. `LimitExceeded` and `Unsupported` never start the rebuild. A view doesn't change
+  once `open` returns. The rebuild uses only limits that existed before it (the one lexing
+  budget, carried over; `max_xref_entries` for every header found, with one table alive at a
+  time; `max_objects_per_document`; the per-parse limits; `jpdf-mem`), its work is linear in
+  the file's size, and every answer comes after a lexing-budget check of every byte lexed for
+  it.
+- **Decided in:** ADR 0021.
+- **Enforced by:** nothing yet beyond the types on main (the entries and trailer of
+  `XrefDocument` are set only when it is built, and its methods take `&self`); ADR 0021's tasks
+  add the rest. Then: the `Recovery` type, one exhaustive enum of tolerance kinds and one
+  rebuild cause (types, task 1); rebuild cases in `cargo xtask limits` (measurement, task 2);
+  #583's `wide` run against qpdf's open rate. No lint can tell a lenient read from a strict
+  one, so the rest is reviewer vigilance.
+- **Reviewers check:** a read that accepts a deviation has its row in `specs/core/recovery.md`,
+  its enum kind, a fixture that sets exactly that kind and a near miss that sets none (each
+  asserting the whole `Recovery`); nothing chooses between two definitions of one object
+  outside the rebuild; the rebuild is started only by a `Malformed` chain read or a bad entry
+  the open used, never by a limit or unsupported error or by an unused entry, never after
+  `open` returns, and its table and trailer replace the chain's, never merge with them; it adds
+  no `Limits` field and no budget of its own; each new exit path checks the lexing budget
+  before it answers; a writer or verifier that reads a document checks `recovery()` as ADR
+  0021's Requirements on future callers say (an incremental update is strict or refused, and a
+  signed revision is never read through the rebuilt view).
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `crates/jpdf-filters/`, `crates/jpdf-write/`, `crates/jpdf-edit/`, `crates/jpdf-sign/`,
+  `specs/core/recovery.md`, `specs/core/streams.md`, `specs/core/xref.md`,
+  `specs/cli/jpdf-cli.md`.
