@@ -1029,7 +1029,7 @@ gate them.
    the PR too, and the high's entry names it. Rule a works an issue before any `Depends on:`
    is read when it is an owner issue or an owner comment asks for it (§2 rule a), so for such
    an issue the guard orders nothing. Its comment instead reads `🤖 jpdf-agent Owner: this
-   makes latent #<high> reachable; please wait for #<fix> before asking for it (§9 step 1a)`,
+   makes latent #<high> reachable; please let it wait for #<fix> before it is worked (§9 step 1a)`,
    whatever the issue's body holds, and the high's entry lists it.
 1b. **Design tasks** (owner, #478; every run, reruns included): the owner can merge or close a
    `design` PR with GitHub's buttons, which no session sees (§8 step 5). List the PRs labeled
@@ -1125,7 +1125,7 @@ gate them.
      (below) where that applies. Never fold away an issue that something waits on: B is named
      on no open issue's `Depends on:` line (A's included) and is not the fix that a deferred
      issue's body or deferral comment names (step 1a); order instead. This holds for moving
-   any item out of B, not only for closing it. A fold, in this order:
+     any item out of B, not only for closing it. A fold, in this order:
      1. Edit A's body: add B's scope under a line `Folded in: #B`, leaving out of the copy
         every line the scheduler reads as a dependency (`Depends on:`, also indented or with
         a `**` prefix, `**Depends on:**`), and add each issue B depended on, other than A, to
