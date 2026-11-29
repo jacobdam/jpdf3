@@ -165,7 +165,12 @@ ordered ready list, what waits, the critical path, the design-ahead list), revie
 work PR when it changes. Every run also re-checks the `deferred` issues (#461): the comment
 that sets the label ends with an `Undefer when:` condition (an issue closed, a milestone
 current, or free text the Planner judges), and the Planner removes the label once it holds, so a
-deferral never outlives its reason (ops/TICK.md §5 and §9 step 1a). Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
+deferral never outlives its reason (ops/TICK.md §5 and §9 step 1a). A latent `sev:high` or
+`sev:critical` deferral also puts its fix on the `Depends on:` line of every issue that would
+make its failure path reachable (§9 step 1a). A split is readied only after a `Split map:`
+comment shows that each deliverable has a part (§9 step 2). Every run folds issues whose work
+is part of another's into that issue, orders issues whose text depends on another's merging
+first, and corrects stale issue text (§9 step 2c). Part 2 (#288) adds the **work-mix budget** (ADR 0011 §3): of the
 newest 20 `Session:` records of the last 7 days (owner-instruction and Design sessions left out),
 at least 70% should be Worker or QC sessions on a current-milestone issue whose agent PR changes
 a product path. Below that, step 8 makes the Planner due (once a day) to add product issues, and
