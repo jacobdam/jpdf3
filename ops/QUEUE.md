@@ -1,72 +1,134 @@
 # QUEUE: the Planner's plan for the current milestone (ops/TICK.md §9, ADR 0011 §1)
 
-Milestone: M0
-Planned: 2026-11-28 (Planner run by the owner's instruction in an interactive session, 10:29Z; earlier runs 00:04Z and 05:32Z)
+Milestone: M1
+Planned: 2026-11-29 (Planner run `planner due` at 00:03Z: M1 had no plan on main, and the work mix is below 70%)
 
 `cargo xtask next-session` reads only the `Milestone:` line (step 8: a milestone with no plan
 makes the Planner due). The rest is for sessions and the owner. GitHub labels and `Depends on:`
 lines stay the source of truth, and step 10 picks from them, not from this list.
 
+M0 is closed and tagged `m0`. M1 is PLAN.md §8's "Syntax & security": lexer, objects, xref
+(table, stream, hybrid), object streams, repair, all filters, the standard security handler R2
+to R6. Its gate (`ops/judge/gates.toml` `[M1]`): `smoke_open_rate >= 0.98`,
+`exam_open_rate >= 0.97`, `smoke_probe_decrypt >= 0.95`; PLAN.md §8's exit criteria add the
+`wide` corpus with 0 panics or timeouts and opening at least 99.5% of what qpdf opens.
+
 ## Design queue (step 6, before the ready list)
-None open (no open issue is labeled `design` or `design-product`).
+Filed in this run (step 3, design ahead; `design` and `ready`):
+1. #567 Design: lenient reading and repair in the syntax layer (also step 2a: the open
+   jpdf-syntax and jpdf-cos group #26, #545, #555, #556, #558, #559). Repair 1/2 (#577) waits
+   for it.
+2. #568 Design: the standard security handler trust boundary. Security handler 1/3 (#579) waits
+   for it.
 
 ## Ready, in pick order (step 10: lowest number first, dependencies closed)
-No issue has a product `area:` label yet (#308, M1), so step 10 picks lowest number first.
-1. #509 ADR 0019 task 1: the ops/TICK.md and AUTOMATION.md text for the milestone terms, owner
-   picks and `Ops` pulls. Filed and readied in this run (step 1b: the owner merged PR #495
-   before its window ended, so no design-window session filed it). M0 by ADR 0019's Tasks table
-   (term 1). Its one dependency, #493, is closed. Strict lane.
+No issue has a product `area:` label yet (#308, now in `Ops`), so step 10 picks lowest number
+first.
+1. #61 Arlington 2/2: valid and boundary test-object generator. Its `Depends on:` line named
+   its own umbrella #20, which closes after it, so it could never be picked; changed to none in
+   this run.
+2. #225 Arlington not-shipped check 2: dep-info of shipped crates.
+3. #229 Arlington scan and fsio tests: round-4 minors and nits of PR #227.
+4. #480 ADR 0018 task 1: the daily retro term (pulled from `Ops` in this run, step 3).
+5. #526 Milestone close 2/3: next-session picks the Planner for an empty milestone (term 1,
+   M1's close stage; retro 0003).
+6. #531 TICK §9 step 4 wording (pulled from `Ops` in this run, step 3).
+7. #543 Test strength: audit 0002 to 0004 boundary items (split from #87).
+8. #545 read_state() doc wording (R5.1 of PR #542).
+9. #555 Page tree: indirect /Kids, node types.
+10. #556 Lexer: budget overshoot, 65-byte generation token.
+11. #557 jpdf-cli: a newline in a path or flag breaks the one-line stderr rule.
+12. #558 Trailer: null values not treated as absent.
+13. #559 Test strength: parser and CLI behaviors no test pins.
+14. #566 M1 gate: `smoke_probe_decrypt` needs a page-1 render (a proposal; strict lane).
+15. #569 Own Hasher 1/2 (MD5, SHA-1, SHA-256/384/512; split from #455).
+16. #570 Own Cipher 2/2 (RC4, AES-128/256 CBC; split from #455).
+17. #571 Syntax: stream objects.
+
+#555 to #559 were filed from the owner's interactive session (tagged, `human`); they are Worker
+issues here, and rule a takes them only after an untagged owner comment (ADR 0011 §7).
 
 ## Waiting (labeled `ready`, a dependency still open)
-None.
+- Filters and object access, in chain order: #572 (filter pipeline; #571) → #573 (LZW and
+  predictors) → #574 (FlateDecode; also #446) → #575 (xref streams; also #571) → #576 (object
+  streams).
+- Repair: #577 (#567, #571) → #578 (#576, #577).
+- Security handler: #579 (#568, #569, #570) → #580 → #581 (also #576, #574).
+- Memory (ADR 0017): #512 (#511), #513 (#510), #514 (#513), #515 (#514), #516 (#512, #514),
+  #517 (#516), #518 (#517), #519 (#516), #520 (#515, #517).
+- #425 and #426 (ADR 0014 tasks 3 and 4, pulled from `Ops` in this run by their overlap with
+  #515, #517 and #518) wait for #424, which is in `Ops`. No pull of ops/TICK.md §9 step 2
+  covers #424 (it overlaps no M1 issue itself), and step 10 never picks from `Ops`, so these
+  two wait until an audit or retro asks for #424, or the owner names a milestone for it.
 
 ## In flight
-None besides this Planner PR. The 10:37Z `planner new-issues` session ran no Planner pass
-because this run was under way; its journal entry is on main (PR #521, records only).
+- #510 Memory 1/11, PR #551 (draft; `owner-todo`).
+- #511 Memory 2/11, PR #553 (draft; `blocked`, `owner-todo`).
 
 ## Not workable now
-None in M0: #509 is its only open issue.
+- #20 Arlington umbrella: closes after #61.
+- #26 Lexer per-name allocation and object budget: two changes to the code #513 migrates onto
+  jpdf-mem, and its budget half is a repair and limits question for #567. Revisit once #513
+  and #567 are done.
+- #446 miniz_oxide adapter: its `Depends on:` issue #445 is closed, but the imported audits are
+  not in `supply-chain/imports.lock` on main. The owner part is #565 (filed in this run,
+  `owner-todo`).
+- #455 Own Hasher and Cipher: split in this run into #569 and #570; it is their umbrella.
+- #508 Milestone close (owner-endorsed): umbrella of #526 (M1) and #527 (`Ops`).
+- #549 and #565: the owner's parts (`owner-todo`).
+- #552 jpdf-mem regression test: jpdf-mem is not on main until PR #551 (#510) merges.
+- #146: deferred (below).
 
-## Filed in this run for M1 (step 1b; no `ready` until M1 is current)
-ADR 0017's 11 tasks, filed again from the ADR as merged (the push rule had closed #467 to #477
-at push 61152f4, and the owner merged PR #465 before a design-window session ran), each a
-sub-issue of #236 with `Designed in: #236`:
-#510 (task 1, `jpdf-mem`), #511 (2, the allocator-exception proposal), #512 (3, the owner
-applies it), #513 (4), #514 (5), #515 (6, `mem-lint`), #516 (7, `jpdf-alloc`), #517 (8, closes
-#146), #518 (9), #519 (10), #520 (11). Their chain: #510 → #513 → #514 → #515; #511 → #512;
-#512 and #514 → #516 → #517 → #518; #516 → #519; #515 and #517 → #520.
+## Moves in this run
+- #57 (JPEG 2000 bit depths) → M2: images are M2 work (#448).
+- #527, #308, #248 → `Ops` (process; no term holds now that M1 is current; retro 0003 left
+  them to the Planner). #248 lost `ready`.
+- #425, #426, #480, #531 → M1 from `Ops` (overlap pull, step 3), each with a
+  `Pulled from Ops:` comment.
+- #550 closed as a duplicate of #549.
+
+## Filed in this run
+- Step 1b: ADR 0020's tasks #561, #562, #563, #564 (`Ops`, sub-issues of #529; the owner
+  merged PR #530 before its window ended, so no design-window session filed them).
+- Step 3: #567, #568 (design). Step 4a (product, PLAN.md §8's M1 row): #571 to #581, and
+  #569, #570 as #455's parts.
+- #565 (owner: apply ops/proposals/vet-imports-miniz-oxide.md), #566 (the M1 gate's decrypt
+  probe).
 
 ## Sub-issues (step 2b)
-#509 is linked under #493, and #510 to #520 under #236. No other open M0 issue is a part.
+#61 is now linked under #20, and #569, #570 under #455, #561 to #564 under #529. Already
+linked: #510 to #520 under #236, #526 and #527 under #508, #543 under #87, #480 under #463,
+#425 and #426 under #420.
 
 ## Critical path
-The judge's M0 gate passes on the latest nightly, run 45999791450 (2026-11-27, head 6bbfd59):
-`gates/gates.json` has M0 `pass: true`, `failing: []`. The only work left in M0 is #509 (one
-session). Once it merges, M0's backlog is empty and the next Planner run tags `m0`, writes
-`docs/milestones/m0.md`, closes M0 and opens M1 (§9 step 4). Today has 3
-`- Session: planner…` journal files on main (00:04Z, 05:32Z, and the 10:37Z one from PR #521),
-the cap, plus this run's in this PR, so step 11 picks no rerun today; that run is the 2026-11-29 one (step 8: the work mix is below
-70%) unless the owner runs one by hand.
-The tag isn't pushed in this run: step 1b put #509 in M0, so the backlog is not empty.
+Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs streams, filters,
+cross-reference streams and object streams: #571 → #572 → #573 → #574 → #575 → #576, then
+repair #577 → #578. #574 waits for #446, which waits for the owner's #565. Decryption needs
+#569 and #570 → #579 → #580 → #581. The decrypt criterion also needs #566's proposal and the
+owner's change to `ops/judge/gates.toml`: as it stands, `smoke_probe_decrypt` scores a page-1
+render, which is M2 work. The memory chain (#510 to #520) runs next to it; #146 closes with
+#517.
 
 ## Design ahead (ADR 0011 §6)
-None for M0. The run that opens M1 lists M1's cross-cutting concerns (§9 step 3).
+M1's cross-cutting concerns:
+- Repair and lenient reading: no principle → #567.
+- Encryption (passwords, key material, what is decrypted, weak ciphers on read): no principle →
+  #568.
+- Decompression (memory and work of filter chains): covered by P8 (ADR 0017) and P2 with
+  specs/core/decode-work-limits.md; no design issue.
 
 ## Deferred (step 1a)
 - #146 (M1, `sev:high`, latent: parse heap high-water mark next to mmap-backed buffers).
-  Undefer when: #517 closed. Updated in this run from "the issue for ADR 0017 task 8 … closed
-  as completed" to the refiled task's number; the owner set its milestone and the task-8
-  condition, so both stay.
-- #176 (no milestone, also `owner-todo`): Undefer when: the owner says to start it (issue body:
-  the owner decides when to start). No owner comment says so.
+  Undefer when: #517 closed. #517 is open; no decode or raster buffer exists on main
+  (crates/jpdf-filters is an empty crate root), so the failure path is still missing.
+- #176 (no milestone, also `owner-todo`): Undefer when: the owner says to start it. No owner
+  comment says so.
 - #247 (`Ops`): Undefer when: a retro finds an issue group the Planner missed (ADR 0012 §3).
-  No retro since 2026-11-23 (docs/retros/0002.md).
+  Retro 0003 (docs/retros/0003.md, 2026-11-28) found none past its 7 days.
 
 ## Work mix
-work mix: 1 of the last 20 sessions on milestone work (5%; budget 70%)
+work mix: 4 of the last 20 sessions on milestone work (20%; budget 70%)
 
-This run's pick was `idle`, whose brief prints no reading, so the line above is what
-`cargo xtask next-session --from` printed on this session's live inputs with today's Planner
-records renamed, so that step 8 ran (a Planner record counts as other work, so the window is
-the same). PLAN §8's M0 row has no product deliverable without an issue, so step 4a adds no
-product issues to M0. The mix is expected to rise only once M1 (syntax and security) opens.
+Step 4a added 13 product issues from PLAN.md §8's M1 row (#569 to #581), 3 of them workable
+now (#569, #570, #571); the other 10 wait in the chains above. No process issue was moved out of M1 for the budget
+besides the step 2 moves above.
