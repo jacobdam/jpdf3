@@ -20,23 +20,30 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// What [`shipped_reads`] saw: per unit, `<package id> <target kinds>` and the canonical
-/// input paths of its dep-info, and the findings.
+/// What [`shipped_reads`] saw: per unit and configuration, `<package id> <target kinds>` and
+/// the canonical input paths of its dep-info, and the findings (each once).
 #[derive(Debug, Default)]
 struct Reads {
     units: Vec<(String, BTreeSet<PathBuf>)>,
-    findings: Vec<String>,
+    findings: BTreeSet<String>,
 }
 
-/// Runs `cargo check --all-features --message-format=json` on `packages` of the workspace at
-/// `ws` (into `target_dir`) and checks every compiled unit's dep-info:
-/// - every input, resolved against `ws` (rustc's working directory) and canonicalized (so a
-///   symlink is followed to where it points), lies inside the unit's own package directory,
-///   compared by path components; an input that doesn't resolve is a finding;
-/// - a build script or a proc-macro anywhere in the graph is a finding: what they read when
-///   they run is not in any dep-info;
-/// - a unit whose dep-info is missing, unreadable, over [`MAX_DEPINFO_BYTES`] or not in the
-///   plain `target: inputs` form (a `\` escape, a line without `:`) is a finding.
+/// The configurations [`shipped_reads`] checks: the dev and release profiles (a
+/// `cfg(debug_assertions)` branch differs between them), each with all features, the default
+/// features and no default features (a `cfg(not(feature = …))` branch).
+const CONFIGS: [&[&str]; 6] = [
+    &["--all-features"],
+    &[],
+    &["--no-default-features"],
+    &["--release", "--all-features"],
+    &["--release"],
+    &["--release", "--no-default-features"],
+];
+
+/// Runs `cargo check --message-format=json` on `packages` of the workspace at `ws` (into
+/// `target_dir`) in each of [`CONFIGS`] and checks every compiled unit's dep-info
+/// ([`unit_inputs`]); a build script or a proc-macro anywhere in the graph is a finding: what
+/// they read when they run is not in any dep-info.
 ///
 /// `Err` when cargo fails or prints output of a shape this doesn't know.
 fn shipped_reads(
@@ -45,37 +52,41 @@ fn shipped_reads(
     target_dir: &Path,
     locked: bool,
 ) -> Result<Reads, String> {
-    let mut cmd = Command::new(env!("CARGO"));
-    cmd.args([
-        "check",
-        "--offline",
-        "--all-features",
-        "--message-format=json",
-    ]);
-    if locked {
-        cmd.arg("--locked");
-    }
-    cmd.arg("--target-dir").arg(target_dir);
-    for p in packages {
-        cmd.args(["-p", p]);
-    }
-    let out = cmd
-        .current_dir(ws)
-        .output()
-        .map_err(|e| format!("running cargo check: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cargo check failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    let text = String::from_utf8(out.stdout).map_err(|e| format!("cargo check output: {e}"))?;
     let ws = ws
         .canonicalize()
         .map_err(|e| format!("{}: {e}", ws.display()))?;
-    let shape = |what: &str| format!("unexpected cargo message shape: {what}");
     let mut reads = Reads::default();
+    for config in CONFIGS {
+        let mut cmd = Command::new(env!("CARGO"));
+        cmd.args(["check", "--offline", "--message-format=json"]);
+        cmd.args(config);
+        if locked {
+            cmd.arg("--locked");
+        }
+        cmd.arg("--target-dir").arg(target_dir);
+        for p in packages {
+            cmd.args(["-p", p]);
+        }
+        let out = cmd
+            .current_dir(&ws)
+            .output()
+            .map_err(|e| format!("running cargo check: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "cargo check {config:?} failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        let text = String::from_utf8(out.stdout).map_err(|e| format!("cargo check output: {e}"))?;
+        read_messages(&ws, &text, &mut reads)?;
+    }
+    Ok(reads)
+}
+
+/// Adds the units and findings of one `cargo check --message-format=json` output to `reads`.
+fn read_messages(ws: &Path, text: &str, reads: &mut Reads) -> Result<(), String> {
+    let shape = |what: &str| format!("unexpected cargo message shape: {what}");
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let msg = json::parse(line).map_err(|e| format!("cargo message: {e}"))?;
         let reason = msg
@@ -84,7 +95,7 @@ fn shipped_reads(
             .ok_or_else(|| shape("no reason"))?;
         let id = msg.get("package_id").and_then(Value::as_str).unwrap_or("");
         if reason == "build-script-executed" {
-            reads.findings.push(format!(
+            reads.findings.insert(format!(
                 "{id}: runs a build script, whose reads dep-info doesn't list"
             ));
             continue;
@@ -105,11 +116,16 @@ fn shipped_reads(
             .map(|k| k.as_str().ok_or_else(|| shape("non-string target kind")))
             .collect::<Result<Vec<_>, _>>()?;
         let unit = format!("{id} {}", kinds.join(","));
+        let src = msg
+            .get("target")
+            .and_then(|t| t.get("src_path"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| shape("artifact without a target src_path"))?;
         if kinds
             .iter()
             .any(|k| *k == "custom-build" || *k == "proc-macro")
         {
-            reads.findings.push(format!(
+            reads.findings.insert(format!(
                 "{unit}: a build script or proc-macro, whose reads dep-info doesn't list"
             ));
         }
@@ -119,31 +135,75 @@ fn shipped_reads(
             .and_then(|f| f.first())
             .and_then(Value::as_str)
             .ok_or_else(|| shape("artifact without filenames"))?;
-        let mut inputs = BTreeSet::new();
-        let pkg_dir = Path::new(manifest).parent().map(Path::canonicalize);
-        match (pkg_dir, depinfo_inputs(Path::new(first))) {
-            (Some(Ok(dir)), Ok(raw)) => {
-                for input in raw {
-                    match ws.join(&input).canonicalize() {
-                        Ok(p) if p.starts_with(&dir) => {
-                            inputs.insert(p);
-                        }
-                        Ok(p) => reads.findings.push(format!(
-                            "{unit}: reads {} outside its package {}",
-                            p.display(),
-                            dir.display()
-                        )),
-                        Err(e) => reads.findings.push(format!("{unit}: input {input}: {e}")),
-                    }
-                }
-            }
-            (dir, raw) => reads
-                .findings
-                .push(format!("{unit}: package dir {dir:?}, dep-info {raw:?}")),
-        }
+        let inputs = unit_inputs(
+            ws,
+            &unit,
+            Path::new(manifest),
+            Path::new(src),
+            Path::new(first),
+            &mut reads.findings,
+        );
         reads.units.push((unit, inputs));
     }
-    Ok(reads)
+    Ok(())
+}
+
+/// The inputs of `unit` (package manifest `manifest`, crate root `src`, first artifact
+/// `artifact`) that lie in its package directory. Every other case adds a finding: an input
+/// that, resolved against `ws` (rustc's working directory) and canonicalized (so a symlink
+/// counts where it points), lies outside the package directory (compared by path components)
+/// or doesn't resolve; a package directory that doesn't resolve; a dep-info file that is
+/// missing, not a regular file, unreadable, over [`MAX_DEPINFO_BYTES`], not UTF-8 or not in the
+/// plain form [`parse_depinfo`] reads; and a dep-info file that doesn't list the crate root
+/// (an empty or stale one).
+fn unit_inputs(
+    ws: &Path,
+    unit: &str,
+    manifest: &Path,
+    src: &Path,
+    artifact: &Path,
+    findings: &mut BTreeSet<String>,
+) -> BTreeSet<PathBuf> {
+    let mut inputs = BTreeSet::new();
+    let dir = match manifest.parent().map(Path::canonicalize) {
+        Some(Ok(dir)) => dir,
+        other => {
+            findings.insert(format!("{unit}: package directory {other:?}"));
+            return inputs;
+        }
+    };
+    let raw = match depinfo_inputs(artifact) {
+        Ok(raw) => raw,
+        Err(e) => {
+            findings.insert(format!("{unit}: dep-info: {e}"));
+            return inputs;
+        }
+    };
+    for input in raw {
+        match ws.join(&input).canonicalize() {
+            Ok(p) if p.starts_with(&dir) => {
+                inputs.insert(p);
+            }
+            Ok(p) => {
+                findings.insert(format!(
+                    "{unit}: reads {} outside its package {}",
+                    p.display(),
+                    dir.display()
+                ));
+            }
+            Err(e) => {
+                findings.insert(format!("{unit}: input {input} doesn't resolve: {e}"));
+            }
+        }
+    }
+    let root = ws.join(src).canonicalize();
+    if !root.as_ref().is_ok_and(|r| inputs.contains(r)) {
+        findings.insert(format!(
+            "{unit}: dep-info doesn't list its crate root {}",
+            src.display()
+        ));
+    }
+    inputs
 }
 
 /// The dep-info file rustc wrote next to `artifact`: the artifact's name without its extension
@@ -161,20 +221,35 @@ fn depinfo_inputs(artifact: &Path) -> Result<BTreeSet<String>, String> {
         None => name,
     };
     let d = artifact.with_file_name(format!("{stem}.d"));
-    let mut bytes = Vec::new();
-    std::fs::File::open(&d)
-        .and_then(|f| f.take(MAX_DEPINFO_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{}: {e}", d.display()))?;
-    if u64::try_from(bytes.len()).map_or(true, |n| n > MAX_DEPINFO_BYTES) {
-        return Err(format!("{}: over {MAX_DEPINFO_BYTES} bytes", d.display()));
+    // Non-blocking where `jpdf_fsio::OPEN_FLAGS` is set, so a FIFO doesn't wait for a writer.
+    let file = jpdf_fsio::open_nonblocking(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    match file.metadata() {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(format!("{}: not a regular file", d.display())),
+        Err(e) => return Err(format!("{}: {e}", d.display())),
     }
+    let bytes =
+        read_capped(file, MAX_DEPINFO_BYTES).map_err(|e| format!("{}: {e}", d.display()))?;
     let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", d.display()))?;
     parse_depinfo(&text).map_err(|e| format!("{}: {e}", d.display()))
 }
 
+/// Reads `r` to the end, but never more than `max + 1` bytes; more than `max` is an error.
+fn read_capped(r: impl std::io::Read, max: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    r.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if u64::try_from(bytes.len()).map_or(true, |n| n > max) {
+        return Err(format!("over {max} bytes"));
+    }
+    Ok(bytes)
+}
+
 /// The inputs of a dep-info text. Fails closed on what it doesn't read: a `\` (rustc's escape
-/// for spaces in paths) and a non-comment line without a `:` that ends the target (`: ` or a
-/// line ending in `:`).
+/// for spaces in paths) and a non-comment line with neither a `: ` nor a `:` at its end (so
+/// `target:input` fails too). Inputs are split at ASCII spaces only, as rustc writes them, so
+/// a name with other whitespace (U+00A0) stays one path.
 fn parse_depinfo(text: &str) -> Result<BTreeSet<String>, String> {
     let mut inputs = BTreeSet::new();
     for (line, n) in text.lines().zip(1u64..) {
@@ -189,7 +264,7 @@ fn parse_depinfo(text: &str) -> Result<BTreeSet<String>, String> {
             None if line.ends_with(':') => "",
             None => return Err(format!("line {n}: no `target:`")),
         };
-        inputs.extend(rest.split_whitespace().map(str::to_owned));
+        inputs.extend(rest.split(' ').filter(|i| !i.is_empty()).map(str::to_owned));
     }
     Ok(inputs)
 }
@@ -232,9 +307,12 @@ fn shipped_packages(root: &Path) -> Vec<(String, PathBuf)> {
 fn shipped_compilations_read_only_their_own_package() {
     let root = repo_root().canonicalize().unwrap();
     let pkgs = shipped_packages(&root);
-    // Positive control: every directory under crates/ with a manifest is a shipped package.
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("crates"))
-        .unwrap()
+    // Positive control: every directory under crates/ or bindings/ with a manifest is a
+    // shipped package (bindings/ may not exist yet).
+    let mut dirs: Vec<PathBuf> = ["crates", "bindings"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+        .flatten()
         .map(|e| e.unwrap().path())
         .filter(|d| d.join("Cargo.toml").is_file())
         .collect();
@@ -246,18 +324,28 @@ fn shipped_compilations_read_only_their_own_package() {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads");
     let reads = shipped_reads(&root, &names, &target, true).unwrap();
     assert!(reads.findings.is_empty(), "{:#?}", reads.findings);
-    // Every shipped package's lib unit read its own lib.rs, so the dep-info was really read.
+    // Every shipped package has a unit whose dep-info was read (each unit's crate root is
+    // required in it, so a unit with no inputs is already a finding).
     for (name, dir) in &pkgs {
-        let lib = dir.join("src/lib.rs");
         assert!(
             reads
                 .units
                 .iter()
-                .any(|(u, inputs)| u.ends_with(" lib") && inputs.contains(&lib)),
-            "{name}: no lib unit read {}",
-            lib.display()
+                .any(|(_, inputs)| inputs.iter().any(|i| i.starts_with(dir))),
+            "{name}: no unit read a file in {}",
+            dir.display()
         );
     }
+    // And jpdf-engine's lib unit read its own lib.rs.
+    let lib = root.join("crates/jpdf-engine/src/lib.rs");
+    assert!(
+        reads
+            .units
+            .iter()
+            .any(|(u, inputs)| u.contains("jpdf-engine#")
+                && u.ends_with(" lib")
+                && inputs.contains(&lib))
+    );
 }
 
 #[cfg(test)]
@@ -274,7 +362,8 @@ fn fixture(ws: &Path, lib: &str) {
     .unwrap();
     std::fs::write(
         ws.join("shipped/Cargo.toml"),
-        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [features]\nf = []\non = []\ndefault = [\"on\"]\n",
     )
     .unwrap();
     std::fs::write(ws.join("outside.txt"), "data").unwrap();
@@ -301,11 +390,12 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     let r = fixture_reads(&ws);
     assert!(r.findings.is_empty(), "{:#?}", r.findings);
     let own = ws.canonicalize().unwrap().join("shipped/data/own.txt");
-    let [(unit, inputs)] = r.units.as_slice() else {
-        panic!("{:#?}", r.units)
-    };
-    assert!(unit.ends_with(" lib"), "{unit}");
-    assert!(inputs.contains(&own), "{inputs:#?}");
+    // One lib unit per configuration, each listing the package's own data.
+    assert_eq!(r.units.len(), CONFIGS.len(), "{:#?}", r.units);
+    for (unit, inputs) in &r.units {
+        assert!(unit.ends_with(" lib"), "{unit}");
+        assert!(inputs.contains(&own), "{inputs:#?}");
+    }
 
     let outside = ws.canonicalize().unwrap().join("outside.txt");
     for lib in [
@@ -316,9 +406,33 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     ] {
         fixture(&ws, lib);
         let r = fixture_reads(&ws);
-        let [f] = r.findings.as_slice() else {
-            panic!("{lib}: {:#?}", r.findings)
+        let f = only(&r.findings);
+        assert!(
+            f.contains(&format!("reads {} outside", outside.display())),
+            "{lib}: {f}"
+        );
+    }
+
+    // Code that exactly one of the configurations compiles, one case per configuration.
+    for (dev, features) in [
+        (true, "feature = \"f\""),
+        (true, "feature = \"on\", not(feature = \"f\")"),
+        (true, "not(feature = \"on\")"),
+        (false, "feature = \"f\""),
+        (false, "feature = \"on\", not(feature = \"f\")"),
+        (false, "not(feature = \"on\")"),
+    ] {
+        let profile = if dev {
+            "debug_assertions"
+        } else {
+            "not(debug_assertions)"
         };
+        let lib = format!(
+            "#[cfg(all({profile}, {features}))]\n\
+             pub const A: &[u8] = include_bytes!(\"../../outside.txt\");\n"
+        );
+        fixture(&ws, &lib);
+        let f = only(&fixture_reads(&ws).findings);
         assert!(
             f.contains(&format!("reads {} outside", outside.display())),
             "{lib}: {f}"
@@ -328,9 +442,7 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     // A `#[path]` module outside the package.
     fixture(&ws, "#[path = \"../../outside.rs\"]\npub mod m;\n");
     let r = fixture_reads(&ws);
-    let [f] = r.findings.as_slice() else {
-        panic!("{:#?}", r.findings)
-    };
+    let f = only(&r.findings);
     assert!(f.contains("outside.rs outside"), "{f}");
 
     // A symlink inside the package to a file outside it is followed.
@@ -340,9 +452,7 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     );
     std::os::unix::fs::symlink(ws.join("outside.txt"), ws.join("shipped/data/link.txt")).unwrap();
     let r = fixture_reads(&ws);
-    let [f] = r.findings.as_slice() else {
-        panic!("{:#?}", r.findings)
-    };
+    let f = only(&r.findings);
     assert!(
         f.contains(&format!("reads {} outside", outside.display())),
         "{f}"
@@ -379,14 +489,133 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
     )
     .unwrap();
     let r = fixture_reads(&ws);
-    let [f] = r.findings.as_slice() else {
-        panic!("{:#?}", r.findings)
-    };
+    let f = only(&r.findings);
     assert!(f.contains("pm#0.0.0 proc-macro: a build script"), "{f}");
+
+    // A binary target of the package reading outside it.
+    fixture(&ws, "pub const A: u8 = 1;\n");
+    std::fs::write(
+        ws.join("shipped/src/main.rs"),
+        "const B: &[u8] = include_bytes!(\"../../outside.txt\");\nfn main() { let _ = B; }\n",
+    )
+    .unwrap();
+    let f = only(&fixture_reads(&ws).findings);
+    assert!(
+        f.contains(&format!(" bin: reads {} outside", outside.display())),
+        "{f}"
+    );
+
+    // An ordinary path dependency of the package reading outside its own directory.
+    fixture(&ws, "pub const A: u8 = 1;\n");
+    std::fs::create_dir_all(ws.join("dep/src")).unwrap();
+    std::fs::write(
+        ws.join("dep/Cargo.toml"),
+        "[package]\nname = \"dep\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("dep/src/lib.rs"),
+        "pub const D: &[u8] = include_bytes!(\"../../outside.txt\");\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"shipped\", \"dep\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("shipped/Cargo.toml"),
+        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [dependencies]\ndep = { path = \"../dep\" }\n",
+    )
+    .unwrap();
+    let f = only(&fixture_reads(&ws).findings);
+    assert!(
+        f.contains(&format!(
+            "dep#0.0.0 lib: reads {} outside",
+            outside.display()
+        )),
+        "{f}"
+    );
 
     // A compile error is an error, not a clean result.
     fixture(&ws, "pub const A: u8 = ;\n");
     assert!(shipped_reads(&ws, &["shipped".to_owned()], &ws.join("target"), false).is_err());
+}
+
+/// Each failure of one unit's dep-info is a finding of its own.
+#[test]
+fn unit_failures_are_findings() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads-unit");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("pkg")).unwrap();
+    let manifest = d.join("pkg/Cargo.toml");
+    let src = d.join("pkg/lib.rs");
+    let artifact = d.join("libu-1.rmeta");
+    let run = || {
+        let mut f = BTreeSet::new();
+        let inputs = unit_inputs(&d, "u lib", &manifest, &src, &artifact, &mut f);
+        (inputs, f)
+    };
+    // No dep-info file.
+    let (inputs, f) = run();
+    assert!(inputs.is_empty());
+    assert!(only(&f).starts_with("u lib: dep-info: "), "{f:?}");
+    // Not UTF-8.
+    std::fs::write(d.join("u-1.d"), b"x.d: \xff\n").unwrap();
+    assert!(only(&run().1).starts_with("u lib: dep-info: "));
+    // An input that doesn't resolve, next to one that does.
+    std::fs::write(d.join("pkg/lib.rs"), "").unwrap();
+    std::fs::write(d.join("u-1.d"), "x.d: pkg/lib.rs pkg/gone.rs\n").unwrap();
+    let (inputs, f) = run();
+    assert_eq!(
+        inputs,
+        [d.canonicalize().unwrap().join("pkg/lib.rs")].into()
+    );
+    assert!(
+        only(&f).starts_with("u lib: input pkg/gone.rs doesn't resolve"),
+        "{f:?}"
+    );
+    // A dep-info that doesn't list the crate root: empty, or naming other files only.
+    for text in ["# env-dep:X=1\n", "x.d: pkg/other.rs\n"] {
+        std::fs::write(d.join("pkg/other.rs"), "").unwrap();
+        std::fs::write(d.join("u-1.d"), text).unwrap();
+        assert!(
+            only(&run().1).starts_with("u lib: dep-info doesn't list its crate root"),
+            "{text}"
+        );
+    }
+    // A FIFO in place of the dep-info file is refused without waiting for a writer.
+    std::fs::remove_file(d.join("u-1.d")).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(d.join("u-1.d"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(only(&run().1).ends_with("u-1.d: not a regular file"));
+    // A package directory that doesn't resolve.
+    let mut f = BTreeSet::new();
+    unit_inputs(
+        &d,
+        "u lib",
+        &d.join("nowhere/Cargo.toml"),
+        &src,
+        &artifact,
+        &mut f,
+    );
+    assert!(only(&f).starts_with("u lib: package directory "), "{f:?}");
+}
+
+#[cfg(test)]
+/// The one finding of `findings`.
+fn only(findings: &BTreeSet<String>) -> String {
+    let all: Vec<&String> = findings.iter().collect();
+    let [f] = all.as_slice() else {
+        panic!("not exactly one finding: {all:#?}")
+    };
+    (*f).clone()
 }
 
 fn set(items: &[&str]) -> BTreeSet<String> {
@@ -398,6 +627,11 @@ fn depinfo_parsing_fails_closed() {
     let ok = "/t/x.d: src/lib.rs src/a.rs\n\n/t/libx.rmeta: src/lib.rs src/a.rs\n\n\
               src/lib.rs:\nsrc/a.rs:\n\n# env-dep:CARGO_MANIFEST_DIR=/w\n";
     assert_eq!(parse_depinfo(ok).unwrap(), set(&["src/a.rs", "src/lib.rs"]));
+    // A no-break space is part of a name, not a separator.
+    assert_eq!(
+        parse_depinfo("x.d: src/a\u{a0}b.txt src/lib.rs\n").unwrap(),
+        set(&["src/a\u{a0}b.txt", "src/lib.rs"])
+    );
     for bad in [
         "/t/x.d: src/my\\ file.rs\n",
         "/t/x.d: src/lib.rs\nsrc/broken line\n",
@@ -439,4 +673,24 @@ fn depinfo_is_found_next_to_each_artifact_kind() {
     text.push('a');
     std::fs::write(&at, &text).unwrap();
     assert!(depinfo_inputs(&d.join("big-1")).is_err());
+    // The real cap: 16 MiB.
+    assert_eq!(MAX_DEPINFO_BYTES, 16 * 1024 * 1024);
+}
+
+/// An endless source is read no further than one byte past the cap.
+#[test]
+fn depinfo_reads_stop_one_byte_past_the_cap() {
+    /// An endless source that counts the bytes it hands out.
+    struct Counting(u64);
+    impl std::io::Read for Counting {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            buf.fill(b'a');
+            self.0 += u64::try_from(buf.len()).unwrap();
+            Ok(buf.len())
+        }
+    }
+    let mut src = Counting(0);
+    assert_eq!(read_capped(&mut src, 1000).unwrap_err(), "over 1000 bytes");
+    assert_eq!(src.0, 1001, "read past max + 1");
+    assert_eq!(read_capped(&[7u8; 1000][..], 1000).unwrap().len(), 1000);
 }
