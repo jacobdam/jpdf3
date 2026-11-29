@@ -462,8 +462,9 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   `apps/web/src/playwright-report`, `apps/web/public/test-results`,
   `apps/web/public/playwright-report`, and `apps/web/public/archive/apps/web/test-results` and
   `…/archive/apps/web/playwright-report` (a suffix of a skipped path is scanned), and the
-  per-file cap one byte below the largest file gives exactly its one finding (at that file's size: none), and an endless source read
-  through the cap stops with the cap error after exactly cap + 1 bytes
+  per-file cap one byte below the largest file gives exactly its one finding (at that file's
+  size: none), and an endless source read through the cap stops with the cap error after exactly
+  cap + 1 bytes
   (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), and the
   scan's own read of a 5000-byte file at a 1000-byte cap takes exactly 1001 bytes from the
   opened handle before the cap error (a file of exactly the cap reads whole;
