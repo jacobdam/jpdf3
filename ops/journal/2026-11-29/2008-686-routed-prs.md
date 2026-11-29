@@ -1,0 +1,9 @@
+## 20:08 UTC #686 / PR #691 next-session owner routes 2/3: routed PRs through step 3's shared own-PR test
+- Session: worker owner-comment https://github.com/jacobdam/jpdf3/issues/668#issuecomment-7258711706
+- Picked: rule a because the owner's "Endorsed. Go ahead with the three asks above" on #668 has a "picked up" reply (session 19:34Z) and no "done:"; ask 1's next task after #685 (merged in PR #688) is #686, part 2 of 3 of #561.
+- Did: removed the merged worktrees of t/674-done and t/685-owner-routes. Claimed #686 (the claim comment says `session 2026-11-30T00:00Z`, a wrong time: the session started 2026-11-29T20:08Z). PR #691: `own_pr_due` (step 3's failing-own-PR test, one function step 3 and step 1 call) and `own_pr_load`; step 1 PR routes (an agent PR whose body has the `Owner instruction:` line for a routable comment, or that links an open route issue), picked as `worker owner-routed #<PR>` only through `own_pr_due`, not while an unrouted item sits on the PR or its route issue, lowest number first with route issues; spec (step 1, step 3, pick table, Limits, Security, Tests); TICK §0 (the PR rework route) and §2 rule a; `same_as_step3` reruns every open agent single-PR fixture of step 3's tests as a route. Four existing tests changed (explained in the PR).
+- Result: `ai-review` success posted on this commit, auto-merge on. #668's "done:" still waits: #687, #562, #563, #564 and ask 2 remain; later rule-a sessions on the same comment take them in that order.
+- Cost: about 50% of context; review rounds 3/4; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no `crates/` or `tools/` path)
+- Lesson: a scheduler change that turns a pick into a new one breaks every existing fixture that already carries its trigger text; four tests built PR bodies with `Owner instruction:` and failed one by one (pending lesson file).
+- Ignored: none

@@ -13,8 +13,9 @@
 //!
 //! A line naming anything else (a stranger's comment, a handled one, a pre-floor one, a review
 //! body, an owner issue's URL) routes nothing, and an issue with no routed item is no route.
-//! PR routes (an agent PR whose body holds the line) are #686's; until then an agent PR naming
-//! an item keeps today's in-flight test.
+//! A *PR route* (#686) is an open agent PR whose body holds the line for such a comment, or
+//! one that links (`Closes #N`) an open route issue; step 1 picks it only through step 3's own
+//! test (`own_pr_due`). An agent PR naming an item any other way keeps today's in-flight test.
 
 use super::{ISSUE_URL, OWNER, field, has_label, labels, list, number, parse_list, tagged, text};
 use jpdf_testgen::json::Value;
@@ -33,7 +34,7 @@ pub(super) struct Route {
 }
 
 /// `body` has a line `Owner instruction: <url>`, the URL followed by whitespace or the end.
-fn routes_url(body: &str, url: &str) -> bool {
+pub(super) fn routes_url(body: &str, url: &str) -> bool {
     body.lines().any(|l| {
         l.trim_start()
             .strip_prefix(LINE)

@@ -29,7 +29,8 @@ text (input 23). #680 (#667 ask 2) turns a third pick of the same owner item wit
 changed into `worker owner-repeat` (input 24, the pick log's fifth field). #685 (ADR 0020 task
 1, part 1 of 3 of #561) adds owner routes (input 25): an owner item whose work is filed as an
 `owner-work` issue is picked through that issue (`owner-routed`) instead of on its own; #686
-adds routed PRs and #687 puts review bodies first.
+(part 2 of 3) adds PR routes, picked through step 3's own failing-PR test, now one function
+both steps call; #687 puts review bodies first.
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -40,7 +41,7 @@ adds routed PRs and #687 puts review bodies first.
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-issue #N`, `worker owner-comment <url>`, `worker owner-repeat #N` or `<url>`, `worker owner-done #N` |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `worker owner-issue #N`, `worker owner-comment <url>`, `worker owner-repeat #N` or `<url>`, `worker owner-done #N` |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
@@ -248,8 +249,24 @@ adds routed PRs and #687 puts review bodies first.
        carries `design-product` (Design: product); Load: `gh issue view <n> --comments`, each
        routed item's URL, `gh pr list --state all --search '"Closes #<n>" in:body'`. A route
        that waits (a skip label, or an open PR linking it) keeps its items routed, so nothing
-       in step 1 picks them; a failing linking PR is step 3's (#686 moves it into step 1). This
-       term comes first in step 1 until #687 puts review bodies ahead of it;
+       in step 1 picks them; a linking PR is a PR route (below). This term comes first in step
+       1 until #687 puts review bodies ahead of it;
+     - **PR routes**, in the same term (#686, ADR 0020 invariant 3). An open PR of `prs.json`
+       (an agent PR: tagged, by the owner account) is a *PR route* when its body has a line
+       `Owner instruction: <URL>` naming a routable comment, as a route issue's line does (each
+       such line routes that comment, so the comment is routed and gets a `Notes:` line `owner
+       item <url> is routed by PR #<n> (its body's Owner instruction: line, ADR 0020): rule a's
+       per-item picks leave it out while the PR is open`), or when it links (*Linked issue*) an
+       open route issue (that route's work). A PR route is picked only when step 3's
+       failing-own-PR test (step 3's first term, one function both steps call, so the two can't
+       drift) would pick it, and no item the terms below would pick sits on the PR's number or
+       on the route issue it links. A PR route that the test doesn't pick (green, held, on an
+       `owner/` branch, `needs-design`, a skip label on it or on its linked issue) keeps its
+       items routed, so nothing picks them, as a waiting route issue does. Route issues and PR
+       routes together, lowest number first → `worker owner-routed #<n>` for a PR; Load: step
+       3's list for the PR (`gh pr view <n> --comments`, `gh pr checks <n>`, its linked
+       issue's `gh issue view`), then each item its lines route. A PR that names an item any
+       other way (not on such a line) keeps the in-flight tests of the two terms below;
      - an owner issue (a feed line of kind `issue` with `is_pr` false; an owner PR is the
        owner's own work, and owner comments on it come as comment lines) that has no owner reply starting with
        `🤖 jpdf-agent done: <the issue's URL>` (exact URL, followed by whitespace or the end),
@@ -350,7 +367,8 @@ adds routed PRs and #687 puts review bodies first.
      green push run follows is hidden, as any red run is. Skipped while the judge-alarm file exists (rule b: the alarm is already
      raised; the session continues with other work); the brief notes the alarm instead.
   3. **Own PRs and the scheduler** (rule c, and ADR 0011 §2 Failure):
-     - an open PR in `prs.json` that is failing, where neither the PR nor its linked issue
+     - (the *failing-own-PR test*, shared with step 1's PR routes, #686) an open PR in
+       `prs.json` that is failing, where neither the PR nor its linked issue
        carries a skip label, that doesn't need design (step 6's), and that is not *held*. For a
        PR labeled `design` (exact) that isn't a draft, the linked issue's `owner-todo` doesn't
        count (only `blocked` and `deferred` do, as in the window term below): the issue carries
@@ -790,9 +808,17 @@ never 2 (no command ran).
   is missed and its item keeps its per-item pick (the behavior before #685), never a wrong
   route. Each route's lines are matched against each routable comment: at most the feed's
   comments times the body's lines, both bounded by the inputs.
+- PR routes (#686) read only `prs.json`'s open PRs (its own `--limit`): each open PR's body
+  lines are matched against each routable comment, once per feed comment the per-item terms
+  test, so at most the feed's comments squared times the open PRs' body lines, all bounded by
+  the inputs (the feed holds tens of items live). A PR beyond `prs.json`'s limit is no route,
+  and isn't in flight either, so its item keeps its per-item pick, never a wrong route.
 - The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
   picks, so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
   keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
+  #686 moves one case out of the alarm: a failing agent PR whose body has the line for a
+  comment was `worker owner-comment <url>` (alarmed after two unchanged picks) and is now
+  `worker owner-routed #<PR>` (not alarmed), so it waits for #689 too.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
@@ -833,7 +859,11 @@ never 2 (no command ran).
   issue, as a wrong skip label hides it today; the `Notes:` line names each routed item, and
   the item stays pending until a `done:` reply, so closing the route brings it back (ADR 0020
   Verification names this limit). Labels and bodies need write access, so a stranger can't
-  route or unroute an item.
+  route or unroute an item. A PR route (#686) counts only from `prs.json`, which holds tagged
+  PRs of the owner account only, and is picked only through step 3's own test, so a skip
+  label, a hold or an `owner/` branch parks it in both steps, and a route never picks a PR
+  step 3 wouldn't. A PR line naming the wrong item hides that item while the PR is open, as a
+  wrong route issue does; its `Notes:` line names it.
 - **The repeat-pick alarm** (#680). Input 24 is the unprotected pick log, so any local
   process can forge it. A forged pair of lines naming an item with its current state (the
   state is computable from public data) turns one pick into `owner-repeat`: that session posts
@@ -1242,7 +1272,7 @@ of inputs where no step before 11 applies (→ `planner`):
   naming a comment not in the feed, a pre-floor one, a review body (the review still picked) or
   an owner issue's URL (the issue still picked) route nothing. A route with a skip label, or
   linked by a green open PR, picks nothing (the item stays routed); linked by a failing one,
-  step 3 picks the PR. The lowest route first, and a route before an unrouted owner issue.
+  step 1 picks the PR as `worker owner-routed #320` (#686; step 3's `own-pr` before). The lowest route first, and a route before an unrouted owner issue.
   `step1_owner_issue_routes_itself`: an untagged owner issue with `owner-work` picks `worker
   owner-routed #250` (`design-technical` with `design`); handled, a skip label, or not in the
   feed picks nothing; without the label it is `owner-issue`; the brief's Load list and routed
@@ -1260,6 +1290,45 @@ of inputs where no step before 11 applies (→ `planner`):
   space, a digit or `#` after, text before, no space after the colon, a bare URL), the number
   an item sits on, and the pick word per label; `record_work_words`: the three `owner-routed`
   picks are left out of the work mix, `design owner-route` and `design owner-routedx` are not;
+- PR routes (#686, ADR 0020 Verification, *routed PRs* and *suspension*, PR half):
+  `same_as_step3` reruns a fixture with its first PR's body given the line for a feed comment
+  and asserts the routed run picks `worker owner-routed #N` exactly when the plain run picks
+  `worker own-pr #N`, and otherwise what the plain run picks. Every open agent single-PR
+  fixture of `step3_own_pr`, `step3_conflicting_pr` and
+  `step3_design_pr_failing_in_its_window` runs through it (#686 R1.1: each CheckRun
+  conclusion, a judge `FAILURE` or `ERROR`, `ai-review` pending or another context's
+  success, each `mergeable` value, the design PR's issue with `blocked` or `deferred`, a
+  draft with and without `owner-todo`, no `design` label, held, and each skip label on the
+  PR or its issue; a merged, closed or untagged PR is no route, so those stay plain).
+  `step1_routed_prs_follow_step3` runs it for: green (no pick); no checks, no `ai-review`,
+  a failing check, a conflict (picked); a skip label on the PR, `needs-design`, an `owner/`
+  branch, held (no pick); each skip label on the linked issue (no pick), and none (picked);
+  a routed PR #340 before an unrouted failing #339 in step 1, while step 3 alone takes #339
+  first.
+  `step1_route_issue_prs`: a failing PR linking route issue #52 is picked ahead of main red,
+  and the same with an untagged owner issue labeled `owner-work` as the route issue; green,
+  main red is picked; the route issue labeled `owner-todo` (no pick of either); a linked issue
+  that is no route leaves the comment its own pick; route issue #52 before routed PR #340, and
+  #340 before route issue #400; the brief's Load list and the PR's routed note, and for a PR
+  that only links route issue #52, #52's item in its Load list (#686 R1.6), and for a PR
+  with its own line for that item that also links #52, the item loaded once (#686 R2.1).
+  `step1_routed_design_pr_in_its_window`: a failing design PR in its window, not a draft, its
+  issue with the window's `owner-todo` (picked as the route), and as a draft (no pick).
+  `step1_routed_pr_waits_for_an_unrouted_item_on_it`: an owner comment or inline review
+  comment on routed PR #340 is picked first, failing or green (no quiet period until ADR 0020
+  task 2); one on #34 or #3400 isn't on it; a comment on route issue #52 that the PR links is
+  picked first, and once the PR's body routes it too the PR is picked (no new route issue); the
+  same comment while #52 is no route issue doesn't stop it; once the comment on the PR is
+  handled the PR is picked again; a comment on route issue #321 (labeled with its window's
+  `owner-todo`) whose linking design PR #320 is in its window, not a draft and failing is
+  picked at once, and without it the PR is picked (#686 R1.3). Existing assertions that changed
+  with it: `step3_skips_a_pr_on_the_owners_hold` and
+  `step3_skips_the_owners_own_pr_on_an_owner_branch` now expect `worker owner-routed #300` for
+  the unheld, `t/` branch case (the failing PR's line routes the comment); the two #551
+  fixtures of `step1_leaves_out_a_parked_owner_item` and
+  `step1_repeat_pick_turns_into_owner_repeat` name the comment without the line, so they keep
+  testing the per-item terms, and the parked test adds the line form (routed: no pick, with or
+  without the timeline);
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,
