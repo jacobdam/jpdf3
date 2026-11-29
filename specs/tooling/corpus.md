@@ -65,7 +65,10 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      pick different files past the one repeated id;
    - a file that already exists with the right size and blob id is kept (no download). Only
      a regular file is opened (checked before and after an `open` that is non-blocking where `OPEN_FLAGS` is set,
-     specs/tooling/fsio.md), so a FIFO or device planted at `<blob>.pdf` can't block the run; it is downloaded again and renamed over;
+     specs/tooling/fsio.md), so a FIFO or device planted at `<blob>.pdf` is not opened, and a
+     FIFO swapped in after that check opens without waiting for a writer (only where
+     `OPEN_FLAGS` is set; elsewhere that open is plain); either is downloaded again and
+     renamed over;
    - otherwise `curl -q --proto =https --proto-redir =https --fail --silent --show-error
      --location --max-redirs 0 --connect-timeout 30 --max-time 300 --max-filesize <size>
      --url <encoded-url>`; `-q` first, so no `.curlrc` is read. A redirect fails (curl exit 47,

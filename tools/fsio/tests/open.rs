@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
@@ -17,23 +17,26 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// The Linux architectures whose flags are known (the generic `<fcntl.h>` values).
+const LINUX_KNOWN: bool = cfg!(all(
+    target_os = "linux",
+    any(
+        target_arch = "x86_64",
+        target_arch = "x86",
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "riscv64",
+        target_arch = "powerpc64",
+        target_arch = "s390x"
+    )
+));
+
 /// The flags are known on the targets CI and the owner's machine run.
 #[test]
 fn flags_are_known_on_ci_targets() {
     if cfg!(target_os = "macos") {
         assert_eq!(jpdf_fsio::OPEN_FLAGS, Some(0x0004));
-    } else if cfg!(all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "riscv64",
-            target_arch = "powerpc64",
-            target_arch = "s390x"
-        )
-    )) {
+    } else if LINUX_KNOWN {
         // Every listed architecture, so the FIFO tests never skip on one of them.
         assert_eq!(jpdf_fsio::OPEN_FLAGS, Some(0o4000 | 0o400));
     }
@@ -50,6 +53,9 @@ fn regular_files_read_normally() {
     let mut got = Vec::new();
     file.read_to_end(&mut got).unwrap();
     assert_eq!(got, data);
+    // The open is read-only: a write through the handle fails and the file is unchanged.
+    assert!(file.write_all(b"x").is_err());
+    assert_eq!(fs::read(&f).unwrap(), data);
     // A missing path is an ordinary open error.
     let e = jpdf_fsio::open_nonblocking(&f.with_file_name("missing")).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
@@ -57,11 +63,16 @@ fn regular_files_read_normally() {
 
 /// Opening a FIFO with no writer blocks without `O_NONBLOCK`, so a wrong flag value hangs
 /// here and fails the timeout. The opened handle reports a FIFO, which callers refuse.
-/// Skipped where [`jpdf_fsio::OPEN_FLAGS`] is `None` (a plain open blocks there by design).
+/// Skipped where [`jpdf_fsio::OPEN_FLAGS`] is `None` (a plain open blocks there by design),
+/// but never on macOS or a listed Linux architecture: a filtered run of this test alone
+/// fails there if the flags regressed to `None`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn open_never_blocks_on_a_fifo() {
     if jpdf_fsio::OPEN_FLAGS.is_none() {
+        if cfg!(target_os = "macos") || LINUX_KNOWN {
+            panic!("OPEN_FLAGS is None on a target whose flags are known");
+        }
         return;
     }
     let fifo = scratch("fifo").join("fifo");

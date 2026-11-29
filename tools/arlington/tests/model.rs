@@ -1108,16 +1108,21 @@ fn shipped_hits(
     };
     let (mut files, mut hits) = (Vec::new(), Vec::new());
     // Every root, and `apps` above two of them, must be a real directory (not a file, not a
-    // symlink), so nothing on the way to a root is followed.
-    let real_dir = |p: &Path, hits: &mut Vec<String>| {
-        let ok = std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
-        if !ok {
+    // symlink), so nothing on the way to a root is followed. A metadata error is reported
+    // with the OS error, not as "not a directory".
+    let real_dir = |p: &Path, hits: &mut Vec<String>| match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => true,
+        Ok(_) => {
             hits.push(format!(
                 "{}: not a directory (symlinks are refused)",
                 p.display()
             ));
+            false
         }
-        ok
+        Err(e) => {
+            hits.push(format!("{}: {e}", p.display()));
+            false
+        }
     };
     if real_dir(&crates, &mut hits) {
         visit(&crates, &crate_skip, &mut files, &mut hits);
@@ -1200,6 +1205,34 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
+/// `read_scanned` reads through the cap too: a sparse 64 GiB regular file fails with the
+/// cap error at once. A scanner that read the whole file before checking its length would
+/// run out of memory or time here (10 s timeout).
+#[test]
+fn scanned_files_are_read_through_the_cap() {
+    let f = scratch("scan-sparse").join("big.txt");
+    let file = std::fs::File::create(&f).unwrap();
+    file.set_len(64 << 30).unwrap();
+    drop(file);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = f.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            read_scanned(&path, 1000)
+                .map(|b| b.len())
+                .map_err(|e| e.to_string()),
+        );
+    });
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("read_scanned read past the cap");
+    assert_eq!(got, Err("over 1000 bytes".to_string()));
+    // Control: a file of exactly the cap reads whole.
+    std::fs::File::create(&f).unwrap().set_len(1000).unwrap();
+    assert_eq!(read_scanned(&f, 1000).unwrap().len(), 1000);
+    std::fs::remove_file(f).unwrap();
+}
+
 /// The per-file read cap of the real scan (no shipped file comes near it).
 const SCAN_MAX_FILE_BYTES: u64 = 64 << 20;
 
@@ -1250,7 +1283,7 @@ fn shipped_scan_finds_links_copies_and_names() {
     assert_eq!(files.len(), 6, "{files:#?}");
 
     type Plant = fn(&Path, &Path, &[u8]);
-    let cases: [(&str, Plant, &str); 8] = [
+    let cases: [(&str, Plant, &str); 10] = [
         (
             "link",
             |r, tsv, _| std::os::unix::fs::symlink(tsv, r.join("crates/a/src/data.tsv")).unwrap(),
@@ -1312,6 +1345,28 @@ fn shipped_scan_finds_links_copies_and_names() {
             },
             "apps/web/src/playwright-report/x.ts: names Arlington",
         ),
+        // Under another parent than `src`: only the two exact paths are skipped.
+        (
+            "word-public-test-results",
+            |r, _, _| {
+                std::fs::create_dir_all(r.join("apps/web/public/test-results")).unwrap();
+                std::fs::write(r.join("apps/web/public/test-results/x.txt"), "arlington\n")
+                    .unwrap();
+            },
+            "apps/web/public/test-results/x.txt: names Arlington",
+        ),
+        (
+            "word-public-playwright-report",
+            |r, _, _| {
+                std::fs::create_dir_all(r.join("apps/web/public/playwright-report")).unwrap();
+                std::fs::write(
+                    r.join("apps/web/public/playwright-report/x.txt"),
+                    "arlington\n",
+                )
+                .unwrap();
+            },
+            "apps/web/public/playwright-report/x.txt: names Arlington",
+        ),
     ];
     for (name, plant, want) in cases {
         let root = tree(&format!("scan-{name}"));
@@ -1349,24 +1404,40 @@ fn shipped_scan_finds_links_copies_and_names() {
             std::fs::remove_dir_all(root).unwrap();
         }
         // A metadata error on `bindings` other than NotFound is a finding, not "absent": with
-        // the fixture root unsearchable, every root (bindings included) is a finding.
+        // the fixture root unsearchable, every root (bindings included) is a finding that
+        // carries the OS error (PermissionDenied), not "not a directory".
         let root = tree("scan-root-locked");
         mode(&root, 0o600);
         let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
-        mode(&root, 0o755);
-        let refused = |r: &str| {
-            format!(
-                "{}: not a directory (symlinks are refused)",
-                root.join(r).display()
-            )
+        let os_error = |r: &str| {
+            let e = std::fs::symlink_metadata(root.join(r)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{r}");
+            format!("{}: {e}", root.join(r).display())
         };
-        assert_eq!(
-            hits,
-            [refused("crates"), refused("bindings"), refused("apps")]
-        );
+        let want = [os_error("crates"), os_error("bindings"), os_error("apps")];
+        mode(&root, 0o755);
+        assert_eq!(hits, want);
         std::fs::remove_dir_all(root).unwrap();
     }
-    // A regular file in place of each root, and a symlinked `apps`, are findings.
+    // A second non-NotFound error kind: a scan root that is a regular file makes every
+    // root's metadata fail with NotADirectory, and `bindings` is a finding there too.
+    let base = scratch("scan-root-is-file");
+    let root = base.join("root");
+    std::fs::write(&root, "placeholder\n").unwrap();
+    let (files, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
+    let os_error = |r: &str| {
+        let e = std::fs::symlink_metadata(root.join(r)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotADirectory, "{r}");
+        format!("{}: {e}", root.join(r).display())
+    };
+    assert!(files.is_empty(), "{files:#?}");
+    assert_eq!(
+        hits,
+        [os_error("crates"), os_error("bindings"), os_error("apps")]
+    );
+    std::fs::remove_dir_all(base).unwrap();
+    // A regular file or a symlink (to the same, clean directory) in place of each root is a
+    // finding.
     for (i, r) in ["crates", "apps", "apps/web", "apps/macos"]
         .iter()
         .enumerate()
@@ -1416,18 +1487,6 @@ fn shipped_scan_finds_links_copies_and_names() {
         [format!(
             "{}: not a directory (symlinks are refused)",
             root.join("bindings").display()
-        )]
-    );
-    std::fs::remove_dir_all(root).unwrap();
-    let root = tree("scan-apps-link");
-    std::fs::rename(root.join("apps"), root.join("ui")).unwrap();
-    std::os::unix::fs::symlink(root.join("ui"), root.join("apps")).unwrap();
-    let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
-    assert_eq!(
-        hits,
-        [format!(
-            "{}: not a directory (symlinks are refused)",
-            root.join("apps").display()
         )]
     );
     std::fs::remove_dir_all(root).unwrap();

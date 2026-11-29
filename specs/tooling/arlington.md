@@ -176,8 +176,10 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       directories (at any depth) and the Playwright output directories `apps/web/test-results`
       and `apps/web/playwright-report` (at exactly those paths: `apps/web/src/test-results/`
       is scanned). Each root except `bindings/` must exist (only NotFound counts as absent
-      for `bindings/`; any other metadata error is a finding), and every root (and `apps` above two of them) must be a real directory, not a
-      file or a symlink (#115 item 1);
+      for `bindings/`), and every root (and `apps` above two of them) must be a real
+      directory, not a file or a symlink (#115 item 1): one that is something else is
+      `<path>: not a directory (symlinks are refused)`, and a metadata error on one is
+      `<path>: <OS error>`;
     - no scanned file contains "arlington" in any case or has the git blob id of a vendored
       TSV (a renamed copy); the scan follows no symlink and reports every symlink or other
       non-regular entry it meets, and every directory or file it can't read. Files are opened
@@ -452,11 +454,18 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   the item 10 scan on a fixture tree: clean, then each of a symlinked file in a crate's
   `src/`, a symlinked crate directory, a renamed TSV copy in a crate's `data/` and in
   `apps/web`, the word in `benches/` and in a `src/tests/` module, an unreadable (mode 000)
-  directory and file (skipped as root), a regular file in place of `crates`, `apps`, `apps/web`, `apps/macos` or `bindings`, a symlink
-  to a clean directory in place of each of them, the word under
-  `apps/web/src/test-results` and `apps/web/src/playwright-report`, and the per-file cap one byte below the largest file gives exactly its one finding
-  (at that file's size: none), and an endless source read through the cap stops with the cap
-  error after exactly cap + 1 bytes (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), while the same word,
+  directory and file (skipped as root), an unsearchable (mode 600) fixture root (skipped as
+  root) and a scan root that is a regular file, where `crates`, `bindings` and `apps` are
+  each a finding with the OS error (PermissionDenied, then NotADirectory), a regular file in
+  place of `crates`, `apps`, `apps/web`, `apps/macos` or `bindings`, a symlink to a clean
+  directory in place of each of them, the word under `apps/web/src/test-results`,
+  `apps/web/src/playwright-report`, `apps/web/public/test-results` and
+  `apps/web/public/playwright-report`, and the per-file cap one byte below the largest file
+  gives exactly its one finding (at that file's size: none), and an endless source read
+  through the cap stops with the cap error after exactly cap + 1 bytes
+  (`scan_reads_stop_one_byte_past_the_cap`, which also pins the 64 MiB value), and the
+  scan's own read of a sparse 64 GiB file fails with the cap error within 10 s (a file of
+  exactly the cap reads whole; `scanned_files_are_read_through_the_cap`), while the same word,
   copy and link inside skipped directories give none; files below the app roots
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding. On the
   real tree, `apps/web/src/main.tsx` and `apps/macos/JPDF/StartView.swift` must be scanned.
