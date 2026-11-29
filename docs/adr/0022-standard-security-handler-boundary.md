@@ -22,7 +22,7 @@ PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our 
 - **#581**: decrypting strings and streams: "the objects #568 lists left alone", and "AES
   padding errors and short ciphertexts are typed errors or lenient as #568 decides";
   `jpdf-cli --password`.
-- **#558** item 1: `/Encrypt null` is refused today; ADR 0021 (proposed, PR #584) reads it as
+- **#558** item 1: `/Encrypt null` is refused today; ADR 0021 (merged in PR #584) reads it as
   absent and, in item 6 of its "Requirements on future callers", leaves "which `/Encrypt` a
   rebuilt document uses" to this design.
 - **#566**: the M1 gate's decrypt probe needs a renderer; it proposes how to score decryption
@@ -193,9 +193,8 @@ scheme), and the one place where the decryption rule is applied.
    shorter than 16 bytes (no IV) decrypts to an empty string or stream; a length that isn't a
    multiple of 16 after the IV decrypts the whole blocks and drops the tail; invalid PKCS #7
    padding keeps the decrypted bytes unstripped. Each is a tolerance kind of jpdf-crypt in the
-   `Recovery` report (ADR 0021's Decision point 6, proposed; if that ADR doesn't merge, the
-   kinds are listed in specs/core/security-handler.md all the same), so "decrypted something"
-   is never silent. Decryption never makes data longer than its input; its output is charged as a
+   `Recovery` report (ADR 0021's Decision point 6; the kinds are also listed in
+   specs/core/security-handler.md), so "decrypted something" is never silent. Decryption never makes data longer than its input; its output is charged as a
    filter stage's output is (`Limits::decode_limits`, and `jpdf-mem` once ADR 0017's tasks
    land, P8).
    RC4 has no malformed form.
