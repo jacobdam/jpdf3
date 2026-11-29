@@ -3,7 +3,7 @@
 Area: tooling
 ISO 32000-2 clauses: the whole object model as encoded by Arlington (§7.3 object types, §7.5.2 versions, and the dictionary tables of §7–§14); none for the tooling itself
 Journeys: none (development tool; PLAN §6.1 "spec-driven: generate valid + boundary objects from the Arlington PDF Model", issue #20)
-Status: implemented (tables; vendored data since #60); the valid/boundary object generator is #61
+Status: implemented (tables; vendored data since #60; typed value columns since #61); the valid/boundary object generator is #591, its PDF bytes and fuzz seeds #592
 
 ## Behavior
 1. **Source.** The Arlington PDF Model (PDF Association) describes every PDF 2.0 object as one
@@ -90,8 +90,8 @@ Status: implemented (tables; vendored data since #60); the valid/boundary object
    - `Inheritable`: `TRUE` or `FALSE`.
    - `Link`: empty, or one `[…]` per type; each holds comma-separated object names, optionally
      gated as in `Type`; `[]` for none.
-   - `DefaultValue`, `PossibleValues`, `SpecialCase`, `Note`: kept as text for the follow-up
-     object generator.
+   - `DefaultValue`, `PossibleValues`, `SpecialCase`, `Note`: kept as text by the parser;
+     item 11 interprets the first three.
    - Brackets and parentheses must balance (depth ≤ 16) and no `;`/`,` list item may be empty.
 4. **Checks** (`check.rs`, all problems reported at once): no duplicate key in an object; the
    `IndirectReference` list has 1 entry or one per type; `DeprecatedIn` is not before a plain
@@ -192,6 +192,64 @@ Status: implemented (tables; vendored data since #60); the valid/boundary object
     `tools/` from a shipped crate); #225 tracks a check on what the compiler actually reads.
     Changing that needs the owner.
 
+11. **Typed value columns** (`values.rs`, #61). `values::interpret(&KeyDef)` reads a row's
+    `DefaultValue`, `PossibleValues` and `SpecialCase` into typed form for the object generator
+    (#591). It never fails: every form it doesn't read is kept as an `Unsupported { form, text }`
+    item, so nothing is guessed.
+    - **Per type.** A column is one entry for all of the key's types (`PerType::All`) or, when it
+      has top-level `;`s, exactly one `[…]` entry per type (`PerType::Each`, in the `Type`
+      column's order; `[]` is "none" for that type). Any other count, or an entry that isn't
+      bracketed, is one `malformed` item. `PossibleValues` and `SpecialCase` entries are
+      `[…]` lists of `,`-separated items; a `DefaultValue` without `;` is one value (so `[0 0 1]`
+      is an array default, not a per-type list).
+    - **Literals**, read by the key's type (the only type, or the entry's own type; with several
+      types and one entry, by how the text looks): `null`, `true`/`false` (boolean), exact
+      decimals `-?[0-9]+(.[0-9]+)?` of at most 18 digits (`Decimal { mantissa, scale }`, so no
+      float rounding; integer and bitmask keys need no fractional part), names (no whitespace,
+      no ISO 32000-2 §7.2.3 delimiter, none of `@*,;`; a name-typed key's values are names even
+      when they look like numbers, as `1.4`), and strings in single quotes for the four string
+      types (`'utf-8'`; no `'` inside). A literal that doesn't fit its type is `not <type>`;
+      other types (date, array, dictionary, …) have no literal form here (`<type> literal`).
+    - **PossibleValues items** are alternatives: a literal, `*` (any other value too:
+      `Item::AnyOther`), or `fn:Eval` of a range on the key itself, each optionally wrapped in
+      the version and extension gates of item 3 (≤ 8; a 9th, a bad version or a malformed call
+      is `malformed`). A **range** is one comparison `@K op N` or two joined by `&&`, with any
+      enclosing parentheses, where `K` is the row's own key as written (`CA`, `0`, `1*`, `*`),
+      `op` is `>`, `>=`, `<` or `<=`, and `N` a decimal: at most one lower and one upper bound.
+      Anything else (`==`, `mod`, `||`, another key, a function such as `fn:NumberOfPages()`) is
+      an unsupported `fn:Eval`, never partly read. Other predicates are unsupported under their
+      function name (`fn:RequiredValue`).
+    - **SpecialCase** items are read the same way, so only its ranges are interpreted.
+    - **DefaultValue**: a literal, an array of literals `[…]` (space-separated, untyped), or
+      `@Key` (the value of another key, `KeyRef`); a predicate is unsupported under its name.
+
+    `values::summarize(&Model)` counts the interpreted items per column and the unsupported ones
+    per column and form. On the vendored model (a test asserts exactly these lines):
+
+    | Column | Form | Items |
+    |---|---|---|
+    | DefaultValue | interpreted | 666 |
+    | PossibleValues | interpreted | 3404 |
+    | SpecialCase | interpreted | 88 |
+    | DefaultValue | `fn:Eval` | 6 |
+    | DefaultValue | `fn:ImplementationDependent` | 3 |
+    | PossibleValues | `array literal` (arrays of arrays) | 2 |
+    | PossibleValues | `fn:Eval` (not a range on the key) | 31 |
+    | PossibleValues | `fn:RequiredValue` | 12 |
+    | SpecialCase | `fn:Eval` | 399 |
+    | SpecialCase | `fn:Ignore` | 49 |
+    | SpecialCase | `fn:InKeyMap` | 4 |
+    | SpecialCase | `fn:InNameTree` | 6 |
+    | SpecialCase | `fn:IsMeaningful` | 57 |
+    | SpecialCase | `fn:IsPresent` | 1 |
+    | SpecialCase | `fn:KeyNameIsColorant` | 2 |
+    | SpecialCase | `fn:NoCycle` | 1 |
+    | SpecialCase | `fn:Not` | 16 |
+
+    No `malformed` or `not <type>` item occurs at the pin. The generator (#591) skips and counts
+    unsupported items. Known blind spot: the list splitter doesn't know quotes, so a string
+    possible value containing `,` (none at the pin) would split and become `malformed`.
+
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
 (`target/arlington/`, about 35 MB, used only by `vendor` and `--cache`) survives between runs
@@ -231,7 +289,9 @@ The data is pinned but still outside input, so sizes are capped before use: ≤ 
 any blob is read, tree object ≤ 1 MiB, the notice blobs too; `--tsv` and vendored: reads are
 bounded at the cap + 1 byte, and vendored `LICENSE`/`NOTICE.txt` have the same 1 MiB cap),
 ≤ 4096 rows per file, ≤ 16 KiB per field, nesting depth ≤ 16, ≤ 8 gates per value. Indexes
-must fit in `u32`. The largest pinned file is far below each cap. No panics: no `unwrap`,
+must fit in `u32`. The largest pinned file is far below each cap. Item 11 adds no cap of its
+own: it reads fields the parser already bounded (16 KiB, depth 16), its gate loop stops at the
+same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fits in `i64`. No panics: no `unwrap`,
 `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
@@ -283,6 +343,14 @@ must fit in `u32`. The largest pinned file is far below each cap. No panics: no 
     `ext::` URL must fail with git's "not allowed"; the deadline test runs a command whose
     background child holds stdout open and requires the child to be dead afterwards (a
     child-only kill leaves it alive); the env test feeds unknown `GIT_*` names, not a list.
+  - Item 11 arithmetic: decimal digits accumulate with `checked_mul`/`checked_add` (`None`
+    past `i64`, unreachable at ≤ 18 digits), negation is `checked_neg`, the summary counts
+    saturate, and the range splitter's depth uses `checked_add`/`checked_sub` (an unmatched
+    `)` is `None`). What broken interpreter still passes? One that read part of an `Eval` (the
+    bounds of `(@K>=0) && (@K<=1) && ((@K mod 8)==0)`) is caught by that case staying
+    `fn:Eval`; one that matched `@KK` for `K` or swapped inclusive and exclusive bounds, by the
+    range cases; one that read `1.4` as a number for a name-typed key, by the literal cases;
+    one that dropped or double-counted items, by the summary test and the vendored table.
   - What these tests can't see: a crafted SHA-1 collision (out of scope, above); a git
     helper that leaves our process group (background `gc`/`maintenance` would; both are
     turned off on the command line, but no test drives their thresholds).
@@ -363,6 +431,15 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   copy and link inside skipped directories give none; files below the app roots
   (`apps/web/src`, `apps/macos/JPDF`) are scanned; a missing `apps/macos` is a finding. On the
   real tree, `apps/web/src/main.tsx` and `apps/macos/JPDF/StartView.swift` must be scanned.
+- `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
+  exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
+  name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is
+  `malformed`; each range form and each near miss (`@KK`, another key, `==`, two lower bounds,
+  `mod`, `||`, a function) stays `fn:Eval`; an index-repeat key's own `@1*`; per-type lists, one
+  list for several types, and wrong counts; defaults (literal, array, `KeyRef`, string, per
+  type, `[[]]`, predicates, malformed); `summarize` counts each item once.
+- `tools/arlington/tests/model.rs`: `summarize` on the vendored model prints exactly item 11's
+  table.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`
   and `vendor` each carry only their own fields; including `--vendored`, `vendor --cache`,
   and refused combinations).

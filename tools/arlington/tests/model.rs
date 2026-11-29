@@ -1591,3 +1591,38 @@ fn vendoring_cleans_up_only_its_own_staging() {
     );
     assert!(out.join("tsv/Leaf.tsv").is_file() && !staged.exists());
 }
+
+/// specs/tooling/arlington.md item 11: the interpreted counts and the unsupported forms listed
+/// there, with their counts on the vendored model, are exactly what `values::summarize` finds.
+#[test]
+fn vendored_value_forms_match_the_spec_list() {
+    let model = load(&Source::Vendored(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+    ))
+    .expect("vendored model loads");
+    let summary = jpdf_arlington::values::summarize(&model).to_string();
+    // The same lines as the spec's table (item 11), in `Summary`'s order.
+    let expected = "\
+DefaultValue interpreted: 666
+PossibleValues interpreted: 3404
+SpecialCase interpreted: 88
+DefaultValue fn:Eval: 6
+DefaultValue fn:ImplementationDependent: 3
+PossibleValues array literal: 2
+PossibleValues fn:Eval: 31
+PossibleValues fn:RequiredValue: 12
+SpecialCase fn:Eval: 399
+SpecialCase fn:Ignore: 49
+SpecialCase fn:InKeyMap: 4
+SpecialCase fn:InNameTree: 6
+SpecialCase fn:IsMeaningful: 57
+SpecialCase fn:IsPresent: 1
+SpecialCase fn:KeyNameIsColorant: 2
+SpecialCase fn:NoCycle: 1
+SpecialCase fn:Not: 16
+";
+    assert_eq!(
+        summary, expected,
+        "update specs/tooling/arlington.md item 11 and this list together"
+    );
+}

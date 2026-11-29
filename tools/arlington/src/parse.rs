@@ -180,11 +180,11 @@ fn parse_row(line: &str) -> Result<KeyDef, String> {
     })
 }
 
-fn is_ident(s: &str) -> bool {
+pub(crate) fn is_ident(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn version(s: &str) -> Result<Version, String> {
+pub(crate) fn version(s: &str) -> Result<Version, String> {
     Version::parse(s).ok_or_else(|| format!("{s:?} is not a PDF version (1.0–1.7, 2.0)"))
 }
 
@@ -350,7 +350,7 @@ fn gated<T>(s: &str, leaf: impl Fn(&str) -> Option<T>) -> Result<Gated<T>, Strin
 
 /// `fn:NAME(ARGS)` → `Some((NAME, top-level comma-separated ARGS))`; text that does not start
 /// with `fn:` → `None`; a malformed call → an error.
-fn call(s: &str) -> Result<Option<(&str, Vec<&str>)>, String> {
+pub(crate) fn call(s: &str) -> Result<Option<(&str, Vec<&str>)>, String> {
     let Some(rest) = s.strip_prefix("fn:") else {
         return Ok(None);
     };
