@@ -63,9 +63,15 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
    - `--limit N` takes the first N rows in blob-id order. Unlike the judge's reader, repeated
      blob ids are dropped before the limit (item 2), so on the smoke manifest the two can
      pick different files past the one repeated id;
-   - a file that already exists with the right size and blob id is kept (no download). Only
-     a regular file is opened (checked before and after an `open` that is non-blocking where `OPEN_FLAGS` is set,
-     specs/tooling/fsio.md), so a FIFO or device planted at `<blob>.pdf` can't block the run; it is downloaded again and renamed over;
+   - a file that already exists with the right size and blob id is kept (no download). Its
+     type is checked before the open: a FIFO or device planted at `<blob>.pdf` is not opened.
+     The `open` is non-blocking where `OPEN_FLAGS` is set (specs/tooling/fsio.md), so a FIFO
+     swapped in after that check opens without waiting for a writer and the opened handle,
+     checked again, is refused; where `OPEN_FLAGS` is `None` the open is plain, and such a
+     swapped-in FIFO with no writer blocks it. A refused file fails verification, and a
+     download is attempted (it can fail like any other). A verified download replaces it only
+     if the rename over it succeeds; a failed rename (a directory there, or an immutable file)
+     is `rename: <OS error>`, the entry stays, and the `.part` file is removed (best effort);
    - otherwise `curl -q --proto =https --proto-redir =https --fail --silent --show-error
      --location --max-redirs 0 --connect-timeout 30 --max-time 300 --max-filesize <size>
      --url <encoded-url>`; `-q` first, so no `.curlrc` is read. A redirect fails (curl exit 47,
@@ -77,9 +83,9 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      bound; past it curl is killed and the download is an integrity failure,
      `size is more than <size>, expected <size> (stopped after <size + 1> bytes)`. curl's
      stderr is kept up to 64 KiB (the rest is drained) and its first 300 bytes go in the
-     error. Up to 3 attempts per file, 1 s then 2 s apart. The `.part` file must have exactly `size` bytes and
-     the right blob id (streamed through SHA-1 with a 64 KiB buffer, at most `size + 1` bytes
-     read); then it is renamed to `<blob>.pdf`. The `.part` name is
+     error. Up to 3 attempts per file, 1 s then 2 s apart. The `.part` file must have exactly
+     `size` bytes and the right blob id (streamed through SHA-1 with a 64 KiB buffer, at most
+     `size + 1` bytes read); then it is renamed to `<blob>.pdf`. The `.part` name is
      `<blob>.<pid>.<seq>.part`, so concurrent runs on one tier don't clash. A wrong size or
      hash, or curl exit 63 (`--max-filesize` exceeded), deletes the `.part` file and is an
      **integrity failure** (no retry). An error opening or reading the download is a

@@ -1108,16 +1108,21 @@ fn shipped_hits(
     };
     let (mut files, mut hits) = (Vec::new(), Vec::new());
     // Every root, and `apps` above two of them, must be a real directory (not a file, not a
-    // symlink), so nothing on the way to a root is followed.
-    let real_dir = |p: &Path, hits: &mut Vec<String>| {
-        let ok = std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
-        if !ok {
+    // symlink), so nothing on the way to a root is followed. A metadata error is reported
+    // with the OS error, not as "not a directory".
+    let real_dir = |p: &Path, hits: &mut Vec<String>| match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => true,
+        Ok(_) => {
             hits.push(format!(
                 "{}: not a directory (symlinks are refused)",
                 p.display()
             ));
+            false
         }
-        ok
+        Err(e) => {
+            hits.push(format!("{}: {e}", p.display()));
+            false
+        }
     };
     if real_dir(&crates, &mut hits) {
         visit(&crates, &crate_skip, &mut files, &mut hits);
@@ -1138,7 +1143,7 @@ fn shipped_hits(
         }
     }
     for f in &files {
-        match read_scanned(f, max_file_bytes) {
+        match read_scanned(f, max_file_bytes, |file| file) {
             Ok(b) => {
                 if String::from_utf8_lossy(&b)
                     .to_lowercase()
@@ -1157,14 +1162,20 @@ fn shipped_hits(
 }
 
 /// Reads a scanned file: a non-blocking open where `jpdf_fsio::OPEN_FLAGS` is set (there a
-/// FIFO swapped in after the walk can't block it), the opened handle must be a regular file, and a file over `max` bytes is an error, read
-/// no further than `max + 1` bytes.
-fn read_scanned(f: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+/// FIFO swapped in after the walk can't block it), the opened handle must be a regular file,
+/// and a file over `max` bytes is an error, read no further than `max + 1` bytes. The opened,
+/// checked handle goes through `wrap` before it is read: the identity in [`shipped_hits`], a
+/// byte counter in `scanned_files_are_read_through_the_cap`, so both call this one function.
+fn read_scanned<R: std::io::Read>(
+    f: &Path,
+    max: u64,
+    wrap: impl FnOnce(std::fs::File) -> R,
+) -> std::io::Result<Vec<u8>> {
     let file = jpdf_fsio::open_nonblocking(f)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
-    read_capped(file, max)
+    read_capped(wrap(file), max)
 }
 
 /// Reads `r` to the end, but never more than `max + 1` bytes; more than `max` is an error.
@@ -1198,6 +1209,35 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(read_capped(&[7u8; 1000][..], 1000).unwrap().len(), 1000);
     // The real cap: 64 MiB.
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
+}
+
+/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte
+/// regular file with a 1000-byte cap, exactly 1001 bytes are read from the opened handle before
+/// the cap error (a scan that read the whole file, or checked the length and then read without
+/// the cap, reads more), and a file of exactly the cap reads whole.
+#[test]
+fn scanned_files_are_read_through_the_cap() {
+    /// Counts the bytes read through it.
+    struct Counting<'a>(std::fs::File, &'a std::cell::Cell<u64>);
+    impl std::io::Read for Counting<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + u64::try_from(n).unwrap());
+            Ok(n)
+        }
+    }
+    let f = scratch("scan-counted").join("big.txt");
+    std::fs::write(&f, [b'a'; 5000]).unwrap();
+    let read = std::cell::Cell::new(0);
+    let e = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap_err();
+    assert_eq!(e.to_string(), "over 1000 bytes");
+    assert_eq!(read.get(), 1001, "read past max + 1");
+    // Control: a file of exactly the cap reads whole, through the same path.
+    std::fs::write(&f, [b'a'; 1000]).unwrap();
+    let read = std::cell::Cell::new(0);
+    let got = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap();
+    assert_eq!((got.len(), read.get()), (1000, 1000));
+    std::fs::remove_file(f).unwrap();
 }
 
 /// The per-file read cap of the real scan (no shipped file comes near it).
@@ -1250,7 +1290,7 @@ fn shipped_scan_finds_links_copies_and_names() {
     assert_eq!(files.len(), 6, "{files:#?}");
 
     type Plant = fn(&Path, &Path, &[u8]);
-    let cases: [(&str, Plant, &str); 8] = [
+    let cases: [(&str, Plant, &str); 12] = [
         (
             "link",
             |r, tsv, _| std::os::unix::fs::symlink(tsv, r.join("crates/a/src/data.tsv")).unwrap(),
@@ -1312,6 +1352,47 @@ fn shipped_scan_finds_links_copies_and_names() {
             },
             "apps/web/src/playwright-report/x.ts: names Arlington",
         ),
+        // Under another parent than `src`: only the two exact paths are skipped.
+        (
+            "word-public-test-results",
+            |r, _, _| {
+                std::fs::create_dir_all(r.join("apps/web/public/test-results")).unwrap();
+                std::fs::write(r.join("apps/web/public/test-results/x.txt"), "arlington\n")
+                    .unwrap();
+            },
+            "apps/web/public/test-results/x.txt: names Arlington",
+        ),
+        (
+            "word-public-playwright-report",
+            |r, _, _| {
+                std::fs::create_dir_all(r.join("apps/web/public/playwright-report")).unwrap();
+                std::fs::write(
+                    r.join("apps/web/public/playwright-report/x.txt"),
+                    "arlington\n",
+                )
+                .unwrap();
+            },
+            "apps/web/public/playwright-report/x.txt: names Arlington",
+        ),
+        // The skipped path repeated as a suffix deeper down is scanned (not a suffix match).
+        (
+            "word-nested-test-results",
+            |r, _, _| {
+                let d = r.join("apps/web/public/archive/apps/web/test-results");
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("x.txt"), "arlington\n").unwrap();
+            },
+            "apps/web/public/archive/apps/web/test-results/x.txt: names Arlington",
+        ),
+        (
+            "word-nested-playwright-report",
+            |r, _, _| {
+                let d = r.join("apps/web/public/archive/apps/web/playwright-report");
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("x.txt"), "arlington\n").unwrap();
+            },
+            "apps/web/public/archive/apps/web/playwright-report/x.txt: names Arlington",
+        ),
     ];
     for (name, plant, want) in cases {
         let root = tree(&format!("scan-{name}"));
@@ -1349,24 +1430,50 @@ fn shipped_scan_finds_links_copies_and_names() {
             std::fs::remove_dir_all(root).unwrap();
         }
         // A metadata error on `bindings` other than NotFound is a finding, not "absent": with
-        // the fixture root unsearchable, every root (bindings included) is a finding.
+        // the fixture root unsearchable, every root (bindings included) is a finding that
+        // carries the OS error (PermissionDenied), not "not a directory".
         let root = tree("scan-root-locked");
         mode(&root, 0o600);
         let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
+        // The errors are read while the root is locked, and checked only after the mode is
+        // restored, so a failing check never leaves the fixture locked for the next run.
+        let errors = ["crates", "bindings", "apps"].map(|r| {
+            let e = std::fs::symlink_metadata(root.join(r)).map(|_| ());
+            (root.join(r), e)
+        });
         mode(&root, 0o755);
-        let refused = |r: &str| {
-            format!(
-                "{}: not a directory (symlinks are refused)",
-                root.join(r).display()
-            )
-        };
-        assert_eq!(
-            hits,
-            [refused("crates"), refused("bindings"), refused("apps")]
-        );
+        let want = errors.map(|(p, e)| {
+            let e = e.unwrap_err();
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{}",
+                p.display()
+            );
+            format!("{}: {e}", p.display())
+        });
+        assert_eq!(hits, want);
         std::fs::remove_dir_all(root).unwrap();
     }
-    // A regular file in place of each root, and a symlinked `apps`, are findings.
+    // A second non-NotFound error kind: a scan root that is a regular file makes every
+    // root's metadata fail with NotADirectory, and `bindings` is a finding there too.
+    let base = scratch("scan-root-is-file");
+    let root = base.join("root");
+    std::fs::write(&root, "placeholder\n").unwrap();
+    let (files, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
+    let os_error = |r: &str| {
+        let e = std::fs::symlink_metadata(root.join(r)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotADirectory, "{r}");
+        format!("{}: {e}", root.join(r).display())
+    };
+    assert!(files.is_empty(), "{files:#?}");
+    assert_eq!(
+        hits,
+        [os_error("crates"), os_error("bindings"), os_error("apps")]
+    );
+    std::fs::remove_dir_all(base).unwrap();
+    // A regular file or a symlink (to the same, clean directory) in place of each root is a
+    // finding.
     for (i, r) in ["crates", "apps", "apps/web", "apps/macos"]
         .iter()
         .enumerate()
@@ -1419,18 +1526,6 @@ fn shipped_scan_finds_links_copies_and_names() {
         )]
     );
     std::fs::remove_dir_all(root).unwrap();
-    let root = tree("scan-apps-link");
-    std::fs::rename(root.join("apps"), root.join("ui")).unwrap();
-    std::os::unix::fs::symlink(root.join("ui"), root.join("apps")).unwrap();
-    let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
-    assert_eq!(
-        hits,
-        [format!(
-            "{}: not a directory (symlinks are refused)",
-            root.join("apps").display()
-        )]
-    );
-    std::fs::remove_dir_all(root).unwrap();
     // The per-file cap at its exact boundary: the largest scanned fixture file
     // (`apps/web/index.html`, 14 bytes) passes at a cap of 14 and is a finding at 13.
     let (_, hits) = shipped_hits(&clean, &ids, 14);
@@ -1446,8 +1541,10 @@ fn shipped_scan_finds_links_copies_and_names() {
     // A missing app root is a finding; a missing bindings/ isn't.
     std::fs::remove_dir_all(clean.join("apps/macos")).unwrap();
     let (_, hits) = shipped_hits(&clean, &ids, SCAN_MAX_FILE_BYTES);
-    assert_eq!(hits.len(), 1, "{hits:#?}");
-    assert!(hits[0].starts_with(&format!("{}: ", clean.join("apps/macos").display())));
+    let missing = clean.join("apps/macos");
+    let e = std::fs::symlink_metadata(&missing).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(hits, [format!("{}: {e}", missing.display())]);
     std::fs::remove_dir_all(clean).unwrap();
 }
 
