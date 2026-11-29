@@ -153,7 +153,7 @@ pub(super) fn repeated<'a>(log: &'a str, item: &str, state: &str) -> Option<[&'a
 /// Step 1's pick with its state set and a `Notes:` line naming it (a step 1 pick that names an
 /// item), turned into `worker owner-repeat <item>` when the log shows the same item and state
 /// on its two newest picks, with a `Notes:` line that says so instead. Any other pick (an
-/// `owner-done` pick) is returned as it is, with no note.
+/// `owner-feed` pick, #694) is returned as it is, with no note.
 pub(super) fn check(
     p: Pick,
     log: Option<&str>,

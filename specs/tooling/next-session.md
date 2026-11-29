@@ -42,7 +42,7 @@ unrouted owner comment on the same PR.
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>`, `worker owner-done #N` |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
@@ -70,7 +70,7 @@ unrouted owner comment on the same PR.
   2. `floor.txt`: the feed's `FLOOR` timestamp. Live, it is the value of the line
      `FLOOR="…"` in `ops/driver/owner-issues.sh` (one source; the file is protected);
   3. `owner-open.json`: `gh issue list --state open --author jacobdam --limit 1000 --json number,labels,comments`;
-  4. `owner-closed.json`: `gh issue list --state closed --author jacobdam --search closed:>=<today − 14 days> --limit 1000 --json number,body,comments`
+  4. `owner-closed.json`: `gh issue list --state closed --author jacobdam --search closed:>=<today − 14 days> --limit 1000 --json number,body,labels,comments` (`labels` since #695, ADR 0020 step 1.4; required, as on `owner-open.json`)
      (today is the UTC day from the system clock, as in `cargo xtask metrics`);
   5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable`;
   6. `issues.json`: `gh issue list --state open --limit 1000 --json number,title,labels`;
@@ -394,10 +394,19 @@ unrouted owner comment on the same PR.
        owner is asked, once per state, instead of #510's 25, unless the alarm session dies
        before posting: then the owner is not asked until the state changes (the log can't tell
        a dead alarm from one whose label parked nothing);
-     - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
-       `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
-       (both exact, as above; a reply for a comment on the issue doesn't count)
-       → `owner-done` (post the missing reply). Lowest number first.
+     - *closed owner issues* (#695, ADR 0020 step 1.4; no pick of their own: `worker
+       owner-done #N` is gone): a closed owner issue in `owner-closed.json`, untagged, labeled
+       `owner-work` (an owner issue routed by its own label, invariant 1) or with an owner reply
+       starting `🤖 jpdf-agent picked up <its URL>` (a legacy pick-up, before routes), and with
+       none starting `🤖 jpdf-agent done: <its URL>` (both exact, as above; a reply for a
+       comment on the issue doesn't count), is an unrouted item of the owner feed term above:
+       it has no time, so it is picked at once, after the open owner issues' reason (`owner
+       feed: a closed owner issue has no done: reply (it has no time), so it is picked at once
+       (ADR 0020 step 1.3)`), and its URL is listed with the open owner issues, lowest number
+       first. Each gets a `Notes:` line `owner issue #<n> is closed with no done: reply
+       (owner-work or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)`.
+       Its skip labels are not read (a closed issue is not worked, only answered). A review
+       body still goes first (the first term), and so does a route.
   2. **Main red** (rule b): of the runs in `runs.json` with `status` `completed` and an event
      other than `pull_request`, the one with the largest `databaseId` (the newest; list order
      isn't trusted) has conclusion `failure`, `timed_out` or `startup_failure`. A newer run
@@ -1470,3 +1479,15 @@ of inputs where no step before 11 applies (→ `planner`):
   2026-11-29 run at `now` 2026-11-30T00:00:00Z where they expect a pick or none, so their
   comments are past the quiet period; in `step1_leaves_out_a_parked_owner_item` "no step 1
   pick" is the fixture's pick at that time (`retro due`), not `planner`.
+- closed owner issues (#695, ADR 0020 Verification, *the pick*: "a closed owner issue with
+  `owner-work`, with a legacy picked up, with neither, and with `owner-work` and a done:"):
+  `step1_owner_closed_issue` (replaces `step1_owner_done`): `owner-work`, a legacy picked up
+  reply, or both → `owner-feed` naming the issue; neither, or `owner-workx`, → no pick; a
+  done: reply with either mark → no pick, a done: for `…/1730` doesn't count; a tagged body
+  or a stranger's picked up reply → no pick; the reason and per-issue notes; two closed issues
+  with an open owner issue and a fresh comment → one batch, issues lowest first, then the
+  comment; a fresh comment alone waits, and with a closed item is picked at once; a review
+  body still first; `owner-closed.json` without `labels`, or with a non-list, is exit 1. The
+  `worker owner-done #173` step of `precedence_removes_each_step_in_turn` is removed (no such
+  pick exists), and `review_round_1_near_misses`' R1.7 entries gain `"labels":[]` (the field
+  is required now); no other assertion changed.
