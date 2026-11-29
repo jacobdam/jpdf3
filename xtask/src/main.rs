@@ -5,6 +5,7 @@ mod admit;
 mod arlington;
 mod bench;
 mod ci_linux;
+mod ci_macos;
 mod dashboard;
 mod fuzz;
 mod issue_lint;
@@ -47,17 +48,9 @@ fn main() -> ExitCode {
         // specs/tooling/ci-linux.md: every check runs, in the order `ci_linux::drive` fixes.
         // Like check-specs, the web build uses the current directory as the repo root.
         (Some("ci"), Some("linux")) => ci_linux::run(Path::new("."), &out),
-        (Some("ci"), Some("macos")) => match macos::ci(Path::new("."), &out) {
-            // specs/ui-macos/app-skeleton.md. check-specs runs in `ci linux`.
-            Ok(()) => {
-                eprintln!("xtask: macos: ok");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("xtask: macos: {e}");
-                ExitCode::from(1)
-            }
-        },
+        // specs/tooling/ci-macos.md: the app's checks and the macOS protected-tests entries,
+        // in the order `ci_macos::drive` fixes. check-specs runs in `ci linux`.
+        (Some("ci"), Some("macos")) => ExitCode::from(ci_macos::run(Path::new("."), &out)),
         // specs/tooling/nightly.md item 10: exit 1 = a tool failure, 75 = corpus fetch infra
         // failure, 4 = a failed limits case; what jpdf-cli did with a regress file never
         // changes the exit code. The code is `steps::exit_code` of the driver's log.
