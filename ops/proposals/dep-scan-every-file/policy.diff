@@ -1,0 +1,127 @@
+--- a/ops/judge/policy.py
++++ b/ops/judge/policy.py
+@@ -10,6 +10,7 @@
+ import json
+ import os
+ import re
++import stat
+ import subprocess
+ import sys
+ import tomllib
+@@ -180,8 +181,95 @@
+         r.add("supply-chain/config.toml: exemptions are not allowed (imported audits only)")
+     if aud.exists() and re.search(r"^\[\[(audits|trusted)\.", aud.read_text(), re.M):
+         r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
++
++
++# Dependency packages (#629): rustc reads more than the `.rs` files `walk` yields. `mod build;`
++# loads src/build/mod.rs, which `walk` prunes; include!("x") and #[path = "x"] read files of
++# any name, also in another package's directory, and the name can be built by a macro; a
++# case-insensitive file system (macOS) finds `mod imp;` in src/IMP.RS. So every file of every
++# dependency package is scanned as Rust, except a file rustc surely can't read as Rust source.
++_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
++_RUST_WS = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Pattern_White_Space
++_LITERAL_START = re.compile(r"\"|/\*|'(?=\\|.')", re.S)
++
++
++def lexes_as_rust(text: str) -> bool:
++    """False when rustc's lexer surely rejects `text`: it holds a backtick, a character rustc
++    lexes only inside comments and literals, with no comment or literal open there. That is a
++    backtick before the first point where one could open (a `"`, a `/*`, or a `'` that can
++    start a char literal: one followed by a backslash or, a character later, by another `'`;
++    any other `'` starts a lifetime or is an error), with no `//` before it on its line, and
++    not on a first line that starts with `#!` (after a byte order mark): rustc drops such a
++    line as a shebang. A text that starts with `-` after rustc's whitespace, at its start or
++    after such a shebang line, could be a frontmatter block (`---`, unstable today), so it
++    counts as Rust. This reads the raw text, not
++    strip_rust's view (which can misread, #554). True otherwise. Linear in the length."""
++    first = 1 if text.startswith("\ufeff") else 0
++    if text[first:].lstrip(_RUST_WS).startswith("-"):
++        return True
++    if text.startswith("#!", first):
++        nl = text.find("\n", first)
++        if nl < 0 or text[nl + 1:].lstrip(_RUST_WS).startswith("-"):
++            return True
++        first = nl + 1
++    m = _LITERAL_START.search(text)
++    stop = m.start() if m else len(text)
++    i = text.find("`", first, stop)
++    prev = -1  # the previous backtick, which had a `//` before it on its line
++    while i >= 0:
++        nl = text.rfind("\n", prev + 1, i)
++        if prev < 0 or nl >= 0:  # a new line: only its own text decides
++            if text.find("//", nl + 1, i) < 0:
++                return False
++        prev = i
++        i = text.find("`", i + 1, stop)
++    return True
++
++
++def dep_file_hit(name: str, data: bytes) -> bool:
++    """Whether a dependency file holds `unsafe` in code that rustc could compile. Every file is
++    a candidate, whatever its name: include! and #[path] read any file, and a case-insensitive
++    file system (macOS) finds `mod imp;` in IMP.RS. A file whose name ends in `.rs` (in any
++    case) is scanned as main scans it: decoded with replacement characters and universal
++    newlines (`read_text`), never skipped. Any other file is skipped only when rustc surely can't
++    read it as Rust source: it isn't valid UTF-8, or `lexes_as_rust` says no."""
++    if name.casefold().endswith(".rs"):
++        text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
++        return bool(_UNSAFE.search(strip_rust(text)))
++    try:
++        text = data.decode("utf-8")
++    except UnicodeDecodeError:
++        return False  # rustc reads only UTF-8 source
++    return bool(_UNSAFE.search(strip_rust(text))) and lexes_as_rust(text)
+ 
+ 
++def scan_dep(pdir: Path) -> tuple[list[str], list[str]]:
++    """Walk one dependency package whole (no directory is pruned) and return (hits, bad): the
++    files `dep_file_hit` flags, and the entries that fail the package unread (fail closed):
++    symlinks, files that aren't regular (a FIFO would block the read), and files and
++    directories that can't be read. Files are read one at a time."""
++    hits: list[str] = []
++    bad: list[str] = []
++    for dp, dns, fns in os.walk(pdir, onerror=lambda e: bad.append(os.path.relpath(e.filename, pdir))):
++        for n in [*dns, *fns]:
++            p = Path(dp) / n
++            rel = p.relative_to(pdir).as_posix()
++            try:
++                st = os.lstat(p)  # a symlink is neither a directory nor a regular file here
++                if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
++                    bad.append(rel)
++                elif stat.S_ISREG(st.st_mode) and dep_file_hit(n, p.read_bytes()):
++                    hits.append(rel)
++            except OSError:
++                bad.append(rel)
++    return hits, bad
++
++
++def safe_path(rel: str) -> str:
++    """A path from a dependency, printed with control characters escaped (it reaches the log)."""
++    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", rel)
++
++
+ def check_deps(root: Path, r: Report):
+     allow: dict[str, str] = {}
+     al = Path(__file__).resolve().parent / "unsafe-allowlist.txt"
+@@ -197,16 +285,14 @@
+     for pkg in meta["packages"]:
+         if pkg.get("source") is None:
+             continue  # first-party, scanned above
+-        pdir = Path(pkg["manifest_path"]).parent
+-        hits = 0
+-        for f in walk(pdir, (".rs",)):
+-            if _UNSAFE.search(strip_rust(f.read_text("utf-8", "replace"))):
+-                hits += 1
++        hits, bad = scan_dep(Path(pkg["manifest_path"]).parent)
++        for b in bad:
++            r.add(f"dependency {pkg['name']} {pkg['version']}: {safe_path(b)} can't be scanned (a symlink, not a regular file, or unreadable)")
+         if hits:
+             repo = (pkg.get("repository") or "").lower()
+             if pkg["name"] in allow and allow[pkg["name"]] in repo:
+                 continue
+-            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({hits} files) and is not allowlisted")
++            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({len(hits)} files) and is not allowlisted")
+ 
+ 
+ JUDGE_DIR = Path(__file__).resolve().parent

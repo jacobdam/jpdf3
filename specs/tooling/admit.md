@@ -100,8 +100,8 @@ this order, records each as a `steps::Outcome` under its name, and the exit code
    <repo>/ops/judge DIR`. The snippet imports `ops/judge/policy.py` and calls
    `check_deps(Path(DIR), Report())`, which runs `cargo metadata --locked` in `DIR`, scans the
    `.rs` files of every package with a `source` (registry and git; it skips the directories in
-   `policy.py`'s `SKIP_DIRS`, such as `target` and `build`) for `unsafe` outside comments and
-   strings, and applies
+   `policy.py`'s `SKIP_DIRS`, such as `target` and `build`, and every file not ending in `.rs`:
+   see "What it can't see") for `unsafe` outside comments and strings, and applies
    `ops/judge/unsafe-allowlist.txt` with its repository prefixes; then it prints the violation
    list as JSON on its last stdout line. `-I` keeps the working directory and `PYTHON*`
    variables out of the import path. An empty list passes; violations are a **rejection**, one
@@ -223,6 +223,21 @@ both fail `probe` (exit 1); cargo's quoted message says which.
   needs (none today). So a candidate this tool admits still fails the judge's vet step on the
   PR that adds it until `imports.lock` carries its audits, and that file is protected: the
   update needs the owner's signed commit (CONSTITUTION 12).
+- **Files the `unsafe` step doesn't read** (#629). The judge's scan, which the step imports,
+  skips more of a package than rustc does. It prunes every `SKIP_DIRS` directory, at any
+  depth, so `mod build;` loading `src/build/mod.rs` hides that file, and so do `src/target/`
+  and the rest. It reads only `.rs` files, so a file that `include!("imp.in")` or
+  `#[path = "imp.txt"]` makes rustc read is never opened. Real crates do this:
+  `icu_normalizer_data` 2.0.0 and `icu_properties_data` 2.0.1 keep `unsafe` code in
+  `include!`d `data/*.rs.data` files, and the step passes both. A FIFO named `x.rs` in a
+  package hangs the step, and an unreadable `.rs` file stops it with a Python traceback (a
+  non-zero exit, so the step fails). So an `ok` here doesn't show that a crate is free of
+  `unsafe`. `ops/proposals/dep-scan-every-file.md` is the fix, and the owner applies it
+  (`ops/judge/` is protected). Until then, before admitting a candidate, search every file of
+  every package in its graph for `unsafe`, whatever the file's name or directory, rather than
+  following the `include!` and `#[path]` names. A name can be built by a macro, even another
+  crate's, it can point into another package (`../../other-1.0.0/x.txt`), and on macOS
+  `mod imp;` also finds `src/IMP.RS`.
 - **Crate data is data** (CONSTITUTION 1): tool output and crate metadata (names, versions,
   license expressions) are matched and printed through `clean`, never executed or used as a
   path. Only the validated `<crate>`, `<version>` and feature names reach the manifest.
