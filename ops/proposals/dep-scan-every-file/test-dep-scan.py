@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
 """Tests for ops/proposals/dep-scan-every-file.md (#629): the judge's dependency `unsafe` scan.
 
-usage: test-dep-scan.py --policy PATH [--skip-time]
+usage: test-dep-scan.py [--skip-time] POLICY   (or cargo xtask protected-tests)
 
-PATH is the file under test: ops/judge/policy.py or a copy of it (Python 3.11+, for its
-tomllib import). The test copies it into a temporary directory next to a test allowlist, builds
+POLICY is the file under test: ops/judge/policy.py or a copy of it (Python 3.11+, for its
+tomllib import; the runner passes it as the entry's target and names the interpreter in
+JPDF_TOOL_PYTHON). The test copies it into a temporary directory next to a test allowlist, builds
 fixture packages there and runs its `check_deps` with `cargo metadata` replaced by a fake that
 lists them, so main's file and the patched one run the same cases. Each case is a set of
 packages and the packages whose violations it expects. Against main's file the cases with a
 hiding form fail; with the proposal applied, every case passes. Exit 0 = all pass. --skip-time
 skips the linear-time cases.
 """
+import os
+import sys
+
+# The runner (`cargo xtask protected-tests`) starts this file directly, so `env python3` picks
+# the interpreter, and macOS's /usr/bin/python3 is 3.9. Rerun once under the one the manifest's
+# `python=` tool names (JPDF_TOOL_PYTHON); run by hand without it, the plain `python3` stays.
+_PY = os.environ.get("JPDF_TOOL_PYTHON")
+if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
+    os.environ["JPDF_TEST_REEXEC"] = _PY
+    os.execv(_PY, [_PY, "-I", os.path.abspath(__file__), *sys.argv[1:]])
+
 import argparse
 import importlib.util
 import json
-import os
-import sys
 import tempfile
 import threading
 import time
@@ -140,7 +150,7 @@ def verdict(v: list[str]) -> tuple[set, set]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--policy", type=Path, required=True)
+    ap.add_argument("policy", type=Path)
     ap.add_argument("--skip-time", action="store_true")
     a = ap.parse_args()
     fails = 0

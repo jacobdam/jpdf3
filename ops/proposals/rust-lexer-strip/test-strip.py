@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """Tests for ops/proposals/rust-lexer-strip.md (#554): the one-pass Rust lexer of the `unsafe` scans.
 
-usage: test-strip.py [--policy PATH] [--guard PATH] [--skip-time]
+usage: test-strip.py [--skip-time] PATH...   (or cargo xtask protected-tests)
 
-PATH is the file under test: ops/judge/policy.py (Python 3.11+, for its tomllib import) and
-.claude/hooks/guard.py (Python 3.9, the macOS system python), or a copy of either. Each case
+Each PATH is a file under test: ops/judge/policy.py (Python 3.11+, for its tomllib import) or
+.claude/hooks/guard.py (Python 3.9, the macOS system python), or a copy of either, told apart by
+its file name (`policy.py` or `guard.py`; any other name is a usage error). The runner passes
+the entry's target and names the interpreter in JPDF_TOOL_PYTHON. Each case
 is Rust text and whether the keyword must survive the strip (visible) or not (hidden: it is
 inside a comment or a literal). Run against main's files, the "visible" cases with a hiding
 form fail; with the proposal applied, every case passes. Exit 0 = all pass. --skip-time skips
 the linear-time check, for main's files: their regexes take minutes on those shapes.
 """
+import os
+import sys
+
+# The runner (`cargo xtask protected-tests`) starts this file directly, so `env python3` picks
+# the interpreter, and macOS's /usr/bin/python3 is 3.9. Rerun once under the one the manifest's
+# `python=` tool names (JPDF_TOOL_PYTHON); run by hand without it, the plain `python3` stays.
+_PY = os.environ.get("JPDF_TOOL_PYTHON")
+if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
+    os.environ["JPDF_TEST_REEXEC"] = _PY
+    os.execv(_PY, [_PY, "-I", os.path.abspath(__file__), *sys.argv[1:]])
+
 import argparse
 import importlib.util
 import re
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -165,20 +177,21 @@ def test_guard(path, fails, timed):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--policy")
-    ap.add_argument("--guard")
+    ap.add_argument("paths", nargs="+", metavar="PATH")
     ap.add_argument("--skip-time", action="store_true")
     a = ap.parse_args()
-    if not (a.policy or a.guard):
-        ap.error("give --policy, --guard or both")
+    tests = {"policy.py": (test_policy, 1), "guard.py": (test_guard, 2)}
+    for p in a.paths:
+        if Path(p).name not in tests:
+            ap.error("%s: the file name must be policy.py or guard.py" % p)
     fails = []
-    if a.policy:
-        test_policy(a.policy, fails, not a.skip_time)
-    if a.guard:
-        test_guard(a.guard, fails, not a.skip_time)
+    n = 0
+    for p in a.paths:
+        test, checks = tests[Path(p).name]
+        test(p, fails, not a.skip_time)
+        n += len(CASES) * checks
     for f in fails:
         print("FAIL " + f)
-    n = len(CASES) * ((1 if a.policy else 0) + (2 if a.guard else 0))
     print("rust-lexer-strip: %d failure(s), %d table checks" % (len(fails), n))
     return 1 if fails else 0
 

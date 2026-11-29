@@ -70,10 +70,21 @@ the moved scripts fall back to the plain name (`python3`).
 |---|---|---|
 | `ops/driver/` | macos | the driver runs on the Mac mini (AUTOMATION.md) |
 | `.github/workflows/` | linux | the workflows' jobs run on `ubuntu-*` |
+| `ops/judge/` | linux, macos | the judge's scripts run in `ci.yml`'s jobs on `ubuntu-*`, and `cargo xtask admit` imports `policy.py` on the session machines (specs/tooling/admit.md) |
+| `.claude/hooks/` | macos | the guard hook runs in the sessions on the Mac mini |
 
 No row's prefix starts another's (a test checks), so at most one row matches a target. A
-target that no row matches (another protected path, such as `deny.toml`) fails its entry: a
-test of such a file needs a row first.
+target that no row matches (another protected path, such as `deny.toml` or
+`.claude/settings.json`) fails its entry: a test of such a file needs a row first. The
+`ops/judge/` and `.claude/hooks/` rows came with #674, for the tests of the applied proposals
+`dep-scan-every-file` (#649, `ops/judge/policy.py`) and `rust-lexer-strip` (#646, `policy.py` and
+`.claude/hooks/guard.py`). Their scripts, still in `ops/proposals/<topic>/` until the owner's
+move, take the targets as plain arguments (`test-strip.py` tells `policy.py` from `guard.py` by
+the file name, so a `--copy` path must keep that name: any other name exits 2) and rerun
+themselves once under `JPDF_TOOL_PYTHON` when it is set, since the runner starts a
+`#!/usr/bin/env python3` script directly and macOS's `python3` is 3.9. The `policy.py` entries
+list both platforms, so on macOS they fail without that rerun (no `tomllib`, and
+`test-dep-scan.py`'s annotations need 3.10).
 
 **Output and exit code:** each entry prints `xtask: protected-tests: <name>: ok`, `… not run
 (not listed for <platform>)` or, on failure, `xtask: protected-tests: <name>: <why>`; a script's
