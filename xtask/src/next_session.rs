@@ -11,6 +11,7 @@ use jpdf_testgen::json::{self, Value};
 
 mod parked;
 mod repeat;
+mod routes;
 mod status;
 
 const OWNER: &str = "jacobdam";
@@ -113,6 +114,9 @@ struct Inputs {
     /// `picks.tsv`: the newest part of the pick log, for step 1's repeat-pick alarm (#680,
     /// `repeat`); `None` when there is none (or, live, when it can't be read).
     picks: Option<String>,
+    /// `owner-work.json`: the open issues labeled `owner-work` (`number`, `author`, `body`,
+    /// `labels`), for step 1's routes (ADR 0020, #685, `routes`).
+    owner_work: String,
 }
 
 /// Paths of the interim product-merge rule (ADR 0011 §3): code that ships or is graded.
@@ -385,6 +389,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             areas: read(dir, "areas.toml")?,
             parked: read(dir, "parked.json")?,
             picks: optional(&dir.join("picks.tsv"))?,
+            owner_work: read(dir, "owner-work.json")?,
         });
     }
     let now = std::time::SystemTime::now()
@@ -472,6 +477,10 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         areas: read(root, AREAS)?,
         parked,
         picks: picks_live(root),
+        owner_work: gh(&format!(
+            "issue list --state open --label {} --limit 1000 --json number,author,body,labels",
+            routes::ROUTE_LABEL
+        ))?,
     })
 }
 
@@ -1533,12 +1542,13 @@ fn valid_floor(f: &str) -> bool {
 /// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
 /// `parked`: the owner comments left out until new owner text (#679, `parked`).
+/// Also returns a note per routed item (ADR 0020, #685, `routes`).
 fn step1(
     inp: &Inputs,
     prs: &[Pr],
     approved: &[String],
     parked: &[parked::Parked],
-) -> Result<Option<Pick>, String> {
+) -> Result<(Option<Pick>, Vec<String>), String> {
     let feed = parse_feed(&inp.feed)?;
     if !valid_floor(&inp.floor) {
         return Err(format!("floor {:?} is not YYYY-MM-DDTHH:MM:SSZ", inp.floor));
@@ -1552,7 +1562,8 @@ fn step1(
                 && linked_issue(&p.body) == Some(n)
         })
     };
-    let mut issues: Vec<u64> = Vec::new();
+    // The pending owner issues (ADR 0020 invariant 1): no done: reply, no skip label.
+    let mut pending_issues: Vec<u64> = Vec::new();
     for item in &feed {
         if let Feed::Issue(n) = item {
             let url = format!("{ISSUE_URL}{n}");
@@ -1561,21 +1572,43 @@ fn step1(
                 .find(|(m, ..)| m == n)
                 .map(|(_, l, _, r)| (l.clone(), r.clone()))
                 .unwrap_or_default();
-            if !done_reply(&replies, &url) && !skipped(&labels) && !in_flight_issue(*n) {
-                issues.push(*n);
+            if !done_reply(&replies, &url) && !skipped(&labels) {
+                pending_issues.push(*n);
             }
         }
     }
-    if let Some(n) = issues.into_iter().min() {
-        return Ok(Some(pick(
-            format!("worker owner-issue #{n}"),
-            "a (an owner issue without a done: reply; TICK §0 replies)",
-            vec![
-                view_issue(n),
-                format!("gh pr list --state all --search '\"Closes #{n}\" in:body'"),
-            ],
-        )));
+    // The owner comments a route's line may name: from the floor on, not an approval that
+    // step 3 counts, not a review body (invariant 1; review bodies keep their own pick).
+    let routable: Vec<&str> = feed
+        .iter()
+        .filter_map(|f| match f {
+            Feed::Comment { url, created_at }
+                if *created_at >= inp.floor
+                    && !approved.iter().any(|a| a == url)
+                    && !url.contains("#pullrequestreview-") =>
+            {
+                Some(url.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let routes = routes::routes(&inp.owner_work, &routable, &pending_issues)?;
+    let routed = |u: &str| routes.iter().any(|r| r.items.iter().any(|i| i == u));
+    let mut notes = Vec::new();
+    for r in &routes {
+        for u in &r.items {
+            notes.push(format!(
+                "owner item {u} is routed by #{} ({}, ADR 0020): rule a's per-item picks leave it out while the route is open",
+                r.number,
+                routes::ROUTE_LABEL
+            ));
+        }
     }
+    let issues: Vec<u64> = pending_issues
+        .iter()
+        .copied()
+        .filter(|n| !in_flight_issue(*n) && !routed(&format!("{ISSUE_URL}{n}")))
+        .collect();
     let mut comments: Vec<(&str, &str)> = feed
         .iter()
         .filter_map(|f| match f {
@@ -1586,6 +1619,7 @@ fn step1(
             *at >= inp.floor.as_str()
                 && !approved.iter().any(|a| a == url)
                 && !parked.iter().any(|p| p.url == *url)
+                && !routed(url)
                 && !prs.iter().any(|p| {
                     p.open
                         && (!p.failing || p.parked() || p.needs_design())
@@ -1594,16 +1628,60 @@ fn step1(
         })
         .collect();
     comments.sort_unstable();
+    // Routes first (invariant 3): open, linked by no open PR, no skip label, and no item that
+    // the per-item terms below would pick sits on it (it may change the work, so it goes
+    // first; so a suspended route always leaves a pick).
+    let linked = |n: u64| {
+        prs.iter()
+            .any(|p| p.open && linked_issue(&p.body) == Some(n))
+    };
+    let sits =
+        |n: u64| issues.contains(&n) || comments.iter().any(|(_, u)| routes::sits_on(u) == Some(n));
+    if let Some(r) = routes
+        .iter()
+        .find(|r| !skipped(&r.labels) && !linked(r.number) && !sits(r.number))
+    {
+        let mut load = vec![view_issue(r.number)];
+        load.extend(r.items.iter().cloned());
+        load.push(format!(
+            "gh pr list --state all --search '\"Closes #{}\" in:body'",
+            r.number
+        ));
+        return Ok((
+            Some(pick(
+                format!("{} owner-routed #{}", routes::kind(&r.labels), r.number),
+                "a (an owner item's route: an owner-work issue, ADR 0020 invariant 3; TICK §0 replies)",
+                load,
+            )),
+            notes,
+        ));
+    }
+    if let Some(n) = issues.into_iter().min() {
+        return Ok((
+            Some(pick(
+                format!("worker owner-issue #{n}"),
+                "a (an owner issue without a done: reply; TICK §0 replies)",
+                vec![
+                    view_issue(n),
+                    format!("gh pr list --state all --search '\"Closes #{n}\" in:body'"),
+                ],
+            )),
+            notes,
+        ));
+    }
     if let Some((_, url)) = comments.first() {
         let id = url.rsplit(['-', 'r']).next().unwrap_or(url);
-        return Ok(Some(pick(
-            format!("worker owner-comment {url}"),
-            "a (an owner comment without a done: reply; TICK §0 replies)",
-            vec![
-                (*url).to_owned(),
-                format!("gh pr list --state all --search \"{id} in:body\""),
-            ],
-        )));
+        return Ok((
+            Some(pick(
+                format!("worker owner-comment {url}"),
+                "a (an owner comment without a done: reply; TICK §0 replies)",
+                vec![
+                    (*url).to_owned(),
+                    format!("gh pr list --state all --search \"{id} in:body\""),
+                ],
+            )),
+            notes,
+        ));
     }
     let mut missing = Vec::new();
     for (n, _, is_tagged, replies) in &closed {
@@ -1612,7 +1690,7 @@ fn step1(
             missing.push(*n);
         }
     }
-    Ok(missing.into_iter().min().map(|n| {
+    let done = missing.into_iter().min().map(|n| {
         pick(
             format!("worker owner-done #{n}"),
             "a (a closed owner issue with a picked up reply and no done: reply)",
@@ -1621,7 +1699,8 @@ fn step1(
                 format!("gh pr list --state all --search '\"Closes #{n}\" in:body'"),
             ],
         )
-    }))
+    });
+    Ok((done, notes))
 }
 
 /// Step 7 (TICK rules g, h): an audit slot due, then a retro due. `audit_pr` and `retro_pr` are
@@ -1855,9 +1934,10 @@ enum Work {
 fn record_work(rest: &str) -> Work {
     let words: Vec<&str> = rest.split_whitespace().collect();
     let (kind, step) = (words.first().copied(), words.get(1).copied());
-    // A Design session: `design-technical …`, or `design product …` (Design: product, #638).
+    // A Design session: `design-technical …`, or `design product …` (Design: product, #638),
+    // or `design owner-routed #N` (a routed Design: product, ADR 0020, #685).
     if kind.is_some_and(|k| k.starts_with("design-"))
-        || (kind == Some("design") && step == Some("product"))
+        || (kind == Some("design") && matches!(step, Some("product" | "owner-routed")))
         || (kind == Some("worker") && step.is_some_and(|s| s.starts_with("owner-")))
     {
         return Work::Excluded;
@@ -2126,7 +2206,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
 
     // Step 1 leaves out an owner item parked after its pick (#667 ask 1, #679).
     let parked = parked::parked(&parse_feed(&inp.feed)?, &prs, &issues, &inp.parked)?;
-    let mut chosen = step1(inp, &prs, &approve_urls, &parked)?;
+    let (mut chosen, route_notes) = step1(inp, &prs, &approve_urls, &parked)?;
     // Step 1's repeat-pick alarm (#667 ask 2, #680): the same item twice before, unchanged.
     let mut repeat_note = None;
     if let Some(p) = chosen.take() {
@@ -2283,6 +2363,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         .collect();
     branches.sort_unstable();
     let mut notes: Vec<String> = repeat_note.into_iter().collect();
+    notes.extend(route_notes);
     for p in parked
         .iter()
         .filter(|p| p.created >= inp.floor && !approve_urls.contains(&p.url))
@@ -2936,6 +3017,10 @@ mod tests {
             "design product v1 #311",
             "design product #334",
             "design  product\t#334 ",
+            // #685: the three owner-routed picks (ADR 0020 invariant 3).
+            "worker owner-routed #5",
+            "design-technical owner-routed #5",
+            "design owner-routed #5",
         ] {
             assert_eq!(record_work(excluded), Work::Excluded, "{excluded}");
         }
@@ -2961,6 +3046,8 @@ mod tests {
             "design products #5",
             "Design product #5",
             "designproduct #5",
+            "design owner-route #5",
+            "design owner-routedx #5",
             "worker owner",
             "worker ready #99999999999999999999999",
         ] {

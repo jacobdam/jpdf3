@@ -67,6 +67,20 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   owner issue drops it from the feed (it lists open issues only), so §1 also lists recently closed
   owner issues; post the missing "done:" on any of them that has a "picked up" reply.
 
+  **Routing an owner item** (ADR 0020, #685): a session working an owner item that needs work
+  beyond its replies (a PR, a design) may route it instead of doing it, so the work keeps rule
+  a's priority in later sessions without the item being picked on its own. A route is an open
+  issue labeled `owner-work`: for an owner comment or inline review comment (not a review
+  body, which keeps its own pick), a tagged issue whose body has the line
+  `Owner instruction: <the item's URL>` on its own line (one line per item it carries), plus
+  `design` or `design-product` when the work is a design; for an owner issue, the label on the
+  owner's issue itself (an owner issue's URL on a line routes nothing). The routing session
+  posts "picked up" on the item and says in it which issue carries the work. The scheduler then
+  picks the route as `worker owner-routed #N` (`design-technical owner-routed #N`,
+  `design owner-routed #N`; §2 rule a); a route issue needs no `ready` (rule a is not gated by
+  the Planner). Its work PR says `Closes #N` and `Owner instruction: <URL>` as above. When the
+  route closes, the item is picked on its own again and that session posts its "done:".
+
   The link is the URL exactly as GitHub gives it (`…#issuecomment-N`, `…#discussion_rN`,
   `…#pullrequestreview-N`; the issue URL for an owner issue), one per "done:" reply.
   `owner-issues.sh` (#179) lists each owner comment with its `url`: conversation comments, inline
@@ -189,7 +203,13 @@ retro = j, ready issue = g).
 
 a. **Owner issues/comments labeled `human`** (or any owner instruction you haven't handled: one
    in the `owner-issues.sh` output with no "done:" reply linking it, §0). They override ADRs.
-   Reply "picked up" and "done:" as §0 says. The scheduler leaves out an owner comment that has
+   Reply "picked up" and "done:" as §0 says. **`worker owner-routed #N`** (#685, ADR 0020;
+   `design-technical owner-routed #N`, `design owner-routed #N`): #N is an open route of an
+   owner item (§0, Routing), linked by no open PR and without a skip label, and no unhandled
+   owner text sits on it (else that text is picked first). Work #N as its session type works an
+   issue (§3, §8 or §10), with the PR body lines §0 names; the item's "done:" waits for the
+   merge (§0). While #N waits (a skip label, an open PR) its item is not picked
+   on its own. The scheduler leaves out an owner comment that has
    a "picked up" reply once the issue or PR it is on (or the issue that PR closes) is labeled
    `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there again or
    the label comes off (#667): so when an item waits on the owner, add that label (§0), and if

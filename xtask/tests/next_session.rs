@@ -294,6 +294,8 @@ fn base() -> Vec<(&'static str, String)> {
         ("design-ready.json", "[]".to_owned()),
         // No park candidate's timeline (#679).
         ("parked.json", "[]".to_owned()),
+        // No route issue (ADR 0020, #685).
+        ("owner-work.json", "[]".to_owned()),
         ("areas.toml", AREAS.to_owned()),
         // PR 300 was held and released: not held.
         (
@@ -7061,4 +7063,294 @@ fn step1_repeat_pick_of_a_pr_comment() {
         p("2026-11-29T03:56:00Z")
     );
     assert_eq!(pick(&[feed, set("picks.tsv", after)]), first);
+}
+
+/// An entry of `owner-work.json` (ADR 0020, #685): an open issue with its author (`null` for
+/// none), body and labels.
+fn work(n: u64, login: Option<&str>, body: &str, l: &[&str]) -> String {
+    let author = login.map_or("null".to_owned(), |a| format!(r#"{{"login":{a:?}}}"#));
+    format!(
+        r#"{{"number":{n},"author":{author},"body":{body:?},"labels":{}}}"#,
+        labels(l)
+    )
+}
+
+fn works(entries: &[String]) -> (&'static str, Option<String>) {
+    ("owner-work.json", Some(format!("[{}]", entries.join(","))))
+}
+
+/// ADR 0020 Verification, *routes* (#685): a tagged route issue routes the owner comment its
+/// line names, so the route is picked instead of the comment; each near miss routes nothing,
+/// so the comment keeps its per-item pick.
+#[test]
+fn step1_owner_routes() {
+    let url = format!("{ISSUES}40#issuecomment-123");
+    let c = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
+    let line = format!("{TAG} work\n\nOwner instruction: {url}\n");
+    let with = |w: String| pick(&[c.clone(), works(&[w])]);
+    let per_item = format!("worker owner-comment {url}");
+    assert_eq!(pick(std::slice::from_ref(&c)), per_item);
+    assert_eq!(
+        with(work(52, Some("jacobdam"), &line, &["owner-work"])),
+        "worker owner-routed #52"
+    );
+    assert_eq!(
+        with(work(52, Some("jacobdam"), &line, &["owner-work", "design"])),
+        "design-technical owner-routed #52"
+    );
+    assert_eq!(
+        with(work(
+            52,
+            Some("jacobdam"),
+            &line,
+            &["owner-work", "design-product", "design"]
+        )),
+        "design owner-routed #52"
+    );
+    let misses = [
+        (
+            "a stranger's tagged route",
+            work(52, Some("stranger"), &line, &["owner-work"]),
+        ),
+        ("no author", work(52, None, &line, &["owner-work"])),
+        (
+            "no owner-work label",
+            work(52, Some("jacobdam"), &line, &["human"]),
+        ),
+        (
+            "untagged with the line",
+            work(
+                52,
+                Some("jacobdam"),
+                &line.replacen(TAG, "", 1),
+                &["owner-work"],
+            ),
+        ),
+        (
+            "another URL",
+            work(
+                52,
+                Some("jacobdam"),
+                &format!("{TAG} w\nOwner instruction: {ISSUES}40#issuecomment-124"),
+                &["owner-work"],
+            ),
+        ),
+        (
+            "the URL then a digit",
+            work(
+                52,
+                Some("jacobdam"),
+                &format!("{TAG} w\nOwner instruction: {url}4"),
+                &["owner-work"],
+            ),
+        ),
+        (
+            "the URL mid-line",
+            work(
+                52,
+                Some("jacobdam"),
+                &format!("{TAG} w\nsee Owner instruction: {url}"),
+                &["owner-work"],
+            ),
+        ),
+    ];
+    for (why, w) in misses {
+        assert_eq!(with(w), per_item, "{why}");
+    }
+    // A closed route is not in the open list: the item is unrouted again.
+    assert_eq!(pick(&[c.clone(), works(&[])]), per_item, "closed route");
+    // Lines naming what is no pending owner comment route nothing: a stranger's comment or a
+    // handled one (neither is in the feed), a pre-floor one (base feed), a review body (still
+    // picked on its own) and an owner issue's URL (still picked as an owner issue).
+    let named = |u: &str| {
+        work(
+            52,
+            Some("jacobdam"),
+            &format!("{TAG} w\nOwner instruction: {u}"),
+            &["owner-work"],
+        )
+    };
+    assert_eq!(
+        pick(&[works(&[named(&format!("{ISSUES}41#issuecomment-9"))])]),
+        "planner",
+        "not in the feed"
+    );
+    assert_eq!(
+        pick(&[works(&[named(&format!("{ISSUES}31#issuecomment-70"))])]),
+        "planner",
+        "pre-floor"
+    );
+    let review = "https://github.com/jacobdam/jpdf3/pull/41#pullrequestreview-9";
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("review", review, FLOOR)]),
+            works(&[named(review)])
+        ]),
+        format!("worker owner-comment {review}"),
+        "a review body"
+    );
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_issue(250)]),
+            works(&[named(&format!("{ISSUES}250"))])
+        ]),
+        "worker owner-issue #250",
+        "an owner issue's URL"
+    );
+    // A routed item is left out of the per-item picks while its route waits: a skip label on
+    // the route, or an open PR that links it (green: nothing to do; failing: rule c's PR).
+    let routed = work(52, Some("jacobdam"), &line, &["owner-work", "owner-todo"]);
+    assert_eq!(with(routed), "planner", "route parked");
+    for skip in ["blocked", "deferred"] {
+        assert_eq!(
+            with(work(52, Some("jacobdam"), &line, &["owner-work", skip])),
+            "planner",
+            "{skip}"
+        );
+    }
+    let linked = |rollup: &str| {
+        pick(&[
+            c.clone(),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+            plus(
+                "prs.json",
+                &[pr(320, "OPEN", "x\nCloses #52", "t/52-q", &[], rollup)],
+            ),
+        ])
+    };
+    assert_eq!(linked(GREEN), "planner");
+    assert_eq!(linked("[]"), "worker own-pr #320");
+    // Lowest route first, and a route before an unrouted owner issue elsewhere.
+    let url2 = format!("{ISSUES}41#issuecomment-5");
+    assert_eq!(
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", &url, FLOOR),
+                feed_comment("comment", &url2, FLOOR),
+                feed_issue(250),
+            ]),
+            works(&[
+                work(
+                    60,
+                    Some("jacobdam"),
+                    &format!("{TAG} a\nOwner instruction: {url2}"),
+                    &["owner-work"]
+                ),
+                work(52, Some("jacobdam"), &line, &["owner-work"]),
+            ]),
+        ]),
+        "worker owner-routed #52"
+    );
+}
+
+/// ADR 0020 Verification, *items* (#685): an untagged owner issue labeled `owner-work` routes
+/// itself while it is a pending owner item; a skip label makes it no item, and a done: reply
+/// makes it handled.
+#[test]
+fn step1_owner_issue_routes_itself() {
+    let open = |l: &[&str], comments: &str| {
+        plus(
+            "owner-open.json",
+            &[format!(
+                r#"{{"number":250,"labels":{},"comments":[{comments}]}}"#,
+                labels(l)
+            )],
+        )
+    };
+    let run = |l: &[&str], comments: &str| {
+        pick(&[
+            feed_plus(&[feed_issue(250)]),
+            open(l, comments),
+            works(&[work(250, Some("jacobdam"), "please do x", l)]),
+        ])
+    };
+    assert_eq!(run(&["owner-work"], ""), "worker owner-routed #250");
+    assert_eq!(
+        run(&["owner-work", "design"], ""),
+        "design-technical owner-routed #250"
+    );
+    assert_eq!(run(&["owner-work"], &done(250)), "planner", "handled");
+    for skip in ["owner-todo", "blocked", "deferred"] {
+        assert_eq!(run(&["owner-work", skip], ""), "planner", "{skip}");
+    }
+    // Without the label it is today's owner-issue pick.
+    assert_eq!(run(&["human"], ""), "worker owner-issue #250");
+    // Not in the feed (closed, or tagged: data): no item, so no route.
+    assert_eq!(
+        pick(&[works(&[work(250, Some("jacobdam"), "x", &["owner-work"])])]),
+        "planner"
+    );
+    // The brief loads the issue, its item and its PRs, and notes the routed item.
+    let o = run_with(&[
+        feed_plus(&[feed_issue(250)]),
+        open(&["owner-work"], ""),
+        works(&[work(250, Some("jacobdam"), "x", &["owner-work"])]),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!("- gh issue view 250 --comments\n- {ISSUES}250\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("owner item {ISSUES}250 is routed by #250")),
+        "{out}"
+    );
+}
+
+/// ADR 0020 Verification, *suspension*, issue half (#685): a route is not picked while an
+/// unrouted owner item sits on it (`/issues/<n>` as a whole number); that item is picked.
+#[test]
+fn step1_route_waits_for_an_unrouted_item_on_it() {
+    let url = format!("{ISSUES}40#issuecomment-123");
+    let line = format!("{TAG} w\nOwner instruction: {url}");
+    let on = |u: &str| {
+        pick(&[
+            feed_plus(&[
+                feed_comment("comment", &url, FLOOR),
+                feed_comment("comment", u, "2026-11-24T00:00:00Z"),
+            ]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        ])
+    };
+    let on52 = format!("{ISSUES}52#issuecomment-7");
+    assert_eq!(on(&on52), format!("worker owner-comment {on52}"));
+    let review_comment = format!("{ISSUES}52#discussion_r8");
+    assert_eq!(
+        on(&review_comment),
+        format!("worker owner-comment {review_comment}")
+    );
+    assert_eq!(
+        on(&format!("{ISSUES}5#issuecomment-7")),
+        "worker owner-routed #52",
+        "#5"
+    );
+    assert_eq!(
+        on(&format!("{ISSUES}520#issuecomment-7")),
+        "worker owner-routed #52",
+        "#520"
+    );
+    // Handled (out of the feed): the route is picked again.
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", &url, FLOOR)]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        ]),
+        "worker owner-routed #52"
+    );
+}
+
+#[test]
+fn step1_owner_work_malformed_exit_1() {
+    for bad in [
+        "{}".to_owned(),
+        r#"[{"number":52,"body":"x","labels":[]}]"#.to_owned(),
+        r#"[{"number":52,"author":{"login":"jacobdam"},"labels":[]}]"#.to_owned(),
+        r#"[{"number":"52","author":null,"body":"x","labels":[]}]"#.to_owned(),
+    ] {
+        let o = run_with(&[("owner-work.json", Some(bad.clone()))]).unwrap();
+        assert_eq!(o.status.code(), Some(1), "{bad}");
+    }
+    let o = run_with(&[("owner-work.json", None)]).unwrap();
+    assert_eq!(o.status.code(), Some(1), "missing file");
 }

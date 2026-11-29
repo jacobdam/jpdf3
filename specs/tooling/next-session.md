@@ -26,7 +26,10 @@ waiting note. #638 (audit 0007) leaves Design: product records out of the work m
 5's nightly term and stops a nightly that failed only in its nightly job from counting as main
 red (step 2, input 22). #679 (#667 ask 1) leaves a parked owner item out of step 1 until new owner
 text (input 23). #680 (#667 ask 2) turns a third pick of the same owner item with nothing
-changed into `worker owner-repeat` (input 24, the pick log's fifth field).
+changed into `worker owner-repeat` (input 24, the pick log's fifth field). #685 (ADR 0020 task
+1, part 1 of 3 of #561) adds owner routes (input 25): an owner item whose work is filed as an
+`owner-work` issue is picked through that issue (`owner-routed`) instead of on its own; #686
+adds routed PRs and #687 puts review bodies first.
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -149,6 +152,11 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field).
       <reason>` and is no history, never exit 1 or 2. With `--from`, optional too; a file that
       isn't UTF-8 is exit 1 (a broken fixture). It is read before this run's own line is
       written.
+  25. `owner-work.json` (#685, ADR 0020): `gh issue list --state open --label owner-work
+      --limit 1000 --json number,author,body,labels`, the open issues that may be *routes*
+      (step 1). Each entry needs a number `number`, `author` null or an object with a string
+      `login`, a string `body` and `labels`; anything else is exit 1. Required with `--from`.
+      A closed issue is not in it, so a route that closes or merges stops routing its item.
 
   `issues.json` (input 6) also reads `body`, `milestone` and `createdAt` (step 11's rerun,
   ADR 0015):
@@ -212,20 +220,50 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field).
     a later run.
 - **Precedence** (first match wins; within a step, the order given):
   1. **Owner instructions** (rule a, §0 of TICK):
+     - **an owner item's route** (#685, ADR 0020 invariants 1 and 3). A *pending owner issue* is
+       a feed line of kind `issue` with `is_pr` false, no `done:` reply for its URL and no skip
+       label (the first term below, without its in-flight test); a *routable comment* is a
+       feed comment created at or after the floor whose URL is not an `/approve` step 3's
+       window term acts on and does not contain `#pullrequestreview-` (a review body keeps its
+       own pick). An entry of input 25 is a *route* when its `author.login` is `jacobdam`, it
+       carries the label `owner-work` (exact), and either its body is tagged and has a line
+       that, after leading whitespace, starts `Owner instruction: <URL>` with `<URL>` a
+       routable comment's URL followed by whitespace or the end (each such line routes that
+       comment), or its body is untagged and its number is a pending owner issue (it routes
+       itself). Nothing else routes: a stranger's or authorless entry, one without the label,
+       an untagged entry's lines, a URL with a digit or other text after it, a line that
+       starts with other text, a URL that is no routable comment (a stranger's or handled
+       comment, neither in the feed; a pre-floor one; a review body; an owner issue's URL,
+       since an owner issue routes only by its own label). An item a route routes is *routed*:
+       the per-item terms below leave it out, and each routed item gets a `Notes:` line `owner
+       item <url> is routed by #<n> (owner-work, ADR 0020): rule a's per-item picks leave it
+       out while the route is open` (an owner issue's item is its issue URL). A route is
+       picked when it carries no skip label, no open agent PR links it (*Linked issue*), and
+       no item the terms below would pick *sits on* it: an owner issue numbered `<n>`, or a
+       comment whose URL has `/issues/<n>` or `/pull/<n>` followed by a non-digit or the end
+       (so a comment on #520 or #5 doesn't sit on #52). Such an item may change the work, so
+       the item is picked first, by its own term; a suspended route therefore always leaves a
+       pick. Lowest number first → `worker owner-routed #<n>`, `design-technical
+       owner-routed #<n>` when it also carries `design`, or `design owner-routed #<n>` when it
+       carries `design-product` (Design: product); Load: `gh issue view <n> --comments`, each
+       routed item's URL, `gh pr list --state all --search '"Closes #<n>" in:body'`. A route
+       that waits (a skip label, or an open PR linking it) keeps its items routed, so nothing
+       in step 1 picks them; a failing linking PR is step 3's (#686 moves it into step 1). This
+       term comes first in step 1 until #687 puts review bodies ahead of it;
      - an owner issue (a feed line of kind `issue` with `is_pr` false; an owner PR is the
        owner's own work, and owner comments on it come as comment lines) that has no owner reply starting with
        `🤖 jpdf-agent done: <the issue's URL>` (exact URL, followed by whitespace or the end),
        carries no skip label, and isn't linked by an open PR that isn't failing, is held or
        needs design (step 3; that PR is already doing it, or waits for the owner's `/release` or
-       a design session, step 6; a failing one is picked here, so rule a outranks rule c for it).
-       Lowest number first. `owner-open.json` supplies the replies and labels; an issue missing
+       a design session, step 6; a failing one is picked here, so rule a outranks rule c for it),
+       and isn't routed (the term above). Lowest number first. `owner-open.json` supplies the replies and labels; an issue missing
        from it counts as pending with no labels;
      - an owner comment (feed kinds `comment`, `review_comment`, `review`) created at or after
        the floor (earlier ones need no reply, TICK §0), whose URL appears in no open PR body
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
        `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
-       pick it first every run; the design-window session posts both replies), and that is
-       not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL. *Parked:* the
+       pick it first every run; the design-window session posts both replies), that isn't
+       routed (the first term), and that is not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL. *Parked:* the
        comment's URL is `https://github.com/jacobdam/jpdf3/issues/<n>#…` or `…/pull/<n>#…`;
        input 23 holds, for `<n>`, an owner-account reply whose body starts `🤖 jpdf-agent picked
        up <its URL>` (exact, followed by whitespace or the end: a session took it); one of its
@@ -748,6 +786,10 @@ never 2 (no command ran).
   and the check rollup included: a reordering, a check rerun or a status re-posted with no
   other change reads as a change (no alarm: the safe side).
 - No loop runs on a count from the input except over the parsed lists themselves.
+- Input 25 lists at most 1000 open `owner-work` issues (gh's `--limit`); beyond that a route
+  is missed and its item keeps its per-item pick (the behavior before #685), never a wrong
+  route. Each route's lines are matched against each routable comment: at most the feed's
+  comments times the body's lines, both bounded by the inputs.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
@@ -777,6 +819,18 @@ never 2 (no command ran).
   number from the comment's URL only after it parsed as ASCII digits, so no text reaches
   `gh`'s arguments; only fixed label names and the checked URL token are written back, so the
   trimmed text is JSON without escaping.
+- **Owner routes** (#685, ADR 0020). A route only takes an item out of the per-item picks and
+  picks the route issue in its place; it never makes a stranger's text an instruction. It
+  counts only from an issue authored by the owner account (the agent's tagged issues, and the
+  owner's own untagged ones) with `owner-work`, and only for a pending owner item (a feed
+  comment or owner issue): a stranger's issue, a line naming a stranger's comment, a handled
+  item or a review body routes nothing. A tagged route's line counts only with the exact URL
+  followed by whitespace or the end, so `…-1234` never routes `…-123`. The agent account can
+  write a route for the wrong item (right shape, wrong URL): that item then waits on the wrong
+  issue, as a wrong skip label hides it today; the `Notes:` line names each routed item, and
+  the item stays pending until a `done:` reply, so closing the route brings it back (ADR 0020
+  Verification names this limit). Labels and bodies need write access, so a stranger can't
+  route or unroute an item.
 - **The repeat-pick alarm** (#680). Input 24 is the unprotected pick log, so any local
   process can forge it. A forged pair of lines naming an item with its current state (the
   state is computable from public data) turns one pick into `owner-repeat`: that session posts
@@ -1177,6 +1231,25 @@ of inputs where no step before 11 applies (→ `planner`):
   whole, exactly 65 536 bytes whole, one byte more from the next line start, a line starting at
   the tail's first byte kept whole, non-UTF-8 bytes replaced, `ops/state` as a file read as no
   history with the warning's reason naming the file) and the fifth log field;
+- owner routes (#685, ADR 0020 Verification), `step1_owner_routes`: a tagged route by the
+  owner with the line picks `worker owner-routed #52` instead of the comment, `design-technical
+  owner-routed` with `design`, `design owner-routed` with `design-product`; near misses keep
+  the comment's pick: a stranger's route, no author, no `owner-work`, an untagged entry with the
+  line, another URL, the URL then a digit, the line mid-text, a closed route (absent). Lines
+  naming a comment not in the feed, a pre-floor one, a review body (the review still picked) or
+  an owner issue's URL (the issue still picked) route nothing. A route with a skip label, or
+  linked by a green open PR, picks nothing (the item stays routed); linked by a failing one,
+  step 3 picks the PR. The lowest route first, and a route before an unrouted owner issue.
+  `step1_owner_issue_routes_itself`: an untagged owner issue with `owner-work` picks `worker
+  owner-routed #250` (`design-technical` with `design`); handled, a skip label, or not in the
+  feed picks nothing; without the label it is `owner-issue`; the brief's Load list and routed
+  note. `step1_route_waits_for_an_unrouted_item_on_it`: a comment or inline review comment on
+  #52 is picked before route #52; one on #5 or #520 isn't on it; once handled the route is
+  picked. `step1_owner_work_malformed_exit_1`: each malformed shape and a missing file. Unit
+  tests in `xtask/src/next_session/routes.rs`: the exact line (whitespace before, text after a
+  space, a digit or `#` after, text before, no space after the colon, a bare URL), the number
+  an item sits on, and the pick word per label; `record_work_words`: the three `owner-routed`
+  picks are left out of the work mix, `design owner-route` and `design owner-routedx` are not;
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,
