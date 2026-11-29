@@ -66,8 +66,9 @@ per round instead of run.**
    one finding, and the same read gives no finding when that cell alone is skipped. A cell for
    which no such read exists is subsumed by the others: it is not run, and the spec says which
    cells cover it.
-2. Each clause of item 10's coverage text (what the checks see and what they don't, and each
-   limitation of the check) names an input case, the item 10 checks it is about, and the
+2. Each clause of item 10's "Not seen" list and each limitation sentence of item 10 (the text
+   whose findings didn't converge; the clauses of what each check finds keep the tests the
+   spec's Tests section names) names an input case, the item 10 checks it is about, and the
    fixture that runs it. Item 10 has four checks: the resolved-graph check (`cargo tree -i
    jpdf-arlington`), the word scan, the blob-id scan and the compiled check. A clause about
    a case none of them sees names all four; one about a case outside the graph check's input
@@ -116,8 +117,8 @@ So R5.1's case is two fixtures: a whole TSV copy in a crate's own `tests/`, read
   The reads sit in dependencies, not in `l` itself, because `--all-features` on `l` turns on
   every feature of `l`, so a `not` of one of `l`'s own features compiles in no all-features
   cell (round 1 of PR #659 reproduced that). Checked by hand on 2026-11-29 with cargo
-  1.100.1 and resolver 3: each of the 18 builds (each cell's joint run, or its two standalone
-  runs) reads exactly its own cell's file, and the standalone runs of `a` read none. The test
+  1.100.1 and resolver 3: each joint run and each standalone run of `l` (12 builds) reads
+  exactly its own cell's file, and each of the 6 standalone runs of `a` reads none. The test
   runs each cell on its own and asserts it reports exactly its own file, then runs the whole
   check and asserts all 12. So a check that drops, merges or mislabels any one cell fails, and
   a fixture that two cells compile fails the single-cell run. That is 18 `cargo check` runs
@@ -147,15 +148,15 @@ So R5.1's case is two fixtures: a whole TSV copy in a crate's own `tests/`, read
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Arlington not-shipped check 2, redone to ADR 0024, part 1 of 2: PR #656's diff at its last reviewed commit `be0d54b` (branch `t/225-depinfo`), with the 12 cells as a type and the per-cell fixture workspace of Verification (closes S4.3), and R5.1's wording for the "Not seen" clause ("a whole copy, read by its own package, in a directory the word and blob scan doesn't walk"). Strict lane, as #225's PR was. About 850 lines from PR #656 plus 250 to 350 for the cells (an estimate) | #658 |
-| 2 | Arlington not-shipped check 2, part 2 of 2: item 10's coverage text rewritten as clauses that each name their checks and fixture, the scans and the graph check of `model.rs` made callable on a fixture root from a module both test files share, and a "Not seen" fixture and a seen neighbour per clause (invariant 2). About 150 lines for the move and 250 to 400 for the fixtures and the spec (an estimate) | #658, task 1 |
+| 1 | Arlington not-shipped check 2, redone to ADR 0024, part 1 of 2: PR #656's diff at its last reviewed commit `be0d54b` (branch `t/225-depinfo`), with the 12 cells as a type and the per-cell fixture workspace of Verification (closes S4.3). Item 10's coverage text ("Not seen" and the limitations) stays as it is at `be0d54b`, R5.1 included: task 2 rewrites it, and P13 exempts that text until then. Strict lane, as #225's PR was. About 850 lines from PR #656 plus 250 to 350 for the cells (an estimate) | #658 |
+| 2 | Arlington not-shipped check 2, part 2 of 2: item 10's "Not seen" list and limitation sentences rewritten as clauses that each name their checks and fixture (closes R5.1, scoped to the checks it is about, so a copy the graph check flags is not called unseen), the scans and the graph check of `model.rs` made callable on a fixture root from a module both test files share, and a "Not seen" fixture and a seen neighbour per clause (invariant 2). At `be0d54b` that text has about ten clauses (an edited copy, an embedded copy, a whole copy in an unwalked directory, another target, another feature combination, another profile setting, `cfg(test)`, a hard link, the linker, the first registry build script or proc-macro) and the FIFO sentence, so about 20 fixtures. About 150 lines for the move and 400 to 600 for the fixtures and the spec (an estimate) | #658, task 1 |
 
-Two tasks, because one would come near ops/TICK.md §0's 1500-line cap (about 1500 to 1750
-added lines by these estimates).
+Two tasks, because one would pass ops/TICK.md §0's 1500-line cap (about 1650 to 1950 added
+lines by these estimates).
 
 Each task carries `Designed in: #225` and `Depends on: #658` (task 2 also names task 1), as
-ops/TICK.md §8 step 5 says, so a task's PR over the cap goes to the owner (§4 step 6's
-Exception).
+ops/TICK.md §8 step 5 says, so a task's PR over the 4-round review cap goes to the owner (§4
+step 6's Exception).
 
 ## What reviewers check against
 P13 in docs/PRINCIPLES.md, added by this ADR: "A gate's configuration cells and coverage
@@ -163,10 +164,11 @@ clauses each have a fixture". Its invariant is points 1 and 2 above, and its "Re
 line reads:
 
 > a new configuration, axis value or package-set mode of the check has its cell and a read
-> only it compiles (a read that two cells compile pins neither); a changed or new coverage
-> clause in item 10 names its checks and its fixture pair, and the pair runs those checks; a
-> closed gap turns its "Not seen" fixture into a seen one in the same PR; a sentence about
-> what cargo or rustc does states only what the fixture or a command recorded in the PR
+> only it compiles (a read that two cells compile pins neither); a changed or new "Not seen"
+> clause or limitation sentence in item 10 names its checks and its fixture pair, and the pair
+> runs those checks (item 10's text as it is at `be0d54b` is exempt until ADR 0024's task 2
+> merges); a closed gap turns its "Not seen" fixture into a seen one in the same PR; a sentence
+> about what cargo or rustc does states only what the fixture or a command recorded in the PR
 > reproduced.
 
 Paths: `tools/arlington/tests/`, `specs/tooling/arlington.md`.
@@ -175,9 +177,9 @@ Paths: `tools/arlington/tests/`, `specs/tooling/arlington.md`.
 - A later axis of the compiled check (another target triple, a feature combination beyond
   the three modes) adds its values to the cell type and a fixture read per new cell, or
   states why a cell is subsumed.
-- A change to item 10's coverage text (a new scan, a skipped directory, a gap closed) changes
-  its fixtures in the same PR: a new clause gets its pair, a closed gap turns its "Not seen"
-  fixture into a seen one.
+- Once task 2 has merged, a change to item 10's "Not seen" list or limitation sentences (a new
+  scan, a skipped directory, a gap closed) changes their fixtures in the same PR: a new clause
+  gets its pair, a closed gap turns its "Not seen" fixture into a seen one.
 - A limitation sentence about another tool (cargo, rustc) states only what was reproduced, by
   the fixture or a command recorded in the PR, never a general claim about that tool.
 
