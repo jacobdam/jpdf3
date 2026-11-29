@@ -135,8 +135,9 @@ scheme), and the one place where the decryption rule is applied.
    one in an object stream is `Malformed`, since its stream would need the key it holds
    (§7.5.7 forbids it). Its own values are read undecrypted; a reference among them to an
    object in an object stream is `Malformed`. The encrypted typestate (task 1) resolves only
-   these objects, undecrypted, before a handler is attached; the handler records their object numbers, a set fixed when
-   it is built, and the point 7 rule exempts them by number when they are resolved again.
+   these objects, undecrypted, before a handler is attached; the handler records their object
+   numbers, a set fixed when it is built, and the point 7 rule exempts them by number when they
+   are resolved again.
 6. **The scheme is reported, never refused for being weak.** Reading accepts every standard
    handler scheme ISO 32000-2 defines and the journeys list (J-RD-30): `/V` 1, 2 and 4 with `/R`
    2 to 4 (RC4 40 to 128 bits, AESV2), `/V 5` with `/R 5` (deprecated) and `/R 6` (AESV3).
@@ -341,4 +342,5 @@ The full entry is in docs/PRINCIPLES.md.
   claim is the process boundary, not the zeroing.
 - Not covered: the public-key handler (M9), how the apps prompt (the journeys, M4), and
   whether an XML metadata stream outside the catalog that a producer did encrypt despite
-  `/EncryptMetadata false` reads as ciphertext (point 7 reads it undecrypted; a `wide` run, #583, shows whether that happens).
+  `/EncryptMetadata false` reads as ciphertext (point 7 reads it undecrypted; a `wide` run,
+  #583, shows whether that happens).
