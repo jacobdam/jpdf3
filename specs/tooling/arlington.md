@@ -268,9 +268,10 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     DefaultValue is an `Array`. The generator (#591) skips and counts unsupported items. List
     items and array elements are split outside `()`, `[]` and single quotes, so `'a,b'` and
     `'a b'` stay one string; an unclosed quote (`'it's'`) makes the whole list, or the array
-    default, one `malformed` item. The per-type split on `;` and the outer brackets don't know
-    quotes, so a string holding `;` or an unbalanced bracket (none at the pin) makes the column
-    `malformed`. Read without a type, a name that starts with a digit (`3D`) is `malformed`
+    default, one `malformed` item. The outer brackets' balance check doesn't know quotes, so a
+    string holding an unbalanced bracket (`['a(b']`, none at the pin) makes the column
+    `malformed`; so does a `;` in an unbracketed DefaultValue string (`'a;b'`), which the
+    per-type split cuts (inside `[…]` a `;` is kept: `['a;b']` is one string). Read without a type, a name that starts with a digit (`3D`) is `malformed`
     too, since it starts like a number (none at the pin; #596).
 
 ## Persistence

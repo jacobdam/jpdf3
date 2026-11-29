@@ -471,7 +471,7 @@ fn function_form(s: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sep {
     /// List items: `,`; an empty item is malformed.
     Comma,
@@ -1245,7 +1245,7 @@ mod tests {
             "integer",
             "",
             "",
-            "[fn:IsPDFVersion(1.7,fn:Eval(@K>0)),3,fn:SinceVersion(1.5,*)]",
+            "[fn:IsPDFVersion(1.7,fn:Eval(@K>0)),3,fn:SinceVersion(1.5,*),abc]",
         ));
         let v17 = Version { major: 1, minor: 7 };
         let v15 = Version { major: 1, minor: 5 };
@@ -1273,6 +1273,8 @@ mod tests {
                     gates: vec![Gate::SinceVersion(v15)],
                     value: not_range("*"),
                 },
+                // A literal that doesn't fit the type is `not a range` too, not `not integer`.
+                plain(not_range("abc")),
             ])
         );
         // Per type, the text is the item's own spelling, gates kept.
@@ -1338,6 +1340,27 @@ mod tests {
             PerType::All(Some(DefaultValue::Unsupported(ref u)))
                 if u.text == too_long && u.form == "malformed"
         ));
+    }
+
+    #[test]
+    fn items_split_outside_quotes_and_brackets() {
+        assert_eq!(
+            split_items("'a(b' 1\t2  [3 4]", Sep::Space),
+            Some(vec!["'a(b'", "1", "2", "[3 4]"])
+        );
+        assert_eq!(
+            split_items("'a,]',fn:F(1,2),x", Sep::Comma),
+            Some(vec!["'a,]'", "fn:F(1,2)", "x"])
+        );
+        for (text, sep) in [
+            ("'a", Sep::Space),
+            ("a,", Sep::Comma),
+            ("(a", Sep::Comma),
+            ("a)", Sep::Space),
+            ("[a)", Sep::Comma),
+        ] {
+            assert_eq!(split_items(text, sep), None, "{text:?}");
+        }
     }
 
     #[test]
