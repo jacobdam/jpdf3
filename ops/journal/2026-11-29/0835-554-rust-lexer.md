@@ -1,0 +1,9 @@
+## 08:35 UTC #554 Proposal: one-pass Rust lexer for the judge and guard un-safe scans
+- Session: worker crash-security #554
+- Picked: rule d because #554 is `security` + `sev:high` (audit 0007 regraded it) and nothing in rules a–c applied (main green, no failing own PR).
+- Did: wrote ops/proposals/rust-lexer-strip.md, with exact diffs for ops/judge/policy.py, ops/judge/selftest.py and .claude/hooks/guard.py, and ops/proposals/rust-lexer-strip/test-strip.py (56 cases; it takes the file under test as an argument, P5). PR #644. The new lexer finds comments and literals in one pass. It handles nested comments, raw/byte/C strings, the char escape grammar vs lifetimes, raw identifiers, suffixes, shebang and BOM, both edition views and fail closed, and the judge reads files with `newline=""` and counts lines at LF only. Removed the stale worktree for t/638-sched-nightly (PR #642 merged). Filed #645 (R3.1 deferral, Ops).
+- Result: `ai-review` success posted on this commit, auto-merge on. Once it merges, the owner applies the diffs (the next session adds `owner-todo` to #554, or to a new issue if the merge closed #554, with "ready for owner: apply ops/proposals/rust-lexer-strip.md, test plan in §Test plan").
+- Cost: about 55% of context; review rounds 3/4; regraded 0, overturned by the next reviewer 0; deferred: #645
+- Codex: skipped (no crates/ or tools/ path)
+- Lesson: on the 17,003-file registry cache, main's regex strip missed real un-safe code in 18 files (itoa, log, bitflags, either and others), all because of a URL string in a doc attribute. Running a scan rewrite over a real corpus and diffing the verdicts found more than reasoning about the grammar did. Each review round still found a lexer rule rustc applies that the table lacked: the escape length, the shebang, the BOM, lone CR, and recursion on repeated BOMs.
+- Ignored: none
