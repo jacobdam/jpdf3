@@ -122,9 +122,9 @@ can't be started or exits non-zero.
 - The manifest and `ops/judge/protected.txt` are read as regular files only (a symlink, FIFO
   or device is refused) of at most 1 MiB (`specs::read_text`, shared with check-specs).
 - The `files` listing reads at most `MAX_LISTED` = 4096 files and directories in total and
-  holds files and directories down to level `MAX_DEPTH` = 8 (`ops/protected-tests/`'s own
-  files are level 1); a directory at level 8, even an empty one, fails the step (its contents
-  would be level 9), and so does one item past `MAX_LISTED`. Tests: 4096 entries pass and 4097
+  holds files down to level `MAX_DEPTH` = 8 and directories down to level 7
+  (`ops/protected-tests/`'s own files are level 1); a directory at level 8, even an empty one,
+  fails the step, and so does one item past `MAX_LISTED`. Tests: 4096 entries pass and 4097
   fail (files, and an empty directory counting as one); a file at level 8 passes and a
   directory at level 8 fails.
 - Entry names and tool keys are at most 64 bytes (test: 64 passes, 65 fails).

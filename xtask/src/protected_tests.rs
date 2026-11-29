@@ -23,8 +23,8 @@ pub const PROTECTED: &str = "ops/judge/protected.txt";
 const MAX_NAME: usize = 64;
 /// Most files and directories the listing of [`DIR`] visits; one more fails the `files` step.
 pub const MAX_LISTED: usize = 4096;
-/// Deepest level of a file or directory under [`DIR`] (its own files are level 1); a
-/// directory at this level fails the listing, since its contents would be one level deeper.
+/// Deepest file level under [`DIR`] (its own files are level 1); directories go down to one
+/// level less, so a directory at this level fails the listing, even an empty one.
 pub const MAX_DEPTH: usize = 8;
 
 /// A platform an entry runs on (ADR 0014 invariant 3).
