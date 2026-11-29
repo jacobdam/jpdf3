@@ -257,6 +257,9 @@ def main() -> None:
         ('core::arch::global_asm\u200f!("");\n', "global_asm\u200f!"),
         ('#\u200e[link(name = "m")]\nfn l() {}\n', "#\u200e[link"),
         ('#[\u200fpath = "x.txt"]\nstruct P;\n', "#[\u200fpath"),
+        # `#` and `!` are separate tokens to rustc (R2.1).
+        ('# ! [path = "x.txt"]\n', "# ! [path"),
+        ('# ! [link(name = "m")]\n', "# ! [link"),
         # A renamed macro is invoked by another name; its `use` still names it (R1.2).
         ('use std::include as inc;\nfn i() { inc!("x.txt"); }\n', "include"),
         ("use core::arch::global_asm as g;\n", "global_asm"),

@@ -147,8 +147,8 @@ against main (b04e295, which has #672's dependency scan and #675's one-pass lexe
   none of `extern`, `asm!`/`global_asm!`, `no_mangle`, `export_name`, `link_section`, `#[link`,
   `include!`/`include_str!`/`include_bytes!`, `#[path`, `macro_rules!` or `mod`, matched over the
   whole text, so Rust's whitespace (U+200E and U+200F included, which Python's `\s` lacks), line
-  breaks or a comment may stand between a macro's name and its `!`, or inside `#[link` and
-  `#[path` (#632 CX.8); and none of the bare words `asm`, `global_asm`, `include`,
+  breaks or a comment may stand between a macro's name and its `!`, or between the tokens of
+  `#[link`, `#![link`, `#[path` and `#![path` (#632 CX.8); and none of the bare words `asm`, `global_asm`, `include`,
   `include_str`, `include_bytes`, so a `use std::include as inc;` that renames one is reported
   too; at most 150 non-blank lines of code, in the view with the most.
 - **`check_alloc_crate`**, the structure that keeps the rest of the crate safe now that the
@@ -515,7 +515,7 @@ tested. Cases, each with its near miss:
   are not; a macro name with a space, a comment, a line break, a space on both sides, U+200E or
   U+200F before its bang (`global_asm !`, `asm /* c */ !`, `include` then `!` on the next line,
   `include_str ! (`, `macro_rules !m`, `include` U+200E `!`, `global_asm` U+200F `!`), and
-  `#` U+200E `[link` and `#[` U+200F `path` are reported (#632 CX.8, PR #678 R1.1), and so are
+  `#` U+200E `[link`, `#[` U+200F `path`, `# ! [path` and `# ! [link` are reported (#632 CX.8, PR #678 R1.1), and so are
   `use` lines renaming `include`, `global_asm` and `asm` (R1.2);
 - a string holding `//` before an `unsafe` block, an `extern` block between strings holding
   `/*` and `*/`, and a raw string holding `"//` before an `unsafe` block are reported (#632
@@ -543,10 +543,10 @@ tested. Cases, each with its near miss:
 
 | Run | Result |
 |---|---|
-| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 190/190 pass |
-| the same against the first version of the copy (as merged in PR #553) | 174/190 pass: the 16 new string, bang and rename cases fail (5 spaced bangs, 4 U+200E/U+200F cases, 3 renames, the `"//"` string, the `"/*"` pair, the raw string, the 2015/2018-only `extern`), as they should; the new near miss and the one-view cap case pass there |
-| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/190 pass, the same 12 as before |
-| 13 hand mutants of the changed code: Rust's whitespace dropped before the bang of `asm`, of `include` and of `macro_rules`, and inside `#[link` and `#[path`; U+200E and U+200F dropped from `_ALLOC_WS`; the bare `asm` words dropped; the bare `include` words dropped; the form check not called; only the first or only the last view read; the line cap taken from the view with the fewest lines; only the first message reported | each makes `test-policy.py` fail. The rest of the change is the first version's code, line for line (`diff` of the two `diff -u` outputs against their bases), so the first version's mutants of those parts (below) still apply; its line-keeping strip mutant is gone with `strip_rust_lines` |
+| `test-policy.py --policy ops/proposals/allocator-exception/policy.py` | 192/192 pass |
+| the same against the first version of the copy (as merged in PR #553) | 174/192 pass: the 18 new string, bang and rename cases fail (5 spaced bangs, 4 U+200E/U+200F cases, 2 spaced `# !` attributes, 3 renames, the `"//"` string, the `"/*"` pair, the raw string, the 2015/2018-only `extern`), as they should; the new near miss and the one-view cap case pass there |
+| `test-policy.py --policy ops/judge/policy.py --protected ops/proposals/allocator-exception/protected.txt` (today's policy) | 12/192 pass, the same 12 as before |
+| 13 hand mutants of the changed code: Rust's whitespace dropped before the bang of `asm`, of `include` and of `macro_rules`, and inside `#[link` and `#[path`; U+200E and U+200F dropped from `_ALLOC_WS`; the bare `asm` words dropped; the bare `include` words dropped; the form check not called; only the first or only the last view read; the line cap taken from the view with the fewest lines; only the first message reported | each makes `test-policy.py` fail (the first two only by the reported token's text: the bare-word ban still rejects those inputs, PR #678 R2.2). The rest of the change is the first version's code, line for line (`diff` of the two `diff -u` outputs against their bases), so the first version's mutants of those parts (below) still apply; its line-keeping strip mutant is gone with `strip_rust_lines` |
 | `ops/proposals/rust-lexer-strip/test-strip.py` and `ops/proposals/dep-scan-every-file/test-dep-scan.py` on the proposed `policy.py` | 0 failures (56 table checks), 0 failed: #675's lexer and #672's dependency scan are kept |
 | `ops/judge/selftest.py`'s `policy_unit` from a scratch copy of `ops/judge/` holding the proposed `policy.py` and `protected.txt` | 15 ok, no failures |
 | the proposed and today's `policy.py` on this branch's tree | PASS, both |

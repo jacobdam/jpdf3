@@ -47,8 +47,8 @@ ALLOC_MAX_LINES = 150
 # positive costs little in the one file this checks.
 _ALLOC_WS = "[\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029]*"
 _ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
-                        rf"|#!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
-                        rf"|#!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
                         r"|\b(?:global_)?asm\b|\binclude(?:_str|_bytes)?\b")
 # Each `unsafe` there starts one of: the impl, an `unsafe fn` named like one of its methods, or a
 # block that only passes plain variables to one of those methods of `System`.
