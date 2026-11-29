@@ -1843,9 +1843,16 @@ fn step1(
             return Ok((Some(feed_pick(&pending, &comments, &mut notes)), notes));
         }
         None => {
-            for (at, url) in &comments {
+            // One note per waiting comment, at most `FEED_ITEMS`, as the brief's Load list.
+            for (at, url) in comments.iter().take(FEED_ITEMS) {
                 notes.push(format!(
                     "owner item {url} (created {at}) waits for the owner feed's quiet period: picked once the newest unrouted item is 10 minutes old or the oldest 60 (ADR 0020 step 1.3)"
+                ));
+            }
+            if comments.len() > FEED_ITEMS {
+                notes.push(format!(
+                    "owner feed: {} more unrouted owner items wait for the quiet period too",
+                    comments.len().saturating_sub(FEED_ITEMS)
                 ));
             }
         }

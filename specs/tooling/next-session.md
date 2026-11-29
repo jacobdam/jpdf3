@@ -42,7 +42,7 @@ unrouted owner comment on the same PR.
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (or `#N` for an older log's item), `worker owner-done #N` |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>`, `worker owner-done #N` |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
@@ -348,9 +348,10 @@ unrouted owner comment on the same PR.
        (clock skew) is not old. The review-body term's older comment (above) is picked here
        too, at once, with the note `owner feed: <url> suspends the review's pick, so it is
        picked at once (ADR 0020 step 1.3)`. Otherwise nothing in step 1 is picked for them, and
-       each unrouted comment gets `Notes:` line `owner item <url> (created <at>) waits for the
-       owner feed's quiet period: picked once the newest unrouted item is 10 minutes old or the
-       oldest 60 (ADR 0020 step 1.3)`; an item on a route that is not picked anyway (a skip
+       each unrouted comment, at most 25 in step 1's order, gets `Notes:` line `owner item <url>
+       (created <at>) waits for the owner feed's quiet period: picked once the newest unrouted
+       item is 10 minutes old or the oldest 60 (ADR 0020 step 1.3)`, and beyond 25 one line
+       `owner feed: <k> more unrouted owner items wait for the quiet period too`; an item on a route that is not picked anyway (a skip
        label, a linking PR, a green or parked PR route) waits so too. Rule: `a (the owner feed:
        leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK
        §11)`. Load: the unrouted owner issues' URLs (`https://github.com/jacobdam/jpdf3/issues/<n>`,
@@ -872,6 +873,11 @@ never 2 (no command ran).
   and isn't in flight either, so its item keeps its per-item pick, never a wrong route.
 - The review-body term (#687) scans the pending comments twice (the first review, then the
   first comment on its subjects), with one `prs.json` lookup: linear in the inputs.
+- The owner feed's 25-item Load list (#694) is cut without regard to why the pick was made:
+  with 25 or more unrouted owner issues (listed first), the comment that suspends a route or
+  holds back a review body can be left out of that run's brief, and the route or review waits
+  for a later `owner-feed` run that reaches it. Each run still leaves its listed items handled
+  or routed, so the backlog shrinks.
 - The owner feed (#694) has no repeat alarm: its pick names no single item. An owner feed
   session that dies, or leaves an item unrouted, gets the same `owner-feed` pick next run, as
   a per-item pick did before #680; ADR 0020's journal rule makes such a session write a journal

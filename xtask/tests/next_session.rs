@@ -771,9 +771,12 @@ fn feed_line(out: &str) -> String {
     if first != "owner-feed" {
         return first.to_owned();
     }
+    // Only the Load block: the lines after `Load:` up to the next line that isn't an entry.
     let items: Vec<&str> = out
         .lines()
-        .filter_map(|l| l.strip_prefix("- "))
+        .skip_while(|l| *l != "Load:")
+        .skip(1)
+        .map_while(|l| l.strip_prefix("- "))
         .filter(|l| l.starts_with("https://"))
         .collect();
     format!("{first} {}", items.join(" "))
@@ -7805,6 +7808,14 @@ fn step1_routed_design_pr_in_its_window() {
 /// unrouted owner item sits on it, or on the route issue it links; that item is picked.
 #[test]
 fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
+    // #694: the feed kind of a fixture URL (an inline review comment is `review_comment`).
+    let kind = |u: &str| {
+        if u.contains("#discussion_r") {
+            "review_comment"
+        } else {
+            "comment"
+        }
+    };
     let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
     let prs = |rollup: &str, extra_line: &str| {
         set(
@@ -7829,19 +7840,37 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
         pick(&[
             feed_plus(&[
                 feed_comment("comment", ROUTED, FLOOR),
-                feed_comment("comment", u, "2026-11-24T00:00:00Z"),
+                feed_comment(kind(u), u, &ago(0)),
             ]),
             prs(rollup, extra_line),
         ])
     };
     let routed = "worker owner-routed #340";
+    // What the fixture picks with the PR green and no unrouted item: no step 1 pick.
+    let green_none = pick(&[
+        feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+        prs(GREEN, ""),
+    ]);
+    assert!(!green_none.contains("owner"), "{green_none}");
     for u in [
         "https://github.com/jacobdam/jpdf3/pull/340#issuecomment-7",
         "https://github.com/jacobdam/jpdf3/pull/340#discussion_r8",
     ] {
+        // #694: a fresh comment on a failing routed PR suspends its pick: at once.
         assert_eq!(on(u, "[]", ""), format!("owner-feed {u}"));
-        // On a green routed PR the comment is picked too (no quiet period before task 2).
-        assert_eq!(on(u, GREEN, ""), format!("owner-feed {u}"));
+        // On a green routed PR (not picked anyway) it waits for the quiet period, then is
+        // picked by it.
+        assert_eq!(on(u, GREEN, ""), green_none);
+        assert_eq!(
+            pick(&[
+                feed_plus(&[
+                    feed_comment("comment", ROUTED, FLOOR),
+                    feed_comment(kind(u), u, &ago(600)),
+                ]),
+                prs(GREEN, ""),
+            ]),
+            format!("owner-feed {u}")
+        );
     }
     for u in [
         "https://github.com/jacobdam/jpdf3/pull/34#issuecomment-7",
@@ -7853,17 +7882,22 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     // into the PR's body, the PR is picked as the route, and no new route issue exists.
     let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
     let on52 = format!("{ISSUES}52#issuecomment-9");
-    let with_route = |extra_line: &str| {
+    let with_route_on = |rollup: &str, extra_line: &str| {
         pick(&[
             feed_plus(&[
                 feed_comment("comment", ROUTED, FLOOR),
-                feed_comment("comment", &on52, "2026-11-24T00:00:00Z"),
+                feed_comment("comment", &on52, &ago(0)),
             ]),
             works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
-            prs("[]", extra_line),
+            prs(rollup, extra_line),
         ])
     };
+    let with_route = |extra_line: &str| with_route_on("[]", extra_line);
+    // #694: fresh, so picked at once only because the failing linking PR would be picked.
     assert_eq!(with_route(""), format!("owner-feed {on52}"));
+    // The linking PR green (#694 R1.2): neither the route issue (linked) nor the PR (green) is
+    // picked, so the comment waits for the quiet period.
+    assert_eq!(with_route_on(GREEN, ""), green_none);
     assert_eq!(with_route(&format!("\nOwner instruction: {on52}")), routed);
     // The same comment on #52 while #52 is no route issue: the PR doesn't link a route, so it
     // waits for nothing on #52.
@@ -7901,7 +7935,7 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     };
     assert_eq!(design(&[]), "worker owner-routed #320");
     assert_eq!(
-        design(&[feed_comment("comment", &on321, "2026-11-24T00:00:00Z")]),
+        design(&[feed_comment("comment", &on321, &ago(0))]),
         format!("owner-feed {on321}")
     );
 }
@@ -8260,6 +8294,34 @@ fn step1_owner_feed_lists_at_most_25_items() {
         "{out}"
     );
     assert!(!out.contains(&items(26)[25]), "{out}");
+    // Waiting (all fresh): at most 25 waiting notes, then one line for the rest (#694 R1.5).
+    let fresh = |n: u64| {
+        feed_plus(
+            &items(n)
+                .iter()
+                .map(|u| feed_comment("comment", u, &ago(0)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let out = brief(&[fresh(26)]);
+    assert_eq!(
+        out.matches("waits for the owner feed's quiet period")
+            .count(),
+        25,
+        "{out}"
+    );
+    assert!(
+        out.contains("- owner feed: 1 more unrouted owner items wait for the quiet period too\n"),
+        "{out}"
+    );
+    let out = brief(&[fresh(25)]);
+    assert_eq!(
+        out.matches("waits for the owner feed's quiet period")
+            .count(),
+        25,
+        "{out}"
+    );
+    assert!(!out.contains("more unrouted owner items"), "{out}");
 }
 
 /// ADR 0020 Verification, *suspension* (#694): an unrouted item that suspends a pick is picked
