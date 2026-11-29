@@ -71,7 +71,7 @@ stay standalone and Python 3.9 compatible). It is about 165 lines with comments,
   other characters.
 - A raw identifier `r#name` is code, and so is a literal's suffix (`"x"r`, `'a'b`). Neither
   starts a literal.
-- A leading byte order mark is dropped. A first line that starts with `#!` is dropped too
+- One leading byte order mark is dropped (rustc drops one; a second is an error there). A first line that starts with `#!` is dropped too
   (a shebang), unless the next token past whitespace and non-doc comments is `[`, which makes it
   an inner attribute (rustc's rule; a doc comment ends that search).
 - Each comment becomes `" "`, each string `'""'` and each char `"' '"`, followed by the LF line
@@ -114,21 +114,22 @@ python3 -I ops/proposals/rust-lexer-strip/test-strip.py --guard .claude/hooks/gu
 python3.12 ops/judge/policy.py --root . --deps                   # PASS, as before
 ```
 
-`test-strip.py` takes the file under test as its argument (P5). Its 53 cases include each
+`test-strip.py` takes the file under test as its argument (P5). Its 56 cases include each
 hiding form above, controls that main's regexes already get right, the unterminated forms, and
 the negatives (the keyword inside every comment and literal form must stay hidden). It also
 checks line numbers, `check_sources`' report on files written as bytes (a lone CR in a
 comment; FF, VT and U+2028 that are not line breaks), the guard's `check_rust` blocking each
-visible case, and a time bound on thirteen hostile shapes of about 1 MB. On main's files (`--skip-time`, since
-main's regexes take minutes on those shapes), the policy run fails 29 checks and the guard run
-54. With the diffs applied, both pass. Checked in this PR's session on macOS: Python 3.9.6 for
+visible case, and a time bound on fourteen hostile shapes of about 1 MB. On main's files (`--skip-time`, since
+main's regexes take minutes on those shapes), the policy run fails 30 checks and the guard run
+56. With the diffs applied, both pass. Checked in this PR's session on macOS: Python 3.9.6 for
 the guard, 3.12 for the policy (`tomllib`). Main's `policy_unit` with the new fixture line
 fails on `lib.rs:8`, and main's guard fails the two new blocking self-test cases.
 
 Mutations checked: removing each rule (suffix skip, lifetime names, raw identifiers, the
 non-ASCII identifier class, the whitespace exclusion, kept line breaks, nesting, fail closed,
 the edition split, escaped chars, bounding `\u{...}` to six digits, the `\x` escape, the
-shebang rule both ways, the doc-comment stop, the byte order mark, `newline=""`, LF-only line
+shebang rule both ways, the doc-comment stop (`/**`, `/*!`, and `/**/` read as no doc
+comment), the byte order mark, `newline=""`, LF-only line
 counting) makes at least one case fail. One mutant survives: reading
 `'''` or a char holding a line break as a char literal. rustc rejects both, so no compiled code
 can hide that way.
