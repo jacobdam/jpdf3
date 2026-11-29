@@ -10,7 +10,7 @@
  _UNSAFE = re.compile(r"\bunsafe\b")
  _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
  _IGNORE = re.compile(r"#\[ignore\b(?:\s*=\s*\"([^\"]*)\")?")
-@@ -36,10 +33,186 @@
+@@ -36,10 +33,187 @@
  _TS_BAD = re.compile(r"\beval\s*\(|\bnew\s+Function\s*\(|dangerouslySetInnerHTML|\.innerHTML\s*=|\.outerHTML\s*=|document\.write\s*\(")
  
  
@@ -34,8 +34,8 @@
 +# bound; this pattern accepts a superset of the digits.
 +_RS_CHAR_ESCAPE = re.compile("\\\\(?:u\\{[0-9A-Fa-f_]*\\}|x[0-9A-Fa-f]{2}|[nrt\\\\0'\"])'")
 +_RS_SPACE = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Rust's Pattern_White_Space
- 
- 
++
++
 +def _word_end(src, j):
 +    return _RS_WORD_END.match(src, j).end()
 +
@@ -131,9 +131,10 @@
 +    as code (fail closed). modern=False lexes as editions 2015 and 2018 do, where c"x" is the
 +    identifier c and then a string; a caller that can't tell the edition scans both ways.
 +    """
-+    if src.startswith("\ufeff"):  # rustc drops a leading byte order mark
-+        return " " + strip_rust(src[1:], modern)
 +    out = []
++    if src.startswith("\ufeff"):  # rustc drops one leading byte order mark
++        out.append(" ")
++        src = src[1:]
 +    i = start = 0
 +    if src.startswith("#!", i) and not _inner_attribute(src, i + 2):
 +        k = src.find("\n", i)  # rustc drops a shebang line, unless `#!` starts an inner attribute
@@ -181,8 +182,8 @@
 +            i = _word_end(src, i)
 +    out.append(src[start:])
 +    return "".join(out)
-+
-+
+ 
+ 
 +def rust_views(src: str) -> list[str]:
 +    """The text as code, lexed as edition 2021 and later and, where that differs, as 2015/2018."""
 +    views = [strip_rust(src)]
@@ -199,7 +200,7 @@
  def walk(root: Path, suffixes: tuple[str, ...]):
      for dp, dns, fns in os.walk(root):
          dns[:] = [d for d in dns if d not in SKIP_DIRS and not (Path(dp) / d).match("fuzz/corpus")
-@@ -128,15 +301,21 @@
+@@ -128,15 +302,21 @@
  def check_sources(root: Path, r: Report):
      for f in walk(root, (".rs",)):
          rel = f.relative_to(root).as_posix()
@@ -230,7 +231,7 @@
          for m in _IGNORE.finditer(src):
              link = m.group(1) or ""
              mm = re.fullmatch(rf"https://github\.com/{REPO}/issues/(\d+)", link)
-@@ -200,7 +379,7 @@
+@@ -200,7 +380,7 @@
          pdir = Path(pkg["manifest_path"]).parent
          hits = 0
          for f in walk(pdir, (".rs",)):

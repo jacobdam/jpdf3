@@ -1,6 +1,6 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -324,15 +324,181 @@
+@@ -324,15 +324,182 @@
  
  
  # ---------------------------------------------------------------- rust content
@@ -9,8 +9,8 @@
  _UNSAFE = re.compile(r"\bunsafe\b")
  _IGNORE = re.compile(r"#\[ignore\b(?!\s*=\s*\"https://github\.com/jacobdam/jpdf3/issues/\d+\")")
  _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
- 
- 
++
++
 +# One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
 +# literals must be found in one left-to-right pass: removing comments first lets a string that
 +# holds `//` hide the rest of its line, and removing strings first lets a comment that holds `"`
@@ -96,7 +96,7 @@
 +
 +def _prefixed_end(src, j, word, modern):
 +    """End of the literal that the prefix `word` (ending at j) starts, None if none, -1 if open.
-+
+ 
 +    r"", r#""#, br"" and, from edition 2021, cr"" are raw: no escapes, closed by `"` and as many
 +    `#` as opened them. b"" and, from edition 2021, c"" take escapes. b'' is a byte char.
 +    """
@@ -114,7 +114,7 @@
 +    if word == "b" and src.startswith("'", j):
 +        return _char_end(src, j)
 +    return None
-+
+ 
 +
 +def strip_rust(src, modern=True):
 +    """Blank Rust comments and literals in one left-to-right pass.
@@ -126,9 +126,10 @@
 +    as code (fail closed). modern=False lexes as editions 2015 and 2018 do, where c"x" is the
 +    identifier c and then a string; a caller that can't tell the edition scans both ways.
 +    """
-+    if src.startswith("\ufeff"):  # rustc drops a leading byte order mark
-+        return " " + strip_rust(src[1:], modern)
 +    out = []
++    if src.startswith("\ufeff"):  # rustc drops one leading byte order mark
++        out.append(" ")
++        src = src[1:]
 +    i = start = 0
 +    if src.startswith("#!", i) and not _inner_attribute(src, i + 2):
 +        k = src.find("\n", i)  # rustc drops a shebang line, unless `#!` starts an inner attribute
@@ -185,7 +186,7 @@
  
  
  def check_rust(new_text, old_text=""):
-@@ -738,6 +904,9 @@
+@@ -738,6 +905,9 @@
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "fn f(){ unsafe { } }"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "// unsafe is banned\nfn f() { let s = \"unsafe\"; }"}, False),

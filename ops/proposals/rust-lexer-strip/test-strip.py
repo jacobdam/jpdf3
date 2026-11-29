@@ -61,6 +61,9 @@ CASES = [
     ("shebang line holding a quote", '#!/usr/bin/env x "\nfn f() { @ { } }\nconst S: &str = "x";', True),
     ("shebang line opening a block comment", '#!/x /*\nfn f() { @ { } }\nconst S: &str = "*/";', True),
     ("shebang line, a doc comment, then [ and a quote", '#! /** d */ [ "\nfn f() { @ { } }\nconst S: &str = "";', True),
+    ("shebang line, a /*! doc comment, then [ and a quote", '#! /*! x */ [ "\nfn f() { @ { } }\nconst S: &str = "x";', True),
+    ("inner attribute after an empty /**/ comment on line 1", '#! /**/ [doc = "x"] fn f() { @ { } }', True),
+    ("a thousand byte order marks (rustc rejects all but one), then code", "\ufeff" * 1000 + "fn f() { @ { } }", True),
     ("inner attribute on line 1 (control)", '#![doc = "x"] fn f() { @ { } }', True),
     ("inner attribute after a comment on line 1", '#! /* c */ [doc = "x"] fn f() { @ { } }', True),
     ("byte order mark, then a raw string", '\ufeffr"\\".len() + @ { f() } //"', True),
@@ -113,7 +116,7 @@ def run_time(label, strip, fails):
     """Hostile shapes stay linear: 1 MB of each in well under a second on a laptop."""
     shapes = ["/*" * 500000, "'" * 1000000, "r" + "#" * 1000000, "r#" * 500000, "'a" * 500000,
               'r#"' * 330000, '"' + "a\\" * 500000, "x" * 1000000, "b'" * 500000, '"x"r' * 250000,
-              "'\\u{_" * 200000, "#!" + " /**/" * 200000, "\ufeff#!" + " " * 1000000]
+              "'\\u{_" * 200000, "#!" + " /**/" * 200000, "\ufeff#!" + " " * 1000000, "\ufeff" * 1000000]
     t = time.time()
     for s in shapes:
         strip(s)
