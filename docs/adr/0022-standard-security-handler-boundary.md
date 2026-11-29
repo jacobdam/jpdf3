@@ -23,7 +23,8 @@ PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our 
   padding errors and short ciphertexts are typed errors or lenient as #568 decides";
   `jpdf-cli --password`.
 - **#558** item 1: `/Encrypt null` is refused today; ADR 0021 (proposed, PR #584) reads it as
-  absent and, in its point 6, leaves "which `/Encrypt` a rebuilt document uses" to this design.
+  absent and, in item 6 of its "Requirements on future callers", leaves "which `/Encrypt` a
+  rebuilt document uses" to this design.
 - **#566**: the M1 gate's decrypt probe needs a renderer; it proposes how to score decryption
   in M1. It decides what is measured, not how the handler behaves.
 
@@ -60,7 +61,10 @@ scheme), and the one place where the decryption rule is applied.
    valid UTF-8 is a typed error, exit 2. No native layer encodes, prepares, truncates or hashes
    it (CONSTITUTION 6). Input longer than 1024 bytes of UTF-8 is a typed error before any work
    (a fixed constant, `MAX_PASSWORD_INPUT_BYTES`, not a `Limits` field: it bounds caller input,
-   not the document). The engine derives at most two candidate byte strings from the text,
+   not the document). This refusal departs from specs/journeys/forms-security.md "Passwords"
+   ("a longer password is truncated to 127 bytes") only for input over 1024 bytes, which no
+   typed password reaches; the bound keeps SASLprep's work fixed. The engine derives at most
+   two candidate byte strings from the text,
    tried in this order, and stops at the first that unlocks:
    - **revisions 2 to 4** (ISO 32000-2 §7.6.4.3.2): (a) the text in PDFDocEncoding when every
      character has a code there; (b) its UTF-8 bytes, when they differ from (a). Each is cut
@@ -81,11 +85,21 @@ scheme), and the one place where the decryption rule is applied.
    which one unlocked it (`User` or `Owner`), never the password. An owner unlock later (the
    journeys' "Unlock with password", J-RD-29) runs the owner check alone on the open document
    and changes only that record. The password lives only for the call that takes it: no type
-   the engine returns holds it, and the `Document` doesn't store it.
-3. **Key material is one type, inside the engine.** The file key, the per-object key, the
-   prepared password and the intermediate hashes of Algorithms 2 and 2.B are held in types of
-   `jpdf-crypt` with fixed-size storage (`[u8; N]` plus a length, so no reallocation leaves a
-   copy behind), no derived `Debug`, `Display`, `Clone`, `Serialize` or `PartialEq` (a hand
+   the engine returns holds it, and the `Document` doesn't store it. So a later operation that
+   needs a password in plaintext (M6's full-rewrite upgrade to `/R 6` "with the same passwords",
+   specs/journeys/forms-security.md "Encryption writing", which must compute new `/U` and `/O`
+   values) takes the passwords as arguments of that call, and the app asks for them again in
+   that save flow; neither the engine nor the app keeps them between calls. How the save dialog
+   asks is the M6 save flow's product question (Requirements on future callers).
+3. **Key material is one type, inside the engine.** The copies of the file key, the
+   per-object key, the prepared password and the intermediate hashes of Algorithms 2 and 2.B
+   that jpdf-crypt keeps are held in types of `jpdf-crypt` with fixed-size storage (`[u8; N]`
+   plus a length, so no reallocation of them leaves a copy behind). The `Hasher` and `Cipher`
+   traits return `Vec<u8>` (crates/jpdf-traits/src/crypto.rs), and a backend's hash state
+   absorbs the password: jpdf-crypt copies each secret output into its own type at once and
+   overwrites the returned `Vec` before dropping it, and the backends' internal state is not
+   wiped (not claimed; changing the traits would be its own task, which this ADR doesn't ask
+   for). These types have no derived `Debug`, `Display`, `Clone`, `Serialize` or `PartialEq` (a hand
    `Debug` prints the type name only), and no public accessor of the bytes outside
    `jpdf-crypt`. The file key lives in the open `Document` (stream and string data are
    decrypted lazily, and an incremental save in M6 re-encrypts with it) and is dropped with it;
@@ -96,7 +110,7 @@ scheme), and the one place where the decryption rule is applied.
    them through `std::hint::black_box`; that is best effort, not a guarantee (safe Rust has no
    volatile write, CONSTITUTION 3, and `zeroize` is a third-party crate that hasn't been
    through admission), and the specs say so. The protection that is claimed is the process
-   boundary: the engine runs in the XPC helper on macOS and in a worker on the web (PLAN §6),
+   boundary: the engine runs in the XPC helper on macOS and in a worker on the web (PLAN.md §2),
    and nothing writes secrets to storage or logs.
 4. **No constant-time requirement.** Neither the comparison of a computed `/U` or `/O` value
    with the file's, nor AES (#570), needs to be constant-time. Whoever holds the file can test
@@ -111,12 +125,19 @@ scheme), and the one place where the decryption rule is applied.
    today; `null` is absent, #558), and the first element of `/ID` from that same trailer if it
    has one, else from the newest trailer with an `/ID`; a missing `/ID` is read as an empty
    string, so a file whose producer used another value fails the password check rather than
-   decrypting wrongly. This answers ADR 0021's point 6: a rebuilt document uses the same rule
-   over the scan's trailers. The encryption dictionary is a direct dictionary in that trailer
-   or an indirect object at a type 1 (uncompressed) entry; one in an object stream is
+   decrypting wrongly. Both are tolerance kinds of jpdf-crypt (an `/Encrypt` taken from an
+   older trailer than the newest; a missing `/ID`), listed with point 9's. A first `/ID`
+   element longer than 1024 bytes is `Malformed` for revisions 2 to 4, which hash it (file
+   identifiers are usually 16-byte digests, §14.4; the bound keeps point 11's work fixed); 5
+   and 6 don't read it. This answers item 6 of ADR 0021's "Requirements on future callers": a
+   rebuilt document uses the same rule over the scan's trailers. The encryption dictionary is a
+   direct dictionary in that trailer or an indirect object at a type 1 (uncompressed) entry;
+   one in an object stream is
    `Malformed`, since its stream would need the key it holds (§7.5.7 forbids it). Its own
    values are read undecrypted; a reference among them to an object in an object stream is
-   `Malformed`.
+   `Malformed`. The encrypted typestate (task 1) resolves only these objects, undecrypted,
+   before a handler is attached; the handler records their object numbers, a set fixed when
+   it is built, and the point 7 rule exempts them by number when they are resolved again.
 6. **The scheme is reported, never refused for being weak.** Reading accepts every standard
    handler scheme ISO 32000-2 defines and the journeys list (J-RD-30): `/V` 1, 2 and 4 with `/R`
    2 to 4 (RC4 40 to 128 bits, AESV2), `/V 5` with `/R 5` (deprecated) and `/R 6` (AESV3).
@@ -126,7 +147,8 @@ scheme), and the one place where the decryption rule is applied.
    the standard doesn't pair), is `Malformed` (exit 2). The engine reports the scheme through
    one value, `EncryptionInfo`: revision, cipher and key length, the permissions (point 8),
    `/EncryptMetadata`, which password unlocked it (point 2), and whether the scheme is one we
-   don't write (anything but `/R 6` with AESV3, the journeys' "Encryption writing" rule). The
+   never newly create (anything but `/R 6` with AESV3; a file that has one keeps it through an
+   incremental save, the journeys' "Encryption writing" rule). The
    apps show it; `jpdf-cli`'s output doesn't change (ops/judge/CONTRACT.md).
 7. **One rule decides what is decrypted, applied in one crate.** In an encrypted document:
    - every string inside an indirect object is decrypted with that object's key (§7.6.3,
@@ -139,17 +161,24 @@ scheme), and the one place where the decryption rule is applied.
      the objects inside an object stream (the object stream itself is decrypted as a stream);
      a cross-reference stream, its dictionary and data (§7.5.8.1); a stream with `/Type
      /Metadata` and `/Subtype /XML` when `/EncryptMetadata` is false (every such stream, not
-     only the catalog's, so the rule needs no reverse lookup); strings when `/StrF` is
-     `/Identity`, streams when `/StmF` is; embedded file streams (`/EFF`), which nothing opens
-     (CONSTITUTION 7) and the attachment list reads by their dictionary only.
+     only the catalog's, so the rule needs no reverse lookup); the `/Contents` string of a
+     dictionary whose `/Type` is `/Sig` or `/DocTimeStamp` (§7.6.2 lists the signature
+     dictionary's `/Contents` among the unencrypted strings); strings when `/StrF` is
+     `/Identity`, streams when `/StmF` is (or the stream's own `/Crypt` entry names
+     `/Identity`).
+   - Embedded file streams are decrypted with the crypt filter `/EFF` names (§7.6.6), not
+     exempted. `/Type /EmbeddedFile` is optional (§7.11.4), so the rule can't recognize such a
+     stream by itself: the caller that reads one (none in M1; nothing opens embedded files,
+     CONSTITUTION 7) passes "embedded file" as the stream's origin, having reached it through a
+     file specification's `/EF`, and with no `/EFF` the stream's `/StmF` applies.
    - The rule is one function of `jpdf-crypt` over (the object's number and generation, where
-     it came from, its stream dictionary if any) that returns the crypt filter to use or none.
+     it came from, its stream dictionary if any, and for a string the dictionary and key that
+     hold it) that returns the crypt filter to use or none.
      jpdf-crypt depends on jpdf-syntax (for `Dict` and `Object`), so jpdf-syntax defines the
      seam, a `Decryptor` trait that jpdf-crypt's handler implements and the engine attaches at
      open (task 1). jpdf-syntax calls it when it resolves an object, when it hands out a
      stream's data and when it reads an object stream's data (#576). No other code decrypts,
-     and no other code chooses an exemption. A signature dictionary's `/Contents` (§12.8) is
-     left to the signature-verification design of M8, with its clause; no M1 caller reads it.
+     and no other code chooses an exemption.
 8. **Permissions** are the 32-bit `/P` value as a typed set (Table 22). For revision 6, the
    `/Perms` check (Algorithm 13): when it decrypts with the `adb` marker and its permissions
    differ from `/P`, the document gets the intersection of the two (the more restrictive grant
@@ -161,9 +190,9 @@ scheme), and the one place where the decryption rule is applied.
    shorter than 16 bytes (no IV) decrypts to an empty string or stream; a length that isn't a
    multiple of 16 after the IV decrypts the whole blocks and drops the tail; invalid PKCS #7
    padding keeps the decrypted bytes unstripped. Each is a tolerance kind of jpdf-crypt in the
-   `Recovery` report (ADR 0021 point 6, proposed; if that ADR doesn't merge, the kinds are
-   listed in specs/core/security-handler.md all the same), so "decrypted something" is never
-   silent. Decryption never makes data longer than its input; its output is charged as a
+   `Recovery` report (ADR 0021's Decision point 6, proposed; if that ADR doesn't merge, the
+   kinds are listed in specs/core/security-handler.md all the same), so "decrypted something"
+   is never silent. Decryption never makes data longer than its input; its output is charged as a
    filter stage's output is (`Limits::decode_limits`, and `jpdf-mem` once ADR 0017's tasks
    land, P8).
    RC4 has no malformed form.
@@ -173,15 +202,24 @@ scheme), and the one place where the decryption rule is applied.
     and their message is the same text for every revision. A malformed `/Encrypt` is
     `Malformed`; an unsupported scheme is `Unsupported` (point 6).
 11. **Work bounds.** Every key derivation has a fixed upper bound of work that hostile `/O`,
-    `/U`, `/OE`, `/UE` and `/Perms` values can't raise: revisions 2 to 4 run 1 or 50 MD5
-    rounds and 1 or 20 RC4 passes (Algorithms 2, 4, 5, 7) over at most 32-byte keys; Algorithm
-    2.B stops after at most 288 rounds, since a round from the 64th on ends the loop once the
-    last byte of E (at most 255) is no greater than the round number minus 32, and each round
-    hashes at most 64 × (127 + 64 + 48) = 15 296 bytes, allocated once. One open runs at most
-    four candidate checks (point 2), each at most two derivations. Field lengths are checked
-    before any work: `/O` and `/U` of 32 bytes for revisions 2 to 4 and 48 for 5 and 6 (longer
-    values read by their leading bytes, a tolerance kind; shorter ones `Malformed`), `/OE` and
-    `/UE` 32, `/Perms` 16.
+    `/U`, `/OE`, `/UE`, `/Perms` and `/ID` values can't raise: revisions 2 to 4 run 1 or 50
+    MD5 rounds and 1 or 20 RC4 passes (Algorithms 2, 4, 5, 7) over at most 32-byte keys, and
+    hash the first `/ID` element (at most 1024 bytes, point 5). Algorithm 2.B's round number is
+    the count of rounds done: the loop runs at least 64 rounds and stops once the last byte of
+    E is no greater than that count minus 32, so with that byte at most 255 it stops after at
+    most 287 rounds. #580's spec checks this reading against the clause and its fixtures (a
+    reading off by one derives a different key whenever the stop test lands on it). Each round
+    hashes at most 64 × (127 + 64 + 48) = 15 296 bytes, allocated once. The round count follows
+    from AES output nobody can steer, so no file reaches the bound: the code has an explicit
+    loop cap of 287 as well as the stop test, and a unit test drives the stop predicate with an
+    injected E (last byte 255 in every round: exactly 287 rounds, and not 286). One open runs at
+    most four candidate checks (point 2), each at most two derivations. Field lengths are
+    checked before any work: `/O` and `/U` of 32 bytes for revisions 2 to 4 and 48 for 5 and 6
+    (longer values read by their leading bytes, a tolerance kind; shorter ones `Malformed`),
+    `/OE` and `/UE` 32, `/Perms` 16. Each length bound of this ADR has an exact-boundary test in
+    its task (at the bound passes, one past fails): the 1024-byte password input, the 127-byte
+    prepared password on write, the 1024-byte `/ID` element, and each field length (and one
+    byte shorter).
 
 ## The invariant
 For every input and every password: the engine either returns a typed error or a document
@@ -192,25 +230,32 @@ or the `Document` that holds it; and the work of unlocking is bounded by point 1
 whatever the file holds.
 
 ## Enforcement
-1. **Types.** jpdf-syntax's open returns either a plain document or an encrypted one that can
-   resolve nothing until a handler from jpdf-crypt is attached (task 1), so no caller reads an
-   encrypted document's strings or streams before the rule applies; the secret types of point
-   3 have no derive or accessor that could leak them; the decryption rule is one public
-   function of jpdf-crypt, reached from jpdf-syntax only through the `Decryptor` seam, and an
-   encrypted document's undecrypted strings and stream bytes are reachable only through
-   `pub(crate)` items of jpdf-syntax.
+1. **Types.** jpdf-syntax's open returns either a plain document or an encrypted one that
+   resolves nothing but the encryption dictionary and the objects its values reference
+   (undecrypted, point 5) until a handler from jpdf-crypt is attached (task 1), so no caller
+   reads an encrypted document's other strings or streams before the rule applies; the secret
+   types of point 3 have no derive or accessor that could leak them; an encrypted document's
+   undecrypted strings and stream bytes are reachable only through `pub(crate)` items of
+   jpdf-syntax. That the rule function is called only from jpdf-syntax's `Decryptor` seam is
+   not something the types enforce (any crate may call a public function): it is reviewer
+   vigilance, level 4.
 2. **A lint or gate:** none new. A text scan for derived traits on secret types would be
    bypassable (ops/LESSONS.md), and the CI gates are protected. #566 proposes how the M1 gate
    measures decryption.
-3. **Measurement.** A leak test in jpdf-engine: open fixtures with a marker password (right,
-   wrong, owner) and assert that no public error, `EncryptionInfo` or `Debug` string holds the
-   marker, a candidate or the file key's bytes (computed by the test from the fixture's known
-   key). A work test: a `#[cfg(test)]` round counter (ops/LESSONS.md: assert a counter, not a
-   fixture) pins the 2.B bound on hostile `/U` values, and the limits harness times an open of
-   the worst case. The journeys' storage search (J-RD-04) checks the apps in M4.
+3. **Measurement.** A leak test, in two steps. In jpdf-crypt (#579, extended by #580): one
+   case per error variant of the handler (each malformed field, a bad `/UE` or `/Perms`, an
+   AES padding failure, an unsupported scheme, a wrong password) and per secret type, each
+   formatted with `Display` and `Debug` and searched for the marker password, each candidate
+   and the file key's bytes (computed by the test from the fixture's known key). In
+   jpdf-engine (#581, the first PR where the engine opens an encrypted file; task 3 adds
+   `EncryptionInfo`): the same search over every `EngineError` the open can return for one
+   fixture per variant, right, wrong and owner passwords included. A work test: the 2.B stop
+   predicate driven with an injected E (point 11), and the explicit loop cap; no hostile file
+   can steer the round count, so no fixture test is claimed for it. The journeys' storage
+   search (J-RD-04) checks the apps in M4.
 4. **Reviewer vigilance:** P12's "Reviewers check" line for what the types can't express: a new
-   exemption written outside the rule function, a new error variant with bytes in it, a key
-   copied into a `Vec`.
+   exemption written outside the rule function, a call of the rule function from outside the
+   seam, a new error variant with bytes in it, a key copied into a `Vec` it doesn't wipe.
 
 ## Verification
 - Fixtures we create (CONSTITUTION 18) for each revision and crypt filter, checked once against
@@ -221,7 +266,9 @@ whatever the file holds.
 - **What broken implementation still passes:** a decryption done twice where a fixture's
   exempt object is never resolved (each exemption's fixture resolves it); a key that leaks
   through a channel the leak test doesn't format (a panic message: there are none on input,
-  CONSTITUTION 5; a log line: the engine has no logger); zeroing that the optimizer removes (not
+  CONSTITUTION 5; a log line: the engine has no logger), or through an error variant added
+  later without its leak case (reviewer vigilance, P12); a backend's internal hash or cipher
+  state, which no test inspects (not claimed, point 3); zeroing that the optimizer removes (not
   claimed, point 3); a candidate order that unlocks with the wrong candidate first (both
   candidates give the same file key when they unlock, so only the work differs).
 
@@ -231,9 +278,9 @@ whatever the file holds.
 | #455 | kept | umbrella of #569 and #570; closes after them |
 | #569 | kept | the hashes; nothing here changes them |
 | #570 | kept | no constant-time AES (point 4); its spec states it |
-| #579 | kept | follows points 1 to 4, 6, 8, 10 and 11 for revisions 2 to 4; its spec adds the secret types of point 3 and the leak test |
+| #579 | kept | follows points 1 to 6, 8, 10 and 11 for revisions 2 to 4; its spec adds the secret types of point 3 and jpdf-crypt's leak test (Enforcement 3) |
 | #580 | kept | follows points 1, 8 and 11; the SASLprep candidate is task 2, after it |
-| #581 | kept | applies point 7 and point 9; `--password` per point 1; depends on task 1 for the typestate |
+| #581 | kept | applies point 7 and point 9; `--password` per point 1; adds jpdf-engine's leak test (Enforcement 3); depends on task 1 for the typestate |
 | #558 | kept | item 1 (`/Encrypt null` read as absent) is ADR 0021's; point 5 agrees with it |
 | #566 | kept | decides what the M1 gate measures, not the handler's behavior |
 
@@ -267,7 +314,9 @@ The full entry is in docs/PRINCIPLES.md.
 - **The writer (M6)** encrypts an incremental update with the file key it already holds, writes
   new encryption only as `/V 5 /R 6` AESV3 with fresh random salts and file key from the
   engine's random trait, and applies point 7's exemptions when it writes (the journeys'
-  "Encryption writing" rule).
+  "Encryption writing" rule). A full rewrite that upgrades a file to `/R 6` "with the same
+  passwords" takes them as arguments of the save call (point 2); the M6 save flow asks the user
+  for them again, and that dialog's wording is its product question.
 - **The bindings (M4)** take the password as their platform's string type and pass it straight
   to the engine call; they never store it, put it in a crash report, a log, recent files or the
   pasteboard, and keep it no longer than the call (J-RD-04's storage search tests this). They
@@ -279,8 +328,8 @@ The full entry is in docs/PRINCIPLES.md.
 
 ## Consequences
 - Easier: #579, #580 and #581 have their passwords, secrets, exemptions, lenient reads, errors
-  and bounds decided; #570 knows it needn't be constant-time; ADR 0021's point 6 is answered;
-  a reviewer can say "this object is decrypted against point 7" for a concrete fixture.
+  and bounds decided; #570 knows it needn't be constant-time; item 6 of ADR 0021's
+  "Requirements on future callers" is answered; a reviewer can say "this object is decrypted against point 7" for a concrete fixture.
 - Harder: two candidate encodings double the worst-case unlock work (point 11 bounds it), and a
   password that only the second candidate opens takes twice as long. Zeroing isn't guaranteed,
   so a memory dump of the helper process during or after an open can still hold the key; the
