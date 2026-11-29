@@ -1,6 +1,6 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -324,15 +324,145 @@
+@@ -324,15 +324,181 @@
  
  
  # ---------------------------------------------------------------- rust content
@@ -9,8 +9,8 @@
  _UNSAFE = re.compile(r"\bunsafe\b")
  _IGNORE = re.compile(r"#\[ignore\b(?!\s*=\s*\"https://github\.com/jacobdam/jpdf3/issues/\d+\")")
  _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
-+
-+
+ 
+ 
 +# One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
 +# literals must be found in one left-to-right pass: removing comments first lets a string that
 +# holds `//` hide the rest of its line, and removing strings first lets a comment that holds `"`
@@ -24,11 +24,16 @@
 +_RS_WORD_END = re.compile("[" + _RS_WORD + "]*")
 +_RS_STR_STOP = re.compile('["\\\\]')
 +_RS_BLOCK_STOP = re.compile("/\\*|\\*/")
++# Every escape a char or byte literal may hold, then its closing quote. \u{...} takes any number
++# of `_` after its first digit (Rust Reference, Tokens: UNICODE_ESCAPE), so it has no length
++# bound; this pattern accepts a superset of the digits.
++_RS_CHAR_ESCAPE = re.compile("\\\\(?:u\\{[0-9A-Fa-f_]*\\}|x[0-9A-Fa-f]{2}|[nrt\\\\0'\"])'")
++_RS_SPACE = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Rust's Pattern_White_Space
 +
- 
++
 +def _word_end(src, j):
 +    return _RS_WORD_END.match(src, j).end()
- 
++
 +
 +def _string_end(src, i):
 +    """End of the string whose opening quote is src[i], or -1 if it is unterminated."""
@@ -46,8 +51,8 @@
 +    """End of the char literal at src[i] == "'", or None (a lifetime or a label)."""
 +    n = len(src)
 +    if i + 1 < n and src[i + 1] == "\\":
-+        k = src.find("'", i + 3, i + 12)  # '\u{10FFFF}', the longest form, has 12 characters
-+        return None if k < 0 or "\n" in src[i:k] else k + 1
++        m = _RS_CHAR_ESCAPE.match(src, i + 1)
++        return m.end() if m else None
 +    if i + 2 < n and src[i + 2] == "'" and src[i + 1] not in "\n'":
 +        return i + 3
 +    return None
@@ -63,6 +68,30 @@
 +        depth += 1 if m.group() == "/*" else -1
 +        j = m.end()
 +    return j
++
++
++def _inner_attribute(src, j):
++    """Whether the `#!` that ends at j starts an inner attribute, not a shebang line.
++
++    rustc's rule: it does when the next token past whitespace and non-doc comments is `[`. A doc
++    comment (`///` but not `////`, `//!`, `/**` but not `/***` or `/**/`, `/*!`) stops the search.
++    """
++    n = len(src)
++    while j < n:
++        if src[j] in _RS_SPACE:
++            j += 1
++        elif src.startswith("//", j) and not src.startswith("//!", j) and (
++                not src.startswith("///", j) or src.startswith("////", j)):
++            k = src.find("\n", j)
++            j = n if k < 0 else k
++        elif src.startswith("/*", j) and not src.startswith("/*!", j) and (
++                not src.startswith("/**", j) or src.startswith("/***", j) or src.startswith("/**/", j)):
++            j = _block_end(src, j)
++            if j < 0:
++                return False
++        else:
++            return src[j] == "["
++    return False
 +
 +
 +def _prefixed_end(src, j, word, modern):
@@ -97,8 +126,15 @@
 +    as code (fail closed). modern=False lexes as editions 2015 and 2018 do, where c"x" is the
 +    identifier c and then a string; a caller that can't tell the edition scans both ways.
 +    """
++    if src.startswith("\ufeff"):  # rustc drops a leading byte order mark
++        return " " + strip_rust(src[1:], modern)
 +    out = []
 +    i = start = 0
++    if src.startswith("#!", i) and not _inner_attribute(src, i + 2):
++        k = src.find("\n", i)  # rustc drops a shebang line, unless `#!` starts an inner attribute
++        k = len(src) if k < 0 else k
++        out.append(" ")
++        i = start = k
 +    while True:
 +        m = _RS_NEXT.search(src, i)
 +        if not m:
@@ -149,7 +185,7 @@
  
  
  def check_rust(new_text, old_text=""):
-@@ -738,6 +868,9 @@
+@@ -738,6 +904,9 @@
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "fn f(){ unsafe { } }"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "// unsafe is banned\nfn f() { let s = \"unsafe\"; }"}, False),

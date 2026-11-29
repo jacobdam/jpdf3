@@ -51,7 +51,7 @@ files are flagged, and the only other change in the whole cache is a false posit
 
 `strip_rust` becomes a lexer that finds comments and literals in **one left-to-right pass**
 (Rust Reference, Tokens). The same code goes, word for word, into both files (the guard must
-stay standalone and Python 3.9 compatible). It is about 140 lines with comments, and the
+stay standalone and Python 3.9 compatible). It is about 165 lines with comments, and the
 `policy.diff` hunk shows it in full. Its rules:
 
 - `//` to the end of the line is a comment. `/* ... */` is a comment, and block comments nest.
@@ -59,8 +59,9 @@ stay standalone and Python 3.9 compatible). It is about 140 lines with comments,
   `b"..."`, and `c"..."` from edition 2021, do the same.
 - `r"..."`, `r#"..."#`, `br##"..."##` and, from edition 2021, `cr"..."` are raw: no escapes,
   closed by `"` followed by as many `#` as opened them.
-- A char literal is `'x'`, or `'\` plus an escape and `'` within 12 characters
-  (`'\u{10FFFF}'`). `b'x'` is a byte char. Any other `'` starts a lifetime or a label, and its
+- A char literal is `'x'`, or `'` and one escape (`\n`, `\r`, `\t`, `\\`, `\0`, `\'`, `\"`,
+  `\x` and two hex digits, or `\u{...}` holding hex digits and any number of `_`, so it has no
+  length bound), then `'`. `b'x'` is a byte char. Any other `'` starts a lifetime or a label, and its
   name (also `'r#name` from edition 2021) is code. A lifetime's name never starts a literal.
 - A literal prefix (`r`, `b`, `br`, `c`, `cr`) counts only at the start of an identifier.
   Identifier characters are ASCII letters, digits and `_`, plus every non-ASCII character
@@ -70,9 +71,15 @@ stay standalone and Python 3.9 compatible). It is about 140 lines with comments,
   other characters.
 - A raw identifier `r#name` is code, and so is a literal's suffix (`"x"r`, `'a'b`). Neither
   starts a literal.
-- Each comment becomes `" "`, each string `'""'` and each char `"' '"`, followed by the line
-  breaks it held. Line numbers in `check_sources` reports are then right; today a multi-line
-  comment or string shifts every later line.
+- A leading byte order mark is dropped. A first line that starts with `#!` is dropped too
+  (a shebang), unless the next token past whitespace and non-doc comments is `[`, which makes it
+  an inner attribute (rustc's rule; a doc comment ends that search).
+- Each comment becomes `" "`, each string `'""'` and each char `"' '"`, followed by the LF line
+  breaks it held. `check_sources` reads each file with `newline=""` (`read_rust`), so a lone CR
+  stays a CR, as rustc reads it (a `//` comment ends only at LF), and it counts lines at LF only
+  (`split("\n")`, not `splitlines()`, which also breaks at FF, VT, U+2028 and other
+  separators). Its line numbers then match rustc's; today a multi-line comment or string
+  shifts every later line. `check_deps` reads with `read_rust` too.
 - **Fail closed:** an unterminated comment or literal leaves the rest of the text as code.
 - **Editions:** in editions 2015 and 2018, `c"x"` and `cr"x"` are the identifier `c` or `cr`
   followed by a string. `cr"\" "; unsafe {}; ""` hides the keyword under one reading and not
@@ -107,19 +114,22 @@ python3 -I ops/proposals/rust-lexer-strip/test-strip.py --guard .claude/hooks/gu
 python3.12 ops/judge/policy.py --root . --deps                   # PASS, as before
 ```
 
-`test-strip.py` takes the file under test as its argument (P5). Its 41 cases include each
+`test-strip.py` takes the file under test as its argument (P5). Its 53 cases include each
 hiding form above, controls that main's regexes already get right, the unterminated forms, and
 the negatives (the keyword inside every comment and literal form must stay hidden). It also
-checks line numbers, `check_sources`' report, the guard's `check_rust` blocking each visible
-case, and a time bound on ten hostile 1 MB shapes. On main's files (`--skip-time`, since
-main's regexes take minutes on those shapes), the policy run fails 21 checks and the guard run
-38. With the diffs applied, both pass. Checked in this PR's session on macOS: Python 3.9.6 for
+checks line numbers, `check_sources`' report on files written as bytes (a lone CR in a
+comment; FF, VT and U+2028 that are not line breaks), the guard's `check_rust` blocking each
+visible case, and a time bound on thirteen hostile shapes of about 1 MB. On main's files (`--skip-time`, since
+main's regexes take minutes on those shapes), the policy run fails 29 checks and the guard run
+54. With the diffs applied, both pass. Checked in this PR's session on macOS: Python 3.9.6 for
 the guard, 3.12 for the policy (`tomllib`). Main's `policy_unit` with the new fixture line
 fails on `lib.rs:8`, and main's guard fails the two new blocking self-test cases.
 
 Mutations checked: removing each rule (suffix skip, lifetime names, raw identifiers, the
 non-ASCII identifier class, the whitespace exclusion, kept line breaks, nesting, fail closed,
-the edition split, escaped chars) makes at least one case fail. One mutant survives: reading
+the edition split, escaped chars, bounding `\u{...}` to six digits, the `\x` escape, the
+shebang rule both ways, the doc-comment stop, the byte order mark, `newline=""`, LF-only line
+counting) makes at least one case fail. One mutant survives: reading
 `'''` or a char holding a line break as a char literal. rustc rejects both, so no compiled code
 can hide that way.
 

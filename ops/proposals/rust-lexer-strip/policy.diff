@@ -10,7 +10,7 @@
  _UNSAFE = re.compile(r"\bunsafe\b")
  _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
  _IGNORE = re.compile(r"#\[ignore\b(?:\s*=\s*\"([^\"]*)\")?")
-@@ -36,10 +33,144 @@
+@@ -36,10 +33,186 @@
  _TS_BAD = re.compile(r"\beval\s*\(|\bnew\s+Function\s*\(|dangerouslySetInnerHTML|\.innerHTML\s*=|\.outerHTML\s*=|document\.write\s*\(")
  
  
@@ -29,6 +29,11 @@
 +_RS_WORD_END = re.compile("[" + _RS_WORD + "]*")
 +_RS_STR_STOP = re.compile('["\\\\]')
 +_RS_BLOCK_STOP = re.compile("/\\*|\\*/")
++# Every escape a char or byte literal may hold, then its closing quote. \u{...} takes any number
++# of `_` after its first digit (Rust Reference, Tokens: UNICODE_ESCAPE), so it has no length
++# bound; this pattern accepts a superset of the digits.
++_RS_CHAR_ESCAPE = re.compile("\\\\(?:u\\{[0-9A-Fa-f_]*\\}|x[0-9A-Fa-f]{2}|[nrt\\\\0'\"])'")
++_RS_SPACE = "\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029"  # Rust's Pattern_White_Space
  
  
 +def _word_end(src, j):
@@ -51,8 +56,8 @@
 +    """End of the char literal at src[i] == "'", or None (a lifetime or a label)."""
 +    n = len(src)
 +    if i + 1 < n and src[i + 1] == "\\":
-+        k = src.find("'", i + 3, i + 12)  # '\u{10FFFF}', the longest form, has 12 characters
-+        return None if k < 0 or "\n" in src[i:k] else k + 1
++        m = _RS_CHAR_ESCAPE.match(src, i + 1)
++        return m.end() if m else None
 +    if i + 2 < n and src[i + 2] == "'" and src[i + 1] not in "\n'":
 +        return i + 3
 +    return None
@@ -68,6 +73,30 @@
 +        depth += 1 if m.group() == "/*" else -1
 +        j = m.end()
 +    return j
++
++
++def _inner_attribute(src, j):
++    """Whether the `#!` that ends at j starts an inner attribute, not a shebang line.
++
++    rustc's rule: it does when the next token past whitespace and non-doc comments is `[`. A doc
++    comment (`///` but not `////`, `//!`, `/**` but not `/***` or `/**/`, `/*!`) stops the search.
++    """
++    n = len(src)
++    while j < n:
++        if src[j] in _RS_SPACE:
++            j += 1
++        elif src.startswith("//", j) and not src.startswith("//!", j) and (
++                not src.startswith("///", j) or src.startswith("////", j)):
++            k = src.find("\n", j)
++            j = n if k < 0 else k
++        elif src.startswith("/*", j) and not src.startswith("/*!", j) and (
++                not src.startswith("/**", j) or src.startswith("/***", j) or src.startswith("/**/", j)):
++            j = _block_end(src, j)
++            if j < 0:
++                return False
++        else:
++            return src[j] == "["
++    return False
 +
 +
 +def _prefixed_end(src, j, word, modern):
@@ -102,8 +131,15 @@
 +    as code (fail closed). modern=False lexes as editions 2015 and 2018 do, where c"x" is the
 +    identifier c and then a string; a caller that can't tell the edition scans both ways.
 +    """
++    if src.startswith("\ufeff"):  # rustc drops a leading byte order mark
++        return " " + strip_rust(src[1:], modern)
 +    out = []
 +    i = start = 0
++    if src.startswith("#!", i) and not _inner_attribute(src, i + 2):
++        k = src.find("\n", i)  # rustc drops a shebang line, unless `#!` starts an inner attribute
++        k = len(src) if k < 0 else k
++        out.append(" ")
++        i = start = k
 +    while True:
 +        m = _RS_NEXT.search(src, i)
 +        if not m:
@@ -154,13 +190,20 @@
 +    return views if old == views[0] else [*views, old]
 +
 +
++def read_rust(f: Path) -> str:
++    """A Rust file's text as rustc reads it: no newline translation, so a lone CR stays a CR."""
++    with open(f, encoding="utf-8", errors="replace", newline="") as fh:
++        return fh.read()
++
++
  def walk(root: Path, suffixes: tuple[str, ...]):
      for dp, dns, fns in os.walk(root):
          dns[:] = [d for d in dns if d not in SKIP_DIRS and not (Path(dp) / d).match("fuzz/corpus")
-@@ -129,14 +260,20 @@
+@@ -128,15 +301,21 @@
+ def check_sources(root: Path, r: Report):
      for f in walk(root, (".rs",)):
          rel = f.relative_to(root).as_posix()
-         src = f.read_text("utf-8", "replace")
+-        src = f.read_text("utf-8", "replace")
 -        code = strip_rust(src)
 -        for i, line in enumerate(code.splitlines(), 1):
 -            if _UNSAFE.search(line):
@@ -169,9 +212,10 @@
 -                bad = [n for n in re.findall(r"[a-z_]+", m.group(2)) if n in DENIED]
 -                if bad:
 -                    r.add(f"{rel}:{i}: relaxing denied lint(s) {bad}")
++        src = read_rust(f)
 +        seen: set[str] = set()
 +        for code in rust_views(src):
-+            for i, line in enumerate(code.splitlines(), 1):
++            for i, line in enumerate(code.split("\n"), 1):  # rustc counts lines at LF only
 +                msgs = []
 +                if _UNSAFE.search(line):
 +                    msgs.append(f"{rel}:{i}: `unsafe` is forbidden in first-party code")
@@ -186,12 +230,12 @@
          for m in _IGNORE.finditer(src):
              link = m.group(1) or ""
              mm = re.fullmatch(rf"https://github\.com/{REPO}/issues/(\d+)", link)
-@@ -200,7 +337,7 @@
+@@ -200,7 +379,7 @@
          pdir = Path(pkg["manifest_path"]).parent
          hits = 0
          for f in walk(pdir, (".rs",)):
 -            if _UNSAFE.search(strip_rust(f.read_text("utf-8", "replace"))):
-+            if any(_UNSAFE.search(code) for code in rust_views(f.read_text("utf-8", "replace"))):
++            if any(_UNSAFE.search(code) for code in rust_views(read_rust(f))):
                  hits += 1
          if hits:
              repo = (pkg.get("repository") or "").lower()

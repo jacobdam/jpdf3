@@ -53,7 +53,19 @@ CASES = [
     ("unterminated string: the rest is code", 'let s = "abc @ { }', True),
     ("unterminated raw string: the rest is code", 'let s = r#" @ { }', True),
     ("unterminated block comment: the rest is code", "/* /* */ @ { }", True),
-    ("overlong escape: not a char literal, the rest is code", "let c = '\\u{2200000000}'; @ { }", True),
+    ("over-long \\u escape (rustc rejects it), then code", "let c = '\\u{2200000000}'; @ { }", True),
+    ("\\u escape with underscores, then a quote char", "let _a = ['\\u{4_______1}','\"']; @ { } let _s = \"\";", True),
+    ("six-digit \\u escape, then a quote char", "let _a = ['\\u{10FFFF}','\"']; @ { } let _s = \"\";", True),
+    ("\\x escape, then a quote char", "let _a = ['\\x22','\"']; @ { } let _s = \"\";", True),
+    ("byte \\x escape, then a quote char", "let _a = [b'\\x22',b'\"']; @ { } let _s = \"\";", True),
+    ("shebang line holding a quote", '#!/usr/bin/env x "\nfn f() { @ { } }\nconst S: &str = "x";', True),
+    ("shebang line opening a block comment", '#!/x /*\nfn f() { @ { } }\nconst S: &str = "*/";', True),
+    ("shebang line, a doc comment, then [ and a quote", '#! /** d */ [ "\nfn f() { @ { } }\nconst S: &str = "";', True),
+    ("inner attribute on line 1 (control)", '#![doc = "x"] fn f() { @ { } }', True),
+    ("inner attribute after a comment on line 1", '#! /* c */ [doc = "x"] fn f() { @ { } }', True),
+    ("byte order mark, then a raw string", '\ufeffr"\\".len() + @ { f() } //"', True),
+    ("lone CR inside a line comment, then a quote", '// note\r"\nfn f() { @ { } }\nconst S: &str = "x";', True),
+    ("shebang line holding the keyword", "#!/usr/bin/env @\nfn f() {}", False),
     ("line comment", "// @ is banned\nfn f() {}", False),
     ("doc comment", "/// @\n//! @\nfn f() {}", False),
     ("block comment", "/* @ */ fn f() {}", False),
@@ -92,7 +104,7 @@ def run_lines(label, strip, fails):
     """Each blanked comment or literal keeps its line breaks."""
     src = 'fn a() {}\n/* one\ntwo */\nlet s = "x\ny";\nlet r = r#"\n"#;\n@ { }\n'.replace("@", KW)
     for code in strip(src):
-        lines = [i for i, line in enumerate(code.splitlines(), 1) if U.search(line)]
+        lines = [i for i, line in enumerate(code.split("\n"), 1) if U.search(line)]
         if lines != [8] or code.count("\n") != src.count("\n"):
             fails.append("%s: line numbers: keyword on lines %s, expected [8]" % (label, lines))
 
@@ -100,7 +112,8 @@ def run_lines(label, strip, fails):
 def run_time(label, strip, fails):
     """Hostile shapes stay linear: 1 MB of each in well under a second on a laptop."""
     shapes = ["/*" * 500000, "'" * 1000000, "r" + "#" * 1000000, "r#" * 500000, "'a" * 500000,
-              'r#"' * 330000, '"' + "a\\" * 500000, "x" * 1000000, "b'" * 500000, '"x"r' * 250000]
+              'r#"' * 330000, '"' + "a\\" * 500000, "x" * 1000000, "b'" * 500000, '"x"r' * 250000,
+              "'\\u{_" * 200000, "#!" + " /**/" * 200000, "\ufeff#!" + " " * 1000000]
     t = time.time()
     for s in shapes:
         strip(s)
@@ -119,9 +132,15 @@ def test_policy(path, fails, timed):
         root = Path(d)
         (root / "a.rs").write_text('#![doc(html_root_url = "https://docs.rs/x/1")]\n/*\n*/\nfn f() { @ { } }\n'
                                    .replace("@", KW))
+        # Bytes, so no newline translation: a lone CR in a // comment (rustc ends it at LF only),
+        # and form feed, vertical tab and U+2028 inside a comment (no line break for rustc).
+        (root / "b.rs").write_bytes('// note\r"\nfn f() { @ { } }\nconst S: &str = "x";\n'.replace("@", KW).encode())
+        (root / "c.rs").write_bytes('\x0c\x0b// a\u2028b\nfn f() { @ { } }\n'.replace("@", KW).encode())
         r = P.Report()
         P.check_sources(root, r)
-        want = ["a.rs:4: `%s` is forbidden in first-party code" % KW]
+        want = ["%s:2: `%s` is forbidden in first-party code" % (n, KW) for n in ("b.rs", "c.rs")]
+        want.insert(0, "a.rs:4: `%s` is forbidden in first-party code" % KW)
+        r.v.sort()
         if r.v != want:
             fails.append("policy: check_sources reported %r, expected %r" % (r.v, want))
 
