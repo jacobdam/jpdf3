@@ -325,3 +325,49 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `crates/jpdf-filters/`, `crates/jpdf-write/`, `crates/jpdf-edit/`, `crates/jpdf-sign/`,
   `specs/core/recovery.md`, `specs/core/streams.md`, `specs/core/xref.md`,
   `specs/cli/jpdf-cli.md`.
+
+## P12. Secrets enter as text, stay in jpdf-crypt's types, and one rule decides what is decrypted
+- **Invariant:** a password reaches the engine as Unicode text (`&str`; a Swift or JS string
+  through the bindings; a `jpdf-cli --password` argument that is valid UTF-8, at most 1024
+  bytes) and is encoded, prepared and cut only in Rust, into at most two candidates per
+  revision (ADR 0022 point 1). The copies of the password, its candidates, the file key,
+  per-object keys and the intermediate hashes that jpdf-crypt keeps live only in `jpdf-crypt`
+  types with fixed-size storage, no derived `Debug`, `Display`, `Clone`, `Serialize` or
+  `PartialEq` and no public byte accessor; a secret a `Hasher` or `Cipher` call returns in a
+  `Vec` is copied into such a type and the `Vec` overwritten (backend internal state is not
+  wiped, point 3). The password lives for one call (a later call that needs it, such as M6's
+  upgrading rewrite, takes it again as an argument), the file key for the `Document`; no value
+  the engine returns (errors, `EncryptionInfo`, `Debug` output) carries any of them. In an
+  encrypted document, every string and stream is decrypted or exempted by one function of
+  `jpdf-crypt`, called only from jpdf-syntax through its `Decryptor` seam, with the `/Encrypt`
+  and `/ID` that ADR 0022 point 5 selects; the exemptions are exactly point 7's. Unlocking does
+  at most a fixed amount of work whatever the file holds (point 11: at most four candidate
+  checks, a first `/ID` element of at most 1024 bytes, at most 287 rounds of Algorithm 2.B per
+  derivation, behind an explicit loop cap). Weak schemes are read and reported, never newly
+  created (a file that has one keeps it through an incremental save); malformed AES data is
+  read by point 9's listed tolerances, never longer than its input.
+- **Decided in:** ADR 0022.
+- **Enforced by:** nothing yet; ADR 0022's tasks and #579 to #581 add it. Then: jpdf-syntax's
+  encrypted-document typestate, which resolves nothing but the encryption dictionary and the
+  objects its values reference until a handler is attached (types, task 1); the secret types'
+  missing derives (types, #579); a leak test that formats every error variant and secret type
+  of jpdf-crypt (#579, #580) and every `EngineError` an open returns, right, wrong and owner
+  passwords included (#581; `EncryptionInfo` from task 3), and finds neither the marker
+  password, a candidate nor the file key (measurement); the Algorithm 2.B stop predicate
+  tested on its own with injected values of E's last byte, below the cap and at it (#580); a
+  fixture per exemption and a near miss that is decrypted (#581); an exact-boundary test per
+  length bound. That the rule function is called only through the seam is reviewer vigilance.
+  Zeroing on drop is best effort and not claimed; the claim is the process boundary (PLAN.md
+  §2).
+- **Reviewers check:** a password parameter is text, not bytes, at every engine, binding and
+  CLI entry point, and no Swift or TS code transforms it; a type holding a secret derives none
+  of the listed traits and exposes no bytes outside `jpdf-crypt`, and a secret returned in a
+  `Vec` is copied and the `Vec` overwritten; no error variant or message holds a password,
+  candidate, key or decrypted byte, and a new variant gets its leak case; no code outside the
+  one rule function chooses whether an object is decrypted, nothing calls it except the seam,
+  and a new object source is classified by it; a comparison of a computed `/U` or `/O` with
+  the file's needs no constant-time code (ADR 0022 point 4); a new key derivation or candidate
+  keeps point 11's bound and has a test for it; decrypted output is charged as a filter
+  stage's output is (P8).
+- **Paths:** `crates/jpdf-crypt/`, `crates/jpdf-syntax/`, `crates/jpdf-filters/`,
+  `crates/jpdf-engine/`, `tools/jpdf-cli/`, `bindings/`, `specs/core/security-handler.md`.
