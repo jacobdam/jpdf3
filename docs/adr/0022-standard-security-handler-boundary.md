@@ -133,8 +133,8 @@ scheme), and the one place where the decryption rule is applied.
    rebuilt document uses the same rule over the scan's trailers. The encryption dictionary is a
    direct dictionary in that trailer or an indirect object at a type 1 (uncompressed) entry;
    one in an object stream is `Malformed`, since its stream would need the key it holds
-   (§7.5.7 forbids it). Its own values are read undecrypted; a reference among them to an object in an object stream is
-   `Malformed`. The encrypted typestate (task 1) resolves only these objects, undecrypted,
+   (§7.5.7 forbids it). Its own values are read undecrypted; a reference among them to an
+   object in an object stream is `Malformed`. The encrypted typestate (task 1) resolves only these objects, undecrypted,
    before a handler is attached; the handler records their object numbers, a set fixed when
    it is built, and the point 7 rule exempts them by number when they are resolved again.
 6. **The scheme is reported, never refused for being weak.** Reading accepts every standard
@@ -162,7 +162,10 @@ scheme), and the one place where the decryption rule is applied.
      /Metadata` and `/Subtype /XML` when `/EncryptMetadata` is false (every such stream, not
      only the catalog's, so the rule needs no reverse lookup); the `/Contents` string of a
      dictionary whose `/Type` is `/Sig` or `/DocTimeStamp` (§7.6.2 lists the signature
-     dictionary's `/Contents` among the unencrypted strings); strings when `/StrF` is
+     dictionary's `/Contents` among the unencrypted strings), or of a dictionary its caller
+     passes as a signature dictionary: `/Type` is optional for `/Sig`, so the caller that
+     reaches one through a signature field's `/V` (none in M1; signature verification is M8)
+     passes that origin, as for embedded files below; strings when `/StrF` is
      `/Identity`, streams when `/StmF` is (or the stream's own `/Crypt` entry names
      `/Identity`).
    - Embedded file streams are decrypted with the crypt filter `/EFF` names (§7.6.6), not
@@ -210,8 +213,10 @@ scheme), and the one place where the decryption rule is applied.
     reading off by one derives a different key whenever the stop test lands on it). Each round
     hashes at most 64 × (127 + 64 + 48) = 15 296 bytes, allocated once. The round count follows
     from AES output nobody can steer, so no file reaches the bound: the code has an explicit
-    loop cap of 287 as well as the stop test, and a unit test drives the stop predicate with an
-    injected E (last byte 255 in every round: exactly 287 rounds, and not 286). One open runs at
+    loop cap of 287 as well as the stop test, and unit tests drive the stop predicate on its
+    own, without the cap, with an injected last byte of E: 32 stops after 64 rounds and 33
+    doesn't; 100 stops after 132 rounds and not 131; 255 stops after 287 and not 286. One open
+    runs at
     most four candidate checks (point 2), each at most two derivations. Field lengths are
     checked before any work: `/O` and `/U` of 32 bytes for revisions 2 to 4 and 48 for 5 and 6
     (longer values read by their leading bytes, a tolerance kind; shorter ones `Malformed`),
@@ -286,7 +291,7 @@ whatever the file holds.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | jpdf-syntax: the encrypted-document typestate (an open that finds `/Encrypt` returns a document that resolves nothing until a handler is attached; the engine keeps exit 3 until #581) and point 5's `/Encrypt` and `/ID` selection with its location checks, in M1 | #568 |
+| 1 | jpdf-syntax: the encrypted-document typestate (an open that finds `/Encrypt` returns a document that resolves nothing but the encryption dictionary and the objects its values reference, undecrypted, until a handler is attached (Enforcement 1); the engine keeps exit 3 until #581) and point 5's `/Encrypt` and `/ID` selection with its location checks, in M1 | #568 |
 | 2 | jpdf-crypt: SASLprep (RFC 4013 over RFC 3454, with Unicode 3.2 normalization tables generated from the Unicode data files under Unicode-3.0) and the point 1 candidate for revisions 5 and 6, in M4 (J-RD-30's non-ASCII password) | #568, #580 |
 | 3 | jpdf-engine: `EncryptionInfo`, the permission set and the owner unlock (points 2, 6, 8) on `Document`, with the leak test extended to them, in M4 (J-RD-04, J-RD-29) | #568, #581 |
 
@@ -328,12 +333,12 @@ The full entry is in docs/PRINCIPLES.md.
 ## Consequences
 - Easier: #579, #580 and #581 have their passwords, secrets, exemptions, lenient reads, errors
   and bounds decided; #570 knows it needn't be constant-time; item 6 of ADR 0021's
-  "Requirements on future callers" is answered; a reviewer can say "this object is decrypted against point 7" for a concrete fixture.
+  "Requirements on future callers" is answered; a reviewer can say "this object is decrypted
+  against point 7" for a concrete fixture.
 - Harder: two candidate encodings double the worst-case unlock work (point 11 bounds it), and a
   password that only the second candidate opens takes twice as long. Zeroing isn't guaranteed,
   so a memory dump of the helper process during or after an open can still hold the key; the
   claim is the process boundary, not the zeroing.
-- Not covered: the public-key handler (M9), the signature `/Contents` exemption (M8), how the
-  apps prompt (the journeys, M4), and whether an XML metadata stream outside the catalog that a
-  producer did encrypt despite `/EncryptMetadata false` reads as ciphertext (point 7 reads it
+- Not covered: the public-key handler (M9), how the apps prompt (the journeys, M4), and
+  whether an XML metadata stream outside the catalog that a producer did encrypt despite `/EncryptMetadata false` reads as ciphertext (point 7 reads it
   undecrypted; a `wide` run, #583, shows whether that happens).
