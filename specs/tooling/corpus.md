@@ -4,7 +4,7 @@ Area: tooling
 ISO 32000-2 clauses: none (development tool; it never parses PDF bytes)
 Journeys: none (development tool; PLAN §6.1 "Corpora", issue #22)
 Status: implemented (regress tier from pinned git test suites); GovDocs1/SafeDocs sampling and
-the `wide` shards are the follow-up issue
+the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -99,6 +99,18 @@ the `wide` shards are the follow-up issue
    `*.part` files; they are never read (the bench reads `*.pdf` only).
 8. **Repository root** is found at compile time (`CARGO_MANIFEST_DIR/../..`), so the tool
    always reads the manifests of the checkout it was built from.
+
+## Planned
+Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
+above stay true until each part lands:
+- archive-member rows (`<archive URL>#zip=<member>;data=<offset>;csize=<bytes>;method=<0|8>`)
+  on the archive host `digitalcorpora.s3.amazonaws.com`, fetched with one ranged request and
+  `jpdf_traits::Inflate`, with no zip parsing in `fetch` (ADR 0023 items 1 to 4; #651);
+- `build` reading archive central directories with its own bounded reader, pinned archives,
+  and the GovDocs1/SafeDocs sample that brings `regress` to about 20k (items 5 and 6; #652);
+- the `wide-NNNN` shards from SafeDocs, disjoint from `regress`, under
+  `tools/corpus/manifests/wide/` (item 7; #653);
+- OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
 
 ## Persistence
 No document persistence. The committed artifact is `tools/corpus/manifests/regress.tsv`
