@@ -192,7 +192,15 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there again or
    the label comes off (#667): so when an item waits on the owner, add that label (§0), and if
    it is already on, remove it and add it again (GitHub records no event for a label added
-   twice), and the item stops being picked. Only untagged owner text counts: a `human` label on
+   twice), and the item stops being picked. **`worker owner-repeat <item>`** (#680): the two
+   newest picks named the same owner item and nothing it covers changed since (its `Notes:` line
+   says when; specs/tooling/next-session.md step 1). Post "picked up" for a comment item if it
+   has none, then one tagged comment on the item's issue (the issue it is on; for a PR, the
+   issue that PR closes, else the PR) whose first line is `🤖 jpdf-agent picked 3 times with no
+   change: <item>`, saying what it waits on (the last session's journal says) and
+   `waiting on owner: <action>`, then add `owner-todo` there (remove and add it again if it is
+   on). Write no journal and open no PR; exit. Run `cargo xtask next-session` once a session:
+   each live run logs a pick. Only untagged owner text counts: a `human` label on
    a tagged issue (one an owner interactive session filed) is not an instruction until the owner
    posts an untagged comment on it (ADR 0011 §7). When the owner comment names other issues by
    number and a milestone for them (an owner pick, §5 Discoveries, ADR 0019 clause 3), post on

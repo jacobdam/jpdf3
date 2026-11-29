@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use jpdf_testgen::json::{self, Value};
 
 mod parked;
+mod repeat;
 mod status;
 
 const OWNER: &str = "jacobdam";
@@ -109,6 +110,9 @@ struct Inputs {
     areas: String,
     /// `parked.json`: the trimmed timelines of step 1's park candidates (#679, `parked`).
     parked: String,
+    /// `picks.tsv`: the newest part of the pick log, for step 1's repeat-pick alarm (#680,
+    /// `repeat`); `None` when there is none (or, live, when it can't be read).
+    picks: Option<String>,
 }
 
 /// Paths of the interim product-merge rule (ADR 0011 §3): code that ships or is graded.
@@ -380,6 +384,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             all_issues: read(dir, "all-issues.json")?,
             areas: read(dir, "areas.toml")?,
             parked: read(dir, "parked.json")?,
+            picks: optional(&dir.join("picks.tsv"))?,
         });
     }
     let now = std::time::SystemTime::now()
@@ -466,6 +471,45 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         all_issues: gh("issue list --state all --limit 1000 --json number,milestone")?,
         areas: read(root, AREAS)?,
         parked,
+        picks: picks_live(root),
+    })
+}
+
+/// Live input 24: the last [`repeat::LOG_TAIL`] bytes of the main checkout's pick log, from
+/// the first line that starts inside them (a whole file when it is smaller). Best-effort, like
+/// the log itself: a missing file is no history, and a failure to read it a stderr warning
+/// and no history, never exit 1 or 2. Bytes that aren't UTF-8 become U+FFFD, which matches no
+/// line's item (`repeat::entry`).
+fn picks_live(root: &Path) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let read = || -> Result<Option<String>, String> {
+        let path = main_checkout(root)?.join(PICK_LOG);
+        let mut f = match fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("open {}: {e}", path.display())),
+        };
+        let len = f
+            .metadata()
+            .map_err(|e| format!("stat {}: {e}", path.display()))?
+            .len();
+        let start = len.saturating_sub(repeat::LOG_TAIL);
+        let mut bytes = Vec::new();
+        f.seek(SeekFrom::Start(start))
+            .and_then(|_| f.take(repeat::LOG_TAIL).read_to_end(&mut bytes))
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if start > 0 {
+            let cut = bytes
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(bytes.len(), |i| i.saturating_add(1));
+            bytes.drain(..cut);
+        }
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    read().unwrap_or_else(|e| {
+        eprintln!("xtask: next-session: warning: pick log not read: {e}");
+        None
     })
 }
 
@@ -636,6 +680,10 @@ struct Pr {
     conflict: bool,
     /// Open and its rollup has a failing check or no `ai-review` success (part of `failing`).
     rollup_bad: bool,
+    /// FNV-1a 64 of the whole `prs.json` object as parsed (its state, draft, auto-merge,
+    /// mergeability, labels, body and check rollup): changes when a session works the PR
+    /// (step 1's repeat-pick alarm, #680).
+    digest: u64,
 }
 
 impl Pr {
@@ -799,6 +847,7 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
             held: false,
             conflict: open && conflict,
             rollup_bad,
+            digest: repeat::fnv(&format!("{p:?}")),
         };
         // The account is shared with the owner: only tagged PRs are the agent's own.
         if tagged(body) {
@@ -1409,6 +1458,9 @@ struct Pick {
     /// For an `idle` pick, the issues waiting for a Planner run (ADR 0018 task 2): step 11's
     /// new issues, whether or not the day's Planner runs are spent. Empty otherwise.
     waiting: Vec<u64>,
+    /// For a step 1 pick that names an owner item, the item's state (`repeat::fingerprint`),
+    /// logged as the pick log's fifth field (#680). `None` otherwise.
+    state: Option<String>,
 }
 
 fn pick(first: String, rule: &str, load: Vec<String>) -> Pick {
@@ -1417,6 +1469,7 @@ fn pick(first: String, rule: &str, load: Vec<String>) -> Pick {
         rule: rule.to_owned(),
         load,
         waiting: Vec::new(),
+        state: None,
     }
 }
 
@@ -2052,6 +2105,19 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     // Step 1 leaves out an owner item parked after its pick (#667 ask 1, #679).
     let parked = parked::parked(&parse_feed(&inp.feed)?, &prs, &issues, &inp.parked)?;
     let mut chosen = step1(inp, &prs, &approve_urls, &parked)?;
+    // Step 1's repeat-pick alarm (#667 ask 2, #680): the same item twice before, unchanged.
+    let mut repeat_note = None;
+    if let Some(p) = chosen.take() {
+        let (p, note) = repeat::check(
+            p,
+            inp.picks.as_deref(),
+            &parse_feed(&inp.feed)?,
+            &issues,
+            &prs,
+        );
+        chosen = Some(p);
+        repeat_note = note;
+    }
     if chosen.is_none() && alarm.is_none() {
         chosen = red.map(|id| {
             pick(
@@ -2194,7 +2260,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         .filter(|b| b.starts_with("t/"))
         .collect();
     branches.sort_unstable();
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = repeat_note.into_iter().collect();
     for p in parked
         .iter()
         .filter(|p| p.created >= inp.floor && !approve_urls.contains(&p.url))
@@ -2574,13 +2640,18 @@ fn exit_code(out: &Result<Decision, Error>) -> u8 {
 }
 
 /// One pick log line: the UTC time, the exit code, the pick's first line (empty on an error)
-/// and the waiting issues (`#N` comma-separated, empty when none), tab-separated. A control
-/// character in the first line becomes a space and it is cut to [`MAX_LOG_PICK`] bytes, so a
-/// line is always one line of four fields.
+/// the waiting issues (`#N` comma-separated, empty when none) and a step 1 pick's item state
+/// (#680, 16 hex digits, empty otherwise), tab-separated. A control character in the first line
+/// becomes a space and it is cut to [`MAX_LOG_PICK`] bytes, so a line is always one line of
+/// five fields.
 fn log_line(now: i64, out: &Result<Decision, Error>) -> String {
-    let (first, waiting) = match out {
-        Ok(d) => (d.pick.first.as_str(), d.pick.waiting.as_slice()),
-        Err(_) => ("", &[][..]),
+    let (first, waiting, state) = match out {
+        Ok(d) => (
+            d.pick.first.as_str(),
+            d.pick.waiting.as_slice(),
+            d.pick.state.as_deref().unwrap_or(""),
+        ),
+        Err(_) => ("", &[][..], ""),
     };
     let mut pick: String = first
         .chars()
@@ -2595,7 +2666,7 @@ fn log_line(now: i64, out: &Result<Decision, Error>) -> String {
     }
     let waiting: Vec<String> = waiting.iter().map(|n| format!("#{n}")).collect();
     format!(
-        "{}\t{}\t{pick}\t{}\n",
+        "{}\t{}\t{pick}\t{}\t{state}\n",
         iso(now),
         exit_code(out),
         waiting.join(",")
@@ -3003,29 +3074,41 @@ mod tests {
         let t = 1_795_500_000;
         assert_eq!(
             log_line(t, &decision("idle", &[702, 703])),
-            "2026-11-24T06:00:00Z\t0\tidle\t#702,#703\n"
+            "2026-11-24T06:00:00Z\t0\tidle\t#702,#703\t\n"
         );
         assert_eq!(
             log_line(t, &decision("idle", &[])),
-            "2026-11-24T06:00:00Z\t0\tidle\t\n"
+            "2026-11-24T06:00:00Z\t0\tidle\t\t\n"
         );
         assert_eq!(
             log_line(t, &decision("worker ready #19", &[])),
-            "2026-11-24T06:00:00Z\t0\tworker ready #19\t\n"
+            "2026-11-24T06:00:00Z\t0\tworker ready #19\t\t\n"
+        );
+        // A step 1 pick logs its item's state as the fifth field (#680).
+        let owner = Ok(Decision {
+            brief: String::new(),
+            pick: Pick {
+                state: Some("0123456789abcdef".to_owned()),
+                ..pick("worker owner-issue #5".to_owned(), "r", Vec::new())
+            },
+        });
+        assert_eq!(
+            log_line(t, &owner),
+            "2026-11-24T06:00:00Z\t0\tworker owner-issue #5\t\t0123456789abcdef\n"
         );
         // An error logs its exit code and no pick: the message stays on stderr only.
         assert_eq!(
             log_line(t, &Err(Error::Unknown("gh: SECRET".to_owned()))),
-            "2026-11-24T06:00:00Z\t2\t\t\n"
+            "2026-11-24T06:00:00Z\t2\t\t\t\n"
         );
         assert_eq!(
             log_line(t, &Err(Error::Broken("bad".to_owned()))),
-            "2026-11-24T06:00:00Z\t1\t\t\n"
+            "2026-11-24T06:00:00Z\t1\t\t\t\n"
         );
     }
 
     #[test]
-    fn pick_log_line_stays_one_line_of_four_fields() {
+    fn pick_log_line_stays_one_line_of_five_fields() {
         let t = 0;
         // Control characters (a tab, a newline, CR, DEL) become spaces; other text is kept.
         assert_eq!(
@@ -3033,7 +3116,7 @@ mod tests {
                 t,
                 &decision("worker leftover-worktree a\tb\nc\rd\u{7f}é", &[])
             ),
-            "1970-01-01T00:00:00Z\t0\tworker leftover-worktree a b c d é\t\n"
+            "1970-01-01T00:00:00Z\t0\tworker leftover-worktree a b c d é\t\t\n"
         );
         // At the limit the first line is kept whole; one byte past it is cut to the limit.
         let at = "x".repeat(MAX_LOG_PICK);
@@ -3052,8 +3135,46 @@ mod tests {
         for l in [line, log_line(t, &decision("a\nb", &[1]))] {
             assert_eq!(l.matches('\n').count(), 1, "{l:?}");
             assert!(l.ends_with('\n'));
-            assert_eq!(l.split('\t').count(), 4, "{l:?}");
+            assert_eq!(l.split('\t').count(), 5, "{l:?}");
         }
+    }
+
+    #[test]
+    fn pick_log_tail_is_read_from_a_line_start() {
+        // Input 24 live (#680): in a fresh repository, a missing log is no history; a log under
+        // the tail size is read whole; one over it from the first line that starts inside the
+        // tail; `ops/state` as a file is a warning and no history.
+        let dir = std::env::temp_dir().join(format!("xtask-pick-tail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+            .status()
+            .unwrap();
+        assert!(git.success());
+        assert_eq!(picks_live(&dir), None);
+        append_log(&dir, "a\tb\n").unwrap();
+        assert_eq!(picks_live(&dir).as_deref(), Some("a\tb\n"));
+        // Exactly the tail size: whole. One byte more: the first (cut) line is dropped.
+        let tail = usize::try_from(repeat::LOG_TAIL).unwrap();
+        let line = format!("{}\n", "x".repeat(99));
+        let n = tail / line.len();
+        let rest = tail - n * line.len();
+        let head = format!("{}\n", "h".repeat(rest - 1));
+        let body = line.repeat(n);
+        fs::write(dir.join(PICK_LOG), format!("{head}{body}")).unwrap();
+        assert_eq!(picks_live(&dir).map(|t| t.len()), Some(tail));
+        fs::write(dir.join(PICK_LOG), format!("h{head}{body}")).unwrap();
+        assert_eq!(picks_live(&dir).as_deref(), Some(body.as_str()));
+        // Bytes that aren't UTF-8 are replaced, not an error.
+        fs::write(dir.join(PICK_LOG), b"\xffz\n").unwrap();
+        assert_eq!(picks_live(&dir).as_deref(), Some("\u{fffd}z\n"));
+        fs::remove_dir_all(dir.join("ops/state")).unwrap();
+        fs::write(dir.join("ops/state"), "not a dir").unwrap();
+        assert_eq!(picks_live(&dir), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3108,9 +3229,9 @@ mod tests {
         assert_eq!(
             tails,
             [
-                &["0", "idle", "#702,#703"][..],
-                &["0", "planner", ""],
-                &["2", "", ""]
+                &["0", "idle", "#702,#703", ""][..],
+                &["0", "planner", "", ""],
+                &["2", "", "", ""]
             ],
             "{text:?}"
         );

@@ -40,7 +40,7 @@ pub(super) struct Parked {
 
 /// The issue or PR number of an owner comment's URL: `<SITE>issues/<N>#…` or `<SITE>pull/<N>#…`,
 /// `N` plain ASCII digits. Anything else is `None` (never parked).
-fn url_number(url: &str) -> Option<u64> {
+pub(super) fn url_number(url: &str) -> Option<u64> {
     let rest = url.strip_prefix(SITE)?;
     let rest = rest
         .strip_prefix("issues/")
@@ -53,7 +53,7 @@ fn url_number(url: &str) -> Option<u64> {
 }
 
 /// `n` and, when `n` is an agent PR that closes another issue, that issue.
-fn subjects(n: u64, prs: &[Pr]) -> Vec<u64> {
+pub(super) fn subjects(n: u64, prs: &[Pr]) -> Vec<u64> {
     let mut out = vec![n];
     if let Some(m) = prs
         .iter()
