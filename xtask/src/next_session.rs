@@ -1693,8 +1693,13 @@ fn step1(
         .filter(|p| own_pr_due(p, issues))
         .find(|p| !sits(p.number) && !route_issue(p).is_some_and(sits))
         .map(|p| {
+            // The PR's own list, then each item it carries: its own lines' and, when it links
+            // a route issue, that route's (R1.6).
             let mut load = own_pr_load(p);
             load.extend(pr_items(p).into_iter().map(str::to_owned));
+            for r in routes.iter().filter(|r| route_issue(p) == Some(r.number)) {
+                load.extend(r.items.iter().filter(|u| !load.contains(u)).cloned().collect::<Vec<_>>());
+            }
             (
                 p.number,
                 pick(
@@ -2157,7 +2162,6 @@ fn plan_milestone(queue: Option<&str>) -> Option<&str> {
         .map(str::trim)
 }
 
-/// The pick and the brief's notes.
 /// The labels of open issue `n` in `issues.json` (none when it isn't there: closed).
 fn issue_labels(issues: &[Issue], n: u64) -> &[String] {
     issues
@@ -2200,6 +2204,7 @@ fn own_pr_load(p: &Pr) -> Vec<String> {
     load
 }
 
+/// The pick and the brief's notes.
 fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let mut prs = parse_prs(&inp.prs)?;
     let held = held_prs(&inp.holds)?;

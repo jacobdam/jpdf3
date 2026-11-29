@@ -2241,14 +2241,19 @@ fn step3_own_pr() {
     // Every list keeps base()'s merged PR #299, so its worktree is no leftover.
     const PRS: &str = "prs.json";
     let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
+    // Each single-PR fixture is also rerun with PR #340 as a route (ADR 0020 Verification,
+    // *routed PRs*, #686 R1.1): `worker owner-routed #340` exactly when step 3 picks it.
     let one = |rollup: &str, l: &[&str]| {
-        pick(&[set(
-            PRS,
-            format!(
-                "[{},{merged}]",
-                pr(340, "OPEN", "Closes #301", "t/301-y", l, rollup)
-            ),
-        )])
+        same_as_step3(
+            &[set(
+                PRS,
+                format!(
+                    "[{},{merged}]",
+                    pr(340, "OPEN", "Closes #301", "t/301-y", l, rollup)
+                ),
+            )],
+            340,
+        )
     };
     let ok = r#"{"__typename":"StatusContext","context":"ai-review","state":"SUCCESS"}"#;
     assert_eq!(one(&format!("[{ok}]"), &[]), "planner");
@@ -2300,7 +2305,7 @@ fn step3_own_pr() {
             pr(340, "OPEN", "Closes #301", "t/301-y", &[], "[]")
         ),
     );
-    assert_eq!(pick(&[failing.clone(), parked]), "planner");
+    assert_eq!(same_as_step3(&[failing.clone(), parked], 340), "planner");
     // Lowest number first; merged PRs never count.
     let two = set(
         PRS,
@@ -2321,15 +2326,17 @@ fn step3_conflicting_pr() {
     // merged PR #299, so its worktree is no leftover.
     let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
     let with = |p: String| pick(&[set("prs.json", format!("[{p},{merged}]"))]);
+    // The single-PR fixtures rerun with PR #340 as a route (ADR 0020 Verification, #686 R1.1).
+    let routed = |p: String| same_as_step3(&[set("prs.json", format!("[{p},{merged}]"))], 340);
     let green = |state: &str, l: &[&str]| pr(340, state, "Closes #301", "t/301-y", l, GREEN);
     let m = |p: String, v: &str| set_mergeable(&p, &format!("{v:?}"));
     assert_eq!(
-        with(m(green("OPEN", &[]), "CONFLICTING")),
+        routed(m(green("OPEN", &[]), "CONFLICTING")),
         "worker own-pr #340"
     );
     // Near misses: lazily computed or mergeable; not open; skip labels; the owner's PR.
     for v in ["UNKNOWN", "MERGEABLE"] {
-        assert_eq!(with(m(green("OPEN", &[]), v)), "planner", "{v}");
+        assert_eq!(routed(m(green("OPEN", &[]), v)), "planner", "{v}");
     }
     // A merged or closed PR doesn't keep #301 (ready, M0) in flight: step 10 picks it.
     for state in ["MERGED", "CLOSED"] {
@@ -2341,7 +2348,7 @@ fn step3_conflicting_pr() {
     }
     for skip in ["owner-todo", "blocked", "deferred"] {
         assert_eq!(
-            with(m(green("OPEN", &[skip]), "CONFLICTING")),
+            routed(m(green("OPEN", &[skip]), "CONFLICTING")),
             "planner",
             "{skip} on the PR"
         );
@@ -2350,7 +2357,11 @@ fn step3_conflicting_pr() {
             "prs.json",
             format!("[{},{merged}]", m(green("OPEN", &[]), "CONFLICTING")),
         );
-        assert_eq!(pick(&[prs, parked]), "planner", "{skip} on the issue");
+        assert_eq!(
+            same_as_step3(&[prs, parked], 340),
+            "planner",
+            "{skip} on the issue"
+        );
     }
     let owners = raw_pr(340, "OPEN", "Closes #301", "t/301-y", &[], GREEN);
     // The owner's PR is no agent PR, so its branch's worktree (base()) is a leftover instead.
@@ -5760,12 +5771,27 @@ fn step3_design_window_starts_at_the_linked_triage() {
 #[test]
 fn step3_design_pr_failing_in_its_window() {
     let ready_none = design_ready(&[(320, &[])]);
+    // PR #320 first, then base()'s PRs, so each fixture is also rerun with it as a route
+    // (ADR 0020 Verification, *routed PRs*, #686 R1.1).
+    let first = |p: &str| {
+        set(
+            "prs.json",
+            format!(
+                "[{p},{},{}]",
+                pr(300, "OPEN", "Closes #301", "t/301-y", &[], GREEN),
+                pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]")
+            ),
+        )
+    };
     let on = |p: &str, issue_labels: &[&str]| {
-        pick(&[
-            with_pr(p),
-            ready_none.clone(),
-            plus("issues.json", &[issue(321, "adr", issue_labels)]),
-        ])
+        same_as_step3(
+            &[
+                first(p),
+                ready_none.clone(),
+                plus("issues.json", &[issue(321, "adr", issue_labels)]),
+            ],
+            320,
+        )
     };
     let conflicting = set_mergeable(
         &design_pr(320, EARLY, &reviewed(EARLY), &[]),
@@ -5824,15 +5850,18 @@ fn step3_design_pr_failing_in_its_window() {
             assert_eq!(on(&labeled, &["design"]), "planner", "PR {l} {p}");
         }
         assert_eq!(
-            pick(&[
-                with_pr(p),
-                ready_none.clone(),
-                plus(
-                    "issues.json",
-                    &[issue(321, "adr", &["design", "owner-todo"])]
-                ),
-                holds(&[(320, &[cmd("jacobdam", "/hold", EARLY)])]),
-            ]),
+            same_as_step3(
+                &[
+                    first(p),
+                    ready_none.clone(),
+                    plus(
+                        "issues.json",
+                        &[issue(321, "adr", &["design", "owner-todo"])]
+                    ),
+                    holds(&[(320, &[cmd("jacobdam", "/hold", EARLY)])]),
+                ],
+                320
+            ),
             "planner",
             "held {p}"
         );
@@ -7688,6 +7717,20 @@ fn step1_route_issue_prs() {
         out.contains(&format!("owner item {ROUTED} is routed by PR #340")),
         "{out}"
     );
+    // R1.6: a PR that is a route only by linking route issue #52 loads #52's item too.
+    let o = run_with(&[
+        feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+        works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        linking("[]"),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!(
+            "- gh pr view 340 --comments\n- gh pr checks 340\n- gh issue view 52 --comments\n- {ROUTED}\n"
+        )),
+        "{out}"
+    );
 }
 
 /// ADR 0020 Verification, *routed PRs*: a routed design PR in its window, not a draft and
@@ -7781,4 +7824,40 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
     // The same comment on #52 while #52 is no route issue: the PR doesn't link a route, so it
     // waits for nothing on #52.
     assert_eq!(on(&on52, "[]", ""), routed);
+    // Handled (out of the feed): the PR is picked again (R1.3).
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+            prs("[]", "")
+        ]),
+        routed
+    );
+    // R1.3: a comment on route issue #321, labeled `owner-todo` (its window's), whose linking
+    // design PR #320 is in its window, not a draft and failing: the comment is picked at once;
+    // without it, the PR is picked as the route (step 3's #372 exception, shared).
+    let on321 = format!("{ISSUES}321#issuecomment-9");
+    let design = |extra: &[String]| {
+        let mut f = vec![feed_comment("comment", ROUTED, FLOOR)];
+        f.extend_from_slice(extra);
+        pick(&[
+            feed_plus(&f),
+            works(&[work(
+                321,
+                Some("jacobdam"),
+                &line,
+                &["owner-work", "design"],
+            )]),
+            plus(
+                "issues.json",
+                &[issue(321, "adr", &["owner-work", "design", "owner-todo"])],
+            ),
+            with_pr(&design_pr(320, EARLY, "[]", &[])),
+            design_ready(&[(320, &[])]),
+        ])
+    };
+    assert_eq!(design(&[]), "worker owner-routed #320");
+    assert_eq!(
+        design(&[feed_comment("comment", &on321, "2026-11-24T00:00:00Z")]),
+        format!("worker owner-comment {on321}")
+    );
 }

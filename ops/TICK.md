@@ -82,7 +82,7 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   route closes, the item is picked on its own again and that session posts its "done:".
   An open agent PR whose body has that line, or that links a route issue, is a route too
   (#686): its item stays routed while the PR is open, and when rule c's test would pick the PR
-  (failing, not held, no skip label on it or its issue, §2 rule c), it is picked as
+  (§2 rule c: step 3's own-PR test, one function for both), it is picked as
   `worker owner-routed #<PR>`. For rework of an open agent PR asked in an owner comment or
   inline review comment on it or on the route issue it links, route that comment into the PR
   itself: add its line to the PR's body (no new route issue), disable auto-merge

@@ -816,6 +816,9 @@ never 2 (no command ran).
 - The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
   picks, so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
   keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
+  #686 moves one case out of the alarm: a failing agent PR whose body has the line for a
+  comment was `worker owner-comment <url>` (alarmed after two unchanged picks) and is now
+  `worker owner-routed #<PR>` (not alarmed), so it waits for #689 too.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
@@ -1290,8 +1293,12 @@ of inputs where no step before 11 applies (→ `planner`):
 - PR routes (#686, ADR 0020 Verification, *routed PRs* and *suspension*, PR half):
   `same_as_step3` reruns a fixture with its first PR's body given the line for a feed comment
   and asserts the routed run picks `worker owner-routed #N` exactly when the plain run picks
-  `worker own-pr #N`, and otherwise what the plain run picks. `step1_routed_prs_follow_step3`
-  runs it for step 3's fixtures: green (no pick); no checks, no `ai-review`, a failing check, a
+  `worker own-pr #N`, and otherwise what the plain run picks. Every single-PR fixture of
+  `step3_own_pr`, `step3_conflicting_pr` and `step3_design_pr_failing_in_its_window` runs
+  through it (#686 R1.1: each CheckRun conclusion, a judge `FAILURE` or `ERROR`, `ai-review`
+  pending or another context's success, each `mergeable` value, the design PR's issue with
+  `blocked` or `deferred`, a draft with and without `owner-todo`, no `design` label, held,
+  and each skip label on the PR or its issue). `step1_routed_prs_follow_step3` runs it for: green (no pick); no checks, no `ai-review`, a failing check, a
   conflict (picked); a skip label on the PR, `needs-design`, an `owner/` branch, held (no
   pick); each skip label on the linked issue (no pick), and none (picked); a routed PR #340
   before an unrouted failing #339 in step 1, while step 3 alone takes #339 first.
@@ -1299,14 +1306,18 @@ of inputs where no step before 11 applies (→ `planner`):
   and the same with an untagged owner issue labeled `owner-work` as the route issue; green,
   main red is picked; the route issue labeled `owner-todo` (no pick of either); a linked issue
   that is no route leaves the comment its own pick; route issue #52 before routed PR #340, and
-  #340 before route issue #400; the brief's Load list and the PR's routed note.
+  #340 before route issue #400; the brief's Load list and the PR's routed note, and for a PR
+  that only links route issue #52, #52's item in its Load list (R1.6).
   `step1_routed_design_pr_in_its_window`: a failing design PR in its window, not a draft, its
   issue with the window's `owner-todo` (picked as the route), and as a draft (no pick).
   `step1_routed_pr_waits_for_an_unrouted_item_on_it`: an owner comment or inline review
   comment on routed PR #340 is picked first, failing or green (no quiet period until ADR 0020
   task 2); one on #34 or #3400 isn't on it; a comment on route issue #52 that the PR links is
   picked first, and once the PR's body routes it too the PR is picked (no new route issue); the
-  same comment while #52 is no route issue doesn't stop it. Existing assertions that changed
+  same comment while #52 is no route issue doesn't stop it; once the comment on the PR is
+  handled the PR is picked again; a comment on route issue #321 (labeled with its window's
+  `owner-todo`) whose linking design PR #320 is in its window, not a draft and failing is
+  picked at once, and without it the PR is picked (R1.3). Existing assertions that changed
   with it: `step3_skips_a_pr_on_the_owners_hold` and
   `step3_skips_the_owners_own_pr_on_an_owner_branch` now expect `worker owner-routed #300` for
   the unheld, `t/` branch case (the failing PR's line routes the comment); the two #551
