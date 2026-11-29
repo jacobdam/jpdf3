@@ -1619,6 +1619,61 @@ fn step1_leaves_out_a_parked_owner_item() {
         "planner"
     );
 
+    // The label event must follow the newest picked up reply (R1.2): a reply after the label,
+    // or at its second, leaves the label older than the session's pick (picked); a label one
+    // second after the reply parks it.
+    let reply_at = |t: &str| vec![labeled("blocked", L), pickup("jacobdam", &x, t)];
+    assert_eq!(
+        run(
+            &[at(C)],
+            &["blocked"],
+            &[],
+            &[(510, reply_at("2026-11-29T03:23:00Z"))]
+        ),
+        first
+    );
+    assert_eq!(
+        run(&[at(C)], &["blocked"], &[], &[(510, reply_at(L))]),
+        first
+    );
+    assert_eq!(
+        run(
+            &[at(C)],
+            &["blocked"],
+            &[],
+            &[(510, reply_at("2026-11-29T03:22:57Z"))]
+        ),
+        "planner"
+    );
+    let mut two = real();
+    two.push(pickup("jacobdam", &x, "2026-11-29T04:00:00Z"));
+    assert_eq!(run(&[at(C)], &both, &[], &[(510, two)]), first);
+    // A label already carried when the item was picked up parks nothing (R1.1); removed and
+    // added again after the pick-up (a new `labeled` event, TICK §2 rule a), it parks.
+    let carried = vec![
+        labeled("owner-todo", "2026-11-29T01:00:00Z"),
+        pickup("jacobdam", &x, PICKED),
+    ];
+    assert_eq!(
+        run(&[at(C)], &["owner-todo"], &[], &[(510, carried.clone())]),
+        first
+    );
+    let mut readded = carried;
+    readded.push(r#"{"event":"unlabeled","created_at":"2026-11-29T03:22:50Z","label":{"name":"owner-todo"}}"#.to_owned());
+    readded.push(labeled("owner-todo", L));
+    assert_eq!(
+        run(&[at(C)], &["owner-todo"], &[], &[(510, readded)]),
+        "planner"
+    );
+    // Removed (R1.3): an `unlabeled` event after the `labeled` one and the label gone.
+    let mut removed = real();
+    removed.push(r#"{"event":"unlabeled","created_at":"2026-11-29T06:20:46Z","label":{"name":"owner-todo"}}"#.to_owned());
+    removed.push(
+        r#"{"event":"unlabeled","created_at":"2026-11-29T06:20:46Z","label":{"name":"blocked"}}"#
+            .to_owned(),
+    );
+    assert_eq!(run(&[at(C)], &[], &[], &[(510, removed)]), first);
+
     // New owner text on #510 or on its PR #551 brings it back (oldest first: the item).
     let y510 = feed_comment(
         "comment",

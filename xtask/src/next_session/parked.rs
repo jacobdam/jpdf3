@@ -7,7 +7,9 @@
 //! - its conversation (the issue or PR number in its URL) has a `picked up` reply for it, a
 //!   comment by the owner account whose body starts `🤖 jpdf-agent picked up <url>` (TICK §0);
 //! - one of its *subjects* (that number, and the issue an agent PR with that number closes)
-//!   carries `owner-todo` or `blocked` now, and has a `labeled` event of a label it carries;
+//!   carries `owner-todo` or `blocked` now, and the newest `labeled` event of a label it
+//!   carries is later than the item's newest `picked up` reply (the picking session parked it;
+//!   GitHub writes no event when a carried label is added again, so a session re-adds it);
 //! - no owner comment in the feed whose subjects include that subject was created at or after
 //!   the newest such event (new owner text on the issue or its PR brings every item back). The
 //!   item is such a comment itself, so it must be older than the label event: the label was
@@ -186,9 +188,9 @@ pub(super) fn live(feed: &str, prs: &str, issues: &str) -> Result<String, Error>
     Ok(format!("[{}]", parts.join(",")))
 }
 
-/// One entry of `parked.json`: (park label, created_at) of each `labeled` event and the body
-/// of each owner-account `commented` event. Other events are ignored.
-type Timeline = (Vec<(String, String)>, Vec<String>);
+/// One entry of `parked.json`: (park label, created_at) of each `labeled` event and
+/// (body, created_at) of each owner-account `commented` event. Other events are ignored.
+type Timeline = (Vec<(String, String)>, Vec<(String, String)>);
 
 fn parse(text_: &str) -> Result<Vec<(u64, Timeline)>, String> {
     let v = parse_list(text_, WHAT)?;
@@ -218,7 +220,7 @@ fn parse(text_: &str) -> Result<Vec<(u64, Timeline)>, String> {
                 };
                 let body = text(e, "body", WHAT)?;
                 if login == Some(OWNER) {
-                    bodies.push(body.to_owned());
+                    bodies.push((body.to_owned(), at.to_owned()));
                 }
             }
         }
@@ -255,13 +257,22 @@ pub(super) fn parked(
     let mut out = Vec::new();
     for (url, created) in comments(feed) {
         let Some(n) = url_number(url) else { continue };
-        let picked = entry(n).is_some_and(|(_, bodies)| reply(bodies, "picked up", url));
-        if !picked {
+        // The newest `picked up` reply for this item: a session took it then.
+        let Some(picked) = entry(n).and_then(|(_, bodies)| {
+            bodies
+                .iter()
+                .filter(|(b, _)| reply(std::slice::from_ref(b), "picked up", url))
+                .map(|(_, at)| at.as_str())
+                .max()
+        }) else {
             continue;
-        }
+        };
         for s in subjects(n, prs) {
-            // An item created at or after the label event is new owner text itself.
+            // The label event must follow the pick-up (to the second), so it is the picking
+            // session's "waiting on owner" and not a label that was already there. An item
+            // created at or after it is new owner text itself.
             if let Some((label, since)) = park(s)
+                && since.as_str() > picked
                 && !newer(s, &since)
             {
                 out.push(Parked {
@@ -343,7 +354,13 @@ mod tests {
         let parsed = parse(&format!("[{got}]")).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].1.0.len(), 1);
-        assert_eq!(parsed[0].1.1, vec![format!("{TAG} picked up {url}")]);
+        assert_eq!(
+            parsed[0].1.1,
+            vec![(
+                format!("{TAG} picked up {url}"),
+                "2026-11-29T03:08:32Z".to_owned()
+            )]
+        );
         // Two pages are both read.
         let two = format!(
             "[[{}],[{}]]",
@@ -370,5 +387,65 @@ mod tests {
         for b in bad {
             assert!(trim_timeline(1, b).is_err(), "{b}");
         }
+    }
+
+    #[test]
+    fn candidates_are_at_most_two_per_comment_and_each_once() {
+        let pr = |n: u64, body: &str, l: &str| {
+            format!(
+                r#"{{"number":{n},"state":"OPEN","isDraft":false,"autoMergeRequest":null,"createdAt":"2026-11-20T00:00:00Z","body":"{TAG} {body}","headRefName":"t/x","labels":[{l}],"statusCheckRollup":[],"mergeable":"MERGEABLE"}}"#
+            )
+        };
+        let prs = parse_prs(&format!(
+            "[{},{}]",
+            pr(551, "Closes #510", r#"{"name":"owner-todo"}"#),
+            pr(552, "Closes #9", "")
+        ))
+        .unwrap();
+        let issues = parse_issues(
+            r#"[{"number":510,"title":"t","labels":[{"name":"blocked"}],"body":"","milestone":null,"createdAt":"2026-11-20T00:00:00Z"},
+                {"number":9,"title":"t","labels":[{"name":"ready"}],"body":"","milestone":null,"createdAt":"2026-11-20T00:00:00Z"}]"#,
+        )
+        .unwrap();
+        let line = |u: &str| {
+            format!(r#"{{"kind":"comment","url":"{SITE}{u}","created_at":"2026-11-29T00:00:00Z"}}"#)
+        };
+        let feed = |urls: &[&str]| {
+            let l: Vec<String> = urls.iter().map(|u| line(u)).collect();
+            parse_feed(&l.join("\n")).unwrap()
+        };
+        // The PR and the issue it links both labeled: two numbers.
+        assert_eq!(
+            candidates(&feed(&["pull/551#discussion_r1"]), &prs, &issues),
+            vec![510, 551]
+        );
+        // The same numbers from several comments: each once.
+        assert_eq!(
+            candidates(
+                &feed(&[
+                    "pull/551#discussion_r1",
+                    "issues/510#issuecomment-2",
+                    "issues/510#issuecomment-3"
+                ]),
+                &prs,
+                &issues
+            ),
+            vec![510, 551]
+        );
+        // No park label on a subject: no call.
+        assert!(
+            candidates(
+                &feed(&["pull/552#discussion_r1", "issues/9#issuecomment-1"]),
+                &prs,
+                &issues
+            )
+            .is_empty()
+        );
+        // The comment's own number is read even when only its linked issue is labeled.
+        let prs2 = parse_prs(&format!("[{}]", pr(551, "Closes #510", ""))).unwrap();
+        assert_eq!(
+            candidates(&feed(&["pull/551#discussion_r1"]), &prs2, &issues),
+            vec![510, 551]
+        );
     }
 }

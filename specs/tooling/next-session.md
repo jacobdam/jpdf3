@@ -222,15 +222,20 @@ text (input 23).
        `🤖 jpdf-agent picked up <its URL>` (exact, followed by whitespace or the end: a
        session took it); one of its *subjects*, `<n>` and the issue that an agent PR numbered
        `<n>` links (*Linked issue*), carries `owner-todo` or `blocked` now (an open issue's
-       labels in `issues.json`, else an open agent PR's in `prs.json`) and has, in input 23, a
-       `labeled` event of a label it carries; and no feed comment whose own subjects include
-       that subject has a `created_at` at or after the newest such event. The comment itself
-       is such a feed comment, so it is parked only when that label was added after it, to
-       the second; any later owner comment on the issue, or on a PR that links it, brings
-       every item there back. So an item whose session ended "waiting on owner" (TICK §0: it
+       labels in `issues.json`, else an open agent PR's in `prs.json`), and the newest
+       `labeled` event in input 23 of a label it carries is later, to the second, than the
+       comment's newest `picked up` reply (the picking session parked it, not a label that was
+       already there: a session that dies after the pick-up leaves the item to rule a); and no
+       feed comment whose own subjects include that subject has a `created_at` at or after
+       that event. The comment itself is such a feed comment, so it is parked only when that
+       label was added after it; any later owner comment on the issue, or on a PR that links
+       it, brings every item there back. GitHub writes no `labeled` event when a carried
+       label is added again, so a session that ends waiting on the owner while the label is
+       already on removes it and adds it again (TICK §2 rule a). So an item whose session ended "waiting on owner" (TICK §0: it
        adds `owner-todo`, or `blocked`) waits for the owner instead of being picked by every
        session (#510's 25 records-only PRs on 2026-11-29). A label already on the subject when
-       the owner wrote (a design PR's window `owner-todo`, TICK §8 step 5) parks nothing. Each
+       the item was picked up (a design PR's window `owner-todo`, TICK §8 step 5; an answered
+       Design question's) parks nothing until it is added again. Each
        parked comment at or after the floor, other than an approval step 3 takes, gets a
        `Notes:` line `owner item <url> left out of rule a: #<s> was labeled <label> at <time>,
        after the item and its picked up reply, with no owner text since; new owner text on
@@ -1056,7 +1061,10 @@ of inputs where no step before 11 applies (→ `planner`):
   2026-11-29 (the comment at 02:02:56, its picked up reply at 03:08:32, `blocked` and
   `owner-todo` added at 03:22:58, PR #551 failing) gives `planner`, with the Notes line; the
   same without its timeline picks it (the loop); either label alone parks it. Near misses
-  (picked): no picked up reply, one for another URL, for the URL with a digit added or by
+  (picked): a picked up reply after the label or at its second (one second before it: parked),
+  a second reply after the label; a label carried since before the pick-up (parked once it is
+  removed and added again after it); the label removed (`unlabeled` events, the label gone);
+  no picked up reply, one for another URL, for the URL with a digit added or by
   another login, the reply on the PR's timeline instead of the issue's; the label not carried
   (`ready`, `deferred`), carried but added before the comment, and an old `blocked` event when
   only `blocked` is carried (parked again once the newer `owner-todo` is carried too); the
@@ -1067,7 +1075,9 @@ of inputs where no step before 11 applies (→ `planner`):
   issue with the label on its PR only is picked. `parked_json_malformed_exit_1`: each
   malformed shape and a missing file exit 1; an unknown event kind is ignored. Unit tests in
   `xtask/src/next_session/parked.rs`: the URL number (issues, pull, other repo, no anchor,
-  non-digits, overflow) and the trimmed timeline (kept events, every dropped kind, two pages,
+  non-digits, overflow), the candidates (a PR comment with its PR and linked issue labeled
+  gives two numbers, also when only the issue is; repeated numbers once; none unlabeled) and
+  the trimmed timeline (kept events, every dropped kind, two pages,
   each parse error);
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
