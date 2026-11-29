@@ -90,14 +90,17 @@ Planner files dated today, the pick is `idle`.
   have done nothing; it never displaces other work. A rerun's record dates the newest run,
   so every issue that existed before it stops being new. A further rerun needs an issue filed
   after that, and the cap ends the chain. Issues the Planner files during its own run, after
-  its record's minute, count as new. That can cost one rerun, which is inside the cap. So do
-  a design ADR's tasks, filed with `Depends on: #<design issue>` while that issue stays open
-  for its 24-hour window (ops/TICK.md §8 step 5). That rerun isn't wasted: the Planner may
-  ready an issue whose dependencies are open (§9 step 2 asks only that they are named), and
-  step 10 picks it once the ADR merges. But a design PR's tasks and a split's later parts can
-  spend both of the day's reruns, and a discovery filed after them waits until 00:00 UTC.
-  Leaving out issues with an open dependency would be worse: they would never be new, so
-  they would wait for the next day even after the ADR merges.
+  its record's minute, count as new. That can cost one rerun, which is inside the cap. A
+  split's later parts can spend both of the day's reruns, and a discovery filed after them
+  waits until 00:00 UTC. Since #478 an issue with an open `Depends on:` issue is not new
+  (step 10's test), so a design ADR's tasks, filed with `Depends on: #<design issue>` when the
+  window ends (ops/TICK.md §8 step 5), start no rerun until the ADR merges and closes that
+  issue. The owner accepted the cost of that filter (#478): a task stays new only while no
+  Planner record is newer than its creation, so when a rerun for other issues runs after it
+  is filed and before its dependency closes, it is not new again that day and waits for the
+  next day's first Planner run (or a rerun that readies it while the dependency is open,
+  §9 step 2, which asks only that a dependency is named). This text said the opposite until
+  #638 (audit 0007 AC.112).
 - **The cap counts visible records only:** the journal files that `records.txt` lists
   (origin/main and the heads of open agent PRs). A record can leave that list: a Planner's
   records PR closed unmerged (step 11 already says such a record doesn't count), a blob that

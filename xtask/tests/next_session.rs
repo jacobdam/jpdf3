@@ -1679,6 +1679,149 @@ fn step2_main_red() {
     );
 }
 
+/// `nightly-jobs.json` for run `id`: (name, conclusion) per job.
+fn jobs(id: u64, j: &[(&str, &str)]) -> (&'static str, Option<String>) {
+    let list: Vec<String> = j
+        .iter()
+        .map(|(n, c)| format!(r#"{{"name":{n:?},"conclusion":{c:?},"status":"completed"}}"#))
+        .collect();
+    (
+        "nightly-jobs.json",
+        Some(format!(
+            r#"{{"databaseId":{id},"jobs":[{}]}}"#,
+            list.join(",")
+        )),
+    )
+}
+
+#[test]
+fn step2_nightly_failing_only_in_its_nightly_job_is_not_main_red() {
+    // #638 (audit 0007 AC.108): a nightly whose only failed job is project-nightly (its
+    // findings, filed as issues) leaves main green; anything else stays main red.
+    let runs = |c: &str, e: &str| {
+        set(
+            "runs.json",
+            format!(
+                "[{},{}]",
+                run_entry(20, "completed", c, e),
+                run_entry(10, "completed", "success", "push")
+            ),
+        )
+    };
+    const OK: [(&str, &str); 7] = [
+        ("policy", "success"),
+        ("reference", "success"),
+        ("untrusted", "success"),
+        ("project-linux", "success"),
+        ("project-macos", "success"),
+        ("judge-verdict", "success"),
+        ("pages", "skipped"),
+    ];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut j = OK.to_vec();
+        j.extend_from_slice(extra);
+        j
+    };
+    let only = with(&[("project-nightly", "failure")]);
+    for event in ["schedule", "workflow_dispatch"] {
+        assert_eq!(
+            pick(&[runs("failure", event), jobs(20, &only)]),
+            "planner",
+            "{event}"
+        );
+    }
+    let o = run_with(&[runs("failure", "schedule"), jobs(20, &only)]).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains("- nightly run 20 failed only in project-nightly (judge-verdict passed): not main red; its findings are filed as issues (step 5), and a failure that filed none is in gh run view 20 --log-failed\n"),
+        "{out}"
+    );
+    let red = |c: &str, e: &str, j: &[(&str, &str)]| pick(&[runs(c, e), jobs(20, j)]);
+    const RED: &str = "worker main-red run 20";
+    // Fail closed: no jobs file.
+    assert_eq!(pick(&[runs("failure", "schedule")]), RED);
+    // A push run, or a nightly that didn't end `failure`, never reads its jobs.
+    assert_eq!(red("failure", "push", &only), RED);
+    assert_eq!(red("timed_out", "schedule", &only), RED);
+    assert_eq!(red("startup_failure", "workflow_dispatch", &only), RED);
+    // The verdict failed, is missing or doubled; the nightly job didn't fail but ended
+    // otherwise; another job failed or was cancelled; nothing failed at all.
+    let mut v = with(&[("project-nightly", "failure")]);
+    v.retain(|(n, _)| *n != "judge-verdict");
+    assert_eq!(red("failure", "schedule", &v), RED);
+    let mut vf = v.clone();
+    vf.push(("judge-verdict", "failure"));
+    assert_eq!(red("failure", "schedule", &vf), RED);
+    assert_eq!(
+        red(
+            "failure",
+            "schedule",
+            &with(&[("project-nightly", "failure"), ("judge-verdict", "success")])
+        ),
+        RED
+    );
+    assert_eq!(
+        red(
+            "failure",
+            "schedule",
+            &with(&[("project-nightly", "timed_out")])
+        ),
+        RED
+    );
+    assert_eq!(
+        red(
+            "failure",
+            "schedule",
+            &with(&[("project-nightly", "cancelled")])
+        ),
+        RED
+    );
+    assert_eq!(red("failure", "schedule", &with(&[])), RED);
+    for bad in ["failure", "cancelled", "timed_out", ""] {
+        let mut j = only.clone();
+        j[3] = ("project-linux", bad);
+        assert_eq!(red("failure", "schedule", &j), RED, "{bad}");
+    }
+    // A newer green run hides the nightly as before; then its jobs file isn't read.
+    let newer = set(
+        "runs.json",
+        format!(
+            "[{},{}]",
+            run_entry(30, "completed", "success", "push"),
+            run_entry(20, "completed", "failure", "schedule")
+        ),
+    );
+    assert_eq!(
+        pick(&[newer, set("nightly-jobs.json", "not json".to_owned())]),
+        "planner"
+    );
+    // A jobs file about another run, or malformed, when it is read: exit 1.
+    let other = pick(&[runs("failure", "schedule"), jobs(21, &only)]);
+    assert!(
+        other.starts_with("exit Some(1): ")
+            && other.contains("nightly-jobs.json: run 21, not step 2's run 20"),
+        "{other}"
+    );
+    for bad in [
+        "not json",
+        "[]",
+        r#"{"jobs":[]}"#,
+        r#"{"databaseId":20}"#,
+        r#"{"databaseId":20,"jobs":{}}"#,
+        r#"{"databaseId":20,"jobs":[{"name":"policy"}]}"#,
+        r#"{"databaseId":20,"jobs":[{"name":"policy","conclusion":null}]}"#,
+    ] {
+        let got = pick(&[
+            runs("failure", "schedule"),
+            set("nightly-jobs.json", bad.to_owned()),
+        ]);
+        assert!(
+            got.starts_with("exit Some(1): xtask: next-session: nightly-jobs.json: "),
+            "{bad}: {got}"
+        );
+    }
+}
+
 #[test]
 fn step3_own_pr() {
     // Every list keeps base()'s merged PR #299, so its worktree is no leftover.
@@ -1975,6 +2118,98 @@ fn step5_flaky_and_leftover() {
     assert!(out.starts_with("planner\n"), "{out}");
     assert!(
         out.contains("- worktree on t/9-z: its PRs (#602) are merged or closed; remove it\n"),
+        "{out}"
+    );
+}
+
+/// A body as `cargo xtask nightly --file-issues` writes it (specs/tooling/nightly.md item 16).
+const NIGHTLY_BODY: &str = "🤖 jpdf-agent **Nightly finding**, filed by `cargo xtask nightly --file-issues` (specs/tooling/nightly.md item 16).\n\nnightly-signature: limits:deep-nesting\n\nFirst seen: 2026-11-29.\n\n- x\n";
+
+#[test]
+fn step5_nightly_finding() {
+    // #638 (audit 0007 AC.103): the nightly's bug and perf issues have no milestone and no
+    // `ready`, so only rule e's nightly term picks them.
+    let found = |n: u64, l: &[&str], body: &str| full_issue(n, "nightly: x", l, body, "null");
+    let one = |l: &[&str], body: &str| pick(&[plus("issues.json", &[found(610, l, body)])]);
+    assert_eq!(one(&["bug"], NIGHTLY_BODY), "worker nightly #610");
+    assert_eq!(one(&["perf"], NIGHTLY_BODY), "worker nightly #610");
+    // Nearest misses: no bug or perf label, an untagged body, no signature line, the prefix
+    // mid-line, a skip label.
+    assert_eq!(one(&["enhancement"], NIGHTLY_BODY), "planner");
+    assert_eq!(
+        one(&["bug"], &NIGHTLY_BODY.replacen(TAG, "jpdf-agent", 1)),
+        "planner"
+    );
+    let unsigned = NIGHTLY_BODY.replace("nightly-signature: ", "signature: ");
+    assert_eq!(one(&["bug"], &unsigned), "planner");
+    let mid = NIGHTLY_BODY.replace("\nnightly-signature: ", "\nsee nightly-signature: ");
+    assert_eq!(one(&["bug"], &mid), "planner");
+    assert_eq!(one(&["bug", "blocked"], NIGHTLY_BODY), "planner");
+    // In flight: an open agent PR closes it.
+    let flight = plus(
+        "prs.json",
+        &[pr(611, "OPEN", "Closes #610", "t/610-a", &[], GREEN)],
+    );
+    assert_eq!(
+        pick(&[
+            plus("issues.json", &[found(610, &["bug"], NIGHTLY_BODY)]),
+            flight
+        ]),
+        "planner"
+    );
+    // A crash finding is rule d's; flaky comes first within rule e; the lowest number first;
+    // a nightly finding comes before a leftover worktree (rule f).
+    let crash = full_issue(700, "nightly: c", &["crash"], NIGHTLY_BODY, "null");
+    assert_eq!(
+        pick(&[plus(
+            "issues.json",
+            &[found(610, &["bug"], NIGHTLY_BODY), crash]
+        )]),
+        "worker crash-security #700"
+    );
+    assert_eq!(
+        pick(&[plus(
+            "issues.json",
+            &[
+                found(610, &["bug"], NIGHTLY_BODY),
+                issue(620, "f", &["flaky"])
+            ]
+        )]),
+        "worker flaky #620"
+    );
+    assert_eq!(
+        pick(&[plus(
+            "issues.json",
+            &[
+                found(612, &["perf"], NIGHTLY_BODY),
+                found(610, &["bug"], NIGHTLY_BODY)
+            ]
+        )]),
+        "worker nightly #610"
+    );
+    let (_, wt) = base()
+        .into_iter()
+        .find(|(n, _)| *n == "worktrees.txt")
+        .unwrap();
+    let leftover = set(
+        "worktrees.txt",
+        format!("{wt}\nworktree /w/e\nHEAD f\nbranch refs/heads/t/9-z\n"),
+    );
+    assert_eq!(
+        pick(&[
+            leftover,
+            plus("issues.json", &[found(610, &["bug"], NIGHTLY_BODY)])
+        ]),
+        "worker nightly #610"
+    );
+    // The brief.
+    let o = run_with(&[plus("issues.json", &[found(610, &["bug"], NIGHTLY_BODY)])]).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.starts_with(
+            "worker nightly #610\n\nRule: e (a nightly finding: a bug or perf issue that cargo xtask nightly filed)\n\
+             Load:\n- gh issue view 610 --comments\n- specs/tooling/nightly.md item 16\n"
+        ),
         "{out}"
     );
 }
