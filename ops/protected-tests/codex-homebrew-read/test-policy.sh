@@ -2,14 +2,17 @@
 # Tests the read policy the proposal gives Codex's commands (#191, audit 0004 AS.2). The block from
 # `q()` to `FS_POLICY+=" }"` (HB, HB_READ and FS_POLICY) is pulled out of a codex-review.sh by its
 # exact text (so the test can't drift from the diff) and built with a fake HOME.
-#   ops/proposals/codex-homebrew-read/test-policy.sh <patched codex-review.sh> [<unpatched one>]
+#   ops/protected-tests/codex-homebrew-read/test-policy.sh <codex-review.sh> [<unpatched one>]
+#   (or cargo xtask protected-tests)
 # With the second argument it also checks that the unpatched script fails the "no grant covers a
 # denied Homebrew directory" check (the AS.2 bug), so the check can tell the two apart.
 # Static only: Seatbelt can't be nested inside a sandboxed session, so whether Codex enforces the
-# policy is the owner's test plan (T5 and T6 in ../codex-homebrew-read.md).
+# policy is the owner's test plan (T5 and T6 in ops/proposals/codex-homebrew-read.md).
 set -u
 [[ $# -ge 1 && -f "$1" ]] || { echo "usage: $0 <patched codex-review.sh> [<unpatched>]" >&2; exit 2; }
-PY=/opt/homebrew/bin/python3.14   # tomllib (3.11+); /usr/bin/python3 is 3.9
+# tomllib needs 3.11+ (macOS's /usr/bin/python3 is 3.9): the runner sets JPDF_TOOL_PYTHON from
+# the manifest's python3.NN list.
+PY="${JPDF_TOOL_PYTHON:-python3}"
 pass=0; failn=0
 ok() { if "$@"; then pass=$((pass+1)); else failn=$((failn+1)); echo "FAIL: $*"; fi; }
 rc_is() { local want="$1"; shift; "$@"; [[ $? -eq "$want" ]]; }

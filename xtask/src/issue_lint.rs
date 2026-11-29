@@ -427,7 +427,7 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
 }
 
 /// The content of `"…"`: no `\`, `"` or control characters inside.
-fn string(s: &str) -> Option<String> {
+pub(crate) fn string(s: &str) -> Option<String> {
     let inner = s.strip_prefix('"')?.strip_suffix('"')?;
     inner
         .chars()
@@ -436,7 +436,7 @@ fn string(s: &str) -> Option<String> {
 }
 
 /// The strings of `[ "a", "b", ]` (a trailing comma allowed, nothing after `]`).
-fn array(s: &str) -> Option<Vec<String>> {
+pub(crate) fn array(s: &str) -> Option<Vec<String>> {
     let inner = s.strip_prefix('[')?.strip_suffix(']')?.trim();
     let inner = inner.strip_suffix(',').unwrap_or(inner);
     if inner.trim().is_empty() {

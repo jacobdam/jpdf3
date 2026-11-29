@@ -1,7 +1,11 @@
 //! The step log of a multi-step `cargo xtask` command (ADR 0013, docs/PRINCIPLES.md P4): each
 //! step's result is an [`Outcome`] recorded under the step's name, one driver per tool decides
 //! the order, and the exit code is [`exit_code`] of the log alone. Spec:
-//! specs/tooling/nightly.md items 10 and 15 (the first tool on it).
+//! specs/tooling/nightly.md items 10 and 15 (the first tool on it). A step's name is fixed text
+//! or, for a tool whose steps come from data (`protected-tests`, one per manifest entry), a
+//! `String`.
+
+use std::borrow::Cow;
 
 /// How one step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +48,7 @@ pub struct Log {
     /// Printed before a `Failed` reason when it is recorded (`xtask: nightly: `); `None`
     /// prints nothing.
     prefix: Option<&'static str>,
-    entries: Vec<(&'static str, Outcome)>,
+    entries: Vec<(Cow<'static, str>, Outcome)>,
 }
 
 impl Log {
@@ -58,11 +62,11 @@ impl Log {
     }
 
     /// Records `step`'s outcome.
-    pub fn push(&mut self, step: &'static str, outcome: Outcome) {
+    pub fn push(&mut self, step: impl Into<Cow<'static, str>>, outcome: Outcome) {
         if let Some(line) = self.line(&outcome) {
             eprintln!("{line}");
         }
-        self.entries.push((step, outcome));
+        self.entries.push((step.into(), outcome));
     }
 
     /// What [`Log::push`] prints for `outcome`: `<prefix><reason>` for `Failed` in a printing
@@ -75,7 +79,7 @@ impl Log {
     }
 
     /// Records a step that stops the tool unless it is `Ok`; returns whether it was.
-    pub fn proceed(&mut self, step: &'static str, outcome: Outcome) -> bool {
+    pub fn proceed(&mut self, step: impl Into<Cow<'static, str>>, outcome: Outcome) -> bool {
         let ok = outcome == Outcome::Ok;
         self.push(step, outcome);
         ok
@@ -83,7 +87,11 @@ impl Log {
 
     /// Records a step that yields data a later step needs: `Ok(v)` is `Outcome::Ok` and gives
     /// `v`; `Err(o)` records `o` and gives `None` (the driver stops).
-    pub fn take<T>(&mut self, step: &'static str, r: Result<T, Outcome>) -> Option<T> {
+    pub fn take<T>(
+        &mut self,
+        step: impl Into<Cow<'static, str>>,
+        r: Result<T, Outcome>,
+    ) -> Option<T> {
         match r {
             Ok(v) => {
                 self.push(step, Outcome::Ok);
@@ -99,13 +107,13 @@ impl Log {
 
 #[cfg(test)]
 impl Log {
-    pub fn entries(&self) -> &[(&'static str, Outcome)] {
+    pub fn entries(&self) -> &[(Cow<'static, str>, Outcome)] {
         &self.entries
     }
 
     /// The step names, in order.
-    pub fn names(&self) -> Vec<&'static str> {
-        self.entries.iter().map(|(n, _)| *n).collect()
+    pub fn names(&self) -> Vec<&str> {
+        self.entries.iter().map(|(n, _)| n.as_ref()).collect()
     }
 }
 

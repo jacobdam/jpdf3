@@ -13,6 +13,7 @@ mod macos;
 mod metrics;
 mod next_session;
 mod nightly;
+mod protected_tests;
 mod specs;
 mod steps;
 mod web;
@@ -27,6 +28,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
      | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
      | next-session [--from DIR] | status [--from DIR] | issue-lint [--from DIR] \
+     | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
      | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
 
 fn main() -> ExitCode {
@@ -257,6 +259,17 @@ fn main() -> ExitCode {
         (Some("arlington"), Some(_)) => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+        // specs/tooling/protected-tests.md: exit 1 = a manifest check or an entry failed.
+        (Some("protected-tests"), _) => {
+            let opts = match protected_tests::parse(args.get(1..).unwrap_or_default()) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("xtask: protected-tests: {e}\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            };
+            ExitCode::from(protected_tests::run(Path::new("."), &opts))
         }
         (Some("check-specs"), _) => {
             let known = match args.len() {
