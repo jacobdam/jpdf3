@@ -1679,25 +1679,44 @@ fn step2_main_red() {
     );
 }
 
-/// `nightly-jobs.json` for run `id`: (name, conclusion) per job.
-fn jobs(id: u64, j: &[(&str, &str)]) -> (&'static str, Option<String>) {
+/// `nightly-jobs.json` for run `id`: (name, conclusion) per job (job ids from 900), and the
+/// failure annotations' messages of the project-nightly job.
+fn jobs_with(id: u64, j: &[(&str, &str)], ann: &[&str]) -> (&'static str, Option<String>) {
     let list: Vec<String> = j
         .iter()
-        .map(|(n, c)| format!(r#"{{"name":{n:?},"conclusion":{c:?},"status":"completed"}}"#))
+        .enumerate()
+        .map(|(k, (n, c))| {
+            format!(
+                r#"{{"databaseId":{},"name":{n:?},"conclusion":{c:?},"status":"completed"}}"#,
+                k.saturating_add(900)
+            )
+        })
+        .collect();
+    let ann: Vec<String> = ann
+        .iter()
+        .map(|m| format!(r#"{{"annotation_level":"failure","message":{m:?},"path":".github"}}"#))
         .collect();
     (
         "nightly-jobs.json",
         Some(format!(
-            r#"{{"databaseId":{id},"jobs":[{}]}}"#,
-            list.join(",")
+            r#"{{"run":{{"databaseId":{id},"jobs":[{}]}},"annotations":[{}]}}"#,
+            list.join(","),
+            ann.join(",")
         )),
     )
 }
 
+const EXIT4: &str = "Process completed with exit code 4.";
+
+/// The same with project-nightly's exit-4 annotation.
+fn jobs(id: u64, j: &[(&str, &str)]) -> (&'static str, Option<String>) {
+    jobs_with(id, j, &[EXIT4])
+}
+
 #[test]
-fn step2_nightly_failing_only_in_its_nightly_job_is_not_main_red() {
-    // #638 (audit 0007 AC.108): a nightly whose only failed job is project-nightly (its
-    // findings, filed as issues) leaves main green; anything else stays main red.
+fn step2_nightly_failing_only_on_its_findings_is_not_main_red() {
+    // #638 (audit 0007 AC.108): a nightly whose only failed job is project-nightly, with exit 4
+    // (a failed limits case, filed as an issue), leaves main green; anything else stays red.
     let runs = |c: &str, e: &str| {
         set(
             "runs.json",
@@ -1730,10 +1749,19 @@ fn step2_nightly_failing_only_in_its_nightly_job_is_not_main_red() {
             "{event}"
         );
     }
+    // Other annotations (a warning, a step's own error line) don't matter.
+    let mut extra = jobs_with(20, &only, &[EXIT4]);
+    extra.1 = extra.1.map(|t| {
+        t.replace(
+            r#""annotations":["#,
+            r#""annotations":[{"annotation_level":"warning","message":"Process completed with exit code 1.","path":"x"},{"annotation_level":"failure","message":"limits case failed","path":"x"},"#,
+        )
+    });
+    assert_eq!(pick(&[runs("failure", "schedule"), extra]), "planner");
     let o = run_with(&[runs("failure", "schedule"), jobs(20, &only)]).unwrap();
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
-        out.contains("- nightly run 20 failed only in project-nightly (judge-verdict passed): not main red; its findings are filed as issues (step 5), and a failure that filed none is in gh run view 20 --log-failed\n"),
+        out.contains("- nightly run 20 failed only in project-nightly, with exit 4 (a failed limits case; judge-verdict passed): not main red; its findings are filed as issues (steps 4 and 5)\n"),
         "{out}"
     );
     let red = |c: &str, e: &str, j: &[(&str, &str)]| pick(&[runs(c, e), jobs(20, j)]);
@@ -1744,38 +1772,53 @@ fn step2_nightly_failing_only_in_its_nightly_job_is_not_main_red() {
     assert_eq!(red("failure", "push", &only), RED);
     assert_eq!(red("timed_out", "schedule", &only), RED);
     assert_eq!(red("startup_failure", "workflow_dispatch", &only), RED);
+    // The nightly's exit code: 1 (a tool failure), 75 (infrastructure), none shown, or 4 next
+    // to another one; a near miss of the message.
+    for ann in [
+        &["Process completed with exit code 1."][..],
+        &["Process completed with exit code 75."],
+        &[],
+        &[EXIT4, "Process completed with exit code 1."],
+        &["Process completed with exit code 4"],
+        &["Process completed with exit code 41."],
+    ] {
+        assert_eq!(
+            pick(&[runs("failure", "schedule"), jobs_with(20, &only, ann)]),
+            RED,
+            "{ann:?}"
+        );
+    }
+    // The exit-4 message at another level.
+    let mut notice = jobs(20, &only);
+    notice.1 = notice.1.map(|t| {
+        t.replace(
+            r#""annotation_level":"failure""#,
+            r#""annotation_level":"notice""#,
+        )
+    });
+    assert_eq!(pick(&[runs("failure", "schedule"), notice]), RED);
     // The verdict failed, is missing or doubled; the nightly job didn't fail but ended
-    // otherwise; another job failed or was cancelled; nothing failed at all.
+    // otherwise, or there are two; another job failed or was cancelled; nothing failed.
     let mut v = with(&[("project-nightly", "failure")]);
     v.retain(|(n, _)| *n != "judge-verdict");
     assert_eq!(red("failure", "schedule", &v), RED);
     let mut vf = v.clone();
     vf.push(("judge-verdict", "failure"));
     assert_eq!(red("failure", "schedule", &vf), RED);
-    assert_eq!(
-        red(
-            "failure",
-            "schedule",
-            &with(&[("project-nightly", "failure"), ("judge-verdict", "success")])
-        ),
-        RED
-    );
-    assert_eq!(
-        red(
-            "failure",
-            "schedule",
-            &with(&[("project-nightly", "timed_out")])
-        ),
-        RED
-    );
-    assert_eq!(
-        red(
-            "failure",
-            "schedule",
-            &with(&[("project-nightly", "cancelled")])
-        ),
-        RED
-    );
+    let two = with(&[("project-nightly", "failure"), ("judge-verdict", "success")]);
+    assert_eq!(red("failure", "schedule", &two), RED);
+    let twice = with(&[
+        ("project-nightly", "failure"),
+        ("project-nightly", "failure"),
+    ]);
+    assert_eq!(red("failure", "schedule", &twice), RED);
+    for c in ["timed_out", "cancelled", "success"] {
+        assert_eq!(
+            red("failure", "schedule", &with(&[("project-nightly", c)])),
+            RED,
+            "{c}"
+        );
+    }
     assert_eq!(red("failure", "schedule", &with(&[])), RED);
     for bad in ["failure", "cancelled", "timed_out", ""] {
         let mut j = only.clone();
@@ -1805,11 +1848,17 @@ fn step2_nightly_failing_only_in_its_nightly_job_is_not_main_red() {
     for bad in [
         "not json",
         "[]",
-        r#"{"jobs":[]}"#,
-        r#"{"databaseId":20}"#,
-        r#"{"databaseId":20,"jobs":{}}"#,
-        r#"{"databaseId":20,"jobs":[{"name":"policy"}]}"#,
-        r#"{"databaseId":20,"jobs":[{"name":"policy","conclusion":null}]}"#,
+        r#"{"databaseId":20,"jobs":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[]}}"#,
+        r#"{"run":{"jobs":[]},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":{}},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[{"name":"policy"}]},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[{"name":"policy","conclusion":null}]},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[{"name":"project-nightly","conclusion":"failure"}]},"annotations":[]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[]},"annotations":{}}"#,
+        r#"{"run":{"databaseId":20,"jobs":[]},"annotations":[{"message":"x"}]}"#,
+        r#"{"run":{"databaseId":20,"jobs":[]},"annotations":[{"annotation_level":"failure"}]}"#,
     ] {
         let got = pick(&[
             runs("failure", "schedule"),

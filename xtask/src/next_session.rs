@@ -412,12 +412,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         "run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event",
     )?;
     // Step 2 reads a failed nightly's jobs (#638); a broken `runs.json` fails later, in `choose`.
-    let nightly_jobs = match newest_run(&runs) {
-        Ok(Some(r)) if r.nightly_failure => {
-            Some(gh(&format!("run view {} --json databaseId,jobs", r.id))?)
-        }
-        _ => None,
-    };
+    let nightly_jobs = nightly_jobs_live(&runs, &mut |a: &str| gh(a))?;
     Ok(Inputs {
         feed,
         floor,
@@ -1288,19 +1283,74 @@ const NIGHTLY_JOB: &str = "project-nightly";
 /// The judge's verdict job (.github/workflows/ci.yml `name:`).
 const VERDICT_JOB: &str = "judge-verdict";
 
-/// Whether a failed nightly's jobs (`gh run view <id> --json databaseId,jobs`) show that only
-/// the nightly job failed: `judge-verdict` passed (exactly one such job), `project-nightly`
-/// failed, and every other job passed or was skipped (#638). Its findings are filed as issues
-/// (step 5), so main is not red. The file must be about run `id`.
+/// The annotation GitHub adds to a job whose step exited 4: in `cargo xtask nightly`, only a
+/// failed limits case, filed as an issue (specs/tooling/nightly.md item 10).
+const FINDINGS_EXIT: &str = "Process completed with exit code 4.";
+/// How that annotation starts for any exit code.
+const EXIT_ANNOTATION: &str = "Process completed with exit code ";
+
+/// Live input 22 (#638): for step 2's run when it is a failed nightly, its jobs
+/// (`run view <id> --json databaseId,jobs`) and the annotations of its one failed
+/// `project-nightly` job (`api …/check-runs/<job>/annotations`, `[]` without such a job), as
+/// `{"run":…,"annotations":…}`; `None` otherwise. A broken `runs.json` gives `None` here and
+/// fails in `choose`; broken `gh` output makes the input fail to parse there (exit 1).
+fn nightly_jobs_live(
+    runs: &str,
+    gh: &mut dyn FnMut(&str) -> Result<String, Error>,
+) -> Result<Option<String>, Error> {
+    let Ok(Some(r)) = newest_run(runs) else {
+        return Ok(None);
+    };
+    if !r.nightly_failure {
+        return Ok(None);
+    }
+    let run = gh(&format!("run view {} --json databaseId,jobs", r.id))?;
+    let job = json::parse(&run)
+        .ok()
+        .and_then(|v| nightly_job(&v).ok().flatten());
+    let annotations = match job {
+        Some(j) => gh(&format!(
+            "api repos/jacobdam/jpdf3/check-runs/{j}/annotations?per_page=100"
+        ))?,
+        None => "[]".to_owned(),
+    };
+    Ok(Some(format!(
+        "{{\"run\":{run},\"annotations\":{annotations}}}"
+    )))
+}
+
+/// The `databaseId` of the run's one `project-nightly` job when it concluded `failure`; `None`
+/// when there is no such job or more than one job of that name.
+fn nightly_job(run: &Value) -> Result<Option<u64>, String> {
+    let what = "nightly-jobs.json";
+    let mut found = Vec::new();
+    for j in list(field(run, "jobs", what)?, what)? {
+        if text(j, "name", what)? == NIGHTLY_JOB {
+            found.push((number(j, "databaseId", what)?, text(j, "conclusion", what)?));
+        }
+    }
+    Ok(match found.as_slice() {
+        [(id, "failure")] => Some(*id),
+        _ => None,
+    })
+}
+
+/// Whether a failed nightly failed only on its findings (#638): `judge-verdict` passed (exactly
+/// one such job), the one `project-nightly` job failed with exit 4 (a failure annotation
+/// [`FINDINGS_EXIT`], and no failure annotation naming another exit code), and every other job
+/// passed or was skipped. Its findings are filed as issues (steps 4 and 5), so main is not red.
+/// Exit 1 (a tool failure) and 75 (infrastructure) stay red. The input must be about run `id`.
 fn nightly_only(jobs_text: &str, id: u64) -> Result<bool, String> {
     let what = "nightly-jobs.json";
     let v = json::parse(jobs_text).map_err(|e| format!("{what}: {e}"))?;
-    let got = number(&v, "databaseId", what)?;
+    let run = field(&v, "run", what)?;
+    let got = number(run, "databaseId", what)?;
     if got != id {
         return Err(format!("{what}: run {got}, not step 2's run {id}"));
     }
-    let (mut verdicts, mut nightly_failed, mut other_failed) = (0usize, false, false);
-    for j in list(field(&v, "jobs", what)?, what)? {
+    let nightly = nightly_job(run)?;
+    let (mut verdicts, mut other_failed) = (0usize, false);
+    for j in list(field(run, "jobs", what)?, what)? {
         let name = text(j, "name", what)?;
         let conclusion = text(j, "conclusion", what)?;
         match name {
@@ -1308,11 +1358,23 @@ fn nightly_only(jobs_text: &str, id: u64) -> Result<bool, String> {
                 verdicts = verdicts.saturating_add(1);
                 other_failed |= conclusion != "success";
             }
-            NIGHTLY_JOB if conclusion == "failure" => nightly_failed = true,
+            NIGHTLY_JOB => {}
             _ => other_failed |= !matches!(conclusion, "success" | "skipped"),
         }
     }
-    Ok(verdicts == 1 && nightly_failed && !other_failed)
+    let (mut four, mut other_exit) = (false, false);
+    for a in list(field(&v, "annotations", what)?, what)? {
+        let level = text(a, "annotation_level", what)?;
+        let message = text(a, "message", what)?;
+        if level == "failure" && message.starts_with(EXIT_ANNOTATION) {
+            if message == FINDINGS_EXIT {
+                four = true;
+            } else {
+                other_exit = true;
+            }
+        }
+    }
+    Ok(verdicts == 1 && nightly.is_some() && four && !other_exit && !other_failed)
 }
 
 /// Step 2 (rule b): the red run, and the failed nightly that isn't main red (only its
@@ -2120,7 +2182,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     }
     if let Some(id) = nightly_red {
         notes.push(format!(
-            "nightly run {id} failed only in {NIGHTLY_JOB} ({VERDICT_JOB} passed): not main red; its findings are filed as issues (step 5), and a failure that filed none is in gh run view {id} --log-failed"
+            "nightly run {id} failed only in {NIGHTLY_JOB}, with exit 4 (a failed limits case; {VERDICT_JOB} passed): not main red; its findings are filed as issues (steps 4 and 5)"
         ));
     }
     if alarm.is_some() {
@@ -2775,6 +2837,64 @@ mod tests {
         ] {
             assert_eq!(record_work(other), Work::Other, "{other}");
         }
+    }
+
+    #[test]
+    fn nightly_jobs_fetched_live_only_for_a_failed_nightly() {
+        // #638 (PR #642 R1.3): which `gh` calls build input 22, and what they compose.
+        let run = |c: &str, e: &str| {
+            format!(
+                r#"[{{"databaseId":20,"status":"completed","conclusion":"{c}","event":"{e}"}},{{"databaseId":10,"status":"completed","conclusion":"success","event":"push"}}]"#
+            )
+        };
+        let view = r#"{"databaseId":20,"jobs":[{"databaseId":901,"name":"project-nightly","conclusion":"failure"},{"databaseId":902,"name":"judge-verdict","conclusion":"success"}]}"#;
+        let live = |runs: &str, view: &str| {
+            let mut calls = Vec::new();
+            let got = nightly_jobs_live(runs, &mut |a: &str| {
+                calls.push(a.to_owned());
+                Ok(if a.starts_with("run view") {
+                    view.to_owned()
+                } else {
+                    "[1]".to_owned()
+                })
+            });
+            (got.ok().flatten(), calls)
+        };
+        let (got, calls) = live(&run("failure", "schedule"), view);
+        assert_eq!(
+            calls,
+            [
+                "run view 20 --json databaseId,jobs",
+                "api repos/jacobdam/jpdf3/check-runs/901/annotations?per_page=100"
+            ]
+        );
+        assert_eq!(got, Some(format!(r#"{{"run":{view},"annotations":[1]}}"#)));
+        let (got, calls) = live(&run("failure", "workflow_dispatch"), view);
+        assert_eq!((got.is_some(), calls.len()), (true, 2));
+        // No failed project-nightly job: the run's jobs only, with no annotations.
+        let passed = view.replacen(r#""conclusion":"failure""#, r#""conclusion":"success""#, 1);
+        let (got, calls) = live(&run("failure", "schedule"), &passed);
+        assert_eq!(calls, ["run view 20 --json databaseId,jobs"]);
+        assert_eq!(got, Some(format!(r#"{{"run":{passed},"annotations":[]}}"#)));
+        let (got, calls) = live(&run("failure", "schedule"), "not json");
+        assert_eq!(
+            (got, calls.len()),
+            (Some(r#"{"run":not json,"annotations":[]}"#.to_owned()), 1)
+        );
+        // Not a failed nightly, or a broken runs.json: no call.
+        for runs in [
+            run("failure", "push"),
+            run("timed_out", "schedule"),
+            run("success", "schedule"),
+            "[]".to_owned(),
+            "not json".to_owned(),
+        ] {
+            let (got, calls) = live(&runs, view);
+            assert_eq!((got, calls.len()), (None, 0), "{runs}");
+        }
+        // A failed call fails the input.
+        let mut fail = |_: &str| Err(Error::Unknown("gh: offline".to_owned()));
+        assert!(nightly_jobs_live(&run("failure", "schedule"), &mut fail).is_err());
     }
 
     #[test]

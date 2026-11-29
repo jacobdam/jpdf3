@@ -95,7 +95,7 @@ Planner files dated today, the pick is `idle`.
   waits until 00:00 UTC. Since #478 an issue with an open `Depends on:` issue is not new
   (step 10's test), so a design ADR's tasks, filed with `Depends on: #<design issue>` when the
   window ends (ops/TICK.md §8 step 5), start no rerun until the ADR merges and closes that
-  issue. The owner accepted the cost of that filter (#478): a task stays new only while no
+  issue. The owner accepted #478, whose filter has this cost: a task stays new only while no
   Planner record is newer than its creation, so when a rerun for other issues runs after it
   is filed and before its dependency closes, it is not new again that day and waits for the
   next day's first Planner run (or a rerun that readies it while the dependency is open,
