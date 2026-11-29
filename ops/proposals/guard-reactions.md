@@ -3,7 +3,8 @@
 Status: proposed for #563 (ADR 0020 task 3), 2026-11-29. It changes `.claude/hooks/guard.py`,
 which is protected (CONSTITUTION 12), so the owner applies it with a signed commit. The exact
 diff is [`guard-reactions/guard.diff`](guard-reactions/guard.diff) (against main c323d13), and
-the test is [`guard-reactions/test-reactions.py`](guard-reactions/test-reactions.py) (ADR 0014).
+the test is [`guard-reactions/test-reactions.py`](guard-reactions/test-reactions.py) (ADR 0014),
+with its hand mutants in [`guard-reactions/mutants.py`](guard-reactions/mutants.py).
 
 ## Problem
 ADR 0020 invariant 4: a session that routes or handles an owner item adds 👀 (`eyes`) to a routed
@@ -18,7 +19,7 @@ gh api -X POST repos/jacobdam/jpdf3/pulls/comments/<id>/reactions -f content=eye
 ```
 
 The guard blocks all three today. `check_bash` treats any `gh api` call with a method or a field
-as a write, and blocks every write whose path matches `/(issues|pulls)(/|$)` or `/comments/`
+as a write, and blocks every write whose path matches `/(issues|pulls)(/|$)|/comments(/|$)|/reviews(/|$)`
 (`write issues/PRs/comments with gh issue|pr ... --body`), so that every text the agent writes on
 GitHub goes through `gh issue|pr` with the tag (CONSTITUTION 1, `check_gh_posts`). So sessions
 skip reactions (ADR 0020 Tasks, task 3: "Until then sessions skip reactions").
@@ -44,8 +45,9 @@ spaces, with optional spaces around it. Consequences:
   by `/`, so `jpdf3x` and `jpdf` fail).
 - The number is 1 to 19 digits without a leading zero (an issue number or a comment id; GitHub's
   ids are 64-bit, at most 19 digits).
-- `-F content=eyes` sends the string `eyes`, as `-f` does (gh's typed `-F` turns only
-  `true`/`false`/`null`/integers/`@file` into other values, and none of those match).
+- `-F content=eyes` sends the string `eyes`, as `-f` does (gh's typed `-F` turns `true`, `false`, `null`, integers and `@file` into other
+  values, and fills in the `{owner}`, `{repo}` and `{branch}` placeholders; `eyes` and `rocket`
+  are none of those).
 - The method must be explicit: `gh api` with a field defaults to POST, but ADR 0020's
   Verification lists the `-X POST` and `--method=POST` forms only; `--method POST` is the same
   flag with a space and is allowed and tested too.
@@ -103,7 +105,8 @@ Results on 2026-11-29 (macOS, `/usr/bin/python3` 3.9.6):
 | main's `.claude/hooks/guard.py` (c323d13) | 91 passed, 74 failed: every allow case fails (exit 2), every block case and the self-test pass |
 | the copy with `guard.diff` applied | 165 passed, 0 failed; its `--selftest` 222/222 in the test's tree |
 
-Hand mutants of the copy's pattern (14): `match` or `search` for `fullmatch`, the collapsed
+Hand mutants of the copy's pattern (`mutants.py`, 14 replacements, each a line of its
+`MUTANTS` list): `match` or `search` for `fullmatch`, the collapsed
 command for the raw one, any number with a leading zero or of any length, any content word,
 `pulls/<n>` added, `-X DELETE` added, any flag before `content=`, any field, `\s*` for the
 leading or the trailing ` *`. 13 are killed; one survives: any `owner/repo` for
@@ -125,7 +128,8 @@ against the copy: `0 failure(s), 112 table checks`, with and without `--skip-tim
    sessions only).
 3. `python3 -I .claude/hooks/guard.py --selftest` passes.
 4. `git mv ops/proposals/guard-reactions/test-reactions.py ops/protected-tests/guard-reactions/test-reactions.py`
-   and append to `ops/protected-tests/manifest.toml`:
+   (the file is committed as 100755, which `git mv` keeps: the runner starts each script
+   directly) and append to `ops/protected-tests/manifest.toml`:
 
    ```toml
    [[entry]]
@@ -133,11 +137,23 @@ against the copy: `0 failure(s), 112 table checks`, with and without `--skip-tim
    script = "guard-reactions/test-reactions.py"
    targets = [".claude/hooks/guard.py"]
    platforms = ["macos"]
-   tools = ["python3"]
+   tools = ["python=python3"]
    ```
-5. `cargo xtask protected-tests` passes on the Mac mini.
 
-Then the agent's part of #563 (filed as its own issue once this merges, ops/TICK.md §0): the
+   (`python=python3`, the form of #677's `rust-lexer-strip-guard` entry: the hook in
+   `.claude/settings.json` runs `python3`.)
+5. In `xtask/src/protected_tests/tests.rs`, `the_committed_manifest_passes_its_checks` counts the
+   committed entries: its `3 + <n>` grows by one, and its doc comment's count with it (`3 + 8`
+   becomes `3 + 9` on today's main; `3 + 12` if #677's three entries are applied first). In
+   `specs/tooling/protected-tests.md`, "The entries on main" counts this entry too and names it
+   (written by the proposal, not moved from an applied one).
+6. ADR 0014 invariant 5: replace this file's `Status:` line with one naming the applying commit
+   and the manifest entry `guard-reactions`, and remove `guard-reactions/test-reactions.py` from
+   the links above (it moved); `guard.diff` and `mutants.py` stay as records.
+7. `cargo nextest run -p xtask --locked` passes, then `cargo xtask protected-tests` on the Mac
+   mini (the new entry passes with the rest).
+
+Then the agent's part of #563, filed as #708 (it gets `owner-todo` once this merges, ops/TICK.md §0): the
 ops/TICK.md §0 text that tells sessions to add 👀 to a routed item and 🚀 to a handled one with
 exactly these commands, and that "picked up" replies stay only for review bodies, which take no
 reaction (ADR 0020 Tasks, task 3).
