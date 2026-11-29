@@ -19,6 +19,9 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   `🤖 jpdf-agent` and goes inline: `--body "🤖 jpdf-agent ..."` (no `--body-file`, `--fill`
   or `gh api` for issues/comments). You share the owner's account; the tag is how the owner
   feed tells you apart, and the guard enforces it.
+- **Never add the `human` label** (ADR 0018). Only an owner interactive session adds it, to an
+  issue it files on the owner's behalf (CLAUDE.md), so the retro counts a `human` label added
+  within 60 s of a tagged issue's creation as an owner intervention.
 - **Never edit protected paths** (CONSTITUTION 12). Change protected files only by writing
   `ops/proposals/<topic>.md`.
 - **`owner-todo` means "the owner can act right now"** (owner, #172), never "needs the owner
@@ -229,9 +232,10 @@ f. **A leftover branch/worktree from a dead session** → resume it if valuable,
 g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 7 days; a product
    merge changes a path under `crates/`, `bindings/`, `apps/`, `fuzz/`, `tools/jpdf-cli/` or
    `tools/fsio/`, ADR 0011 §3) → §6.
-h. **RETRO session due** (7 days since the last one, or an incident since it: a revert on main,
-   a judge alarm, a milestone tag `mN` (a gate passed), ≥ 3 issues labeled `blocked` (that still
-   carry it); main red
+h. **RETRO session due** (daily, ADR 0018 clause 2: no retro record, a `docs/retros/NNNN.md`
+   added on main, is dated today (UTC, its commit's `%ct` day), or an incident since the newest
+   one, on a day that has one too: a revert on main, a judge alarm, a milestone tag `mN` (a gate
+   passed), ≥ 3 issues labeled `blocked` (that still carry it); main red
    > 2 sessions ends in a revert) → §7.
 i. **A `ready` issue in the current milestone** (the lowest open `M<n>`) with every issue on its
    `Depends on:` line closed (a line that starts with `Depends on:`, after optional `**`; the
@@ -620,6 +624,7 @@ session.
   - `#A closed`, `#A and #B closed` or `#A or #B closed` (issue numbers; closed as completed,
     §9 step 1a);
   - `milestone Mn is current` (`Mn` is the lowest open `M<n>`, as rule i reads it);
+  - `work mix ≥ 70%` (a budget deferral, §9 step 4a; ADR 0018);
   - free text, which the Planner judges (`the PR that adds the image-decode caller`,
     `a retro finds an issue group the Planner missed`).
 
@@ -636,9 +641,9 @@ session.
   pick or a failure of `cargo xtask next-session` seen in live use (not work that measures,
   logs or reports such events); (3) it is `crash` or `security` (rule d and ADR 0009; a latent
   high goes in the milestone where its path appears, `deferred`, rule d's latent-high line);
-  (4) it is an owner pick for that milestone (below); or (6) a `Pulled from Ops:` comment (a
-  tagged comment by `jacobdam`, §9 step 2) holds it there. (Term 5, ADR 0018 clause 4's `stall`
-  issues, is added here by #480.)
+  (4) it is an owner pick for that milestone (below); (5) it is labeled `stall` (a retro's
+  diagnosis of a stall, §7 step 2, ADR 0018 clause 4); or (6) a `Pulled from Ops:` comment (a
+  tagged comment by `jacobdam`, §9 step 2) holds it there.
   **A strict-list subject** (§4 Lanes: the guard, the owner feed, `ops/proposals/`, the judge,
   the review rules) **chooses no milestone**: such an issue goes to `Ops` unless a term holds,
   and its PR is in the strict lane wherever the issue sits (§4 Lanes). Moving it changes when it
@@ -707,51 +712,107 @@ session.
   except a pick that §9 step 1a moved under ADR 0009 (term 3) with a comment naming the pick.
 - **Record:** write `docs/audits/NNNN.md`.
 
-## 7. RETRO session (process, not product)
+## 7. RETRO session (process, not product; daily, ADR 0018)
+The retro's target is R13 (PLAN.md's opening: people step in only at milestone checkpoints);
+quality is its floor (ADR 0018 clause 1). It runs daily (§2 rule h) and has a weekly part.
+Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Kind: weekly` or
+`Kind: incident`, line 3 `Period: YYYY-MM-DD..YYYY-MM-DD` (UTC days, both inclusive) or
+`Period: none` (ADR 0018 clause 6).
+- **The period** ends yesterday (UTC). A daily retro's starts the day after the newest dated
+  `Period:` end of any kind. The retro is **weekly** when its period's last day is 7 or more UTC
+  days after the last day of the newest weekly record's period; a weekly period starts the day
+  after that record's `Period:` end (it overlaps the daily periods on purpose). A record with no
+  `Kind:` line (retros 0001–0003) counts as weekly, with its period's last day the UTC day
+  before its commit. An incident retro on a day that already has a retro (its period would start
+  after yesterday) writes `Kind: incident` and `Period: none`, reports today so far for the
+  incident only, and is skipped by both lookups; an incident retro whose period is not empty is
+  an ordinary daily or weekly one.
+- **Every rule that counts retros** (ADR 0011 §5's area cycle, §6's "two retros in a row", the
+  Success checks of ADR 0011 and ADR 0012) counts weekly records only.
+
 0. File the retro's issue (title `Retro NNNN: …`, label `retro`), claim it (§3 step 1) and draft
    its PR with `Closes #<issue>` early: while that PR is open, `cargo xtask next-session` doesn't
    pick `retro due` again (#282).
-1. Gather numbers from the last period: merged PRs, sessions (`ops/logs/index.tsv`), PRs needing
-   more than 1 fix round, reverts, reopened issues, review rejections by reason, top failing CI
-   checks, flaky tests, infra failures, blocked issues and their age, sessions per task vs
-   estimate, judge metric trends, UX scores. Review convergence (ADR 0010): review rounds per PR
-   (median, share that reached the cap or the final check), regrades per PR and how many the
-   next reviewer overturned; and re-read every issue deferred from a review since the last retro:
-   count the ones that were real bugs that should have blocked their merge. For each issue under
-   `## Deferred without a condition` in `ops/QUEUE.md` (§9 step 1a), post its `Undefer when:`
-   line (§5) or, if its reason no longer holds, remove `deferred`, each with a comment.
+1. **Every daily or weekly retro** (an incident record with `Period: none` reports today so far
+   for the incident only) answers, with numbers for its period (and, for trends, each of the 7 UTC days
+   ending on its last day), ADR 0018's three questions, defined in its "The three questions"
+   section:
+   - *is the product moving:* the current milestone's open count at the end of each day, the
+     issues filed into, moved into, moved out of and closed in it, the forecast finish date, the
+     product share of merges;
+   - *where did sessions go:* every `ops/logs/index.tsv` row in its class (unknown, idle,
+     rework, records, product, process), idle hours, and idle hours with work waiting;
+   - *where did the owner step in:* the owner interventions by kind, the exempt kinds (a rule
+     leaves them to the owner, or a milestone checkpoint) counted apart; the target for the rest
+     is 0;
+   - the **skip-label table:** for `deferred`, `blocked` and `owner-todo`, the open count and
+     each issue's age; each deferral's `Undefer when:` condition (§5), whether it holds, and
+     whether it is stale (it holds now and already held at the newest Planner record);
+   - the **floor:** the judge verdict on main, audit findings `sev:high` or worse since the last
+     retro, and reverts. No action item may lower it (relax a gate, a review rule or a limit).
+
    `git fetch`, then `cargo xtask metrics --index <main checkout>/ops/logs/index.tsv` prints the
-   throughput, review-round, stuck and audit/retro-lag numbers (specs/tooling/metrics.md); count
-   the rest by hand. Refresh the metrics dashboard's snapshot in the retro PR:
-   `cargo xtask dashboard --index <main checkout>/ops/logs/index.tsv` rewrites
-   `ops/metrics/dashboard.json` (specs/tooling/dashboard.md).
-2. Write `docs/retros/NNNN.md`:
-   - what went well/badly, each with a number
-   - top 3 root causes (5-whys)
-   - **≤ 3 action items**, each with a concrete change and a measurable success check
-   - a verdict on the previous retro's items (**keep / revert / extend**)
-3. **Curate `ops/LESSONS.md`** (keep ≤ 60 entries): merge duplicates, delete stale ones, and
-   promote any lesson that recurred 3+ times into this file, a template or an ADR (then remove
-   it from LESSONS). Fold the lines of every pending lesson file still in `ops/lessons/pending/`
-   (all but its `README.md`) into LESSONS, or drop a stale one, and delete the file; skip a file
-   that an open agent PR already deletes (`git diff --name-status
-   origin/main...origin/<branch> -- ops/lessons/pending/`), as §5 does.
-4. **Allowed changes:** this file (ops/TICK.md), task sizing, xtask tooling, templates,
-   reviewer/worker prompt wording, PLAN task order, and the AUTOMATION.md lines that light-lane
-   PRs since the last retro listed as `AUTOMATION.md now false:` (ADR 0012 §1); **rewrite every
-   such line**. Report the `Ops` milestone's open count, the part of it whose subject is on the
-   strict list (§4 Lanes; ADR 0019), and the change of each since the last retro; over
-   40 open, close the issues that are no longer true, with a comment. Count the light-lane PRs'
-   rounds, caps and final checks by hand from their `Lane:` lines and review headers (`cargo
-   xtask metrics` counts the strict cap and final check only, until #328), and the issue groups
-   the Planner missed (a chain of 3 or more follow-ups, or 5 or more open issues on one
-   subsystem, with no `design` issue within 7 days of forming): one or more means #247's area
-   threshold is due, so ask the Planner to move it into the current milestone (ADR 0012 §3). Protected files → `ops/proposals/` only.
-5. Add a **weekly digest** issue (title `Digest YYYY-Www`, label `digest`):
-   - progress per milestone and a forecast finish date (trailing 4-week rate; flag a slip > 25%)
-   - metric trends and the retro summary
-   - ADRs, proposals and `owner-todo` items
-   - usage per merged PR
+   numbers it has (specs/tooling/metrics.md); count the rest by hand from `index.tsv`, the
+   journals and the issue list, and say which were counted by hand (ADR 0018 tasks 3–5 add them
+   to `metrics`).
+2. **Stalls are issues** (ADR 0018 clause 4). Each stall found (idle hours with work waiting, a
+   stale skip label, an owner intervention that isn't exempt) gets one `discovery` issue labeled
+   `stall`, in the current milestone (§5 Discoveries term 5), without `ready`, holding the
+   diagnosis only: the numbers and the rule that was missing or wrong, no fix. One open `stall`
+   issue per cause: a retro that sees a cause again comments on its open issue instead of filing
+   a second.
+3. **The retro never gates or orders work** (ADR 0018 clause 3, P7). On any issue or PR other
+   than its own (its `retro` issue and PR with the `retro`, `in-progress` and parking
+   `owner-todo` labels, and the issues it files, labeled and placed when filed), it adds or
+   removes no label, moves no issue between milestones, doesn't edit `ops/QUEUE.md` and doesn't
+   reorder PLAN.md's tasks. A label change or an order it wants goes into a `stall` issue or an
+   action item addressed to the Planner (ADR 0012 §2: "a retro asks for it"). For each issue under
+   `## Deferred without a condition` in `ops/QUEUE.md` (§9 step 1a), post its `Undefer when:`
+   line (§5) in a tagged comment; if its reason no longer holds, say so in a `stall` issue for
+   the Planner, and leave the label.
+4. **Action items** (ADR 0018 clause 5): an action item is one merged process change with a
+   success check on a named number. Its window is the 7 UTC days after its merge day (the merge
+   day is not in it); the first retro whose period ends on or after the window's last day gives
+   its verdict (**keep / revert / extend**) from the window's numbers, and a revert is that
+   retro's change. At most **3 items are under measurement** at any time, and no two share a
+   success number; a retro may land new items on any day within that. An item is extended at
+   most once (a new 7-day window, the same slot); at its second verdict it is kept or reverted.
+   The record lists every item under measurement with its window and number.
+   **Allowed changes:** this file (ops/TICK.md), task sizing, xtask tooling, templates,
+   reviewer/worker prompt wording, and the AUTOMATION.md lines that light-lane PRs since the
+   last retro listed as `AUTOMATION.md now false:` (ADR 0012 §1); **rewrite every such line**.
+   Protected files → `ops/proposals/` only.
+5. **Weekly part** (only a weekly retro; ADR 0018 clause 6), in the same record:
+   - review convergence (ADR 0010): review rounds per PR (median, share that reached the cap or
+     the final check), regrades per PR and how many the next reviewer overturned; re-read every
+     issue deferred from a review since the last weekly retro and count the ones that were real
+     bugs that should have blocked their merge. `cargo xtask metrics` prints the throughput,
+     review-round, stuck and audit/retro-lag numbers. Count the light-lane PRs' rounds, caps
+     and final checks by hand from their `Lane:` lines and review headers (`cargo xtask
+     metrics` counts the strict cap and final check only, until #328);
+   - the other inputs of AUTOMATION.md §11: reopened issues, review rejections by reason, top
+     failing CI checks, flaky tests, infra failures, blocked issues and their age, sessions per
+     task vs estimate, judge metric trends, UX scores and the mutation score;
+   - what went well and badly, each with a number, and the top 3 root causes (5-whys);
+   - refresh the metrics dashboard's snapshot in the retro PR: `cargo xtask dashboard --index
+     <main checkout>/ops/logs/index.tsv` rewrites `ops/metrics/dashboard.json`
+     (specs/tooling/dashboard.md);
+   - **curate `ops/LESSONS.md`** (keep ≤ 60 entries): merge duplicates, delete stale ones, and
+     promote any lesson that recurred 3+ times into this file, a template or an ADR (then remove
+     it from LESSONS). Fold the lines of every pending lesson file still in
+     `ops/lessons/pending/` (all but its `README.md`) into LESSONS, or drop a stale one, and
+     delete the file; skip a file that an open agent PR already deletes (`git diff
+     --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), as §5 does;
+   - report the `Ops` milestone's open count, the part of it whose subject is on the strict
+     list (§4 Lanes; ADR 0019), and the change of each since the last weekly retro; over 40
+     open, close the issues that are no longer true, with a comment. Count the issue groups the
+     Planner missed (a chain of 3 or more follow-ups, or 5 or more open issues on one subsystem,
+     with no `design` issue within 7 days of forming): one or more means #247's area threshold
+     is due, so ask the Planner to move it into the current milestone (ADR 0012 §3);
+   - add a **weekly digest** issue (title `Digest YYYY-Www`, label `digest`): progress per
+     milestone and a forecast finish date (trailing 4-week rate; flag a slip > 25%), metric
+     trends and the retro summary, ADRs, proposals and `owner-todo` items, and usage per merged
+     PR.
 
 ## 8. DESIGN: TECHNICAL session (ADR 0011 §1, §5, §6; no new code)
 Picked by §2: a PR labeled `needs-design` (escalated by §4 step 6), else a `ready` issue labeled
@@ -978,6 +1039,8 @@ gate them.
      longer hold, post a new condition that names what replaced it, or list the issue under
      `## Deferred without a condition` (below);
    - `milestone Mn is current`: `Mn` is the lowest open `M<n>`;
+   - `work mix ≥ 70%`: this run's brief's `work mix:` note reads `<c> of the last 20 sessions
+     on milestone work (<p>%; budget 70%)` with `<p>` 70 or more; `not measured` doesn't hold;
    - free text: your judgement from GitHub and main; when unsure, it doesn't hold. A
      condition that waits for the owner (an owner issue's "the owner decides") holds only
      once the owner says so in an untagged comment.
@@ -995,7 +1058,7 @@ gate them.
    post a tagged comment that ends with one, taken from the deferral comment's text (or from
    the issue body when the label came without a comment). If that text names no condition,
    leave the label and list the issue in `ops/QUEUE.md` under `## Deferred without a
-   condition` for the next retro (§7 step 1).
+   condition` for the next retro (§7 step 3).
 
    **Latent highs** (ADR 0009, owner #466): for each `deferred` issue labeled `sev:critical` or
    `sev:high` whose condition doesn't hold, check that its body or a comment names the missing
@@ -1062,7 +1125,8 @@ gate them.
    those milestones (it closes after them), and an issue that can't be done in this milestone
    (it needs a later milestone's work) moves to that milestone; say why in a comment. A
    process-area issue in the current milestone that none of §5's Discoveries terms keeps there
-   moves to `Ops` (ADR 0012 §2, ADR 0019 clause 1; P9).
+   moves to `Ops` (ADR 0012 §2, ADR 0019 clause 1; P9); an issue labeled `stall` never moves
+   there (term 5, ADR 0018 clause 4).
    **Owner picks and pulls stay** (ADR 0019 clauses 3 and 4): no move of this step (the move to
    `Ops`, the milestone moves) takes an owner pick out of its milestone, or an issue that a
    `Pulled from Ops:` comment by `jacobdam` holds (term 6) while no newer owner statement moved
@@ -1255,9 +1319,10 @@ gate them.
    row) and the journeys, each sized by §0 and given its product `area:` label from
    `ops/areas.toml` (until #308 creates the labels there are none, and step 10 doesn't reorder),
    and ready the ones step 2 allows. You may move process issues (not an owner pick or one a
-   `Pulled from Ops:` comment holds, step 2) to a later milestone or label them `deferred`,
-   with a comment saying why that ends with its `Undefer when:` line (§5); never close one for
-   the budget.
+   `Pulled from Ops:` comment holds, step 2, and not one labeled `stall`, which stays in the
+   current milestone, §5 term 5) to a later milestone or label them `deferred`,
+   with a comment saying why that ends with the line `Undefer when: work mix ≥ 70%` (§5, ADR
+   0018); never close one for the budget.
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
    (the scheduler's step 8 reads it from main), a `Planned:` line with the date, the ready list
    in step 10's order (lowest number first, dependencies closed; product issues first while the

@@ -244,7 +244,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
 - **Decided in:** ADR 0019 (amending ADR 0012 §2).
 - **Enforced by:** the Planner's ops/TICK.md §9 step 2 on every run (ADR 0019 task 1); the
-  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 4);
+  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
 - **Reviewers check:** a TICK passage that files issues or moves them between milestones keeps
   clause 1's terms and adds none without an ADR; it doesn't file a strict-list follow-up in a

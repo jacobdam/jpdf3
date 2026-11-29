@@ -77,13 +77,15 @@ fn ready(n: u64, m: &str, l: &[&str], body: &str) -> String {
     )
 }
 
-// Times (Unix seconds): now is 2026-11-24T06:00:00Z; the last audit record is a day old, the
-// last retro record two days old.
+// Times (Unix seconds): now is 2026-11-24T06:00:00Z; the last audit record is 2 hours old, the
+// last retro record 4 hours old (2026-11-24T02:00:00Z), so both are dated today (UTC) and the
+// daily retro (ADR 0018 clause 2) is not due.
 const NOW: i64 = 1_795_500_000;
 const DAY: i64 = 86_400;
 const WEEK: i64 = 7 * DAY;
-const AUDIT_T: i64 = NOW - DAY;
-const RETRO_T: i64 = NOW - 2 * DAY;
+const AUDIT_T: i64 = NOW - 2 * HOUR;
+const RETRO_T: i64 = NOW - 4 * HOUR;
+const HOUR: i64 = 3600;
 const ROOT_T: i64 = 1_795_000_000;
 
 /// One commit of `main-log.txt` (`--format=commit %H %ct %s --name-status`).
@@ -269,14 +271,14 @@ fn base() -> Vec<(&'static str, String)> {
                     187,
                     &[
                         labeled("ready", "2026-11-20T00:00:00Z"),
-                        labeled("blocked", "2026-11-23T10:00:00Z")
+                        labeled("blocked", "2026-11-24T03:00:00Z")
                     ]
                 ),
-                blocked_issue(188, &[labeled("blocked", "2026-11-22T06:00:01Z")]),
+                blocked_issue(188, &[labeled("blocked", "2026-11-24T02:00:01Z")]),
                 blocked_issue(
                     189,
                     &[
-                        labeled("blocked", "2026-11-22T06:00:00Z"),
+                        labeled("blocked", "2026-11-24T02:00:00Z"),
                         r#"{"event":"commented","created_at":"2026-11-23T00:00:00Z"}"#.to_owned()
                     ]
                 )
@@ -2708,14 +2710,14 @@ fn step7_slot_in_flight() {
         "audit due"
     );
 
-    // The retro: due 7 days after its record (the audit record stays newer).
-    let now = set("now.txt", format!("{}\n", RETRO_T + WEEK));
+    // The retro: due on a later UTC day than its record (the audit record stays newer).
+    let now = set("now.txt", format!("{}\n", RETRO_T + 2 * DAY));
     let log = set(
         "main-log.txt",
         [
             commit(
                 104,
-                RETRO_T + WEEK - 10,
+                RETRO_T + 2 * DAY - 10,
                 "Audit",
                 &[("A", "docs/audits/0006.md")],
             ),
@@ -2780,7 +2782,7 @@ fn step7_slot_in_flight() {
     );
     assert!(
         out.contains(&format!(
-            "- retro due (8 days since {:07x}) but PR #411 is open for it: not picked\n",
+            "- retro due (no retro record dated 2026-11-30 (newest: {:07x}, 2026-11-24)) but PR #411 is open for it: not picked\n",
             103
         )),
         "{out}"
@@ -2811,37 +2813,28 @@ fn step7_slot_in_flight() {
 #[test]
 fn step7_audit_records_and_age() {
     let at = |t: i64| set("now.txt", format!("{}\n", t));
-    // Seven days after the audit record, with a retro record 2 days newer (so no retro).
-    let log = set(
-        "main-log.txt",
-        [
-            commit(
-                103,
-                AUDIT_T + 2 * DAY,
-                "Retro",
-                &[("A", "docs/retros/0001.md")],
-            ),
+    // Seven days after the audit record, with a retro record dated the same UTC day as now (so
+    // no retro, ADR 0018 clause 2).
+    let log = |now: i64| {
+        retro_log_first(
+            commit(103, now - 5, "Retro", &[("A", "docs/retros/0001.md")]),
             commit(104, AUDIT_T, "Audit", &[("A", "docs/audits/0006.md")]),
-            commit(
-                101,
-                ROOT_T,
-                "Add plan",
-                &[("A", "PLAN.md"), ("A", "docs/PRODUCT.md")],
-            ),
-        ]
-        .concat(),
-    );
-    // AUDIT_T + WEEK - 1 is 2026-11-30T05:59:59Z: a Planner record of 2026-11-29 keeps step 8's
+        )
+    };
+    // AUDIT_T + WEEK - 1 is 2026-12-01T03:59:59Z: a Planner record of 2026-11-29 keeps step 8's
     // 7-day trigger off, so nothing applies.
     let planned = set(
         "records.txt",
         records(&[("ops/journal/2026-11-29/0000-p.md", "- Session: planner")]),
     );
     assert_eq!(
-        pick(&[at(AUDIT_T + WEEK - 1), log.clone(), planned]),
+        pick(&[at(AUDIT_T + WEEK - 1), log(AUDIT_T + WEEK - 1), planned]),
         "planner"
     );
-    assert_eq!(pick(&[at(AUDIT_T + WEEK), log]), "audit due");
+    assert_eq!(
+        pick(&[at(AUDIT_T + WEEK), log(AUDIT_T + WEEK)]),
+        "audit due"
+    );
     // No audit record at all.
     let no_audit = |files: &[(&str, &str)]| {
         let log = [
@@ -2874,34 +2867,56 @@ fn step7_audit_records_and_age() {
     assert_eq!(no_audit(&[("A", "docs/audits/0007.md")]), "planner");
 }
 
+/// 2026-11-29T00:00:00Z, the start of a UTC day (ADR 0018 Verification).
+const DAY_START: i64 = NOW + 4 * DAY + 18 * HOUR;
+
+/// A log of these two commits, newest first, on top of the root.
+fn retro_log_first(newest: String, next: String) -> (&'static str, Option<String>) {
+    let root = commit(
+        101,
+        ROOT_T,
+        "Add plan",
+        &[("A", "PLAN.md"), ("A", "docs/PRODUCT.md")],
+    );
+    set("main-log.txt", [newest, next, root].concat())
+}
+
+/// A log whose newest commits are an audit record at `audit` and a retro record at `retro`.
+fn retro_log(audit: i64, retro: i64) -> (&'static str, Option<String>) {
+    retro_log_first(
+        commit(104, audit, "Audit", &[("A", "docs/audits/0006.md")]),
+        commit(103, retro, "Retro", &[("A", "docs/retros/0001.md")]),
+    )
+}
+
 #[test]
 fn step7_retro() {
-    // No incident and 2 days: nothing. Seven days after the retro record (the audit record
-    // stays newer, so the audit isn't due).
+    // Rule h is daily (ADR 0018 clause 2): due when no retro record is dated today (UTC). The
+    // audit record stays newer, so the audit isn't due.
     let at = |t: i64| set("now.txt", format!("{}\n", t));
-    let log_at = |audit: i64| {
-        let log = [
-            commit(104, audit, "Audit", &[("A", "docs/audits/0006.md")]),
-            commit(103, RETRO_T, "Retro", &[("A", "docs/retros/0001.md")]),
-            commit(
-                101,
-                ROOT_T,
-                "Add plan",
-                &[("A", "PLAN.md"), ("A", "docs/PRODUCT.md")],
-            ),
-        ]
-        .concat();
-        set("main-log.txt", log)
-    };
-    assert_eq!(
-        pick(&[at(RETRO_T + WEEK - 1), log_at(RETRO_T + WEEK - 10)]),
-        "planner"
+    let day = |now: i64, retro: i64| pick(&[at(now), retro_log(now - 10, retro)]);
+    // The UTC-day boundary: a record one second before midnight is yesterday's (due); one at
+    // midnight is today's (not). A 24-hour age would call both not due.
+    assert_eq!(day(DAY_START, DAY_START - 1), "retro due");
+    assert_eq!(day(DAY_START, DAY_START), "planner");
+    // A record on another UTC day 30 minutes ago is due; one 23 hours old on the same day is not.
+    assert_eq!(day(DAY_START + 1800, DAY_START - 1800), "retro due");
+    assert_eq!(day(DAY_START + 23 * HOUR, DAY_START), "planner");
+    assert_eq!(day(DAY_START + DAY - 1, DAY_START), "planner");
+    assert_eq!(day(DAY_START + DAY, DAY_START), "retro due");
+    // A record dated after now (clock skew) is not before today: not due.
+    assert_eq!(day(DAY_START, DAY_START + DAY), "planner");
+    // The reason names the day and the newest record.
+    let o = run_with(&[at(DAY_START), retro_log(DAY_START - 10, DAY_START - 1)]).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains(&format!(
+            "Rule: h (retro due: no retro record dated 2026-11-29 (newest: {:07x}, 2026-11-28))\n",
+            103
+        )),
+        "{out}"
     );
-    assert_eq!(
-        pick(&[at(RETRO_T + WEEK), log_at(RETRO_T + WEEK - 10)]),
-        "retro due"
-    );
-    // No retro record: seven days after the first commit.
+    // No retro record: due at once, the first commit's age doesn't matter.
     let no_retro = |now: i64| {
         let log = [
             commit(104, now - 10, "Audit", &[("A", "docs/audits/0006.md")]),
@@ -2914,21 +2929,76 @@ fn step7_retro() {
         ]
         .concat();
         // The base's tag and blocked events would be incidents since the first commit.
-        pick(&[
+        vec![
             at(now),
             set("main-log.txt", log),
             set("tags.txt", String::new()),
             set("blocked.json", "[]".to_owned()),
-        ])
+        ]
     };
-    assert_eq!(no_retro(ROOT_T + WEEK - 1), "planner");
-    assert_eq!(no_retro(ROOT_T + WEEK), "retro due");
+    assert_eq!(pick(&no_retro(ROOT_T + 60)), "retro due");
+    let o = run_with(&no_retro(ROOT_T + 60)).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains("Rule: h (retro due: no retro record on origin/main)\n"),
+        "{out}"
+    );
     // An audit due comes first.
     assert_eq!(pick(&[at(AUDIT_T + WEEK)]), "audit due");
 }
 
+/// ADR 0018 Verification: "today" is the UTC day of `now`, never the local clock's. The Mac
+/// mini runs at +07:00, where 2026-11-28T23:59:59Z and 2026-11-29T00:00:00Z are both
+/// 2026-11-29: the same fixtures give the same picks under a +07:00 and a -10:00 `TZ`.
+#[test]
+fn step7_retro_day_ignores_tz() {
+    for tz in ["Asia/Ho_Chi_Minh", "Pacific/Honolulu", "UTC"] {
+        for (retro, want) in [(DAY_START - 1, "retro due"), (DAY_START, "planner")] {
+            let dir = fixture_dir(&[
+                set("now.txt", format!("{DAY_START}\n")),
+                retro_log(DAY_START - 10, retro),
+            ])
+            .unwrap();
+            let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+                .args(["next-session", "--from", &dir.to_string_lossy()])
+                .env("TZ", tz)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert_eq!(
+                out.lines().next(),
+                Some(want),
+                "TZ={tz} retro={retro}: {out}"
+            );
+        }
+    }
+}
+
+/// Step 7 comes before step 8 (ADR 0018 clause 2): on a day both are due (no retro record
+/// today, no Planner record in 7 days), the retro runs first.
+#[test]
+fn step7_retro_before_step8() {
+    let both = |records: &str| {
+        pick(&[
+            set("now.txt", format!("{DAY_START}\n")),
+            retro_log(DAY_START - 10, DAY_START - 1),
+            set("records.txt", records.to_owned()),
+        ])
+    };
+    assert_eq!(both(""), "retro due");
+    // The near miss: a retro record today leaves step 8's Planner due.
+    let planner_only = pick(&[
+        set("now.txt", format!("{DAY_START}\n")),
+        retro_log(DAY_START - 10, DAY_START),
+        set("records.txt", String::new()),
+    ]);
+    assert_eq!(planner_only, "planner due");
+}
+
 #[test]
 fn step7_retro_incidents() {
+    // The base's retro record is dated today (02:00Z), so each incident below falls on a day that
+    // already has a record: still due (ADR 0018 clause 2, today's terms).
     // A revert after the retro record (the base has one before it).
     let rev = |subject: &str| pick(&[log_with(&[commit(120, NOW - 60, subject, &[])])]);
     assert_eq!(rev("Revert \"feature\" (#10) (#11)"), "retro due");
@@ -3340,10 +3410,12 @@ fn step8_planner_due_after_7_days() {
     // The window moves with the clock: at the last second of 2026-11-24 the 2026-11-18 record
     // still counts; at the next midnight it is 7 days old.
     let midnight = 1_795_564_800; // 2026-11-25T00:00:00Z
+    // A retro record dated `now` keeps step 7's daily retro off (ADR 0018 clause 2).
     let at = |now: i64| {
         pick(&[
             set("records.txt", records(&[(&d6, "- Session: planner")])),
             set("now.txt", format!("{now}\n")),
+            retro_log(now, now),
         ])
     };
     assert_eq!(at(midnight - 1), "planner");

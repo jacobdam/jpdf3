@@ -111,7 +111,7 @@ Root causes (5 whys, short):
   the brief, which it reads as data, so it may ignore it. The author's triage (rules 3 and 4) is
   the backstop.
 
-## Success check (next retro, then the one after; computed in TICK §7 step 1)
+## Success check (next retro, then the one after; computed in TICK §7 step 5, the weekly part)
 - Over the next 10 merged PRs: no PR has more than 5 reviews (4 rounds + final check) without an owner comment; median
   rounds ≤ 3; at most 2 of 10 reach the cap.
 - Every deferred finding has an issue, and every regrade went to a reviewer. Regrades the next
