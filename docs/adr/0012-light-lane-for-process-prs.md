@@ -113,7 +113,7 @@ other. Retros report the `Ops` count and its growth.
   group of related issues it sees (a follow-up chain of 3 or more, or 5 or more open issues on
   one subsystem), listing the group in its body. The mechanical area threshold (§4: the
   threshold, both replays, `design-pending`, the per-area bound) and the Gardener wait (task 4
-  part 3, #247): they are built when a retro finds a group the Planner missed for 7 days (TICK §7 step 4 counts
+  part 3, #247): they are built when a retro finds a group the Planner missed for 7 days (TICK §7 step 5 counts
   them: a chain of 3 or more follow-ups, or 5 or more open issues on one subsystem, with no
   `design` issue filed within 7 days of the group forming).
 - **§9, tasks.** Task 4 part 2 (#308: `area:`/`origin:` labels, the filing rule, per-area

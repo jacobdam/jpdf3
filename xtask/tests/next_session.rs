@@ -2899,7 +2899,7 @@ fn step7_retro() {
     // midnight is today's (not). A 24-hour age would call both not due.
     assert_eq!(day(DAY_START, DAY_START - 1), "retro due");
     assert_eq!(day(DAY_START, DAY_START), "planner");
-    // A record on another UTC day 1 hour ago is due; one 23 hours old on the same day is not.
+    // A record on another UTC day 30 minutes ago is due; one 23 hours old on the same day is not.
     assert_eq!(day(DAY_START + 1800, DAY_START - 1800), "retro due");
     assert_eq!(day(DAY_START + 23 * HOUR, DAY_START), "planner");
     assert_eq!(day(DAY_START + DAY - 1, DAY_START), "planner");

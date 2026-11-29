@@ -728,8 +728,7 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
   incident only, and is skipped by both lookups; an incident retro whose period is not empty is
   an ordinary daily or weekly one.
 - **Every rule that counts retros** (ADR 0011 §5's area cycle, §6's "two retros in a row", the
-  Success checks of ADR 0011 and ADR 0012, "the next retro" of ADR 0012) counts weekly records
-  only.
+  Success checks of ADR 0011 and ADR 0012) counts weekly records only.
 
 0. File the retro's issue (title `Retro NNNN: …`, label `retro`), claim it (§3 step 1) and draft
    its PR with `Closes #<issue>` early: while that PR is open, `cargo xtask next-session` doesn't
@@ -791,6 +790,9 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      review-round, stuck and audit/retro-lag numbers. Count the light-lane PRs' rounds, caps
      and final checks by hand from their `Lane:` lines and review headers (`cargo xtask
      metrics` counts the strict cap and final check only, until #328);
+   - the other inputs of AUTOMATION.md §11: reopened issues, review rejections by reason, top
+     failing CI checks, flaky tests, infra failures, blocked issues and their age, sessions per
+     task vs estimate, judge metric trends, UX scores and the mutation score;
    - what went well and badly, each with a number, and the top 3 root causes (5-whys);
    - refresh the metrics dashboard's snapshot in the retro PR: `cargo xtask dashboard --index
      <main checkout>/ops/logs/index.tsv` rewrites `ops/metrics/dashboard.json`
@@ -1317,7 +1319,8 @@ gate them.
    row) and the journeys, each sized by §0 and given its product `area:` label from
    `ops/areas.toml` (until #308 creates the labels there are none, and step 10 doesn't reorder),
    and ready the ones step 2 allows. You may move process issues (not an owner pick or one a
-   `Pulled from Ops:` comment holds, step 2) to a later milestone or label them `deferred`,
+   `Pulled from Ops:` comment holds, step 2, and not one labeled `stall`, which stays in the
+   current milestone, §5 term 5) to a later milestone or label them `deferred`,
    with a comment saying why that ends with the line `Undefer when: work mix ≥ 70%` (§5, ADR
    0018); never close one for the budget.
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
