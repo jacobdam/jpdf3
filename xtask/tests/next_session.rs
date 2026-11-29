@@ -7877,3 +7877,205 @@ fn step1_routed_pr_waits_for_an_unrouted_item_on_it() {
         format!("worker owner-comment {on321}")
     );
 }
+
+/// ADR 0020 Verification, *review bodies* (#687, invariant 5): a pending owner review body is
+/// step 1's first pick, ahead of the routes, owner issues and older comments elsewhere, unless
+/// an older pending owner comment sits on the same PR (its URL's number is the PR's, or the
+/// issue the agent PR links): then that comment is picked, and the review waits.
+#[test]
+fn step1_review_bodies_first() {
+    let review = "https://github.com/jacobdam/jpdf3/pull/41#pullrequestreview-9";
+    const AT: &str = "2026-11-24T00:00:00Z";
+    const BEFORE: &str = "2026-11-23T12:00:00Z";
+    const AFTER: &str = "2026-11-24T12:00:00Z";
+    let r = || feed_comment("review", review, AT);
+    let picked = format!("worker owner-comment {review}");
+    // PR #41 is an agent PR that links #60 and is green, so it holds nothing by itself.
+    let p41 = |body: &str, rollup: &str| {
+        plus(
+            "prs.json",
+            &[pr(
+                41,
+                "OPEN",
+                &format!("Closes #60{body}"),
+                "t/60-a",
+                &[],
+                rollup,
+            )],
+        )
+    };
+    assert_eq!(pick(&[feed_plus(&[r()]), p41("", GREEN)]), picked);
+    assert_eq!(
+        pick(&[feed_plus(&[feed_comment(
+            "review",
+            review,
+            "2026-11-22T23:59:59Z"
+        )])]),
+        "planner",
+        "pre-floor"
+    );
+    // Ahead of an owner issue (step 1's old order put the issue first).
+    assert_eq!(
+        pick(&[feed_plus(&[feed_issue(250), r()]), p41("", GREEN)]),
+        picked
+    );
+    // Ahead of a route issue (#685 put routes first until this task).
+    let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR), r()]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+            p41("", GREEN),
+        ]),
+        picked
+    );
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+            works(&[work(52, Some("jacobdam"), &line, &["owner-work"])]),
+        ]),
+        "worker owner-routed #52",
+        "no review: the route"
+    );
+    // On a failing routed PR: the review, not the route.
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR), r()]),
+            set(
+                "prs.json",
+                format!(
+                    "[{}]",
+                    route_line(&pr(41, "OPEN", "Closes #60", "t/60-a", &[], "[]"), ROUTED)
+                )
+            ),
+        ]),
+        picked
+    );
+    // Named by the body of an open agent PR: green holds it, failing doesn't.
+    let named = format!("\nOwner instruction: {review}");
+    assert_eq!(pick(&[feed_plus(&[r()]), p41(&named, GREEN)]), "planner");
+    assert_eq!(pick(&[feed_plus(&[r()]), p41(&named, "[]")]), picked);
+    // Older owner text on PR #41 or on #60 (the issue it links) goes first; on another PR, on
+    // #4 or #410 (no number match), or newer, the review goes first.
+    let with = |u: &str, at: &str| {
+        pick(&[
+            feed_plus(&[feed_comment("comment", u, at), r()]),
+            p41("", GREEN),
+        ])
+    };
+    for u in [
+        "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/pull/41#discussion_r8",
+        "https://github.com/jacobdam/jpdf3/issues/60#issuecomment-7",
+    ] {
+        assert_eq!(with(u, BEFORE), format!("worker owner-comment {u}"), "{u}");
+        assert_eq!(with(u, AFTER), picked, "newer {u}");
+        assert_eq!(with(u, "2026-11-22T23:59:59Z"), picked, "pre-floor {u}");
+    }
+    for u in [
+        "https://github.com/jacobdam/jpdf3/pull/42#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/issues/61#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/pull/4#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/pull/410#issuecomment-7",
+        "https://github.com/jacobdam/jpdf3/issues/6#issuecomment-7",
+    ] {
+        assert_eq!(with(u, BEFORE), picked, "{u}");
+    }
+    // The same second: step 1's comment order breaks the tie by URL, and `…/issues/60#…`
+    // sorts before the review's `…/pull/41#…`, so the comment goes first.
+    let tie = "https://github.com/jacobdam/jpdf3/issues/60#issuecomment-7";
+    assert_eq!(with(tie, AT), format!("worker owner-comment {tie}"));
+    // Without PR #41 in prs.json (an owner PR, say), #60 is no subject of the review.
+    assert_eq!(
+        pick(&[feed_plus(&[feed_comment("comment", tie, BEFORE), r()])]),
+        picked,
+        "no agent PR #41"
+    );
+    // R1.1: still, an older comment on `/pull/41` itself holds it back.
+    let on41 = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7";
+    assert_eq!(
+        pick(&[feed_plus(&[feed_comment("comment", on41, BEFORE), r()])]),
+        format!("worker owner-comment {on41}"),
+        "no agent PR #41, a comment on /pull/41"
+    );
+    // R1.3: the pending owner issue #60 that failing PR #41 closes has no time in the feed,
+    // so it doesn't hold the review back (the review's session reads #60 as the PR's issue).
+    assert_eq!(
+        pick(&[feed_plus(&[feed_issue(60), r()]), p41("", "[]")]),
+        picked,
+        "owner issue #60"
+    );
+    assert_eq!(
+        pick(&[feed_plus(&[feed_issue(60)]), p41("", "[]")]),
+        "worker owner-issue #60",
+        "owner issue #60 without the review"
+    );
+    // The older comment once routed (a route issue's line) or held by a green PR: the review.
+    let older = "https://github.com/jacobdam/jpdf3/pull/41#issuecomment-7";
+    let routes_older = format!("{TAG} w\nOwner instruction: {older}");
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", older, BEFORE), r()]),
+            works(&[work(
+                70,
+                Some("jacobdam"),
+                &routes_older,
+                &["owner-work", "owner-todo"]
+            )]),
+            p41("", GREEN),
+        ]),
+        picked,
+        "older comment routed"
+    );
+    assert_eq!(
+        pick(&[
+            feed_plus(&[feed_comment("comment", older, BEFORE), r()]),
+            plus(
+                "prs.json",
+                &[
+                    pr(41, "OPEN", "Closes #60", "t/60-a", &[], GREEN),
+                    pr(
+                        43,
+                        "OPEN",
+                        &format!("x\nOwner comment: {older}"),
+                        "t/9-b",
+                        &[],
+                        GREEN
+                    ),
+                ],
+            ),
+        ]),
+        picked,
+        "older comment in flight"
+    );
+    // The oldest of two reviews first; its own PR's older text, not the other's.
+    let review2 = "https://github.com/jacobdam/jpdf3/pull/42#pullrequestreview-3";
+    assert_eq!(
+        pick(&[
+            feed_plus(&[
+                feed_comment("review", review2, AFTER),
+                feed_comment(
+                    "comment",
+                    "https://github.com/jacobdam/jpdf3/pull/42#issuecomment-1",
+                    BEFORE
+                ),
+                r(),
+            ]),
+            p41("", GREEN),
+        ]),
+        picked
+    );
+    // The brief notes the waiting review.
+    let o = run_with(&[
+        feed_plus(&[feed_comment("comment", older, BEFORE), r()]),
+        p41("", GREEN),
+    ])
+    .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!(
+            "- owner item {review} waits behind the older {older} on PR #41 (ADR 0020 invariant 5): a review is worked only after the older owner text on its PR\n"
+        )),
+        "{out}"
+    );
+}

@@ -1657,7 +1657,59 @@ fn step1(
         })
         .collect();
     comments.sort_unstable();
-    // Routes first (invariant 3): open, linked by no open PR, no skip label, and no item that
+    let comment_pick = |url: &str, rule: &str| {
+        let id = url.rsplit(['-', 'r']).next().unwrap_or(url);
+        pick(
+            format!("worker owner-comment {url}"),
+            rule,
+            vec![
+                url.to_owned(),
+                format!("gh pr list --state all --search \"{id} in:body\""),
+            ],
+        )
+    };
+    // Review bodies first (ADR 0020 invariant 5, step 1.1; #687), oldest first, unless an
+    // older pending comment sits on the same PR `<n>` (its URL's number is `<n>` or the issue
+    // the agent PR `<n>` links): that one goes first, so no review is worked before an older
+    // correction on its PR is read. `comments` is in step 1's order (oldest, then URL), and
+    // the review itself sits on `<n>`, so the search always finds an item.
+    if let Some((_, review)) = comments
+        .iter()
+        .find(|(_, u)| u.contains("#pullrequestreview-"))
+    {
+        // The first pending comment on the review's subjects; the review itself when nothing
+        // older sits there (it is on its own PR), and nothing when its URL has no number.
+        let older = parked::url_number(review).and_then(|n| {
+            let s = parked::subjects(n, prs);
+            comments
+                .iter()
+                .find(|(_, u)| parked::url_number(u).is_some_and(|m| s.contains(&m)))
+                .filter(|(_, u)| u != review)
+                .map(|(_, u)| (n, *u))
+        });
+        return Ok(match older {
+            Some((n, older)) => {
+                notes.push(format!(
+                    "owner item {review} waits behind the older {older} on PR #{n} (ADR 0020 invariant 5): a review is worked only after the older owner text on its PR"
+                ));
+                (
+                    Some(comment_pick(
+                        older,
+                        "a (an owner comment older than a pending review body on the same PR: ADR 0020 invariant 5; TICK §0 replies)",
+                    )),
+                    notes,
+                )
+            }
+            None => (
+                Some(comment_pick(
+                    review,
+                    "a (an owner review body without a done: reply, first in step 1: ADR 0020 invariant 5; TICK §0 replies)",
+                )),
+                notes,
+            ),
+        });
+    }
+    // Then routes (invariant 3): open, linked by no open PR, no skip label, and no item that
     // the per-item terms below would pick sits on it (it may change the work, so it goes
     // first; so a suspended route always leaves a pick).
     let linked = |n: u64| {
@@ -1731,15 +1783,10 @@ fn step1(
         ));
     }
     if let Some((_, url)) = comments.first() {
-        let id = url.rsplit(['-', 'r']).next().unwrap_or(url);
         return Ok((
-            Some(pick(
-                format!("worker owner-comment {url}"),
+            Some(comment_pick(
+                url,
                 "a (an owner comment without a done: reply; TICK §0 replies)",
-                vec![
-                    (*url).to_owned(),
-                    format!("gh pr list --state all --search \"{id} in:body\""),
-                ],
             )),
             notes,
         ));
