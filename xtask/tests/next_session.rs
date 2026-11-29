@@ -2134,7 +2134,7 @@ fn step5_nightly_finding() {
     assert_eq!(one(&["bug"], NIGHTLY_BODY), "worker nightly #610");
     assert_eq!(one(&["perf"], NIGHTLY_BODY), "worker nightly #610");
     // Nearest misses: no bug or perf label, an untagged body, no signature line, the prefix
-    // mid-line, a skip label.
+    // mid-line, a skip label, a security label.
     assert_eq!(one(&["enhancement"], NIGHTLY_BODY), "planner");
     assert_eq!(
         one(&["bug"], &NIGHTLY_BODY.replacen(TAG, "jpdf-agent", 1)),
@@ -2145,6 +2145,11 @@ fn step5_nightly_finding() {
     let mid = NIGHTLY_BODY.replace("\nnightly-signature: ", "\nsee nightly-signature: ");
     assert_eq!(one(&["bug"], &mid), "planner");
     assert_eq!(one(&["bug", "blocked"], NIGHTLY_BODY), "planner");
+    // A security one waits for rule d or M10 (ADR 0009), never step 5.
+    assert_eq!(
+        one(&["bug", "security", "sev:medium"], NIGHTLY_BODY),
+        "planner"
+    );
     // In flight: an open agent PR closes it.
     let flight = plus(
         "prs.json",

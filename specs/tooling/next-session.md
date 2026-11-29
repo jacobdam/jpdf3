@@ -307,7 +307,8 @@ red (step 2, input 22).
      removed) and are never picked.
 
      Between the two, a *nightly finding* (rule e, #638, audit 0007 AC.103): an open issue
-     labeled `bug` or `perf`, with no skip label and not in flight, whose body is tagged and
+     labeled `bug` or `perf` and not `security` (rule d's, or M10's for `sev:medium` and
+     `sev:low`, ADR 0009), with no skip label and not in flight, whose body is tagged and
      has a line starting `nightly-signature: ` (the line `cargo xtask nightly --file-issues`
      writes, specs/tooling/nightly.md item 16; the prefix is that tool's constant). Any
      milestone or none, with or without `ready`: the nightly files them with neither. Lowest
@@ -790,7 +791,7 @@ of inputs where no step before 11 applies (→ `planner`):
   each of its red cases above, a push run or a `timed_out` nightly with a jobs file, a jobs
   file left unread behind a newer green run, and the exit-1 inputs; step 5's nightly term with
   `bug` and `perf`, and its misses (another label, an untagged body, no signature line, the
-  prefix mid-line, a skip label, in flight), its order (a crash first, flaky first, lowest
+  prefix mid-line, a skip label, a `security` label, in flight), its order (a crash first, flaky first, lowest
   number, before a leftover worktree) and its brief; the work mix leaves out `design product
   v1`, `design product v1 #N` and `design product #N`, and not `design #5`, `design products
   #5`, `Design product #5` or `designproduct #5`; exit 1 for a usage error;

@@ -551,9 +551,11 @@ fn has_label(labels: &[String], name: &str) -> bool {
 
 /// A nightly finding for step 5 (rule e, #638): labeled `bug` or `perf`, with a tagged body
 /// holding a line that starts with the nightly's signature prefix (specs/tooling/nightly.md
-/// item 16). A `crash` one is step 4's first.
+/// item 16), and not labeled `security` (rule d's, or M10's release gate for `sev:medium` and
+/// `sev:low`, ADR 0009). A `crash` one is step 4's first.
 fn nightly_finding(i: &Issue) -> bool {
     (has_label(&i.labels, "bug") || has_label(&i.labels, "perf"))
+        && !has_label(&i.labels, "security")
         && tagged(&i.body)
         && i.body
             .lines()
