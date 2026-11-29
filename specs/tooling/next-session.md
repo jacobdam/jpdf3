@@ -30,7 +30,8 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field). #685 
 1, part 1 of 3 of #561) adds owner routes (input 25): an owner item whose work is filed as an
 `owner-work` issue is picked through that issue (`owner-routed`) instead of on its own; #686
 (part 2 of 3) adds PR routes, picked through step 3's own failing-PR test, now one function
-both steps call; #687 puts review bodies first.
+both steps call; #687 (part 3 of 3) puts review bodies first in step 1, behind an older
+unrouted owner comment on the same PR.
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -221,6 +222,26 @@ both steps call; #687 puts review bodies first.
     a later run.
 - **Precedence** (first match wins; within a step, the order given):
   1. **Owner instructions** (rule a, §0 of TICK):
+     - **review bodies first** (#687, ADR 0020 invariant 5 and step 1.1). The *pending
+       comments* are the feed comments the owner comment term below admits (from the floor, not
+       held by an open PR's body, not a counted `/approve`, not routed, not parked), in its
+       order: oldest `created_at` first, then by URL. When one of them is a review body (its URL
+       contains `#pullrequestreview-`), the first such is the *review*, and its PR `<n>` is its
+       URL's number (`…/pull/<n>#…`, plain ASCII digits). The review's *subjects* are `<n>` and
+       the issue the agent PR numbered `<n>` in `prs.json` links (*Linked issue*; the parked
+       term's subjects). The first pending comment whose URL's number is a subject goes first →
+       `worker owner-comment <url>`. That is the review itself unless an older pending comment
+       sits on the same PR (a comment or inline review comment on `/pull/<n>`, or one on the
+       issue it links); then that older comment is picked instead, with a `Notes:` line `owner
+       item <review> waits behind the older <url> on PR #<n> (ADR 0020 invariant 5): a review is
+       worked only after the older owner text on its PR`, so no review is worked before an
+       older correction on its PR is read. A comment on another PR or issue, or a newer one,
+       doesn't hold the review back, and the review comes before every route, owner issue and
+       older comment elsewhere. Both picks are owner-comment picks: the repeat-pick alarm below
+       applies to them. A review body is never routed (the next term), so a review on a failing
+       routed PR is picked, not the route. A review URL whose number doesn't parse (no feed
+       review has one) has no subjects and is picked itself. Load: the URL and `gh pr list
+       --state all --search "<id> in:body"`, as the owner comment term's;
      - **an owner item's route** (#685, ADR 0020 invariants 1 and 3). A *pending owner issue* is
        a feed line of kind `issue` with `is_pr` false, no `done:` reply for its URL and no skip
        label (the first term below, without its in-flight test); a *routable comment* is a
@@ -249,8 +270,8 @@ both steps call; #687 puts review bodies first.
        carries `design-product` (Design: product); Load: `gh issue view <n> --comments`, each
        routed item's URL, `gh pr list --state all --search '"Closes #<n>" in:body'`. A route
        that waits (a skip label, or an open PR linking it) keeps its items routed, so nothing
-       in step 1 picks them; a linking PR is a PR route (below). This term comes first in step
-       1 until #687 puts review bodies ahead of it;
+       in step 1 picks them; a linking PR is a PR route (below). This term comes after the
+       review bodies (#687);
      - **PR routes**, in the same term (#686, ADR 0020 invariant 3). An open PR of `prs.json`
        (an agent PR: tagged, by the owner account) is a *PR route* when its body has a line
        `Owner instruction: <URL>` naming a routable comment, as a route issue's line does (each
@@ -275,7 +296,8 @@ both steps call; #687 puts review bodies first.
        a design session, step 6; a failing one is picked here, so rule a outranks rule c for it),
        and isn't routed (the term above). Lowest number first. `owner-open.json` supplies the replies and labels; an issue missing
        from it counts as pending with no labels;
-     - an owner comment (feed kinds `comment`, `review_comment`, `review`) created at or after
+     - an owner comment (feed kinds `comment`, `review_comment`, `review`; any pending review
+       body is taken by the first term, so this term picks the others) created at or after
        the floor (earlier ones need no reply, TICK §0), whose URL appears in no open PR body
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
        `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
@@ -813,6 +835,8 @@ never 2 (no command ran).
   test, so at most the feed's comments squared times the open PRs' body lines, all bounded by
   the inputs (the feed holds tens of items live). A PR beyond `prs.json`'s limit is no route,
   and isn't in flight either, so its item keeps its per-item pick, never a wrong route.
+- The review-body term (#687) scans the pending comments twice (the first review, then the
+  first comment on its subjects), with one `prs.json` lookup: linear in the inputs.
 - The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
   picks, so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
   keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
@@ -864,6 +888,11 @@ never 2 (no command ran).
   label, a hold or an `owner/` branch parks it in both steps, and a route never picks a PR
   step 3 wouldn't. A PR line naming the wrong item hides that item while the PR is open, as a
   wrong route issue does; its `Notes:` line names it.
+- **Review bodies first** (#687). The term only reorders step 1's pending owner comments, all
+  from the protected feed; it adds no item and drops none. The subjects come from `prs.json`
+  (tagged PRs of the owner account) and from the review's URL, read as ASCII digits only. An
+  agent PR whose `Closes #N` names the wrong issue makes an older owner comment on that issue
+  go before the review: one extra owner-comment session ahead of it, never a lost item.
 - **The repeat-pick alarm** (#680). Input 24 is the unprotected pick log, so any local
   process can forge it. A forged pair of lines naming an item with its current state (the
   state is computable from public data) turns one pick into `owner-repeat`: that session posts
@@ -1329,6 +1358,21 @@ of inputs where no step before 11 applies (→ `planner`):
   `step1_repeat_pick_turns_into_owner_repeat` name the comment without the line, so they keep
   testing the per-item terms, and the parked test adds the line form (routed: no pick, with or
   without the timeline);
+- review bodies first (#687, ADR 0020 Verification, *review bodies*),
+  `step1_review_bodies_first`: an owner review body on agent PR #41 (which links #60) is
+  picked as `worker owner-comment <url>`; a pre-floor one isn't; it goes before an owner issue
+  and before a route issue (without the review, the route); on a failing routed PR the review,
+  not the route; named by a green open agent PR's body no pick, by a failing one picked. An
+  older owner comment on `/pull/41` (a conversation comment, an inline review comment) or on
+  `/issues/60` is picked first; the same comment newer, or before the floor, leaves the
+  review first; one on #42, #61, #4, #410 or #6 doesn't hold it back; in the same second the
+  URL order decides (`…/issues/60#…` before `…/pull/41#…`); without PR #41 in `prs.json` a
+  comment on #60 doesn't hold it back; the older comment once routed (by a parked route issue)
+  or held by a green PR's body leaves the review first; of two reviews the oldest, held back
+  only by its own PR's older text; and the brief's waiting note. A handled review (a `done:`
+  reply) and a stranger's or tagged one are not in the feed (`ops/driver/owner-issues.sh`
+  drops them), so they need no fixture here. No existing assertion changed: no fixture had a
+  review body next to a route or an owner issue;
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,

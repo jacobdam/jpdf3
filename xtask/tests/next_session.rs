@@ -7970,11 +7970,7 @@ fn step1_review_bodies_first() {
     ] {
         assert_eq!(with(u, BEFORE), format!("worker owner-comment {u}"), "{u}");
         assert_eq!(with(u, AFTER), picked, "newer {u}");
-        assert_eq!(
-            with(u, FLOOR.replace("23T00", "22T23").as_str()),
-            picked,
-            "pre-floor {u}"
-        );
+        assert_eq!(with(u, "2026-11-22T23:59:59Z"), picked, "pre-floor {u}");
     }
     for u in [
         "https://github.com/jacobdam/jpdf3/pull/42#issuecomment-7",
@@ -7985,8 +7981,8 @@ fn step1_review_bodies_first() {
     ] {
         assert_eq!(with(u, BEFORE), picked, "{u}");
     }
-    // The same second: step 1's comment order (then by URL) decides, so an `issues/60` URL
-    // sorts before the review's `pull/41` URL and a `pull/41#…` one after it only by its text.
+    // The same second: step 1's comment order breaks the tie by URL, and `…/issues/60#…`
+    // sorts before the review's `…/pull/41#…`, so the comment goes first.
     let tie = "https://github.com/jacobdam/jpdf3/issues/60#issuecomment-7";
     assert_eq!(with(tie, AT), format!("worker owner-comment {tie}"));
     // Without PR #41 in prs.json (an owner PR, say), #60 is no subject of the review.
