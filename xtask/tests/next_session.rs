@@ -6562,7 +6562,8 @@ fn live(cwd: &std::path::Path, ceiling: &std::path::Path) -> std::io::Result<Out
         .output()
 }
 
-/// Whether `line` is the pick log line of a run that failed with exit 2: `<UTC time>\t2\t\t`.
+/// Whether `line` is the pick log line of a run that failed with exit 2: `<UTC time>\t2\t\t\t`
+/// (no pick, no waiting issues, no item state: five fields since #680).
 fn is_exit2_line(line: &str) -> bool {
     let f: Vec<&str> = line.split('\t').collect();
     let time = f.first().is_some_and(|t| {
@@ -6575,7 +6576,7 @@ fn is_exit2_line(line: &str) -> bool {
                 _ => c.is_ascii_digit(),
             })
     });
-    time && f.get(1..) == Some(&["2", "", ""][..])
+    time && f.get(1..) == Some(&["2", "", "", ""][..])
 }
 
 #[test]
@@ -6675,4 +6676,389 @@ fn pick_log_from_runs_write_nothing() {
     );
     assert!(!main.join("ops").exists());
     assert!(!fixture.join("ops").exists());
+}
+
+/// The item state a step 1 pick's `Notes:` line names (#680), from a run's stdout.
+fn item_state(out: &str) -> Option<String> {
+    let rest = out.split(" has state ").nth(1)?;
+    let s = rest.get(..16)?;
+    s.bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then(|| s.to_owned())
+}
+
+/// A pick log line (five fields, exit 0, no waiting issues).
+fn log_pick(at: &str, first: &str, state: &str) -> String {
+    format!("{at}\t0\t{first}\t\t{state}\n")
+}
+
+/// #667 ask 2 (#680): the #510 loop of 2026-11-29 without #679's park (a session that ended
+/// waiting on the owner without a park label). Two picks of the owner's comment with the same
+/// state, and the third run picks `worker owner-repeat` instead; each near miss changes one
+/// thing (the log, a label, a PR, owner text) and the item is picked as before.
+#[test]
+fn step1_repeat_pick_turns_into_owner_repeat() {
+    let x = format!("{ISSUES}510#issuecomment-7249177002");
+    let first = format!("worker owner-comment {x}");
+    const T1: &str = "2026-11-29T03:28:00Z";
+    const T2: &str = "2026-11-29T03:38:00Z";
+    let pr551 = |draft: bool| {
+        let p = pr(
+            551,
+            "OPEN",
+            &format!("Closes #510\n\nOwner instruction: {x}"),
+            "t/510-mem",
+            &[],
+            "[]",
+        );
+        if draft {
+            p.replace(r#""isDraft":false"#, r#""isDraft":true"#)
+        } else {
+            p
+        }
+    };
+    let feed = |extra: &[String]| {
+        let mut l = vec![feed_comment("comment", &x, "2026-11-29T02:02:56Z")];
+        l.extend_from_slice(extra);
+        feed_plus(&l)
+    };
+    let issue510 = |l: &[&str]| plus("issues.json", &[issue(510, "memory", l)]);
+    let changes = |l: &[&str], draft: bool, extra: &[String], log: Option<String>| {
+        let mut c = vec![feed(extra), issue510(l), plus("prs.json", &[pr551(draft)])];
+        if let Some(t) = log {
+            c.push(set("picks.tsv", t));
+        }
+        c
+    };
+    let stdout = |c: &[(&str, Option<String>)]| {
+        let o = run_with(c).unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+
+    // No log: the item is picked, and its state is noted.
+    let out = stdout(&changes(&["bug"], true, &[], None));
+    assert!(out.starts_with(&format!("{first}\n")), "{out}");
+    let s = item_state(&out).expect("a state note");
+    assert!(
+        out.contains(&format!(
+            "- owner item {x} has state {s}, logged with this pick"
+        )),
+        "{out}"
+    );
+    let twice = format!("{}{}", log_pick(T1, &first, &s), log_pick(T2, &first, &s));
+
+    // The third pick with the same state: owner-repeat, with the times.
+    let out = stdout(&changes(&["bug"], true, &[], Some(twice.clone())));
+    assert!(
+        out.starts_with(&format!("worker owner-repeat {x}\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "- owner item {x} was picked at {T1} and at {T2} with the same state {s} "
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("- ops/TICK.md §2 rule a (a repeated pick)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("logged with this pick"), "{out}");
+    // Once per item and state (R1.1, R1.2): after an alarm with this state, whether its label
+    // parked nothing or the owner took it off (the state is s again), the item is picked as
+    // before, also two picks later; an earlier alarm with another state doesn't count.
+    let alarm = |state: &str| {
+        log_pick(
+            "2026-11-29T03:20:00Z",
+            &format!("worker owner-repeat {x}"),
+            state,
+        )
+    };
+    for log in [
+        format!("{}{}", log_pick(T1, &first, &s), alarm(&s)),
+        format!("{}{}", alarm(&s), log_pick(T1, &first, &s)),
+        format!("{}{twice}", alarm(&s)),
+    ] {
+        assert_eq!(pick(&changes(&["bug"], true, &[], Some(log))), first);
+    }
+    assert_eq!(
+        pick(&changes(
+            &["bug"],
+            true,
+            &[],
+            Some(format!("{}{twice}", alarm("0000000000000000")))
+        )),
+        format!("worker owner-repeat {x}")
+    );
+    // Exit 2 runs between them don't break the row.
+    let gap = format!(
+        "{}2026-11-29T03:30:00Z\t2\t\t\t\n{}",
+        log_pick(T1, &first, &s),
+        log_pick(T2, &first, &s)
+    );
+    assert_eq!(
+        pick(&changes(&["bug"], true, &[], Some(gap))),
+        format!("worker owner-repeat {x}")
+    );
+    // An unrelated PR changing doesn't change the item's state.
+    let mut c = changes(&["bug"], true, &[], Some(twice.clone()));
+    c[2] = plus(
+        "prs.json",
+        &[
+            pr551(true),
+            pr(700, "OPEN", "Closes #701", "t/701-z", &[], "[]"),
+        ],
+    );
+    assert_eq!(pick(&c), format!("worker owner-repeat {x}"));
+
+    // Near misses: the item is picked as before.
+    // One earlier pick only; another pick between; the older line from before #680 (4 fields).
+    let one = log_pick(T2, &first, &s);
+    assert_eq!(
+        pick(&changes(&["bug"], true, &[], Some(one.clone()))),
+        first
+    );
+    let between = format!(
+        "{}{}{one}",
+        log_pick(T1, &first, &s),
+        log_pick("2026-11-29T03:30:00Z", "worker ready #19", "")
+    );
+    assert_eq!(pick(&changes(&["bug"], true, &[], Some(between))), first);
+    let old = format!("{T1}\t0\t{first}\t\n{one}");
+    assert_eq!(pick(&changes(&["bug"], true, &[], Some(old))), first);
+    // Another state on either line.
+    let other = "0000000000000000";
+    for log in [
+        format!("{}{one}", log_pick(T1, &first, other)),
+        format!(
+            "{}{}",
+            log_pick(T1, &first, &s),
+            log_pick(T2, &first, other)
+        ),
+    ] {
+        assert_eq!(pick(&changes(&["bug"], true, &[], Some(log))), first);
+    }
+    // The item's state changed since: a label added to #510, its label removed, PR #551 out of
+    // draft, new owner text on #510 or on PR #551 (newer than the item, which stays first).
+    for c in [
+        changes(&["bug", "ux"], true, &[], Some(twice.clone())),
+        changes(&[], true, &[], Some(twice.clone())),
+        changes(&["bug"], false, &[], Some(twice.clone())),
+        changes(
+            &["bug"],
+            true,
+            &[feed_comment(
+                "comment",
+                &format!("{ISSUES}510#issuecomment-7250000000"),
+                "2026-11-29T04:00:00Z",
+            )],
+            Some(twice.clone()),
+        ),
+        changes(
+            &["bug"],
+            true,
+            &[feed_comment(
+                "review",
+                "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-9",
+                "2026-11-29T04:00:00Z",
+            )],
+            Some(twice.clone()),
+        ),
+    ] {
+        assert_eq!(pick(&c), first);
+    }
+    // Owner text elsewhere doesn't change it (the item stays the oldest, so it repeats).
+    let elsewhere = changes(
+        &["bug"],
+        true,
+        &[feed_comment(
+            "comment",
+            &format!("{ISSUES}777#issuecomment-1"),
+            "2026-11-29T04:00:00Z",
+        )],
+        Some(twice.clone()),
+    );
+    assert_eq!(pick(&elsewhere), format!("worker owner-repeat {x}"));
+    // A PR that only names the URL (no Closes #510) is in the state.
+    let only_names = |draft: bool| {
+        let p = pr(
+            552,
+            "OPEN",
+            &format!("Closes #999\n\nOwner instruction: {x}"),
+            "t/999-z",
+            &[],
+            "[]",
+        );
+        if draft {
+            p.replace(r#""isDraft":false"#, r#""isDraft":true"#)
+        } else {
+            p
+        }
+    };
+    let with552 = |draft: bool, log: Option<String>| {
+        let mut c = changes(&["bug"], true, &[], log);
+        c[2] = plus("prs.json", &[pr551(true), only_names(draft)]);
+        c
+    };
+    let s552 = item_state(&stdout(&with552(false, None))).unwrap();
+    let twice552 = format!(
+        "{}{}",
+        log_pick(T1, &first, &s552),
+        log_pick(T2, &first, &s552)
+    );
+    assert_eq!(
+        pick(&with552(false, Some(twice552.clone()))),
+        format!("worker owner-repeat {x}")
+    );
+    assert_eq!(pick(&with552(true, Some(twice552))), first);
+    // Another item with the same state value is not this item.
+    let near = format!("{}{}", log_pick(T1, &format!("{first}0"), &s), one);
+    assert_eq!(pick(&changes(&["bug"], true, &[], Some(near))), first);
+}
+
+/// #680 for an owner issue: `worker owner-issue #N` twice with the same state, then
+/// `worker owner-repeat #N`; a pick of another owner issue between them, or a label change, and
+/// it is picked as before. An `owner-done` pick never repeats into an alarm (it has no state).
+#[test]
+fn step1_repeat_pick_of_an_owner_issue() {
+    let feed = feed_plus(&[feed_issue(900)]);
+    let issues = |l: &[&str]| plus("issues.json", &[issue(900, "owner ask", l)]);
+    let first = "worker owner-issue #900";
+    let o = run_with(&[feed.clone(), issues(&["human"])]).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(out.starts_with(&format!("{first}\n")), "{out}");
+    let s = item_state(&out).expect("a state note");
+    let twice = format!(
+        "{}{}",
+        log_pick("2026-11-29T03:28:00Z", first, &s),
+        log_pick("2026-11-29T03:38:00Z", first, &s)
+    );
+    assert_eq!(
+        pick(&[
+            feed.clone(),
+            issues(&["human"]),
+            set("picks.tsv", twice.clone())
+        ]),
+        "worker owner-repeat #900"
+    );
+    assert_eq!(
+        pick(&[
+            feed.clone(),
+            issues(&["human", "bug"]),
+            set("picks.tsv", twice)
+        ]),
+        first
+    );
+    let between = format!(
+        "{}{}{}",
+        log_pick("2026-11-29T03:28:00Z", first, &s),
+        log_pick("2026-11-29T03:30:00Z", "worker owner-issue #901", &s),
+        log_pick("2026-11-29T03:38:00Z", first, &s)
+    );
+    assert_eq!(
+        pick(&[feed, issues(&["human"]), set("picks.tsv", between)]),
+        first
+    );
+    // Not a step 1 pick: the base picks the Planner, with no state note, whatever the log says.
+    let o = run_with(&[set(
+        "picks.tsv",
+        format!(
+            "{}{}",
+            log_pick("2026-11-29T03:28:00Z", "planner", ""),
+            log_pick("2026-11-29T03:38:00Z", "planner", "")
+        ),
+    )])
+    .unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(out.starts_with("planner\n"), "{out}");
+    assert!(!out.contains("has state"), "{out}");
+}
+
+#[test]
+fn picks_tsv_not_utf8_exit_1() {
+    let dir = fixture_dir(&[]).unwrap();
+    fs::write(dir.join("picks.tsv"), b"\xff\xfe\n").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["next-session", "--from", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+/// #680 for a comment on an agent PR: the issue the PR closes is a subject (a label change
+/// there changes the state), and on a merged PR whose issue is closed (R1.1: the alarm's label
+/// parks nothing there) the alarm fires once, then the item is picked as before.
+#[test]
+fn step1_repeat_pick_of_a_pr_comment() {
+    let x = "https://github.com/jacobdam/jpdf3/pull/300#issuecomment-5";
+    let first = format!("worker owner-comment {x}");
+    let feed = feed_plus(&[feed_comment("comment", x, "2026-11-29T02:00:00Z")]);
+    // #301 replaces the base fixture's (the first match counts), labels `ready` plus `l`.
+    let issue301 = |l: &[&str]| {
+        let mut all = vec!["ready"];
+        all.extend_from_slice(l);
+        set("issues.json", format!("[{}]", issue(301, "y", &all)))
+    };
+    let out =
+        |c: &[(&str, Option<String>)]| String::from_utf8(run_with(c).unwrap().stdout).unwrap();
+    let s = item_state(&out(&[feed.clone(), issue301(&[])])).expect("a state note");
+    let twice = format!(
+        "{}{}",
+        log_pick("2026-11-29T03:28:00Z", &first, &s),
+        log_pick("2026-11-29T03:38:00Z", &first, &s)
+    );
+    let log = set("picks.tsv", twice.clone());
+    assert_eq!(
+        pick(&[feed.clone(), issue301(&[]), log.clone()]),
+        format!("worker owner-repeat {x}")
+    );
+    // #301 (closed by PR #300) gets a label: the state changes.
+    assert_eq!(
+        pick(&[feed.clone(), issue301(&["bug"]), log.clone()]),
+        first
+    );
+    // New owner text on #301, which meets the item only through PR #300: the state changes.
+    let more = feed_plus(&[
+        feed_comment("comment", x, "2026-11-29T02:00:00Z"),
+        feed_comment(
+            "comment",
+            &format!("{ISSUES}301#issuecomment-9"),
+            "2026-11-29T04:00:00Z",
+        ),
+    ]);
+    assert_eq!(pick(&[more, issue301(&[]), log]), first);
+
+    // Merged PR #299 (Closes #298, not open): one alarm, then picked as before.
+    let y = "https://github.com/jacobdam/jpdf3/pull/299#issuecomment-5";
+    let first = format!("worker owner-comment {y}");
+    let feed = feed_plus(&[feed_comment("comment", y, "2026-11-29T02:00:00Z")]);
+    let s = item_state(&out(std::slice::from_ref(&feed))).expect("a state note");
+    let p = |a: &str| log_pick(a, &first, &s);
+    let twice = format!("{}{}", p("2026-11-29T03:28:00Z"), p("2026-11-29T03:38:00Z"));
+    assert_eq!(
+        pick(&[feed.clone(), set("picks.tsv", twice.clone())]),
+        format!("worker owner-repeat {y}")
+    );
+    let after = format!(
+        "{twice}{}{}{}",
+        log_pick(
+            "2026-11-29T03:44:00Z",
+            &format!("worker owner-repeat {y}"),
+            &s
+        ),
+        p("2026-11-29T03:50:00Z"),
+        p("2026-11-29T03:56:00Z")
+    );
+    assert_eq!(pick(&[feed, set("picks.tsv", after)]), first);
 }

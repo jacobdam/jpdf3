@@ -146,7 +146,9 @@ session (§5) in a records PR.
 
 ## 2. Pick exactly one thing (strict priority)
 Run the scheduler from the main checkout (ADR 0011 §2, task 1a; specs/tooling/next-session.md):
-`cargo xtask next-session`. It reads only, apart from its local pick log
+`cargo xtask next-session`, once a session: each live run logs a pick, and two unchanged picks
+of an owner item make the next one `owner-repeat` (#680). To check a pick again, or from an
+owner interactive session, use `cargo xtask status` or `--from`. It reads only, apart from its local pick log
 (`ops/state/picks.tsv`, ADR 0018), and prints a pick (first line) and a brief.
 - **Exit 0, a pick:** do that item. Steps 1–5 are rules a–f below, step 6 is a **Design:
   technical** session (§8) on a PR labeled `needs-design` (`design-technical needs-design #N`)
@@ -192,7 +194,15 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    `owner-todo` or `blocked` after its "picked up" reply, until the owner writes there again or
    the label comes off (#667): so when an item waits on the owner, add that label (§0), and if
    it is already on, remove it and add it again (GitHub records no event for a label added
-   twice), and the item stops being picked. Only untagged owner text counts: a `human` label on
+   twice), and the item stops being picked. **`worker owner-repeat <item>`** (#680): the two
+   newest picks named the same owner item and nothing it covers changed since (its `Notes:` line
+   says when; specs/tooling/next-session.md step 1). Post "picked up" for a comment item if it
+   has none, then one tagged comment on the item's issue (the issue it is on; for a PR, the
+   issue that PR closes, else the PR) whose first line is `🤖 jpdf-agent picked 3 times with no
+   change: <item>`, saying what it waits on (the last session's journal says) and
+   `waiting on owner: <action>`, then add `owner-todo` there (remove and add it again if it is
+   on). Write no journal and open no PR; exit (the pick log records the session). Only untagged
+   owner text counts: a `human` label on
    a tagged issue (one an owner interactive session filed) is not an instruction until the owner
    posts an untagged comment on it (ADR 0011 §7). When the owner comment names other issues by
    number and a milestone for them (an owner pick, §5 Discoveries, ADR 0019 clause 3), post on
@@ -585,8 +595,10 @@ session.
   ("`ai-review` success posted on this commit, auto-merge on", "parked for the owner"). Only a
   session without a work PR (a Planner run with nothing to change in `ops/QUEUE.md`, a "done:"
   reply, an `owner-todo` update, a discovery issue closed by a comment, §9 step 6) opens a
-  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick
-  or a scheduler exit 2 writes no record at all.
+  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an
+  `owner-repeat` pick (§2 rule a; its pick log line is its record: no scheduler term or
+  metrics join reads its journal, which the work mix leaves out anyway, `worker owner-…`) or
+  a scheduler exit 2 writes no record at all.
 - **Journal:** one new file per session, `ops/journal/YYYY-MM-DD/HHMM-<slug>.md` (UTC date and
   start time of the entry, `<slug>` = issue or PR number plus a word or two, e.g.
   `2132-279-retro.md`); never edit another session's file. Separate files don't conflict when

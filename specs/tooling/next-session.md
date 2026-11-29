@@ -25,7 +25,8 @@ runs a UTC day. ADR 0018 task 2 (#481) adds the pick log (Persistence) and the i
 waiting note. #638 (audit 0007) leaves Design: product records out of the work mix, adds step
 5's nightly term and stops a nightly that failed only in its nightly job from counting as main
 red (step 2, input 22). #679 (#667 ask 1) leaves a parked owner item out of step 1 until new owner
-text (input 23).
+text (input 23). #680 (#667 ask 2) turns a third pick of the same owner item with nothing
+changed into `worker owner-repeat` (input 24, the pick log's fifth field).
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -36,7 +37,7 @@ text (input 23).
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-issue #N`, `worker owner-comment <url>`, `worker owner-done #N` |
+    | 1 | a | `worker owner-issue #N`, `worker owner-comment <url>`, `worker owner-repeat #N` or `<url>`, `worker owner-done #N` |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
@@ -140,6 +141,14 @@ text (input 23).
       `--from`; there, events other than `labeled` and `commented` are ignored, and a
       `commented` event counts only with `user.login` `jacobdam`. Live, a failed call is exit 2
       and a page or kept event that doesn't parse is exit 1.
+  24. `picks.tsv` (#680): live, the newest part of the pick log (Persistence) in the main
+      checkout: its last 65 536 bytes, from the first line that starts inside them (the whole
+      file when it is smaller), bytes that aren't UTF-8 read as U+FFFD. Optional and
+      best-effort, like the log itself: a missing file is no history, and a failure to find the
+      checkout or read the file prints `xtask: next-session: warning: pick log not read:
+      <reason>` and is no history, never exit 1 or 2. With `--from`, optional too; a file that
+      isn't UTF-8 is exit 1 (a broken fixture). It is read before this run's own line is
+      written.
 
   `issues.json` (input 6) also reads `body`, `milestone` and `createdAt` (step 11's rerun,
   ADR 0015):
@@ -240,6 +249,38 @@ text (input 23).
        #<s> was labeled <label> at <time>, after the item and its picked up reply, with no owner
        text since; new owner text on #<s> or its PR brings it back (#667)`. Removing the label
        (the owner's part done, TICK §0) also brings it back;
+     - **the repeat-pick alarm** (#667 ask 2, #680), applied to the pick the two terms above
+       make (`owner-issue #N`, `owner-comment <url>`; never `owner-done`). The pick's *item* is
+       `#N` or `<url>`; its *state* is FNV-1a 64 (16 lowercase hex digits) of a text that lists
+       the item, then the labels (sorted) of each of its subjects (step 1's parked term: `N`;
+       for a URL, its number and the issue an agent PR with that number links; `-` for one
+       `issues.json` doesn't list), then, for each agent PR in `prs.json` of any state that is
+       a subject, links one, or (for a URL) names the URL in its body, the PR's number and the
+       FNV-1a 64 of its whole parsed object but `mergeable`, which GitHub recomputes lazily
+       after main moves (state, draft, auto-merge, labels, body, check rollup), then each feed line on a subject (an owner issue line, or a
+       comment whose own subjects meet the item's), sorted. Every such pick gets a `Notes:`
+       line `owner item <item> has state <state>, logged with this pick: …` and logs the state
+       as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
+       exit 1 or 2 are skipped: no session worked a pick) are both well-formed five-field lines
+       whose first line is this pick (`owner-issue` or `owner-comment` of this item, not
+       `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
+       with this state is anywhere in input 24 (the alarm fires once per item and state), the
+       pick becomes `worker owner-repeat
+       <item>` with Rule `a (the same owner item picked twice before with nothing changed: …)`,
+       its Load list plus `ops/TICK.md §2 rule a (a repeated pick)`, and, instead of the state
+       note, `owner item <item> was picked at <t1> and at <t2> with the same state <state> …`.
+       Any other exit-0 line among the two (another pick, an older four-field line, a bad time
+       or state) means no alarm. The session posts one tagged note and adds `owner-todo` (TICK
+       §2 rule a), which takes the item out of rule a: an owner issue by its skip label, an
+       owner comment by the parked term (a `labeled` event after its picked up reply) when the
+       label is on an open issue or open agent PR among its subjects. Where it parks nothing (a
+       subject closed, or an owner PR, which `prs.json` leaves out), or once the owner takes the
+       label off with no comment (the state is the alarmed one again), the item is picked as
+       before #680 and no second note is posted until its state changes; an alarm session that
+       dies before posting leaves the same. So an unchanged item costs two sessions before the
+       owner is asked, once per state, instead of #510's 25, unless the alarm session dies
+       before posting: then the owner is not asked until the state changes (the log can't tell
+       a dead alarm from one whose label parked nothing);
      - a closed owner issue in `owner-closed.json`, untagged, with an owner reply starting
        `🤖 jpdf-agent picked up <its URL>` and none starting `🤖 jpdf-agent done: <its URL>`
        (both exact, as above; a reply for a comment on the issue doesn't count)
@@ -583,14 +624,20 @@ is four tab-separated fields and a newline:
 3. on exit 0, the pick's first line, each control character (tab, newline, CR, DEL, …) turned
    into a space and cut to 512 bytes at a character boundary; empty on exit 1 or 2 (the error
    text stays on stderr);
-4. for an `idle` pick, the waiting issues (step 11) as `#A,#B`, lowest first; else empty.
+4. for an `idle` pick, the waiting issues (step 11) as `#A,#B`, lowest first; else empty;
+5. for a step 1 pick of an owner item (`owner-issue`, `owner-comment`, `owner-repeat`), the
+   item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
+   Lines written before #680 have four fields.
 
 Every run that gets past argument parsing logs its outcome, exit 1 and 2 included; a usage
 error (exit 1 before the scheduler starts) and a panic write no line. The line is written with
 one append, after the decision and before the brief is printed; it never changes the pick, the
 brief or the exit code. The write is a best-effort record, not a step in P4's sense (ADR
-0013): its result is always a warning at most, it decides nothing and nothing after it
-depends on it, so it runs after a failed load or decision without a driver. `--from` writes nothing. `cargo xtask status` writes nothing.
+0013): its result is always a warning at most and nothing after it in the run depends on
+it, so it runs after a failed load or decision without a driver. Since #680 a later run
+reads it back (input 24): its two newest exit-0 lines can turn a step 1 pick into
+`owner-repeat`, and nothing else; a lost or unreadable line means at most one more session
+before the alarm. `--from` writes nothing. `cargo xtask status` writes nothing.
 `cargo xtask metrics` reads the file (ADR 0018 task 3); a session's pick is the first line
 whose time falls in its window.
 
@@ -601,7 +648,8 @@ Not applicable.
 Every error goes to stderr as `xtask: next-session: <message>` with the exit code above. A pick
 log that can't be written (no repository found, `ops/state` not a directory, a write error, a
 clock before 1970) prints `xtask: next-session: warning: pick log not written: <reason>` on
-stderr and changes nothing else. With
+stderr and changes nothing else; one that can't be read (input 24) prints `xtask:
+next-session: warning: pick log not read: <reason>` and is read as no history. With
 `--from`, a missing input file other than `judge-alarm-since`, `queue.md` and
 `nightly-jobs.json` is exit 1 (the fixture is broken),
 never 2 (no command ran).
@@ -683,6 +731,22 @@ never 2 (no command ran).
   "done:" reply no longer brings the older item back; the session that answered it saw the
   older item too. An owner edit of an old comment keeps its `created_at`, so it doesn't count
   as new text.
+- The repeat-pick alarm (#680): input 24 reads at most 65 536 bytes (about 900 lines), from a
+  seek to the end, so the log's size doesn't matter; only its two newest exit-0 lines decide.
+  The once-per-state check reads the same tail, so an alarm older than it (about 900 runs)
+  no longer counts and the item can be alarmed once more. "In a row" is over the whole log,
+  not per item: two owner items picked in turn never repeat
+  (each line between breaks the other's row), which the parked term (#679) covers when their
+  sessions park them. The state covers the item's subjects, their agent PRs and the owner's
+  text on them, not work done elsewhere: a session that only files or edits other issues (a
+  split's parts, a milestone move) leaves the state as it was, so two such sessions on one
+  item, or one session that runs the scheduler twice (each live run logs a line), bring the
+  alarm one session early; its cost is one tagged note and `owner-todo` for the owner to
+  lift. Tagged comments are not in the state (the issue list carries no comments), so a
+  session that only comments doesn't count as a change, as #510's records-only sessions
+  didn't. A PR object's digest is over gh's JSON as parsed (without `mergeable`), member order
+  and the check rollup included: a reordering, a check rerun or a status re-posted with no
+  other change reads as a change (no alarm: the safe side).
 - No loop runs on a count from the input except over the parsed lists themselves.
 
 ## Security
@@ -713,6 +777,17 @@ never 2 (no command ran).
   number from the comment's URL only after it parsed as ASCII digits, so no text reaches
   `gh`'s arguments; only fixed label names and the checked URL token are written back, so the
   trimmed text is JSON without escaping.
+- **The repeat-pick alarm** (#680). Input 24 is the unprotected pick log, so any local
+  process can forge it. A forged pair of lines naming an item with its current state (the
+  state is computable from public data) turns one pick into `owner-repeat`: that session posts
+  a tagged note and adds `owner-todo`, which hides the item from rule a until the owner writes
+  again or removes the label, as a wrong skip label already can (above), and in plain sight:
+  the note and the label are on the item's issue. Forging the log can also hide the alarm
+  (another line between), which only restores the behavior before #680. The log never
+  reaches `gh`'s arguments: the item is compared with the pick step 1 made from the
+  feed, and the times and state that the note prints are checked to be
+  `YYYY-MM-DDTHH:MM:SSZ` and 16 hex digits first. FNV-1a is not a security boundary here: it
+  only tells "changed" from "unchanged", and a collision means one early alarm.
 - **Nightly runs and findings** (#638). The jobs input's commands take the run id from
   `runs.json` and the job id from the run's jobs only after `number` checked each is all
   digits, so no text reaches `gh`'s arguments. Step 2's exception reads GitHub's job names
@@ -1078,13 +1153,37 @@ of inputs where no step before 11 applies (→ `planner`):
   gives two numbers, also when only the issue is; repeated numbers once; none unlabeled) and
   the trimmed timeline (kept events, every dropped kind, two pages,
   each parse error);
+- the repeat-pick alarm (#680), `step1_repeat_pick_turns_into_owner_repeat`: the #510 item
+  with no log is picked and its state noted; two log lines of it with that state pick
+  `worker owner-repeat <url>` with the times note and the TICK load line; exit 2 lines between
+  don't break the row; an unrelated PR or owner text on another issue leaves the state as it
+  was; an earlier alarm with another state doesn't stop it. Near misses (picked as before): one
+  earlier line, another pick between, an older four-field line, another state on either line,
+  another item (the URL with a digit added); an `owner-repeat` line with this state before,
+  between or after the two picks (once per item and state); a label added to or removed from
+  #510, PR #551 out of draft, new owner text on #510 or on PR #551, and a PR that only names the
+  URL (no `Closes #510`) out of draft. `step1_repeat_pick_of_a_pr_comment`: a comment on PR
+  #300 repeats, and a label on #301 (the issue it closes) or owner text on #301 changes its
+  state; a comment on merged PR #299 (its issue closed, so the alarm's label parks nothing)
+  alarms once, then is picked as before after two more unchanged picks.
+  `step1_repeat_pick_of_an_owner_issue`: the same for `worker owner-issue #900` (repeat; a
+  label change and another owner issue's pick between are near misses), and a `planner` pick
+  logged twice gets no state note. `picks_tsv_not_utf8_exit_1`. Unit tests in
+  `xtask/src/next_session/repeat.rs`: the item of each first line (and eleven that name none),
+  the row (exit 1 and 2 lines skipped, no final newline; an earlier alarm with this state, with
+  another state, of another item) and its near misses (a bad time, an uppercase, short, long or
+  non-hex state, a sixth field), and the FNV-1a 64 test vectors; in
+  `xtask/src/next_session.rs`, the live tail read in a fresh repository (no file, a small file
+  whole, exactly 65 536 bytes whole, one byte more from the next line start, a line starting at
+  the tail's first byte kept whole, non-UTF-8 bytes replaced, `ops/state` as a file read as no
+  history with the warning's reason naming the file) and the fifth log field;
 - the idle brief's waiting note (#481): with the day's 3 Planner runs spent and two new issues,
   `idle` with the line listing `#702, #703` and no title; near misses: an issue filed before the
   newest run and one with an open dependency (idle, no line), and 2 runs (`planner new-issues`,
   no line);
 - the pick log (#481), live runs in fresh git repositories under `CARGO_TARGET_TMPDIR` with
   `GIT_CEILING_DIRECTORIES` so no run reaches the real checkout (no feed script there, so each
-  run is exit 2): two runs append two lines `<time>\t2\t\t`, the exit code and empty stdout
+  run is exit 2): two runs append two lines `<time>\t2\t\t\t`, the exit code and empty stdout
   unchanged; runs from a linked worktree and its subdirectory write the main checkout's file
   and nothing in the worktree; `ops/state` as a file, and a directory outside any repository,
   warn on stderr and keep exit 2; a `--from` run inside a repository writes nothing (and
@@ -1092,7 +1191,7 @@ of inputs where no step before 11 applies (→ `planner`):
   the same reason. Unit tests build the line from a decision: an idle pick with and without
   waiting issues, a Worker pick, exit 2 and 1 (no pick, no error text), control characters as
   spaces, a first line at 512 bytes kept, one past cut, a 2-byte character across the limit
-  dropped whole, four fields and one newline; two appends to a new `ops/state/`; the common-dir
+  dropped whole, five fields and one newline, a step 1 pick's state in the fifth; two appends to a new `ops/state/`; the common-dir
   parse (an absolute path with and without its newline; empty, relative and `/` are errors);
   and `run`'s last step (`finish`) in a fresh repository: not live writes nothing, live writes
   `0 idle #702,#703`, `0 planner` and `2` for an error, returning the brief or the error
