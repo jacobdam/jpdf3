@@ -1143,7 +1143,7 @@ fn shipped_hits(
         }
     }
     for f in &files {
-        match read_scanned(f, max_file_bytes) {
+        match read_scanned(f, max_file_bytes, |file| file) {
             Ok(b) => {
                 if String::from_utf8_lossy(&b)
                     .to_lowercase()
@@ -1162,15 +1162,11 @@ fn shipped_hits(
 }
 
 /// Reads a scanned file: a non-blocking open where `jpdf_fsio::OPEN_FLAGS` is set (there a
-/// FIFO swapped in after the walk can't block it), the opened handle must be a regular file, and a file over `max` bytes is an error, read
-/// no further than `max + 1` bytes.
-fn read_scanned(f: &Path, max: u64) -> std::io::Result<Vec<u8>> {
-    read_scanned_through(f, max, |file| file)
-}
-
-/// [`read_scanned`] with the opened, checked handle passed through `wrap` before it is read
-/// (the identity in the scan; a byte counter in `scanned_files_are_read_through_the_cap`).
-fn read_scanned_through<R: std::io::Read>(
+/// FIFO swapped in after the walk can't block it), the opened handle must be a regular file,
+/// and a file over `max` bytes is an error, read no further than `max + 1` bytes. The opened,
+/// checked handle goes through `wrap` before it is read: the identity in [`shipped_hits`], a
+/// byte counter in `scanned_files_are_read_through_the_cap`, so both call this one function.
+fn read_scanned<R: std::io::Read>(
     f: &Path,
     max: u64,
     wrap: impl FnOnce(std::fs::File) -> R,
@@ -1215,7 +1211,7 @@ fn scan_reads_stop_one_byte_past_the_cap() {
     assert_eq!(SCAN_MAX_FILE_BYTES, 64 * 1024 * 1024);
 }
 
-/// `read_scanned` reads through the cap too: on a 5000-byte regular file with a 1000-byte
+/// `read_scanned`, the function the scan calls, reads through the cap too: on a 5000-byte regular file with a 1000-byte
 /// cap, exactly 1001 bytes are read from the opened handle before the cap error (a scan
 /// that read the whole file, or checked the length and then read without the cap, reads
 /// more), and a file of exactly the cap reads whole.
@@ -1233,15 +1229,14 @@ fn scanned_files_are_read_through_the_cap() {
     let f = scratch("scan-counted").join("big.txt");
     std::fs::write(&f, [b'a'; 5000]).unwrap();
     let read = std::cell::Cell::new(0);
-    let e = read_scanned_through(&f, 1000, |file| Counting(file, &read)).unwrap_err();
+    let e = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap_err();
     assert_eq!(e.to_string(), "over 1000 bytes");
     assert_eq!(read.get(), 1001, "read past max + 1");
     // Control: a file of exactly the cap reads whole, through the same path.
     std::fs::write(&f, [b'a'; 1000]).unwrap();
     let read = std::cell::Cell::new(0);
-    let got = read_scanned_through(&f, 1000, |file| Counting(file, &read)).unwrap();
+    let got = read_scanned(&f, 1000, |file| Counting(file, &read)).unwrap();
     assert_eq!((got.len(), read.get()), (1000, 1000));
-    assert_eq!(read_scanned(&f, 1000).unwrap().len(), 1000);
     std::fs::remove_file(f).unwrap();
 }
 

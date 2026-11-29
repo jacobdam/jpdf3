@@ -89,10 +89,13 @@ fn open_never_blocks_on_a_fifo() {
         // The handle is read-only here too: a one-byte write through it fails (an `O_RDWR`
         // open of a FIFO would also return at once on Linux, and its write would succeed).
         let kind = jpdf_fsio::open_nonblocking(&path).and_then(|mut f| {
-            use std::os::unix::fs::FileTypeExt as _;
+            use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
             let m = f.metadata()?;
+            // The very FIFO the test made: same device and inode as the path.
+            let made = fs::symlink_metadata(&path)?;
+            let same = (m.dev(), m.ino()) == (made.dev(), made.ino());
             let write_failed = f.write(b"x").is_err();
-            Ok((m.file_type().is_fifo(), write_failed))
+            Ok((m.file_type().is_fifo() && same, write_failed))
         });
         let _ = tx.send(kind.map_err(|e| e.to_string()));
     });
@@ -101,6 +104,7 @@ fn open_never_blocks_on_a_fifo() {
     // process (nothing can unblock it once the FIFO is removed below).
     let _ = fs::remove_file(&fifo);
     let got = got.expect("open of a FIFO blocked");
-    // The handle is the FIFO itself (not another non-regular file), and read-only.
+    // The handle is the test's FIFO itself (not another FIFO or non-regular file), and
+    // read-only.
     assert_eq!(got, Ok((true, true)));
 }
