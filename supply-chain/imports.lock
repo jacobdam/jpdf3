@@ -45,8 +45,6 @@ notes = "No new unsafe code, just refactorings."
 
 [audits.google.audits]
 
-[audits.isrg.audits]
-
 [[audits.mozilla.audits.adler2]]
 who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
