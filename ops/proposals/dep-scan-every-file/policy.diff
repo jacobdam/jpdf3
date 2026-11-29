@@ -1,0 +1,180 @@
+--- a/ops/judge/policy.py
++++ b/ops/judge/policy.py
+@@ -10,6 +10,7 @@
+ import json
+ import os
+ import re
++import stat
+ import subprocess
+ import sys
+ import tomllib
+@@ -182,6 +183,137 @@
+         r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
+ 
+ 
++# Dependency packages (#629): rustc reads more than the `.rs` files `walk` yields. `mod build;`
++# loads src/build/mod.rs, which `walk` prunes, and include!("x") and #[path = "x"] read files of
++# any name. So a dependency's tree is walked whole, every `.rs` file is scanned, and so is every
++# other file the package's Rust text could name, as below.
++_DEP_TOKEN = re.compile(r"#\s*!?\s*\[|[\[\](){}$]|\bpath\s*=|\binclude\b")
++_INCLUDE_LIT = re.compile(r'include\s*!\s*(?:\(\s*""\s*,?\s*\)|\[\s*""\s*,?\s*\]|\{\s*""\s*,?\s*\})')
++_INCLUDE_CALL = re.compile(r"include\s*!\s*[(\[{]")
++_PATH_LIT = re.compile(r'\s*""\s*[,)\]]')
++_PATH_VAR = re.compile(r"\s*\$")
++_RENAME = re.compile(r"\binclude\s+as\b|\bas\s+include\b")
++_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f_]{1,12})\}|\n\s*|(.))", re.S)
++
++
++def file_reads(code: str) -> tuple[bool, bool, bool]:
++    """(reads, computed, forwards) for the code of one file read as Rust (strip_rust: comments
++    and literals blanked).
++
++    reads: the code holds the word include or a path attribute, the only ways it can make rustc
++    read a file other than a `.rs` one (`mod x;` reads x.rs or x/mod.rs), so only then can the
++    literal it names be such a file. computed: an include! or a path attribute (#[path], cfg_attr's path) whose argument is not
++    one string literal, or the word include used any other way (a rename, a method), so the
++    file it reads can't be found by its name in the text. forwards: such an argument holds a
++    macro metavariable ($), or include! is renamed, so another package's code can read files
++    through this package's macro. One pass over the tokens: linear in the code's length.
++    """
++    forwards = bool(_RENAME.search(code))
++    reads = computed = False
++    stack: list[tuple[str, bool, int]] = []  # (bracket, opens an attribute, $ count or -1)
++    attrs = dollars = 0
++    arg_at = -1  # index of the bracket that opens a computed include!'s argument
++    for m in _DEP_TOKEN.finditer(code):
++        t = m.group()
++        if t == "$":
++            dollars += 1
++        elif t == "include":
++            reads = True
++            if not _INCLUDE_LIT.match(code, m.start()):
++                computed = True
++                c = _INCLUDE_CALL.match(code, m.start())
++                arg_at = c.end() - 1 if c else -1
++        elif t.startswith("path"):
++            if attrs:
++                reads = True
++                if _PATH_VAR.match(code, m.end()):
++                    computed = forwards = True
++                elif not _PATH_LIT.match(code, m.end()):
++                    computed = True
++        elif t.startswith("#"):
++            stack.append(("[", True, -1))
++            attrs += 1
++        elif t in "([{":
++            stack.append((t, False, dollars if m.start() == arg_at else -1))
++        elif stack:  # a closing bracket (rustc rejects unbalanced ones outside literals)
++            _, attr, seen = stack.pop()
++            attrs -= attr
++            if seen >= 0 and dollars > seen:
++                forwards = True
++    if any(seen >= 0 and dollars > seen for _, _, seen in stack):
++        forwards = True  # an unclosed include! argument holds a $
++    return reads, computed, forwards
++
++
++def decode_escapes(text: str) -> str:
++    """`text` with Rust's string escapes decoded (\\x, \\u{}, \\n and the rest, a line
++    continuation), so a file named through escapes (include!("im\\x70.in")) is still found."""
++    def one(m: re.Match) -> str:
++        if m.group(1):
++            return chr(int(m.group(1), 16))
++        if m.group(2) is not None:
++            v = int(m.group(2).replace("_", "") or "0", 16)
++            return chr(v) if v <= 0x10FFFF and not 0xD800 <= v <= 0xDFFF else ""
++        if m.group(3) is not None:
++            return {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}.get(m.group(3), m.group(3))
++        return ""  # a line continuation: the line break and the whitespace after it
++    return _ESCAPE.sub(one, text)
++
++
++def scan_package(pdir: Path) -> tuple[list[str], list[str], list[str], bool]:
++    """Walk one dependency package whole (no directory is pruned) and return (hits, unnamed,
++    bad, forwards). The files read as Rust are every `.rs` file, then every other file whose name
++    a file read as Rust that `reads` (`file_reads`) holds, raw or escape-decoded (an included
++    file can name another), and every file when one of them computes a path. `hits` are those whose code holds
++    `unsafe`; `unnamed` are the other files that hold it, which count only when some package in
++    the graph forwards; `bad` are symlinks, files that aren't regular (never opened), and files
++    and directories that can't be read: each fails the package (fail closed)."""
++    rust: list[tuple[str, str, str]] = []  # (path in the package, file name, text)
++    rest: list[tuple[str, str, str]] = []
++    bad: list[str] = []
++    for dp, dns, fns in os.walk(pdir, onerror=lambda e: bad.append(os.path.relpath(e.filename, pdir))):
++        for n in [*dns, *fns]:
++            p = Path(dp) / n
++            rel = p.relative_to(pdir).as_posix()
++            try:
++                st = os.lstat(p)  # a symlink is neither a directory nor a regular file here
++                if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
++                    bad.append(rel)
++                elif stat.S_ISREG(st.st_mode):
++                    f = (rel, n, p.read_bytes().decode("utf-8", "replace"))
++                    (rust if n.endswith(".rs") else rest).append(f)
++            except OSError:
++                bad.append(rel)
++    hits: list[str] = []
++    computed = forwards = False
++
++    def read(batch) -> str:
++        """Scan `batch` as Rust; return the raw text of the files in it that read others."""
++        nonlocal computed, forwards
++        out = []
++        for rel, _, text in batch:
++            code = strip_rust(text)
++            if _UNSAFE.search(code):
++                hits.append(rel)
++            r, c, f = file_reads(code)
++            computed, forwards = computed or c, forwards or f
++            if r:
++                out.append(text)
++        return "\n".join(out)
++
++    batch = rust
++    while batch:
++        names = read(batch)
++        names += "\n" + decode_escapes(names)
++        batch = [f for f in rest if f[1] in names]
++        rest = [f for f in rest if f[1] not in names]
++    if computed:  # every other file may be read as Rust
++        read(rest)
++        return hits, [], bad, forwards
++    unnamed = [rel for rel, _, text in rest if _UNSAFE.search(strip_rust(text))]
++    return hits, unnamed, bad, forwards
++
++
+ def check_deps(root: Path, r: Report):
+     allow: dict[str, str] = {}
+     al = Path(__file__).resolve().parent / "unsafe-allowlist.txt"
+@@ -194,19 +326,24 @@
+     if p.returncode != 0:
+         return r.add(f"cargo metadata failed: {p.stderr[-500:]}")
+     meta = json.loads(p.stdout)
++    scans = []
+     for pkg in meta["packages"]:
+         if pkg.get("source") is None:
+             continue  # first-party, scanned above
+-        pdir = Path(pkg["manifest_path"]).parent
+-        hits = 0
+-        for f in walk(pdir, (".rs",)):
+-            if _UNSAFE.search(strip_rust(f.read_text("utf-8", "replace"))):
+-                hits += 1
+-        if hits:
++        scans.append((pkg, scan_package(Path(pkg["manifest_path"]).parent)))
++    # A package whose macro forwards include! or #[path] lets another package read a file its
++    # text doesn't name, so then every package's unnamed files count too.
++    forwarders = sorted({pkg["name"] for pkg, s in scans if s[3]})
++    for pkg, (hits, unnamed, bad, _) in scans:
++        for b in bad:
++            r.add(f"dependency {pkg['name']} {pkg['version']}: {b} can't be scanned (a symlink, not a regular file, or unreadable)")
++        n = len(hits) + (len(unnamed) if forwarders else 0)
++        if n:
+             repo = (pkg.get("repository") or "").lower()
+             if pkg["name"] in allow and allow[pkg["name"]] in repo:
+                 continue
+-            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({hits} files) and is not allowlisted")
++            via = f"; macros of {', '.join(forwarders)} can read any of its files" if unnamed and forwarders else ""
++            r.add(f"dependency {pkg['name']} {pkg['version']} contains `unsafe` ({n} files{via}) and is not allowlisted")
+ 
+ 
+ JUDGE_DIR = Path(__file__).resolve().parent
