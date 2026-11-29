@@ -101,9 +101,10 @@ every entry that tests `driver.sh` against the proposal's copy, and `--test <ent
 a proposal's replacement test in place of the entry's script, without changing
 `ops/protected-tests/`.
 
-Not in this task: running it in `cargo xtask ci linux` (task 3) and `ci macos` (task 4), and the
-proposal life cycle, Status lines and the deletion of the applied proposals' whole-file copies
-(task 5).
+**In CI:** `cargo xtask ci linux` runs the Linux entries as its last step (task 3, #425;
+specs/tooling/ci-linux.md), through `run_for` with the `linux` platform whatever the host, so
+every PR's `project-linux` job runs them. Not yet: `ci macos` (task 4), and the proposal life
+cycle, Status lines and the deletion of the applied proposals' whole-file copies (task 5).
 
 ## Persistence
 None: the runner keeps no state.

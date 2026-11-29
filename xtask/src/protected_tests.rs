@@ -186,6 +186,13 @@ pub fn run(root: &Path, opts: &Opts) -> u8 {
         eprintln!("xtask: protected-tests: this host is neither linux nor macos");
         return 1;
     };
+    run_for(root, platform, opts)
+}
+
+/// The run of [`run`] for `platform`'s entries, whatever the host: `cargo xtask ci linux` runs
+/// the Linux entries with it (ADR 0014 task 3, specs/tooling/ci-linux.md); returns the exit
+/// code.
+pub fn run_for(root: &Path, platform: Platform, opts: &Opts) -> u8 {
     // An absolute root, so the script path and the child's working directory agree.
     let root = match fs::canonicalize(root) {
         Ok(r) => r,
