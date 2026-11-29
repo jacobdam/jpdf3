@@ -205,18 +205,20 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       graph, since what they read when they run is in no dep-info; a dep-info file that is
       missing, not a regular file (opened non-blocking where `OPEN_FLAGS` is set, so a FIFO
       doesn't wait for a writer; cargo itself still reads its cached dep-info files, so a FIFO
-      planted in the test's build cache can hang `cargo check` before this read, local
-      tampering of the kind the Security section leaves out of scope for the git cache),
+      planted in the test's target directory can hang `cargo check` before this read; that
+      directory belongs to cargo, and such a FIFO in any cargo target directory hangs any
+      cargo build),
       unreadable, over 16 MiB (read no further than one byte past it), not UTF-8, or not in plain `target: inputs` lines (inputs split at ASCII spaces
       only; a `\` escape or a line with no target `:` fails closed). A failing `cargo check`
       fails the test. Positive controls require every shipped package to have a unit that
       read a file in its directory, and jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: a copy of a TSV, whole, edited or embedded, in the package directory
-    of any unit in the graph, shipped or a dependency such as a `tools/` crate (only whole files
-    are compared, the word scan doesn't walk `tools/`, and a copy in a unit's own directory
-    is an allowed input); code that none of the checked builds compiles (another target
+    comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
+    (only whole files are compared, and a copy in a unit's own directory is an allowed
+    input), and a whole copy in the directory of a dependency outside the scanned trees,
+    such as a `tools/` crate (the word and blob scan doesn't walk `tools/`; a whole copy
+    under `crates/` is flagged by its blob id); code that none of the checked builds compiles (another target
     than the host, another feature combination such as one a package's dependents outside
     the shipped set would enable, another profile setting, `cfg(test)`;
     `cargo check` compiles the lib and bin targets for the host); a hard link (it has no
@@ -498,8 +500,8 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
   `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a read under a `cfg` that
   exactly one of the six configurations compiles (one case per configuration), a dependency's
-  read that only its own default build compiles (its dependent enables a feature that turns
-  it off), a `#[path]`
+  read that only its own default build compiles (a default feature on, and a feature its
+  dependent always enables off), a `#[path]`
   module outside it, a symlink inside it to a file outside it, a bin target's read and an
   ordinary path dependency's read gives exactly one finding; a build script gives two
   (compile, run) and a proc-macro dependency one; a compile error is an error; per unit, a
@@ -511,7 +513,8 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   (`lib…rmeta`, `liblib…rlib`, `lib…dylib`, a bare executable, an executable named `lib…`)
   and its absence is an error; a dep-info file of exactly 16 MiB is read while one byte more
   is refused, an endless source is read exactly cap + 1 bytes, and the cap is pinned at
-  16 MiB.
+  16 MiB; the member control passes nested members (`bindings/native/demo`) and names each
+  `crates/*` or `bindings/*` manifest directory that isn't one.
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

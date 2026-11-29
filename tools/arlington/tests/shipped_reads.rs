@@ -310,30 +310,47 @@ fn shipped_packages(root: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
+#[cfg(test)]
+/// The `crates/*` and `bindings/*` directories with a `Cargo.toml` that aren't in `members`
+/// (`bindings/` may not exist yet). Members nested deeper (`bindings/native/demo`) are
+/// allowed: they are shipped packages too.
+fn non_members(root: &Path, members: &[PathBuf]) -> Vec<PathBuf> {
+    let mut missing: Vec<PathBuf> = ["crates", "bindings"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+        .flatten()
+        .map(|e| e.unwrap().path())
+        .filter(|d| d.join("Cargo.toml").is_file() && !members.contains(d))
+        .collect();
+    missing.sort();
+    missing
+}
+
+#[test]
+fn the_member_control_allows_nested_bindings() {
+    let r = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads-members");
+    let _ = std::fs::remove_dir_all(&r);
+    for d in ["crates/a", "bindings/b", "bindings/native/demo"] {
+        std::fs::create_dir_all(r.join(d)).unwrap();
+        std::fs::write(r.join(d).join("Cargo.toml"), "").unwrap();
+    }
+    let all: Vec<PathBuf> = ["crates/a", "bindings/b", "bindings/native/demo"]
+        .iter()
+        .map(|d| r.join(d))
+        .collect();
+    assert!(non_members(&r, &all).is_empty());
+    assert_eq!(non_members(&r, &all[1..]), [r.join("crates/a")]);
+    assert_eq!(non_members(&r, &all[..1]), [r.join("bindings/b")]);
+}
+
 #[test]
 fn shipped_compilations_read_only_their_own_package() {
     let root = repo_root().canonicalize().unwrap();
     let pkgs = shipped_packages(&root);
     // Positive control: every directory under crates/ or bindings/ with a manifest is a
-    // shipped package (bindings/ may not exist yet).
-    let mut dirs: Vec<PathBuf> = ["crates", "bindings"]
-        .iter()
-        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
-        .flatten()
-        .map(|e| e.unwrap().path())
-        .filter(|d| d.join("Cargo.toml").is_file())
-        .collect();
-    dirs.sort();
-    let mut seen: Vec<PathBuf> = pkgs.iter().map(|(_, d)| d.clone()).collect();
-    seen.sort();
-    // (Nested members such as `bindings/native/demo` are shipped packages too.)
-    for d in &dirs {
-        assert!(
-            seen.contains(d),
-            "{} is not a workspace member",
-            d.display()
-        );
-    }
+    // shipped package.
+    let seen: Vec<PathBuf> = pkgs.iter().map(|(_, d)| d.clone()).collect();
+    assert_eq!(non_members(&root, &seen), Vec::<PathBuf>::new());
     let names: Vec<String> = pkgs.iter().map(|(n, _)| n.clone()).collect();
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads");
     let reads = shipped_reads(&root, &names, &target, true).unwrap();
@@ -553,20 +570,20 @@ fn reads_outside_the_package_are_found_however_the_path_is_built() {
         "{f}"
     );
 
-    // A dependency whose own default build reads outside, while the shipped package that
-    // depends on it always enables a feature that turns the read off: only checking the
-    // dependency alone compiles it.
+    // A dependency whose own default build reads outside (default feature `d` on, `fast`
+    // off), while the shipped package that depends on it always enables `fast`: only the
+    // dependency's standalone default build compiles the read (not its no-default build).
     fixture(&ws, "pub const A: u8 = 1;\n");
     std::fs::create_dir_all(ws.join("leaf/src")).unwrap();
     std::fs::write(
         ws.join("leaf/Cargo.toml"),
         "[package]\nname = \"leaf\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-         [features]\nfast = []\n",
+         [features]\ndefault = [\"d\"]\nd = []\nfast = []\n",
     )
     .unwrap();
     std::fs::write(
         ws.join("leaf/src/lib.rs"),
-        "#[cfg(not(feature = \"fast\"))]\npub const D: &[u8] = include_bytes!(\"../../outside.txt\");\n",
+        "#[cfg(all(feature = \"d\", not(feature = \"fast\")))]\npub const D: &[u8] = include_bytes!(\"../../outside.txt\");\n",
     )
     .unwrap();
     std::fs::write(
