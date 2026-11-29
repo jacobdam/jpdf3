@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests run_session from a driver copy against a fake `claude` (fakebin/claude), about 3 min.
-#   ops/proposals/driver-session-exit/test.sh ops/driver/driver.sh
+#   ops/protected-tests/driver-session-exit/test.sh ops/driver/driver.sh   (or cargo xtask protected-tests)
 # Each scenario runs in its own box under $JPDF_TEST_DIR (default target/scratch/driver-test,
 # git-ignored); the copy's REPO_DIR points there, so nothing touches the real ops/logs. fakebin
 # also shadows gh and git with stubs that fail, in case the main loop ever runs.

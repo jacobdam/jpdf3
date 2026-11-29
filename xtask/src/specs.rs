@@ -277,7 +277,7 @@ fn rel_display(root: &Path, p: &Path) -> String {
         .into_owned()
 }
 
-fn read_text(path: &Path) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path) -> Result<String, String> {
     // Only a regular file is opened: a symlink isn't followed (like the walk), and a FIFO or
     // device would block the open or never end. The open file is checked again (fstat), and
     // the read is capped, so a file grown after the check can't flood us. A swap to a FIFO

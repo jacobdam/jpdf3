@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Tests for the proposed ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md).
+# Tests for ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md, applied in 66f4d3c).
 # Runs a copy of the script against a fake `gh` that serves fixture pages; touches no network
 # and no protected path.
-#   usage: test-owner-issues.sh [script]   (default: owner-issues.sh next to this file)
+#   usage: test-owner-issues.sh [script]   (default: the live ops/driver/owner-issues.sh;
+#   or cargo xtask protected-tests)
 # Needs bash and jq. Writes only under a fresh directory from mktemp (or $SCRATCH if set).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-src=${1:-$here/owner-issues.sh}
+src=${1:-$here/../../driver/owner-issues.sh}
 base=${SCRATCH:-}
 if [[ -z "$base" ]]; then base=$(mktemp -d) || exit 2; fi
 work="$base/owner-issues-test.$$"

@@ -1,0 +1,65 @@
+# Tests of protected files (CONSTITUTION 12; ADR 0014, docs/PRINCIPLES.md P5). Every file in
+# this directory is this manifest, an entry's script or one of its helpers. `cargo xtask
+# protected-tests` runs each entry listed for the host platform with its targets' paths as the
+# script's arguments, in order (specs/tooling/protected-tests.md).
+#
+# script, helpers: relative to ops/protected-tests/. targets: protected paths, relative to the
+# repo root. platforms: linux, macos. tools: NAME, or KEY=NAME|NAME… (the first NAME on PATH),
+# exported to the script as JPDF_TOOL_<KEY>; a missing tool fails the entry.
+
+[[entry]]
+name = "driver-keep-open-worktrees"
+script = "driver-keep-open-worktrees/test.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash", "git", "jq"]
+
+[[entry]]
+name = "driver-portable-df"
+script = "driver-portable-df/test.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash"]
+
+[[entry]]
+name = "driver-session-exit"
+script = "driver-session-exit/test.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash", "perl"]
+helpers = ["driver-session-exit/fakebin"]
+
+[[entry]]
+name = "codex-review-isolation-codex"
+script = "codex-review-isolation/test-codex.sh"
+targets = ["ops/driver/codex-review.sh"]
+platforms = ["macos"]
+tools = ["bash", "git", "jq", "python=python3.14|python3.13|python3.12|python3.11"]
+
+[[entry]]
+name = "codex-review-isolation-driver"
+script = "codex-review-isolation/test-driver.sh"
+targets = ["ops/driver/driver.sh"]
+platforms = ["macos"]
+tools = ["bash", "perl", "ps"]
+
+[[entry]]
+name = "codex-homebrew-read"
+script = "codex-homebrew-read/test-policy.sh"
+targets = ["ops/driver/codex-review.sh"]
+platforms = ["macos"]
+tools = ["bash", "python=python3.14|python3.13|python3.12|python3.11"]
+
+[[entry]]
+name = "hold-automerge"
+script = "hold-automerge/test.sh"
+targets = [".github/workflows/owner-commands.yml"]
+platforms = ["linux", "macos"]
+tools = ["bash", "git", "jq"]
+
+[[entry]]
+name = "owner-comment-tracking"
+script = "owner-comment-tracking/test-owner-issues.sh"
+targets = ["ops/driver/owner-issues.sh"]
+platforms = ["macos"]
+tools = ["bash", "jq"]

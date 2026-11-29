@@ -314,13 +314,13 @@ still come first). Do these in order, one per session:
 (longest prefix, read from **origin/main's** `ops/areas.toml`) by the `process` or `records`
 area (so any `xtask/src/main.rs` change is strict: it routes the judge's commands), and it
 touches nothing on the strict list: the paths
-`.claude/`, `ops/driver/`, `ops/judge/`, `ops/rulesets/`, `ops/proposals/`, `ops/areas.toml`,
-`CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`, ADR 0010 and ADR 0012; and, in any file, who counts as
-the owner or which text is an instruction (§0's first bullets, §2 rule a, ADR 0011 §7, the
-owner-feed filters), the tag, guard or protected-path rules, security severity, rule d or the
-deferral of security findings (ADR 0009), or the review rules (this section). Every other PR is
-in the **strict lane**. The lane belongs to the issue: an issue whose earlier PR ran strict
-stays strict. The PR description's first line after the tag is `Lane: light (ADR 0012)` or
+`.claude/`, `ops/driver/`, `ops/judge/`, `ops/rulesets/`, `ops/proposals/`, `ops/protected-tests/`
+(ADR 0014), `ops/areas.toml`, `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`, ADR 0010 and ADR 0012;
+and, in any file, who counts as the owner or which text is an instruction (§0's first bullets,
+§2 rule a, ADR 0011 §7, the owner-feed filters), the tag, guard or protected-path rules,
+security severity, rule d or the deferral of security findings (ADR 0009), or the review rules
+(this section). Every other PR is in the **strict lane**. The lane belongs to the issue: an issue
+whose earlier PR ran strict stays strict. The PR description's first line after the tag is `Lane: light (ADR 0012)` or
 `Lane: strict`. The brief of each PR's first round, whatever its K, asks the reviewer to check
 it and answer, as its first line, `lane: light accepted` or `lane: strict, because <file or
 term>`; a strict answer is final and the PR follows the strict lane from then on (K continues).

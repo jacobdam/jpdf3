@@ -386,7 +386,8 @@ trial) reviews the same brief. Every review and its triage is posted on the PR (
 **Lanes (ADR 0012 §1).** A PR that changes only process-area files (origin/main's
 `ops/areas.toml` `process` and `records` areas; any `xtask/src/main.rs` change is strict) and nothing
 on the strict list (the paths `.claude/`, `ops/driver/`, `ops/judge/`, `ops/rulesets/`,
-`ops/proposals/`, `ops/areas.toml`, `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`, ADRs 0010 and
+`ops/proposals/`, `ops/protected-tests/` (ADR 0014), `ops/areas.toml`, `CONSTITUTION.md`,
+`LICENSE`, `CLAUDE.md`, ADRs 0010 and
 0012; and the security, owner-instruction, guard, protected-path and review rules) is in the
 light lane: ≤ 3000 lines, one test that selects and one that doesn't per pick or rule, at most 2
 review rounds (the final check is round 3), majors fixed without a re-review of their own,
