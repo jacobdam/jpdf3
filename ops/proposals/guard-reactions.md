@@ -85,13 +85,13 @@ on stdin, `JPDF_OWNER` removed from the environment) and checks the exit code of
 runs the copy's `--selftest` in that tree:
 - **allow (74):** each of the three paths × the three method spellings × the four field flags ×
   `eyes` and `rocket` (72), a 19-digit number, and leading and trailing spaces;
-- **block (84):** every near miss of ADR 0020's Verification (another repo, another content
+- **block (90):** every near miss of ADR 0020's Verification (another repo, another content
   value, a second field, the field under another name with each flag, `--input <file>` and
   `--input -`, `--method=PATCH` and `DELETE`, an extra `-H`, `--hostname`, a query string, `..`
   and a trailing segment, `pulls/<n>/`), plus a repo-name prefix and suffix, case changes
-  (`Eyes`, `-X post`), `-XPOST`, no method, the words reordered, `--field=content=`, `@file`,
+  (`Eyes`, `-X post`), `-XPOST`, no method, the words reordered, `--field=content=`, `@file`, `--input`, `-H`, `-q` or `--jq` in place of the field flag,
   number 0, a leading zero, 20 digits, a leading slash, a full URL, and every chained, quoted,
-  expanded or prefixed form (`;`, `&&`, `||`, `|`, newline, CR, tab, `&`, `>`, `#`, quotes,
+  expanded or prefixed form (`;`, `&&`, `||`, `|`, a newline before, after or between commands, CR, tab, `&`, `>`, `#`, quotes,
   `$(...)`, backticks, `$N`, `GH_HOST=`, `env`, `bash -c`, a command before it, two reactions in
   one call); and the existing comment write (`issues/5/comments -f body=x`) stays blocked;
 - the guard's `--selftest` passes.
@@ -100,14 +100,16 @@ Results on 2026-11-29 (macOS, `/usr/bin/python3` 3.9.6):
 
 | Guard | Result |
 |---|---|
-| main's `.claude/hooks/guard.py` (c323d13) | 85 passed, 74 failed: every allow case fails (exit 2), every block case and the self-test pass |
-| the copy with `guard.diff` applied | 159 passed, 0 failed; its `--selftest` 222/222 in the test's tree |
+| main's `.claude/hooks/guard.py` (c323d13) | 91 passed, 74 failed: every allow case fails (exit 2), every block case and the self-test pass |
+| the copy with `guard.diff` applied | 165 passed, 0 failed; its `--selftest` 222/222 in the test's tree |
 
-Hand mutants of the copy's pattern (`match` or `search` for `fullmatch`, the collapsed command
-for the raw one, any number with a leading zero or of any length, any content word, any repo,
-`pulls/<n>` added, `-X DELETE` added, any field flag, any field): each is killed by at least one
-case. Two mutants survive and are harmless: `\s*` for the trailing ` *` (it allows a trailing
-newline with nothing after it, which runs nothing), and `\s*` for the leading one.
+Hand mutants of the copy's pattern (14): `match` or `search` for `fullmatch`, the collapsed
+command for the raw one, any number with a leading zero or of any length, any content word,
+`pulls/<n>` added, `-X DELETE` added, any flag before `content=`, any field, `\s*` for the
+leading or the trailing ` *`. 13 are killed; one survives: any `owner/repo` for
+`re.escape(REPO)`. It is masked, not missed: the guard's write check above it already blocks a
+write whose target doesn't start with `repos/jacobdam/jpdf3/`, so the test's other-repo cases
+stay blocked. The pattern names the repo anyway, so it stays correct on its own.
 
 `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>`, the run ADR 0014 asks of a
 new proposal, exits with `no entry lists that target`: main's manifest has no entry for
