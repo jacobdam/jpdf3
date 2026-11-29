@@ -406,7 +406,11 @@ unrouted owner comment on the same PR.
        first. Each gets a `Notes:` line `owner issue #<n> is closed with no done: reply
        (owner-work or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)`.
        One that an open PR links (*Linked issue*), green or failing, is left out: its done:
-       waits for that PR's merge (TICK §0), and a failing one is step 3's (#695 R1.3). Its skip
+       waits for that PR's merge (TICK §0), and a failing one is step 3's (#695 R1.3). A PR
+       that stays open (parked, held, `needs-design`) past the issue's 14 days in
+       `owner-closed.json` leaves that done: unasked (#695 R2.1): the owner sees the open PR
+       and its issue in the owner feed's place, and its merge is then rule c's or the owner's;
+       the legacy `owner-done` term asked it whatever the PR's state. Its skip
        labels are not read, a decision of #695 (R1.4) beside ADR 0020 invariant 1's skip-label
        term for open items: a closed issue is not worked, only answered, so the label's "not
        now" has nothing left to stop, and a label left on a closed issue (an `owner-todo` a
@@ -1499,7 +1503,8 @@ of inputs where no step before 11 applies (→ `planner`):
   closed item doesn't stop it; an open PR (green or failing) that links it → no owner-feed
   pick, a merged one → picked; one closed item and 24 comments fill the brief with no note,
   with 25 comments the closed item comes first, the newest comment waits and the note says
-  1 more; an issue in both lists is listed once; `owner-closed.json` without `labels`, or with a non-list, is exit 1. The
+  1 more; an issue in both lists is listed once; `owner-closed.json` without `labels`, or
+  with a non-list, is exit 1. The
   `worker owner-done #173` step of `precedence_removes_each_step_in_turn` is removed (no such
   pick exists), and `review_round_1_near_misses`' R1.7 entries gain `"labels":[]` (the field
   is required now); no other assertion changed.
