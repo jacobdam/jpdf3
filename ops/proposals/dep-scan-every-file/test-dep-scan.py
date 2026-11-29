@@ -72,14 +72,18 @@ CASES = [
     ("a shebang line holding a backtick, .rs (R2.1)", {"a": {"src/lib.rs": "#!`x`\npub " + CODE}}, {"a"}, set()),
     ("a shebang line holding a backtick, included file (R2.1)", {"a": {"src/lib.rs": 'include!("imp.in");', "src/imp.in": "#!`x`\n" + CODE}}, {"a"}, set()),
     ("a shebang line after a byte order mark (R2.1)", {"a": {"src/lib.rs": "", "imp.in": "\ufeff#!`x`\n" + CODE}}, {"a"}, set()),
-    ("a shebang line alone, no line break (R2.1)", {"a": {"src/lib.rs": "", "imp.in": "#!`x` " + CODE}}, {"a"}, set()),
+    # With rust-lexer-strip (#646) applied, strip_rust drops a shebang line as rustc does, so the
+    # keyword on it is not code.
+    ("near miss: a shebang line alone, no line break, holds the keyword (R2.1, #646)", {"a": {"src/lib.rs": "", "imp.in": "#!`x` " + CODE}}, set(), set()),
     ("near miss: a backtick in code on the line after a shebang", {"a": {"src/lib.rs": "", "x.in": "#!x\n`y` " + CODE}}, set(), set()),
     ("near miss: #! not at the start is no shebang", {"a": {"src/lib.rs": "", "x.in": " #!`y` " + CODE}}, set(), set()),
     ("fail closed: a possible frontmatter block (R2.2)", {"a": {"src/lib.rs": "", "x.in": "\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after a byte order mark (R3.3)", {"a": {"src/lib.rs": "", "x.in": "\ufeff\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after a shebang line (R3.2)", {"a": {"src/lib.rs": "", "x.in": "#!/usr/bin/env cargo\n---\n`x`\n---\n" + CODE}}, {"a"}, set()),
     ("fail closed: frontmatter after U+200E, rustc whitespace (R3.2)", {"a": {"src/lib.rs": "", "x.in": "\u200e---\n`x`\n---\n" + CODE}}, {"a"}, set()),
-    (".rs file: a lone CR ends a line, as main's read_text reads it (R3.1)", {"a": {"src/lib.rs": b"// x\r@ fn h() {}\n"}}, {"a"}, set()),
+    # With #646, .rs files are read as read_rust reads them (no newline translation): rustc ends
+    # a // comment only at LF, so the keyword after a lone CR is still in the comment.
+    ("near miss: .rs file, a lone CR does not end a // comment (R3.1, #646)", {"a": {"src/lib.rs": b"// x\r@ fn h() {}\n"}}, set(), set()),
     ("near miss: a dash later in the file is no frontmatter", {"a": {"src/lib.rs": "", "x.in": "`x` - " + CODE}}, set(), set()),
     ("allowlisted RustCrypto crate", {"aes": {"src/lib.rs": CODE}}, set(), set()),
     ("allowlisted name, other repository", {"aes2": {"src/lib.rs": CODE}}, {"aes2"}, set()),
