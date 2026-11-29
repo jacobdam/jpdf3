@@ -63,7 +63,7 @@ impl Platform {
 
 /// Target prefixes and the platforms where a target under each runs (ADR 0014 invariant 3):
 /// `ops/driver/` runs on the Mac mini, and the workflows' jobs run on `ubuntu-*`. A target no
-/// row matches fails its entry. The longest matching prefix decides.
+/// row matches fails its entry. No row's prefix starts another's, so at most one row matches.
 pub const PLATFORM_TABLE: &[(&str, &[Platform])] = &[
     ("ops/driver/", &[Platform::Macos]),
     (".github/workflows/", &[Platform::Linux]),
@@ -456,12 +456,11 @@ fn is_protected(path: &str, pattern: &str) -> bool {
     }
 }
 
-/// The platforms of the longest [`PLATFORM_TABLE`] prefix of `target`.
+/// The platforms of the [`PLATFORM_TABLE`] row whose prefix `target` starts with.
 fn platforms_of(target: &str) -> Option<&'static [Platform]> {
     PLATFORM_TABLE
         .iter()
-        .filter(|(prefix, _)| target.starts_with(prefix))
-        .max_by_key(|(prefix, _)| prefix.len())
+        .find(|(prefix, _)| target.starts_with(prefix))
         .map(|(_, p)| *p)
 }
 

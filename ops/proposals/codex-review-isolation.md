@@ -1,5 +1,8 @@
 # Proposal: isolate the Codex review launcher and stop session leftovers (#161)
 
+> Its tests now live in `ops/protected-tests/codex-review-isolation/test-codex.sh` and `test-driver.sh` (manifest entries `codex-review-isolation-codex` and `codex-review-isolation-driver`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/codex-review-isolation/` test paths below are where they were.
+
 **Applied** by the owner in PR #181 (#174 closed; noted by audit 0004); kept as the design record.
 
 Status: proposed by a session for issue #161 (audit 0003 findings AS.52, AS.55, CX.1, CX.2, CX.3,

@@ -99,7 +99,7 @@ the #25 harness size formula, and the #317 filter-bucket test, which the templat
   them, so a driver test (the driver runs on the Mac mini) must also run there. Use POSIX `TZ=UTC0 touch -t` with a
   stamp from `date -u -d @<epoch>` (GNU) or `date -u -r <epoch>` (BSD), in that order, and read each mtime back
   (`stat -c %Y`, then `stat -f %m`) so a date that didn't take stops the run, as
-  ops/proposals/driver-keep-open-worktrees/test.sh's `aged` does; check on Linux with `colima start` and a
+  ops/protected-tests/driver-keep-open-worktrees/test.sh's `aged` does; check on Linux with `colima start` and a
   `debian:trixie` container (#366, [journal](journal/2026-11-28/0041-366-touch-portable.md)).
 - GitHub: during an outage `gh issue comment` fails with a bare "GraphQL: Something went wrong" while reads work →
   retry in one loop that first checks whether the comment already exists, so nothing is posted twice

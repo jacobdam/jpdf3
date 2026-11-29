@@ -51,7 +51,8 @@ A PR is in the **light lane** when every file it changes is owned (longest prefi
 `records` area (so any change to `xtask/src/main.rs`, which routes the judge's `ci` and
 `nightly` commands, is strict), and it changes none of the **strict list**:
 - the paths `.claude/`, `ops/driver/`, `ops/judge/`, `ops/rulesets/` (protected anyway),
-  `ops/proposals/`, `ops/areas.toml`, `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`,
+  `ops/proposals/`, `ops/protected-tests/` (added by ADR 0014), `ops/areas.toml`,
+  `CONSTITUTION.md`, `LICENSE`, `CLAUDE.md`,
   `docs/adr/0010-review-rounds-converge.md` and this ADR;
 - in any file: who counts as the owner or which text is an instruction (TICK §0's first bullets,
   §2 rule a, ADR 0011 §7, the owner-feed filters); the tag, guard or protected-path rules;

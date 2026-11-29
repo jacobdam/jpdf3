@@ -72,13 +72,16 @@ fn base_with(from: &str, to: &str) -> String {
     BASE.replacen(from, to, 1)
 }
 
+/// One recorded run: the script, its arguments and its extra environment.
+type Call = (PathBuf, Vec<PathBuf>, Vec<(String, PathBuf)>);
+
 /// A recording host: `tools` are the program names on its PATH; a script whose path ends
 /// with one of `fail` exits 1.
 #[derive(Default)]
 struct Fake {
     tools: Vec<&'static str>,
     fail: Vec<&'static str>,
-    calls: Vec<(PathBuf, Vec<PathBuf>, Vec<(String, PathBuf)>)>,
+    calls: Vec<Call>,
 }
 
 impl Host for Fake {
@@ -520,6 +523,12 @@ fn platform_rows_and_patterns() {
     );
     assert_eq!(platforms_of(".github/CODEOWNERS"), None);
     assert_eq!(platforms_of("ops/driverx.sh"), None);
+    // No row nests in another, so the first match is the only one.
+    for (a, _) in PLATFORM_TABLE {
+        for (b, _) in PLATFORM_TABLE {
+            assert!(a == b || !b.starts_with(a), "{a} nests {b}");
+        }
+    }
 }
 
 /// A script that is a symlink is not a regular file.
@@ -776,6 +785,6 @@ fn the_committed_manifest_passes_its_checks() {
                 || matches!(o, Outcome::Failed(r) if r.contains(": missing tool: "));
             assert!(ok, "{platform:?} {name}: {o:?}");
         }
-        assert!(log.names().len() >= 3 + 8, "{:?}", log.names());
+        assert_eq!(log.names().len(), 3 + 8, "{:?}", log.names());
     }
 }

@@ -1,5 +1,8 @@
 # Proposal: Codex's commands read only Homebrew's install trees, not all of /opt/homebrew (#191)
 
+> Its tests now live in `ops/protected-tests/codex-homebrew-read/test-policy.sh` (manifest entry `codex-homebrew-read`), moved there
+> by ADR 0014 task 2 (#424); the `ops/proposals/codex-homebrew-read/` test paths below are where they were.
+
 Status: proposed by a session for issue #191 (audit 0004 finding AS.2, sev:high), 2026-11-22. It
 touches a protected path (`ops/driver/codex-review.sh`), so the owner applies it with signed
 commits. Agents can't run Codex outside the launcher, and Seatbelt can't be nested inside a
