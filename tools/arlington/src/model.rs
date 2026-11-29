@@ -1,8 +1,8 @@
 //! Typed form of the Arlington PDF Model (specs/tooling/arlington.md, "Model").
 //!
-//! One [`ObjectDef`] per TSV file; one [`KeyDef`] per row. Columns the generator of later
-//! test objects will interpret (DefaultValue, PossibleValues, SpecialCase, Note) are kept as
-//! the original text.
+//! One [`ObjectDef`] per TSV file; one [`KeyDef`] per row. DefaultValue, PossibleValues,
+//! SpecialCase and Note are kept as the original text; [`crate::values`] interprets the first
+//! three.
 
 use std::collections::BTreeMap;
 use std::fmt;

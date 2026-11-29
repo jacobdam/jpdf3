@@ -14,6 +14,7 @@ pub mod generate;
 pub mod model;
 pub mod parse;
 pub mod sha1;
+pub mod values;
 pub mod vendor;
 
 pub use error::Error;
