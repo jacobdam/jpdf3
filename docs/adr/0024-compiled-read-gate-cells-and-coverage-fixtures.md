@@ -76,7 +76,8 @@ per round instead of run.**
    checks the clause names on one fixture tree: a "Not seen" clause is pinned by a fixture
    with no finding, and its nearest seen neighbour by one with a finding. A clause that no
    fixture can build says so in the text, with the reason (such as what the linker reads,
-   since `check` doesn't link), and claims nothing more.
+   since `check` doesn't link), and claims nothing more. Until task 2 merges, item 10's text
+   as task 1 leaves it is exempt from this point (not from being true).
 
 So R5.1's case is two fixtures: a whole TSV copy in a crate's own `tests/`, read by that crate
 (no finding), and the same copy read from another package (one finding).
@@ -148,8 +149,8 @@ So R5.1's case is two fixtures: a whole TSV copy in a crate's own `tests/`, read
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Arlington not-shipped check 2, redone to ADR 0024, part 1 of 2: PR #656's diff at its last reviewed commit `be0d54b` (branch `t/225-depinfo`), with the 12 cells as a type and the per-cell fixture workspace of Verification (closes S4.3). Item 10's coverage text ("Not seen" and the limitations) stays as it is at `be0d54b`, R5.1 included: task 2 rewrites it, and P13 exempts that text until then. Strict lane, as #225's PR was. About 850 lines from PR #656 plus 250 to 350 for the cells (an estimate) | #658 |
-| 2 | Arlington not-shipped check 2, part 2 of 2: item 10's "Not seen" list and limitation sentences rewritten as clauses that each name their checks and fixture (closes R5.1, scoped to the checks it is about, so a copy the graph check flags is not called unseen), the scans and the graph check of `model.rs` made callable on a fixture root from a module both test files share, and a "Not seen" fixture and a seen neighbour per clause (invariant 2). At `be0d54b` that text has about ten clauses (an edited copy, an embedded copy, a whole copy in an unwalked directory, another target, another feature combination, another profile setting, `cfg(test)`, a hard link, the linker, the first registry build script or proc-macro) and the FIFO sentence, so about 20 fixtures. About 150 lines for the move and 400 to 600 for the fixtures and the spec (an estimate) | #658, task 1 |
+| 1 | Arlington not-shipped check 2, redone to ADR 0024, part 1 of 2: PR #656's diff at its last reviewed commit `be0d54b` (branch `t/225-depinfo`), with the 12 cells as a type and the per-cell fixture workspace of Verification (closes S4.3). Item 10's coverage text ("Not seen" and the limitations) stays as it is at `be0d54b`, except that the whole-copy clause, which R5.1 and round 2 of PR #659 showed false, is narrowed to what holds: "a whole copy, read only by its own package, in a directory the word and blob scan doesn't walk (its bullet above lists what it walks), such as a crate's top-level `tests` or a `tools/` crate's, unless that package is or depends on `jpdf-arlington` and a shipped crate depends on it (the resolved-graph check reports that)". Task 2 rewrites the rest, and P13 exempts the text task 1 leaves from naming fixtures until then. Strict lane, as #225's PR was. About 850 lines from PR #656 plus 250 to 350 for the cells (an estimate) | #658 |
+| 2 | Arlington not-shipped check 2, part 2 of 2: item 10's "Not seen" list and limitation sentences rewritten as clauses that each name their checks and fixture (closes R5.1, scoped to the checks it is about, so a copy the graph check flags is not called unseen), the scans and the graph check of `model.rs` made callable on a fixture root from a module both test files share, and a "Not seen" fixture and a seen neighbour per clause (invariant 2). At `be0d54b` that text has about ten clauses (an edited copy, an embedded copy, a whole copy in an unwalked directory, another target, another feature combination, another profile setting, `cfg(test)`, a hard link, the linker, the first registry build script or proc-macro) and two limitation sentences (the FIFO in cargo's target directory, and the scan's "assumes a stable checkout: a file swapped for a symlink after the walk is followed", which is likely one no fixture builds, a race being the reason), so about 20 fixtures. About 150 lines for the move and 400 to 600 for the fixtures and the spec (an estimate) | #658, task 1 |
 
 Two tasks, because one would pass ops/TICK.md §0's 1500-line cap (about 1650 to 1950 added
 lines by these estimates).
@@ -166,7 +167,7 @@ line reads:
 > a new configuration, axis value or package-set mode of the check has its cell and a read
 > only it compiles (a read that two cells compile pins neither); a changed or new "Not seen"
 > clause or limitation sentence in item 10 names its checks and its fixture pair, and the pair
-> runs those checks (item 10's text as it is at `be0d54b` is exempt until ADR 0024's task 2
+> runs those checks (item 10's text as task 1 leaves it is exempt until ADR 0024's task 2
 > merges); a closed gap turns its "Not seen" fixture into a seen one in the same PR; a sentence
 > about what cargo or rustc does states only what the fixture or a command recorded in the PR
 > reproduced.

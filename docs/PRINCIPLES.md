@@ -382,19 +382,21 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   resolved-graph check, the word scan, the blob-id scan and the compiled check) and the fixture
   that runs its input through those checks on one tree: no finding for a "Not seen" clause,
   one finding for its nearest seen neighbour. A clause no fixture can build says so, with the
-  reason, and claims nothing more.
+  reason, and claims nothing more. Until ADR 0024's task 2 merges, item 10's text as task 1
+  leaves it is exempt from naming checks and fixtures (not from being true).
 - **Decided in:** ADR 0024.
 - **Enforced by:** nothing yet; ADR 0024's tasks 1 and 2 add it. Then: the cells as a
   product of three enums that the check iterates, mapped to distinct fixture reads by an
   exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace with one read
   per cell, each cell run alone reporting exactly its own read and the whole check all 12 (a
-  gate, in `cargo nextest`); a "Not seen" fixture and a seen neighbour per clause (task 2).
+  gate, in `cargo nextest`); a "Not seen" fixture and a seen neighbour per clause (task 2;
+  until it merges, item 10's text as task 1 leaves it is exempt).
   That each prose clause names its fixture is reviewer vigilance.
 - **Reviewers check:** a new configuration, axis value or package-set mode of the check has
   its cell and a read only it compiles (a read that two cells compile pins neither); a changed
   or new "Not seen" clause or limitation sentence in item 10 names its checks and its fixture
-  pair, and the pair runs those checks (item 10's text as it is at `be0d54b` is exempt until
-  ADR 0024's task 2 merges); a closed gap turns its "Not seen" fixture into a seen one in the
+  pair, and the pair runs those checks (item 10's text as task 1 leaves it is exempt until ADR
+  0024's task 2 merges); a closed gap turns its "Not seen" fixture into a seen one in the
   same PR; a sentence about what cargo or rustc does states only what the fixture or a command
   recorded in the PR reproduced.
 - **Paths:** `tools/arlington/tests/`, `specs/tooling/arlington.md`.
