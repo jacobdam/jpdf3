@@ -64,8 +64,10 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   (`gh pr list --state all --search "<comment id> in:body"`; for an owner issue,
   `--search '"Closes #<issue>" in:body'`): merged → post "done:"; open → work it under rule c;
   closed unmerged → the instruction is not done, resume it under rule a. A merge that closes an
-  owner issue drops it from the feed (it lists open issues only), so §1 also lists recently closed
-  owner issues; post the missing "done:" on any of them that has a "picked up" reply.
+  owner issue drops it from the feed (it lists open issues only), so the scheduler reads the
+  owner issues closed in the last 14 days too: one labeled `owner-work` or with a "picked up"
+  reply, and with no "done:" reply, is an `owner-feed` item (§11), which posts the missing
+  "done:" (#695, ADR 0020 step 1.4); §1 lists them.
 
   **Routing an owner item** (ADR 0020, #685): a session working an owner item that needs work
   beyond its replies (a PR, a design) may route it instead of doing it, so the work keeps rule
@@ -143,11 +145,11 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
 cargo xtask status  # milestone, in flight, next step, blockers (specs/tooling/status.md); any non-zero exit: no status, do no work, exit
 cat ops/LESSONS.md ops/lessons/pending/*.md; ls -d ops/journal/*.md ops/journal/*/*.md | sort | tail -3  # read these
 ops/driver/owner-issues.sh
-# owner issues (untagged) closed in the last 14 days: one with a "picked up" reply and no
-# "done:" reply needs the "done:" reply (§0)
+# owner issues (untagged) closed in the last 14 days: one labeled owner-work or with a "picked
+# up" reply, and no "done:" reply, needs the "done:" reply (§0; the scheduler's owner-feed pick)
 gh issue list --state closed --author jacobdam --search "closed:>=$(date -u -v-14d +%F)" \
-  --json number,title,createdAt,body \
-  --jq '.[] | select(.body | test("^\\s*🤖 jpdf-agent") | not) | [.number, .createdAt, .title] | @tsv'
+  --json number,title,createdAt,body,labels \
+  --jq '.[] | select(.body | test("^\\s*🤖 jpdf-agent") | not) | [.number, .createdAt, ([.labels[].name] | join(",")), .title] | @tsv'
 gh run list --branch main --limit 5
 gh pr list --author @me --state open
 gh issue list --state open --limit 50 --json number,title,labels,milestone
@@ -214,7 +216,8 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    in the `owner-issues.sh` output with no "done:" reply linking it, §0). They override ADRs.
    Reply "picked up" and "done:" as §0 says. **`owner-feed`** (#694, ADR 0020): every
    unrouted owner issue and owner comment (not a review body, which keeps its own
-   `worker owner-comment <url>` pick) in one Owner feed session (§11); the Load list names
+   `worker owner-comment <url>` pick), and each closed owner issue that still owes its "done:"
+   (#695; `worker owner-done #N` is gone), in one Owner feed session (§11); the Load list names
    them, oldest first, at most 25. **`worker owner-routed #N`** (#685, ADR 0020;
    `design-technical owner-routed #N`, `design owner-routed #N`): #N is an open route of an
    owner item (§0, Routing), linked by no open PR and without a skip label, and no unhandled
@@ -1476,7 +1479,8 @@ specs/tooling/next-session.md step 8.
 8. **Record** as §5 says (`Picked: rule k (Design: product)`).
 
 ## 11. OWNER FEED session (ADR 0020 invariant 2; #694)
-Picked as `owner-feed` (§2 rule a): owner issues at once, owner comments once the newest is 10
+Picked as `owner-feed` (§2 rule a): owner issues at once (a closed one that still owes its
+"done:" too: post it, §0, after finding the merged PR or closed route), owner comments once the newest is 10
 minutes old or the oldest 60, and at once when one sits on a route the scheduler would pick or
 is older than a pending review body on its PR (specs/tooling/next-session.md step 1). The brief's
 `Load:` list holds the items, oldest first (owner issues first: their feed lines have no time);

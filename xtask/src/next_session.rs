@@ -438,7 +438,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             "issue list --state open --author {OWNER} --limit 1000 --json number,labels,comments"
         ))?,
         owner_closed: gh(&format!(
-            "issue list --state closed --author {OWNER} --search closed:>={since} --limit 1000 --json number,body,comments"
+            "issue list --state closed --author {OWNER} --search closed:>={since} --limit 1000 --json number,body,labels,comments"
         ))?,
         prs,
         issues,
@@ -1508,7 +1508,8 @@ fn view_issue(n: u64) -> String {
     format!("gh issue view {n} --comments")
 }
 
-/// (number, labels or none for owner-closed.json, tagged body, owner replies) of each entry.
+/// (number, labels, tagged body (owner-closed.json only, else false), owner replies) of each
+/// entry. `labels` is required in both lists (owner-closed.json since #695, ADR 0020 step 1.4).
 type OwnerIssue = (u64, Vec<String>, bool, Vec<String>);
 
 fn parse_owner(text_: &str, what: &str, closed: bool) -> Result<Vec<OwnerIssue>, String> {
@@ -1517,7 +1518,7 @@ fn parse_owner(text_: &str, what: &str, closed: bool) -> Result<Vec<OwnerIssue>,
     for i in list(&v, what)? {
         out.push((
             number(i, "number", what)?,
-            if closed { Vec::new() } else { labels(i, what)? },
+            labels(i, what)?,
             closed && tagged(text(i, "body", what)?),
             owner_replies(i, what)?,
         ));
@@ -1552,6 +1553,8 @@ const FEED_ITEMS: usize = 25;
 fn feed_pick(pending: &[u64], comments: &[(&str, &str)], notes: &mut Vec<String>) -> Pick {
     let mut issues = pending.to_vec();
     issues.sort_unstable();
+    // An issue closed between the feed's fetch and owner-closed.json's is in both lists (#695 R1.5).
+    issues.dedup();
     let items: Vec<String> = issues
         .iter()
         .map(|n| format!("{ISSUE_URL}{n}"))
@@ -1679,6 +1682,34 @@ fn step1(
         .copied()
         .filter(|n| !in_flight_issue(*n) && !routed(&format!("{ISSUE_URL}{n}")))
         .collect();
+    // Closed owner issues still owing a done: (ADR 0020 step 1.4, #695): untagged, labeled
+    // `owner-work` (routed by its own label, invariant 1) or with a legacy picked up reply,
+    // and no done: reply. They are unrouted items of the owner feed with no time, so they are
+    // picked at once, as an open owner issue is. `owner-closed.json` holds the last 14 days.
+    // One that an open PR links (`Closes #N`) waits: its done: waits for that PR's merge
+    // (TICK §0), and a failing one is step 3's (#695 R1.3).
+    let closed_items: Vec<u64> = closed
+        .iter()
+        .filter(|(n, labels, is_tagged, replies)| {
+            let url = format!("{ISSUE_URL}{n}");
+            !is_tagged
+                && !prs
+                    .iter()
+                    .any(|p| p.open && linked_issue(&p.body) == Some(*n))
+                && (labels.iter().any(|l| l == routes::ROUTE_LABEL)
+                    || reply(replies, "picked up", &url))
+                && !done_reply(replies, &url)
+        })
+        .map(|(n, ..)| *n)
+        .collect();
+    for n in &closed_items {
+        notes.push(format!(
+            "owner issue #{n} is closed with no done: reply ({} or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)",
+            routes::ROUTE_LABEL
+        ));
+    }
+    // The owner feed's issue items: the pending open ones and the closed ones (#695).
+    let feed_issues: Vec<u64> = pending.iter().chain(&closed_items).copied().collect();
     let mut comments: Vec<(&str, &str)> = feed
         .iter()
         .filter_map(|f| match f {
@@ -1738,7 +1769,7 @@ fn step1(
                 notes.push(format!(
                     "owner feed: {older} suspends the review's pick, so it is picked at once (ADR 0020 step 1.3)"
                 ));
-                (Some(feed_pick(&pending, &comments, &mut notes)), notes)
+                (Some(feed_pick(&feed_issues, &comments, &mut notes)), notes)
             }
             None => (
                 Some(comment_pick(
@@ -1830,6 +1861,8 @@ fn step1(
         Some("an item suspends a route's pick, so it is picked at once")
     } else if !pending.is_empty() {
         Some("an owner issue is pending (its feed line has no time), so it is picked at once")
+    } else if !closed_items.is_empty() {
+        Some("a closed owner issue has no done: reply (it has no time), so it is picked at once")
     } else if newest.is_some_and(|t| t <= quiet.as_str()) {
         Some("the newest item is at least 10 minutes old (the quiet period)")
     } else if oldest.is_some_and(|t| t <= trickle.as_str()) {
@@ -1840,7 +1873,7 @@ fn step1(
     match why {
         Some(why) => {
             notes.push(format!("owner feed: {why} (ADR 0020 step 1.3)"));
-            return Ok((Some(feed_pick(&pending, &comments, &mut notes)), notes));
+            return Ok((Some(feed_pick(&feed_issues, &comments, &mut notes)), notes));
         }
         None => {
             // One note per waiting comment, at most `FEED_ITEMS`, as the brief's Load list.
@@ -1857,24 +1890,7 @@ fn step1(
             }
         }
     }
-    let mut missing = Vec::new();
-    for (n, _, is_tagged, replies) in &closed {
-        let url = format!("{ISSUE_URL}{n}");
-        if !is_tagged && reply(replies, "picked up", &url) && !done_reply(replies, &url) {
-            missing.push(*n);
-        }
-    }
-    let done = missing.into_iter().min().map(|n| {
-        pick(
-            format!("worker owner-done #{n}"),
-            "a (a closed owner issue with a picked up reply and no done: reply)",
-            vec![
-                view_issue(n),
-                format!("gh pr list --state all --search '\"Closes #{n}\" in:body'"),
-            ],
-        )
-    });
-    Ok((done, notes))
+    Ok((None, notes))
 }
 
 /// Step 7 (TICK rules g, h): an audit slot due, then a retro due. `audit_pr` and `retro_pr` are
@@ -3203,6 +3219,7 @@ mod tests {
             "owner-feed",
             "worker owner-issue #1",
             "worker owner-comment https://x/1#issuecomment-2",
+            // Older records: the closed-owner-issue pick before #695.
             "worker owner-done #1",
             "worker owner-x",
             "design-technical needs-design #3",

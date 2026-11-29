@@ -1952,13 +1952,13 @@ fn review_round_1_near_misses() {
     let comment_only = owner_reply(&format!("{TAG} picked up {ISSUES}173#issuecomment-5"));
     let closed = set(
         "owner-closed.json",
-        format!(r#"[{{"number":173,"body":"b","comments":[{comment_only}]}}]"#),
+        format!(r#"[{{"number":173,"body":"b","labels":[],"comments":[{comment_only}]}}]"#),
     );
     assert_eq!(pick(&[closed]), "planner");
     let longer = owner_reply(&format!("{TAG} picked up {ISSUES}1730"));
     let closed = set(
         "owner-closed.json",
-        format!(r#"[{{"number":173,"body":"b","comments":[{longer}]}}]"#),
+        format!(r#"[{{"number":173,"body":"b","labels":[],"comments":[{longer}]}}]"#),
     );
     assert_eq!(pick(&[closed]), "planner");
     // R2.1: the first numeric `Closes #N` is the link, not a later one.
@@ -2000,38 +2000,195 @@ fn review_round_1_near_misses() {
     assert_eq!(pick(&[mix]), "worker crash-security #560");
 }
 
+/// ADR 0020 step 1.4 (#695): a closed owner issue of the last 14 days (`owner-closed.json`)
+/// that is labeled `owner-work` or has a legacy picked up reply, and has no done: reply, is an
+/// unrouted item of the `owner-feed` pick, at once (it has no time); `worker owner-done #N` is
+/// gone.
 #[test]
-fn step1_owner_done() {
-    let closed = |body: &str, comments: &[String]| {
-        pick(&[set(
-            "owner-closed.json",
-            format!(
-                r#"[{{"number":173,"body":{body:?},"comments":[{}]}},{{"number":172,"body":"b","comments":[]}}]"#,
-                comments.join(",")
-            ),
-        )])
+fn step1_owner_closed_issue() {
+    let entry = |n: u64, body: &str, l: &[&str], comments: &[String]| {
+        format!(
+            r#"{{"number":{n},"body":{body:?},"labels":{},"comments":[{}]}}"#,
+            labels(l),
+            comments.join(",")
+        )
+    };
+    let closed = |e: &[String]| set("owner-closed.json", format!("[{}]", e.join(",")));
+    let other = entry(172, "b", &[], &[]);
+    let one = |body: &str, l: &[&str], comments: &[String]| {
+        pick(&[closed(&[entry(173, body, l, comments), other.clone()])])
     };
     let picked = owner_reply(&format!("{TAG} picked up {ISSUES}173 (session x)"));
+    let feed173 = format!("owner-feed {ISSUES}173");
+    // owner-work (routed by its own label, invariant 1), a legacy picked up reply, or both.
+    assert_eq!(one("Owner text", &["owner-work"], &[]), feed173);
     assert_eq!(
-        closed("Owner text", std::slice::from_ref(&picked)),
-        "worker owner-done #173"
+        one("Owner text", &[], std::slice::from_ref(&picked)),
+        feed173
     );
     assert_eq!(
-        closed("Owner text", &[picked.clone(), done(173)]),
+        one(
+            "Owner text",
+            &["human", "owner-work"],
+            std::slice::from_ref(&picked)
+        ),
+        feed173
+    );
+    // Neither: no pick.
+    assert_eq!(one("Owner text", &["human"], &[]), "planner");
+    assert_eq!(one("Owner text", &["owner-workx"], &[]), "planner");
+    // A done: reply ends it, by either mark; a done: for another number doesn't.
+    assert_eq!(one("Owner text", &["owner-work"], &[done(173)]), "planner");
+    assert_eq!(
+        one("Owner text", &[], &[picked.clone(), done(173)]),
         "planner"
     );
+    assert_eq!(one("Owner text", &["owner-work"], &[done(1730)]), feed173);
     assert_eq!(
-        closed("Owner text", &[picked.clone(), done(1730)]),
-        "worker owner-done #173"
+        one("Owner text", &[], &[picked.clone(), done(1730)]),
+        feed173
     );
+    // A tagged issue is not an owner issue; a stranger's picked up reply is not one.
     assert_eq!(
-        closed(&format!(" {TAG} filed for the owner"), &[picked]),
+        one(
+            &format!(" {TAG} filed for the owner"),
+            &["owner-work"],
+            &[picked]
+        ),
         "planner",
         "tagged"
     );
-    assert_eq!(closed("Owner text", &[]), "planner");
-    let stranger = format!(r#"{{"author":{{"login":"x"}},"body":"{TAG} picked up"}}"#);
-    assert_eq!(closed("Owner text", &[stranger]), "planner");
+    let stranger = format!(r#"{{"author":{{"login":"x"}},"body":"{TAG} picked up {ISSUES}173"}}"#);
+    assert_eq!(one("Owner text", &[], &[stranger]), "planner");
+    // The Rule and Notes lines say why.
+    let out = brief(&[closed(&[entry(173, "b", &["owner-work"], &[])])]);
+    assert!(
+        out.contains("owner feed: a closed owner issue has no done: reply (it has no time), so it is picked at once (ADR 0020 step 1.3)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("owner issue #173 is closed with no done: reply (owner-work or a picked up reply): the owner feed posts its done: (ADR 0020 step 1.4)"),
+        "{out}"
+    );
+    // With open owner issues and comments: one batch, issues lowest first, then comments; an
+    // open pending issue's reason comes first.
+    let both = closed(&[
+        entry(260, "b", &["owner-work"], &[]),
+        entry(173, "b", &["owner-work"], &[]),
+    ]);
+    let url = format!("{ISSUES}31#issuecomment-9");
+    assert_eq!(
+        pick(&[
+            both.clone(),
+            feed_plus(&[feed_issue(250), feed_comment("comment", &url, &ago(0))])
+        ]),
+        format!("owner-feed {ISSUES}173 {ISSUES}250 {ISSUES}260 {url}")
+    );
+    // A fresh comment alone waits for the quiet period; a closed item takes it at once.
+    assert_eq!(
+        pick(&[feed_plus(&[feed_comment("comment", &url, &ago(0))])]),
+        "planner"
+    );
+    assert_eq!(
+        pick(&[
+            closed(&[entry(173, "b", &["owner-work"], &[])]),
+            feed_plus(&[feed_comment("comment", &url, &ago(0))])
+        ]),
+        format!("owner-feed {ISSUES}173 {url}")
+    );
+    // A review body still comes first.
+    let review = "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-7";
+    assert_eq!(
+        pick(&[
+            closed(&[entry(173, "b", &["owner-work"], &[])]),
+            feed_plus(&[feed_comment("review", review, FLOOR)])
+        ]),
+        format!("worker owner-comment {review}")
+    );
+    // A skip label on a closed item is not read: the issue is done, only its done: is owed
+    // (#695 R1.2, R1.4).
+    for skip in ["owner-todo", "blocked", "deferred"] {
+        assert_eq!(
+            one("Owner text", &["owner-work", skip], &[]),
+            feed173,
+            "{skip}"
+        );
+    }
+    // An open route goes first; the closed item waits (it doesn't suspend the route, R1.2).
+    let rurl = format!("{ISSUES}40#issuecomment-123");
+    let rline = format!("{TAG} w\nOwner instruction: {rurl}");
+    let route_and_closed = [
+        closed(&[entry(173, "b", &["owner-work"], &[])]),
+        feed_plus(&[feed_comment("comment", &rurl, FLOOR)]),
+        works(&[work(52, Some("jacobdam"), &rline, &["owner-work"])]),
+    ];
+    assert_eq!(pick(&route_and_closed), "worker owner-routed #52");
+    // An open PR that links the closed issue: its done: waits for the merge (R1.3), green or
+    // failing (a failing one is step 3's).
+    for rollup in [GREEN, "[]"] {
+        let linking = plus(
+            "prs.json",
+            &[pr(311, "OPEN", "Closes #173", "t/173-z", &[], rollup)],
+        );
+        let p = pick(&[closed(&[entry(173, "b", &["owner-work"], &[])]), linking]);
+        assert!(!p.starts_with("owner-feed"), "{p}");
+    }
+    let merged = plus(
+        "prs.json",
+        &[pr(311, "MERGED", "Closes #173", "t/173-z", &[], GREEN)],
+    );
+    assert_eq!(
+        pick(&[closed(&[entry(173, "b", &["owner-work"], &[])]), merged]),
+        feed173
+    );
+    // Closed items count toward the brief's 25 (R1.1): listed first (issues before comments);
+    // 24 comments and one closed item fill it, 25 and one leave the newest comment waiting.
+    let comments = |n: u64| -> Vec<String> {
+        (1..=n)
+            .map(|i| format!("{ISSUES}{}#issuecomment-{i}", 100 + i))
+            .collect()
+    };
+    let feed_of = |n: u64| {
+        feed_plus(
+            &comments(n)
+                .iter()
+                .zip((0..7200).rev().step_by(60))
+                .map(|(u, at)| feed_comment("comment", u, &ago(at)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let c173 = closed(&[entry(173, "b", &["owner-work"], &[])]);
+    let out = brief(&[c173.clone(), feed_of(24)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {ISSUES}173 {}", comments(24).join(" "))
+    );
+    assert!(!out.contains("more unrouted owner items"), "{out}");
+    let out = brief(&[c173, feed_of(25)]);
+    assert_eq!(
+        feed_line(&out),
+        format!("owner-feed {ISSUES}173 {}", comments(24).join(" "))
+    );
+    assert!(
+        out.contains("- owner feed: 1 more unrouted owner items wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)\n"),
+        "{out}"
+    );
+    // An issue in both lists (closed between the two fetches) is listed once (R1.5).
+    assert_eq!(
+        pick(&[
+            closed(&[entry(250, "b", &["owner-work"], &[])]),
+            feed_plus(&[feed_issue(250)])
+        ]),
+        format!("owner-feed {ISSUES}250")
+    );
+    // `labels` is required on owner-closed.json (#695), and must be a list of names.
+    for bad in [
+        r#"[{"number":173,"body":"b","comments":[]}]"#,
+        r#"[{"number":173,"body":"b","labels":"owner-work","comments":[]}]"#,
+    ] {
+        let o = run_with(&[set("owner-closed.json", bad.to_owned())]).unwrap();
+        assert_eq!(o.status.code(), Some(1), "{bad}");
+    }
 }
 
 #[test]
@@ -2709,18 +2866,6 @@ fn precedence_removes_each_step_in_turn() {
             vec![feed_issue(250), feed_comment("comment", &url, FLOOR)],
             vec![],
             vec![],
-        ),
-        (
-            "worker owner-done #173",
-            vec![],
-            vec![],
-            vec![(
-                "owner-closed.json",
-                format!(
-                    r#"[{{"number":173,"body":"b","comments":[{}]}}]"#,
-                    owner_reply(&format!("{TAG} picked up {ISSUES}173"))
-                ),
-            )],
         ),
         (
             "worker main-red run 20",
@@ -7034,7 +7179,7 @@ fn step1_repeat_pick_turns_into_owner_repeat() {
 }
 
 /// #680 and #694: an owner issue's pick is `owner-feed`, which has no state and never repeats
-/// into an alarm (as an `owner-done` pick never does).
+/// into an alarm (as the `owner-done` pick, gone since #695, never did).
 #[test]
 fn step1_repeat_pick_of_an_owner_issue() {
     // #694: an owner issue is an owner-feed pick, which names no item, so it has no state and
