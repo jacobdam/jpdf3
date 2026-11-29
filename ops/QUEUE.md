@@ -12,6 +12,9 @@ M0 is closed and tagged `m0`. M1 is PLAN.md §8's "Syntax & security": lexer, ob
 to R6. Its gate (`ops/judge/gates.toml` `[M1]`): `smoke_open_rate >= 0.98`,
 `exam_open_rate >= 0.97`, `smoke_probe_decrypt >= 0.95`; PLAN.md §8's exit criteria add the
 `wide` corpus with 0 panics or timeouts and opening at least 99.5% of what qpdf opens.
+This plan reads "all filters" as the general stream filters (ASCIIHex, ASCII85, RunLength,
+LZW, Flate, Crypt; #572 to #574, #581): the image filters (DCT, JPX, JBIG2, CCITTFax) are M2
+work (#447 to #450, images), and in M1 the pipeline returns such streams still encoded.
 
 ## Design queue (step 6, before the ready list)
 Filed in this run (step 3, design ahead; `design` and `ready`):
@@ -27,23 +30,29 @@ first.
 1. #61 Arlington 2/2: valid and boundary test-object generator. Its `Depends on:` line named
    its own umbrella #20, which closes after it, so it could never be picked; changed to none in
    this run.
-2. #225 Arlington not-shipped check 2: dep-info of shipped crates.
-3. #229 Arlington scan and fsio tests: round-4 minors and nits of PR #227.
-4. #480 ADR 0018 task 1: the daily retro term (pulled from `Ops` in this run, step 3).
-5. #526 Milestone close 2/3: next-session picks the Planner for an empty milestone (term 1,
+2. #64 Corpus tiers 2/2: regress sampling and the `wide` shards (moved from M2 in this run:
+   PLAN.md §8's M1 exit criteria run on `wide`).
+3. #225 Arlington not-shipped check 2: dep-info of shipped crates.
+4. #229 Arlington scan and fsio tests: round-4 minors and nits of PR #227.
+5. #424 ADR 0014 task 2: cargo xtask protected-tests on steps.rs (pulled from `Ops` in this
+   run, step 3: #425 and #426 build on it).
+6. #480 ADR 0018 task 1: the daily retro term (pulled from `Ops` in this run, step 3).
+7. #526 Milestone close 2/3: next-session picks the Planner for an empty milestone (term 1,
    M1's close stage; retro 0003).
-6. #531 TICK §9 step 4 wording (pulled from `Ops` in this run, step 3).
-7. #543 Test strength: audit 0002 to 0004 boundary items (split from #87).
-8. #545 read_state() doc wording (R5.1 of PR #542).
-9. #555 Page tree: indirect /Kids, node types.
-10. #556 Lexer: budget overshoot, 65-byte generation token.
-11. #557 jpdf-cli: a newline in a path or flag breaks the one-line stderr rule.
-12. #558 Trailer: null values not treated as absent.
-13. #559 Test strength: parser and CLI behaviors no test pins.
-14. #566 M1 gate: `smoke_probe_decrypt` needs a page-1 render (a proposal; strict lane).
-15. #569 Own Hasher 1/2 (MD5, SHA-1, SHA-256/384/512; split from #455).
-16. #570 Own Cipher 2/2 (RC4, AES-128/256 CBC; split from #455).
-17. #571 Syntax: stream objects.
+8. #531 TICK §9 step 4 wording (pulled from `Ops` in this run, step 3).
+9. #543 Test strength: audit 0002 to 0004 boundary items (split from #87).
+10. #545 read_state() doc wording (R5.1 of PR #542).
+11. #555 Page tree: indirect /Kids, node types.
+12. #556 Lexer: budget overshoot, 65-byte generation token.
+13. #557 jpdf-cli: a newline in a path or flag breaks the one-line stderr rule.
+14. #558 Trailer: null values not treated as absent.
+15. #559 Test strength: parser and CLI behaviors no test pins.
+16. #561 ADR 0020 task 1: next-session owner routes (pulled from `Ops` in this run, step 3:
+    it changes next_session.rs, as #526 does).
+17. #566 M1 gate: `smoke_probe_decrypt` needs a page-1 render (a proposal; strict lane).
+18. #569 Own Hasher 1/2 (MD5, SHA-1, SHA-256/384/512; split from #455).
+19. #570 Own Cipher 2/2 (RC4, AES-128/256 CBC; split from #455).
+20. #571 Syntax: stream objects.
 
 #555 to #559 were filed from the owner's interactive session (tagged, `human`); they are Worker
 issues here, and rule a takes them only after an untagged owner comment (ADR 0011 §7).
@@ -57,9 +66,9 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
 - Memory (ADR 0017): #512 (#511), #513 (#510), #514 (#513), #515 (#514), #516 (#512, #514),
   #517 (#516), #518 (#517), #519 (#516), #520 (#515, #517).
 - #425 and #426 (ADR 0014 tasks 3 and 4, pulled from `Ops` in this run by their overlap with
-  #515, #517 and #518) wait for #424, which is in `Ops`. No pull of ops/TICK.md §9 step 2
-  covers #424 (it overlaps no M1 issue itself), and step 10 never picks from `Ops`, so these
-  two wait until an audit or retro asks for #424, or the owner names a milestone for it.
+  #515, #517 and #518) wait for #424 (pulled in this run too).
+- #562 (ADR 0020 task 2, pulled from `Ops`) waits for #561.
+- #583 (the `wide` run for M1's exit criteria, filed in this run) waits for #64.
 
 ## In flight
 - #510 Memory 1/11, PR #551 (draft; `owner-todo`).
@@ -67,6 +76,7 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
 
 ## Not workable now
 - #20 Arlington umbrella: closes after #61.
+- #22 Corpus tiers umbrella: closes after #64 (moved to M1 with it).
 - #26 Lexer per-name allocation and object budget: two changes to the code #513 migrates onto
   jpdf-mem, and its budget half is a repair and limits question for #567. Revisit once #513
   and #567 are done.
@@ -75,17 +85,20 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
   `owner-todo`).
 - #455 Own Hasher and Cipher: split in this run into #569 and #570; it is their umbrella.
 - #508 Milestone close (owner-endorsed): umbrella of #526 (M1) and #527 (`Ops`).
-- #549 and #565: the owner's parts (`owner-todo`).
+- #549 and #565: the owner's parts (`owner-todo`). #549 (drop the `isrg` import) stays in M1
+  under retro 0003's term 1 reading for #442: the two `supply-chain/imports.lock` proposals
+  change the same file, and their order decides the lock that #446 needs.
 - #552 jpdf-mem regression test: jpdf-mem is not on main until PR #551 (#510) merges.
 - #146: deferred (below).
 
 ## Moves in this run
 - #57 (JPEG 2000 bit depths) → M2: images are M2 work (#448).
+- #64 and its umbrella #22 → M1 from M2 (the `wide` shards; PLAN.md §8's M1 exit criteria).
 - #527, #308, #248 → `Ops` (process; no term holds now that M1 is current; retro 0003 left
   them to the Planner). #248 lost `ready`.
-- #425, #426, #480, #531 → M1 from `Ops` (overlap pull, step 3), each with a
-  `Pulled from Ops:` comment.
-- #550 closed as a duplicate of #549.
+- #424, #425, #426, #480, #531, #561, #562 → M1 from `Ops` (overlap pull, step 3), each with
+  a `Pulled from Ops:` comment.
+- #550 closed (as not planned; its comment says it duplicates #549).
 
 ## Filed in this run
 - Step 1b: ADR 0020's tasks #561, #562, #563, #564 (`Ops`, sub-issues of #529; the owner
@@ -93,7 +106,7 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
 - Step 3: #567, #568 (design). Step 4a (product, PLAN.md §8's M1 row): #571 to #581, and
   #569, #570 as #455's parts.
 - #565 (owner: apply ops/proposals/vet-imports-miniz-oxide.md), #566 (the M1 gate's decrypt
-  probe).
+  probe), #583 (the `wide` run for PLAN.md §8's M1 exit criteria).
 
 ## Sub-issues (step 2b)
 #61 is now linked under #20, and #569, #570 under #455, #561 to #564 under #529. Already
@@ -103,7 +116,8 @@ linked: #510 to #520 under #236, #526 and #527 under #508, #543 under #87, #480 
 ## Critical path
 Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs streams, filters,
 cross-reference streams and object streams: #571 → #572 → #573 → #574 → #575 → #576, then
-repair #577 → #578. #574 waits for #446, which waits for the owner's #565. Decryption needs
+repair #577 → #578. PLAN.md §8's `wide` criteria (0 panics or timeouts, 99.5% of what qpdf
+opens) need the shards and a run that measures them: #64 → #583. #574 waits for #446, which waits for the owner's #565. Decryption needs
 #569 and #570 → #579 → #580 → #581. The decrypt criterion also needs #566's proposal and the
 owner's change to `ops/judge/gates.toml`: as it stands, `smoke_probe_decrypt` scores a page-1
 render, which is M2 work. The memory chain (#510 to #520) runs next to it; #146 closes with
@@ -129,6 +143,7 @@ M1's cross-cutting concerns:
 ## Work mix
 work mix: 4 of the last 20 sessions on milestone work (20%; budget 70%)
 
-Step 4a added 13 product issues from PLAN.md §8's M1 row (#569 to #581), 3 of them workable
-now (#569, #570, #571); the other 10 wait in the chains above. No process issue was moved out of M1 for the budget
+Step 4a added 11 product issues from PLAN.md §8's M1 row (#571 to #581), 1 of them workable
+now (#571); the other 10 wait in the chains above. Step 2 split #455 into #569 and #570 (both
+workable) and moved #64 in from M2. No process issue was moved out of M1 for the budget
 besides the step 2 moves above.
