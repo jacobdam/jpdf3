@@ -1200,8 +1200,39 @@ mod tests {
         assert_eq!(row("*", "@K>0"), Some(false));
         // A `'` inside a key name opens no string.
         assert_eq!(row("O'Brien", "@O'Brien>0"), Some(true));
-        // A predicate comparing with a string stays one unsupported item.
-        assert_eq!(row("K", "@J=='a,b'"), Some(false));
+        // A `'` opens a string after each start position, told apart by a `)` or a space inside
+        // it: unopened, the `)` unbalances the item (`malformed`) or the space splits the array.
+        let possible = |ty: &str, field: &str| {
+            let v = interpret(&key(ty, "", field, ""));
+            v.possible
+                .for_type(0)
+                .and_then(|l| l.first())
+                .map(|i| form(i).to_string())
+        };
+        assert_eq!(
+            possible("number", "[fn:Eval(@J==')')]").as_deref(),
+            Some("fn:Eval")
+        );
+        assert_eq!(
+            possible("number", "[fn:Foo('a)')]").as_deref(),
+            Some("fn:Foo")
+        );
+        assert_eq!(
+            possible("number", "[fn:Foo(1,')')]").as_deref(),
+            Some("fn:Foo")
+        );
+        assert_eq!(
+            possible("number", "[[')']]").as_deref(),
+            Some("not number")
+        );
+        assert_eq!(possible("string-text", "[')']").as_deref(), Some(""));
+        assert_eq!(
+            interpret(&key("rectangle", "[1 'a b']", "", "")).default,
+            PerType::All(Some(DefaultValue::Array(vec![
+                Literal::Number(num(1, 0)),
+                Literal::String("a b".into()),
+            ])))
+        );
         // An index is matched as the parser prints it: row `01` is index 1.
         assert_eq!(row("01", "@1>=0"), Some(true));
         assert_eq!(row("01", "@01>=0"), Some(false));

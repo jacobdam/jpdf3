@@ -1610,8 +1610,14 @@ fn vendored_value_forms_match_the_spec_list() {
     let item11 = item11
         .get(..item11.find("\n## ").unwrap_or(item11.len()))
         .unwrap_or_default();
+    // Only the table's own rows: the contiguous `|` lines right after its header.
+    let header = item11
+        .find("| Column | Form | Items |")
+        .expect("item 11's table has its header");
+    let rows = item11.get(header..).unwrap_or_default().lines().skip(2);
+    let rows = rows.take_while(|l| l.trim_start().starts_with('|'));
     let mut table = String::new();
-    for line in item11.lines() {
+    for line in rows {
         let cells: Vec<&str> = line.trim().split('|').map(str::trim).collect();
         if let ["", column, form, n, ""] = cells.as_slice()
             && ["DefaultValue", "PossibleValues", "SpecialCase"].contains(column)
@@ -1621,9 +1627,11 @@ fn vendored_value_forms_match_the_spec_list() {
         }
     }
     assert!(!table.is_empty(), "item 11's table is in the spec");
-    assert!(
-        item11.contains("| Column | Form | Items |\n    |---|---|---|\n"),
-        "item 11's rows are a Markdown table with its header"
+    let separator = item11.get(header..).and_then(|h| h.lines().nth(1));
+    assert_eq!(
+        separator.map(str::trim),
+        Some("|---|---|---|"),
+        "a Markdown table"
     );
     assert_eq!(
         table, summary,
