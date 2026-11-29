@@ -1409,13 +1409,23 @@ fn shipped_scan_finds_links_copies_and_names() {
         let root = tree("scan-root-locked");
         mode(&root, 0o600);
         let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
-        let os_error = |r: &str| {
-            let e = std::fs::symlink_metadata(root.join(r)).unwrap_err();
-            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{r}");
-            format!("{}: {e}", root.join(r).display())
-        };
-        let want = [os_error("crates"), os_error("bindings"), os_error("apps")];
+        // The errors are read while the root is locked, and checked only after the mode is
+        // restored, so a failing check never leaves the fixture locked for the next run.
+        let errors = ["crates", "bindings", "apps"].map(|r| {
+            let e = std::fs::symlink_metadata(root.join(r)).map(|_| ());
+            (root.join(r), e)
+        });
         mode(&root, 0o755);
+        let want = errors.map(|(p, e)| {
+            let e = e.unwrap_err();
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{}",
+                p.display()
+            );
+            format!("{}: {e}", p.display())
+        });
         assert_eq!(hits, want);
         std::fs::remove_dir_all(root).unwrap();
     }

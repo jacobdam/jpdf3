@@ -64,8 +64,8 @@ the `wide` shards are planned (ADR 0023, issues #651 to #654; see Planned)
      blob ids are dropped before the limit (item 2), so on the smoke manifest the two can
      pick different files past the one repeated id;
    - a file that already exists with the right size and blob id is kept (no download). Only
-     a regular file is opened (checked before and after an `open` that is non-blocking where `OPEN_FLAGS` is set,
-     specs/tooling/fsio.md), so a FIFO or device planted at `<blob>.pdf` is not opened, and a
+     a regular file is opened (checked before and after an `open` that is non-blocking where
+     `OPEN_FLAGS` is set, specs/tooling/fsio.md), so a FIFO or device planted at `<blob>.pdf` is not opened, and a
      FIFO swapped in after that check opens without waiting for a writer (only where
      `OPEN_FLAGS` is set; elsewhere that open is plain); either is downloaded again and
      renamed over;
