@@ -148,6 +148,15 @@ fn null_first_duplicate_reads_the_later_value() {
     };
     let (dup, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null /Kids [3 0 R]"), "");
     assert_eq!(open(&dup), Ok(1));
+    // Two non-null values after a null: the first of them wins, a listed tolerance (S1.1;
+    // qpdf, mutool and pdfinfo keep the last and count 2, #739).
+    let (three, _) = build(
+        b"%PDF-1.7\n",
+        1,
+        &tree("/Kids null /Kids [3 0 R] /Kids [3 0 R 4 0 R]"),
+        "",
+    );
+    assert_eq!(open(&three), Ok(1));
     let (lone, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null"), "");
     assert_eq!(
         open(&lone),
@@ -189,6 +198,15 @@ fn null_first_duplicate_reads_the_later_value() {
         Err(EngineError::Unsupported("nested page trees"))
     );
     let (lone, _) = build(b"%PDF-1.7\n", 1, &kid("/Type null"), "");
+    assert_eq!(open(&lone), Ok(1));
+    // An untyped kid's /Kids (S2.1): a later non-null value makes it an intermediate node; a
+    // lone null leaves it a page.
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &kid("/Kids null /Kids [4 0 R]"), "");
+    assert_eq!(
+        open(&dup),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+    let (lone, _) = build(b"%PDF-1.7\n", 1, &kid("/Kids null"), "");
     assert_eq!(open(&lone), Ok(1));
     // The object at startxref: a later /XRef makes it a cross-reference stream.
     let at_startxref = |ty: &str| {

@@ -106,6 +106,10 @@ mod tests {
             (dict(&[("K", Object::Null), ("K", one.clone())]), Some(&one)),
             (dict(&[("K", one.clone()), ("K", Object::Null)]), Some(&one)),
             (dict(&[("K", one.clone()), ("K", two.clone())]), Some(&one)),
+            (
+                dict(&[("K", Object::Null), ("K", one.clone()), ("K", two.clone())]),
+                Some(&one),
+            ),
             // Another key's value, null or not, is not this key's.
             (dict(&[("L", one.clone()), ("K", Object::Null)]), None),
             (dict(&[("K", Object::Null), ("L", one.clone())]), None),

@@ -1220,6 +1220,16 @@ mod tests {
             (&b"12 (abc\n"[..], malformed("expected 'xref'", 9)),
             // Whitespace first: the answer names the section offset, not the token's (S4.4).
             (&b"  (abc\n"[..], malformed("expected 'xref'", 9)),
+            // #558 (S2.2): a null /Type is no entry, so a later /XRef decides; alone it is not
+            // a cross-reference stream.
+            (
+                &b"1 0 obj << /Type null /Type /XRef /Size 1 >> stream\n"[..],
+                SyntaxError::Unsupported("cross-reference streams"),
+            ),
+            (
+                &b"1 0 obj << /Type null /Size 1 >> stream\n"[..],
+                malformed("expected 'xref'", 9),
+            ),
         ] {
             // At two offsets (R3.4): after the header, and after a padding comment; a malformed
             // answer names the offset `/Prev` gives.

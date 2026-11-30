@@ -87,7 +87,13 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   (nesting depth, string bytes, the lexing budget) is reported as that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` skips an entry whose direct
   value is `null`; with a duplicate key (§7.3.7 forbids them) it returns the first non-null
-  value. Every reader of a dictionary entry goes through it except `TrailerParts::fill_from`,
+  value. That is a tolerance (CONSTITUTION 17) that ADR 0021 point 7's list of the
+  tolerances on main misses; its task 1, which reads the reader for any the list misses, is
+  to record it in `specs/core/recovery.md` (P11). First wins was the rule before #558 too,
+  and since #558 a null before the values is skipped, so
+  `/Kids null /Kids [3 0 R] /Kids [3 0 R 4 0 R]` counts 1 page, where qpdf, mutool and
+  pdfinfo keep the last value and count 2 (#739 decides whether to follow them). Every reader
+  of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
   which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
   null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`. In a file with one
   trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
@@ -331,8 +337,11 @@ Self-check (#77):
   `/Kids null /Kids [3 0 R]` counts 1 page, where it was `page tree /Kids is not an array`; a
   catalog `/Pages null /Pages 2 0 R` opens, where it was `catalog /Pages is not a reference`;
   a kid `/Type null /Type /Pages` is `nested page trees` (exit 3), where it was read as an
-  untyped page; `<< /Type null /Type /XRef >>` at `startxref` is `cross-reference streams`
-  (exit 3), where it was `expected 'xref'` (exit 2).
+  untyped page; an untyped kid `/Kids null /Kids [4 0 R]` is `nested page trees` too, where
+  it was a page; `<< /Type null /Type /XRef >>` at `startxref` or at a `/Prev` offset is
+  `cross-reference streams` (exit 3), where it was `expected 'xref'` (exit 2; the `/Prev`
+  case in `only_an_xref_stream_object_at_prev_is_unsupported`). Each has a lone-null near
+  miss that answers as before.
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
