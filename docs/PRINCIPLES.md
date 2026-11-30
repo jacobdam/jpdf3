@@ -122,7 +122,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   records.
 - **Paths:** `ops/protected-tests/`, `ops/proposals/`, `xtask/src/protected_tests*`.
 
-## P6. The Planner gates `ready`, at most three times a UTC day, and reruns only for a new issue
+## P6. The Planner gates `ready`, at most three times a UTC day (the close term aside), and reruns only for a new issue
 - **Invariant:** agent sessions add `ready` only in a Planner session, except for the design
   and product queues (`design` plus `ready`, `design-product` plus `ready`, ops/TICK.md §9's
   opening). `cargo xtask next-session` picks the Planner only while fewer than 3 distinct

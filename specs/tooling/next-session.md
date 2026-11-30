@@ -945,8 +945,8 @@ never 2 (no command ran).
   event's own minute (its record doesn't cover the event; a session lasts more than a minute,
   so the second's does). While they don't land (every run dies, or each records PR closes
   unmerged), every session that steps 1 to 7 leave is a Planner, as rule b's red main
-  repeats `main-red`: the stop is
-  the retro's count of picks without records, not a cap here. An event the Planner causes itself during its run (an issue of the
+  repeats `main-red`: that repeat has no bound here, and it shows only in the pick log and
+  as process sessions in the retro's classes (ADR 0018), not as a count of its own. An event the Planner causes itself during its run (an issue of the
   milestone it closes, a fold) is after its record's start and costs one more run. A Planner run
   that leaves no record on a listed ref (it died, its PR closed unmerged) leaves the event
   uncovered, so the next session is a Planner again: the safe side for a close that should
