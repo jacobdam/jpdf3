@@ -39,18 +39,17 @@ first.
 12. #559 Test strength: parser and CLI behaviors no test pins.
 13. #566 M1 gate: `smoke_probe_decrypt` needs a page-1 render (a proposal; strict lane).
 14. #569 Own Hasher 1/2.
-15. #570 Own Cipher 2/2.
-16. #571 Syntax: stream objects.
-17. #587 Repair: the recovery report (ADR 0021 task 1; readied in this run).
-18. #591 Arlington 2/2 part 2: COS object generator (readied in this run; #596 folded in).
-19. #636 Arlington values: name rule and split_items depth tests (readied in this run).
-20. #637 jpdf-mem: estimates, spec wording, wrapper tests (readied in this run; #597 folded
+15. #571 Syntax: stream objects.
+16. #587 Repair: the recovery report (ADR 0021 task 1; readied in this run).
+17. #591 Arlington 2/2 part 2: COS object generator (readied in this run; #596 folded in).
+18. #636 Arlington values: name rule and split_items depth tests (readied in this run).
+19. #637 jpdf-mem: estimates, spec wording, wrapper tests (readied in this run; #597 folded
     in).
-21. #639 Nightly issues: crash bodies (readied in this run).
-22. #641 xtask cleanup, audit 0007 (readied in this run).
-23. #657 shipped_reads: the real dep-info read path (readied in this run).
-24. #661 FIFO and scan-read tests (readied in this run).
-25. #720 Security handler: the encrypted-document typestate (ADR 0022 task 1, filed and
+20. #639 Nightly issues: crash bodies (readied in this run).
+21. #641 xtask cleanup, audit 0007 (readied in this run).
+22. #657 shipped_reads: the real dep-info read path (readied in this run).
+23. #661 FIFO and scan-read tests (readied in this run).
+24. #720 Security handler: the encrypted-document typestate (ADR 0022 task 1, filed and
     readied in this run).
 
 #555 to #559 were filed from the owner's interactive session (tagged, `human`); they are Worker
@@ -61,7 +60,8 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
   predictors) → #574 (FlateDecode; also #446) → #575 (xref streams; also #571, #517) → #576
   (object streams; also #517).
 - Repair: #577 (#571, #587) → #578 (#576, #577, #517); #588 (ADR 0021 task 2; #577).
-- Security handler: #579 (#569, #570) → #580 → #581 (also #576, #574, #720, #517) → #590
+- Security handler: #570 (Own Cipher; #569: the feature, spec and `Hasher` part 1 adds,
+  ordered in this run) → #579 (#569, #570) → #580 → #581 (also #576, #574, #720, #517) → #590
   (recovery.md rows for jpdf-crypt's tolerances; ordered after #581 in this run).
 - Memory (ADR 0017): #514 (#513), #515 (#514), #516 (#512, #514), #517 (#516), #518 (#517),
   #519 (#516), #520 (#515, #517). #512 is the owner's part (`owner-todo`).
@@ -92,6 +92,8 @@ issues here, and rule a takes them only after an untagged owner comment (ADR 001
   tolerances #720, #579, #580 and #581 add.
 - #581 ordered after #720 (ADR 0022: #581 attaches its handler to task 1's typestate).
 - #26 ordered after #513 (the lexer and object code #513 moves onto jpdf-mem).
+- #570 ordered after #569 (its cipher goes behind #569's Cargo feature, extends #569's spec,
+  and its fuzz target covers #569's `Hasher`).
 
 ## Filed in this run
 - Step 1b: ADR 0022's tasks (the owner merged PR #585 before its window ended): #720 (task 1,
@@ -113,7 +115,7 @@ cross-reference streams and object streams: #571 → #572 → #573 → #574 (wit
 #576, then repair #587 → #577 → #578. Since this run #575, #576, #578 and #581 also wait for
 #517 (the latent #146 guard, below), so the open-rate path runs through the memory chain:
 #513 → #514 → #516 (with the owner's #512) → #517. PLAN.md §8's `wide` criteria need the
-shards and a run: #446 → #651 → #652 → #653 → #583. Decryption: #569 and #570 → #579 → #580 →
+shards and a run: #446 → #651 → #652 → #653 → #583. Decryption: #569 → #570 → #579 → #580 →
 #581 (with #720). The decrypt criterion also needs #566's proposal and the owner's change to
 `ops/judge/gates.toml`: as it stands, `smoke_probe_decrypt` scores a page-1 render, which is
 M2 work.
