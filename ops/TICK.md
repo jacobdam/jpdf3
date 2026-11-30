@@ -1383,8 +1383,8 @@ gate them.
    - **Close** (a Planner run whose step 4 finds the window ended or an `/approve` counting; or
      the session that takes a counting `/approve` under rule a): check again that `Mn` has no
      open issue, that no issue in `Mn` has its `closedAt` after the `Checklist run:` time (to the
-     second, taken when (c)'s lists were read, so each issue (c) lists closed before it; a later
-     close is an issue filed, reopened or moved back and closed since, whose work no gate
+     second, taken when (c)'s lists were read, so each closed issue (c) lists closed before it; a
+     later close is an issue filed, reopened or moved back and closed since, whose work no gate
      judged), and that (c) finds no issue
      that left after the notice was filed. If a check fails, close the notice with a tagged
      comment saying which, and stop: the next empty backlog runs the checklist again.
