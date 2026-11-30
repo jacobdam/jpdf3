@@ -305,10 +305,10 @@ Self-check (#77):
   malformed-token error (#556), and the section-offset classification still checks it once
   more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails
   to parse, a first token that fails to lex, a keyword), so none of these answers is given with
-  the budget spent; a limit error that the lexer or parser already returned (nesting depth, string bytes)
-  comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly the bytes up to
-  `[`, is `nesting depth`; with the default depth it is the budget's error at the next byte;
-  since #556 the lexer refuses the `[` itself with an 11-byte budget). It adds
+  the budget spent; a limit error that the lexer or parser already returned (nesting depth,
+  string bytes) comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly
+  the bytes up to `[`, is `nesting depth`; with the default depth it is the budget's error at
+  the next byte; since #556 the lexer refuses the `[` itself with an 11-byte budget). It adds
   no arithmetic. A look-ahead that maps every error to
   `expected 'xref'` (a limit too) fails the startxref unit test's nesting-depth case, and one
   that passes malformed errors through fails its truncated-input cases. The end-of-file comparison is between a
