@@ -226,7 +226,7 @@ fn every_input_loop_checkpoints() {
     let gauge = fake();
     let k: usize = 2000;
     type Body = fn(usize) -> Vec<u8>;
-    let loops: [(&str, Body); 7] = [
+    let loops: [(&str, Body); 8] = [
         ("literal string", |n| {
             [&b"("[..], &b"x".repeat(n), b")"].concat()
         }),
@@ -236,6 +236,9 @@ fn every_input_loop_checkpoints() {
         ("name", |n| [&b"/"[..], &b"x".repeat(n)].concat()),
         ("whitespace", |n| {
             [&b"["[..], &b" ".repeat(n), b"]"].concat()
+        }),
+        ("regular run", |n| {
+            [&b"["[..], &b"0".repeat(n), b"]"].concat()
         }),
         ("comment", |n| {
             [&b"[%"[..], &b"c".repeat(n), b"\n]"].concat()
@@ -579,6 +582,10 @@ fn a_retry_pays_the_per_document_budgets_again() {
         gauge.refuse_only(last);
         assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY), "limit {max}");
         assert_eq!(doc.retained_bytes(), 0, "nothing cached, limit {max}");
+        // The refused resolve's bytes stay charged too (S3.2): the lexing budget used is the
+        // twin's after its successful resolve, while the object's span was taken back (only the
+        // section's is left).
+        assert_eq!(doc.read_state(), (twin.read_state().0, 1), "limit {max}");
         gauge.set_room(usize::MAX);
         let ok = want.is_ok();
         assert_eq!(
@@ -591,5 +598,31 @@ fn a_retry_pays_the_per_document_budgets_again() {
             ok,
             "cached on the retry, limit {max}"
         );
+    }
+}
+
+/// The cross-reference stream probe at a section offset (`is_xref_stream`) passes a refused
+/// charge through as the memory limit, never as "not a section" (S3.4): each gauge read refused
+/// in turn, alone, ends the open there with the memory error; unrefused, the open is
+/// `Unsupported("cross-reference streams")`.
+#[test]
+fn the_xref_stream_probe_propagates_a_refusal() {
+    let gauge = fake();
+    let data = b"%PDF-1.7\n1 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n9\n%%EOF\n";
+    gauge.set_room(usize::MAX);
+    assert_eq!(
+        XrefDocument::parse(data, &Limits::default()).map(|_| ()),
+        Err(SyntaxError::Unsupported("cross-reference streams"))
+    );
+    let total = gauge.reads();
+    assert!(total > 20, "{total} reads");
+    for k in 0..total {
+        gauge.refuse_only(k);
+        assert_eq!(
+            XrefDocument::parse(data, &Limits::default()).map(|_| ()),
+            Err(MEMORY),
+            "read {k} refused"
+        );
+        assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
     }
 }
