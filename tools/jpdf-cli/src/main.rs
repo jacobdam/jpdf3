@@ -7,6 +7,7 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 use std::ffi::{OsStr, OsString};
+use std::fmt::{self, Write as _};
 use std::fs::{self, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -121,10 +122,69 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
-            let _ = writeln!(io::stderr(), "jpdf-cli: {}", f.message);
+            let _ = report(&mut io::stderr(), &f);
             ExitCode::from(f.code)
         }
     }
+}
+
+/// Writes a failure's one stderr line (specs/cli/jpdf-cli.md, Errors).
+fn report(out: &mut impl Write, f: &Failure) -> io::Result<()> {
+    writeln!(out, "jpdf-cli: {}", OneLine(&f.message))
+}
+
+/// A message shown on one line: every message quotes user text with `{:?}`, and this escapes
+/// whatever `{:?}` would escape that is still left (an OS error text, a future message that
+/// forgets the quoting): line breaks, other control characters, U+2028/U+2029 and format
+/// characters such as U+202E, so a failure never prints a second line (#557). Quotes and
+/// backslashes stay as they are, so text a `{:?}` site already quoted is not escaped twice.
+struct OneLine<'a>(&'a str);
+
+impl fmt::Display for OneLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars() {
+            let escaped = c.escape_debug();
+            if escaped.len() > 1 && !matches!(c, '"' | '\'' | '\\') {
+                write!(f, "{escaped}")?;
+            } else {
+                f.write_char(c)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
+/// never shows the value, which may be a password (P12). Only the name is formatted (the value
+/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8).
+fn flag_shown(arg: &OsStr) -> String {
+    let bytes = arg.as_encoded_bytes();
+    match bytes
+        .iter()
+        .position(|&b| b == b'=')
+        .and_then(|i| bytes.get(..i))
+    {
+        Some(name) => {
+            let mut shown = debug_bytes(name);
+            shown.pop(); // the closing quote
+            shown.push_str("=…\"");
+            shown
+        }
+        None => format!("{arg:?}"),
+    }
+}
+
+/// `{:?}` of a byte prefix of an argument.
+#[cfg(unix)]
+fn debug_bytes(bytes: &[u8]) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    format!("{:?}", OsStr::from_bytes(bytes))
+}
+
+/// `{:?}` of a byte prefix of an argument (bad bytes replaced where `OsStr` can't be rebuilt).
+#[cfg(not(unix))]
+fn debug_bytes(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
 }
 
 fn run(args: &[OsString]) -> Result<(), Failure> {
@@ -141,10 +201,15 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
 fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
     let (first, rest) = args.split_first().ok_or_else(|| Failure::usage(USAGE))?;
     let name = first.to_str().unwrap_or_default();
-    let cmd = COMMANDS
-        .iter()
-        .find(|c| c.name == name)
-        .ok_or_else(|| Failure::usage(format!("unknown command {first:?}; {USAGE}")))?;
+    let cmd = COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
+        // A `--name=value` given before the command is named like an unknown flag (P12).
+        let shown = if first.as_encoded_bytes().starts_with(b"--") {
+            flag_shown(first)
+        } else {
+            format!("{first:?}")
+        };
+        Failure::usage(format!("unknown command {shown}; {USAGE}"))
+    })?;
 
     let mut file: Option<PathBuf> = None;
     let mut seen: Vec<&'static str> = Vec::new();
@@ -152,7 +217,10 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
     while let Some(arg) = iter.next() {
         let looks_like_flag = arg.as_encoded_bytes().starts_with(b"--");
         if looks_like_flag && arg.to_str().is_none() {
-            return Err(Failure::usage(format!("flag {arg:?} is not valid UTF-8")));
+            return Err(Failure::usage(format!(
+                "flag {} is not valid UTF-8",
+                flag_shown(arg)
+            )));
         }
         let text = arg.to_str().unwrap_or_default();
         if let Some(flag) = text.strip_prefix("--").filter(|_| looks_like_flag) {
@@ -161,7 +229,9 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
                 .iter()
                 .chain(cmd.optional)
                 .find(|f| **f == flag)
-                .ok_or_else(|| Failure::usage(format!("{}: unknown flag --{flag}", cmd.name)))?;
+                .ok_or_else(|| {
+                    Failure::usage(format!("{}: unknown flag {}", cmd.name, flag_shown(arg)))
+                })?;
             if seen.contains(known) {
                 return Err(Failure::usage(format!("--{known} given twice")));
             }
@@ -246,8 +316,7 @@ fn info(inv: &Invocation) -> Result<(), Failure> {
 fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Failure> {
     if !meta.is_file() {
         return Err(Failure::usage(format!(
-            "cannot read {}: not a regular file",
-            path.display()
+            "cannot read {path:?}: not a regular file"
         )));
     }
     match usize::try_from(meta.len()) {
@@ -262,7 +331,7 @@ fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Fai
 /// checked again (the path may have been swapped), and the
 /// read stops after `max + 1` bytes in case the file grows while we read it.
 fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, Failure> {
-    let cannot = |e: io::Error| Failure::usage(format!("cannot read {}: {e}", path.display()));
+    let cannot = |e: io::Error| Failure::usage(format!("cannot read {path:?}: {e}"));
     check_metadata(path, &fs::metadata(path).map_err(cannot)?, max)?;
     let file = jpdf_fsio::open_nonblocking(path).map_err(cannot)?;
     let expected = check_metadata(path, &file.metadata().map_err(cannot)?, max)?;
@@ -302,6 +371,61 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `report` writes exactly one line whatever the message holds (#557): line breaks and
+    /// other control characters come out escaped, other text (non-ASCII included) unchanged.
+    #[test]
+    fn report_escapes_line_breaks_and_control_characters() {
+        let cases = [
+            ("plain é ✓", "plain é ✓"),
+            ("a\nb", r"a\nb"),
+            ("a\rb", r"a\rb"),
+            ("a\tb\u{1b}[2Jc\0d", r"a\tb\u{1b}[2Jc\0d"),
+            ("a\u{85}b\u{2028}c\u{2029}d", r"a\u{85}b\u{2028}c\u{2029}d"),
+            ("a\u{202e}b\u{200b}c", r"a\u{202e}b\u{200b}c"),
+            // Quotes and backslashes pass through (S2.4 of PR #737).
+            ("it's \"x\" \\ y", "it's \"x\" \\ y"),
+            // Text a `{:?}` site already escaped passes through as it is.
+            (r#""x\ny""#, r#""x\ny""#),
+        ];
+        // Every C0 and C1 control character and DEL, each on its own (S1.4 of PR #737).
+        let controls: Vec<(String, String)> = (0u32..=0x1f)
+            .chain(0x7f..=0x9f)
+            .filter_map(char::from_u32)
+            .map(|c| (format!("a{c}b"), format!("a{}b", c.escape_debug())))
+            .collect();
+        assert_eq!(controls.len(), 65);
+        for (message, shown) in controls.iter().map(|(m, s)| (m.as_str(), s.as_str())) {
+            let mut out = Vec::new();
+            report(&mut out, &Failure::usage(message)).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out, format!("jpdf-cli: {shown}\n"), "{message:?}");
+            assert!(out.trim_end_matches('\n').chars().all(|c| !c.is_control()));
+        }
+        for (message, shown) in cases {
+            let mut out = Vec::new();
+            report(&mut out, &Failure::usage(message)).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                format!("jpdf-cli: {shown}\n"),
+                "{message:?}"
+            );
+        }
+    }
+
+    /// S2.5 of PR #737: the not-a-regular-file message shows a path that is not UTF-8 with its
+    /// bad byte escaped as `\xFF`, not replaced.
+    #[cfg(unix)]
+    #[test]
+    fn not_a_regular_file_shows_a_bad_byte_escaped() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = fs::metadata(std::env::temp_dir()).unwrap();
+        let path = Path::new(OsStr::from_bytes(b"d\xff\nir"));
+        match check_metadata(path, &dir, 1) {
+            Err(f) => assert_eq!(f.message, r#"cannot read "d\xFF\nir": not a regular file"#),
+            Ok(n) => panic!("accepted a directory: {n}"),
+        }
+    }
 
     /// The size cap holds even when the source is longer than its metadata said (a growing
     /// file): exactly `max` bytes pass, `max + 1` and an endless source fail with the limit.
@@ -361,10 +485,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(
             got,
-            Ok(format!(
-                "cannot read {}: not a regular file",
-                fifo.display()
-            )),
+            Ok(format!("cannot read {fifo:?}: not a regular file")),
             "open of a FIFO blocked, failed or was accepted"
         );
     }

@@ -25,7 +25,9 @@ flag of CONTRACT §1:
 
 Argument validation (all failures exit **2** with one line on stderr, nothing on stdout):
 - unknown command, unknown flag, flag without value, repeated flag, missing required flag,
-  missing or extra positional argument;
+  missing or extra positional argument (an unknown flag is named as given, quoted:
+  `info: unknown flag "--foo"`; a flag given as `--name=value`, which is unknown, is named only
+  up to its `=`: `info: unknown flag "--password=…"`);
 - `--page`: integer in 1..=4294967295; `--dpi`: integer 1..=2400; `--rect`: four finite numbers `x0,y0,x1,y1`;
   `--color`: three integers 0..=255; `--kind` must be `highlight`; `--save` must be
   `incremental`; `--mode` must be `full`.
@@ -95,7 +97,7 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
 
 Reading FILE (#77), in order:
 1. `stat` the path (following symlinks). Anything but a regular file (FIFO, socket, character
-   or block device, directory) is refused: `cannot read FILE: not a regular file`. A size above
+   or block device, directory) is refused: `cannot read "FILE": not a regular file`. A size above
    `Limits::max_file_size` is refused: `limit exceeded: file size`. Neither case opens the file.
 2. Open it with `O_NONBLOCK`, so if the path was swapped for a FIFO after step 1 the open
    still returns at once; on Linux also `O_NOCTTY`, so a swapped-in terminal never becomes the
@@ -121,13 +123,26 @@ Not applicable (read-only).
 | condition | exit | stderr |
 |---|---|---|
 | bad arguments | 2 | `jpdf-cli: <reason>` |
-| FILE missing/unreadable | 2 | `jpdf-cli: cannot read FILE: <io error>` |
-| FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read FILE: not a regular file` |
+| FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
+| FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
 | malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | unsupported structure (xref stream, `/Encrypt`, nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
+
+Every failure prints exactly one line (#557). A message shows user text (a path, an unknown
+command, flag or extra argument) quoted the way Rust's debug formatting (`{:?}`) shows it: `"`, `\`, line
+breaks, other control characters and bytes that are not UTF-8 come out escaped (`\n`, `\r`,
+`\u{2028}`, `\xFF`). The line writer then escapes, char by char, whatever `char::escape_debug`
+escapes and is still left in the message, except `"`, `'` and `\` (line breaks, other control
+characters, U+2028/U+2029, format characters such as U+202E), so an OS error text or a message
+that forgets the quoting can't print a second line or a terminal escape sequence. No message
+shows a flag's value (passwords included): a value given as its own argument is never echoed,
+and a `--name=value` argument is named only up to its first `=` (only the name is formatted,
+so the value is never copied, and the name keeps its `{:?}` escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
+not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
+`unknown command "--password=…"`). Other arguments are shown in full.
 
 No other exit code is ever produced; panics are bugs (no `catch_unwind` that would hide them
 from the judge).
@@ -264,6 +279,13 @@ Self-check (#77):
   `open_never_blocks_on_a_fifo` (Linux in CI; macOS locally, because the macOS CI job runs no
   Rust tests). A missing `take(max + 1)` fails `read_stops_one_byte_past_the_limit` (an
   endless reader). An `i64::MIN` regression fails `integer_range_boundaries`.
+  One stderr line (#557): showing the path or the unknown flag with `{}` instead of `{:?}`
+  (the missing-file, not-a-regular-file or unknown-flag message) fails
+  `user_text_with_a_line_break_stays_on_one_line` (LF, CR and U+2028 in each); a line writer
+  that skips the escaping, or misses control characters or U+2028/U+2029, fails
+  `report_escapes_line_breaks_and_control_characters`. Showing a `--name=value` argument in
+  full in the unknown-flag, the not-valid-UTF-8 or the unknown-command message fails
+  `a_flag_value_after_equals_is_never_shown`.
   String room (#113): dropping the whole-token check, or making it off by one either way,
   fails the two `string_room_*` tests (each token kind at the limit and one past; the strict
   version also fails the older room tests). Dropping the in-loop room checks (keeping only the
@@ -340,12 +362,22 @@ holds at most one uncached parsed object.
   exit 2 with empty stdout; `info` on generated minimal PDFs prints the right count; empty,
   garbage and truncated files exit 2 or 3; an oversized (sparse, write-only) file is refused
   before opening, with the exact-boundary case; a FIFO, a directory, `/dev/null` and `/dev/zero`
-  exit 2 at once with "not a regular file". Tests remove their FIFO, directory and sparse files.
+  exit 2 at once with "not a regular file"; a missing file, an unknown flag and a directory
+  whose name holds LF, CR or U+2028 each print exactly one stderr line with the text quoted
+  and escaped (#557); `--password=<marker>` (and the other password flags, and a non-UTF-8
+  value after `=`, `--p12=` and `--out=`, and `--password=`, `--p12-password=` and a non-UTF-8 `--password=`
+  value before the command) never shows the
+  marker, which holds a second `=`, on stderr; a byte that is not UTF-8 before the `=` stays
+  `\xFF`; a missing path with a `0xFF` byte and an
+  LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
-  passes; `max + 1` and an endless source fail).
+  passes; `max + 1` and an endless source fail); the stderr line escapes every C0 and C1
+  control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text (non-ASCII,
+  quotes, backslashes) as it is (#557); the not-a-regular-file message shows a `0xFF` byte of
+  the path as `\xFF`.
 - `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
   sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
   `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end case
