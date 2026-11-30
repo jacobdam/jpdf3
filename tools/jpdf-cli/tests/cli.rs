@@ -375,6 +375,11 @@ fn fifo_and_devices_exit_2_without_blocking() -> io::Result<()> {
     Ok(())
 }
 
+/// A character that ends a line or moves the cursor when stderr is shown.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// Issue #557: every failure prints exactly one stderr line, even when the path or flag it
 /// names holds a line break. The user text is shown quoted, with the break escaped: a missing
 /// file, an unknown flag, and a directory (not a regular file), each with LF, CR and U+2028.
@@ -416,9 +421,12 @@ fn user_text_with_a_line_break_stays_on_one_line() -> io::Result<()> {
             assert!(want.contains(shown), "{want}");
             assert!(!want.contains(brk), "{want}");
             assert!(err.starts_with(&want), "{args:?}: {err:?} vs {want:?}");
-            assert_eq!(err.lines().count(), 1, "{args:?}: {err:?}");
-            assert_eq!(err.matches(['\n', '\r', '\u{2028}']).count(), 1, "{err:?}");
-            assert!(err.ends_with('\n'), "{err:?}");
+            let body = err.strip_suffix('\n').unwrap_or_else(|| panic!("{err:?}"));
+            assert!(!body.contains(breaks_a_line), "{args:?}: {err:?}");
+            // The missing-file line ends with the OS error text; the others are known in full.
+            if args.get(1) != Some(&missing) {
+                assert_eq!(body, want, "{args:?}");
+            }
         }
         std::fs::remove_dir(dir)?;
     }
@@ -468,5 +476,33 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     assert_eq!(code(&o), Some(2), "{err}");
     assert_eq!(err, "jpdf-cli: flag \"--password=…\" is not valid UTF-8\n");
     std::fs::remove_file(&pdf)?;
+    Ok(())
+}
+
+/// S1.2 of PR #737: a path that is not UTF-8 is shown as Rust's `{:?}` shows it, the bad byte
+/// as `\xFF` (not a lossy U+FFFD), and on one line with a line break escaped next to it.
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_shown_escaped() -> io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let base = temp_file(b"")?;
+    std::fs::remove_file(&base)?;
+    let mut bytes = base.as_os_str().as_bytes().to_vec();
+    bytes.extend_from_slice(b".a\xff\nb");
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(OsStr::from_bytes(&bytes))
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    let shown = format!("{:?}", base.as_os_str());
+    let shown = shown.strip_suffix('"').unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(
+        err,
+        format!(
+            "jpdf-cli: cannot read {shown}.a\\xFF\\nb\": No such file or directory (os error 2)\n"
+        )
+    );
     Ok(())
 }

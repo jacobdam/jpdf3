@@ -361,6 +361,20 @@ mod tests {
             // Text a `{:?}` site already escaped passes through as it is.
             (r#""x\ny""#, r#""x\ny""#),
         ];
+        // Every C0 and C1 control character and DEL, each on its own (S1.4 of PR #737).
+        let controls: Vec<(String, String)> = (0u32..=0x1f)
+            .chain(0x7f..=0x9f)
+            .filter_map(char::from_u32)
+            .map(|c| (format!("a{c}b"), format!("a{}b", c.escape_debug())))
+            .collect();
+        assert_eq!(controls.len(), 65);
+        for (message, shown) in controls.iter().map(|(m, s)| (m.as_str(), s.as_str())) {
+            let mut out = Vec::new();
+            report(&mut out, &Failure::usage(message)).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out, format!("jpdf-cli: {shown}\n"), "{message:?}");
+            assert!(out.trim_end_matches('\n').chars().all(|c| !c.is_control()));
+        }
         for (message, shown) in cases {
             let mut out = Vec::new();
             report(&mut out, &Failure::usage(message)).unwrap();

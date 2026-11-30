@@ -132,7 +132,7 @@ Not applicable (read-only).
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
 
 Every failure prints exactly one line (#557). A message shows user text (a path, an unknown
-command, flag or extra argument) quoted as a Rust string literal (`{:?}`): `"`, `\`, line
+command, flag or extra argument) quoted the way Rust's debug formatting (`{:?}`) shows it: `"`, `\`, line
 breaks, other control characters and bytes that are not UTF-8 come out escaped (`\n`, `\r`,
 `\u{2028}`, `\xFF`). The line writer then escapes, char by char, whatever `char::escape_debug`
 escapes and is still left in the message, except `"`, `'` and `\` (line breaks, other control
@@ -363,13 +363,14 @@ holds at most one uncached parsed object.
   exit 2 at once with "not a regular file"; a missing file, an unknown flag and a directory
   whose name holds LF, CR or U+2028 each print exactly one stderr line with the text quoted
   and escaped (#557); `--password=<marker>` (and the other password flags, and a non-UTF-8
-  value after `=`) never shows the marker on stderr. Tests remove their FIFO, directory and sparse files.
+  value after `=`) never shows the marker on stderr; a missing path with a `0xFF` byte and an
+  LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
-  passes; `max + 1` and an endless source fail); the stderr line escapes LF, CR, tab, ESC,
-  NUL, U+0085, U+2028, U+2029, U+202E and U+200B and leaves other text, non-ASCII included, as
+  passes; `max + 1` and an endless source fail); the stderr line escapes every C0 and C1
+  control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text, non-ASCII included, as
   it is (#557).
 - `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
   sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
