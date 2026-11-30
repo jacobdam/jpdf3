@@ -5,6 +5,9 @@ instruction by the owner's comment on it, ADR 0011 §7). Amends ADR 0011 §1's P
 ("at most once a day"). A design ADR merges 24 hours after the latest of: its PR marked ready,
 its last `ai-review` success, the owner's last `/release`, unless the owner comments `/hold`
 (ADR 0011 §7; ops/TICK.md §8 step 5).
+Amended by #526 (owner issue #508: the Planner "even after the day's Planner run" for an
+empty milestone): step 8's close term is outside the 3-a-day cap; it is bounded per event
+instead (specs/tooling/next-session.md, step 8).
 
 ## The problem class
 The Planner is the only agent gate into `ready` (ADR 0011 §1, ops/TICK.md §9), and the

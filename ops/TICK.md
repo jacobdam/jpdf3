@@ -301,9 +301,10 @@ j. **Planner** → §9. Picked at step 8 (`planner due`: the current milestone h
    milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured; or, even after
    the day's runs, the current milestone has no open issue and a close stage can move, §9
    step 4, #526) or step 11
-   (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015): its record,
+   (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015) except by the
+   close term, which is bounded per close event instead (#526, owner #508): its record,
    `- Session: planner…` (`planner`, `planner due` or `planner new-issues`), makes later step 8
-   terms that day off. Step 11 then picks `planner new-issues` only while fewer than 3 journal
+   terms that day off, the close term's aside. Step 11 then picks `planner new-issues` only while fewer than 3 journal
    files dated today hold such a record (one file on two refs counts once) and an issue is
    *new*: open, in the current milestone, without `ready`, a skip label, `in-progress`,
    `design`, `design-pending` or `design-product`, not in flight, with every issue on its

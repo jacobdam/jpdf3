@@ -9066,3 +9066,139 @@ fn step8_close_term_inputs_malformed_exit_1() {
         assert_eq!(o.status.code(), Some(0), "{name}: {text}");
     }
 }
+
+/// The full stdout of `close_pick`'s fixture with `changes`.
+fn close_out(changes: &[(&'static str, Option<String>)]) -> String {
+    let mut all = vec![
+        set("issues.json", "[]".to_owned()),
+        set(
+            "records.txt",
+            format!(
+                "{}{}",
+                base_records(),
+                records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+            ),
+        ),
+    ];
+    for (name, text) in changes {
+        all.retain(|(n, _)| n != name);
+        all.push((name, text.clone()));
+    }
+    let dir = fixture_dir(&all).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["next-session", "--from", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    String::from_utf8(o.stdout).unwrap()
+}
+
+/// R1.1 (PR #727): the close term is outside the 3-a-day cap (ADR 0015 as #526 amends it).
+#[test]
+fn step8_close_term_past_the_daily_cap() {
+    let three = set(
+        "records.txt",
+        format!(
+            "{}{}",
+            base_records(),
+            records(&[
+                ("ops/journal/2026-11-24/0100-p.md", "- Session: planner"),
+                (
+                    "ops/journal/2026-11-24/0300-p.md",
+                    "- Session: planner new-issues"
+                ),
+                ("ops/journal/2026-11-24/0500-p.md", "- Session: planner due"),
+            ])
+        ),
+    );
+    assert_eq!(close_pick(&[three.clone()]), "idle");
+    assert_eq!(
+        close_pick(&[three, closed_301("M0", "2026-11-24T05:30:00Z")]),
+        "planner due"
+    );
+}
+
+/// R1.2, R1.3 (PR #727): the lowest-numbered notice decides; the notice reasons and Load.
+#[test]
+fn step8_close_term_notice_brief_and_lowest_notice() {
+    let tagged_notice = |n: u64, at: &str| {
+        set_created(
+            &full_issue(
+                n,
+                "Milestone M0 close: pre-close checklist",
+                &[],
+                &format!("{TAG} ready for owner"),
+                "null",
+            ),
+            &format!("{at:?}"),
+        )
+    };
+    let ended = "2026-11-23T05:30:00Z";
+    let open = "2026-11-24T01:00:00Z";
+    // Listed highest first (as `gh` lists, newest first): the lowest number decides.
+    for (high, low, want) in [(ended, open, "idle"), (open, ended, "planner due")] {
+        assert_eq!(
+            close_pick(&[set(
+                "issues.json",
+                format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
+            )]),
+            want,
+            "901 {high}, 899 {low}"
+        );
+    }
+    let out = close_out(&[set(
+        "issues.json",
+        format!("[{}]", tagged_notice(899, ended)),
+    )]);
+    assert!(
+        out.contains(
+            "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
+             2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("- docs/milestones/_TEMPLATE.md\n- gh issue view 899 --comments\n"),
+        "{out}"
+    );
+    let [i, o] = notice(
+        "M0",
+        open,
+        &[cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z")],
+    );
+    let out = close_out(&[i, o]);
+    assert!(
+        out.contains(
+            "Rule: j (the Planner is due: the owner's /approve of 2026-11-24T05:30:00Z on close \
+             notice #900 counts, after the newest Planner record (TICK §9 step 4))\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("- gh issue view 900 --comments\n"), "{out}");
+    // No notice: no `gh issue view` entry.
+    let out = close_out(&[closed_301("M0", "2026-11-24T05:30:00Z")]);
+    assert!(!out.contains("gh issue view"), "{out}");
+}
+
+/// R1.4 (PR #727): the newest commit changing the milestone's record decides.
+#[test]
+fn step8_close_term_newest_record_commit() {
+    let doc = |t_new: i64, t_old: i64| {
+        log_with(&[
+            commit(
+                107,
+                t_new,
+                "Planner (#6)",
+                &[("M", "docs/milestones/m0.md")],
+            ),
+            commit(
+                106,
+                t_old,
+                "Planner (#5)",
+                &[("A", "docs/milestones/m0.md")],
+            ),
+        ])
+    };
+    let (covered, after) = (NOW - 2 * HOUR, NOW - 30 * 60);
+    assert_eq!(close_pick(&[doc(after, covered)]), "planner due");
+    assert_eq!(close_pick(&[doc(covered, covered - 60)]), "idle");
+}

@@ -938,10 +938,15 @@ never 2 (no command ran).
   and if it was the newest, the issues it judged count as new again: the exposure the once-a-day
   bound had (one more Planner run that day). Issues the Planner files during its own run, after
   its record's minute, are new for the next run; that costs at most one rerun, inside the cap.
-- The close term (#526): no command of its own (two fields more in inputs 7 and 19). Each
-  event costs at most two Planner runs: one, or two when the first starts in the event's own
-  minute (its record doesn't cover the event; a session lasts more than a minute, so the
-  second's does). An event the Planner causes itself during its run (an issue of the
+- The close term (#526): no command of its own (two fields more in inputs 7 and 19). It is
+  outside step 11's 3-a-day cap (ADR 0015 as #526 amends it; P6): a fourth Planner run on a
+  day is picked for a close event as for the first. While Planner records land on a listed
+  ref, each event costs at most two Planner runs: one, or two when the first starts in the
+  event's own minute (its record doesn't cover the event; a session lasts more than a minute,
+  so the second's does). While they don't land (every run dies, or each records PR closes
+  unmerged), every session that steps 1 to 7 leave is a Planner, as rule b's red main
+  repeats `main-red`: the stop is
+  the retro's count of picks without records, not a cap here. An event the Planner causes itself during its run (an issue of the
   milestone it closes, a fold) is after its record's start and costs one more run. A Planner run
   that leaves no record on a listed ref (it died, its PR closed unmerged) leaves the event
   uncovered, so the next session is a Planner again: the safe side for a close that should
@@ -1405,7 +1410,11 @@ of inputs where no step before 11 applies (→ `planner`):
   run (due) and a `push` run, an `in_progress` one and one finished before the record's
   minute (`idle`); `docs/milestones/m0.md` on main (due), `m1.md` and `M0.md` (`idle`); the
   newest of two events decides in either input order (one covered, one not: due; both
-  covered: `idle`), and the reason names it (a tie names the issue). The
+  covered: `idle`), and the reason names it (a tie names the issue); of two commits changing
+  `m0.md`, the newer decides; with three Planner records today (the cap) an event is still
+  `planner due`. Of two tagged notices listed highest first, the lowest number decides (its
+  window open: `idle`; ended: due); the notice reasons and the `gh issue view <N> --comments`
+  Load entry are pinned (and absent without a notice). The
   notice: its window ended exactly at `now` (due), one second later (`idle`), before the
   record's minute (`idle`), after it (due), and the same as an untagged notice or one for
   M1 (`idle`); a `/release` restarts the window (still open: `idle`; ended:

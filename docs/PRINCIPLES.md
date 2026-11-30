@@ -132,9 +132,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `design`, `design-pending` or `design-product`, not in flight, with every issue on its
   `Depends on:` line closed (owner issue #478), and created at or after the
   end of the minute in the newest such record's file name (`HHMM-`; a name without a valid
-  time reads as the end of its day).
+  time reads as the end of its day). One exception, outside the cap: step 8's close term
+  (#526, owner issue #508), while the current milestone has no open issue, picks the Planner
+  once for each close event (TICK §9 step 4) that no Planner record's minute start follows,
+  however many Planner runs the day already had.
 - **Decided in:** ADR 0015 (amending ADR 0011 §1's once-a-day bound); the dependency term by
-  owner issue #478.
+  owner issue #478; the close term's exception by #526 (owner issue #508).
 - **Enforced by:** `cargo xtask next-session` (xtask/src/next_session.rs) and its `--from`
   fixtures (xtask/tests/next_session.rs), from ADR 0015 task 1 on (#440). That a
   session filing Worker issues leaves `ready` off is reviewer vigilance.
