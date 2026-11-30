@@ -65,11 +65,14 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    charged to the lexing budget and `max_objects_per_document`, as for any re-parse. Resolving
    the object again is a new resolve, on the same path as a first one against what the
    document holds by then. A free or missing object (or one of another generation) is null
-   again, without parsing, and its null is never cached. An in-use object that isn't cached is
-   re-parsed, so the retry can fail with a per-document limit the refused attempt helped spend,
-   or as an overlap with a span another resolve recorded since, and it is cached only when it
-   fits what is left of the retained budget (specs/core/resolve-cache.md). A refused
-   open returns no document.
+   again, without parsing, and its null is never cached. An in-use object that isn't cached
+   takes the same checks as a first resolve. If its offset now falls inside a span another
+   resolve recorded since (past that span's start, before its end), it fails as an overlap
+   before any parsing. Otherwise it is re-parsed, so the retry can fail with a per-document
+   limit the refused attempt helped spend, or after parsing as an overlap when its bytes run
+   past the start of a later span recorded since, and it is cached only when it fits what is
+   left of the retained budget (specs/core/resolve-cache.md). A refused open returns no
+   document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
    `max_objects_per_parse`, the lexing budget, the retained budget charged by `alloc_bytes`,
    and every other `Limits` field are checked as before; the memory charge is an extra check.
