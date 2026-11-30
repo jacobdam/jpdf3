@@ -202,7 +202,7 @@ fn feed_comment(kind: &str, url: &str, at: &str) -> String {
 
 fn run_entry(id: u64, status: &str, conclusion: &str, event: &str) -> String {
     format!(
-        r#"{{"databaseId":{id},"status":{status:?},"conclusion":{conclusion:?},"event":{event:?}}}"#
+        r#"{{"databaseId":{id},"status":{status:?},"conclusion":{conclusion:?},"event":{event:?},"updatedAt":"{OLD}"}}"#
     )
 }
 
@@ -4719,7 +4719,7 @@ fn mix_inputs() -> Vec<(&'static str, Option<String>)> {
         ),
         set(
             "all-issues.json",
-            r#"[{"number":801,"milestone":{"title":"M0","number":1}},{"number":9,"milestone":null}]"#
+            r#"[{"number":801,"milestone":{"title":"M0","number":1},"closedAt":null},{"number":9,"milestone":null,"closedAt":null}]"#
                 .to_owned(),
         ),
     ]
@@ -5011,10 +5011,10 @@ fn work_mix_counts_milestone_work_only() {
     }
     // Near misses on the issue: another milestone, no milestone, not listed.
     for list in [
-        r#"[{"number":801,"milestone":{"title":"M1"}}]"#,
-        r#"[{"number":801,"milestone":{"title":"m0"}}]"#,
-        r#"[{"number":801,"milestone":null}]"#,
-        r#"[{"number":8010,"milestone":{"title":"M0"}}]"#,
+        r#"[{"number":801,"milestone":{"title":"M1"},"closedAt":null}]"#,
+        r#"[{"number":801,"milestone":{"title":"m0"},"closedAt":null}]"#,
+        r#"[{"number":801,"milestone":null,"closedAt":null}]"#,
+        r#"[{"number":8010,"milestone":{"title":"M0"},"closedAt":null}]"#,
         "[]",
     ] {
         assert_eq!(
@@ -5131,7 +5131,9 @@ fn work_mix_counts_milestone_work_only() {
     ];
     assert_eq!(with("worker ready #801", &m1), "planner due");
     let mut moved = m1.to_vec();
-    moved.push(issues(r#"[{"number":801,"milestone":{"title":"M1"}}]"#));
+    moved.push(issues(
+        r#"[{"number":801,"milestone":{"title":"M1"},"closedAt":null}]"#,
+    ));
     assert_eq!(with("worker ready #801", &moved), "planner");
 }
 
@@ -8582,4 +8584,408 @@ fn step1_owner_feed_suspension_at_once() {
         ])]),
         format!("owner-feed {older} {elsewhere}")
     );
+}
+
+/// Step 8's close term (#526): base() with M0 empty (no open issue in it: #301 left issues.json)
+/// and a Planner record today at 05:00 (its minute ends 05:01:00), so the day's other step 8
+/// terms are off and, with no event after the record, the pick is `idle` (step 11).
+fn close_pick(changes: &[(&'static str, Option<String>)]) -> String {
+    let mut all = vec![
+        set(
+            "issues.json",
+            format!(
+                "[{},{}]",
+                issue(146, "memory", &["security", "sev:high", "deferred"]),
+                issue(150, "low", &["security", "sev:low"])
+            ),
+        ),
+        set(
+            "records.txt",
+            format!(
+                "{}{}",
+                base_records(),
+                records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+            ),
+        ),
+    ];
+    for (name, text) in changes {
+        all.retain(|(n, _)| n != name);
+        all.push((name, text.clone()));
+    }
+    pick(&all)
+}
+
+/// `all-issues.json` with #301 in milestone `m` closed at `at`.
+fn closed_301(m: &str, at: &str) -> (&'static str, Option<String>) {
+    set(
+        "all-issues.json",
+        format!(r#"[{{"number":301,"milestone":{{"title":{m:?}}},"closedAt":{at:?}}}]"#),
+    )
+}
+
+fn nightly(id: u64, status: &str, event: &str, at: &str) -> String {
+    format!(
+        r#"{{"databaseId":{id},"status":{status:?},"conclusion":"success","event":{event:?},"updatedAt":{at:?}}}"#
+    )
+}
+
+#[test]
+fn step8_close_term_an_issue_of_the_empty_milestone_closed() {
+    assert_eq!(close_pick(&[]), "idle");
+    // After the record's minute: due; inside it: covered (the boundary is 05:01:00).
+    assert_eq!(
+        close_pick(&[closed_301("M0", "2026-11-24T05:30:00Z")]),
+        "planner due"
+    );
+    assert_eq!(
+        close_pick(&[closed_301("M0", "2026-11-24T05:01:00Z")]),
+        "planner due"
+    );
+    assert_eq!(
+        close_pick(&[closed_301("M0", "2026-11-24T05:00:59Z")]),
+        "idle"
+    );
+    // Near misses: closed in another milestone, or still open; an open issue left in M0.
+    assert_eq!(
+        close_pick(&[closed_301("M1", "2026-11-24T05:30:00Z")]),
+        "idle"
+    );
+    assert_eq!(
+        close_pick(&[set(
+            "all-issues.json",
+            r#"[{"number":301,"milestone":{"title":"M0"},"closedAt":null}]"#.to_owned()
+        )]),
+        "idle"
+    );
+    assert_eq!(
+        close_pick(&[
+            closed_301("M0", "2026-11-24T05:30:00Z"),
+            plus(
+                "issues.json",
+                &[full_issue(302, "x", &[], "", r#"{"title":"M0"}"#)]
+            ),
+        ]),
+        "idle"
+    );
+    // The record that covers is a Planner one: `planners` doesn't; a name without a time
+    // covers its whole day; yesterday's 2350 record covers nothing today.
+    let recs = |r: &[(&str, &str)]| set("records.txt", format!("{}{}", base_records(), records(r)));
+    let ev = closed_301("M0", "2026-11-24T05:30:00Z");
+    assert_eq!(
+        close_pick(&[
+            ev.clone(),
+            recs(&[("ops/journal/2026-11-24/0600-p.md", "- Session: planners")])
+        ]),
+        "planner due"
+    );
+    assert_eq!(
+        close_pick(&[
+            ev.clone(),
+            recs(&[("ops/journal/2026-11-24/planner.md", "- Session: planner")])
+        ]),
+        "idle"
+    );
+    assert_eq!(
+        close_pick(&[
+            ev.clone(),
+            recs(&[(
+                "ops/journal/2026-11-24/0531-p.md",
+                "- Session: planner new-issues"
+            )])
+        ]),
+        "idle"
+    );
+    // With no Planner record today the day's terms join it (here: none hold, so it alone).
+    assert_eq!(close_pick(&[ev, recs(&[])]), "planner due");
+}
+
+#[test]
+fn step8_close_term_brief() {
+    let dir = fixture_dir(&[
+        set(
+            "issues.json",
+            format!(
+                "[{}]",
+                issue(146, "memory", &["security", "sev:high", "deferred"])
+            ),
+        ),
+        set(
+            "records.txt",
+            format!(
+                "{}{}",
+                base_records(),
+                records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+            ),
+        ),
+        closed_301("M0", "2026-11-24T05:30:00Z"),
+    ])
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["next-session", "--from", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(
+        out.lines().take(7).collect::<Vec<_>>().join("\n"),
+        "planner due\n\n\
+         Rule: j (the Planner is due: the current milestone M0 has no open issue and no close notice, \
+         and #301 closed at 2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n\
+         Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8"
+    );
+    assert!(out.contains("- docs/milestones/_TEMPLATE.md\n"), "{out}");
+}
+
+#[test]
+fn step8_close_term_a_nightly_finished_or_the_record_merged() {
+    let runs = |r: &[String]| set("runs.json", format!("[{}]", r.join(",")));
+    let at = "2026-11-24T05:30:00Z";
+    assert_eq!(
+        close_pick(&[runs(&[nightly(30, "completed", "schedule", at)])]),
+        "planner due"
+    );
+    assert_eq!(
+        close_pick(&[runs(&[nightly(30, "completed", "workflow_dispatch", at)])]),
+        "planner due"
+    );
+    // Near misses: a push run, one still running, one finished inside the record's minute.
+    assert_eq!(
+        close_pick(&[runs(&[nightly(30, "completed", "push", at)])]),
+        "idle"
+    );
+    assert_eq!(
+        close_pick(&[runs(&[nightly(30, "in_progress", "schedule", at)])]),
+        "idle"
+    );
+    assert_eq!(
+        close_pick(&[runs(&[nightly(
+            30,
+            "completed",
+            "schedule",
+            "2026-11-24T05:00:30Z"
+        )])]),
+        "idle"
+    );
+    // The milestone's record on main (TICK §9 step 4, case 3: file the notice).
+    let t = NOW - 30 * 60;
+    let doc = |p: &str| log_with(&[commit(106, t, "Planner (#5)", &[("A", p)])]);
+    assert_eq!(close_pick(&[doc("docs/milestones/m0.md")]), "planner due");
+    assert_eq!(close_pick(&[doc("docs/milestones/m1.md")]), "idle");
+    assert_eq!(close_pick(&[doc("docs/milestones/M0.md")]), "idle");
+}
+
+/// A tagged close notice #900 for `m`, created at `at`, with these owner-open comments.
+fn notice(m: &str, at: &str, comments: &[String]) -> [(&'static str, Option<String>); 2] {
+    [
+        set(
+            "issues.json",
+            format!(
+                "[{}]",
+                set_created(
+                    &full_issue(
+                        900,
+                        &format!("Milestone {m} close: pre-close checklist"),
+                        &["owner-todo"],
+                        &format!("{TAG} ready for owner"),
+                        "null"
+                    ),
+                    &format!("{at:?}")
+                )
+            ),
+        ),
+        plus(
+            "owner-open.json",
+            &[format!(
+                r#"{{"number":900,"labels":[],"comments":[{}]}}"#,
+                comments.join(",")
+            )],
+        ),
+    ]
+}
+
+#[test]
+fn step8_close_term_the_notice_window() {
+    let n = |at: &str, c: &[String]| close_pick(&notice("M0", at, c));
+    // The window ends 24 h after the notice: at exactly now it has ended.
+    assert_eq!(n("2026-11-23T06:00:00Z", &[]), "planner due");
+    assert_eq!(n("2026-11-23T06:00:01Z", &[]), "idle");
+    // Ended inside the newest record's minute: covered.
+    assert_eq!(n("2026-11-23T05:00:30Z", &[]), "idle");
+    // A `/release` restarts it; a standing `/hold` stops it.
+    let c = |body: &str, at: &str| cmd("jacobdam", body, at);
+    assert_eq!(
+        n(
+            "2026-11-22T00:00:00Z",
+            &[
+                c("/hold", "2026-11-22T01:00:00Z"),
+                c("/release", "2026-11-23T06:30:00Z")
+            ]
+        ),
+        "idle"
+    );
+    assert_eq!(
+        n(
+            "2026-11-22T00:00:00Z",
+            &[
+                c("/hold", "2026-11-22T01:00:00Z"),
+                c("/release", "2026-11-23T05:30:00Z")
+            ]
+        ),
+        "planner due"
+    );
+    assert_eq!(
+        n(
+            "2026-11-22T00:00:00Z",
+            &[c("/hold", "2026-11-22T01:00:00Z")]
+        ),
+        "idle"
+    );
+    // Not the notice: untagged, or for another milestone (then the no-notice events, none).
+    let mut untagged = notice("M0", "2026-11-22T00:00:00Z", &[]);
+    untagged[0] = set(
+        "issues.json",
+        format!(
+            "[{}]",
+            full_issue(
+                900,
+                "Milestone M0 close: pre-close checklist",
+                &[],
+                "ready",
+                "null"
+            )
+        ),
+    );
+    assert_eq!(close_pick(&untagged), "idle");
+    assert_eq!(
+        close_pick(&notice("M1", "2026-11-22T00:00:00Z", &[])),
+        "idle"
+    );
+}
+
+#[test]
+fn step8_close_term_the_owners_approve() {
+    let c = |body: &str, at: &str| cmd("jacobdam", body, at);
+    let n = |cm: &[String]| close_pick(&notice("M0", "2026-11-24T01:00:00Z", cm));
+    assert_eq!(n(&[]), "idle");
+    assert_eq!(n(&[c("/approve", "2026-11-24T05:30:00Z")]), "planner due");
+    assert_eq!(
+        n(&[c("/APPROVE ok", "2026-11-24T05:30:00Z")]),
+        "planner due"
+    );
+    // Near misses: covered by the record, ended by a later `/hold`, under a standing `/hold`,
+    // not the owner, not a command.
+    assert_eq!(n(&[c("/approve", "2026-11-24T04:30:00Z")]), "idle");
+    assert_eq!(
+        n(&[
+            c("/approve", "2026-11-24T05:30:00Z"),
+            c("/hold", "2026-11-24T05:40:00Z")
+        ]),
+        "idle"
+    );
+    assert_eq!(
+        n(&[
+            c("/hold", "2026-11-24T05:20:00Z"),
+            c("/approve", "2026-11-24T05:30:00Z")
+        ]),
+        "idle"
+    );
+    assert_eq!(
+        n(&[cmd("someone", "/approve", "2026-11-24T05:30:00Z")]),
+        "idle"
+    );
+    assert_eq!(n(&[c("/approved", "2026-11-24T05:30:00Z")]), "idle");
+    // A `/release` after it ends the approval and restarts the window (still open).
+    assert_eq!(
+        n(&[
+            c("/approve", "2026-11-24T05:30:00Z"),
+            c("/release", "2026-11-24T05:40:00Z")
+        ]),
+        "idle"
+    );
+}
+
+#[test]
+fn step8_close_term_m4_closes_only_on_approve() {
+    let m4 = set(
+        "milestones.json",
+        r#"[{"title":"M4","number":5}]"#.to_owned(),
+    );
+    let queue = set("queue.md", "Milestone: M4\n".to_owned());
+    let with = |cm: &[String]| {
+        let [i, o] = notice("M4", "2026-11-23T05:30:00Z", cm);
+        close_pick(&[i, o, m4.clone(), queue.clone()])
+    };
+    assert_eq!(with(&[]), "idle");
+    assert_eq!(
+        with(&[cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z")]),
+        "planner due"
+    );
+    // The same notice for M5, its window ended after the record: due (the rule is M4's).
+    let m5 = |cm: &[String]| {
+        let [i, o] = notice("M5", "2026-11-23T05:30:00Z", cm);
+        close_pick(&[
+            i,
+            o,
+            set(
+                "milestones.json",
+                r#"[{"title":"M5","number":6}]"#.to_owned(),
+            ),
+            set("queue.md", "Milestone: M5\n".to_owned()),
+        ])
+    };
+    assert_eq!(m5(&[]), "planner due");
+}
+
+#[test]
+fn step8_close_term_inputs_malformed_exit_1() {
+    for (name, text) in [
+        ("all-issues.json", r#"[{"number":1,"milestone":null}]"#.to_owned()),
+        (
+            "all-issues.json",
+            r#"[{"number":1,"milestone":null,"closedAt":"2026-11-24"}]"#.to_owned(),
+        ),
+        ("all-issues.json", r#"[{"number":1,"milestone":null,"closedAt":1}]"#.to_owned()),
+        (
+            "runs.json",
+            r#"[{"databaseId":1,"status":"completed","conclusion":"success","event":"schedule"}]"#
+                .to_owned(),
+        ),
+        ("runs.json", format!("[{}]", nightly(1, "completed", "schedule", "yesterday"))),
+        (
+            "owner-open.json",
+            r#"[{"number":238,"labels":[],"comments":[{"author":{"login":"jacobdam"},"body":"/hold"}]}]"#
+                .to_owned(),
+        ),
+        (
+            "owner-open.json",
+            format!(
+                r#"[{{"number":238,"labels":[],"comments":[{}]}}]"#,
+                cmd("jacobdam", "/approve", "2026-11-24 05:30")
+            ),
+        ),
+    ] {
+        // Parsed whatever is picked: the base picks `planner`, M0 not empty.
+        let o = run_with(&[set(name, text.clone())]).unwrap();
+        assert_eq!(o.status.code(), Some(1), "{name}: {text}");
+    }
+    // Near misses: a push run needs no updatedAt; a non-command owner comment and a stranger's
+    // command need no createdAt (the base has one of the first kind).
+    for (name, text) in [
+        (
+            "runs.json",
+            r#"[{"databaseId":1,"status":"completed","conclusion":"success","event":"push"}]"#
+                .to_owned(),
+        ),
+        (
+            "runs.json",
+            format!("[{}]", nightly(1, "in_progress", "schedule", "x")),
+        ),
+        (
+            "owner-open.json",
+            r#"[{"number":238,"labels":[],"comments":[{"author":{"login":"x"},"body":"/hold"}]}]"#
+                .to_owned(),
+        ),
+    ] {
+        let o = run_with(&[set(name, text.clone())]).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{name}: {text}");
+    }
 }
