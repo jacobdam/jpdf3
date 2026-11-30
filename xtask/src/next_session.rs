@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use jpdf_testgen::json::{self, Value};
 
+mod outcome;
 mod parked;
 mod repeat;
 mod routes;
@@ -64,6 +65,25 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             from: Some(PathBuf::from(dir)),
         }),
         _ => Err("it takes only --from DIR".to_owned()),
+    }
+}
+
+/// What a `cargo xtask next-session` command runs: the scheduler, or (`--outcome noop`, #711)
+/// only the pick log's outcome line (specs/tooling/next-session.md, Persistence).
+pub enum Mode {
+    Pick(Options),
+    Outcome,
+}
+
+/// `next-session`'s arguments: [`parse`]'s, or exactly `--outcome noop`. `status` takes
+/// [`parse`]'s only.
+pub fn parse_mode(args: &[String]) -> Result<Mode, String> {
+    match args {
+        [flag, word] if flag == "--outcome" && word == outcome::NOOP => Ok(Mode::Outcome),
+        [flag, ..] if flag == "--outcome" => Err("--outcome takes only noop".to_owned()),
+        _ => parse(args)
+            .map(Mode::Pick)
+            .map_err(|e| format!("{e} or --outcome noop")),
     }
 }
 
@@ -3028,18 +3048,56 @@ fn append_log(checkout: &Path, line: &str) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", path.display()))
 }
 
-/// A live run's log line in the main checkout of `root`; a failure is a stderr warning only.
-fn log_pick(root: &Path, out: &Result<Decision, Error>) {
-    let now = std::time::SystemTime::now()
+/// The clock as Unix seconds, or the warning's reason.
+fn now_secs() -> Result<i64, String> {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
-        .and_then(|d| i64::try_from(d.as_secs()).ok());
-    let written = now
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
         .ok_or_else(|| "system clock out of range".to_owned())
-        .and_then(|now| append_log(&main_checkout(root)?, &log_line(now, out)));
+}
+
+/// A live run's log line in the main checkout of `root`; a failure is a stderr warning only.
+fn log_pick(root: &Path, out: &Result<Decision, Error>) {
+    let written = now_secs().and_then(|now| append_log(&main_checkout(root)?, &log_line(now, out)));
     if let Err(e) = written {
         eprintln!("xtask: next-session: warning: pick log not written: {e}");
     }
+}
+
+/// `cargo xtask next-session --outcome noop` (#711): appends the outcome line
+/// ([`outcome::line`]) to the main checkout's pick log, after reading its tail as input 24 is
+/// read. Best-effort like the pick line: a failure is a stderr warning and an empty stdout,
+/// and the command exits 0 either way. Returns stdout: the line written, for the session's eyes.
+pub fn log_outcome(root: &Path) -> String {
+    log_outcome_at(root, now_secs())
+}
+
+/// Whether the file at `path` is non-empty and its last byte is not a newline (a cut write). A
+/// missing or unreadable file is `false`: the append then fails or starts the file.
+fn ends_inside_line(path: &Path) -> bool {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut last = [0u8; 1];
+    fs::File::open(path)
+        .and_then(|mut f| {
+            f.seek(SeekFrom::End(-1))?;
+            f.read_exact(&mut last)
+        })
+        .is_ok_and(|()| last[0] != b'\n')
+}
+
+/// [`log_outcome`] with the clock given, for tests.
+fn log_outcome_at(root: &Path, now: Result<i64, String>) -> String {
+    let written = now.and_then(|now| {
+        let checkout = main_checkout(root)?;
+        let cut = ends_inside_line(&checkout.join(PICK_LOG));
+        let line = outcome::line(now, picks_live(root).as_deref(), cut);
+        append_log(&checkout, &line).map(|()| line)
+    });
+    written.unwrap_or_else(|e| {
+        eprintln!("xtask: next-session: warning: pick log not written: {e}");
+        String::new()
+    })
 }
 
 #[cfg(test)]
@@ -3518,6 +3576,88 @@ mod tests {
         append_log(&dir, "a\n").unwrap();
         append_log(&dir, "b\n").unwrap();
         assert_eq!(fs::read_to_string(dir.join(PICK_LOG)).unwrap(), "a\nb\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outcome_mode_arguments() {
+        // #711: exactly `--outcome noop`; `--from DIR` and no arguments are the scheduler's.
+        let a = |s: &str| -> Vec<String> { s.split_whitespace().map(str::to_owned).collect() };
+        assert!(matches!(
+            parse_mode(&a("--outcome noop")),
+            Ok(Mode::Outcome)
+        ));
+        assert!(matches!(parse_mode(&a("")), Ok(Mode::Pick(o)) if o.from.is_none()));
+        assert!(matches!(parse_mode(&a("--from d")), Ok(Mode::Pick(o)) if o.from.is_some()));
+        // Near misses: another word, a case change, a missing or an extra word, with --from.
+        for bad in "--outcome|--outcome done|--outcome NOOP|--outcome noop x|--from d --outcome noop|--outcome noop --from d|noop|--from"
+            .split('|')
+        {
+            assert!(parse_mode(&a(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            parse_mode(&a("--outcome done")).err().as_deref(),
+            Some("--outcome takes only noop")
+        );
+        // `parse`'s own message is kept (R1.4).
+        // Built from `parse`'s message, so a hard-coded copy fails once `parse` changes (R2.1).
+        for bad in ["noop", "--from", "--from d x"] {
+            let want = format!("{} or --outcome noop", parse(&a(bad)).err().unwrap());
+            assert_eq!(parse_mode(&a(bad)).err(), Some(want), "{bad:?}");
+        }
+        // `status` takes no outcome.
+        assert!(parse(&a("--outcome noop")).is_err());
+    }
+
+    #[test]
+    fn now_secs_reads_the_clock() {
+        // After 2026-01-01 and before 2100: the real clock, not a constant.
+        let now = now_secs().unwrap();
+        assert!((1_767_225_600..4_102_444_800).contains(&now), "{now}");
+    }
+
+    #[test]
+    fn outcome_line_is_appended_live() {
+        // In a fresh repository: a pick line, then `--outcome noop` names it; a clock error and
+        // an unwritable log are warnings with an empty stdout, the log unchanged.
+        let dir = std::env::temp_dir().join(format!("xtask-outcome-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let log = || fs::read_to_string(dir.join(PICK_LOG)).unwrap_or_default();
+        // No log yet: the line closes no pick.
+        let out = log_outcome_at(&dir, Ok(1_795_500_000));
+        assert_eq!(out, "2026-11-24T06:00:00Z\tnoop\t\n");
+        let pick = "2026-11-24T06:01:00Z\t0\tworker owner-routed #711\t\t\n";
+        append_log(&dir, pick).unwrap();
+        let out = log_outcome_at(&dir, Ok(1_795_500_120));
+        assert_eq!(out, "2026-11-24T06:02:00Z\tnoop\t2026-11-24T06:01:00Z\n");
+        assert_eq!(log(), format!("2026-11-24T06:00:00Z\tnoop\t\n{pick}{out}"));
+        // A file that ends inside a line (a cut write), even one longer than the tail (R1.3):
+        // the outcome starts on a line of its own.
+        let long = "x".repeat(usize::try_from(repeat::LOG_TAIL).unwrap() + 10);
+        append_log(&dir, &long).unwrap();
+        let out = log_outcome_at(&dir, Ok(1_795_500_140));
+        assert_eq!(out, "\n2026-11-24T06:02:20Z\tnoop\t\n");
+        assert!(log().ends_with(&format!("x{out}")));
+        assert!(!ends_inside_line(&dir.join(PICK_LOG)));
+        assert!(!ends_inside_line(&dir.join("ops/state/missing")));
+        let before = log();
+        assert_eq!(log_outcome_at(&dir, Err("clock".to_owned())), "");
+        assert_eq!(log(), before);
+        fs::remove_dir_all(dir.join("ops/state")).unwrap();
+        fs::write(dir.join("ops/state"), "not a dir").unwrap();
+        assert_eq!(log_outcome_at(&dir, Ok(1_795_500_180)), "");
+        assert_eq!(
+            fs::read_to_string(dir.join("ops/state")).unwrap(),
+            "not a dir"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

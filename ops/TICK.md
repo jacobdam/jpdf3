@@ -641,11 +641,16 @@ session.
   scheduler's own pick log line: no push (a commit, a branch created or deleted), and on GitHub
   no issue, PR, comment, review, reaction, label, milestone, assignee, commit status,
   auto-merge setting or workflow run created, changed, deleted or rerun. It writes no journal
-  entry and opens no PR; its trace is its line in `ops/state/picks.tsv` (#711 adds a `noop`
-  outcome word to it; until then a pick line with no journal looks the same as a session that
-  died midway, and the retro counts the two together). It still writes its journal entry, in
-  a records PR, when it has a lesson, a non-empty `Ignored:` line or work left half-done (a
-  local worktree or branch a later session must resume or delete, rule f).
+  entry and opens no PR; its trace is its line in `ops/state/picks.tsv`, which it closes
+  before it exits by running `cargo xtask next-session --outcome noop` from the main checkout
+  or its worktree (#711: one appended outcome line naming the pick by its time,
+  specs/tooling/next-session.md Persistence; it runs no scheduler, so it is not a second
+  pick), so the retro can tell it from a session that died midway. That line is a pick log
+  write too, so it doesn't count as a change. It still writes its journal entry, in a records
+  PR, when it has a lesson, a non-empty `Ignored:` line or work left half-done (a local
+  worktree or branch a later session must resume or delete, rule f); such a session runs no
+  `--outcome`, since its journal is its record. An `idle` pick, an `owner-repeat` pick and a
+  scheduler exit 2 (above) don't run it either: their pick line already says what they did.
   Three kinds always record, since a rule reads their records as state: a **Planner** session
   (§9 step 6; steps 8 and 11 read its `Session: planner…` record), a **`worker main-red`**
   session (rule b counts "red for 3 sessions" by these records, so a session that finds the fix
