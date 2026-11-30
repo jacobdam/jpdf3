@@ -12,9 +12,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+jpdf-backends = { path = "../crates/jpdf-backends" }
 jpdf-engine = { path = "../crates/jpdf-engine" }
 jpdf-syntax = { path = "../crates/jpdf-syntax" }
 jpdf-testgen = { path = "../tools/jpdf-testgen" }
+jpdf-traits = { path = "../crates/jpdf-traits" }
 
 # Its own workspace, so the root workspace's lockfile and lints stay untouched.
 [workspace]
@@ -41,6 +43,13 @@ bench = false
 [[bin]]
 name = "syntax_resolve"
 path = "fuzz_targets/syntax_resolve.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backend_flate"
+path = "fuzz_targets/backend_flate.rs"
 test = false
 doc = false
 bench = false

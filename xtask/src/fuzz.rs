@@ -61,6 +61,8 @@ pub fn seeds_for(target: &str) -> Vec<(&'static str, Vec<u8>)> {
             seeds.extend(jpdf_testgen::engine_objects_seeds());
             seeds
         }
+        // The deflate_from_fuzz_ops format (raw bytes are read as streams too).
+        "backend_flate" => jpdf_testgen::flate_seeds(),
         _ => Vec::new(),
     }
 }
@@ -766,10 +768,21 @@ mod tests {
             .filter_map(|l| l.strip_suffix('"'))
             .filter(|n| *n != "jpdf-fuzz")
             .collect();
-        assert_eq!(names, ["engine_open", "engine_objects", "syntax_resolve"]);
+        assert_eq!(
+            names,
+            [
+                "engine_open",
+                "engine_objects",
+                "syntax_resolve",
+                "backend_flate"
+            ]
+        );
         for n in names {
             assert!(!seeds_for(n).is_empty(), "{n} has no seeds");
         }
+        // Each target gets its own format's seeds (a mix-up still passes the check above).
+        assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
+        assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
     }
 
     #[test]

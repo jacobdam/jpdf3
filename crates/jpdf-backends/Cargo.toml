@@ -10,4 +10,19 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# One feature per adapter (PLAN.md §3). The Flate adapter is on by default: it is the only
+# `Inflate`/`Deflate` the workspace has, and `cargo nextest run --workspace` runs its suite.
+default = ["miniz-oxide"]
+# `Inflate` and `Deflate` through miniz_oxide (ADR 0016 decision 1; specs/core/backend-flate.md).
+miniz-oxide = ["dep:miniz_oxide"]
+
 [dependencies]
+jpdf-mem = { path = "../jpdf-mem" }
+jpdf-traits = { path = "../jpdf-traits" }
+# Exact pin with default features, as `cargo xtask admit miniz_oxide@0.8.9` admitted it
+# (admission rule 5, ADR 0016). A bump goes through admission again.
+miniz_oxide = { version = "=0.8.9", optional = true }
+
+[dev-dependencies]
+jpdf-testgen = { path = "../../tools/jpdf-testgen" }
