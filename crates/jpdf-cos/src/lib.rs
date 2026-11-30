@@ -52,8 +52,8 @@ impl From<SyntaxError> for CosError {
 /// `/Page` leaves. ISO 32000-2 §7.7.2 (catalog), §7.7.3.2 (page tree nodes).
 ///
 /// Any entry value read here may be an indirect reference (§7.3.10): `/Kids` of the root and
-/// `/Type` of each kid are resolved one hop, and so is a kid's `/Kids` when the
-/// walk must know whether it is null. A reference to a free or missing object is null (§7.3.10).
+/// `/Type` of each kid are resolved one hop, and so is a kid's `/Kids` when the walk must know
+/// whether it is null. A reference to a free or missing object is null (§7.3.10).
 pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize, CosError> {
     let root = doc
         .trailer()

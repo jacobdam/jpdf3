@@ -909,9 +909,9 @@ fn indirect_kid_entries_are_resolved() {
     );
 }
 
-/// #555: the catalog is never a page tree node (§7.7.2), and the page tree root's `/Type`, when
-/// it is a name, must be `/Pages` (§7.7.3.2). A catalog `/Type` is not checked: qpdf, mutool and
-/// pdfinfo all open a catalog typed `/Foo` or untyped.
+/// #555: the catalog is never a page tree node (§7.7.2). The `/Type` of the page tree root and
+/// of the catalog is not read: qpdf, mutool and pdfinfo all open these files with any `/Type`
+/// there, or none (PR #734 R1.1).
 #[test]
 fn catalog_and_page_tree_root_are_checked() {
     // The issue's cases.

@@ -40,14 +40,14 @@ After validation every command except `info` exits **3** (not implemented) witho
 - a catalog `/Pages` node whose `/Kids` are all distinct `/Page` leaves (§7.7.3). A
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
   kids found wins; a missing or non-integer `/Count` is ignored the same way.
-- **Indirect values in the page tree** (§7.3.10, #555). The root's `/Kids` may be a reference
-  to an array object, and each kid's `/Type` a reference to a name; each is
-  resolved one hop (an object whose value is itself a reference is not followed again, so a
-  `/Kids` that resolves to `5 0 R` is not an array, and a `/Type` that does is not a name). A
-  reference to a free or missing object is null. What it resolves to is checked like a direct
-  value: an indirect `/Kids` that is not an array is `page tree /Kids is not an array`, and
-  `max_pages` applies to it. A kid's `/Kids` is resolved only when its `/Type` doesn't decide
-  the kind (the lenient read below), so a reference to null there is no entry.
+- **Indirect values in the page tree** (§7.3.10, #555). The root's `/Kids` may be a reference to
+  an array object, and each kid's `/Type` a reference to a name; each is resolved one hop (an
+  object whose value is itself a reference is not followed again, so a `/Kids` that resolves to
+  `5 0 R` is not an array, and a `/Type` that does is not a name). A reference to a free or
+  missing object is null. What it resolves to is checked like a direct value: an indirect
+  `/Kids` that is not an array is `page tree /Kids is not an array`, and `max_pages` applies to
+  it. A kid's `/Kids` is resolved only when its `/Type` doesn't decide the kind (the lenient
+  read below), so a reference to null there is no entry.
 - **The catalog is not a page tree node** (§7.7.2, #555): a catalog whose `/Pages` is itself is
   `catalog is its own page tree root`, and a kid that is the catalog is `page tree kid is the
   catalog` (both malformed, exit 2). qpdf and pdfinfo count 0 pages for these files and mutool
