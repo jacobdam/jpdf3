@@ -649,7 +649,8 @@ session.
   write too, so it doesn't count as a change. It still writes its journal entry, in a records
   PR, when it has a lesson, a non-empty `Ignored:` line or work left half-done (a local
   worktree or branch a later session must resume or delete, rule f); such a session runs no
-  `--outcome`, since its journal is its record.
+  `--outcome`, since its journal is its record. An `idle` pick, an `owner-repeat` pick and a
+  scheduler exit 2 (above) don't run it either: their pick line already says what they did.
   Three kinds always record, since a rule reads their records as state: a **Planner** session
   (§9 step 6; steps 8 and 11 read its `Session: planner…` record), a **`worker main-red`**
   session (rule b counts "red for 3 sessions" by these records, so a session that finds the fix

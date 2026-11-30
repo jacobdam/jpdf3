@@ -25,15 +25,13 @@ pub(super) fn closes(log: &str) -> Option<&str> {
 
 /// The outcome line written at `now` (Unix seconds) after `log` (the tail read, `None` when
 /// there is no log): three tab-separated fields, the UTC time, `noop` and the time of the pick
-/// it closes (empty when [`closes`] finds none), and a newline. A newline goes first when `log`
-/// ends inside a line (a cut write), so the outcome stays a line of its own.
-pub(super) fn line(now: i64, log: Option<&str>) -> String {
+/// it closes (empty when [`closes`] finds none), and a newline. A newline goes first when `cut`
+/// (the file's last byte, read apart from the tail, is not a newline: a cut write), so the
+/// outcome stays a line of its own even when the tail read failed or came back empty (PR #713
+/// R1.3).
+pub(super) fn line(now: i64, log: Option<&str>, cut: bool) -> String {
     let log = log.unwrap_or("");
-    let lead = if log.is_empty() || log.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
+    let lead = if cut { "\n" } else { "" };
     format!(
         "{lead}{}\t{NOOP}\t{}\n",
         super::iso(now),
@@ -89,17 +87,22 @@ mod tests {
     fn outcome_lines() {
         let pick = "2026-11-24T05:10:00Z\t0\tworker owner-routed #711\t\t\n";
         assert_eq!(
-            line(T, Some(pick)),
+            line(T, Some(pick), false),
             "2026-11-24T06:00:00Z\tnoop\t2026-11-24T05:10:00Z\n"
         );
         // No log, an empty one, or no pick in it: the third field is empty.
         for log in [None, Some(""), Some("2026-11-24T05:00:00Z\tnoop\t\n")] {
-            assert_eq!(line(T, log), "2026-11-24T06:00:00Z\tnoop\t\n", "{log:?}");
+            assert_eq!(
+                line(T, log, false),
+                "2026-11-24T06:00:00Z\tnoop\t\n",
+                "{log:?}"
+            );
         }
-        // A log that ends inside a line: a newline first.
+        // A file that ends inside a line: a newline first, also with no tail read (R1.3).
         assert_eq!(
-            line(T, Some(pick.trim_end())),
+            line(T, Some(pick.trim_end()), true),
             "\n2026-11-24T06:00:00Z\tnoop\t2026-11-24T05:10:00Z\n"
         );
+        assert_eq!(line(T, None, true), "\n2026-11-24T06:00:00Z\tnoop\t\n");
     }
 }

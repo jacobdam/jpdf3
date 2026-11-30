@@ -83,7 +83,7 @@ pub fn parse_mode(args: &[String]) -> Result<Mode, String> {
         [flag, ..] if flag == "--outcome" => Err("--outcome takes only noop".to_owned()),
         _ => parse(args)
             .map(Mode::Pick)
-            .map_err(|_| "it takes only --from DIR or --outcome noop".to_owned()),
+            .map_err(|e| format!("{e} or --outcome noop")),
     }
 }
 
@@ -3073,11 +3073,26 @@ pub fn log_outcome(root: &Path) -> String {
     log_outcome_at(root, now_secs())
 }
 
+/// Whether the file at `path` is non-empty and its last byte is not a newline (a cut write). A
+/// missing or unreadable file is `false`: the append then fails or starts the file.
+fn ends_inside_line(path: &Path) -> bool {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut last = [0u8; 1];
+    fs::File::open(path)
+        .and_then(|mut f| {
+            f.seek(SeekFrom::End(-1))?;
+            f.read_exact(&mut last)
+        })
+        .is_ok_and(|()| last[0] != b'\n')
+}
+
 /// [`log_outcome`] with the clock given, for tests.
 fn log_outcome_at(root: &Path, now: Result<i64, String>) -> String {
     let written = now.and_then(|now| {
-        let line = outcome::line(now, picks_live(root).as_deref());
-        append_log(&main_checkout(root)?, &line).map(|()| line)
+        let checkout = main_checkout(root)?;
+        let cut = ends_inside_line(&checkout.join(PICK_LOG));
+        let line = outcome::line(now, picks_live(root).as_deref(), cut);
+        append_log(&checkout, &line).map(|()| line)
     });
     written.unwrap_or_else(|e| {
         eprintln!("xtask: next-session: warning: pick log not written: {e}");
@@ -3584,6 +3599,11 @@ mod tests {
             parse_mode(&a("--outcome done")).err().as_deref(),
             Some("--outcome takes only noop")
         );
+        // `parse`'s own message is kept (R1.4).
+        assert_eq!(
+            parse_mode(&a("noop")).err().as_deref(),
+            Some("it takes only --from DIR or --outcome noop")
+        );
         // `status` takes no outcome.
         assert!(parse(&a("--outcome noop")).is_err());
     }
@@ -3618,6 +3638,15 @@ mod tests {
         let out = log_outcome_at(&dir, Ok(1_795_500_120));
         assert_eq!(out, "2026-11-24T06:02:00Z\tnoop\t2026-11-24T06:01:00Z\n");
         assert_eq!(log(), format!("2026-11-24T06:00:00Z\tnoop\t\n{pick}{out}"));
+        // A file that ends inside a line (a cut write), even one longer than the tail (R1.3):
+        // the outcome starts on a line of its own.
+        let long = "x".repeat(usize::try_from(repeat::LOG_TAIL).unwrap() + 10);
+        append_log(&dir, &long).unwrap();
+        let out = log_outcome_at(&dir, Ok(1_795_500_140));
+        assert_eq!(out, "\n2026-11-24T06:02:20Z\tnoop\t\n");
+        assert!(log().ends_with(&format!("x{out}")));
+        assert!(!ends_inside_line(&dir.join(PICK_LOG)));
+        assert!(!ends_inside_line(&dir.join("ops/state/missing")));
         let before = log();
         assert_eq!(log_outcome_at(&dir, Err("clock".to_owned())), "");
         assert_eq!(log(), before);

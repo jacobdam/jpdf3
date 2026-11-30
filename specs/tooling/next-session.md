@@ -6,8 +6,8 @@ Journeys: none (development tool; docs/adr/0011-session-types-and-scheduler.md �
 Status: implemented
 
 ## Behavior
-`cargo xtask next-session [--from DIR]` decides what the session does, so sessions stop picking
-their own work from prose (ADR 0011 §2). Task 1a (#242) added precedence steps 1–5 (TICK rules
+`cargo xtask next-session [--from DIR]` decides what the session does (`--outcome noop` only
+logs an outcome, Persistence), so sessions stop picking their own work from prose (ADR 0011 §2). Task 1a (#242) added precedence steps 1–5 (TICK rules
 a–f); task 1b part 1 (#273) added steps 7 (rules g, h) and 10 (rule i) and the interim
 product-merge counter (ADR 0011 §3); part 2 (#243) adds step 11 (Planner or idle), which
 replaces the `legacy` exit, and reads the `Session:` records of ADR 0011 §3. Task 3 part 2
@@ -701,7 +701,8 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
       Consequences). Step 8 is unchanged: once any Planner file of today exists, its terms are
       off for the day.
 - **Exit codes** (ADR 0011 §2 Failure):
-  - **0**: a pick was printed.
+  - **0**: a pick was printed. `--outcome noop` (Persistence, Outcome line) always exits 0,
+    with the outcome line on stdout, or nothing when it couldn't be written.
   - **2**: unknown. A command could not start, failed or printed too much (gh or network
     error); the message goes to stderr and the session does no work.
   - **1**: the scheduler is broken: a usage error, an unreadable or missing `--from` file
@@ -751,7 +752,8 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
 The session copies the first line into its journal entry as
 `- Session: <first line>` (TICK §5), which step 11 reads back on later runs.
 
-**Pick log** (ADR 0018 task 2, #481). Each live run (no `--from`) appends one line to
+**Pick log** (ADR 0018 task 2, #481). Each live run (no `--from`, no `--outcome`) appends one
+line to
 `ops/state/picks.tsv` in the **main checkout**: the parent of `git rev-parse
 --path-format=absolute --git-common-dir` run in the current directory, so a run from a linked
 worktree (or a subdirectory) writes the same file as one from the main checkout. `ops/state/`
@@ -767,7 +769,8 @@ is four tab-separated fields and a newline:
    #694; never `owner-feed`, which names no item), the item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
    Lines written before #680 have four fields.
 
-Every run that gets past argument parsing logs its outcome, exit 1 and 2 included; a usage
+Every scheduler run that gets past argument parsing logs its outcome, exit 1 and 2 included
+(an `--outcome` run writes its outcome line instead, below); a usage
 error (exit 1 before the scheduler starts) and a panic write no line. The line is written with
 one append, after the decision and before the brief is printed; it never changes the pick, the
 brief or the exit code. The write is a best-effort record, not a step in P4's sense (ADR
@@ -794,8 +797,9 @@ one line to the same file, never rewriting an earlier one:
    line counts); empty when the tail holds none. Outcome lines are passed over, so a second
    `noop` names the same pick.
 
-When the tail ends inside a line (a cut write), a newline goes first, so the outcome stays a
-line of its own. The command prints the line it wrote on stdout and exits 0; a line that
+When the file ends inside a line (a cut write; its last byte is read apart from the tail, so
+this holds when the tail read fails or a line longer than the tail leaves it empty, PR #713
+R1.3), a newline goes first, so the outcome stays a line of its own. The command prints the line it wrote on stdout and exits 0; a line that
 can't be written prints `xtask: next-session: warning: pick log not written: <reason>`,
 nothing on stdout, and still exits 0 (best effort, like the pick line). Readers: the repeat
 alarm (input 24) reads only exit-0 lines, so an outcome line is no pick to it, between two
@@ -1508,12 +1512,14 @@ of inputs where no step before 11 applies (→ `planner`):
   `parse_mode` (`--outcome noop`, none and `--from d` are the scheduler's; near misses
   `--outcome`, `done`, `NOOP`, an extra word, with `--from` either side, bare `noop`, bare
   `--from`; `status`'s `parse` rejects the flag); `log_outcome_at` in a fresh repository (no
-  log yet: an empty third field; after a pick line: its time; a clock error and `ops/state` as
+  log yet: an empty third field; after a pick line: its time; after a line longer than the
+  tail with no newline: a leading newline and an empty third field; a clock error and `ops/state` as
   a file: empty stdout, the log unchanged); `now_secs` reads the real clock (a value from
   2026 to 2100, so a constant fails); `outcome::closes` (the newest pick line, exit 1
   and 2 lines included, an outcome line after it passed over, a partial last line; nothing
   for an empty log, outcome lines only, code `3`, `00` or empty, a bad time, one field) and
-  `outcome::line` (with and without a pick, no log, a log ending inside a line);
+  `outcome::line` (with and without a pick, no log, a file ending inside a line with and
+  without a tail);
   `repeat::outcome_lines_are_no_picks` (outcome lines between and after two picks of one item
   still fire the alarm; outcome lines alone, or around one pick, fire nothing);
 - unit tests in `xtask/src/next_session.rs` for the `FLOOR` line, the done: URL match, the
