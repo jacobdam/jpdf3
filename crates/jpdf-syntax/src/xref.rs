@@ -813,6 +813,32 @@ mod tests {
         assert_eq!(past.retained_bytes(), 0);
     }
 
+    /// The same boundary at the default cap (128 MiB, #543): with the counter seeded so that the
+    /// object brings the total to exactly `max_retained_bytes_per_document`, it is cached; seeded
+    /// one byte higher, it is not.
+    #[test]
+    fn retained_budget_boundary_at_the_default_cap() {
+        let limits = Limits::default();
+        let cap = limits.max_retained_bytes_per_document;
+        assert_eq!(cap, 128 << 20);
+        let data = file(&[b"<< /Type /Catalog /Pages 2 0 R /Name (abc) >>".to_vec()]);
+        let cost = {
+            let doc = XrefDocument::parse(&data, &limits).expect("parses");
+            retained_cost(&doc.resolve(obj(1)).expect("resolves"))
+        };
+        let at = XrefDocument::parse(&data, &limits).expect("parses");
+        at.retained.set(cap - cost);
+        let a = at.resolve(obj(1)).expect("resolves");
+        assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
+        assert_eq!(at.retained_bytes(), cap);
+
+        let past = XrefDocument::parse(&data, &limits).expect("parses");
+        past.retained.set(cap - cost + 1);
+        let a = past.resolve(obj(1)).expect("resolves");
+        assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));
+        assert_eq!(past.retained_bytes(), cap - cost + 1);
+    }
+
     /// The budget is per document: costs add up across objects, and an object that doesn't fit
     /// leaves the cache unchanged (no eviction) while later, smaller objects may still fit.
     #[test]

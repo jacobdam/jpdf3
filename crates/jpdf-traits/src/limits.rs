@@ -823,6 +823,22 @@ mod tests {
         assert_eq!(limits.decode_limits(0).max_output_bytes, 0);
     }
 
+    /// The per-stream output cap a backend gets at the defaults (#543): exactly 128 MiB however
+    /// much the document may still produce, and the document's remainder when that is smaller
+    /// (one byte under the cap). This checks how the cap is derived, not how it is enforced:
+    /// `conformance::flate` checks that backends enforce `max_output_bytes` exactly, at its own
+    /// smaller caps.
+    #[test]
+    fn default_stream_output_cap_is_exact() {
+        const CAP: usize = 128 << 20;
+        let limits = Limits::default();
+        let cap = u64::try_from(CAP).unwrap();
+        assert_eq!(limits.decode_limits(u64::MAX).max_output_bytes, CAP);
+        assert_eq!(limits.decode_limits(cap + 1).max_output_bytes, CAP);
+        assert_eq!(limits.decode_limits(cap).max_output_bytes, CAP);
+        assert_eq!(limits.decode_limits(cap - 1).max_output_bytes, CAP - 1);
+    }
+
     #[test]
     fn decode_limits_copy_the_work_budgets() {
         let limits = Limits {

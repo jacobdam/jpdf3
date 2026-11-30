@@ -886,6 +886,34 @@ mod tests {
         assert_eq!(read_bounded(&b""[..], 0).unwrap().len(), 0);
     }
 
+    /// `MAX_FILE_BYTES` at the limit: a file of exactly 1 MiB is read in full, one byte more is
+    /// refused by the size check (#543; xtask/tests/check_specs.rs tests only one past).
+    #[test]
+    fn read_text_accepts_exactly_the_file_limit() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/scratch/xtask-specs-limit")
+            .join(std::process::id().to_string());
+        let limit = usize::try_from(MAX_FILE_BYTES).unwrap();
+        assert_eq!(limit, 1 << 20);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("at.md");
+        let over = dir.join("over.md");
+        // A distinct last byte, so a read that drops or replaces it fails.
+        let mut text = vec![b'x'; limit];
+        text[limit - 1] = b'z';
+        let written = fs::write(&at, &text).and_then(|()| fs::write(&over, vec![b'x'; limit + 1]));
+        // The directory is removed after both reads and before any assertion on them.
+        let (got_at, got_over) = (read_text(&at), read_text(&over));
+        let _ = fs::remove_dir_all(&dir);
+        written.unwrap();
+        assert_eq!(got_at.map(String::into_bytes), Ok(text));
+        assert_eq!(
+            got_over.map(|s| s.len()),
+            Err("file is 1048577 bytes, above the 1048576-byte limit".to_owned())
+        );
+    }
+
     fn req() -> Vec<String> {
         CHECKLIST.iter().map(|s| (*s).to_owned()).collect()
     }
