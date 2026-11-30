@@ -13,20 +13,21 @@ use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
 
 const MEMORY: SyntaxError = SyntaxError::LimitExceeded("memory");
 
-/// A gauge whose soft cap is `room` bytes and that counts nothing, until its `refuse_from`-th
-/// read (0-based): from then on it reports every byte of the address space as counted, so every
-/// check fails. `reads` counts the calls of `counted`, one per check (a helper's admission, a
+/// A gauge whose soft cap is `room` bytes and that counts nothing, except at its
+/// `refuse_only`-th read and from its `refuse_from`-th read on (0-based): there it reports every
+/// byte of the address space as counted, so that check fails. `reads` counts the calls of `counted`, one per check (a helper's admission, a
 /// checkpoint).
 struct Fake {
     room: AtomicUsize,
     reads: AtomicUsize,
     refuse_from: AtomicUsize,
+    refuse_only: AtomicUsize,
 }
 
 impl Gauge for Fake {
     fn counted(&self) -> usize {
         let n = self.reads.fetch_add(1, SeqCst);
-        if n >= self.refuse_from.load(SeqCst) {
+        if n >= self.refuse_from.load(SeqCst) || n == self.refuse_only.load(SeqCst) {
             usize::MAX
         } else {
             0
@@ -43,6 +44,7 @@ impl Fake {
     fn set_room(&self, room: usize) {
         self.room.store(room, SeqCst);
         self.refuse_from.store(usize::MAX, SeqCst);
+        self.refuse_only.store(usize::MAX, SeqCst);
         self.reads.store(0, SeqCst);
     }
 
@@ -50,6 +52,15 @@ impl Fake {
     fn refuse_from(&self, k: usize) {
         self.room.store(usize::MAX, SeqCst);
         self.refuse_from.store(k, SeqCst);
+        self.refuse_only.store(usize::MAX, SeqCst);
+        self.reads.store(0, SeqCst);
+    }
+
+    /// Unlimited room, refusing read `k` only, reads reset.
+    fn refuse_only(&self, k: usize) {
+        self.room.store(usize::MAX, SeqCst);
+        self.refuse_from.store(usize::MAX, SeqCst);
+        self.refuse_only.store(k, SeqCst);
         self.reads.store(0, SeqCst);
     }
 
@@ -64,6 +75,7 @@ fn fake() -> &'static Fake {
         room: AtomicUsize::new(usize::MAX),
         reads: AtomicUsize::new(0),
         refuse_from: AtomicUsize::new(usize::MAX),
+        refuse_only: AtomicUsize::new(usize::MAX),
     }));
     crate::mem::meter()
         .install(gauge)
@@ -281,10 +293,12 @@ fn every_site() -> (Vec<u8>, u32) {
     (data, 5)
 }
 
-/// A refusal at any gauge read, from the first to the last, ends the open or the resolve with
-/// the memory limit, never a panic or another answer; refused again, a resolve fails the same
-/// way; with the refusal lifted, the same document resolves every object to what an
-/// unrestricted run gives and caches the same bytes.
+/// A refusal of any one gauge read, from the first to the last, with every other read passing,
+/// ends the open or the resolve that made it with the memory limit, never a panic or another
+/// answer: so no check (a helper's admission or a checkpoint) has its answer ignored, even
+/// where a later check would refuse too. Refused at every read, the failed resolve fails the
+/// same way again (nothing was cached); with the refusal lifted, the same document resolves
+/// every object to what an unrestricted run gives and caches the same bytes.
 #[test]
 fn a_refusal_at_any_check_is_the_memory_limit() {
     let gauge = fake();
@@ -301,30 +315,41 @@ fn a_refusal_at_any_check_is_the_memory_limit() {
     assert_eq!(want.get(3), Some(&Object::Null), "generation mismatch");
     assert!(total > 100, "{total} reads");
     for k in 0..total {
-        gauge.refuse_from(k);
+        gauge.refuse_only(k);
         let doc = match XrefDocument::parse(&data, &Limits::default()) {
             Ok(doc) => doc,
             Err(e) => {
-                assert_eq!(e, MEMORY, "refused from read {k}, open");
+                assert_eq!(e, MEMORY, "refused read {k}, open");
+                assert_eq!(
+                    gauge.reads(),
+                    k.saturating_add(1),
+                    "the open ended at read {k}"
+                );
                 continue;
             }
         };
         let failed = (1..=n).find(|i| match doc.resolve(obj(*i)) {
             Ok(_) => false,
             Err(e) => {
-                assert_eq!(e, MEMORY, "refused from read {k}, resolve {i}");
+                assert_eq!(e, MEMORY, "refused read {k}, resolve {i}");
+                assert_eq!(
+                    gauge.reads(),
+                    k.saturating_add(1),
+                    "the resolve ended at read {k}"
+                );
                 true
             }
         });
         let Some(i) = failed else {
-            panic!("refused from read {k} of {total}, yet nothing failed");
+            panic!("refused read {k} of {total}, yet nothing failed");
         };
+        gauge.refuse_from(0);
         assert_eq!(doc.resolve(obj(i)).map(|_| ()), Err(MEMORY), "again, {k}");
         gauge.set_room(usize::MAX);
         let got: Vec<Object> = (1..=n)
             .map(|i| (*doc.resolve(obj(i)).unwrap()).clone())
             .collect();
-        assert_eq!(got, want, "refused from read {k}, then lifted");
+        assert_eq!(got, want, "refused read {k}, then lifted");
         assert_eq!(doc.retained_bytes(), want_retained, "{k}");
     }
     gauge.refuse_from(total);
