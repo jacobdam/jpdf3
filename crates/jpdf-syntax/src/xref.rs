@@ -1162,6 +1162,7 @@ mod tests {
             ("AB", 1, "string bytes in one object"),
             ("ABC", 1, "string bytes in one object"),
             ("(ABC)", 1, "string bytes in one object"),
+            ("(A\\101C)", 1, "string bytes in one object"),
             (
                 "AB",
                 Limits::default().max_string_bytes_per_parse,

@@ -180,6 +180,7 @@ fn opening_delimiter_tokens_are_checked() {
         (b"<<", 2, Token::DictStart),
         (b"<< /K 1 >>", 2, Token::DictStart),
         (b"<</K 1>>", 2, Token::DictStart),
+        (b"<<%c\n/K 1>>", 2, Token::DictStart),
     ] {
         let at = |slack| {
             let limits = Limits {
@@ -230,10 +231,11 @@ fn lex_error_after_a_spent_budget_is_the_budget_error() {
 /// and the `>`, and answers the budget's error with 1 byte and the malformed error with 2.
 #[test]
 fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
-    // `startxref\n(` too: an unterminated literal string (S3.3).
+    // `startxref\n(` and `startxref\n<` too: unterminated strings (S3.3, S4.3).
     for (data, malformed) in [
         (&b"startxref\n>"[..], err("unexpected '>'", 10)),
         (b"startxref\n(", err("unterminated literal string", 10)),
+        (b"startxref\n<", err("unterminated hexadecimal string", 11)),
     ] {
         let at = |slack| {
             let limits = Limits {
@@ -645,4 +647,43 @@ fn long_generation_token_in_every_position() {
         });
         assert_eq!(got.map(|o| (*o).clone()), top, "{len}: top level");
     }
+}
+
+/// #556 S4.1: after a budget error, a resolve that lexes nothing still answers, and charges
+/// nothing: a cached object, a missing one and a free one (both null, ISO 32000-2 §7.3.10).
+#[test]
+fn resolves_that_lex_nothing_answer_after_a_budget_error() {
+    let mut f = b"%PDF-1.7\n".to_vec();
+    let one = f.len();
+    f.extend(b"1 0 obj\n<< /A 1 >>\nendobj\n");
+    let two = f.len();
+    f.extend(b"2 0 obj\n[1 2]\nendobj\n");
+    let xref_at = f.len();
+    f.extend(format!("xref\n0 3\n0000000000 65535 f\r\n{one:010} 00000 n\r\n").as_bytes());
+    f.extend(format!("{two:010} 00000 n\r\ntrailer\n<< /Size 3 /Root 1 0 R >>\n").as_bytes());
+    f.extend(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
+    let r = |num, generation| ObjRef { num, generation };
+    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let first = doc.resolve(r(1, 0)).expect("resolves");
+    assert!(doc.resolve(r(2, 0)).is_ok());
+    let all = doc.read_state().0;
+    let limits = Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: all.saturating_sub(1),
+        ..Limits::default()
+    };
+    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    assert_eq!(doc.resolve(r(1, 0)), Ok(first.clone()));
+    assert_eq!(
+        doc.resolve(r(2, 0)).map(|_| ()),
+        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+    );
+    let spent = doc.read_state().0;
+    assert_eq!(doc.resolve(r(1, 0)), Ok(first));
+    assert_eq!(doc.resolve(r(3, 0)).map(|o| (*o).clone()), Ok(Object::Null));
+    assert_eq!(
+        doc.resolve(r(0, 65535)).map(|o| (*o).clone()),
+        Ok(Object::Null)
+    );
+    assert_eq!(doc.read_state().0, spent);
 }

@@ -355,14 +355,16 @@ holds at most one uncached parsed object.
   with the 64-byte near miss. Dropping the check before `next_token` returns fails the first two;
   dropping the one before the reference look-ahead rewinds fails the `7 0 ` case; dropping the one
   before a malformed-token error fails the `>x`/`<z` test and
-  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>` and
-  `startxref\n(`, read by the lexer alone); an opening `[` or `<<` returned unchecked fails
-  `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes, `<<` also with
-  input after it, spaced and compact). The `XrefDocument` byte counts are pinned (85 after the
-  trailer, 119 after `resolve`). The xref section-offset test pins the 11-byte `12 0 obj [` case
-  as the budget's error, and `12 0 obj /AB`, `/ABC` and `(ABC)` with 1 byte of string room at a
-  13-byte budget (both limits spent; `/ABC` and `(ABC)` stop in the scan loop's room check) as the
-  room's error: another limit error is returned as it is.
+  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>`,
+  `startxref\n(` and `startxref\n<`, read by the lexer alone); an opening `[` or `<<` returned
+  unchecked fails `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes,
+  `<<` also with input after it, spaced, compact and before a comment). The `XrefDocument` byte
+  counts are pinned (85 after the trailer, 119 after `resolve`). The xref section-offset test pins
+  the 11-byte `12 0 obj [` case as the budget's error, and `12 0 obj /AB`, `/ABC`, `(ABC)` and
+  `(A\101C)` with 1 byte of string room at a 13-byte budget (both limits spent; the last three
+  stop in the scan loop's room check) as the room's error: another limit error is returned as it
+  is. `resolves_that_lex_nothing_answer_after_a_budget_error`: after a budget error, a cached, a
+  missing and a free reference still resolve (the cached value, null, null) and charge nothing.
 - `crates/jpdf-syntax/src/lexer.rs` unit tests: `i64` range boundaries, every real shape
   (`5.`, `.5`, `+.5`, `-3.`, `-0.`), 1 MB-digit reals, non-numbers, octal and hex escapes;
   string room at the limit and one past for names (with `#xx`), even and odd hex strings and
