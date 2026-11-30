@@ -275,7 +275,7 @@ fn every_input_loop_checkpoints() {
 /// escapes, hex strings, names, arrays, dictionaries and references: every charging site of
 /// the crate.
 fn every_site() -> (Vec<u8>, u32) {
-    let first = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /K [1 2.5 (a\\n\\101\\tbcde\\qb) <414> /N#20x] >>\nendobj\n".to_vec();
+    let first = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /K [1 % c\n2.5 (a\\n\\101\\tbcde\\qb) <414> /N#20x] >>\nendobj\n".to_vec();
     let mut data = first.clone();
     let xref1 = data.len();
     data.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
@@ -487,4 +487,109 @@ fn a_refused_resolve_records_no_span() {
         );
     }
     assert!(refused > 10, "{refused} reads refused");
+}
+
+/// Each push path of the parser, placed at the push that grows its buffer (the 9th decoded
+/// byte, from a capacity of 8; the 5th item or entry, from 4), with each gauge read refused in
+/// turn, alone: the parse fails with the memory limit and reads the gauge no more. So no path
+/// swallows a refused growth (R2.2, S2.4).
+#[test]
+fn every_push_path_propagates_a_refusal_at_its_growth() {
+    let gauge = fake();
+    let limits = Limits::default();
+    let sources: [&[u8]; 17] = [
+        b"(xxxxxxxxy)",
+        b"(xxxxxxxx(y))",
+        b"((xxxxxxx))",
+        b"(xxxxxxxx\r\ny)",
+        b"(xxxxxxxx\\ny)",
+        b"(xxxxxxxx\\ry)",
+        b"(xxxxxxxx\\ty)",
+        b"(xxxxxxxx\\by)",
+        b"(xxxxxxxx\\fy)",
+        b"(xxxxxxxx\\101y)",
+        b"(xxxxxxxx\\qy)",
+        b"<787878787878787879>",
+        b"<78787878787878787>",
+        b"/xxxxxxxxy",
+        b"/xxxxxxxx#41",
+        b"[1 2 3 4 5]",
+        b"<< /a 1 /b 2 /c 3 /d 4 /e 5 >>",
+    ];
+    for src in sources {
+        let what = String::from_utf8_lossy(src);
+        let parse = || {
+            let budget = LexBudget::new(src.len(), &limits);
+            Parser::new(src, 0, &limits, &budget).parse_object()
+        };
+        gauge.set_room(usize::MAX);
+        assert!(parse().is_ok(), "{what}");
+        let total = gauge.reads();
+        for k in 0..total {
+            gauge.refuse_only(k);
+            assert_eq!(parse(), Err(MEMORY), "{what}: read {k} refused");
+            assert_eq!(
+                gauge.reads(),
+                k.saturating_add(1),
+                "{what}: ended at read {k}"
+            );
+        }
+    }
+}
+
+/// The trailer loop checkpoints once per entry, even over entries it ignores (S1.3, S2.2).
+#[test]
+fn the_trailer_loop_checkpoints_each_entry() {
+    let gauge = fake();
+    let junk = || crate::Dict(vec![(b"Junk".to_vec(), Object::Null); 3]);
+    for (refused, want, reads) in [(0, Err(MEMORY), 1), (2, Err(MEMORY), 3), (3, Ok(()), 3)] {
+        gauge.refuse_only(refused);
+        let got = crate::xref::TrailerParts::default().fill_from(junk());
+        assert_eq!(got, want, "read {refused} refused");
+        assert_eq!(gauge.reads(), reads, "read {refused} refused");
+    }
+}
+
+/// A resolve refused at its cache entry spent its object on `max_objects_per_document`, so the
+/// retry pays again (S1.1, R2.3, S2.1): the open produces 2 objects (the trailer and its
+/// `/Size`), the refused resolve 1, the retry 1 more. At a limit of 3 the retry is that limit's
+/// error; at 4 it returns the value and caches it.
+#[test]
+fn a_retry_pays_the_per_document_budgets_again() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n1 0 obj true\nendobj\n".to_vec();
+    let xref_at = data.len();
+    data.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    data.extend(format!("trailer\n<< /Size 2 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    for (max, want) in [
+        (3, Err(SyntaxError::LimitExceeded("objects per document"))),
+        (4, Ok(Object::Bool(true))),
+    ] {
+        let limits = Limits {
+            max_objects_per_document: max,
+            ..Limits::default()
+        };
+        gauge.set_room(usize::MAX);
+        let twin = XrefDocument::parse(&data, &limits).unwrap();
+        gauge.set_room(usize::MAX);
+        assert_eq!(twin.resolve(obj(1)).as_deref(), Ok(&Object::Bool(true)));
+        // The resolve's last read is its cache entry's admission.
+        let last = gauge.reads().saturating_sub(1);
+        let doc = XrefDocument::parse(&data, &limits).unwrap();
+        gauge.refuse_only(last);
+        assert_eq!(doc.resolve(obj(1)).map(|_| ()), Err(MEMORY), "limit {max}");
+        assert_eq!(doc.retained_bytes(), 0, "nothing cached, limit {max}");
+        gauge.set_room(usize::MAX);
+        let ok = want.is_ok();
+        assert_eq!(
+            doc.resolve(obj(1)).map(|v| (*v).clone()),
+            want,
+            "limit {max}"
+        );
+        assert_eq!(
+            doc.retained_bytes() > 0,
+            ok,
+            "cached on the retry, limit {max}"
+        );
+    }
 }

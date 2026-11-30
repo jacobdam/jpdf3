@@ -10,20 +10,26 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 use jpdf_syntax::{Limits, ObjRef, SyntaxError, XrefDocument};
 
-/// Soft cap `room`, nothing counted.
-struct Room(AtomicUsize);
+/// Soft cap `room`, `counted` bytes counted.
+struct Room {
+    room: AtomicUsize,
+    counted: AtomicUsize,
+}
 
 impl Gauge for Room {
     fn counted(&self) -> usize {
-        0
+        self.counted.load(SeqCst)
     }
 
     fn hard_cap(&self) -> usize {
-        SOFT_CAP_MARGIN.saturating_add(self.0.load(SeqCst))
+        SOFT_CAP_MARGIN.saturating_add(self.room.load(SeqCst))
     }
 }
 
-static GAUGE: Room = Room(AtomicUsize::new(usize::MAX));
+static GAUGE: Room = Room {
+    room: AtomicUsize::new(usize::MAX),
+    counted: AtomicUsize::new(0),
+};
 
 /// One object, a literal string of 5000 bytes, in a classic xref section.
 fn file() -> Vec<u8> {
@@ -49,7 +55,9 @@ fn open_and_resolve(data: &[u8]) -> Result<(), SyntaxError> {
 
 /// The string's largest admission is its growth from 4096 to 8192 bytes (the unit test
 /// `a_decoded_token_needs_its_growth_exactly` derives it), so a soft cap of 4096 bytes passes
-/// and 4095 is the memory limit; with no room at all, the open itself fails.
+/// and 4095 is the memory limit; with no room at all, the open itself fails. The checkpoints
+/// reach the process gauge too (S2.5): `startxref -1` is lexed without allocating, so with
+/// the counted bytes exactly at `S` it is the bad offset, and one byte past `S` the memory limit.
 #[test]
 fn the_process_gauge_bounds_the_public_api() {
     jpdf_mem::install(&GAUGE).expect("the only install in this process");
@@ -59,12 +67,31 @@ fn the_process_gauge_bounds_the_public_api() {
         (4095, Err(SyntaxError::LimitExceeded("memory"))),
         (usize::MAX, Ok(())),
     ] {
-        GAUGE.0.store(room, SeqCst);
+        GAUGE.room.store(room, SeqCst);
         assert_eq!(open_and_resolve(&data), want, "room {room}");
     }
-    GAUGE.0.store(0, SeqCst);
+    GAUGE.room.store(0, SeqCst);
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
         Err(SyntaxError::LimitExceeded("memory"))
     );
+    let bad_offset = b"startxref\n-1\n%%EOF\n";
+    GAUGE.room.store(1000, SeqCst);
+    for (counted, want) in [
+        (
+            1000,
+            SyntaxError::Malformed {
+                what: "invalid startxref offset",
+                offset: 0,
+            },
+        ),
+        (1001, SyntaxError::LimitExceeded("memory")),
+    ] {
+        GAUGE.counted.store(counted, SeqCst);
+        assert_eq!(
+            XrefDocument::parse(bad_offset, &Limits::default()).map(|_| ()),
+            Err(want),
+            "counted {counted}"
+        );
+    }
 }

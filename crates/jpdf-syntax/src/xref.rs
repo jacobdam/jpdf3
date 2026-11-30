@@ -304,7 +304,7 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
 /// The trailer entries the engine reads (ISO 32000-2 §7.5.5, Table 15), so a hostile trailer full
 /// of junk does not stay in memory while the rest of the document is parsed.
 #[derive(Default)]
-struct TrailerParts {
+pub(crate) struct TrailerParts {
     root: Option<(Vec<u8>, Object)>,
     size: Option<(Vec<u8>, Object)>,
 }
@@ -317,7 +317,7 @@ impl TrailerParts {
     /// `/Root` (a reference) and the first usable `/Size` (an integer) win, so at most 2 entries
     /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
     /// its bytes, and the parsed key is dropped.
-    fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
+    pub(crate) fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
         for (k, v) in trailer.0 {
             // An input loop that allocates (P8), though it copies at most two keys.
             mem::checkpoint()?;
