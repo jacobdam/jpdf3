@@ -944,8 +944,8 @@ fn catalog_and_page_tree_root_are_checked() {
         "<< /Type /Page /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Foo /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Catalog /Kids [3 0 R] /Count 1 >>",
-        "<< /Type (Page) /Kids [3 0 R] >>",
-        "<< /Type 4 0 R /Kids [3 0 R] >>",
+        "<< /Type (Page) /Kids [3 0 R] /Count 1 >>",
+        "<< /Type 4 0 R /Kids [3 0 R] /Count 1 >>",
     ] {
         assert_eq!(with_root(root), Ok(1), "{root}");
     }
