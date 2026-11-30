@@ -637,20 +637,27 @@ session.
   a scheduler exit 2 writes no record at all.
 - **A session that changed nothing writes no record** (owner, #668 ask 2; ADR 0020's journal
   rule as amended for every session type, #706). It changed nothing when its only write is the
-  scheduler's own pick log line: no commit pushed, and on GitHub no issue, PR, comment,
-  review, label, milestone, assignee, commit status, auto-merge setting or workflow run
-  created, changed or rerun. It writes no journal entry and opens no PR; its trace is its line
-  in `ops/state/picks.tsv` (#711 adds a `noop` outcome word to it). It still writes its
-  journal entry, in a records PR, when it has a lesson, a non-empty `Ignored:` line or work
-  left half-done (a local worktree or branch a later session must resume or delete, rule f).
-  Two kinds always record: a **Planner** session (§9 step 6), since steps 8 and 11 read its
-  `Session: planner…` record as state, and a session whose pick rule names a record as its
+  scheduler's own pick log line: no push (a commit, a branch created or deleted), and on GitHub
+  no issue, PR, comment, review, reaction, label, milestone, assignee, commit status,
+  auto-merge setting or workflow run created, changed, deleted or rerun. It writes no journal
+  entry and opens no PR; its trace is its line in `ops/state/picks.tsv` (#711 adds a `noop`
+  outcome word to it; until then a pick line with no journal looks the same as a session that
+  died midway, and the retro counts the two together). It still writes its journal entry, in
+  a records PR, when it has a lesson, a non-empty `Ignored:` line or work left half-done (a
+  local worktree or branch a later session must resume or delete, rule f).
+  Three kinds always record, since a rule reads their records as state: a **Planner** session
+  (§9 step 6; steps 8 and 11 read its `Session: planner…` record), a **`worker main-red`**
+  session (rule b counts "red for 3 sessions" by these records, so a session that finds the fix
+  already in flight still writes one), and a session whose pick rule names a record as its
   output (an audit's `docs/audits/`, a retro's `docs/retros/`). The owner feed session keeps its
   own rule (§11 step 4), which also leaves out a session whose writes are only replies and
-  routes. A session that changed something records itself as the bullet above says. Leaving a
-  no-change session out of the journals moves no scheduler term: the work mix's window holds
-  the newest 20 records (§2 rule j), so it skips such sessions as it skips `idle` ones, and no
-  other term counts journal entries other than the Planner's.
+  routes. A session that changed something records itself as the bullet above says. The work
+  mix (§2 rule j) moves: its window is the newest 20 records, so a no-change session drops out
+  of it and the 21st-newest record comes in. A no-change session on a current-milestone issue
+  whose PR changes a product path counted as milestone work before, so the reading can fall
+  by one per such session (and rise by one for one that counted as other work); the mix then
+  measures the sessions that did something. No other scheduler term reads journal entries
+  other than the Planner's.
 - **Journal:** one new file per session, `ops/journal/YYYY-MM-DD/HHMM-<slug>.md` (UTC date and
   start time of the entry, `<slug>` = issue or PR number plus a word or two, e.g.
   `2132-279-retro.md`); never edit another session's file. Separate files don't conflict when
