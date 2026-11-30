@@ -1397,11 +1397,13 @@ of inputs where no step before 11 applies (→ `planner`):
   the day; `planner new-issues` at 05:31 covers); without a record today it is due alone; the
   full `Rule:` line and the added Load entry; a finished `schedule` and `workflow_dispatch`
   run (due) and a `push` run, an `in_progress` one and one finished inside the record's
-  minute (`idle`); `docs/milestones/m0.md` on main (due), `m1.md` and `M0.md` (`idle`). The
+  minute (`idle`); `docs/milestones/m0.md` on main (due), `m1.md` and `M0.md` (`idle`); the
+  newest of two events decides in either input order (one covered, one not: due; both
+  covered: `idle`), and the reason names it (a tie names the issue). The
   notice: its window ended exactly at `now` (due), one second later (`idle`), inside the
-  record's minute (`idle`); a `/release` restarts the window (still open: `idle`; ended:
-  due); a standing `/hold` (`idle`); an untagged notice and one for M1 (`idle`, no other
-  event); an `/approve` (any case, due), and near misses: one covered by the record, one
+  record's minute (`idle`), after it (due), and the same as an untagged notice or one for
+  M1 (`idle`); a `/release` restarts the window (still open: `idle`; ended:
+  due); a standing `/hold` (`idle`); an `/approve` (any case, due), and near misses: one covered by the record, one
   followed by `/hold`, one under a standing `/hold`, a stranger's, `/approved`, one followed
   by `/release`; M4 past its window is `idle` and due on `/approve`, M5 past its window due;
   exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad

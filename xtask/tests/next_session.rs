@@ -8839,25 +8839,93 @@ fn step8_close_term_the_notice_window() {
         ),
         "idle"
     );
-    // Not the notice: untagged, or for another milestone (then the no-notice events, none).
-    let mut untagged = notice("M0", "2026-11-22T00:00:00Z", &[]);
+    // Not the notice: untagged, or for another milestone (then the no-notice events, none),
+    // though as the notice its window would have ended after the record (the tagged M0 one
+    // created then is due).
+    assert_eq!(n("2026-11-23T05:30:00Z", &[]), "planner due");
+    let mut untagged = notice("M0", "2026-11-23T05:30:00Z", &[]);
     untagged[0] = set(
         "issues.json",
         format!(
             "[{}]",
-            full_issue(
-                900,
-                "Milestone M0 close: pre-close checklist",
-                &[],
-                "ready",
-                "null"
+            set_created(
+                &full_issue(
+                    900,
+                    "Milestone M0 close: pre-close checklist",
+                    &[],
+                    "ready",
+                    "null"
+                ),
+                r#""2026-11-23T05:30:00Z""#
             )
         ),
     );
     assert_eq!(close_pick(&untagged), "idle");
     assert_eq!(
-        close_pick(&notice("M1", "2026-11-22T00:00:00Z", &[])),
+        close_pick(&notice("M1", "2026-11-23T05:30:00Z", &[])),
         "idle"
+    );
+}
+
+#[test]
+fn step8_close_term_the_newest_event_decides() {
+    let runs = |at: &str| {
+        set(
+            "runs.json",
+            format!("[{}]", nightly(30, "completed", "schedule", at)),
+        )
+    };
+    // One event covered (04:00), one not (05:30), in both orders of the inputs.
+    for (closed, run, want) in [
+        (
+            "2026-11-24T05:30:00Z",
+            "2026-11-24T04:00:00Z",
+            "planner due",
+        ),
+        (
+            "2026-11-24T04:00:00Z",
+            "2026-11-24T05:30:00Z",
+            "planner due",
+        ),
+        ("2026-11-24T04:00:00Z", "2026-11-24T04:30:00Z", "idle"),
+    ] {
+        assert_eq!(
+            close_pick(&[closed_301("M0", closed), runs(run)]),
+            want,
+            "{closed} {run}"
+        );
+    }
+    // The reason names the newest; a tie names the issue (the first in the reason's order).
+    let rule = |run: &str| {
+        let dir = fixture_dir(&[
+            set("issues.json", "[]".to_owned()),
+            set(
+                "records.txt",
+                format!(
+                    "{}{}",
+                    base_records(),
+                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+                ),
+            ),
+            closed_301("M0", "2026-11-24T05:30:00Z"),
+            runs(run),
+        ])
+        .unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["next-session", "--from", &dir.to_string_lossy()])
+            .output()
+            .unwrap();
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let out = rule("2026-11-24T05:30:00Z");
+    assert!(
+        out.contains("and #301 closed at 2026-11-24T05:30:00Z, after"),
+        "{out}"
+    );
+    let out = rule("2026-11-24T05:30:01Z");
+    assert!(
+        out.contains("and nightly run 30 finished at 2026-11-24T05:30:01Z, after"),
+        "{out}"
     );
 }
 
