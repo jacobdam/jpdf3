@@ -141,8 +141,9 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.budget.check()
     }
 
-    /// Fails if the per-document lexing budget is spent. `next_token` checks it before each
-    /// token, so a caller that decides from the last token it read checks it again here.
+    /// Fails if the per-document lexing budget is spent. `next_token` and `reference_tail`
+    /// already check it before they return (#556), so this is for a caller that wants the check
+    /// again before it answers.
     pub(crate) fn check_budget(&self) -> Result<(), SyntaxError> {
         self.check()
     }
@@ -271,10 +272,14 @@ impl<'a, 'b> Lexer<'a, 'b> {
         if let Some(g) = generation {
             self.skip_whitespace_and_comments()?;
             if self.short_regular_run(1)? == Some(b"R") {
+                // `short_regular_run` checked the budget after the `R`, the last byte charged.
                 return Ok(Some(g));
             }
         }
         self.pos = save;
+        // The bytes stepped over and rewound were charged; their last one may be unchecked
+        // (a whitespace run's last byte), so check before the integer is answered (#556).
+        self.check()?;
         Ok(None)
     }
 
@@ -286,7 +291,26 @@ impl<'a, 'b> Lexer<'a, 'b> {
         let Some(b) = self.peek() else {
             return Ok(None);
         };
-        let tok = match b {
+        let tok = match self.token(b, start) {
+            Ok(tok) => tok,
+            // A token that fails to lex may have charged a byte after its last check (`>x`,
+            // `<z`): a spent budget is the answer then, not the malformed error (#556 R1.2).
+            Err(e @ SyntaxError::Malformed { .. }) => {
+                self.check()?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        // Several tokens charge their last byte after their last check (`[`, `]`, `<<`, `>>`, a
+        // name's final byte or `#xx`, a string's closing `)` or `>`), so check once more before
+        // the token is returned: no token is answered with the budget spent (#556).
+        self.check()?;
+        Ok(Some(tok))
+    }
+
+    /// Lexes the token that starts with `b` at `start` (the caller has skipped whitespace).
+    fn token(&mut self, b: u8, start: usize) -> Result<Token<'a>, SyntaxError> {
+        Ok(match b {
             b'[' => {
                 self.bump();
                 Token::ArrayStart
@@ -329,8 +353,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 let word = self.regular_run()?;
                 classify_regular(word, start)?
             }
-        };
-        Ok(Some(tok))
+        })
     }
 
     /// ISO 32000-2 §7.3.5: `#xx` escapes in names.
@@ -1020,7 +1043,8 @@ mod tests {
     }
 
     /// Issue #113: a generation token of up to `MAX_GENERATION_TOKEN` bytes still makes a
-    /// reference; one byte longer does not (so `R` is then an unexpected keyword).
+    /// reference; one byte longer does not (in an array, so `R` is then an unexpected keyword; the
+    /// other positions are in `boundary_tests::long_generation_token_in_every_position`, #556).
     #[test]
     fn generation_token_length_boundary() {
         let src = |gen_len: usize| {

@@ -173,14 +173,32 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   before this check). Total object parsing is therefore about one pass over the file;
 - lexing budget: at most `4 × file size + 1 MiB` bytes lexed per document
   (`lex_budget_factor`, `lex_budget_slack`), charged per byte inside the lexer (including
-  reference look-ahead that is re-read), so it fails mid-scan. Legitimate files need ≤ 3×
+  reference look-ahead that is re-read), so it fails mid-scan. The limit is exact: the lexer
+  checks the budget before each token and again before it returns one (and before the
+  reference look-ahead answers), and before it returns a malformed-token error (`>x`, `<z`
+  charge a byte after their last check), so no token, object or malformed-token error that
+  the lexer reads is answered once a byte lexed for it went past the budget (the budget's error
+  is the answer then; a resolve that lexes nothing, such as a free or missing object read as
+  null, or a cached one, still answers after an earlier budget error;
+  another limit error the lexer already hit, such as the string room, is returned as it is):
+  a source that lexes `n` bytes parses with a budget of `n` and fails with `n - 1`, for every
+  token kind (#556: `[`, `]`, `<<`, `>>`, a name's last byte or `#xx` and a string's closing
+  `)` or `>` used to be charged after the last check, so a value or a trailer could be
+  answered up to 3 bytes over). Legitimate files need ≤ 3×
   (integer arrays re-read look-ahead tokens; a test shows they fit in 3× with no slack).
   The reference look-ahead (`num gen R`, §7.3.10) is bounded (#113): it reads a generation token
   of at most 64 bytes and a third token of exactly `R`, and stops at either bound (it steps over
   at most that many bytes and peeks at one more).
   A generation fits `u16` (5 digits); 64 bytes leaves ample room for a sign and zero padding, so
   padded generations still read leniently. A longer generation token is deliberately not a
-  reference: `1 000…(65 bytes)…3 R` is malformed (`R` is then an unexpected keyword). No real
+  reference. Inside an array, `[7 000…(65 bytes)…3 R]` is malformed (`R` is then an
+  unexpected keyword); as a dictionary value (`<</K 7 000…3 R>>`) the long integer is read as
+  the next key, which is malformed too (`dictionary key is not a name`); as the top-level value
+  of an indirect object, `1 0 obj 7 000…(65 bytes)…3 R` resolves to the integer `7`: the
+  look-ahead steps over the space and 64 bytes of the candidate generation, rewinds, and
+  `resolve` takes the integer as the value, since `endobj` is not required and nothing parses
+  past the value (`long_generation_token_in_every_position`, #556;
+  with a 64-byte generation all three are the reference `7 3 R`). No real
   producer pads that far, and an unbounded look-ahead is the cost #113 removed. So a long token
   after an integer is lexed and classified once, as itself, not up to 3 times. Whitespace and
   comment runs, which the look-ahead also rewinds over, are scanned once too: the lexer
@@ -285,12 +303,14 @@ Self-check (#77):
   covers it).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
-  the lexer checks the budget before each token, so the section-offset classification checks it
-  once more before any answer (the stream, a header mismatch, a dictionary that fails to parse,
-  a first token that fails to lex, a keyword), so none of these answers is given with the budget
-  spent; a limit error that the lexer or parser already returned (nesting depth, string bytes)
-  comes back unchanged, even when the budget is also spent (`12 0 obj [` with depth 0 and an
-  11-byte budget is `nesting depth`; with the default depth it is the budget's error). It adds
+  the lexer checks the budget before each token and before it returns a token or a
+  malformed-token error (#556), and the section-offset classification still checks it once
+  more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails
+  to parse, a first token that fails to lex, a keyword), so none of these answers is given with
+  the budget spent; a limit error that the lexer or parser already returned (nesting depth,
+  string bytes) comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly
+  the bytes up to `[`, is `nesting depth`; with the default depth it is the budget's error at
+  the next byte; since #556 the lexer refuses the `[` itself with an 11-byte budget). It adds
   no arithmetic. A look-ahead that maps every error to
   `expected 'xref'` (a limit too) fails the startxref unit test's nesting-depth case, and one
   that passes malformed errors through fails its truncated-input cases. The end-of-file comparison is between a
@@ -326,6 +346,25 @@ holds at most one uncached parsed object.
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
   passes; `max + 1` and an endless source fail).
+- `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
+  sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
+  `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end case
+  `(xx)`, the lexer errors `>x` and `<z` (malformed at their budget, the budget's error one byte
+  under), and through `XrefDocument` the trailer parse and `resolve` at their exact budgets; the
+  65-byte generation token in an array, a dictionary value and an indirect object's top level,
+  with the 64-byte near miss. Dropping the check before `next_token` returns fails the first two;
+  dropping the one before the reference look-ahead rewinds fails the `7 0 ` case; dropping the one
+  before a malformed-token error fails the `>x`/`<z` test and
+  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>`,
+  `startxref\n(` and `startxref\n<`, read by the lexer alone); an opening `[` or `<<` returned
+  unchecked fails `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes,
+  `<<` also with input after it, spaced, compact and before a comment). The `XrefDocument` byte
+  counts are pinned (85 after the trailer, 119 after `resolve`). The xref section-offset test pins
+  the 11-byte `12 0 obj [` case as the budget's error, and `12 0 obj /AB`, `/ABC`, `(ABC)` and
+  `(A\101C)` with 1 byte of string room at a 13-byte budget (both limits spent; the last three
+  stop in the scan loop's room check) as the room's error: another limit error is returned as it
+  is. `resolves_that_lex_nothing_answer_after_a_budget_error`: after a budget error, a cached, a
+  missing and a free reference still resolve (the cached value, null, null) and charge nothing.
 - `crates/jpdf-syntax/src/lexer.rs` unit tests: `i64` range boundaries, every real shape
   (`5.`, `.5`, `+.5`, `-3.`, `-0.`), 1 MB-digit reals, non-numbers, octal and hex escapes;
   string room at the limit and one past for names (with `#xx`), even and odd hex strings and

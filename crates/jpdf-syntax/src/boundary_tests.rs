@@ -3,7 +3,7 @@
 //! sit in their own module so they go through the same crate-internal entry points
 //! (`Parser`, `XrefDocument`) as the code under test.
 
-use crate::lexer::{LexBudget, Parser};
+use crate::lexer::{LexBudget, Parser, Token};
 use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
 
 /// The expected error, built here rather than through the crate's own `malformed` helper, so
@@ -96,11 +96,12 @@ fn lex_budget_is_exact() {
     );
 }
 
-/// A string's last byte is charged after the string's last check, so the total is checked at
-/// the next token read: `(xx)` and then the end of input fit a budget of exactly 4 bytes and
-/// fail with 3 at that read (the string itself still parses with 3).
+/// A string's closing `)` is charged after the string's last in-loop check, so the token
+/// itself is checked once more before it is returned (#556; before, it parsed with a budget
+/// of 3 and failed only at the next token read): `(xx)` fits a budget of exactly 4 bytes, and
+/// the end of input after it too; 3 bytes fail at the string.
 #[test]
-fn lex_budget_is_checked_at_the_next_token() {
+fn lex_budget_is_checked_after_each_token() {
     let src = b"(xx)";
     let lex = |slack| {
         let limits = Limits {
@@ -110,15 +111,191 @@ fn lex_budget_is_checked_at_the_next_token() {
         };
         let budget = LexBudget::new(src.len(), &limits);
         let mut p = Parser::new(src, 0, &limits, &budget);
-        let first = p.parse_object()?;
-        assert_eq!(first, Object::String(b"xx".to_vec()));
-        p.lexer.next_token().map(|t| t.is_none())
+        let first = p.parse_object();
+        let end = first
+            .is_ok()
+            .then(|| p.lexer.next_token().map(|t| t.is_none()));
+        (first, end)
     };
-    assert_eq!(lex(4), Ok(true));
+    assert_eq!(lex(4), (Ok(Object::String(b"xx".to_vec())), Some(Ok(true))));
     assert_eq!(
         lex(3),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        (
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            None
+        )
     );
+}
+
+/// Bytes lexed by a parse of `src` with the default limits, and its result.
+fn lexed(src: &[u8]) -> (Result<Object, SyntaxError>, usize) {
+    let limits = Limits::default();
+    let budget = LexBudget::new(src.len(), &limits);
+    let r = Parser::new(src, 0, &limits, &budget).parse_object();
+    (r, budget.used())
+}
+
+/// #556: every token kind whose last byte was charged after its last check (`[`, `]`, `<<`,
+/// `>>`, a name's last byte or `#xx`, a string's `)` or `>`, the whitespace the reference
+/// look-ahead steps over and rewinds) is checked before it is answered. Each source parses with
+/// a budget of exactly the bytes it lexes (pinned here) and fails with one byte less.
+#[test]
+fn lex_budget_is_exact_for_every_token_kind() {
+    // `source:bytes lexed`, with `_` for a space.
+    let cases =
+        "[]:2 <<>>:4 /A#41:5 /AB:3 (x):3 <41>:4 <4>:3 [1]:3 7_:2 7_0_:4 7_0_R:5 <</K_[]>>:9";
+    for case in cases.split(' ') {
+        let (text, n) = case.rsplit_once(':').expect("case has a count");
+        let src = text.replace('_', " ");
+        let src = src.as_bytes();
+        let n: usize = n.parse().expect("count");
+        let (want, used) = lexed(src);
+        assert!(want.is_ok(), "{text}: {want:?}");
+        assert_eq!(used, n, "{text}: bytes lexed");
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            parse_with(src, &limits)
+        };
+        assert_eq!(at(n), want, "{text}: at the budget");
+        assert_eq!(
+            at(n.saturating_sub(1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{text}: one byte under"
+        );
+    }
+}
+
+/// #556 S1.1: an opening delimiter alone (`[`, `<<`) is a token the parser would only reject
+/// later, so `next_token` is tested directly: the token at a budget of its bytes, the budget's
+/// error one byte under.
+#[test]
+fn opening_delimiter_tokens_are_checked() {
+    // `<< /K 1 >>` too: the first token is checked when more input follows (S2.2).
+    for (src, n, want) in [
+        (&b"["[..], 1, Token::ArrayStart),
+        (b"<<", 2, Token::DictStart),
+        (b"<< /K 1 >>", 2, Token::DictStart),
+        (b"<</K 1>>", 2, Token::DictStart),
+        (b"<<%c\n/K 1>>", 2, Token::DictStart),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            let budget = LexBudget::new(src.len(), &limits);
+            Parser::new(src, 0, &limits, &budget).lexer.next_token()
+        };
+        assert_eq!(at(n), Ok(Some(want)), "{src:?}: at the budget");
+        assert_eq!(
+            at(n.saturating_sub(1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{src:?}: one byte under"
+        );
+    }
+}
+
+/// #556 R1.2: a token that fails to lex after charging an unchecked byte (`>x`: the `>`;
+/// `<z`: the `z`) answers the budget's error when that byte was past the budget, and its
+/// malformed error when it was not.
+#[test]
+fn lex_error_after_a_spent_budget_is_the_budget_error() {
+    for (src, n, malformed) in [
+        (&b">x"[..], 1, err("unexpected '>'", 0)),
+        (b"<z", 2, err("invalid hexadecimal string", 1)),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            parse_with(src, &limits)
+        };
+        assert_eq!(at(n), Err(malformed), "{src:?}: at the budget");
+        assert_eq!(
+            at(n.saturating_sub(1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{src:?}: one byte under"
+        );
+    }
+}
+
+/// #556 S1.2/S2.1: the `startxref` offset is read by the lexer alone (no parse), so a
+/// malformed token there is checked by `next_token` itself: `startxref\n>` charges the newline
+/// and the `>`, and answers the budget's error with 1 byte and the malformed error with 2.
+#[test]
+fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
+    // `startxref\n(` and `startxref\n<` too: unterminated strings (S3.3, S4.3).
+    for (data, malformed) in [
+        (&b"startxref\n>"[..], err("unexpected '>'", 10)),
+        (b"startxref\n(", err("unterminated literal string", 10)),
+        (b"startxref\n<", err("unterminated hexadecimal string", 11)),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            XrefDocument::parse(data, &limits).map(|_| ())
+        };
+        assert_eq!(at(2), Err(malformed), "{data:?}");
+        assert_eq!(
+            at(1),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{data:?}"
+        );
+    }
+}
+
+/// A one-object file: catalog `1 0 obj << /Type /Catalog /K [] >>`, its xref and trailer.
+fn one_object_file() -> Vec<u8> {
+    let mut f = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /K [] >>\nendobj\n".to_vec();
+    let xref_at = f.len();
+    f.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    f.extend(
+        format!("trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+    );
+    f
+}
+
+/// #556: through `XrefDocument`, the trailer parse (which ends on `>>`) and `resolve` (whose
+/// value ends on `>>`) answer only within the budget: each fits a budget of exactly the bytes
+/// lexed so far and fails with one byte less (before, both succeeded 2 bytes over).
+#[test]
+fn xref_document_lex_budget_is_exact() {
+    let f = one_object_file();
+    let r = ObjRef {
+        num: 1,
+        generation: 0,
+    };
+    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let parsed = doc.read_state().0;
+    let value = doc.resolve(r).expect("resolves");
+    let total = doc.read_state().0;
+    // Pinned, so an undercount in the lexer can't shift both budgets with it.
+    assert_eq!((parsed, total), (85, 119));
+    let limits = |slack| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: slack,
+        ..Limits::default()
+    };
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    assert!(XrefDocument::parse(&f, &limits(parsed)).is_ok());
+    assert_eq!(
+        XrefDocument::parse(&f, &limits(parsed.saturating_sub(1))).map(|_| ()),
+        spent
+    );
+    let at = XrefDocument::parse(&f, &limits(total)).expect("parses at the budget");
+    assert_eq!(at.resolve(r), Ok(value));
+    let under = XrefDocument::parse(&f, &limits(total.saturating_sub(1))).expect("parses");
+    assert_eq!(under.resolve(r).map(|_| ()), spent);
 }
 
 /// `max_objects_per_parse` at a small exact boundary: `[1 2]` is 3 objects.
@@ -412,4 +589,101 @@ fn sign_or_point_alone_is_not_a_number() {
     }
     assert_eq!(parse(b"-0"), Ok(Object::Integer(0)));
     assert_eq!(parse(b"-.0"), Ok(Object::Real(0.0)));
+}
+
+/// #556: a generation token of 65 bytes ends the reference look-ahead (#113), and what the
+/// bytes after the integer then are depends on where the integer stands. In an array they are
+/// a 65-byte integer and a stray `R` (unexpected keyword); in a dictionary value the long
+/// integer is read as the next key (not a name); at the top level of an indirect object the
+/// value is the integer and nothing reads past it (`endobj` is not required). With 64 bytes all
+/// three are the reference `7 3 R`.
+#[test]
+fn long_generation_token_in_every_position() {
+    let generation = |len: usize| format!("{}3", "0".repeat(len.saturating_sub(1)));
+    let r7_3 = Object::Ref(ObjRef {
+        num: 7,
+        generation: 3,
+    });
+    for (len, array, dict, top) in [
+        (
+            64,
+            Ok(Object::Array(vec![r7_3.clone()])),
+            Ok(Object::Dict(crate::Dict(vec![(
+                b"K".to_vec(),
+                r7_3.clone(),
+            )]))),
+            Ok(r7_3.clone()),
+        ),
+        (
+            65,
+            Err(err("unexpected keyword", 68)),
+            Err(err("dictionary key is not a name", 6)),
+            Ok(Object::Integer(7)),
+        ),
+    ] {
+        let g = generation(len);
+        assert_eq!(
+            parse(format!("[7 {g} R]").as_bytes()),
+            array,
+            "{len}: array"
+        );
+        assert_eq!(
+            parse(format!("<</K 7 {g} R>>").as_bytes()),
+            dict,
+            "{len}: dict"
+        );
+        // Through `resolve`: object 1 is `7 <generation> R`.
+        let mut f = b"%PDF-1.7\n1 0 obj\n".to_vec();
+        f.extend(format!("7 {g} R\nendobj\n").as_bytes());
+        let xref_at = f.len();
+        f.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+        f.extend(
+            format!("trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+        );
+        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        let got = doc.resolve(ObjRef {
+            num: 1,
+            generation: 0,
+        });
+        assert_eq!(got.map(|o| (*o).clone()), top, "{len}: top level");
+    }
+}
+
+/// #556 S4.1: after a budget error, a resolve that lexes nothing still answers, and charges
+/// nothing: a cached object, a missing one and a free one (both null, ISO 32000-2 §7.3.10).
+#[test]
+fn resolves_that_lex_nothing_answer_after_a_budget_error() {
+    let mut f = b"%PDF-1.7\n".to_vec();
+    let one = f.len();
+    f.extend(b"1 0 obj\n<< /A 1 >>\nendobj\n");
+    let two = f.len();
+    f.extend(b"2 0 obj\n[1 2]\nendobj\n");
+    let xref_at = f.len();
+    f.extend(format!("xref\n0 3\n0000000000 65535 f\r\n{one:010} 00000 n\r\n").as_bytes());
+    f.extend(format!("{two:010} 00000 n\r\ntrailer\n<< /Size 3 /Root 1 0 R >>\n").as_bytes());
+    f.extend(format!("startxref\n{xref_at}\n%%EOF\n").as_bytes());
+    let r = |num, generation| ObjRef { num, generation };
+    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    let first = doc.resolve(r(1, 0)).expect("resolves");
+    assert!(doc.resolve(r(2, 0)).is_ok());
+    let all = doc.read_state().0;
+    let limits = Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: all.saturating_sub(1),
+        ..Limits::default()
+    };
+    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    assert_eq!(doc.resolve(r(1, 0)), Ok(first.clone()));
+    assert_eq!(
+        doc.resolve(r(2, 0)).map(|_| ()),
+        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+    );
+    let spent = doc.read_state().0;
+    assert_eq!(doc.resolve(r(1, 0)), Ok(first));
+    assert_eq!(doc.resolve(r(3, 0)).map(|o| (*o).clone()), Ok(Object::Null));
+    assert_eq!(
+        doc.resolve(r(0, 65535)).map(|o| (*o).clone()),
+        Ok(Object::Null)
+    );
+    assert_eq!(doc.read_state().0, spent);
 }

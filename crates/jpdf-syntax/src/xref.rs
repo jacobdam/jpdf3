@@ -362,10 +362,11 @@ fn parse_section(
         Some(Token::Keyword(b"xref")) => {}
         not_xref => {
             let stream = matches!(not_xref, Some(Token::Integer(_))) && is_xref_stream(&mut p)?;
-            // `next_token` checks the lexing budget before each token, so the bytes of the last
-            // one read here were charged but not checked: check them before any answer (S2.1,
-            // S3.1), so a spent budget is always a limit error. A limit error that the look-ahead
-            // already returned (nesting depth, string bytes) comes back unchanged (S5.1).
+            // Since #556 `next_token` checks the lexing budget before it returns a token or a
+            // malformed error, so every byte read here was checked; this check before any answer
+            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit
+            // error that the look-ahead already returned (nesting depth, string bytes) comes back
+            // unchanged (S5.1).
             p.lexer.check_budget()?;
             return Err(if stream {
                 SyntaxError::Unsupported("cross-reference streams")
@@ -1129,8 +1130,11 @@ mod tests {
             );
             assert_eq!(with_slack(n), Err(answer.clone()), "{name}");
         }
-        // Two limits spent at once: the parser's nesting-depth error comes back unchanged, not
-        // the budget's (S5.1). With the default depth, the same slack is the budget's error.
+        // The parser's nesting-depth error comes back unchanged, not mapped to `expected 'xref'`
+        // or to the budget's error (S5.1): with a budget of exactly the 12 bytes up to `[`, depth
+        // 0 refuses the array. With the default depth, the same slack is the budget's error at
+        // the next byte. (Before #556 the budget was 11, one byte under, since `[` was answered
+        // with the budget spent; now the lexer refuses that token first.)
         let mut data = b"12 0 obj [".to_vec();
         data.extend(b"\nstartxref\n0\n%%EOF");
         for (depth, limit) in [
@@ -1142,13 +1146,59 @@ mod tests {
         ] {
             let l = Limits {
                 lex_budget_factor: 0,
-                lex_budget_slack: 11,
+                lex_budget_slack: 12,
                 max_nesting_depth: depth,
                 ..Limits::default()
             };
             let got = XrefDocument::parse(&data, &l).map(|_| ());
             assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "depth {depth}");
         }
+        // Two limits spent at once (S1.4): `/AB` with 1 byte of room and a 13-byte budget charges
+        // the `B` (14 bytes) before the name's room check fails, and the room's error comes back
+        // unchanged, not the budget's; with the default room the same budget is the budget's.
+        // `/ABC` and `(ABC)` stop in the scan loop's room check, before the last byte (S2.3,
+        // S3.4); a `name` starting with `(` is written as is, the others get a `/`.
+        for (name, room, limit) in [
+            ("AB", 1, "string bytes in one object"),
+            ("ABC", 1, "string bytes in one object"),
+            ("(ABC)", 1, "string bytes in one object"),
+            ("(A\\101C)", 1, "string bytes in one object"),
+            (
+                "AB",
+                Limits::default().max_string_bytes_per_parse,
+                "bytes lexed per document",
+            ),
+        ] {
+            let token = if name.starts_with('(') {
+                name.to_string()
+            } else {
+                format!("/{name}")
+            };
+            let data_ab = format!("12 0 obj {token}\nstartxref\n0\n%%EOF").into_bytes();
+            let l = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: 13,
+                max_string_bytes_per_parse: room,
+                ..Limits::default()
+            };
+            let got = XrefDocument::parse(&data_ab, &l).map(|_| ());
+            assert_eq!(
+                got,
+                Err(SyntaxError::LimitExceeded(limit)),
+                "{token} room {room}"
+            );
+        }
+        // One byte under, the lexer refuses the `[` token itself, before the depth check (#556).
+        let l = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: 11,
+            max_nesting_depth: 0,
+            ..Limits::default()
+        };
+        assert_eq!(
+            XrefDocument::parse(&data, &l).map(|_| ()),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        );
     }
 
     /// The same test for a `/Prev` offset: the newest section parses, and the error names the
