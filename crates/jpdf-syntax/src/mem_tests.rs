@@ -355,3 +355,58 @@ fn the_lexing_budget_is_checked_before_memory() {
         assert_eq!(gauge.reads(), reads, "slack {slack}");
     }
 }
+
+/// Charging-wrapper calls (`crate::mem::charges`) made by `f`.
+fn charges_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let before = crate::mem::charges();
+    let out = f();
+    (out, crate::mem::charges().saturating_sub(before))
+}
+
+/// Every allocation site is a charge, counted per operation on small inputs (each count is
+/// listed term by term), so a site that allocates outside `jpdf-mem` lowers a count and fails.
+/// No gauge is needed: the wrappers are called whatever the meter answers.
+#[test]
+fn every_allocation_site_is_a_charge() {
+    let data = file(&[b"<< /A (b) >>"]);
+    let (doc, n) = charges_of(|| XrefDocument::parse(&data, &Limits::default()).unwrap());
+    // 1 section offset (`visited`); 2 xref entries; the trailer `<< /Size 2 /Root 1 0 R >>`:
+    // 4 + 4 name bytes and 2 entries; 1 section span; 2 kept keys, each a sized copy and an
+    // extend; the kept trailer, sized and 2 pushes; the sort's scratch.
+    assert_eq!(n, 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1, "open");
+    // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry.
+    assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 6, "resolve");
+    assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");
+    // A free object and a missing one: one `Arc` each.
+    assert_eq!(charges_of(|| doc.resolve(obj(0)).unwrap()).1, 1, "free");
+    assert_eq!(charges_of(|| doc.resolve(obj(9)).unwrap()).1, 1, "missing");
+    let gen_data = file(&[b"null"]);
+    let gen_doc = XrefDocument::parse(&gen_data, &Limits::default()).unwrap();
+    let other_gen = ObjRef {
+        num: 1,
+        generation: 1,
+    };
+    assert_eq!(
+        charges_of(|| gen_doc.resolve(other_gen).unwrap()).1,
+        1,
+        "generation"
+    );
+    // One decoded byte is one push, on every path that produces one.
+    let limits = Limits::default();
+    for (src, pushes) in [
+        (&b"(ab)"[..], 2),
+        (b"(\\n\\101\\q)", 3),
+        (b"(a\r\nb)", 3),
+        (b"((x))", 3),
+        (b"<4142>", 2),
+        (b"<414>", 2),
+        (b"/A#20", 2),
+        (b"[1 2 3]", 3),
+        (b"<< /K 1 >>", 2),
+    ] {
+        let budget = LexBudget::new(src.len(), &limits);
+        let (got, n) = charges_of(|| Parser::new(src, 0, &limits, &budget).parse_object());
+        assert!(got.is_ok(), "{got:?}");
+        assert_eq!(n, pushes, "{}", String::from_utf8_lossy(src));
+    }
+}
