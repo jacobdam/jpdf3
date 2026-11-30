@@ -18,21 +18,22 @@ done
 [[ "$(PATH="$here/fakebin:$PATH" command -v claude)" == "$here/fakebin/claude" ]] ||
   { echo "fakebin/claude does not shadow claude; refusing to run" >&2; exit 2; }
 ds() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 10'; }  # now, in tenths of a second
-fails=0
+fails=0 retried=0
 # run <scenario> <expected rc> <min> <max> [pattern...]  (a late run is retried once, below)
 #   min/max: run time in tenths of a second. Each pattern must match driver.log; a leading "!"
 #   means it must not.
 #   env: SMAX (SESSION_MAX), BGMAX (BG_QUIET_MAX), SIG="<signal> <tenths>" (send it to the driver
 #   after that delay), AFTER_RETURN=1 (send SIG only after run_session has returned)
-# A scenario that fails only because it ran late (t > max, everything else ok) runs once more:
-# load on a shared runner only adds time (#717: multi_result took 4.2 s on macos-15), while a
-# driver that stops early, or always late (say, a whole second past the grace), still fails.
-# Both times are printed.
+# A scenario that fails only because it ran at most a second late (max < t <= max + 10, everything
+# else ok) runs once more: load on a shared runner only adds time (#717: multi_result took 4.2 s on
+# macos-15), while a driver that stops early, more than a second late (a hang until a cap), or
+# late on both runs (say, a whole second past the grace) still fails. Both times are printed, and
+# the summary counts the retries.
 run() {
   local sc=$1 min=$3 max=$4 rc t status late=""
   attempt "$@"
-  if [[ "$status" == "ok FAIL time=$t want $min-$max" ]] && (( t > max )); then
-    late=" (retried: first run took $t)"; attempt "$@"
+  if [[ "$status" == "ok FAIL time=$t want $min-$max" ]] && (( t > max && t <= max + 10 )); then
+    retried=$((retried + 1)); late=" (retried: first run took $t)"; attempt "$@"
   fi
   [[ "$status" == ok ]] || fails=$((fails + 1))
   printf '%-20s rc=%-3s %4s  %s%s\n' "$sc${AFTER_RETURN:+ (after)}" "$rc" "$t" "$status" "$late"
@@ -128,4 +129,4 @@ SIG="TERM 20" run hup_driver 130 20 35 'driver signalled'         # so does a TE
 SIG="HUP 5" AFTER_RETURN=1 run normal 129 5 30 '!driver signalled'
 # SIGINT isn't tested: a non-interactive shell starts background jobs with INT ignored, and an
 # ignored-at-entry signal can't be trapped, so the harness can't deliver it the way tmux would.
-echo "failures: $fails"; exit $(( fails > 0 ))
+echo "failures: $fails retried: $retried"; exit $(( fails > 0 ))
