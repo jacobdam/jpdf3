@@ -712,3 +712,80 @@ fn display() {
         "memory gauge already installed"
     );
 }
+
+// Copies, not clones (specs/core/memory-charging.md item 5, #552).
+
+thread_local! {
+    /// `Probe::clone` calls on this thread.
+    static CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Returns the `Probe::clone` calls on this thread since the last call, and resets them.
+fn clones() -> usize {
+    CLONES.with(|c| c.replace(0))
+}
+
+/// Implemented for `u8` only, so `Probe<u8>` is `Copy` and `Probe<u16>` is not.
+trait CopyOnly {}
+impl CopyOnly for u8 {}
+
+/// A `Copy` type (`Probe<u8>`) whose `Clone` is hand-written and counts its calls. The `Clone`
+/// impl covers every `T: Copy`, more than the `Copy` impl does, so for `Probe<u16>` it is the
+/// `Clone` of a type that is not `Copy`; clippy's `non_canonical_clone_impl`, which tests the
+/// impl under its own bounds, doesn't apply, and no lint is allowed.
+#[derive(Debug, PartialEq, Eq)]
+struct Probe<T>(T);
+
+impl<T: Copy + CopyOnly> Copy for Probe<T> {}
+
+impl<T: Copy> Clone for Probe<T> {
+    fn clone(&self) -> Self {
+        CLONES.with(|c| c.set(c.get().saturating_add(1)));
+        Probe(self.0)
+    }
+}
+
+fn copy_of<T: Copy>(x: &T) -> T {
+    *x
+}
+
+#[test]
+fn probe_counts_its_clones() {
+    clones();
+    // The control: a call of the hand-written `Clone` is counted, also for the `Copy` instance
+    // (through a generic call, which clippy's `clone_on_copy` doesn't see).
+    assert_eq!(Probe(5u16).clone(), Probe(5));
+    assert_eq!(<Probe<u8> as Clone>::clone(&Probe(6)), Probe(6));
+    assert_eq!(clones(), 2);
+    // `Probe<u8>` is `Copy`, and a copy is not counted.
+    assert_eq!(copy_of(&Probe(7u8)), Probe(7));
+    assert_eq!(clones(), 0);
+}
+
+/// `n` ≥ 2: `resize(1, x)` moves `x` and calls `Clone` 0 times, so the mutant would pass.
+#[test]
+fn try_filled_never_calls_clone() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    clones();
+    let v = m.try_filled(Probe(7u8), 3).expect("room");
+    assert_eq!(clones(), 0);
+    // An array repeat copies; `vec![Probe(7); 3]` would clone twice.
+    assert_eq!(v, [Probe(7); 3]);
+    assert_eq!(clones(), 0);
+}
+
+#[test]
+fn try_extend_from_slice_never_calls_clone() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    clones();
+    let mut v = vec![Probe(0u8)];
+    assert_eq!(
+        m.try_extend_from_slice(&mut v, &[Probe(1), Probe(2), Probe(3)]),
+        Ok(())
+    );
+    assert_eq!(clones(), 0);
+    assert_eq!(v, [Probe(0), Probe(1), Probe(2), Probe(3)]);
+    assert_eq!(clones(), 0);
+}
