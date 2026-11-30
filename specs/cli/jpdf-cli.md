@@ -139,8 +139,9 @@ escapes and is still left in the message, except `"`, `'` and `\` (line breaks, 
 characters, U+2028/U+2029, format characters such as U+202E), so an OS error text or a message
 that forgets the quoting can't print a second line or a terminal escape sequence. No message
 shows a flag's value (passwords included): a value given as its own argument is never echoed,
-and a `--name=value` argument is named only up to its `=` (in the unknown-flag and the
-not-valid-UTF-8 messages).
+and a `--name=value` argument is named only up to its first `=` (in the unknown-flag and the
+not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
+`unknown command "--password=…"`). Other arguments are shown in full.
 
 No other exit code is ever produced; panics are bugs (no `catch_unwind` that would hide them
 from the judge).

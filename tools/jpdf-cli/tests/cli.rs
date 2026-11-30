@@ -442,7 +442,8 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     let pdf = temp_file(&minimal_pdf(1))?;
-    let marker = "hunter2-marker";
+    // The `=` inside the marker pins the cut at the first `=` (R2.2 of PR #737).
+    let marker = "hunter2=marker";
     for (cmd, flag) in [
         ("info", "password"),
         ("encrypt", "user-password"),
@@ -459,6 +460,22 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         );
         assert!(!err.contains(marker), "{err}");
     }
+    // Before the command, it is an unknown command, named the same way (R2.1 of PR #737).
+    let arg = format!("--password={marker}");
+    let o = cli(&[&arg, "info", pdf.to_str().unwrap()])?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert!(
+        err.starts_with("jpdf-cli: unknown command \"--password=…\"; usage: "),
+        "{err}"
+    );
+    assert!(!err.contains(marker), "{err}");
+    // A first argument without `--` is shown in full, `=` included.
+    let o = cli(&["in=fo", pdf.to_str().unwrap()])?;
+    assert!(
+        String::from_utf8_lossy(&o.stderr).starts_with("jpdf-cli: unknown command \"in=fo\"; "),
+        "{o:?}"
+    );
     let o = cli(&["info", pdf.to_str().unwrap(), "--pass-word"])?;
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),

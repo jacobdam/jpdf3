@@ -181,10 +181,15 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
 fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
     let (first, rest) = args.split_first().ok_or_else(|| Failure::usage(USAGE))?;
     let name = first.to_str().unwrap_or_default();
-    let cmd = COMMANDS
-        .iter()
-        .find(|c| c.name == name)
-        .ok_or_else(|| Failure::usage(format!("unknown command {first:?}; {USAGE}")))?;
+    let cmd = COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
+        // A `--name=value` given before the command is named like an unknown flag (P12).
+        let shown = if first.as_encoded_bytes().starts_with(b"--") {
+            flag_shown(first)
+        } else {
+            format!("{first:?}")
+        };
+        Failure::usage(format!("unknown command {shown}; {USAGE}"))
+    })?;
 
     let mut file: Option<PathBuf> = None;
     let mut seen: Vec<&'static str> = Vec::new();
