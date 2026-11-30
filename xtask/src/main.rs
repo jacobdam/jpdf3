@@ -28,7 +28,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
      | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
-     | next-session [--from DIR] | status [--from DIR] | issue-lint [--from DIR] \
+     | next-session [--from DIR | --outcome noop] | status [--from DIR] | issue-lint [--from DIR] \
      | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
      | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
 
@@ -162,9 +162,14 @@ fn main() -> ExitCode {
         }
         // specs/tooling/next-session.md: the scheduler (ADR 0011 §2). Exit 2 = unknown (a
         // command failed: the session does no work); 1 = the scheduler is broken.
+        // `--outcome noop` (#711) appends the pick log's outcome line only, and exits 0.
         (Some("next-session"), _) => {
-            let opts = match next_session::parse(args.get(1..).unwrap_or_default()) {
-                Ok(o) => o,
+            let opts = match next_session::parse_mode(args.get(1..).unwrap_or_default()) {
+                Ok(next_session::Mode::Pick(o)) => o,
+                Ok(next_session::Mode::Outcome) => {
+                    print!("{}", next_session::log_outcome(Path::new(".")));
+                    return ExitCode::SUCCESS;
+                }
                 Err(e) => {
                     eprintln!("xtask: next-session: {e}\n{USAGE}");
                     return ExitCode::from(1);

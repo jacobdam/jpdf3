@@ -297,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    fn outcome_lines_are_no_picks() {
+        // #711: an outcome line (`--outcome noop`) between two picks of one item, or after
+        // them, still lets the alarm fire; outcome lines alone, or with one pick, fire nothing.
+        let p = format!("worker owner-comment {URL}");
+        let a = line("2026-11-29T03:28:00Z", "0", &p, S);
+        let b = line("2026-11-29T03:38:00Z", "0", &p, S);
+        let n1 = "2026-11-29T03:30:00Z\tnoop\t2026-11-29T03:28:00Z\n";
+        let n2 = "2026-11-29T03:40:00Z\tnoop\t2026-11-29T03:38:00Z\n";
+        assert_eq!(
+            repeated(&format!("{a}{n1}{b}{n2}"), URL, S),
+            Some(["2026-11-29T03:28:00Z", "2026-11-29T03:38:00Z"])
+        );
+        assert!(repeated(&format!("{n1}{n2}"), URL, S).is_none());
+        assert!(repeated(&format!("{n1}{b}{n2}"), URL, S).is_none());
+    }
+
+    #[test]
     fn fnv_known_values() {
         // The FNV-1a 64 test vectors.
         assert_eq!(fnv(""), 0xcbf2_9ce4_8422_2325);

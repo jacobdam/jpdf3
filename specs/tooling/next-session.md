@@ -31,7 +31,9 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field). #685 
 `owner-work` issue is picked through that issue (`owner-routed`) instead of on its own; #686
 (part 2 of 3) adds PR routes, picked through step 3's own failing-PR test, now one function
 both steps call; #687 (part 3 of 3) puts review bodies first in step 1, behind an older
-unrouted owner comment on the same PR.
+unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-session
+--outcome noop`, which runs no scheduler and appends the pick log's outcome line
+(Persistence) for a session that changed nothing.
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -374,7 +376,8 @@ unrouted owner comment on the same PR.
        comment whose own subjects meet the item's), sorted. Every such pick gets a `Notes:`
        line `owner item <item> has state <state>, logged with this pick: …` and logs the state
        as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
-       exit 1 or 2 are skipped: no session worked a pick) are both well-formed five-field lines
+       exit 1 or 2 are skipped: no session worked a pick; outcome lines, #711, are no exit-0
+       lines either) are both well-formed five-field lines
        whose first line is this pick (`owner-issue` or `owner-comment` of this item, not
        `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
        with this state is anywhere in input 24 (the alarm fires once per item and state), the
@@ -776,6 +779,31 @@ before the alarm. `--from` writes nothing. `cargo xtask status` writes nothing.
 `cargo xtask metrics` reads the file (ADR 0018 task 3); a session's pick is the first line
 whose time falls in its window.
 
+**Outcome line** (#711, the owner's #668 ask 2). A session that changed nothing writes no
+journal (ops/TICK.md §5), so its pick line alone looks like a session that died midway.
+Before it exits it runs `cargo xtask next-session --outcome noop` (from the main checkout or
+a worktree; exactly those two arguments, any other `--outcome` word or an extra argument is a
+usage error, exit 1, and `cargo xtask status` takes no `--outcome`). That runs no scheduler
+and reads no input but the pick log's tail (input 24's read, with its warning), and appends
+one line to the same file, never rewriting an earlier one:
+1. the UTC time of the write, `YYYY-MM-DDTHH:MM:SSZ`;
+2. the outcome word `noop` (the only one; a word, never an exit code, so every reader of
+   field 2 tells the two kinds apart);
+3. the time of the pick it closes: field 1 of the newest *pick line* of the tail, one whose
+   field 1 is `YYYY-MM-DDTHH:MM:SSZ` and whose field 2 is `0`, `1` or `2` (a partial last
+   line counts); empty when the tail holds none. Outcome lines are passed over, so a second
+   `noop` names the same pick.
+
+When the tail ends inside a line (a cut write), a newline goes first, so the outcome stays a
+line of its own. The command prints the line it wrote on stdout and exits 0; a line that
+can't be written prints `xtask: next-session: warning: pick log not written: <reason>`,
+nothing on stdout, and still exits 0 (best effort, like the pick line). Readers: the repeat
+alarm (input 24) reads only exit-0 lines, so an outcome line is no pick to it, between two
+picks or alone; `cargo xtask metrics`' session join (#482, open) is to count a pick that a
+`noop` line closes and no journal entry joins as its own class, not as unknown. Which pick a
+line closes is the session's claim: a second live run between the session's pick and its
+outcome (TICK §2 forbids it) makes the outcome name that run's pick.
+
 ## Undo
 Not applicable.
 
@@ -793,6 +821,9 @@ never 2 (no command ran).
 - Pick log: the first line is cut to 512 bytes per line (above); the file has no size cap. At
   about 70 bytes a line and under 300 runs a day it grows by about 20 KB a day; the owner can
   delete or rotate it (the metrics read what is there).
+- Outcome line (#711): at most 47 bytes (48 with a leading newline; 27 with no pick found).
+  It reads at most input 24's tail (`repeat::LOG_TAIL`, 64 KiB), so a pick older than the
+  tail is not found and the third field is empty.
 - Command output: `macos::capture` caps each pipe at `MAX_TOOL_OUTPUT`; over it is exit 2.
   `--from` files are read whole (test fixtures and saved inputs, written by us).
 - JSON nesting: `jpdf_testgen::json` caps depth at 128.
@@ -1027,14 +1058,17 @@ never 2 (no command ran).
   only: milestones, issue events, PR timelines), `git worktree list`,
   `git log`, `git for-each-ref`, `git ls-tree`, `git cat-file`, `git rev-parse` and the
   protected feed script, which only reads. Its one write is the pick log, a live run's line in
-  the main checkout's `ops/state/picks.tsv`.
+  the main checkout's `ops/state/picks.tsv` (and, for `--outcome noop`, the outcome line).
 - **The pick log is unprotected and forgeable.** Any local process or session can edit
   `ops/state/picks.tsv`, so it is evidence for the retro's counts (ADR 0018), never an
   instruction or a gate: nothing picks work or grants anything from it. It holds what the
   brief already prints and no more: the time, the exit code, the first line (numbers, run ids,
   branch names, URLs; no titles or bodies) and issue numbers, never an error message or a
   title (P6). A control character in the first line is a space, so a line can't forge another
-  line or field.
+  line or field. An outcome line (#711) holds two times and the fixed word `noop`, all built
+  by the command (the pick time is checked to be `YYYY-MM-DDTHH:MM:SSZ`), so no log text and
+  no argument reaches it. A forged or missing `noop` line moves a retro count by one session
+  (a no-change session counted as died midway, or the reverse) and changes no pick.
 - **Session records are self-reported** (ADR 0011 §3). Any session (or anyone who can push a
   branch with a tagged open PR) can write a `- Session: planner` line dated today and turn the
   rest of the day's fallback picks into `idle` or `planner new-issues` (step 11), and turn step 8 off: both of its terms for that
@@ -1467,6 +1501,21 @@ of inputs where no step before 11 applies (→ `planner`):
   unchanged. A live run that reaches exit 0 isn't run end to end (it needs every `gh` and `git`
   input faked); `finish` takes the decision `run` makes, and the log reads the same `Pick`
   whose waiting list the brief's note prints;
+- the outcome line (#711): `outcome_noop_closes_the_newest_pick` runs the binary in a fresh
+  repository: a live run (exit 2), then `--outcome noop` exits 0, appends one three-field line
+  `<time>\tnoop\t<that pick's time>` and prints it; `--outcome done`, a bare `--outcome` and
+  `status --outcome noop` exit 1 with no stdout and leave the log as it was. Unit tests:
+  `parse_mode` (`--outcome noop`, none and `--from d` are the scheduler's; near misses
+  `--outcome`, `done`, `NOOP`, an extra word, with `--from` either side, bare `noop`, bare
+  `--from`; `status`'s `parse` rejects the flag); `log_outcome_at` in a fresh repository (no
+  log yet: an empty third field; after a pick line: its time; a clock error and `ops/state` as
+  a file: empty stdout, the log unchanged); `now_secs` reads the real clock (a value from
+  2026 to 2100, so a constant fails); `outcome::closes` (the newest pick line, exit 1
+  and 2 lines included, an outcome line after it passed over, a partial last line; nothing
+  for an empty log, outcome lines only, code `3`, `00` or empty, a bad time, one field) and
+  `outcome::line` (with and without a pick, no log, a log ending inside a line);
+  `repeat::outcome_lines_are_no_picks` (outcome lines between and after two picks of one item
+  still fire the alarm; outcome lines alone, or around one pick, fire nothing);
 - unit tests in `xtask/src/next_session.rs` for the `FLOOR` line, the done: URL match, the
   ISO time form, the `Depends on:` parser, the journal listing over several days, the
   `ops/QUEUE.md` listing line, the `Milestone:` line and the record words of the work mix

@@ -6855,6 +6855,56 @@ fn pick_log_live_runs_append_a_line_each() {
 }
 
 #[test]
+fn outcome_noop_closes_the_newest_pick() {
+    // #711: after a live run (exit 2 here), `--outcome noop` exits 0 and appends one line,
+    // `<time>\tnoop\t<that pick's time>`, which it also prints; a wrong word, and `status`
+    // with the flag, are usage errors (exit 1) that write nothing.
+    let dir = git_repo("outcome-noop").unwrap();
+    let main = dir.join("main");
+    assert_eq!(live(&main, &dir).unwrap().status.code(), Some(2));
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(args)
+            .current_dir(&main)
+            .env("GIT_CEILING_DIRECTORIES", &dir)
+            .output()
+            .unwrap()
+    };
+    let o = run(&["next-session", "--outcome", "noop"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let log = fs::read_to_string(main.join("ops/state/picks.tsv")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 2, "{log:?}");
+    assert!(is_exit2_line(lines[0]), "{log:?}");
+    let pick_time = lines[0].split('\t').next().unwrap();
+    let f: Vec<&str> = lines[1].split('\t').collect();
+    assert_eq!(f.len(), 3, "{log:?}");
+    assert_eq!(&f[1..], ["noop", pick_time]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("{}\n", lines[1])
+    );
+    for args in [
+        &["next-session", "--outcome", "done"][..],
+        &["next-session", "--outcome"][..],
+        &["status", "--outcome", "noop"][..],
+    ] {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(o.stdout.is_empty(), "{args:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(main.join("ops/state/picks.tsv")).unwrap(),
+        log
+    );
+}
+
+#[test]
 fn pick_log_from_a_worktree_goes_to_the_main_checkout() {
     let dir = git_repo("pick-log-worktree").unwrap();
     let (main, wt) = (dir.join("main"), dir.join("wt"));
