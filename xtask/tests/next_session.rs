@@ -9084,12 +9084,10 @@ fn close_out(changes: &[(&'static str, Option<String>)]) -> String {
         all.retain(|(n, _)| n != name);
         all.push((name, text.clone()));
     }
-    let dir = fixture_dir(&all).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["next-session", "--from", &dir.to_string_lossy()])
-        .output()
-        .unwrap();
-    String::from_utf8(o.stdout).unwrap()
+    match run_with(&all) {
+        Err(e) => format!("io error: {e}"),
+        Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
+    }
 }
 
 /// R1.1 (PR #727): the close term is outside the 3-a-day cap (ADR 0015 as #526 amends it).
@@ -9110,7 +9108,7 @@ fn step8_close_term_past_the_daily_cap() {
             ])
         ),
     );
-    assert_eq!(close_pick(&[three.clone()]), "idle");
+    assert_eq!(close_pick(std::slice::from_ref(&three)), "idle");
     assert_eq!(
         close_pick(&[three, closed_301("M0", "2026-11-24T05:30:00Z")]),
         "planner due"
