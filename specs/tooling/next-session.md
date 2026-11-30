@@ -34,7 +34,10 @@ changed into `worker owner-repeat` (input 24, the pick log's fifth field). #685 
 both steps call; #687 (part 3 of 3) puts review bodies first in step 1, behind an older
 unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-session
 --outcome noop`, which runs no scheduler and appends the pick log's outcome line
-(Persistence) for a session that changed nothing.
+(Persistence) for a session that changed nothing. #526 (part 2 of 3 of #508) adds step 8's
+close term: an empty current milestone makes the Planner due for each stage of its close
+(ops/TICK.md §9 step 4), even after the day's Planner runs, once per event that can move a
+stage.
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -77,7 +80,9 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
      (today is the UTC day from the system clock, as in `cargo xtask metrics`);
   5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable`;
   6. `issues.json`: `gh issue list --state open --limit 1000 --json number,title,labels`;
-  7. `runs.json`: `gh run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event`;
+  7. `runs.json`: `gh run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event,updatedAt`
+     (`updatedAt` since #526, read only for a completed run with event `schedule` or
+     `workflow_dispatch`, which needs it in `YYYY-MM-DDTHH:MM:SSZ` form, else exit 1);
   8. `worktrees.txt`: `git worktree list --porcelain`;
   9. `judge-alarm-since`: live, `ops/state/judge-alarm-since` (TICK rule b's local state file,
      the Unix time the alarm was raised). It is the only optional input: a missing file means
@@ -116,8 +121,9 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
       (the conversation comments of each open PR, for the owner's `/hold`, #295).
   18. `pr-files.json`: `gh pr list --author @me --state all --limit 200 --json number,files`
       (the changed files of each PR, for the work mix, #288; about 96 KB and 9 s on 2026-11-24);
-  19. `all-issues.json`: `gh issue list --state all --limit 1000 --json number,milestone` (the
-      milestone of every issue, closed ones included, for the work mix);
+  19. `all-issues.json`: `gh issue list --state all --limit 1000 --json number,milestone,closedAt` (the
+      milestone of every issue, closed ones included, for the work mix; `closedAt`, `null` or
+      `YYYY-MM-DDTHH:MM:SSZ` and required in every entry, for step 8's close term, #526);
   20. `areas.toml`: live, `ops/areas.toml` in the current directory (the main checkout), as
       `cargo xtask issue-lint` reads it: which `area:` labels are product (step 10).
   21. `design-ready.json`: live, built from read commands: for each open agent PR in `prs.json`
@@ -615,10 +621,50 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
        `now`; a later day doesn't count).
      - *the work mix is below the budget* (#288).
 
+     - *the milestone is closing* (#526; TICK §9 step 4), the one term that holds even when
+       the Planner ran today: the current milestone `<M>` has no open issue (no `issues.json`
+       entry whose milestone title is `<M>`), and an *event* that can move a stage of its close
+       happened after the newest Planner record. An event is *covered* when a `records.txt`
+       line whose first word after `- Session: ` is `planner` (any of the 7 days, any ref) has
+       a file whose *start* is after the event: the start of the minute in its name's `HHMM-`
+       (step 11's reading of the name), or the start of its day when the name has no valid
+       time. A Planner session that started in the event's own minute may have read GitHub
+       before it, so its record covers nothing then (the safe side: one more run; step 11's
+       rerun reads the end of the minute instead, to file no rerun for issues it filed
+       itself). The term holds when the newest event is not covered. The *close notice* is the lowest-numbered
+       `issues.json` entry titled exactly `Milestone <M> close: pre-close checklist` whose body
+       is tagged (any milestone, any labels). Without one, the events are: an
+       `all-issues.json` entry in `<M>` closed (its `closedAt`), a finished nightly (a
+       `runs.json` run with status `completed` and event `schedule` or `workflow_dispatch`, at
+       its `updatedAt`: the run the checklist may have started, TICK §9 step 4 (a)), and the
+       newest `main-log.txt` commit with a file line whose path is exactly
+       `docs/milestones/<m>.md` (`<m>` the title in ASCII lower case; at its commit time: the
+       checklist's PR merged, so the notice is due, case 3). With the notice, the *owner
+       commands* on it are the comments of its `owner-open.json` entry by `jacobdam` whose
+       body starts with `/approve`, `/hold` or `/release` in any ASCII case, then ASCII
+       whitespace or the end (such a body is never tagged), ordered by `createdAt` (a tie
+       keeps list order, the later newest). A `/hold` *stands* when it is the newest of the
+       `/hold` and `/release` commands. The one event is then: the newest command, when it is
+       an `/approve` and no `/hold` stands (at its `createdAt`); otherwise, with no standing
+       `/hold` and a milestone other than `M4` (TICK §9 step 4: M4 closes only on
+       `/approve`), the window's end, 24 hours after the later of the notice's `createdAt` and
+       the newest `/release`, once `now` is at or past it. A standing `/hold`, or an `M4`
+       notice without a counting `/approve`, has no event: nothing is picked until the owner
+       writes. The notice's milestone may also be open with an open issue: then the term
+       doesn't hold (the Planner closes that notice on its next ordinary run).
+
      → `planner due`. The reasons, in this order, on the `Rule:` line: `ops/QUEUE.md is missing
      on origin/main or unreadable` or `ops/QUEUE.md on origin/main doesn't plan the current
      milestone <M>`, `no Session: planner record is dated in the last 7 UTC days`, `the work mix
-     is below 70%: <c> of the last 20 sessions on milestone work`.
+     is below 70%: <c> of the last 20 sessions on milestone work` (these three only when no
+     Planner record is dated today), and the close term's: `the current milestone <M> has no
+     open issue and no close notice, and <event>, after the newest Planner record (TICK §9 step
+     4)`, with `<event>` one of `#<N> closed at <time>`, `nightly run <id> finished at <time>`
+     or `docs/milestones/<m>.md changed on main at <time> (<sha7>)` (the newest; on a tie the
+     first in that order), or `the owner's /approve of <time> on close notice #<N> counts, …`
+     or `the 24-hour window of close notice #<N> ended at <time>, …` (times in GitHub's form).
+     With the close term the `Load:` list adds `docs/milestones/_TEMPLATE.md` and, with a
+     notice, `gh issue view <N> --comments`.
 
      **Design: product** (rule k; ADR 0011 §1, TICK §10), when the Planner term didn't pick:
      - *v1:* `docs/PRODUCT.md` is not on origin/main. v1's issues are the open ones labeled
@@ -892,6 +938,25 @@ never 2 (no command ran).
   and if it was the newest, the issues it judged count as new again: the exposure the once-a-day
   bound had (one more Planner run that day). Issues the Planner files during its own run, after
   its record's minute, are new for the next run; that costs at most one rerun, inside the cap.
+- The close term (#526): no command of its own (two fields more in inputs 7 and 19). It is
+  outside step 11's 3-a-day cap (ADR 0015 as #526 amends it; P6): a fourth Planner run on a
+  day is picked for a close event as for the first. While Planner records land on a listed
+  ref, each event costs at most two Planner runs: one, or two when the first starts in the
+  event's own minute (its record doesn't cover the event; a session lasts more than a minute,
+  so the second's does). While they don't land (every run dies, or each records PR closes
+  unmerged), every session that steps 1 to 7 leave is a Planner, as rule b's red main
+  repeats `main-red`: that repeat has no bound here, and it shows only in the pick log and
+  as process sessions in the retro's classes (ADR 0018), not as a count of its own. An event the Planner causes itself during its run (an issue of the
+  milestone it closes, a fold) is after its record's start and costs one more run. A Planner run
+  that leaves no record on a listed ref (it died, its PR closed unmerged) leaves the event
+  uncovered, so the next session is a Planner again: the safe side for a close that should
+  move. Not events: an issue moved out of the milestone (no time in any input; the Planner's
+  own moves happen in a run that reaches step 4 anyway, and step 11's daily run covers a move
+  by another session), a milestone the owner asked to close only on `/approve` in a comment
+  (TICK §9 step 4; only `M4` is known here: its window's end picks one Planner run, which
+  reads the ask and leaves the notice), and a nightly older than `runs.json`'s 20 newest runs.
+  `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
+  missed, which costs at most the wait for step 11's daily run.
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
   feed comment and in practice one or two a run (an owner item on an issue labeled
   `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
@@ -1075,6 +1140,12 @@ never 2 (no command ran).
   by the command (the pick time is checked to be `YYYY-MM-DDTHH:MM:SSZ`), so no log text and
   no argument reaches it. A forged or missing `noop` line moves a retro count by one session
   (a no-change session counted as died midway, or the reverse) and changes no pick.
+- **The close term** (#526) reads a notice only when its body is tagged, and owner commands
+  only from `jacobdam`; an outsider's issue with the notice's title and an outsider's
+  `/approve` change nothing. The shared account can write a notice or a command (as it can any
+  record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
+  and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
+  bodies are compared, never printed; the reason prints numbers and times only.
 - **Session records are self-reported** (ADR 0011 §3). Any session (or anyone who can push a
   branch with a tagged open PR) can write a `- Session: planner` line dated today and turn the
   rest of the day's fallback picks into `idle` or `planner new-issues` (step 11), and turn step 8 off: both of its terms for that
@@ -1097,7 +1168,10 @@ never 2 (no command ran).
   - Arithmetic: the 14-day and 7-day subtractions from today and the records window's first
     day (`i64` days since 1970, checked), step 8's `today - day` (only when `day <= today`;
     both are days of the years 0000–9999, so it can't overflow), the day of `now` for `records.txt` (`now / 86 400`, a checked conversion to `i64`), `now` minus a commit time (checked; both are bounded by the years 1970–9999),
-    and `since + 1` (saturating). Step 11's rerun time: `today × 86 400 + (minute + 1) × 60`
+    and `since + 1` (saturating). The close term: a GitHub time to seconds (`day × 86 400 +
+    h × 3 600 + m × 60 + s`, checked, from a validated form with `h` < 24 and `m`, `s` < 60),
+    the window's end (`start + 86 400`, checked: no end when it fails), a record's start
+    (`day × 86 400 + minute × 60`, or `day × 86 400`, checked). Step 11's rerun time: `today × 86 400 + (minute + 1) × 60`
     (`checked_mul` and `checked_add`; `today` is a day of the years 1970–9999 and the minute is
     below 1 440, so neither fails; a failure would make no issue new); the name's digits are
     read from a fixed-length slice pattern, never indexed. The work mix: `counted × 100` and `70 × 20` (a count of at
@@ -1326,6 +1400,32 @@ of inputs where no step before 11 applies (→ `planner`):
   bound (a `planner due` record today turns both terms off and step 11 into `idle` when no issue is new since it, and step
   10 picks again); step 8 after steps 1 to 7 and before step 10 (a second pass of the precedence
   test without the `idle` entry and with no `queue.md`); a `queue.md` that isn't UTF-8 is exit 1;
+- step 8's close term (#526): with M0 empty and a Planner record today at 05:00, `idle`; an
+  M0 issue closed at 05:30 and at 05:00:00 (the record's minute start) is `planner due`, at
+  04:59:59 `idle`; near misses: closed in M1, `closedAt` null, an open issue left in M0; the
+  covering record is a Planner one (`planners` doesn't cover; a name without a time and one
+  in the event's own minute don't; `planner new-issues` the minute after covers); without a
+  record today it is due alone; the
+  full `Rule:` line and the added Load entry; a finished `schedule` and `workflow_dispatch`
+  run (due) and a `push` run, an `in_progress` one and one finished before the record's
+  minute (`idle`); `docs/milestones/m0.md` on main (due), `m1.md` and `M0.md` (`idle`); the
+  newest of two events decides in either input order (one covered, one not: due; both
+  covered: `idle`), and the reason names it (a tie names the issue); of two commits changing
+  `m0.md`, the newer decides; with three Planner records today (the cap) an event is still
+  `planner due`. Of two tagged notices listed highest first, the lowest number decides (its
+  window open: `idle`; ended: due); the notice reasons and the `gh issue view <N> --comments`
+  Load entry are pinned (and absent without a notice). The
+  notice: its window ended exactly at `now` (due), one second later (`idle`), before the
+  record's minute (`idle`), after it (due), and the same as an untagged notice or one for
+  M1 (`idle`); a `/release` restarts the window (still open: `idle`; ended:
+  due); a standing `/hold` (`idle`); an `/approve` (any case, due), and near misses: one covered by the record, one
+  followed by `/hold`, one under a standing `/hold`, a stranger's, `/approved`, one followed
+  by `/release`; M4 past its window is `idle` and due on `/approve`, M5 past its window due;
+  exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad
+  `updatedAt`, an owner command without or with a bad `createdAt`, and exit 0 for a `push`
+  run or a running nightly without one and a stranger's command without a time; unit tests of
+  the time parse (each field's bound), the command words and a record's start (a name
+  without a valid time is its day's start);
 - step 8's Design: product (#249): `design product v1` with the base log minus its
   `docs/PRODUCT.md` line, and its full brief; the newest commit decides (`D` on top is v1;
   `M`, `T`, `A` on top are present, also over an older `D`; `D` over an older `A` is v1); near

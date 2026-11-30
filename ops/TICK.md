@@ -298,10 +298,13 @@ i. **A `ready` issue in the current milestone** (the lowest open `M<n>`) with ev
 j. **Planner** → §9. Picked at step 8 (`planner due`: the current milestone has no plan in
    `ops/QUEUE.md` on main, no Planner record is dated in the last 7 UTC days, or the work mix is
    below 70%: fewer than 14 of the newest 20 counted `Session:` records of the last 7 days are
-   milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured) or step 11
-   (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015): its record,
+   milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured; or, even after
+   the day's runs, the current milestone has no open issue and a close stage can move, §9
+   step 4, #526) or step 11
+   (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015) except by the
+   close term, which is bounded per close event instead (#526, owner #508): its record,
    `- Session: planner…` (`planner`, `planner due` or `planner new-issues`), makes later step 8
-   terms that day off. Step 11 then picks `planner new-issues` only while fewer than 3 journal
+   terms that day off, the close term aside. Step 11 then picks `planner new-issues` only while fewer than 3 journal
    files dated today hold such a record (one file on two refs counts once) and an issue is
    *new*: open, in the current milestone, without `ready`, a skip label, `in-progress`,
    `design`, `design-pending` or `design-product`, not in flight, with every issue on its
@@ -1395,8 +1398,13 @@ gate them.
      list (§4 Lanes). What to do with them is a scope decision, the owner's (ADR 0019 clause 5,
      ADR 0011 §7); close nothing in `Ops` for the milestone's sake.
 
-   Until `cargo xtask next-session` knows about these stages (#526), each stage waits for the
-   next Planner pick, so a notice keeps `owner-todo` past its window until the close.
+   `cargo xtask next-session` makes the Planner due for these stages (step 8's close term,
+   #526), even after the day's Planner runs, once per event that can move one while `Mn` has
+   no open issue: an issue of `Mn` closed, a nightly finished or `docs/milestones/mN.md`
+   changed on main (no notice yet), the notice's window ended or the owner's `/approve` on it
+   counting (M4: only the `/approve`). An event older than the newest Planner record's minute
+   picks nothing, so a stage that can't move yet (a `/hold`, an open window) waits for its
+   event, not for the next day.
 4a. **Work mix below 70%** (the brief's `work mix:` note; `planner due` names it, ADR 0011 §3):
    the budget orders, it never blocks. Add product issues to the milestone from PLAN.md §8 (its
    row) and the journeys, each sized by §0 and given its product `area:` label from

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use jpdf_testgen::json::{self, Value};
 
+mod close;
 mod outcome;
 mod parked;
 mod repeat;
@@ -447,7 +448,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
     let records = records_live(&prs, day)?;
     let design_ready = design_ready_live(&prs)?;
     let runs = gh(
-        "run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event",
+        "run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event,updatedAt",
     )?;
     // Step 2 reads a failed nightly's jobs (#638); a broken `runs.json` fails later, in `choose`.
     let nightly_jobs = nightly_jobs_live(&runs, &mut |a: &str| gh(a))?;
@@ -493,7 +494,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         design_ready,
         queue: queue_live()?,
         pr_files: gh("pr list --author @me --state all --limit 200 --json number,files")?,
-        all_issues: gh("issue list --state all --limit 1000 --json number,milestone")?,
+        all_issues: gh("issue list --state all --limit 1000 --json number,milestone,closedAt")?,
         areas: read(root, AREAS)?,
         parked,
         picks: picks_live(root),
@@ -2712,9 +2713,28 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     // Step 8: the Planner is due (ADR 0011 §1) when the current milestone has no plan in
     // ops/QUEUE.md on origin/main, or no Planner record is dated in the last 7 UTC days; at most
     // once a day.
-    if chosen.is_none() && !planned {
+    // The close term (#526) holds even after today's Planner runs: it is bounded by the
+    // events it names (`close`), not by the day.
+    let log = parse_log(&inp.main_log)?;
+    let closes = close::closes(&inp.all_issues)?;
+    let nightlies = close::nightlies(&inp.runs)?;
+    let closing = match &milestone {
+        Some(m) => close::due(&close::Inputs {
+            milestone: m,
+            issues: &issues,
+            closes: &closes,
+            nightlies: &nightlies,
+            log: &log,
+            owner_open: &inp.owner_open,
+            records: &records,
+            now,
+        })?,
+        None => None,
+    };
+    if chosen.is_none() && (!planned || closing.is_some()) {
         let mut why = Vec::new();
-        if let Some(m) = &milestone
+        if !planned
+            && let Some(m) = &milestone
             && plan_milestone(inp.queue.as_deref()) != Some(m.as_str())
         {
             // The file's text is not printed (Security: no file or issue text in the brief).
@@ -2723,25 +2743,34 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 Some(_) => format!("{QUEUE} on origin/main doesn't plan the current milestone {m}"),
             });
         }
-        if !planned_week {
+        if !planned && !planned_week {
             why.push("no Session: planner record is dated in the last 7 UTC days".to_owned());
         }
-        if let Mix::Measured(c) = mix
+        if !planned
+            && let Mix::Measured(c) = mix
             && mix.below()
         {
             why.push(format!(
                 "the work mix is below {MIX_PERCENT}%: {c} of the last {MIX_WINDOW} sessions on milestone work"
             ));
         }
+        let mut load = vec![
+            "ops/TICK.md §9".to_owned(),
+            QUEUE.to_owned(),
+            "PLAN.md §8".to_owned(),
+        ];
+        if let Some((reason, notice)) = &closing {
+            why.push(reason.clone());
+            load.push("docs/milestones/_TEMPLATE.md".to_owned());
+            if let Some(n) = notice {
+                load.push(view_issue(*n));
+            }
+        }
         if !why.is_empty() {
             chosen = Some(pick(
                 "planner due".to_owned(),
                 &format!("j (the Planner is due: {})", why.join("; ")),
-                vec![
-                    "ops/TICK.md §9".to_owned(),
-                    QUEUE.to_owned(),
-                    "PLAN.md §8".to_owned(),
-                ],
+                load,
             ));
         }
     }
@@ -2751,7 +2780,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     // `design-product` issue labeled `ready`, without a skip label, with its dependencies
     // closed (step 10's test). An in-flight one is already covered by the slot rule.
     let product_pr = slot_pr(PRODUCT_LABEL);
-    let has_doc = on_main(&parse_log(&inp.main_log)?, PRODUCT_DOC);
+    let has_doc = on_main(&log, PRODUCT_DOC);
     let open = |n: u64| issues.iter().any(|i| i.number == n);
     // An open `design-product` issue is workable without a skip label and with its
     // dependencies closed (step 10's test); in flight is the slot rule's.
