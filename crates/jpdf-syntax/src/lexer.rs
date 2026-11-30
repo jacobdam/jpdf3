@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
+use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 
 /// ISO 32000-2 §7.2.3, Table 1: white-space characters.
@@ -100,11 +101,14 @@ impl LexBudget {
         self.used.set(self.used.get().saturating_add(1));
     }
 
+    /// The lexing budget, then the memory checkpoint (P8): every loop over input bytes or
+    /// tokens runs this check, so it is also each input loop's `checkpoint()`. With both spent,
+    /// the lexing budget's error wins.
     fn check(&self) -> Result<(), SyntaxError> {
         if self.used.get() > self.max {
             return Err(SyntaxError::LimitExceeded("bytes lexed per document"));
         }
-        Ok(())
+        mem::checkpoint()
     }
 }
 
@@ -349,11 +353,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 if let (Some(hi), Some(lo)) = (hi, lo) {
                     self.bump();
                     self.bump();
-                    out.push(hi << 4 | lo);
+                    mem::push(&mut out, hi << 4 | lo)?;
                     continue;
                 }
             }
-            out.push(b);
+            mem::push(&mut out, b)?;
         }
         Ok(out)
     }
@@ -379,13 +383,13 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 return Err(malformed("invalid hexadecimal string", start));
             };
             match high.take() {
-                Some(h) => out.push(h << 4 | v),
+                Some(h) => mem::push(&mut out, h << 4 | v)?,
                 None => high = Some(v),
             }
         }
         // An odd final digit is followed by an implied 0.
         if let Some(h) = high {
-            out.push(h << 4);
+            mem::push(&mut out, h << 4)?;
         }
         Ok(out)
     }
@@ -403,41 +407,41 @@ impl<'a, 'b> Lexer<'a, 'b> {
             match b {
                 b'(' => {
                     depth = depth.saturating_add(1);
-                    out.push(b);
+                    mem::push(&mut out, b)?;
                 }
                 b')' => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
                         break;
                     }
-                    out.push(b);
+                    mem::push(&mut out, b)?;
                 }
-                b'\\' => self.escape(&mut out),
+                b'\\' => self.escape(&mut out)?,
                 b'\r' => {
                     // An end-of-line marker inside a string reads as a single LF.
                     if self.peek() == Some(b'\n') {
                         self.bump();
                     }
-                    out.push(b'\n');
+                    mem::push(&mut out, b'\n')?;
                 }
-                _ => out.push(b),
+                _ => mem::push(&mut out, b)?,
             }
         }
         Ok(out)
     }
 
     /// ISO 32000-2 §7.3.4.2, Table 3: escape sequences in literal strings.
-    fn escape(&mut self, out: &mut Vec<u8>) {
+    fn escape(&mut self, out: &mut Vec<u8>) -> Result<(), SyntaxError> {
         let Some(c) = self.peek() else {
-            return;
+            return Ok(());
         };
         self.bump();
         match c {
-            b'n' => out.push(b'\n'),
-            b'r' => out.push(b'\r'),
-            b't' => out.push(b'\t'),
-            b'b' => out.push(0x08),
-            b'f' => out.push(0x0C),
+            b'n' => mem::push(out, b'\n'),
+            b'r' => mem::push(out, b'\r'),
+            b't' => mem::push(out, b'\t'),
+            b'b' => mem::push(out, 0x08),
+            b'f' => mem::push(out, 0x0C),
             b'0'..=b'7' => {
                 let mut v = octal_value(c);
                 for _ in 0..2 {
@@ -451,17 +455,18 @@ impl<'a, 'b> Lexer<'a, 'b> {
                     }
                 }
                 // High-order overflow is ignored.
-                out.push(u8::try_from(v % 256).unwrap_or_default());
+                mem::push(out, u8::try_from(v % 256).unwrap_or_default())
             }
             b'\r' => {
                 // Backslash + EOL: line continuation.
                 if self.peek() == Some(b'\n') {
                     self.bump();
                 }
+                Ok(())
             }
-            b'\n' => {}
+            b'\n' => Ok(()),
             // `\(`, `\)`, `\\` and unknown escapes: the backslash is ignored.
-            other => out.push(other),
+            other => mem::push(out, other),
         }
     }
 }
@@ -582,7 +587,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     if tok == Token::ArrayEnd {
                         break;
                     }
-                    items.push(self.object_from(tok, at, depth)?);
+                    let item = self.object_from(tok, at, depth)?;
+                    mem::push(&mut items, item)?;
                 }
                 Object::Array(items)
             }
@@ -600,7 +606,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     if tok == Token::DictEnd {
                         return Err(malformed("dictionary key without value", at));
                     }
-                    entries.push((key, self.object_from(tok, at, depth)?));
+                    let value = self.object_from(tok, at, depth)?;
+                    mem::push(&mut entries, (key, value))?;
                 }
                 Object::Dict(Dict(entries))
             }
