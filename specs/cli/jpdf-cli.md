@@ -283,15 +283,15 @@ Self-check (#77):
   `max_pages`; inferring every untyped kid as a node; resolving a typed kid's `/Kids` too.
   Still passing: the "one uncached object at a time" order, which no test observes (review
   covers it).
-  The xref-stream check parses one object at the section offset through the normal `Parser`,
-  so every per-parse limit and the lexing budget apply to it, the bytes of its last token
-  included: the lexer checks the budget before each token, so the section-offset
-  classification checks it once more before any answer (the stream, a header mismatch, a dictionary that fails to parse, a first token that
-  fails to lex, a keyword), so none of these answers is given with the budget spent; a limit
-  error that the lexer or parser already returned (nesting depth, string bytes) comes back
-  unchanged, even when the budget is also spent (`12 0 obj [` with depth 0 and an 11-byte
-  budget is `nesting depth`; with the default depth it is the budget's error). It adds no
-  arithmetic. A look-ahead that maps every error to
+  The xref-stream check parses one object at the section offset through the normal `Parser`, so
+  every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
+  the lexer checks the budget before each token, so the section-offset classification checks it
+  once more before any answer (the stream, a header mismatch, a dictionary that fails to parse,
+  a first token that fails to lex, a keyword), so none of these answers is given with the budget
+  spent; a limit error that the lexer or parser already returned (nesting depth, string bytes)
+  comes back unchanged, even when the budget is also spent (`12 0 obj [` with depth 0 and an
+  11-byte budget is `nesting depth`; with the default depth it is the budget's error). It adds
+  no arithmetic. A look-ahead that maps every error to
   `expected 'xref'` (a limit too) fails the startxref unit test's nesting-depth case, and one
   that passes malformed errors through fails its truncated-input cases. The end-of-file comparison is between a
   `u32` widened to `usize` and the slice length, with no arithmetic.
