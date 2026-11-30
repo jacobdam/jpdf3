@@ -11,7 +11,10 @@
 
 use std::io::Write;
 
+mod flate;
 pub mod json;
+
+pub use flate::{MAX_FLATE_OPS, deflate_from_fuzz_ops, flate_seeds};
 
 /// File header with the binary comment line that ISO 32000-2 §7.5.2 recommends.
 pub const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";

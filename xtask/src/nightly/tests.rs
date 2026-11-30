@@ -28,7 +28,7 @@ fn parses_flags_and_defaults() {
             previous: None,
             max_minutes: 120,
             bench_minutes: 20,
-            fuzz_seconds: 1200,
+            fuzz_seconds: 900,
             file_issues: false,
         }
     );

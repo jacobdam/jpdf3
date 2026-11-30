@@ -16,13 +16,16 @@ Status: implemented
    | `engine_open` | raw bytes into `Document::open(data, &Limits::default())`, the path behind `jpdf-cli info` | header/`startxref` search, xref, trailer, page tree |
    | `engine_objects` | bytes split by 0xFF (`FF 00` = a literal 0xFF byte, so bodies can hold any byte): chunk 0 = extra trailer entries, chunks 1… = object bodies numbered from 1 (max 64; later chunks ignored), wrapped by `jpdf_testgen::from_fuzz_chunks` into a file whose xref table is always correct | object parser, dictionaries, `/Prev` and trailer handling, page tree, from an empty corpus |
    | `syntax_resolve` | the same input both raw and through the template; `XrefDocument::parse`, then `resolve` on `/Root` and on object numbers 0–255 twice | `resolve` on in-use, free, missing and re-read objects and overlap checks (template half); mismatched headers and generations only through the raw half, which mutates the `engine_open` seeds |
+   | `backend_flate` | the bytes inflated raw and as zlib, and the `jpdf_testgen::deflate_from_fuzz_ops` template (opcode bytes for literals, copies, block changes and stored blocks, written as fixed-Huffman and stored blocks) inflated raw, each under a 1 MiB cap; then the bytes deflated (format and level from the first byte) and inflated back | `jpdf_backends::MinizFlate` (specs/core/backend-flate.md): Huffman decoding, back-references, truncation, the output cap and its buffer capacity, the round trip |
    A `cli_args` target is not added: argument parsing lives in the `jpdf-cli` binary and is
    covered by `tools/jpdf-cli/tests/cli.rs`; a target needs a library entry point (later, if
    the parser grows).
 3. **Seeds.** `tools/jpdf-testgen` (workspace crate, no dependencies) writes small PDFs whose
    xref offsets are correct by construction: 0/1/3-page files, a 2-update incremental file, a
    nested page tree, and a truncated file (`engine_open`); three chunk-format inputs
-   (`engine_objects`); `syntax_resolve` gets both sets. The same generator writes the test files
+   (`engine_objects`); `syntax_resolve` gets both sets; `backend_flate` gets four template
+   inputs (literals, copies, a stored block, a copy too far back), whose streams CPython's `zlib`
+   read once as their tests say. The same generator writes the test files
    of `crates/jpdf-engine/tests/open.rs` and `tools/jpdf-cli/tests/cli.rs` (a dev-dependency of
    jpdf-engine and jpdf-cli, #86) and the bench files (a normal dependency of the bench, xtask
    and the fuzz targets, none of them shipped), so those test files no longer carry their own copy of it. Other
@@ -94,7 +97,7 @@ Not applicable (tooling).
 ## Limits
 Targets use `Limits::default()`, the same as `jpdf-cli`, so a finding is a real-world bug.
 The run limits mirror the judge: 2048 MB RSS per target process (parallel runs can use up to
-`jobs` × 2048 MB together: 6 GB for 3 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
+`jobs` × 2048 MB together: 8 GB for 4 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
 same per-process limit as the judge's one-at-a-time runs; only that runner is sized for it:
 `jobs` caps by cores, not memory, so on a machine with less than `jobs` × 2 GB free the
 kernel can kill a run, which is then reported as a crash in that target; use `--target` there);
@@ -119,7 +122,7 @@ macOS (arm64) and Linux (x86_64) with a nightly toolchain. The engine code fuzze
 on every platform.
 
 ## Performance
-`--short` adds about 30 s of fuzzing (one batch of 3 targets on the 4-core CI runner; it was
+`--short` adds about 30 s of fuzzing (one batch of 4 targets on the 4-core CI runner; it was
 93 s one after another, #240) plus the one-off nightly build (about 34 s) to `ci linux`; on CI
 the nightly install, plus a cargo-fuzz build from source when its cache misses, takes about
 25 s more. The caches (`ops/proposals/ci-fuzz-tools-cache.md`,
@@ -155,4 +158,4 @@ without seeds (≈ 1150 with seeds).
   commands). Running the install commands happens only on CI and has no unit test.
 - `xtask/tests/check_specs.rs`: `fuzz` usage errors exit 2; `ci linux` in a tree without
   `fuzz/` ends with the fuzz error line and exits 1.
-- `cargo fuzz list` (as the judge runs it) lists the three targets; `cargo xtask fuzz --short` runs them.
+- `cargo fuzz list` (as the judge runs it) lists the four targets; `cargo xtask fuzz --short` runs them.
