@@ -176,8 +176,9 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   reference look-ahead that is re-read), so it fails mid-scan. The limit is exact: the lexer
   checks the budget before each token and again before it returns one (and before the
   reference look-ahead answers), and before it returns a malformed-token error (`>x`, `<z`
-  charge a byte after their last check), so no token, object or lexer error is answered after a
-  byte past the budget was charged (the budget's error is the answer then): a source that lexes `n` bytes parses with a budget of `n` and fails
+  charge a byte after their last check), so no token, object or malformed-token error is answered after a
+  byte past the budget was charged (the budget's error is the answer then; another limit
+  error the lexer already hit, such as the string room, is returned as it is): a source that lexes `n` bytes parses with a budget of `n` and fails
   with `n - 1`, for every token kind (#556: `[`, `]`, `<<`, `>>`, a name's last byte or `#xx`
   and a string's closing `)` or `>` used to be charged after the last check, so a value or a
   trailer could be answered up to 3 bytes over). Legitimate files need ≤ 3×
@@ -187,11 +188,13 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   at most that many bytes and peeks at one more).
   A generation fits `u16` (5 digits); 64 bytes leaves ample room for a sign and zero padding, so
   padded generations still read leniently. A longer generation token is deliberately not a
-  reference. Inside an array, `[1 000…(65 bytes)…3 R]` is malformed (`R` is then an
-  unexpected keyword); as a dictionary value the long integer is read as the next key, which
-  is malformed too (`dictionary key is not a name`); as the top-level value of an indirect
-  object, `1 0 obj 7 000…(65 bytes)…3 R` resolves to the integer `7`, since `endobj` is not
-  required and nothing reads past the value (`long_generation_token_in_every_position`, #556;
+  reference. Inside an array, `[7 000…(65 bytes)…3 R]` is malformed (`R` is then an
+  unexpected keyword); as a dictionary value (`<</K 7 000…3 R>>`) the long integer is read as
+  the next key, which is malformed too (`dictionary key is not a name`); as the top-level value
+  of an indirect object, `1 0 obj 7 000…(65 bytes)…3 R` resolves to the integer `7`: the
+  look-ahead steps over the space and 64 bytes of the candidate generation, rewinds, and
+  `resolve` takes the integer as the value, since `endobj` is not required and nothing parses
+  past the value (`long_generation_token_in_every_position`, #556;
   with a 64-byte generation all three are the reference `7 3 R`). No real
   producer pads that far, and an unbounded look-ahead is the cost #113 removed. So a long token
   after an integer is lexed and classified once, as itself, not up to 3 times. Whitespace and
@@ -348,8 +351,12 @@ holds at most one uncached parsed object.
   the 65-byte generation token in an array, a dictionary value and an indirect object's top
   level, with the 64-byte near miss. Dropping the check before `next_token` returns fails the
   first two; dropping the one before the reference look-ahead rewinds fails the `7 0 ` case;
-  dropping the one before a malformed-token error fails the `>x`/`<z` test. The xref
-  section-offset test pins the 11-byte `12 0 obj [` case as the budget's error.
+  dropping the one before a malformed-token error fails the `>x`/`<z` test; an opening `[` or
+  `<<` returned unchecked fails `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0,
+  2 and 1 bytes). The `XrefDocument` byte counts are pinned (85 after the trailer, 119 after
+  `resolve`). The xref section-offset test pins the 11-byte `12 0 obj [` case as the budget's
+  error, and `12 0 obj /AB` with 1 byte of string room at a 13-byte budget (both limits spent,
+  14 bytes charged) as the room's error: another limit error is returned as it is.
 - `crates/jpdf-syntax/src/lexer.rs` unit tests: `i64` range boundaries, every real shape
   (`5.`, `.5`, `+.5`, `-3.`, `-0.`), 1 MB-digit reals, non-numbers, octal and hex escapes;
   string room at the limit and one past for names (with `#xx`), even and odd hex strings and

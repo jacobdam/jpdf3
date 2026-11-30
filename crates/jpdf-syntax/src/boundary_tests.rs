@@ -3,7 +3,7 @@
 //! sit in their own module so they go through the same crate-internal entry points
 //! (`Parser`, `XrefDocument`) as the code under test.
 
-use crate::lexer::{LexBudget, Parser};
+use crate::lexer::{LexBudget, Parser, Token};
 use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
 
 /// The expected error, built here rather than through the crate's own `malformed` helper, so
@@ -169,6 +169,33 @@ fn lex_budget_is_exact_for_every_token_kind() {
     }
 }
 
+/// #556 S1.1: an opening delimiter alone (`[`, `<<`) is a token the parser would only reject
+/// later, so `next_token` is tested directly: the token at a budget of its bytes, the budget's
+/// error one byte under.
+#[test]
+fn opening_delimiter_tokens_are_checked() {
+    for (src, n, want) in [
+        (&b"["[..], 1, Token::ArrayStart),
+        (b"<<", 2, Token::DictStart),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            let budget = LexBudget::new(src.len(), &limits);
+            Parser::new(src, 0, &limits, &budget).lexer.next_token()
+        };
+        assert_eq!(at(n), Ok(Some(want)), "{src:?}: at the budget");
+        assert_eq!(
+            at(n.saturating_sub(1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{src:?}: one byte under"
+        );
+    }
+}
+
 /// #556 R1.2: a token that fails to lex after charging an unchecked byte (`>x`: the `>` and
 /// the peek; `<z`: the `z`) answers the budget's error when that byte was past the budget, and
 /// its malformed error when it was not.
@@ -220,7 +247,8 @@ fn xref_document_lex_budget_is_exact() {
     let parsed = doc.read_state().0;
     let value = doc.resolve(r).expect("resolves");
     let total = doc.read_state().0;
-    assert!(parsed > 0 && total > parsed, "{parsed} {total}");
+    // Pinned, so an undercount in the lexer can't shift both budgets with it.
+    assert_eq!((parsed, total), (85, 119));
     let limits = |slack| Limits {
         lex_budget_factor: 0,
         lex_budget_slack: slack,

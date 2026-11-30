@@ -1152,6 +1152,27 @@ mod tests {
             let got = XrefDocument::parse(&data, &l).map(|_| ());
             assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "depth {depth}");
         }
+        // Two limits spent at once (S1.4): `/AB` with 1 byte of room and a 13-byte budget charges
+        // the `B` (14 bytes) before the name's room check fails, and the room's error comes back
+        // unchanged, not the budget's; with the default room the same budget is the budget's.
+        let mut data_ab = b"12 0 obj /AB".to_vec();
+        data_ab.extend(b"\nstartxref\n0\n%%EOF");
+        for (room, limit) in [
+            (1, "string bytes in one object"),
+            (
+                Limits::default().max_string_bytes_per_parse,
+                "bytes lexed per document",
+            ),
+        ] {
+            let l = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: 13,
+                max_string_bytes_per_parse: room,
+                ..Limits::default()
+            };
+            let got = XrefDocument::parse(&data_ab, &l).map(|_| ());
+            assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "room {room}");
+        }
         // One byte under, the lexer refuses the `[` token itself, before the depth check (#556).
         let l = Limits {
             lex_budget_factor: 0,
