@@ -194,9 +194,17 @@ impl<'a> XrefDocument<'a> {
         let value = p.parse_object()?;
         let end = p.lexer.pos();
         self.check_no_overlap(offset, Some(end))?;
-        mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?;
+        // A refused charge leaves the document as it was (specs/core/syntax-memory.md item 5):
+        // the `Arc` comes before the span, and a span this resolve added is taken back if the
+        // cache entry is refused, so a failed resolve makes no other object overlap.
         let value = mem::arc(value)?;
-        self.remember(r, &value)?;
+        let added = mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?.is_none();
+        if let Err(e) = self.remember(r, &value) {
+            if added {
+                self.spans.borrow_mut().remove(&offset);
+            }
+            return Err(e);
+        }
         Ok(value)
     }
 
@@ -311,6 +319,8 @@ impl TrailerParts {
     /// its bytes, and the parsed key is dropped.
     fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
         for (k, v) in trailer.0 {
+            // An input loop that allocates (P8), though it copies at most two keys.
+            mem::checkpoint()?;
             let slot = match (k.as_slice(), &v) {
                 (b"Root", Object::Ref(_)) => &mut self.root,
                 (b"Size", Object::Integer(_)) => &mut self.size,

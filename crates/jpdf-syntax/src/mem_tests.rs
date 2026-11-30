@@ -421,6 +421,7 @@ fn every_allocation_site_is_a_charge() {
     for (src, pushes) in [
         (&b"(ab)"[..], 2),
         (b"(\\n\\101\\q)", 3),
+        (b"(\\r\\t\\b\\f)", 4),
         (b"(a\r\nb)", 3),
         (b"((x))", 3),
         (b"<4142>", 2),
@@ -434,4 +435,56 @@ fn every_allocation_site_is_a_charge() {
         assert!(got.is_ok(), "{got:?}");
         assert_eq!(n, pushes, "{}", String::from_utf8_lossy(src));
     }
+    // The named escapes decode to their bytes (ISO 32000-2 §7.3.4.2, Table 3), one push each.
+    let src = b"(\\n\\r\\t\\b\\f)";
+    let budget = LexBudget::new(src.len(), &limits);
+    assert_eq!(
+        Parser::new(src, 0, &limits, &budget).parse_object(),
+        Ok(Object::String(vec![b'\n', b'\r', b'\t', 0x08, 0x0C]))
+    );
+}
+
+/// A refused resolve leaves no span behind (S1.2): object 2's entry points inside object 1's
+/// string, so once object 1 is resolved, object 2 overlaps it. Refused at any read of object
+/// 1's resolve, alone, and lifted, object 2 still resolves to `true`.
+#[test]
+fn a_refused_resolve_records_no_span() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let one = data.len();
+    data.extend(b"1 0 obj\n(");
+    let two = data.len();
+    data.extend(b"2 0 obj true)\nendobj\n");
+    let xref_at = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    data.extend(format!("{one:010} 00000 n\r\n{two:010} 00000 n\r\n").as_bytes());
+    data.extend(
+        format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+    );
+    gauge.set_room(usize::MAX);
+    let fresh = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    assert_eq!(fresh.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
+    let control = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    assert!(control.resolve(obj(1)).is_ok());
+    assert!(
+        matches!(control.resolve(obj(2)), Err(SyntaxError::Malformed { .. })),
+        "control: after object 1, object 2 overlaps it"
+    );
+    let mut refused = 0;
+    for k in 0.. {
+        gauge.set_room(usize::MAX);
+        let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+        gauge.refuse_only(k);
+        if doc.resolve(obj(1)).is_ok() {
+            break;
+        }
+        refused = k.saturating_add(1);
+        gauge.set_room(usize::MAX);
+        assert_eq!(
+            doc.resolve(obj(2)).as_deref(),
+            Ok(&Object::Bool(true)),
+            "object 1 refused at its read {k}"
+        );
+    }
+    assert!(refused > 10, "{refused} reads refused");
 }
