@@ -158,7 +158,9 @@ bounds are code with tests, not prompt text. The driver stays as it is: it still
   records PR with only record files, which is never a product merge. Record PRs exist only for
   those sessions. An "idle" pick and a scheduler exit 2 write no record: the session exits at
   once (the driver starts the next one after its pause, so an idle loop costs a short session
-  per pause and leaves nothing on GitHub).
+  per pause and leaves nothing on GitHub). Since #706 (ADR 0020's journal rule, amended), a
+  session that changed nothing on GitHub or in the repo writes none either, unless it has a
+  lesson, an `Ignored:` line or work left half-done; a Planner session always records.
 - **Session records.** Every journal entry has a `Session: <type> <scheduler pick>` line, the
   type and the first line the scheduler printed. The scheduler reads them from origin/main and
   from the heads of open agent PRs, so a record PR still waiting for CI is seen. The lines are
