@@ -116,8 +116,10 @@ fn null_trailer_values_are_no_entry() {
         ("/Encrypt null", Ok(1)),
         ("/Prev null", Ok(1)),
         ("/Encrypt null /Prev null", Ok(1)),
-        ("/Encrypt null /Encrypt null", Ok(1)),
-        // Near misses: a non-null value is still an entry, and a duplicate reads as before.
+        // Near misses: a non-null value is still an entry, and a duplicate reads as before
+        // #558, all-null ones included (R4.1).
+        ("/Encrypt null /Encrypt null", enc.clone()),
+        ("/Prev null /Prev null", not_int.clone()),
         ("/Encrypt << >>", enc.clone()),
         ("/Encrypt null /Encrypt 9 0 R", enc.clone()),
         ("/Encrypt 9 0 R /Encrypt null", enc),
@@ -137,7 +139,7 @@ fn null_trailer_values_are_no_entry() {
 }
 
 /// #558 (S3.1): outside the trailer, a duplicate key whose first value is null reads as it did
-/// before #558 (the null), so no caller accepts a duplicate it refused before. Each caller of
+/// before #558 (the null), as any duplicate key does. Each caller of
 /// `Dict::get` gets one such row; qpdf, mutool and pdfinfo keep the last value instead (#739).
 #[test]
 fn null_first_duplicate_reads_as_before() {

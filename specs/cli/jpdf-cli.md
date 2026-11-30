@@ -86,10 +86,10 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   malformed: `expected 'xref'` at that offset (exit 2). A limit hit while reading that object
   (nesting depth, string bytes, the lexing budget) is reported as that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
-  every entry has the direct value `null`. Keys are unique in a well-formed dictionary
-  (§7.3.7); with a duplicate key the first entry wins, null or not, as before #558, so no
-  caller accepts a duplicate it refused before (`/Kids null /Kids [3 0 R]` is still `page
-  tree /Kids is not an array`). qpdf, mutool and pdfinfo keep the last value instead (#739).
+  one entry has the direct value `null`. Keys are unique in a well-formed dictionary
+  (§7.3.7); with a duplicate key the first entry wins, null or not, as before #558, so every
+  duplicate key reads as it did before (`/Kids null /Kids [3 0 R]` is still `page tree /Kids
+  is not an array`, and `/Encrypt null /Encrypt null` still `encrypted documents`). qpdf, mutool and pdfinfo keep the last value instead (#739).
   Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
   which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
   null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`. In a file with one
@@ -97,7 +97,7 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2). Every trailer in the `/Prev` chain is checked, so an update's
+  integer` (exit 2), as is `/Prev null /Prev null`. Every trailer in the `/Prev` chain is checked, so an update's
   `/Encrypt null` doesn't clear an older trailer's non-null `/Encrypt`: that file is still
   exit 3, though the three engines open it as unencrypted (ADR 0022 point 5 reads the newest
   non-null `/Encrypt` once encryption is read). An indirect `/Encrypt` is not resolved: any
@@ -325,8 +325,8 @@ Self-check (#77):
   and returning the first non-null value (round 1's rule, which accepted duplicates refused
   before, S3.1: the unit test, `null_first_duplicate_reads_as_before`,
   `null_values_in_update_trailers` and `only_an_xref_stream_object_at_prev_is_unsupported`);
-  returning `None` whenever the first entry is null, even with a non-null duplicate after it
-  (the unit test, `null_trailer_values_are_no_entry`'s `/Encrypt null /Encrypt 9 0 R` row,
+  returning `None` whenever the first entry is null, even with a duplicate after it (the
+  unit test, `null_trailer_values_are_no_entry`'s duplicate rows,
   `null_values_in_update_trailers`). The change adds no arithmetic and no allocation: `get`
   is one linear scan over the entries, as before. The `/Root` reads of the stored trailer
   (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs) see no null, since
