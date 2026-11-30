@@ -133,11 +133,25 @@ fn inflate_errors_map_to_their_variants() {
         MinizFlate.inflate(&[0x07], FlateFormat::Raw, &unlimited()),
         Err(BackendError::Malformed("invalid flate data"))
     );
-    // CM = 7 is not deflate (RFC 1950 §2.2); the same bytes with CM = 8 are a valid header.
+    // CM = 7 is not deflate (RFC 1950 §2.2): 0x77 with FLG 0x01 passes FCHECK
+    // (0x7701 = 31 × 983), so only the CM check rejects it; 0x78 0x01 is a valid header.
     let mut bad_header = deflated(b"abc", FlateFormat::Zlib);
-    if let Some(cmf) = bad_header.first_mut() {
-        *cmf = (*cmf & 0xf0) | 7;
+    assert_eq!(bad_header.get(..1), Some(&[0x78][..]));
+    if let (Some(cmf), Some(flg)) = (bad_header.first().copied(), bad_header.get(1).copied()) {
+        assert_eq!((u16::from(cmf) << 8 | u16::from(flg)) % 31, 0);
     }
+    let mut good_header = bad_header.clone();
+    for (header, cmf) in [(&mut bad_header, 0x77), (&mut good_header, 0x78)] {
+        if let Some(h) = header.get_mut(..2) {
+            h.copy_from_slice(&[cmf, 0x01]);
+        }
+    }
+    assert_eq!(
+        MinizFlate
+            .inflate(&good_header, FlateFormat::Zlib, &unlimited())
+            .map(|d| d.value),
+        Ok(b"abc".to_vec())
+    );
     assert_eq!(
         MinizFlate.inflate(&bad_header, FlateFormat::Zlib, &unlimited()),
         Err(BackendError::Malformed("invalid flate data"))
@@ -176,6 +190,22 @@ fn inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum() {
     };
     assert_eq!(d.status, DecodeStatus::Truncated);
     assert!(!d.value.is_empty() && plain.starts_with(&d.value));
+    // A truncated stream whose decoded bytes fill the cap exactly is truncated, not over the
+    // cap (R1.1 of PR #724: this input under a cap of 10 was `LimitExceeded`).
+    let ten = deflated(b"abcdefghij", FlateFormat::Raw);
+    let cut = ten.get(..ten.len().saturating_sub(1)).unwrap_or(&[]);
+    for cap in [10, 11, 1 << 20] {
+        let d = MinizFlate.inflate(cut, FlateFormat::Raw, &limits(cap));
+        assert_eq!(
+            d.map(|d| (d.status, d.value)),
+            Ok((DecodeStatus::Truncated, b"abcdefghij".to_vec())),
+            "cap {cap}"
+        );
+    }
+    assert_eq!(
+        MinizFlate.inflate(cut, FlateFormat::Raw, &limits(9)),
+        Err(BackendError::LimitExceeded("output"))
+    );
     // A wrong Adler-32: the same bytes, complete.
     let mut bad_sum = zlib.clone();
     if let Some(last) = bad_sum.last_mut() {
@@ -369,4 +399,48 @@ fn the_fuzz_template_decodes_to_its_ops() {
     }
     // 36 of the 203 inputs are valid with these seeds.
     assert!(valid >= 30, "only {valid} valid inputs");
+}
+/// Length and a multiplicative hash, enough to notice changed output.
+fn fingerprint(stream: &[u8]) -> (usize, u32) {
+    let hash = stream
+        .iter()
+        .fold(17u32, |h, &b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    (stream.len(), hash)
+}
+
+/// `Deflate`'s output for two inputs at every level and format, read once by an independent
+/// decoder: CPython's `zlib.decompress` (`wbits` 15 for zlib, −15 for raw) gave back each input
+/// (2026-11-30, PR #724 R1.2). A change of these streams (a miniz_oxide bump, another level
+/// mapping) fails here and must be re-checked that way.
+#[test]
+fn deflate_output_is_what_an_independent_inflater_read() {
+    let mut got = Vec::new();
+    for plain in [text(3000), noise(1000, 4)] {
+        for format in [FlateFormat::Zlib, FlateFormat::Raw] {
+            for level in [
+                CompressionLevel::Fastest,
+                CompressionLevel::Default,
+                CompressionLevel::Best,
+            ] {
+                let out = MinizFlate.deflate(&plain, format, level, &unlimited());
+                got.push(out.map(|o| fingerprint(&o)));
+            }
+        }
+    }
+    // Text then noise; within each, zlib then raw, each at Fastest, Default, Best.
+    let want: Vec<Result<(usize, u32), BackendError>> = vec![
+        Ok((84, 1_654_489_856)),
+        Ok((73, 999_978_493)),
+        Ok((73, 3_383_903_231)),
+        Ok((78, 3_012_221_531)),
+        Ok((67, 4_077_481_925)),
+        Ok((67, 4_077_481_925)),
+        Ok((1011, 3_069_397_060)),
+        Ok((1011, 1_906_902_281)),
+        Ok((1011, 4_018_884_747)),
+        Ok((1005, 1_736_936_316)),
+        Ok((1005, 1_736_936_316)),
+        Ok((1005, 1_736_936_316)),
+    ];
+    assert_eq!(got, want);
 }

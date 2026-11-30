@@ -18,7 +18,8 @@ pub const MAX_FLATE_OPS: usize = 4096;
 ///   bytes, then continue in a new fixed-Huffman block.
 ///
 /// The last block is marked final and the stream ends there; a missing argument ends the
-/// input. Output size is linear in the input size (at most about 2 bytes per input byte).
+/// input. Output size is linear in the input size: at most 3 bytes per input byte (a `3, 0`
+/// op writes 6 bytes), plus 6 bytes.
 pub fn deflate_from_fuzz_ops(data: &[u8]) -> Vec<u8> {
     let mut bits = BitWriter::default();
     let mut bytes = data.iter().copied();
@@ -294,7 +295,11 @@ mod tests {
             deflate_from_fuzz_ops(&[0, b'a', 1, 0]),
             deflate_from_fuzz_ops(&[0, b'a'])
         );
-        let worst = vec![1u8; 10_000];
-        assert!(deflate_from_fuzz_ops(&worst).len() <= 2 * worst.len() + 16);
+        // The worst op per input byte: an empty stored block (`3, 0`), 6 bytes for 2.
+        let stored: Vec<u8> = [3u8, 0].repeat(MAX_FLATE_OPS);
+        assert_eq!(deflate_from_fuzz_ops(&stored).len(), 3 * stored.len() + 6);
+        for worst in [vec![1u8; 10_000], vec![0u8; 10_000], vec![2u8; 10_000]] {
+            assert!(deflate_from_fuzz_ops(&worst).len() <= 3 * worst.len() + 6);
+        }
     }
 }

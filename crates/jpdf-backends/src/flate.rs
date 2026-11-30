@@ -59,12 +59,13 @@ impl Inflate for MinizFlate {
     ) -> Result<Decoded<Vec<u8>>, BackendError> {
         let cap = limits.max_output_bytes;
         // A non-wrapping output buffer: the decoded bytes are the back-reference window, so
-        // the decompressor needs no window of its own. `HAS_MORE_INPUT` makes the end of the
-        // input `NeedsMoreInput` (truncated) rather than a failure. The Adler-32 is read but not
-        // compared: consensus readers ignore a mismatch, and the bytes don't change
-        // (jpdf_traits::Inflate).
+        // the decompressor needs no window of its own. The whole input is passed at once, so
+        // `HAS_MORE_INPUT` is not set: the end of the input is `FailedCannotMakeProgress`
+        // (truncated). With the flag, miniz_oxide would report a truncated stream that fills
+        // the buffer exactly as `HasMoreOutput`, a false limit error at the exact cap. The
+        // Adler-32 is read but not compared: consensus readers ignore a mismatch, and the bytes
+        // don't change (jpdf_traits::Inflate).
         let mut flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
-            | inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
             | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
         if format == FlateFormat::Zlib {
             flags |= inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER;

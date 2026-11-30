@@ -17,8 +17,7 @@ Status: implemented (#446)
    the FlateDecode filter of `jpdf-filters` is later work.
 2. **Inflate** uses miniz_oxide's low-level `inflate::core::decompress` with a non-wrapping
    output buffer that the adapter owns (the decoded bytes are the back-reference window), the
-   zlib header parsed for `FlateFormat::Zlib` and not for `Raw`, `HAS_MORE_INPUT` (so the end
-   of the input is "needs more input", not a failure) and `IGNORE_ADLER32`. The buffer starts
+   zlib header parsed for `FlateFormat::Zlib` and not for `Raw`, and `IGNORE_ADLER32`. The buffer starts
    at `min(cap, max(4096, 2 × input length))` zero bytes; when the decoder reports more output
    and the buffer is below the cap, a new zero-filled buffer of `min(cap, max(2 × length,
    length + 1, 4096))` bytes replaces it with the decoded prefix copied in, and decoding
@@ -38,8 +37,10 @@ Status: implemented (#446)
    The Adler-32 trailer of a zlib stream is still read: without it the stream is truncated
    (the trait's rule). A wrong checksum is ignored and the bytes are the same, which the trait
    allows and consensus readers do. Corrupt data is `Malformed` with no salvage: the trait
-   promises salvage for truncation only. A truncated stream whose decoded bytes fill the cap
-   exactly reads as `LimitExceeded` (miniz_oxide reports a full buffer before missing input).
+   promises salvage for truncation only. `HAS_MORE_INPUT` is not set (the whole input is one
+   slice): with it, miniz_oxide reports a truncated stream that fills the buffer exactly as
+   `HasMoreOutput`, so a truncated stream whose decoded bytes equal the cap would read as
+   `LimitExceeded`; without it, it is `Ok(Truncated)`.
    `usage` is `DecodeUsage::default()` (Inflate doesn't charge work).
 3. **Deflate** uses `deflate::core::compress_to_output` with `TDEFLFlush::Finish` on a
    compressor built by `create_comp_flags_from_zip_params(level, window_bits, 0)`: window
@@ -52,8 +53,9 @@ Status: implemented (#446)
    early"))`, `BadParam` is `Err(InvalidArgument("flate compressor parameters"))`.
 
 ## Persistence
-Not applicable (no state). Streams written by `Deflate` are standard zlib or deflate; the
-round trip through `Inflate` and CPython's `zlib` is tested (Tests).
+Not applicable (no state). Streams written by `Deflate` are standard zlib or deflate: the
+round trip through `Inflate` is tested, and two inputs' streams at every level and format were
+read back once by CPython's `zlib` and are pinned by fingerprint (Tests).
 
 ## Undo
 Not applicable.
@@ -139,7 +141,13 @@ copied.
     capacity ≤ cap, one below fails, for sizes 0, 1, 4095, 4096, 4097, 8193, 20 000, 65 537 and
     300 000 (inflate) and 0, 1, 5000, 70 000 and 300 000 (deflate), text and noise, both formats;
   - `inflate_capacity_is_bounded_by_the_output_when_the_cap_is_large`;
-  - `inflate_errors_map_to_their_variants`, `inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum`,
+  - `deflate_output_is_what_an_independent_inflater_read`: fingerprints of `Deflate`'s output
+    for 3000 bytes of text and 1000 of noise, both formats, all three levels, each stream
+    decoded once by CPython's `zlib` back to its input;
+  - `inflate_errors_map_to_their_variants` (a CM of 7 with a valid FCHECK, next to the same
+    header with CM 8), `inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum`
+    (including a truncated stream whose output equals the cap: truncated at caps 10, 11 and
+    1 MiB, over the cap at 9),
     `a_zero_cap_accepts_only_empty_output`, `compression_levels_differ`, `sizes_grow_within_the_cap`,
     `a_refused_charge_is_a_memory_limit`;
   - `the_fuzz_template_decodes_to_its_ops`: the fuzz template's streams decode to what a
