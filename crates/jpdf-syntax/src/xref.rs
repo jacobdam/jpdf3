@@ -134,7 +134,7 @@ impl<'a> XrefDocument<'a> {
     }
 
     /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
-    /// that charges no byte (a lexer error at the first byte) leaves both unchanged.
+    /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]
     pub(crate) fn read_state(&self) -> (usize, usize) {
         (self.budget.used(), self.spans.borrow().len())
