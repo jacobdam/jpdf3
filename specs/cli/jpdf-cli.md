@@ -85,27 +85,24 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   another object, bytes that fail to lex or parse at or after that offset, other bytes) is
   malformed: `expected 'xref'` at that offset (exit 2). A limit hit while reading that object
   (nesting depth, string bytes, the lexing budget) is reported as that limit, exit 2.
-- **A null value is no entry** (§7.3.7, #558). `Dict::get` skips an entry whose direct
-  value is `null`; with a duplicate key (§7.3.7 forbids them) it returns the first non-null
-  value. That is a tolerance (CONSTITUTION 17) that ADR 0021 point 7's list of the
-  tolerances on main misses; its task 1, which reads the reader for any the list misses, is
-  to record it in `specs/core/recovery.md` (P11). First wins was the rule before #558 too,
-  and since #558 a null before the values is skipped, so
-  `/Kids null /Kids [3 0 R] /Kids [3 0 R 4 0 R]` counts 1 page, where qpdf, mutool and
-  pdfinfo keep the last value and count 2 (#739 decides whether to follow them). Every reader
-  of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
+- **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
+  every entry has the direct value `null`. Keys are unique in a well-formed dictionary
+  (§7.3.7); with a duplicate key the first entry wins, null or not, as before #558, so no
+  caller accepts a duplicate it refused before (`/Kids null /Kids [3 0 R]` is still `page
+  tree /Kids is not an array`). qpdf, mutool and pdfinfo keep the last value instead (#739).
+  Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
   which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
   null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`. In a file with one
   trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
-  still `encrypted documents` (exit 3); the three engines keep the last value instead (#739).
-  Every trailer in the `/Prev` chain is checked, so an update's `/Encrypt null` doesn't clear
-  an older trailer's non-null `/Encrypt`: that file is still exit 3, though the three engines
-  open it as unencrypted (ADR 0022 point 5 reads the newest non-null `/Encrypt` once
-  encryption is read). An indirect `/Encrypt` is not resolved: any reference counts as present
-  (exit 3), even one to a free object, which the three engines open as unencrypted. Refusing
-  is the safer answer until encryption is read (M1, PLAN §8).
+  still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
+  integer` (exit 2). Every trailer in the `/Prev` chain is checked, so an update's
+  `/Encrypt null` doesn't clear an older trailer's non-null `/Encrypt`: that file is still
+  exit 3, though the three engines open it as unencrypted (ADR 0022 point 5 reads the newest
+  non-null `/Encrypt` once encryption is read). An indirect `/Encrypt` is not resolved: any
+  reference counts as present (exit 3), even one to a free object, which the three engines
+  open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). They are built so
   that a reader without cross-reference streams uses the table alone, and this engine does:
   `/XRefStm` is ignored, so objects listed only in the stream (in object streams) resolve to
@@ -323,25 +320,22 @@ Self-check (#77):
   Still passing: the "one uncached object at a time" order, which no test observes (review
   covers it).
   #558: these fail a test (checked by hand mutants before review): `Dict::get` returning a
-  null value (the code before #558); returning `None` when the first entry for the key is
-  null, without looking at later ones (`get_reads_a_null_value_as_no_entry` and the engine
-  tests `null_trailer_values_are_no_entry`, `null_values_in_update_trailers` and
-  `null_first_duplicate_reads_the_later_value`). The change adds no arithmetic and no
-  allocation: `get` is the same linear scan with one more comparison per entry. The `/Root`
-  reads of the stored trailer (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs)
-  see no null, since `fill_from` keeps none. The other callers of `Dict::get` (the catalog's
-  `/Pages`, a page tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answer a
-  single null entry as before, since none of them accepts a null; they change only for a
-  duplicate key whose first value is null, which now reads the later value
-  (`null_first_duplicate_reads_the_later_value`, one case per caller): a root
-  `/Kids null /Kids [3 0 R]` counts 1 page, where it was `page tree /Kids is not an array`; a
-  catalog `/Pages null /Pages 2 0 R` opens, where it was `catalog /Pages is not a reference`;
-  a kid `/Type null /Type /Pages` is `nested page trees` (exit 3), where it was read as an
-  untyped page; an untyped kid `/Kids null /Kids [4 0 R]` is `nested page trees` too, where
-  it was a page; `<< /Type null /Type /XRef >>` at `startxref` or at a `/Prev` offset is
-  `cross-reference streams` (exit 3), where it was `expected 'xref'` (exit 2; the `/Prev`
-  case in `only_an_xref_stream_object_at_prev_is_unsupported`). Each has a lone-null near
-  miss that answers as before.
+  lone null (the code before #558: `get_reads_a_null_value_as_no_entry`,
+  `null_trailer_values_are_no_entry`, `null_values_in_update_trailers`); skipping every null
+  and returning the first non-null value (round 1's rule, which accepted duplicates refused
+  before, S3.1: the unit test, `null_first_duplicate_reads_as_before`,
+  `null_values_in_update_trailers` and `only_an_xref_stream_object_at_prev_is_unsupported`);
+  returning `None` whenever the first entry is null, even with a non-null duplicate after it
+  (the unit test, `null_trailer_values_are_no_entry`'s `/Encrypt null /Encrypt 9 0 R` row,
+  `null_values_in_update_trailers`). The change adds no arithmetic and no allocation: `get`
+  is one linear scan over the entries, as before. The `/Root` reads of the stored trailer
+  (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs) see no null, since
+  `fill_from` keeps none. The other callers of `Dict::get` (the catalog's `/Pages`, a page
+  tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answer as before, for a
+  lone null since none of them accepts a null, and for a null-first duplicate since the
+  first entry still wins; `null_first_duplicate_reads_as_before` has one null-first row per
+  caller, and the `/Prev`-offset classification has one in
+  `only_an_xref_stream_object_at_prev_is_unsupported`.
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a

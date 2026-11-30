@@ -103,8 +103,8 @@ fn unsupported_structures_are_reported_as_unsupported() {
 }
 
 /// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
-/// duplicate key the first non-null value wins (#739), so an `/Encrypt` reference next to a
-/// null one is still refused.
+/// duplicate key the first entry wins as before #558, null or not (#739), so a null
+/// `/Encrypt` before a reference is still refused.
 #[test]
 fn null_trailer_values_are_no_entry() {
     let enc = Err(EngineError::Unsupported("encrypted documents"));
@@ -116,7 +116,8 @@ fn null_trailer_values_are_no_entry() {
         ("/Encrypt null", Ok(1)),
         ("/Prev null", Ok(1)),
         ("/Encrypt null /Prev null", Ok(1)),
-        // Near misses: a non-null value is still an entry.
+        ("/Encrypt null /Encrypt null", Ok(1)),
+        // Near misses: a non-null value is still an entry, and a duplicate reads as before.
         ("/Encrypt << >>", enc.clone()),
         ("/Encrypt null /Encrypt 9 0 R", enc.clone()),
         ("/Encrypt 9 0 R /Encrypt null", enc),
@@ -135,10 +136,11 @@ fn null_trailer_values_are_no_entry() {
     }
 }
 
-/// #558: outside the trailer, a duplicate key whose first value is null reads the later value
-/// (the first non-null one, #739); a lone null `/Kids` is still not an array.
+/// #558 (S3.1): outside the trailer, a duplicate key whose first value is null reads as it did
+/// before #558 (the null), so no caller accepts a duplicate it refused before. Each caller of
+/// `Dict::get` gets one such row; qpdf, mutool and pdfinfo keep the last value instead (#739).
 #[test]
-fn null_first_duplicate_reads_the_later_value() {
+fn null_first_duplicate_reads_as_before() {
     let tree = |kids: &str| {
         [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -147,80 +149,42 @@ fn null_first_duplicate_reads_the_later_value() {
         ]
     };
     let (dup, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null /Kids [3 0 R]"), "");
-    assert_eq!(open(&dup), Ok(1));
-    // Two non-null values after a null: the first of them wins, a listed tolerance (S1.1;
-    // qpdf, mutool and pdfinfo keep the last and count 2, #739).
-    let (three, _) = build(
-        b"%PDF-1.7\n",
-        1,
-        &tree("/Kids null /Kids [3 0 R] /Kids [3 0 R 4 0 R]"),
-        "",
-    );
-    assert_eq!(open(&three), Ok(1));
-    let (lone, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null"), "");
     assert_eq!(
-        open(&lone),
+        open(&dup),
         Err(EngineError::Malformed {
             what: "page tree /Kids is not an array",
             offset: None,
         })
     );
-    // The catalog's /Pages: a lone null is no reference, a later one is read.
-    let catalog = |pages: &str| {
-        [
-            format!("<< /Type /Catalog {pages} >>"),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R >>".to_string(),
-        ]
-    };
-    let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog("/Pages null /Pages 2 0 R"), "");
-    assert_eq!(open(&dup), Ok(1));
-    let (lone, _) = build(b"%PDF-1.7\n", 1, &catalog("/Pages null"), "");
+    let catalog = [
+        "<< /Type /Catalog /Pages null /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R >>".to_string(),
+    ];
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog, "");
     assert_eq!(
-        open(&lone),
+        open(&dup),
         Err(EngineError::Malformed {
             what: "catalog /Pages is not a reference",
             offset: None,
         })
     );
-    // A kid's /Type: the later /Pages makes it an intermediate node; a lone null leaves it
-    // untyped, so without /Kids it is a page.
-    let kid = |ty: &str| {
+    // A kid's /Type and an untyped kid's /Kids: the null leaves the kid an untyped page.
+    let kid = |entries: &str| {
         [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!("<< {ty} /Parent 2 0 R >>"),
+            format!("<< {entries} /Parent 2 0 R >>"),
         ]
     };
-    let (dup, _) = build(b"%PDF-1.7\n", 1, &kid("/Type null /Type /Pages"), "");
+    for entries in ["/Type null /Type /Pages", "/Kids null /Kids [4 0 R]"] {
+        let (dup, _) = build(b"%PDF-1.7\n", 1, &kid(entries), "");
+        assert_eq!(open(&dup), Ok(1), "{entries}");
+    }
+    // The object at startxref is not a cross-reference stream.
+    let at_startxref = b"%PDF-1.7\n1 0 obj << /Type null /Type /XRef /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n";
     assert_eq!(
-        open(&dup),
-        Err(EngineError::Unsupported("nested page trees"))
-    );
-    let (lone, _) = build(b"%PDF-1.7\n", 1, &kid("/Type null"), "");
-    assert_eq!(open(&lone), Ok(1));
-    // An untyped kid's /Kids (S2.1): a later non-null value makes it an intermediate node; a
-    // lone null leaves it a page.
-    let (dup, _) = build(b"%PDF-1.7\n", 1, &kid("/Kids null /Kids [4 0 R]"), "");
-    assert_eq!(
-        open(&dup),
-        Err(EngineError::Unsupported("nested page trees"))
-    );
-    let (lone, _) = build(b"%PDF-1.7\n", 1, &kid("/Kids null"), "");
-    assert_eq!(open(&lone), Ok(1));
-    // The object at startxref: a later /XRef makes it a cross-reference stream.
-    let at_startxref = |ty: &str| {
-        format!(
-            "%PDF-1.7\n1 0 obj << {ty} /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n"
-        )
-        .into_bytes()
-    };
-    assert_eq!(
-        open(&at_startxref("/Type null /Type /XRef")),
-        Err(EngineError::Unsupported("cross-reference streams"))
-    );
-    assert_eq!(
-        open(&at_startxref("/Type null")),
+        open(at_startxref),
         Err(EngineError::Malformed {
             what: "expected 'xref'",
             offset: Some(9),
@@ -229,7 +193,7 @@ fn null_first_duplicate_reads_the_later_value() {
 }
 
 /// #558: an older trailer's `/Encrypt null` and the newest trailer's `/Prev null` are no entry
-/// either, while a non-null `/Prev` after a null one is followed.
+/// either; a null `/Prev` before a non-null one reads as before #558 (not an integer).
 #[test]
 fn null_values_in_update_trailers() {
     let (base, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt null");
@@ -252,9 +216,13 @@ fn null_values_in_update_trailers() {
     };
     let update = |trailer: &str| update_of(&base, trailer);
     // The older section is read: its /Root makes the update's /Pages count 2 pages.
+    assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
     assert_eq!(
-        open(&update(&format!("/Prev null /Prev {first_xref}"))),
-        Ok(2)
+        open(&update(&format!("/Prev null /Prev {first_xref}"))).map_err(|e| match e {
+            EngineError::Malformed { what, .. } => what,
+            other => panic!("{other:?}"),
+        }),
+        Err("/Prev is not an integer")
     );
     assert_eq!(
         open(&update(&format!("/Prev {first_xref} /Prev null"))),

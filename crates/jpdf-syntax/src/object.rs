@@ -14,17 +14,25 @@ pub struct Dict(pub Vec<(Vec<u8>, Object)>);
 
 impl Dict {
     /// The value of `key`, or `None` if the dictionary has no entry for it. ISO 32000-2 §7.3.7:
-    /// an entry whose value is `null` is the same as no entry, so it is skipped (#558). Keys
-    /// are unique in a well-formed dictionary; with duplicates, the first non-null value wins
-    /// (qpdf, mutool and pdfinfo keep the last one instead, #739).
+    /// an entry whose value is `null` is the same as no entry, so a key whose every entry is
+    /// null has none (#558). Keys are unique in a well-formed dictionary; with duplicates the
+    /// first entry wins, as before #558, null or not: `/K null /K 1` returns the null, so no
+    /// caller reads a duplicate it didn't read before (qpdf, mutool and pdfinfo keep the last
+    /// value instead, #739).
     ///
     /// A value that is a reference is returned as it is: a reference to a null object is
     /// still an entry here, and a caller that resolves it decides what null means there.
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
-        self.0
+        let mut values = self
+            .0
             .iter()
-            .find(|(k, v)| k.as_slice() == key && !matches!(v, Object::Null))
-            .map(|(_, v)| v)
+            .filter(|(k, _)| k.as_slice() == key)
+            .map(|(_, v)| v);
+        let first = values.next()?;
+        if matches!(first, Object::Null) && values.all(|v| matches!(v, Object::Null)) {
+            return None;
+        }
+        Some(first)
     }
 }
 
@@ -93,22 +101,25 @@ mod tests {
         )
     }
 
-    /// #558, ISO 32000-2 §7.3.7: a null value is no entry; with duplicates the first non-null
-    /// value wins (#739).
+    /// #558, ISO 32000-2 §7.3.7: a key whose every entry is null has no entry; otherwise the
+    /// first entry wins, null or not, as before #558 (#739).
     #[test]
     fn get_reads_a_null_value_as_no_entry() {
-        let (one, two) = (Object::Integer(1), Object::Integer(2));
+        let (one, two, null) = (Object::Integer(1), Object::Integer(2), Object::Null);
         let cases = [
             (dict(&[]), None),
-            (dict(&[("K", Object::Null)]), None),
-            (dict(&[("K", Object::Null), ("K", Object::Null)]), None),
+            (dict(&[("K", null.clone())]), None),
+            (dict(&[("K", null.clone()), ("K", null.clone())]), None),
             (dict(&[("K", one.clone())]), Some(&one)),
-            (dict(&[("K", Object::Null), ("K", one.clone())]), Some(&one)),
-            (dict(&[("K", one.clone()), ("K", Object::Null)]), Some(&one)),
+            (
+                dict(&[("K", null.clone()), ("K", one.clone())]),
+                Some(&null),
+            ),
+            (dict(&[("K", one.clone()), ("K", null.clone())]), Some(&one)),
             (dict(&[("K", one.clone()), ("K", two.clone())]), Some(&one)),
             (
-                dict(&[("K", Object::Null), ("K", one.clone()), ("K", two.clone())]),
-                Some(&one),
+                dict(&[("K", null.clone()), ("K", null.clone()), ("K", one.clone())]),
+                Some(&null),
             ),
             // Another key's value, null or not, is not this key's.
             (dict(&[("L", one.clone()), ("K", Object::Null)]), None),

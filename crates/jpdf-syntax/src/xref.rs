@@ -1220,11 +1220,11 @@ mod tests {
             (&b"12 (abc\n"[..], malformed("expected 'xref'", 9)),
             // Whitespace first: the answer names the section offset, not the token's (S4.4).
             (&b"  (abc\n"[..], malformed("expected 'xref'", 9)),
-            // #558 (S2.2): a null /Type is no entry, so a later /XRef decides; alone it is not
-            // a cross-reference stream.
+            // #558 (S2.2, S3.1): a lone null /Type is no entry, and a null before /XRef reads
+            // as before #558 (the null), so neither is a cross-reference stream.
             (
                 &b"1 0 obj << /Type null /Type /XRef /Size 1 >> stream\n"[..],
-                SyntaxError::Unsupported("cross-reference streams"),
+                malformed("expected 'xref'", 9),
             ),
             (
                 &b"1 0 obj << /Type null /Size 1 >> stream\n"[..],
