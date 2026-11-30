@@ -825,7 +825,9 @@ mod tests {
 
     /// The per-stream output cap a backend gets at the defaults (#543): exactly 128 MiB however
     /// much the document may still produce, and the document's remainder when that is smaller
-    /// (one byte under the cap). Backends enforce `max_output_bytes` (`conformance::flate`).
+    /// (one byte under the cap). This checks how the cap is derived, not how it is enforced:
+    /// `conformance::flate` checks that backends enforce `max_output_bytes` exactly, at its own
+    /// smaller caps.
     #[test]
     fn default_stream_output_cap_is_exact() {
         const CAP: usize = 128 << 20;

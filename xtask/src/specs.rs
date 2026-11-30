@@ -893,17 +893,17 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../target/scratch/xtask-specs-limit")
             .join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
         let limit = usize::try_from(MAX_FILE_BYTES).unwrap();
         assert_eq!(limit, 1 << 20);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
         let at = dir.join("at.md");
         let over = dir.join("over.md");
         // A distinct last byte, so a read that drops or replaces it fails.
         let mut text = vec![b'x'; limit];
         text[limit - 1] = b'z';
         let written = fs::write(&at, &text).and_then(|()| fs::write(&over, vec![b'x'; limit + 1]));
-        // Both reads run before any assertion, so the directory is removed either way.
+        // The directory is removed after both reads and before any assertion on them.
         let (got_at, got_over) = (read_text(&at), read_text(&over));
         let _ = fs::remove_dir_all(&dir);
         written.unwrap();
