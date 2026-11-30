@@ -15,15 +15,15 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
 1. **One module, `crates/jpdf-syntax/src/mem.rs`,** holds the crate's charging path: thin
    wrappers over the meter's helpers (`push`, `with_capacity`, `extend_from_slice`, `arc`,
    `btree_insert`, `hash_insert`, `admit`, `checkpoint`). The meter is `jpdf_mem::global()`.
-   The crate's own unit tests use one `Meter` per test thread instead (item 7); every other
-   line of the module is the same in both builds.
+   The crate's own unit tests use one `Meter` per test thread instead (item 7); every charging
+   wrapper is the same in both builds.
 2. **The error.** Every `MemError` (`SoftCap`, `Alloc`, `Overflow`) becomes
    `SyntaxError::LimitExceeded("memory")`, whose text is `limit exceeded: memory`. jpdf-cos and
    jpdf-engine pass a `LimitExceeded` through unchanged, so `jpdf-cli` prints
    `jpdf-cli: limit exceeded: memory` and exits 2 (ADR 0017 §2) once a gauge can refuse.
 3. **Checkpoints.** The lexing budget's check (`LexBudget::check`) is also the memory
    checkpoint: after the lexing budget passes, it calls `jpdf_mem::checkpoint()`. That check
-   runs before every byte of every scanning loop (whitespace, comments, regular runs, names,
+   runs once per byte of every scanning loop (whitespace, comments, regular runs, names,
    literal and hexadecimal strings) and before every token (`next_token`), so it is the
    checkpoint of each input loop of the crate: an array's or dictionary's items, an xref
    section's rows, the `/Prev` chain (each section starts with a token), and the reference
@@ -107,8 +107,13 @@ the parser, whenever the meter refuses a charge or a checkpoint. No new variant,
   - A copy of input-sized data through `Clone`, `ToOwned`, `From`/`Into` or `Extend`, which
     neither the counter nor the lint sees (ADR 0017 §3). The crate's non-test code has none
     (the `Arc::clone` of a cached object copies a pointer); new ones are a P8 reviewer check.
-  - A checkpoint that reads the gauge but ignores its answer: the sweep fails it (a refusal at
-    a checkpoint read must end the run).
+  - A checkpoint, or a helper's admission, that reads the gauge but ignores its answer: the
+    sweep fails it, since it refuses one read at a time and the run must end at that read.
+    A swallowed error of a `push` into spare capacity changes nothing (that push reads no
+    gauge and can't be refused), so no test can see it.
+  - A sort whose admission is dropped before the sort runs (spec item 4, "held for the sort"):
+    the fake gauge counts nothing during the sort, so no test sees when the reservation ends
+    until task 7's allocator counts the scratch. This is a P8 reviewer check.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
   task 7), the scratch the sort really takes (only its bound is admitted), and the B-tree and
   hash-table estimates (memory-charging item 5): the measurement of ADR 0017 task 8 covers them.
@@ -136,9 +141,10 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   give at least 2000 more gauge reads, though the buffers grow only about 11 more times.
 - `a_refusal_at_any_check_is_the_memory_limit`: a file with two sections, free, missing and
   other-generation objects, strings with escapes, hexadecimal strings, names, arrays,
-  dictionaries and references; refused from each gauge read in turn, the open or a resolve fails
-  with the memory error; refused again, the same resolve fails the same way; lifted, every
-  object resolves to the unrestricted run's value and the cache holds the same bytes.
+  dictionaries and references (an unknown escape at the byte that grows its buffer); each gauge
+  read refused in turn, alone, the open or the resolve making it fails with the memory error and
+  reads the gauge no more; refused at every read, the same resolve fails the same way; lifted,
+  every object resolves to the unrestricted run's value and the cache holds the same bytes.
 - `every_allocation_site_is_a_charge`: the charge count of an open (22, listed term by term),
   a resolve (6), a cached resolve (0), a free, a missing and an other-generation object (1
   each), and of one parse per decoded-byte path (literal, escapes, CR LF, nested parentheses,

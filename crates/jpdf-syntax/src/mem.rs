@@ -26,8 +26,7 @@ fn meter() -> &'static Meter<'static> {
 
 /// Unit tests get one meter per test thread, so a fake gauge installed by one test (once per
 /// meter, `jpdf-mem` item 1) never sees another test's reservations
-/// (specs/core/syntax-memory.md, Tests). Every other line of this module is the same in both
-/// builds.
+/// (specs/core/syntax-memory.md, Tests). Every charging wrapper is the same in both builds.
 #[cfg(test)]
 pub(crate) fn meter() -> &'static Meter<'static> {
     thread_local! {

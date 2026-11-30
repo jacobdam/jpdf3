@@ -275,7 +275,7 @@ fn every_input_loop_checkpoints() {
 /// escapes, hex strings, names, arrays, dictionaries and references: every charging site of
 /// the crate.
 fn every_site() -> (Vec<u8>, u32) {
-    let first = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /K [1 2.5 (a\\n\\101b) <414> /N#20x] >>\nendobj\n".to_vec();
+    let first = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /K [1 2.5 (a\\n\\101\\tbcde\\qb) <414> /N#20x] >>\nendobj\n".to_vec();
     let mut data = first.clone();
     let xref1 = data.len();
     data.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
