@@ -898,13 +898,18 @@ mod tests {
         let limit = usize::try_from(MAX_FILE_BYTES).unwrap();
         assert_eq!(limit, 1 << 20);
         let at = dir.join("at.md");
-        fs::write(&at, vec![b'x'; limit]).unwrap();
-        assert_eq!(read_text(&at).unwrap().len(), limit);
         let over = dir.join("over.md");
-        fs::write(&over, vec![b'x'; limit + 1]).unwrap();
-        let e = read_text(&over).unwrap_err();
+        let written = fs::write(&at, vec![b'x'; limit])
+            .and_then(|()| fs::write(&over, vec![b'x'; limit + 1]));
+        // Both reads run before any assertion, so the directory is removed either way.
+        let (got_at, got_over) = (read_text(&at), read_text(&over));
         let _ = fs::remove_dir_all(&dir);
-        assert_eq!(e, "file is 1048577 bytes, above the 1048576-byte limit");
+        written.unwrap();
+        assert_eq!(got_at.map(|s| s.len()), Ok(limit));
+        assert_eq!(
+            got_over.map(|s| s.len()),
+            Err("file is 1048577 bytes, above the 1048576-byte limit".to_owned())
+        );
     }
 
     fn req() -> Vec<String> {
