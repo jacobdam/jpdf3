@@ -139,8 +139,8 @@ escapes and is still left in the message, except `"`, `'` and `\` (line breaks, 
 characters, U+2028/U+2029, format characters such as U+202E), so an OS error text or a message
 that forgets the quoting can't print a second line or a terminal escape sequence. No message
 shows a flag's value (passwords included): a value given as its own argument is never echoed,
-and a `--name=value` argument is named only up to its first `=` (its `{:?}` form cut there,
-so the name keeps its escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
+and a `--name=value` argument is named only up to its first `=` (only the name is formatted,
+so the value is never copied, and the name keeps its `{:?}` escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
 not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
 `unknown command "--password=…"`). Other arguments are shown in full.
 
@@ -284,7 +284,7 @@ Self-check (#77):
   `user_text_with_a_line_break_stays_on_one_line` (LF, CR and U+2028 in each); a line writer
   that skips the escaping, or misses control characters or U+2028/U+2029, fails
   `report_escapes_line_breaks_and_control_characters`. Showing a `--name=value` argument in
-  full in the unknown-flag or the not-valid-UTF-8 message fails
+  full in the unknown-flag, the not-valid-UTF-8 or the unknown-command message fails
   `a_flag_value_after_equals_is_never_shown`.
   String room (#113): dropping the whole-token check, or making it off by one either way,
   fails the two `string_room_*` tests (each token kind at the limit and one past; the strict
@@ -365,7 +365,8 @@ holds at most one uncached parsed object.
   exit 2 at once with "not a regular file"; a missing file, an unknown flag and a directory
   whose name holds LF, CR or U+2028 each print exactly one stderr line with the text quoted
   and escaped (#557); `--password=<marker>` (and the other password flags, and a non-UTF-8
-  value after `=`, `--p12=` and `--out=`, and `--password=` before the command) never shows the
+  value after `=`, `--p12=` and `--out=`, and `--password=`, `--p12-password=` and a non-UTF-8 `--password=`
+  value before the command) never shows the
   marker, which holds a second `=`, on stderr; a byte that is not UTF-8 before the `=` stays
   `\xFF`; a missing path with a `0xFF` byte and an
   LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.

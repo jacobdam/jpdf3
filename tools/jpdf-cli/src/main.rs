@@ -154,16 +154,37 @@ impl fmt::Display for OneLine<'_> {
     }
 }
 
-/// How a flag argument is named in a message: its `{:?}` form cut after the first `=`, so a
-/// `--name=value` form never shows the value, which may be a password (P12). No escape that
-/// `{:?}` writes holds a `=`, so the first `=` of that form is the argument's first `=`, and the
-/// name keeps its escapes (`\xFF` for a byte that is not UTF-8).
+/// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
+/// never shows the value, which may be a password (P12). Only the name is formatted (the value
+/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8).
 fn flag_shown(arg: &OsStr) -> String {
-    let shown = format!("{arg:?}");
-    match shown.find('=').and_then(|i| shown.get(..i)) {
-        Some(name) => format!("{name}=…\""),
-        None => shown,
+    let bytes = arg.as_encoded_bytes();
+    match bytes
+        .iter()
+        .position(|&b| b == b'=')
+        .and_then(|i| bytes.get(..i))
+    {
+        Some(name) => {
+            let mut shown = debug_bytes(name);
+            shown.pop(); // the closing quote
+            shown.push_str("=…\"");
+            shown
+        }
+        None => format!("{arg:?}"),
     }
+}
+
+/// `{:?}` of a byte prefix of an argument.
+#[cfg(unix)]
+fn debug_bytes(bytes: &[u8]) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    format!("{:?}", OsStr::from_bytes(bytes))
+}
+
+/// `{:?}` of a byte prefix of an argument (bad bytes replaced where `OsStr` can't be rebuilt).
+#[cfg(not(unix))]
+fn debug_bytes(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
 }
 
 fn run(args: &[OsString]) -> Result<(), Failure> {

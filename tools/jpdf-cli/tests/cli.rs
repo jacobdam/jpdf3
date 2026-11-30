@@ -472,6 +472,30 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         "{err}"
     );
     assert!(!err.contains(marker), "{err}");
+    // The same before the command for another flag and for a value that is not UTF-8 (S3.1 of
+    // PR #737).
+    let p12 = format!("--p12-password={marker}");
+    let mut bad_first = format!("--password={marker}").into_bytes();
+    bad_first.push(0xff);
+    for (first, cmd, name) in [
+        (OsStr::new(&p12), "sign", "--p12-password"),
+        (OsStr::from_bytes(&bad_first), "info", "--password"),
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+            .arg(first)
+            .arg(cmd)
+            .arg(&pdf)
+            .output()?;
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(code(&o), Some(2), "{err}");
+        assert!(o.stdout.is_empty(), "{o:?}");
+        assert_eq!(
+            err,
+            format!(
+                "jpdf-cli: unknown command \"{name}=…\"; usage: jpdf-cli <info|render|text|annotate|rewrite|encrypt|fill|redact|sign|verify-signatures> FILE [--flag VALUE]... (see ops/judge/CONTRACT.md)\n"
+            )
+        );
+    }
     // A first argument without `--` is shown in full, `=` included.
     let o = cli(&["in=fo", pdf.to_str().unwrap()])?;
     assert!(
