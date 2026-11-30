@@ -8,8 +8,9 @@ Status: implemented
 ## Behavior
 `cargo xtask next-session [--from DIR]` decides what the session does (`--outcome noop` only
 logs an outcome, Persistence), so sessions stop picking their own work from prose (ADR 0011
-§2). Task 1a (#242) added precedence steps 1–5 (TICK rules a–f); task 1b part 1 (#273) added steps 7 (rules g, h) and 10 (rule i) and the interim
-product-merge counter (ADR 0011 §3); part 2 (#243) adds step 11 (Planner or idle), which
+§2). Task 1a (#242) added precedence steps 1–5 (TICK rules a–f); task 1b part 1 (#273)
+added steps 7 (rules g, h) and 10 (rule i) and the interim product-merge counter
+(ADR 0011 §3); part 2 (#243) adds step 11 (Planner or idle), which
 replaces the `legacy` exit, and reads the `Session:` records of ADR 0011 §3. Task 3 part 2
 (#275) adds step 6 (Design: technical) and takes `needs-design` PRs out of step 3. Task 2 part 1 (#244) adds step 8's Planner triggers (a milestone with no plan, 7
 days without a Planner run) and widens `records.txt` to 7 days. Task 2 part 2 (#288) adds the
@@ -800,8 +801,9 @@ one line to the same file, never rewriting an earlier one:
 When the file ends inside a line (a cut write; its last byte is read apart from the tail, so
 this holds when the tail read fails or a line longer than the tail leaves it empty, PR #713
 R1.3), a newline goes first, so the outcome stays a line of its own. The command prints the
-line it wrote on stdout and exits 0; a line that can't be written prints `xtask: next-session: warning: pick log not written: <reason>`,
-nothing on stdout, and still exits 0 (best effort, like the pick line). Readers: the repeat
+line it wrote on stdout and exits 0; a line that can't be written prints
+`xtask: next-session: warning: pick log not written: <reason>`, nothing on stdout,
+and still exits 0 (best effort, like the pick line). Readers: the repeat
 alarm (input 24) reads only exit-0 lines, so an outcome line is no pick to it, between two
 picks or alone; `cargo xtask metrics`' session join (#482, open) is to count a pick that a
 `noop` line closes and no journal entry joins as its own class, not as unknown. Which pick a
@@ -1514,8 +1516,9 @@ of inputs where no step before 11 applies (→ `planner`):
   `--from`; `status`'s `parse` rejects the flag); `log_outcome_at` in a fresh repository (no
   log yet: an empty third field; after a pick line: its time; after a line longer than the
   tail with no newline: a leading newline and an empty third field; a clock error and
-  `ops/state` as a file: empty stdout, the log unchanged); `now_secs` reads the real clock (a value from
-  2026 to 2100, so a constant fails); `outcome::closes` (the newest pick line, exit 1
+  `ops/state` as a file: empty stdout, the log unchanged); `now_secs` reads the real clock
+  (a value from 2026 to 2100, so a constant fails);
+  `outcome::closes` (the newest pick line, exit 1
   and 2 lines included, an outcome line after it passed over, a partial last line; nothing
   for an empty log, outcome lines only, code `3`, `00` or empty, a bad time, one field) and
   `outcome::line` (with and without a pick, no log, a file ending inside a line with and
