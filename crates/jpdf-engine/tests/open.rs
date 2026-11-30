@@ -762,3 +762,218 @@ fn hybrid_file_is_read_through_its_table() {
         })
     );
 }
+
+/// `Malformed` with no offset, as the page-tree walk reports it.
+fn malformed(what: &'static str) -> Result<usize, EngineError> {
+    Err(EngineError::Malformed { what, offset: None })
+}
+
+/// Opens a file whose objects are `objs`, numbered from 1, `/Root 1 0 R`.
+fn open_objects(objs: &[&str]) -> Result<usize, EngineError> {
+    open(&build(b"%PDF-1.7\n", 1, objs, "").0)
+}
+
+const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R >>";
+const PAGE: &str = "<< /Type /Page /Parent 2 0 R >>";
+
+/// #555: the page tree root's `/Kids` may be an indirect array (ISO 32000-2 §7.3.10, §7.7.3.2
+/// Table 30), resolved one hop; what it resolves to is checked like a direct `/Kids`.
+#[test]
+fn indirect_kids_array_is_resolved() {
+    let with_kids = |kids: &str| {
+        open_objects(&[
+            CATALOG,
+            "<< /Type /Pages /Kids 4 0 R /Count 1 >>",
+            PAGE,
+            kids,
+        ])
+    };
+    assert_eq!(with_kids("[3 0 R]"), Ok(1));
+    assert_eq!(with_kids("[]"), Ok(0));
+    assert_eq!(
+        with_kids("[3 0 R 3 0 R]"),
+        malformed("page tree node appears twice")
+    );
+    assert_eq!(
+        with_kids("[2 0 R]"),
+        malformed("page tree node appears twice")
+    );
+    assert_eq!(
+        with_kids("[3]"),
+        malformed("page tree kid is not a reference")
+    );
+    // One hop: an object whose value is a reference to the array is not followed again.
+    for not_array in ["5", "null", "<< /Kids [3 0 R] >>", "5 0 R"] {
+        assert_eq!(
+            open_objects(&[
+                CATALOG,
+                "<< /Type /Pages /Kids 4 0 R /Count 1 >>",
+                PAGE,
+                not_array,
+                "[3 0 R]",
+            ]),
+            malformed("page tree /Kids is not an array"),
+            "{not_array}"
+        );
+    }
+    // A reference to a missing object is null (§7.3.10).
+    assert_eq!(
+        open_objects(&[CATALOG, "<< /Type /Pages /Kids 9 0 R /Count 1 >>", PAGE]),
+        malformed("page tree /Kids is not an array")
+    );
+    // `max_pages` holds for the resolved array: at the limit it opens, one past it doesn't.
+    let (pdf, _) = build(
+        b"%PDF-1.7\n",
+        1,
+        &[
+            CATALOG,
+            "<< /Type /Pages /Kids 5 0 R /Count 2 >>",
+            PAGE,
+            PAGE,
+            "[3 0 R 4 0 R]",
+        ],
+        "",
+    );
+    let with_max = |max_pages| {
+        let limits = Limits {
+            max_pages,
+            ..Limits::default()
+        };
+        Document::open(&pdf, &limits).map(|d| d.page_count())
+    };
+    assert_eq!(with_max(2), Ok(2));
+    assert_eq!(with_max(1), Err(EngineError::LimitExceeded("pages")));
+}
+
+/// #555: a kid's `/Type` may be indirect, resolved one hop; its `/Kids` is resolved only when
+/// the type is inferred from the shape (#78), and a reference to null is no entry (§7.3.7).
+#[test]
+fn indirect_kid_entries_are_resolved() {
+    let with_kid = |kid: &str, obj4: &str| {
+        open_objects(&[
+            CATALOG,
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            kid,
+            obj4,
+            "/Pages",
+            "<< /Type /Page /Parent 3 0 R >>",
+        ])
+    };
+    let typed = "<< /Type 4 0 R /Parent 2 0 R >>";
+    assert_eq!(with_kid(typed, "/Page"), Ok(1));
+    assert_eq!(
+        with_kid(typed, "/Pages"),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+    assert_eq!(
+        with_kid(typed, "/Foo"),
+        malformed("page tree kid has no valid /Type")
+    );
+    // An indirect /Page wins over /Kids, as a direct one does.
+    assert_eq!(with_kid("<< /Type 4 0 R /Kids [6 0 R] >>", "/Page"), Ok(1));
+    // Not a name (a string, null, a reference, one hop only): inferred from the shape.
+    for not_name in ["(Page)", "null", "5 0 R"] {
+        assert_eq!(with_kid(typed, not_name), Ok(1), "{not_name}");
+        assert_eq!(
+            with_kid("<< /Type 4 0 R /Kids [6 0 R] >>", not_name),
+            Err(EngineError::Unsupported("nested page trees")),
+            "{not_name}"
+        );
+    }
+    assert_eq!(with_kid("<< /Type 9 0 R /Parent 2 0 R >>", "null"), Ok(1));
+    // An untyped kid's indirect /Kids: null (or missing) is a page, anything else a node.
+    let kids4 = "<< /Parent 2 0 R /Kids 4 0 R >>";
+    assert_eq!(with_kid(kids4, "null"), Ok(1));
+    assert_eq!(with_kid("<< /Parent 2 0 R /Kids 9 0 R >>", "null"), Ok(1));
+    assert_eq!(
+        with_kid(kids4, "[6 0 R]"),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+    assert_eq!(
+        with_kid(kids4, "5"),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+}
+
+/// #555: the catalog is never a page tree node (§7.7.2), and the page tree root's `/Type`, when
+/// it is a name, must be `/Pages` (§7.7.3.2). A catalog `/Type` is not checked: qpdf, mutool and
+/// pdfinfo all open a catalog typed `/Foo` or untyped.
+#[test]
+fn catalog_and_page_tree_root_are_checked() {
+    // The issue's cases.
+    assert_eq!(
+        open_objects(&["<< /Type /Page /Pages 1 0 R /Kids [] >>"]),
+        malformed("catalog is its own page tree root")
+    );
+    assert_eq!(
+        open_objects(&["<< /Pages 1 0 R /Kids [2 0 R] >>", PAGE]),
+        malformed("catalog is its own page tree root")
+    );
+    assert_eq!(
+        open_objects(&["<< /Pages 2 0 R >>", "<< /Kids [1 0 R] >>"]),
+        malformed("page tree kid is the catalog")
+    );
+    assert_eq!(
+        open_objects(&[
+            CATALOG,
+            "<< /Type /Pages /Kids [3 0 R 1 0 R] /Count 2 >>",
+            PAGE
+        ]),
+        malformed("page tree kid is the catalog")
+    );
+    let with_root = |root: &str, obj4: &str| open_objects(&[CATALOG, root, PAGE, obj4]);
+    for wrong in ["/Page", "/Foo", "/Catalog", "/pages"] {
+        let root = format!("<< /Type {wrong} /Kids [3 0 R] /Count 1 >>");
+        assert_eq!(
+            with_root(&root, "null"),
+            malformed("page tree root has no valid /Type"),
+            "{wrong}"
+        );
+        assert_eq!(
+            with_root("<< /Type 4 0 R /Kids [3 0 R] >>", wrong),
+            malformed("page tree root has no valid /Type"),
+            "indirect {wrong}"
+        );
+    }
+    // A /Pages name, a missing /Type or one that is not a name: the root has /Kids, so it is
+    // read as /Pages (#78's rule). Indirect values are resolved one hop.
+    for root in [
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Kids [3 0 R] /Count 1 >>",
+        "<< /Type (Page) /Kids [3 0 R] >>",
+        "<< /Type 4 0 R /Kids [3 0 R] >>",
+        "<< /Type 9 0 R /Kids [3 0 R] >>",
+    ] {
+        assert_eq!(with_root(root, "/Pages"), Ok(1), "{root}");
+    }
+    assert_eq!(
+        with_root("<< /Type 4 0 R /Kids [3 0 R] >>", "(Pages)"),
+        Ok(1)
+    );
+    // The root's /Type is checked before an indirect /Kids is resolved.
+    assert_eq!(
+        with_root("<< /Type /Page /Kids 4 0 R >>", "5"),
+        malformed("page tree root has no valid /Type")
+    );
+    // A catalog /Type is not checked (read leniently, as the reference engines do).
+    for catalog in ["<< /Pages 2 0 R >>", "<< /Type /Foo /Pages 2 0 R >>"] {
+        assert_eq!(
+            open_objects(&[catalog, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", PAGE]),
+            Ok(1),
+            "{catalog}"
+        );
+    }
+}
+
+/// Audit 0007 AC.5's near misses, pinned: an untyped kid without `/Kids` is a page (#78), so an
+/// empty dictionary or one with another `/Subtype` counts, as qpdf counts it.
+#[test]
+fn untyped_kid_without_kids_counts_as_a_page() {
+    for kid in ["<< >>", "<< /Subtype /Link >>"] {
+        assert_eq!(
+            open_objects(&[CATALOG, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", kid]),
+            Ok(1),
+            "{kid}"
+        );
+    }
+}
