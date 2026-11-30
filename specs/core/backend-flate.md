@@ -42,11 +42,15 @@ Status: implemented (#446)
    `HasMoreOutput`. Without it, a Huffman block cut short is `FailedCannotMakeProgress`, but a
    stored block cut short still reports `HasMoreOutput` on a full buffer (it checks for room
    before input). So when `HasMoreOutput` comes at the cap, the adapter runs a clone of the
-   decoder state on a 32 KiB ring copy of the last decoded bytes (miniz_oxide's wrapping mode)
-   with the rest of the input: if that writes a byte, the output really passes the cap
-   (`LimitExceeded`); if not, its status is the answer (`Truncated` for a cut stored block,
+   decoder state, with the rest of the input, on a one-byte output slot on the stack
+   (miniz_oxide's wrapping mode): a written byte (a literal, or the next byte of a copy the
+   full buffer cut off, which miniz_oxide resumes in its copy state whatever the distance)
+   means output past the cap (`LimitExceeded`), and so does a `Failed` probe, defensively (no
+   test input reaches it); otherwise its status is the answer (`Truncated` for a cut stored block,
    `Complete` for a stream that ends exactly at the cap). A truncated stream whose decoded
-   bytes equal the cap is therefore `Ok(Truncated)`.
+   bytes equal the cap is therefore `Ok(Truncated)`. The probe decodes at most one byte past
+   the cap and allocates nothing. A stream that is corrupt right after the cap is
+   `LimitExceeded`, not `Malformed` (both are errors).
    `usage` is `DecodeUsage::default()` (Inflate doesn't charge work).
 3. **Deflate** uses `deflate::core::compress_to_output` with `TDEFLFlush::Finish` on a
    compressor built by `create_comp_flags_from_zip_params(level, window_bits, 0)`: window
@@ -94,9 +98,8 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   compressor's heap for deflate (below). Output is not reserved up front, which would charge
   the cap for every small stream.
 - **Working memory** is a constant: the decompressor's 10 504 bytes of state are on the stack
-  (miniz_oxide 0.8.9, 64-bit, twice while the at-cap probe runs on a clone) and `decompress`
-  allocates nothing; the probe's 32 KiB ring is charged through `jpdf_mem::try_filled` and
-  dropped before the call returns; the compressor's heap buffers
+  (miniz_oxide 0.8.9, 64-bit, twice while the at-cap probe runs on a clone, whose output is
+  one byte on the stack) and `decompress` allocates nothing; the compressor's heap buffers
   (253 614 bytes in 0.8.9 by its source: the dictionary, hash chain and table, local output
   buffer and Huffman tables) are admitted first with `jpdf_mem::admit(320 KiB)` for the whole
   call, and the 65 712-byte `CompressorOxide` value is boxed through `jpdf_mem::try_box`. The
@@ -170,8 +173,10 @@ copied.
     (including truncated streams whose output equals the cap: a Huffman block at caps 10, 11
     and 1 MiB and over the cap at 9; stored blocks cut short, raw and zlib, LEN 2 after 1 byte
     and LEN 5000 after 4096, at n, n + 1 and 1 MiB, over the cap at n − 1; every 7th cut of
-    9000 bytes of noise and of text at the cap equal to its output; 10 000 zeros at 9999 over
-    the cap),
+    9000 bytes of noise and of text at the cap equal to its output; output past the cap with a
+    distance-1 copy, a long-distance copy and a literal pending, at caps 0, 1, n/2 and n − 1,
+    complete at n; a hand sweep of every cap below the output for three streams at two levels
+    found no cap where the probe's `Failed` branch decides),
     `a_zero_cap_accepts_only_empty_output`, `compression_levels_differ`, `sizes_grow_within_the_cap`,
     `a_refused_charge_is_a_memory_limit`;
   - `the_fuzz_template_decodes_to_its_ops`: the fuzz template's streams decode to what a

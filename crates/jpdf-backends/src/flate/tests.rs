@@ -274,13 +274,25 @@ fn inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum() {
             assert_eq!(at, Ok(full), "cut {cut}");
         }
     }
-    // A Huffman block whose output runs past the cap is still over the limit at the cap: the
-    // probe writes the pending copy.
+    // Output past the cap is still over the limit at the cap, whatever is pending: a copy of
+    // distance 1 (zeros), a long-distance copy (a repeated noise block), a literal (noise in a
+    // fixed block, which the template writes).
     let zeros = deflated(&[0; 10_000], FlateFormat::Raw);
-    assert_eq!(
-        MinizFlate.inflate(&zeros, FlateFormat::Raw, &limits(9_999)),
-        Err(BackendError::LimitExceeded("output"))
-    );
+    let mut repeated = noise(3000, 13);
+    repeated.extend(noise(3000, 13));
+    let repeated_raw = deflated(&repeated, FlateFormat::Raw);
+    let literals = jpdf_testgen::deflate_from_fuzz_ops(&[0, b'a', 0, b'b', 0, b'c']);
+    for (input, n) in [(&zeros, 10_000), (&repeated_raw, 6000), (&literals, 3)] {
+        for cap in [0, 1, n / 2, n - 1] {
+            assert_eq!(
+                MinizFlate.inflate(input, FlateFormat::Raw, &limits(cap)),
+                Err(BackendError::LimitExceeded("output")),
+                "{n} at cap {cap}"
+            );
+        }
+        let d = MinizFlate.inflate(input, FlateFormat::Raw, &limits(n));
+        assert_eq!(d.map(|d| d.status), Ok(DecodeStatus::Complete), "{n}");
+    }
     // A wrong Adler-32: the same bytes, complete.
     let mut bad_sum = zlib.clone();
     if let Some(last) = bad_sum.last_mut() {

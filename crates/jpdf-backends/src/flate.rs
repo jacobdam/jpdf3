@@ -87,7 +87,7 @@ impl Inflate for MinizFlate {
             out_pos = out_pos.saturating_add(written);
             let status = if status == TINFLStatus::HasMoreOutput && out.len() >= cap {
                 let rest = input.get(in_pos..).unwrap_or(&[]);
-                status_past_cap(&state, rest, &out, out_pos, flags)?
+                status_past_cap(&state, rest, flags)
             } else {
                 status
             };
@@ -128,37 +128,28 @@ impl Inflate for MinizFlate {
     }
 }
 
-/// The deflate window (RFC 1951 §3.2.1): the farthest a back-reference reaches.
-const WINDOW: usize = 32_768;
-
-/// At the cap, what the decoder would report with room to spare: a clone of its state runs on
-/// a ring copy of the last [`WINDOW`] decoded bytes (miniz_oxide's wrapping mode), with the
-/// rest of the input. If it writes anything, the stream has output past the cap
-/// (`HasMoreOutput`); if not, its status stands (`FailedCannotMakeProgress` for a stored block
-/// cut short, `Done` for a stream that ends exactly at the cap). The ring is a constant 32 KiB,
-/// charged through `jpdf-mem` and dropped before the call returns; `out` is not changed.
-fn status_past_cap(
-    state: &DecompressorOxide,
-    rest: &[u8],
-    out: &[u8],
-    out_pos: usize,
-    flags: u32,
-) -> Result<TINFLStatus, BackendError> {
-    let mut ring = mem(jpdf_mem::try_filled(0u8, WINDOW))?;
-    let start = out_pos.saturating_sub(WINDOW);
-    for (i, &b) in out.get(start..out_pos).unwrap_or(&[]).iter().enumerate() {
-        if let Some(slot) = ring.get_mut(start.saturating_add(i) % WINDOW) {
-            *slot = b;
-        }
-    }
+/// At the cap, whether the decoder really has output past it: a clone of its state runs, with
+/// the rest of the input, on a one-byte output slot on the stack (miniz_oxide's wrapping mode,
+/// a buffer of length 1). Any output the stream still holds shows up as a written byte: a
+/// literal, or the next byte of a copy (miniz_oxide resumes a copy the full buffer cut off in
+/// its copy state, which writes through the slot's mask whatever the distance). That is
+/// `HasMoreOutput`; so is a `Failed` probe, defensively (no test input reaches it). Otherwise
+/// its status stands:
+/// `FailedCannotMakeProgress` for a stored block cut short (it checks for room before input,
+/// so it reported `HasMoreOutput` on the full buffer), `Done` for a stream that ends exactly at
+/// the cap. No second output buffer exists and at most one byte is decoded past the cap
+/// (PR #724 S3.1). A stream that is corrupt right after the cap reads as over the cap too:
+/// both are errors. `out` is not changed.
+fn status_past_cap(state: &DecompressorOxide, rest: &[u8], flags: u32) -> TINFLStatus {
+    let mut slot = [0u8; 1];
     let mut probe = state.clone();
     let wrapping = flags & !inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let (status, _, written) = decompress(&mut probe, rest, &mut ring, out_pos % WINDOW, wrapping);
-    Ok(if written > 0 {
+    let (status, _, written) = decompress(&mut probe, rest, &mut slot, 0, wrapping);
+    if written > 0 || status == TINFLStatus::Failed {
         TINFLStatus::HasMoreOutput
     } else {
         status
-    })
+    }
 }
 
 /// Zeros used to fill new room in the inflate buffer (no allocation: the room is reserved).
