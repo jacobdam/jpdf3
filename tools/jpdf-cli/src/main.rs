@@ -7,6 +7,7 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 use std::ffi::{OsStr, OsString};
+use std::fmt::{self, Write as _};
 use std::fs::{self, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -121,9 +122,33 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
-            let _ = writeln!(io::stderr(), "jpdf-cli: {}", f.message);
+            let _ = report(&mut io::stderr(), &f);
             ExitCode::from(f.code)
         }
+    }
+}
+
+/// Writes a failure's one stderr line (specs/cli/jpdf-cli.md, Errors).
+fn report(out: &mut impl Write, f: &Failure) -> io::Result<()> {
+    writeln!(out, "jpdf-cli: {}", OneLine(&f.message))
+}
+
+/// A message shown on one line: every message quotes user text with `{:?}`, and this escapes
+/// any line break or other control character still left (an OS error text, a future message
+/// that forgets the quoting), so a failure never prints a second line (#557).
+struct OneLine<'a>(&'a str);
+
+impl fmt::Display for OneLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars() {
+            // U+2028/U+2029 are not control characters but are line breaks to some readers.
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                write!(f, "{}", c.escape_default())?;
+            } else {
+                f.write_char(c)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -161,7 +186,7 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
                 .iter()
                 .chain(cmd.optional)
                 .find(|f| **f == flag)
-                .ok_or_else(|| Failure::usage(format!("{}: unknown flag --{flag}", cmd.name)))?;
+                .ok_or_else(|| Failure::usage(format!("{}: unknown flag {arg:?}", cmd.name)))?;
             if seen.contains(known) {
                 return Err(Failure::usage(format!("--{known} given twice")));
             }
@@ -246,8 +271,7 @@ fn info(inv: &Invocation) -> Result<(), Failure> {
 fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Failure> {
     if !meta.is_file() {
         return Err(Failure::usage(format!(
-            "cannot read {}: not a regular file",
-            path.display()
+            "cannot read {path:?}: not a regular file"
         )));
     }
     match usize::try_from(meta.len()) {
@@ -262,7 +286,7 @@ fn check_metadata(path: &Path, meta: &Metadata, max: usize) -> Result<usize, Fai
 /// checked again (the path may have been swapped), and the
 /// read stops after `max + 1` bytes in case the file grows while we read it.
 fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, Failure> {
-    let cannot = |e: io::Error| Failure::usage(format!("cannot read {}: {e}", path.display()));
+    let cannot = |e: io::Error| Failure::usage(format!("cannot read {path:?}: {e}"));
     check_metadata(path, &fs::metadata(path).map_err(cannot)?, max)?;
     let file = jpdf_fsio::open_nonblocking(path).map_err(cannot)?;
     let expected = check_metadata(path, &file.metadata().map_err(cannot)?, max)?;
@@ -302,6 +326,30 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `report` writes exactly one line whatever the message holds (#557): line breaks and
+    /// other control characters come out escaped, other text (non-ASCII included) unchanged.
+    #[test]
+    fn report_escapes_line_breaks_and_control_characters() {
+        let cases = [
+            ("plain é ✓", "plain é ✓"),
+            ("a\nb", r"a\nb"),
+            ("a\rb", r"a\rb"),
+            ("a\tb\u{1b}[2Jc\0d", r"a\tb\u{1b}[2Jc\u{0}d"),
+            ("a\u{85}b\u{2028}c\u{2029}d", r"a\u{85}b\u{2028}c\u{2029}d"),
+            // Text a `{:?}` site already escaped passes through as it is.
+            (r#""x\ny""#, r#""x\ny""#),
+        ];
+        for (message, shown) in cases {
+            let mut out = Vec::new();
+            report(&mut out, &Failure::usage(message)).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                format!("jpdf-cli: {shown}\n"),
+                "{message:?}"
+            );
+        }
+    }
 
     /// The size cap holds even when the source is longer than its metadata said (a growing
     /// file): exactly `max` bytes pass, `max + 1` and an endless source fail with the limit.
@@ -361,10 +409,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(
             got,
-            Ok(format!(
-                "cannot read {}: not a regular file",
-                fifo.display()
-            )),
+            Ok(format!("cannot read {fifo:?}: not a regular file")),
             "open of a FIFO blocked, failed or was accepted"
         );
     }

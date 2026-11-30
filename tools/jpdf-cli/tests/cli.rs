@@ -367,10 +367,60 @@ fn fifo_and_devices_exit_2_without_blocking() -> io::Result<()> {
         assert!(o.stdout.is_empty());
         assert_eq!(
             String::from_utf8_lossy(&o.stderr),
-            format!("jpdf-cli: cannot read {path}: not a regular file\n")
+            format!("jpdf-cli: cannot read {path:?}: not a regular file\n")
         );
     }
     std::fs::remove_file(&fifo)?;
     std::fs::remove_dir(&dir)?;
+    Ok(())
+}
+
+/// Issue #557: every failure prints exactly one stderr line, even when the path or flag it
+/// names holds a line break. The user text is shown quoted, with the break escaped: a missing
+/// file, an unknown flag, and a directory (not a regular file), each with LF, CR and U+2028.
+#[cfg(unix)]
+#[test]
+fn user_text_with_a_line_break_stays_on_one_line() -> io::Result<()> {
+    let base = temp_file(b"")?;
+    std::fs::remove_file(&base)?;
+    let pdf = temp_file(&minimal_pdf(1))?;
+    let pdf = pdf.to_str().unwrap();
+    for brk in ["\n", "\r", "\u{2028}"] {
+        let shown = format!("{brk:?}");
+        let shown = shown.trim_matches('"');
+        let missing = base.with_extension(format!("no{brk}such"));
+        let missing = missing.to_str().unwrap();
+        let dir = base.with_extension(format!("d{brk}ir"));
+        std::fs::create_dir_all(&dir)?;
+        let dir = dir.to_str().unwrap();
+        let flag = format!("--foo{brk}bar");
+        let cases: [(&[&str], String); 3] = [
+            (
+                &["info", missing],
+                format!("jpdf-cli: cannot read {missing:?}: No such file or directory"),
+            ),
+            (
+                &["info", pdf, &flag],
+                format!("jpdf-cli: info: unknown flag \"--foo{shown}bar\""),
+            ),
+            (
+                &["info", dir],
+                format!("jpdf-cli: cannot read {dir:?}: not a regular file"),
+            ),
+        ];
+        for (args, want) in cases {
+            let o = cli(args)?;
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(code(&o), Some(2), "{args:?}: {err}");
+            assert!(o.stdout.is_empty(), "{args:?}");
+            assert!(want.contains(shown), "{want}");
+            assert!(!want.contains(brk), "{want}");
+            assert!(err.starts_with(&want), "{args:?}: {err:?} vs {want:?}");
+            assert_eq!(err.lines().count(), 1, "{args:?}: {err:?}");
+            assert_eq!(err.matches(['\n', '\r', '\u{2028}']).count(), 1, "{err:?}");
+            assert!(err.ends_with('\n'), "{err:?}");
+        }
+        std::fs::remove_dir(dir)?;
+    }
     Ok(())
 }
