@@ -299,9 +299,9 @@ fn every_site() -> (Vec<u8>, u32) {
 /// A refusal of any one gauge read, from the first to the last, with every other read passing,
 /// ends the open or the resolve that made it with the memory limit, never a panic or another
 /// answer: so no check this file reaches (a helper's admission or a checkpoint) has its answer
-/// ignored, even where a later check would refuse too. Refused at every read, the failed resolve fails the
-/// same way again (nothing was cached); with the refusal lifted, the same document resolves
-/// every object to what an unrestricted run gives and caches the same bytes.
+/// ignored, even where a later check would refuse too. Refused at every read, the failed
+/// resolve fails the same way again (nothing was cached); with the refusal lifted, the same
+/// document resolves every object to what an unrestricted run gives and caches the same bytes.
 #[test]
 fn a_refusal_at_any_check_is_the_memory_limit() {
     let gauge = fake();
