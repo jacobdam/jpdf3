@@ -19,13 +19,28 @@ done
   { echo "fakebin/claude does not shadow claude; refusing to run" >&2; exit 2; }
 ds() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 10'; }  # now, in tenths of a second
 fails=0
-# run <scenario> <expected rc> <min> <max> [pattern...]
+# run <scenario> <expected rc> <min> <max> [pattern...]  (a late run is retried once, below)
 #   min/max: run time in tenths of a second. Each pattern must match driver.log; a leading "!"
 #   means it must not.
 #   env: SMAX (SESSION_MAX), BGMAX (BG_QUIET_MAX), SIG="<signal> <tenths>" (send it to the driver
 #   after that delay), AFTER_RETURN=1 (send SIG only after run_session has returned)
+# A scenario that fails only because it ran late (t > max, everything else ok) runs once more:
+# load on a shared runner only adds time (#717: multi_result took 4.2 s on macos-15), while a
+# driver that stops early, or always late (say, a whole second past the grace), still fails.
+# Both times are printed.
 run() {
-  local sc=$1 want=$2 min=$3 max=$4 box copy rc t0 t dpid p status=ok
+  local sc=$1 min=$3 max=$4 rc t status late=""
+  attempt "$@"
+  if [[ "$status" == "ok FAIL time=$t want $min-$max" ]] && (( t > max )); then
+    late=" (retried: first run took $t)"; attempt "$@"
+  fi
+  [[ "$status" == ok ]] || fails=$((fails + 1))
+  printf '%-20s rc=%-3s %4s  %s%s\n' "$sc${AFTER_RETURN:+ (after)}" "$rc" "$t" "$status" "$late"
+}
+# attempt: one run of a scenario; sets the caller's rc, t and status.
+attempt() {
+  local sc=$1 want=$2 min=$3 max=$4 box copy t0 dpid p
+  status=ok
   shift 4
   box="$work/box-$sc${AFTER_RETURN:+-after}"; copy="$box/ops/driver/driver.sh"
   rm -rf "$box"; mkdir -p "$box/ops/driver" "$box/ops/logs"
@@ -72,8 +87,6 @@ run() {
       status="$status FAIL empty stderr kept"
     fi
   fi
-  [[ "$status" == ok ]] || fails=$((fails + 1))
-  printf '%-20s rc=%-3s %4s  %s\n' "$sc${AFTER_RETURN:+ (after)}" "$rc" "$t" "$status"
 }
 run normal              0   0  20 'finished rc=0 session'
 run hang_child          0  30  40 'finished rc=0 stopped=settled'  # stopped right at the grace
