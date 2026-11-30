@@ -753,7 +753,7 @@ fn copy_of<T: Copy>(x: &T) -> T {
 fn probe_counts_its_clones() {
     clones();
     // The control: a call of the hand-written `Clone` is counted, also for the `Copy` instance
-    // (through a generic call, which clippy's `clone_on_copy` doesn't see).
+    // (through a fully qualified call, which clippy's `clone_on_copy` doesn't see).
     assert_eq!(Probe(5u16).clone(), Probe(5));
     assert_eq!(<Probe<u8> as Clone>::clone(&Probe(6)), Probe(6));
     assert_eq!(clones(), 2);
