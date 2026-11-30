@@ -601,6 +601,52 @@ fn a_retry_pays_the_per_document_budgets_again() {
     }
 }
 
+/// The refused resolve's lexed bytes count against the lexing budget at its exact boundary
+/// (S4.2): with a budget of `lex_budget_slack` bytes, the open lexes 73 and each resolve of
+/// `1 0 obj true` 12, so the open, the refused resolve and the retry need 97. At 97 the retry
+/// passes; at 96 it is the lexing budget's error.
+#[test]
+fn a_retry_needs_the_refused_bytes_in_the_lexing_budget() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n1 0 obj true\nendobj\n".to_vec();
+    let xref_at = data.len();
+    data.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    data.extend(format!("trailer\n<< /Size 2 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    for (slack, want) in [
+        (97, Ok(Object::Bool(true))),
+        (
+            96,
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+        ),
+    ] {
+        let limits = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: slack,
+            ..Limits::default()
+        };
+        gauge.set_room(usize::MAX);
+        let twin = XrefDocument::parse(&data, &limits).unwrap();
+        let opened = twin.read_state().0;
+        gauge.set_room(usize::MAX);
+        assert!(twin.resolve(obj(1)).is_ok());
+        let last = gauge.reads().saturating_sub(1);
+        assert_eq!((opened, twin.read_state().0), (73, 85), "slack {slack}");
+        let doc = XrefDocument::parse(&data, &limits).unwrap();
+        gauge.refuse_only(last);
+        assert_eq!(
+            doc.resolve(obj(1)).map(|_| ()),
+            Err(MEMORY),
+            "slack {slack}"
+        );
+        gauge.set_room(usize::MAX);
+        assert_eq!(
+            doc.resolve(obj(1)).map(|v| (*v).clone()),
+            want,
+            "slack {slack}"
+        );
+    }
+}
+
 /// The cross-reference stream probe at a section offset (`is_xref_stream`) passes a refused
 /// charge through as the memory limit, never as "not a section" (S3.4): each gauge read refused
 /// in turn, alone, ends the open there with the memory error; unrefused, the open is
