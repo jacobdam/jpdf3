@@ -1,0 +1,9 @@
+## 07:41 UTC #555 Page tree: indirect /Kids and /Type resolved; the catalog is never a page tree node (PR #734)
+- Session: worker ready #555
+- Picked: rule i because #555 was the lowest-numbered ready issue in M1 with its dependencies closed (work mix below 70%, no ready product issue).
+- Did: PR #734 (strict lane). `crates/jpdf-cos/src/lib.rs` resolves the root's indirect `/Kids` and each kid's indirect `/Type` one hop, and an untyped kid's indirect `/Kids` only when the shape decides its kind. Each is resolved after the dictionary holding it is dropped. New errors `catalog is its own page tree root` and `page tree kid is the catalog`. AC.5's `<< >>` and `<< /Subtype /Link >>` kids are pinned as pages. Four tests in `crates/jpdf-engine/tests/open.rs`; three fail on main. Hand mutants of the new code are all caught. Spec: specs/cli/jpdf-cli.md, specs/core/memory-budget.md. Moved the pending lesson `2026-11-30-0650-552-no-clone.md` into ops/LESSONS.md. Removed the merged #552 worktree (scheduler note).
+- Result: `ai-review` success posted on this commit, auto-merge on; 926 workspace tests pass, clippy clean.
+- Cost: about 55% of the context; review rounds 4/4; regraded 0, overturned by the next reviewer 0; deferred: #735
+- Codex: unavailable in rounds 1 and 2 ("flagged for possible cybersecurity risk"; brief not reworded), ok in round 3, unavailable in round 4 (usage limit); B/M/m/n = 0/1/0/0; unique confirmed: S3.1 (two root fixtures lacked `/Count`, so the reference-engine claim was false; reproduced with qpdf, mutool and pdfinfo, fixed in 5280686); Opus-only: R1.1 (the root `/Type` check rejected files all three engines open; dropped), R1.2 (lazy kid `/Kids` read pinned), R2.1; disputed: 0
+- Lesson: see ops/lessons/pending/2026-11-30-0741-555-page-tree.md
+- Ignored: none
