@@ -179,6 +179,7 @@ fn opening_delimiter_tokens_are_checked() {
         (&b"["[..], 1, Token::ArrayStart),
         (b"<<", 2, Token::DictStart),
         (b"<< /K 1 >>", 2, Token::DictStart),
+        (b"<</K 1>>", 2, Token::DictStart),
     ] {
         let at = |slack| {
             let limits = Limits {
@@ -229,20 +230,26 @@ fn lex_error_after_a_spent_budget_is_the_budget_error() {
 /// and the `>`, and answers the budget's error with 1 byte and the malformed error with 2.
 #[test]
 fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
-    let data = b"startxref\n>";
-    let at = |slack| {
-        let limits = Limits {
-            lex_budget_factor: 0,
-            lex_budget_slack: slack,
-            ..Limits::default()
+    // `startxref\n(` too: an unterminated literal string (S3.3).
+    for (data, malformed) in [
+        (&b"startxref\n>"[..], err("unexpected '>'", 10)),
+        (b"startxref\n(", err("unterminated literal string", 10)),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            XrefDocument::parse(data, &limits).map(|_| ())
         };
-        XrefDocument::parse(data, &limits).map(|_| ())
-    };
-    assert_eq!(at(2), Err(err("unexpected '>'", 10)));
-    assert_eq!(
-        at(1),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
-    );
+        assert_eq!(at(2), Err(malformed), "{data:?}");
+        assert_eq!(
+            at(1),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{data:?}"
+        );
+    }
 }
 
 /// A one-object file: catalog `1 0 obj << /Type /Catalog /K [] >>`, its xref and trailer.

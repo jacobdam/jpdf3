@@ -1156,17 +1156,24 @@ mod tests {
         // Two limits spent at once (S1.4): `/AB` with 1 byte of room and a 13-byte budget charges
         // the `B` (14 bytes) before the name's room check fails, and the room's error comes back
         // unchanged, not the budget's; with the default room the same budget is the budget's.
-        // `/ABC` stops in the scan loop's room check, before the last byte (S2.3).
+        // `/ABC` and `(ABC)` stop in the scan loop's room check, before the last byte (S2.3,
+        // S3.4); a `name` starting with `(` is written as is, the others get a `/`.
         for (name, room, limit) in [
             ("AB", 1, "string bytes in one object"),
             ("ABC", 1, "string bytes in one object"),
+            ("(ABC)", 1, "string bytes in one object"),
             (
                 "AB",
                 Limits::default().max_string_bytes_per_parse,
                 "bytes lexed per document",
             ),
         ] {
-            let data_ab = format!("12 0 obj /{name}\nstartxref\n0\n%%EOF").into_bytes();
+            let token = if name.starts_with('(') {
+                name.to_string()
+            } else {
+                format!("/{name}")
+            };
+            let data_ab = format!("12 0 obj {token}\nstartxref\n0\n%%EOF").into_bytes();
             let l = Limits {
                 lex_budget_factor: 0,
                 lex_budget_slack: 13,
@@ -1177,7 +1184,7 @@ mod tests {
             assert_eq!(
                 got,
                 Err(SyntaxError::LimitExceeded(limit)),
-                "/{name} room {room}"
+                "{token} room {room}"
             );
         }
         // One byte under, the lexer refuses the `[` token itself, before the depth check (#556).

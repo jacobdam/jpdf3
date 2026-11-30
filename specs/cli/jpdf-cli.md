@@ -176,8 +176,10 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   reference look-ahead that is re-read), so it fails mid-scan. The limit is exact: the lexer
   checks the budget before each token and again before it returns one (and before the
   reference look-ahead answers), and before it returns a malformed-token error (`>x`, `<z`
-  charge a byte after their last check), so no token, object or malformed-token error is
-  answered after a byte past the budget was charged (the budget's error is the answer then;
+  charge a byte after their last check), so no token, object or malformed-token error that
+  the lexer reads is answered once a byte lexed for it went past the budget (the budget's error
+  is the answer then; a resolve that lexes nothing, such as a free or missing object read as
+  null, or a cached one, still answers after an earlier budget error;
   another limit error the lexer already hit, such as the string room, is returned as it is):
   a source that lexes `n` bytes parses with a budget of `n` and fails with `n - 1`, for every
   token kind (#556: `[`, `]`, `<<`, `>>`, a name's last byte or `#xx` and a string's closing
@@ -345,22 +347,22 @@ holds at most one uncached parsed object.
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
   passes; `max + 1` and an endless source fail).
 - `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
-  sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`,
-  `[1]`, `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end
-  case `(xx)`, the lexer errors `>x` and `<z` (malformed at their budget, the budget's error one
-  byte under), and through `XrefDocument` the trailer parse and `resolve` at their exact budgets;
-  the 65-byte generation token in an array, a dictionary value and an indirect object's top
-  level, with the 64-byte near miss. Dropping the check before `next_token` returns fails the
-  first two; dropping the one before the reference look-ahead rewinds fails the `7 0 ` case;
-  dropping the one before a malformed-token error fails the `>x`/`<z` test and
-  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>`, read by
-  the lexer alone); an opening `[` or `<<` returned unchecked fails
-  `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes, `<<` also
-  with input after it). The `XrefDocument` byte counts are pinned (85 after the trailer, 119 after
-  `resolve`). The xref section-offset test pins the 11-byte `12 0 obj [` case as the budget's
-  error, and `12 0 obj /AB` and `/ABC` with 1 byte of string room at a 13-byte budget (both
-  limits spent; `/ABC` stops in the scan loop's room check) as the room's error: another limit
-  error is returned as it is.
+  sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
+  `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end case
+  `(xx)`, the lexer errors `>x` and `<z` (malformed at their budget, the budget's error one byte
+  under), and through `XrefDocument` the trailer parse and `resolve` at their exact budgets; the
+  65-byte generation token in an array, a dictionary value and an indirect object's top level,
+  with the 64-byte near miss. Dropping the check before `next_token` returns fails the first two;
+  dropping the one before the reference look-ahead rewinds fails the `7 0 ` case; dropping the one
+  before a malformed-token error fails the `>x`/`<z` test and
+  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>` and
+  `startxref\n(`, read by the lexer alone); an opening `[` or `<<` returned unchecked fails
+  `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes, `<<` also with
+  input after it, spaced and compact). The `XrefDocument` byte counts are pinned (85 after the
+  trailer, 119 after `resolve`). The xref section-offset test pins the 11-byte `12 0 obj [` case
+  as the budget's error, and `12 0 obj /AB`, `/ABC` and `(ABC)` with 1 byte of string room at a
+  13-byte budget (both limits spent; `/ABC` and `(ABC)` stop in the scan loop's room check) as the
+  room's error: another limit error is returned as it is.
 - `crates/jpdf-syntax/src/lexer.rs` unit tests: `i64` range boundaries, every real shape
   (`5.`, `.5`, `+.5`, `-3.`, `-0.`), 1 MB-digit reals, non-numbers, octal and hex escapes;
   string room at the limit and one past for names (with `#xx`), even and odd hex strings and
