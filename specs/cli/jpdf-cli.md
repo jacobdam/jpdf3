@@ -176,12 +176,13 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   reference look-ahead that is re-read), so it fails mid-scan. The limit is exact: the lexer
   checks the budget before each token and again before it returns one (and before the
   reference look-ahead answers), and before it returns a malformed-token error (`>x`, `<z`
-  charge a byte after their last check), so no token, object or malformed-token error is answered after a
-  byte past the budget was charged (the budget's error is the answer then; another limit
-  error the lexer already hit, such as the string room, is returned as it is): a source that lexes `n` bytes parses with a budget of `n` and fails
-  with `n - 1`, for every token kind (#556: `[`, `]`, `<<`, `>>`, a name's last byte or `#xx`
-  and a string's closing `)` or `>` used to be charged after the last check, so a value or a
-  trailer could be answered up to 3 bytes over). Legitimate files need ≤ 3×
+  charge a byte after their last check), so no token, object or malformed-token error is
+  answered after a byte past the budget was charged (the budget's error is the answer then;
+  another limit error the lexer already hit, such as the string room, is returned as it is):
+  a source that lexes `n` bytes parses with a budget of `n` and fails with `n - 1`, for every
+  token kind (#556: `[`, `]`, `<<`, `>>`, a name's last byte or `#xx` and a string's closing
+  `)` or `>` used to be charged after the last check, so a value or a trailer could be
+  answered up to 3 bytes over). Legitimate files need ≤ 3×
   (integer arrays re-read look-ahead tokens; a test shows they fit in 3× with no slack).
   The reference look-ahead (`num gen R`, §7.3.10) is bounded (#113): it reads a generation token
   of at most 64 bytes and a third token of exactly `R`, and stops at either bound (it steps over
@@ -302,9 +303,9 @@ Self-check (#77):
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
   malformed-token error (#556), and the section-offset classification still checks it once
-  more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails to parse,
-  a first token that fails to lex, a keyword), so none of these answers is given with the budget
-  spent; a limit error that the lexer or parser already returned (nesting depth, string bytes)
+  more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails
+  to parse, a first token that fails to lex, a keyword), so none of these answers is given with
+  the budget spent; a limit error that the lexer or parser already returned (nesting depth, string bytes)
   comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly the bytes up to
   `[`, is `nesting depth`; with the default depth it is the budget's error at the next byte;
   since #556 the lexer refuses the `[` itself with an 11-byte budget). It adds

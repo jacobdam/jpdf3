@@ -364,8 +364,9 @@ fn parse_section(
             let stream = matches!(not_xref, Some(Token::Integer(_))) && is_xref_stream(&mut p)?;
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
-            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit error that the look-ahead already returned
-            // (nesting depth, string bytes) comes back unchanged (S5.1).
+            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit
+            // error that the look-ahead already returned (nesting depth, string bytes) comes back
+            // unchanged (S5.1).
             p.lexer.check_budget()?;
             return Err(if stream {
                 SyntaxError::Unsupported("cross-reference streams")

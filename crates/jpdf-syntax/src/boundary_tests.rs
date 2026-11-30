@@ -196,9 +196,9 @@ fn opening_delimiter_tokens_are_checked() {
     }
 }
 
-/// #556 R1.2: a token that fails to lex after charging an unchecked byte (`>x`: the `>` and
-/// the peek; `<z`: the `z`) answers the budget's error when that byte was past the budget, and
-/// its malformed error when it was not.
+/// #556 R1.2: a token that fails to lex after charging an unchecked byte (`>x`: the `>`;
+/// `<z`: the `z`) answers the budget's error when that byte was past the budget, and its
+/// malformed error when it was not.
 #[test]
 fn lex_error_after_a_spent_budget_is_the_budget_error() {
     for (src, n, malformed) in [
