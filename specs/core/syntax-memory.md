@@ -34,9 +34,10 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    nothing and have no checkpoint: the `startxref` search before any lexing
    (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
    and passes over a token the lexer already stepped over (`classify_regular` counting a
-   regular run's digits and reading its number). The loop over a section's trailer entries (`fill_from`, which keeps `/Root`
-   and `/Size`) checkpoints once per entry. With both spent at one check, the lexing budget's
-   error (`bytes lexed per document`) is returned and the gauge is not read.
+   regular run's digits and reading its number). The loop over a section's trailer entries
+   (`fill_from`, which keeps `/Root` and `/Size`) checkpoints once per entry. With both spent
+   at one check, the lexing budget's error (`bytes lexed per document`) is returned and the
+   gauge is not read.
 4. **Charging sites** (all of the crate's non-test allocations):
 
    | Site | Charge |
