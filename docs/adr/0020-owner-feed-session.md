@@ -227,7 +227,8 @@ a `worker main-red` session (ops/TICK.md rule b's "red for 3 sessions"), and an 
 which writes its own record file. The owner feed session keeps the narrower rule above. The
 text is ops/TICK.md §5; #711 adds the pick log's `noop` outcome word. The work mix moves: its
 window is the newest 20 records, so a no-change session drops out of it and an older record
-comes in, and the reading can change by one per such session; it then measures the sessions
+comes in, and the reading can change by one per such session (or become not measured when
+fewer than 20 records are left in its 7 days); it then measures the sessions
 that did something.
 
 **The records fast path.** A PR whose every changed path is a record path (a stricter subset of

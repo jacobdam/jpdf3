@@ -248,7 +248,8 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    there yet. A comment on the issue itself needs no marker: the Planner reads it there.
 b. **main is red.** Read the failing run. Infra failure (network, outage, a missing download,
    `JUDGE-INFRA-FAILURE`) → `gh run rerun --failed <id>`; never change code for infra. Real
-   failure → fix it. Red for 3 sessions → revert the culprit merge via PR and reopen its issue.
+   failure → fix it. Red for 3 sessions (counted by their `Session: worker main-red` records, which
+   §5 always writes) → revert the culprit merge via PR and reopen its issue.
    - **Judge alarm:** if the judge failed for infra reasons 3 runs in a row, open (or update) an
      issue with the diagnosis, write the fix in `ops/proposals/`, and write the current epoch
      time to `ops/state/judge-alarm-since` (local state, not committed). Then
@@ -653,9 +654,10 @@ session.
   own rule (§11 step 4), which also leaves out a session whose writes are only replies and
   routes. A session that changed something records itself as the bullet above says. The work
   mix (§2 rule j) moves: its window is the newest 20 records, so a no-change session drops out
-  of it and the 21st-newest record comes in. A no-change session on a current-milestone issue
-  whose PR changes a product path counted as milestone work before, so the reading can fall
-  by one per such session (and rise by one for one that counted as other work); the mix then
+  of it and the 21st-newest record comes in (with fewer than 20 left in its 7 days, the reading
+  becomes not measured). A no-change session on a current-milestone issue that an agent PR
+  changing a product path links counted as milestone work before, so the reading can fall by
+  one per such session (and rise by one for one that counted as other work); the mix then
   measures the sessions that did something. No other scheduler term reads journal entries
   other than the Planner's.
 - **Journal:** one new file per session, `ops/journal/YYYY-MM-DD/HHMM-<slug>.md` (UTC date and
