@@ -83,7 +83,9 @@ the 2 GiB unused.
   16/7 buckets per kid at 9 bytes each, about 21) while it resolves each kid. That overlaps
   the parse phase, so it is persistent. The walk drops its handle to the `/Pages` node once
   the kid references are extracted; a `/Pages` node that fits the resolve cache stays alive
-  there and is charged to `retained`.
+  there and is charged to `retained`. An indirect `/Kids` array or `/Type` (#555) is resolved
+  only after the handle to the dictionary holding it is dropped, and the walk keeps only the
+  kid references or a three-way type from it, so the terms are unchanged.
 - **Parse.** The parser builds every array and dictionary with `Vec::new()` + `push`, so a
   container with one entry already holds 4 slots. The worst shape is nested one-entry
   dictionaries: a 224-byte buffer (240-byte chunk) plus a 32-byte key chunk = 272 bytes for
