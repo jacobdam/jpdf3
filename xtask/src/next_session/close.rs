@@ -10,9 +10,10 @@
 //! The term is bounded by *events*: each event that can move a stage (an issue of the
 //! milestone closed, a nightly finished, `docs/milestones/<m>.md` changed on main, the
 //! notice's window ended, an `/approve` given) makes the Planner due until a Planner record
-//! *covers* it: a `- Session: planner…` record whose journal file's minute ends after the
-//! event (the end of its day when the name has no valid `HHMM-`, as step 11 reads it). So each
-//! event costs at most one Planner run (two when a run starts in the event's own minute), and
+//! *covers* it: a `- Session: planner…` record whose journal file's minute starts after the
+//! event (the start of its day when the name has no valid `HHMM-`). A Planner that starts in
+//! the event's own minute may have read the state before it, so it covers nothing then. Each
+//! event costs at most two Planner runs (the second when the first started in its minute), and
 //! a stage the Planner can't move (a hold, a window still open) picks nothing.
 
 use super::{
@@ -151,14 +152,15 @@ fn commands(text_: &str) -> Result<Vec<(u64, i64, Cmd)>, String> {
     Ok(out)
 }
 
-/// The instant after which a Planner record no longer covers an event: the end of the minute
-/// in its file name, or the end of its day without a valid `HHMM-`.
-fn record_end(path: &str, day: i64) -> Option<i64> {
+/// The instant before which a Planner record covers an event: the start of the minute in its
+/// file name (the session started then, at the latest), or the start of its day without a
+/// valid `HHMM-` (the safe side: such a record covers nothing of its own day).
+fn record_start(path: &str, day: i64) -> Option<i64> {
     let name = path.rsplit('/').next().unwrap_or_default();
     let base = day.checked_mul(86_400)?;
     match record_minute(name) {
-        Some(m) => base.checked_add(m.checked_add(1)?.checked_mul(60)?),
-        None => base.checked_add(86_400),
+        Some(m) => base.checked_add(m.checked_mul(60)?),
+        None => Some(base),
     }
 }
 
@@ -276,7 +278,7 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
     };
     let covered = inp.records.iter().any(|(path, day, rest)| {
         rest.split_whitespace().next() == Some("planner")
-            && record_end(path, *day).is_some_and(|end| end > at)
+            && record_start(path, *day).is_some_and(|start| start > at)
     });
     if covered {
         return Ok(None);
@@ -322,19 +324,22 @@ mod tests {
     }
 
     #[test]
-    fn record_end_is_the_end_of_its_minute_or_day() {
+    fn record_start_is_the_start_of_its_minute_or_day() {
         let day = 20_000;
         assert_eq!(
-            record_end("ops/journal/x/0000-a.md", day),
+            record_start("ops/journal/x/0001-a.md", day),
             Some(day * 86_400 + 60)
         );
         assert_eq!(
-            record_end("ops/journal/x/2359-a.md", day),
-            Some((day + 1) * 86_400)
+            record_start("ops/journal/x/2359-a.md", day),
+            Some((day + 1) * 86_400 - 60)
         );
-        assert_eq!(
-            record_end("ops/journal/x/planner.md", day),
-            Some((day + 1) * 86_400)
-        );
+        for name in ["planner.md", "2400-a.md", "0960-a.md", "0000a.md"] {
+            assert_eq!(
+                record_start(&format!("ops/journal/x/{name}"), day),
+                Some(day * 86_400),
+                "{name}"
+            );
+        }
     }
 }

@@ -626,9 +626,12 @@ stage.
        entry whose milestone title is `<M>`), and an *event* that can move a stage of its close
        happened after the newest Planner record. An event is *covered* when a `records.txt`
        line whose first word after `- Session: ` is `planner` (any of the 7 days, any ref) has
-       a file whose *end* is after the event: the end of the minute in its name's `HHMM-`
-       (step 11's reading), or the end of its day when the name has no valid time. The term
-       holds when the newest event is not covered. The *close notice* is the lowest-numbered
+       a file whose *start* is after the event: the start of the minute in its name's `HHMM-`
+       (step 11's reading of the name), or the start of its day when the name has no valid
+       time. A Planner session that started in the event's own minute may have read GitHub
+       before it, so its record covers nothing then (the safe side: one more run; step 11's
+       rerun reads the end of the minute instead, to file no rerun for issues it filed
+       itself). The term holds when the newest event is not covered. The *close notice* is the lowest-numbered
        `issues.json` entry titled exactly `Milestone <M> close: pre-close checklist` whose body
        is tagged (any milestone, any labels). Without one, the events are: an
        `all-issues.json` entry in `<M>` closed (its `closedAt`), a finished nightly (a
@@ -936,8 +939,10 @@ never 2 (no command ran).
   bound had (one more Planner run that day). Issues the Planner files during its own run, after
   its record's minute, are new for the next run; that costs at most one rerun, inside the cap.
 - The close term (#526): no command of its own (two fields more in inputs 7 and 19). Each
-  event costs at most one Planner run, two when a Planner session starts in the event's own
-  minute (its record's minute ends after the event, so the second covers it); a Planner run
+  event costs at most two Planner runs: one, or two when the first starts in the event's own
+  minute (its record doesn't cover the event; a session lasts more than a minute, so the
+  second's does). An event the Planner causes itself during its run (an issue of the
+  milestone it closes, a fold) is after its record's start and costs one more run. A Planner run
   that leaves no record on a listed ref (it died, its PR closed unmerged) leaves the event
   uncovered, so the next session is a Planner again: the safe side for a close that should
   move. Not events: an issue moved out of the milestone (no time in any input; the Planner's
@@ -1160,8 +1165,8 @@ never 2 (no command ran).
     both are days of the years 0000–9999, so it can't overflow), the day of `now` for `records.txt` (`now / 86 400`, a checked conversion to `i64`), `now` minus a commit time (checked; both are bounded by the years 1970–9999),
     and `since + 1` (saturating). The close term: a GitHub time to seconds (`day × 86 400 +
     h × 3 600 + m × 60 + s`, checked, from a validated form with `h` < 24 and `m`, `s` < 60),
-    the window's end (`start + 86 400`, checked: no end when it fails), a record's end (the
-    rerun time's formula, or `(day + 1) × 86 400`, checked). Step 11's rerun time: `today × 86 400 + (minute + 1) × 60`
+    the window's end (`start + 86 400`, checked: no end when it fails), a record's start
+    (`day × 86 400 + minute × 60`, or `day × 86 400`, checked). Step 11's rerun time: `today × 86 400 + (minute + 1) × 60`
     (`checked_mul` and `checked_add`; `today` is a day of the years 1970–9999 and the minute is
     below 1 440, so neither fails; a failure would make no issue new); the name's digits are
     read from a fixed-length slice pattern, never indexed. The work mix: `counted × 100` and `70 × 20` (a count of at
@@ -1391,16 +1396,17 @@ of inputs where no step before 11 applies (→ `planner`):
   10 picks again); step 8 after steps 1 to 7 and before step 10 (a second pass of the precedence
   test without the `idle` entry and with no `queue.md`); a `queue.md` that isn't UTF-8 is exit 1;
 - step 8's close term (#526): with M0 empty and a Planner record today at 05:00, `idle`; an
-  M0 issue closed at 05:30 and at 05:01:00 (the record's minute end) is `planner due`, at
-  05:00:59 `idle`; near misses: closed in M1, `closedAt` null, an open issue left in M0; the
-  covering record is a Planner one (`planners` doesn't cover; a name without a time covers
-  the day; `planner new-issues` at 05:31 covers); without a record today it is due alone; the
+  M0 issue closed at 05:30 and at 05:00:00 (the record's minute start) is `planner due`, at
+  04:59:59 `idle`; near misses: closed in M1, `closedAt` null, an open issue left in M0; the
+  covering record is a Planner one (`planners` doesn't cover; a name without a time and one
+  in the event's own minute don't; `planner new-issues` the minute after covers); without a
+  record today it is due alone; the
   full `Rule:` line and the added Load entry; a finished `schedule` and `workflow_dispatch`
-  run (due) and a `push` run, an `in_progress` one and one finished inside the record's
+  run (due) and a `push` run, an `in_progress` one and one finished before the record's
   minute (`idle`); `docs/milestones/m0.md` on main (due), `m1.md` and `M0.md` (`idle`); the
   newest of two events decides in either input order (one covered, one not: due; both
   covered: `idle`), and the reason names it (a tie names the issue). The
-  notice: its window ended exactly at `now` (due), one second later (`idle`), inside the
+  notice: its window ended exactly at `now` (due), one second later (`idle`), before the
   record's minute (`idle`), after it (due), and the same as an untagged notice or one for
   M1 (`idle`); a `/release` restarts the window (still open: `idle`; ended:
   due); a standing `/hold` (`idle`); an `/approve` (any case, due), and near misses: one covered by the record, one
@@ -1409,7 +1415,8 @@ of inputs where no step before 11 applies (→ `planner`):
   exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad
   `updatedAt`, an owner command without or with a bad `createdAt`, and exit 0 for a `push`
   run or a running nightly without one and a stranger's command without a time; unit tests of
-  the time parse (each field's bound), the command words and a record's end;
+  the time parse (each field's bound), the command words and a record's start (a name
+  without a valid time is its day's start);
 - step 8's Design: product (#249): `design product v1` with the base log minus its
   `docs/PRODUCT.md` line, and its full brief; the newest commit decides (`D` on top is v1;
   `M`, `T`, `A` on top are present, also over an older `D`; `D` over an older `A` is v1); near

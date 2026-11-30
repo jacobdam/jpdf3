@@ -8632,17 +8632,18 @@ fn nightly(id: u64, status: &str, event: &str, at: &str) -> String {
 #[test]
 fn step8_close_term_an_issue_of_the_empty_milestone_closed() {
     assert_eq!(close_pick(&[]), "idle");
-    // After the record's minute: due; inside it: covered (the boundary is 05:01:00).
+    // From the record's minute on: due; before it: covered (the boundary is 05:00:00, the
+    // minute the Planner session started in at the latest).
     assert_eq!(
         close_pick(&[closed_301("M0", "2026-11-24T05:30:00Z")]),
         "planner due"
     );
     assert_eq!(
-        close_pick(&[closed_301("M0", "2026-11-24T05:01:00Z")]),
+        close_pick(&[closed_301("M0", "2026-11-24T05:00:00Z")]),
         "planner due"
     );
     assert_eq!(
-        close_pick(&[closed_301("M0", "2026-11-24T05:00:59Z")]),
+        close_pick(&[closed_301("M0", "2026-11-24T04:59:59Z")]),
         "idle"
     );
     // Near misses: closed in another milestone, or still open; an open issue left in M0.
@@ -8668,7 +8669,8 @@ fn step8_close_term_an_issue_of_the_empty_milestone_closed() {
         "idle"
     );
     // The record that covers is a Planner one: `planners` doesn't; a name without a time
-    // covers its whole day; yesterday's 2350 record covers nothing today.
+    // covers nothing of its own day; one in the event's minute doesn't cover, the next does;
+    // yesterday's 2350 record covers nothing today.
     let recs = |r: &[(&str, &str)]| set("records.txt", format!("{}{}", base_records(), records(r)));
     let ev = closed_301("M0", "2026-11-24T05:30:00Z");
     assert_eq!(
@@ -8683,7 +8685,14 @@ fn step8_close_term_an_issue_of_the_empty_milestone_closed() {
             ev.clone(),
             recs(&[("ops/journal/2026-11-24/planner.md", "- Session: planner")])
         ]),
-        "idle"
+        "planner due"
+    );
+    assert_eq!(
+        close_pick(&[
+            ev.clone(),
+            recs(&[("ops/journal/2026-11-24/0530-p.md", "- Session: planner")])
+        ]),
+        "planner due"
     );
     assert_eq!(
         close_pick(&[
@@ -8747,7 +8756,7 @@ fn step8_close_term_a_nightly_finished_or_the_record_merged() {
         close_pick(&[runs(&[nightly(30, "completed", "workflow_dispatch", at)])]),
         "planner due"
     );
-    // Near misses: a push run, one still running, one finished inside the record's minute.
+    // Near misses: a push run, one still running, one finished before the record's minute.
     assert_eq!(
         close_pick(&[runs(&[nightly(30, "completed", "push", at)])]),
         "idle"
@@ -8761,7 +8770,7 @@ fn step8_close_term_a_nightly_finished_or_the_record_merged() {
             30,
             "completed",
             "schedule",
-            "2026-11-24T05:00:30Z"
+            "2026-11-24T04:59:30Z"
         )])]),
         "idle"
     );
@@ -8808,8 +8817,8 @@ fn step8_close_term_the_notice_window() {
     // The window ends 24 h after the notice: at exactly now it has ended.
     assert_eq!(n("2026-11-23T06:00:00Z", &[]), "planner due");
     assert_eq!(n("2026-11-23T06:00:01Z", &[]), "idle");
-    // Ended inside the newest record's minute: covered.
-    assert_eq!(n("2026-11-23T05:00:30Z", &[]), "idle");
+    // Ended before the newest record's minute: covered.
+    assert_eq!(n("2026-11-23T04:59:30Z", &[]), "idle");
     // A `/release` restarts it; a standing `/hold` stops it.
     let c = |body: &str, at: &str| cmd("jacobdam", body, at);
     assert_eq!(
