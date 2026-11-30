@@ -886,6 +886,27 @@ mod tests {
         assert_eq!(read_bounded(&b""[..], 0).unwrap().len(), 0);
     }
 
+    /// `MAX_FILE_BYTES` at the limit: a file of exactly 1 MiB is read in full, one byte more is
+    /// refused by the size check (#543; xtask/tests/check_specs.rs tests only one past).
+    #[test]
+    fn read_text_accepts_exactly_the_file_limit() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/scratch/xtask-specs-limit")
+            .join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let limit = usize::try_from(MAX_FILE_BYTES).unwrap();
+        assert_eq!(limit, 1 << 20);
+        let at = dir.join("at.md");
+        fs::write(&at, vec![b'x'; limit]).unwrap();
+        assert_eq!(read_text(&at).unwrap().len(), limit);
+        let over = dir.join("over.md");
+        fs::write(&over, vec![b'x'; limit + 1]).unwrap();
+        let e = read_text(&over).unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(e, "file is 1048577 bytes, above the 1048576-byte limit");
+    }
+
     fn req() -> Vec<String> {
         CHECKLIST.iter().map(|s| (*s).to_owned()).collect()
     }

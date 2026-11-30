@@ -344,6 +344,48 @@ fn pinned_loading_checks_blob_sizes_before_reading() {
     }
 }
 
+/// The blob cap at the limit (#543): a `.tsv` of exactly `MAX_FILE_BYTES` passes both size
+/// checks (`--batch-check` and the `--batch` header) and is read in full.
+#[test]
+fn pinned_loading_accepts_a_blob_at_the_size_cap() {
+    let (dir, _, _) = fixture_repo("pin-at-cap");
+    let at = format!("{}\n", "x".repeat(parse::MAX_FILE_BYTES - 1));
+    assert_eq!(at.len(), parse::MAX_FILE_BYTES);
+    std::fs::write(dir.join(fetch::TSV_DIR).join("Big.tsv"), &at).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "--no-gpg-sign", "-m", "at cap"]);
+    let commit = git(&dir, &["rev-parse", "HEAD"]);
+    let tree = git(&dir, &["rev-parse", "HEAD:tsv/latest"]);
+    let files = fetch::load_verified(&dir.join(".git"), &commit, &tree).unwrap();
+    let big = files.iter().find(|(n, _)| n == "Big.tsv").expect("Big.tsv");
+    assert_eq!(big.1, at.as_bytes());
+}
+
+/// `read_pinned_blob` (the notice files): a blob of exactly `MAX_FILE_BYTES` is read, one byte
+/// more is refused by its size check before the blob is read (#543).
+#[test]
+fn pinned_blob_reads_are_capped_at_the_limit() {
+    let (dir, _, _) = fixture_repo("pin-blob-cap");
+    let at = "x".repeat(parse::MAX_FILE_BYTES);
+    std::fs::write(dir.join("LICENSE"), &at).unwrap();
+    std::fs::write(dir.join("NOTICE.txt"), format!("{at}x")).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(
+        &dir,
+        &["commit", "-q", "--no-gpg-sign", "-m", "big notices"],
+    );
+    let commit = git(&dir, &["rev-parse", "HEAD"]);
+    let git_dir = dir.join(".git");
+    let license = git(&dir, &["rev-parse", "HEAD:LICENSE"]);
+    let bytes = fetch::read_pinned_blob(&git_dir, &commit, "LICENSE", &license).unwrap();
+    assert_eq!(bytes, at.as_bytes());
+    let notice = git(&dir, &["rev-parse", "HEAD:NOTICE.txt"]);
+    match fetch::read_pinned_blob(&git_dir, &commit, "NOTICE.txt", &notice) {
+        Err(Error::Limit(m)) => assert_eq!(m, "NOTICE.txt is 1048577 bytes (max 1048576)"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A broken cache inside another repository is refused; git never walks up to the parent.
 #[test]
 fn a_broken_cache_is_refused_not_discovered_upwards() {
