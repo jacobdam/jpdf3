@@ -1129,8 +1129,11 @@ mod tests {
             );
             assert_eq!(with_slack(n), Err(answer.clone()), "{name}");
         }
-        // Two limits spent at once: the parser's nesting-depth error comes back unchanged, not
-        // the budget's (S5.1). With the default depth, the same slack is the budget's error.
+        // The parser's nesting-depth error comes back unchanged, not mapped to `expected 'xref'`
+        // or to the budget's error (S5.1): with a budget of exactly the 12 bytes up to `[`, depth
+        // 0 refuses the array. With the default depth, the same slack is the budget's error at
+        // the next byte. (Before #556 the budget was 11, one byte under, since `[` was answered
+        // with the budget spent; now the lexer refuses that token first.)
         let mut data = b"12 0 obj [".to_vec();
         data.extend(b"\nstartxref\n0\n%%EOF");
         for (depth, limit) in [
@@ -1142,7 +1145,7 @@ mod tests {
         ] {
             let l = Limits {
                 lex_budget_factor: 0,
-                lex_budget_slack: 11,
+                lex_budget_slack: 12,
                 max_nesting_depth: depth,
                 ..Limits::default()
             };

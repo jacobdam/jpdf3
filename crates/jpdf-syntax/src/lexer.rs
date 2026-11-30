@@ -141,8 +141,9 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.budget.check()
     }
 
-    /// Fails if the per-document lexing budget is spent. `next_token` checks it before each
-    /// token, so a caller that decides from the last token it read checks it again here.
+    /// Fails if the per-document lexing budget is spent. `next_token` and `reference_tail`
+    /// already check it before they return (#556), so this is for a caller that wants the check
+    /// again before it answers.
     pub(crate) fn check_budget(&self) -> Result<(), SyntaxError> {
         self.check()
     }
@@ -271,10 +272,14 @@ impl<'a, 'b> Lexer<'a, 'b> {
         if let Some(g) = generation {
             self.skip_whitespace_and_comments()?;
             if self.short_regular_run(1)? == Some(b"R") {
+                // `short_regular_run` checked the budget after the `R`, the last byte charged.
                 return Ok(Some(g));
             }
         }
         self.pos = save;
+        // The bytes stepped over and rewound were charged; their last one may be unchecked
+        // (a whitespace run's last byte), so check before the integer is answered (#556).
+        self.check()?;
         Ok(None)
     }
 
@@ -330,6 +335,10 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 classify_regular(word, start)?
             }
         };
+        // Several tokens charge their last byte after their last check (`[`, `]`, `<<`, `>>`, a
+        // name's final byte or `#xx`, a string's closing `)` or `>`), so check once more before
+        // the token is returned: no token is answered with the budget spent (#556).
+        self.check()?;
         Ok(Some(tok))
     }
 
@@ -1020,7 +1029,8 @@ mod tests {
     }
 
     /// Issue #113: a generation token of up to `MAX_GENERATION_TOKEN` bytes still makes a
-    /// reference; one byte longer does not (so `R` is then an unexpected keyword).
+    /// reference; one byte longer does not (in an array, so `R` is then an unexpected keyword; the
+    /// other positions are in `boundary_tests::long_generation_token_in_every_position`, #556).
     #[test]
     fn generation_token_length_boundary() {
         let src = |gen_len: usize| {
