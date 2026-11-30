@@ -135,8 +135,6 @@ fn null_trailer_values_are_no_entry() {
     }
 }
 
-/// #558: an older trailer's `/Encrypt null` and the newest trailer's `/Prev null` are no entry
-/// either, while a non-null `/Prev` after a null one is followed.
 /// #558: outside the trailer, a duplicate key whose first value is null reads the later value
 /// (the first non-null one, #739); a lone null `/Kids` is still not an array.
 #[test]
@@ -158,13 +156,68 @@ fn null_first_duplicate_reads_the_later_value() {
             offset: None,
         })
     );
+    // The catalog's /Pages: a lone null is no reference, a later one is read.
+    let catalog = |pages: &str| {
+        [
+            format!("<< /Type /Catalog {pages} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R >>".to_string(),
+        ]
+    };
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog("/Pages null /Pages 2 0 R"), "");
+    assert_eq!(open(&dup), Ok(1));
+    let (lone, _) = build(b"%PDF-1.7\n", 1, &catalog("/Pages null"), "");
+    assert_eq!(
+        open(&lone),
+        Err(EngineError::Malformed {
+            what: "catalog /Pages is not a reference",
+            offset: None,
+        })
+    );
+    // A kid's /Type: the later /Pages makes it an intermediate node; a lone null leaves it
+    // untyped, so without /Kids it is a page.
+    let kid = |ty: &str| {
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< {ty} /Parent 2 0 R >>"),
+        ]
+    };
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &kid("/Type null /Type /Pages"), "");
+    assert_eq!(
+        open(&dup),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+    let (lone, _) = build(b"%PDF-1.7\n", 1, &kid("/Type null"), "");
+    assert_eq!(open(&lone), Ok(1));
+    // The object at startxref: a later /XRef makes it a cross-reference stream.
+    let at_startxref = |ty: &str| {
+        format!(
+            "%PDF-1.7\n1 0 obj << {ty} /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n"
+        )
+        .into_bytes()
+    };
+    assert_eq!(
+        open(&at_startxref("/Type null /Type /XRef")),
+        Err(EngineError::Unsupported("cross-reference streams"))
+    );
+    assert_eq!(
+        open(&at_startxref("/Type null")),
+        Err(EngineError::Malformed {
+            what: "expected 'xref'",
+            offset: Some(9),
+        })
+    );
 }
 
+/// #558: an older trailer's `/Encrypt null` and the newest trailer's `/Prev null` are no entry
+/// either, while a non-null `/Prev` after a null one is followed.
 #[test]
 fn null_values_in_update_trailers() {
     let (base, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt null");
-    let update = |trailer: &str| {
-        let mut out = base.clone();
+    let (encrypted, enc_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt 9 0 R");
+    let update_of = |base: &[u8], trailer: &str| {
+        let mut out = base.to_vec();
         let page_at = out.len();
         out.extend(b"4 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n");
         let pages_at = out.len();
@@ -179,6 +232,7 @@ fn null_values_in_update_trailers() {
         );
         out
     };
+    let update = |trailer: &str| update_of(&base, trailer);
     // The older section is read: its /Root makes the update's /Pages count 2 pages.
     assert_eq!(
         open(&update(&format!("/Prev null /Prev {first_xref}"))),
@@ -195,6 +249,15 @@ fn null_values_in_update_trailers() {
             what: "trailer /Root is not a reference",
             offset: None,
         })
+    );
+    // A newer /Encrypt null doesn't clear an older non-null /Encrypt: every trailer in the
+    // chain is checked (S1.3; ADR 0022 point 5 reads the newest non-null one).
+    assert_eq!(
+        open(&update_of(
+            &encrypted,
+            &format!("/Encrypt null /Prev {enc_xref}")
+        )),
+        Err(EngineError::Unsupported("encrypted documents"))
     );
 }
 
