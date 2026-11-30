@@ -352,12 +352,15 @@ holds at most one uncached parsed object.
   the 65-byte generation token in an array, a dictionary value and an indirect object's top
   level, with the 64-byte near miss. Dropping the check before `next_token` returns fails the
   first two; dropping the one before the reference look-ahead rewinds fails the `7 0 ` case;
-  dropping the one before a malformed-token error fails the `>x`/`<z` test; an opening `[` or
-  `<<` returned unchecked fails `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0,
-  2 and 1 bytes). The `XrefDocument` byte counts are pinned (85 after the trailer, 119 after
+  dropping the one before a malformed-token error fails the `>x`/`<z` test and
+  `malformed_startxref_token_after_a_spent_budget_is_the_budget_error` (`startxref\n>`, read by
+  the lexer alone); an opening `[` or `<<` returned unchecked fails
+  `opening_delimiter_tokens_are_checked` (`next_token` at 1 and 0, 2 and 1 bytes, `<<` also
+  with input after it). The `XrefDocument` byte counts are pinned (85 after the trailer, 119 after
   `resolve`). The xref section-offset test pins the 11-byte `12 0 obj [` case as the budget's
-  error, and `12 0 obj /AB` with 1 byte of string room at a 13-byte budget (both limits spent,
-  14 bytes charged) as the room's error: another limit error is returned as it is.
+  error, and `12 0 obj /AB` and `/ABC` with 1 byte of string room at a 13-byte budget (both
+  limits spent; `/ABC` stops in the scan loop's room check) as the room's error: another limit
+  error is returned as it is.
 - `crates/jpdf-syntax/src/lexer.rs` unit tests: `i64` range boundaries, every real shape
   (`5.`, `.5`, `+.5`, `-3.`, `-0.`), 1 MB-digit reals, non-numbers, octal and hex escapes;
   string room at the limit and one past for names (with `#xx`), even and odd hex strings and

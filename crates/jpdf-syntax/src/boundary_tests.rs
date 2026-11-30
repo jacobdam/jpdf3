@@ -174,9 +174,11 @@ fn lex_budget_is_exact_for_every_token_kind() {
 /// error one byte under.
 #[test]
 fn opening_delimiter_tokens_are_checked() {
+    // `<< /K 1 >>` too: the first token is checked when more input follows (S2.2).
     for (src, n, want) in [
         (&b"["[..], 1, Token::ArrayStart),
         (b"<<", 2, Token::DictStart),
+        (b"<< /K 1 >>", 2, Token::DictStart),
     ] {
         let at = |slack| {
             let limits = Limits {
@@ -220,6 +222,27 @@ fn lex_error_after_a_spent_budget_is_the_budget_error() {
             "{src:?}: one byte under"
         );
     }
+}
+
+/// #556 S1.2/S2.1: the `startxref` offset is read by the lexer alone (no parse), so a
+/// malformed token there is checked by `next_token` itself: `startxref\n>` charges the newline
+/// and the `>`, and answers the budget's error with 1 byte and the malformed error with 2.
+#[test]
+fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
+    let data = b"startxref\n>";
+    let at = |slack| {
+        let limits = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: slack,
+            ..Limits::default()
+        };
+        XrefDocument::parse(data, &limits).map(|_| ())
+    };
+    assert_eq!(at(2), Err(err("unexpected '>'", 10)));
+    assert_eq!(
+        at(1),
+        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+    );
 }
 
 /// A one-object file: catalog `1 0 obj << /Type /Catalog /K [] >>`, its xref and trailer.
