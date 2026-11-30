@@ -41,7 +41,7 @@ After validation every command except `info` exits **3** (not implemented) witho
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
   kids found wins; a missing or non-integer `/Count` is ignored the same way.
 - **Indirect values in the page tree** (§7.3.10, #555). The root's `/Kids` may be a reference
-  to an array object, and the root's and each kid's `/Type` a reference to a name; each is
+  to an array object, and each kid's `/Type` a reference to a name; each is
   resolved one hop (an object whose value is itself a reference is not followed again, so a
   `/Kids` that resolves to `5 0 R` is not an array, and a `/Type` that does is not a name). A
   reference to a free or missing object is null. What it resolves to is checked like a direct
@@ -54,11 +54,11 @@ After validation every command except `info` exits **3** (not implemented) witho
   reports an error, so no reference engine counts the catalog as a page. The catalog's own
   `/Type` is not checked: qpdf, mutool and pdfinfo all open a catalog typed `/Foo` or untyped
   (qpdf with a warning), so reading it leniently loses nothing (CONSTITUTION 17).
-- **The page tree root's `/Type`** (§7.7.3.2, #555): a name other than `/Pages` (`/Page`,
-  `/Catalog`, `/Foo`) is `page tree root has no valid /Type` (exit 2), checked before an
-  indirect `/Kids` is resolved. A missing `/Type`, or one that is not a name, reads as `/Pages`
-  (the root has `/Kids`), the kids' rule below; this tolerance was already on main, where the
-  root's `/Type` was never read.
+- **The page tree root's `/Type` is not read** (§7.7.3.2 requires `/Pages`): the root is
+  read as an intermediate node because it has `/Kids`, whatever its `/Type`. qpdf, mutool
+  and pdfinfo all count the kids of a root typed `/Page`, `/Catalog` or `/Foo` (mutool with a
+  warning for the last two), so rejecting them would not read leniently (CONSTITUTION 17,
+  PR #734 R1.1).
 
 Lenient reads (CONSTITUTION 17, #78; audit 0001):
 - **Update trailers that omit entries.** §7.5.6 says an update's trailer should repeat the
@@ -278,15 +278,13 @@ Self-check (#77):
   would need the nested-tree walk, which doesn't exist yet.
   #555: each of these fails a test (checked by hand mutants before review): dropping the
   catalog-is-root or the kid-is-catalog check; following a reference a second time; reading
-  an indirect value as missing, or as a non-null value without resolving it; dropping the
-  root `/Type` check, or letting it accept `/Page` or another name; treating `/Kids null`
-  behind a reference as present; resolving an indirect `/Kids` without `max_pages`; inferring
-  every untyped kid as a node. Still passing: resolving a kid's `/Kids` eagerly, for a typed
-  kid too (only a resolve error on an object nothing else needs would show it, and the
-  fixtures have none); and the "one uncached object at a time" order, which no test observes
-  (review covers it).
-  The xref-stream check parses one object at the section offset through the normal `Parser`, so every per-parse limit and the
-  lexing budget apply to it, the bytes of its last token included: the lexer checks the budget
+  an indirect value as missing, or as a non-null value without resolving it; treating
+  `/Kids null` behind a reference as present; resolving an indirect `/Kids` without
+  `max_pages`; inferring every untyped kid as a node; resolving a typed kid's `/Kids` too.
+  Still passing: the "one uncached object at a time" order, which no test observes (review
+  covers it).
+  The xref-stream check parses one object at the section offset through the normal `Parser`,
+  so every per-parse limit and the lexing budget apply to it, the bytes of its last token included: the lexer checks the budget
   before each token, so the section-offset classification checks it once more before any
   answer (the stream, a header mismatch, a dictionary that fails to parse, a first token that
   fails to lex, a keyword), so none of these answers is given with the budget spent; a limit
@@ -313,8 +311,7 @@ Same on Linux and macOS. Not shipped in the apps.
 ## Performance
 `info` on the smoke corpus must stay far below the judge's 20 s limit; it reads the file once and
 resolves only the catalog, the page-tree root and its kids, plus, one hop each, the root's
-indirect `/Kids`, an indirect `/Type` of the root or a kid, and an untyped kid's indirect
-`/Kids` (#555).
+indirect `/Kids`, a kid's indirect `/Type`, and an untyped kid's indirect `/Kids` (#555).
 Each is resolved after the handle to the dictionary holding it is dropped, so the walk still
 holds at most one uncached parsed object.
 
@@ -350,12 +347,13 @@ holds at most one uncached parsed object.
   reference to the array, a missing object, and `max_pages` at the limit and one past),
   `indirect_kid_entries_are_resolved` (an indirect `/Page`, `/Pages` and `/Foo`, an indirect
   `/Page` next to `/Kids`, a string, null, a reference and a missing object as `/Type`, each
-  with and without `/Kids`, and an untyped kid's indirect `/Kids`: null, missing, an array, an
-  integer), `catalog_and_page_tree_root_are_checked` (the issue's first two files, a catalog
-  that is its own root with a kid, a typed catalog as a later kid, four wrong root names direct
-  and indirect, `/Page` the issue's third file, five accepted roots, an indirect
-  string `/Type`, the type checked before an indirect `/Kids`, an untyped and a `/Foo`
-  catalog), `untyped_kid_without_kids_counts_as_a_page` (AC.5's `<< >>` and
+  with and without `/Kids`, an untyped kid's indirect `/Kids`: null, missing, an array, an
+  integer, and a `/Kids` reference to an object that doesn't parse, which fails only the
+  untyped kid, since a typed kid's `/Kids` is never resolved),
+  `catalog_and_page_tree_root_are_checked` (the issue's first two files, a catalog that is its
+  own root with a kid, a typed catalog as a later kid, seven roots that all open, among them
+  `/Page`, the issue's third file, `/Catalog`, `/Foo`, a string and an indirect `/Type`, an
+  untyped and a `/Foo` catalog), `untyped_kid_without_kids_counts_as_a_page` (AC.5's `<< >>` and
   `<< /Subtype /Link >>`),
   `hybrid_file_is_read_through_its_table` (`/XRefStm` points at a real cross-reference stream
   that marks object 3 free and lists object 4 as compressed in a real object stream, in two

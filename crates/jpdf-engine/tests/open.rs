@@ -881,6 +881,20 @@ fn indirect_kid_entries_are_resolved() {
         );
     }
     assert_eq!(with_kid("<< /Type 9 0 R /Parent 2 0 R >>", "null"), Ok(1));
+    assert_eq!(
+        with_kid("<< /Type 9 0 R /Kids [6 0 R] >>", "null"),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
+    // A typed kid's /Kids is never resolved (PR #734 R1.2): object 4 doesn't parse, and only
+    // a walk that resolved it would fail.
+    assert_eq!(with_kid("<< /Type /Page /Kids 4 0 R >>", "<<"), Ok(1));
+    assert!(
+        matches!(
+            with_kid("<< /Parent 2 0 R /Kids 4 0 R >>", "<<"),
+            Err(EngineError::Malformed { .. })
+        ),
+        "the untyped kid resolves its /Kids"
+    );
     // An untyped kid's indirect /Kids: null (or missing) is a page, anything else a node.
     let kids4 = "<< /Parent 2 0 R /Kids 4 0 R >>";
     assert_eq!(with_kid(kids4, "null"), Ok(1));
@@ -921,40 +935,20 @@ fn catalog_and_page_tree_root_are_checked() {
         ]),
         malformed("page tree kid is the catalog")
     );
-    let with_root = |root: &str, obj4: &str| open_objects(&[CATALOG, root, PAGE, obj4]);
-    for wrong in ["/Page", "/Foo", "/Catalog", "/pages"] {
-        let root = format!("<< /Type {wrong} /Kids [3 0 R] /Count 1 >>");
-        assert_eq!(
-            with_root(&root, "null"),
-            malformed("page tree root has no valid /Type"),
-            "{wrong}"
-        );
-        assert_eq!(
-            with_root("<< /Type 4 0 R /Kids [3 0 R] >>", wrong),
-            malformed("page tree root has no valid /Type"),
-            "indirect {wrong}"
-        );
-    }
-    // A /Pages name, a missing /Type or one that is not a name: the root has /Kids, so it is
-    // read as /Pages (#78's rule). Indirect values are resolved one hop.
+    // The root's /Type is not read (PR #734 R1.1): qpdf, mutool and pdfinfo count the kids
+    // of a root with any /Type, so it is read as /Pages since it has /Kids.
+    let with_root = |root: &str| open_objects(&[CATALOG, root, PAGE, "/Page"]);
     for root in [
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Foo /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Catalog /Kids [3 0 R] /Count 1 >>",
         "<< /Type (Page) /Kids [3 0 R] >>",
         "<< /Type 4 0 R /Kids [3 0 R] >>",
-        "<< /Type 9 0 R /Kids [3 0 R] >>",
     ] {
-        assert_eq!(with_root(root, "/Pages"), Ok(1), "{root}");
+        assert_eq!(with_root(root), Ok(1), "{root}");
     }
-    assert_eq!(
-        with_root("<< /Type 4 0 R /Kids [3 0 R] >>", "(Pages)"),
-        Ok(1)
-    );
-    // The root's /Type is checked before an indirect /Kids is resolved.
-    assert_eq!(
-        with_root("<< /Type /Page /Kids 4 0 R >>", "5"),
-        malformed("page tree root has no valid /Type")
-    );
     // A catalog /Type is not checked (read leniently, as the reference engines do).
     for catalog in ["<< /Pages 2 0 R >>", "<< /Type /Foo /Pages 2 0 R >>"] {
         assert_eq!(

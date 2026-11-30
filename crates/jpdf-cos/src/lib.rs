@@ -52,7 +52,7 @@ impl From<SyntaxError> for CosError {
 /// `/Page` leaves. ISO 32000-2 §7.7.2 (catalog), §7.7.3.2 (page tree nodes).
 ///
 /// Any entry value read here may be an indirect reference (§7.3.10): `/Kids` of the root and
-/// `/Type` of the root and of each kid are resolved one hop, and so is a kid's `/Kids` when the
+/// `/Type` of each kid are resolved one hop, and so is a kid's `/Kids` when the
 /// walk must know whether it is null. A reference to a free or missing object is null (§7.3.10).
 pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize, CosError> {
     let root = doc
@@ -118,36 +118,28 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
     Ok(kids.len())
 }
 
-/// The page tree root's `/Kids` as compact references, after checking its `/Type`.
+/// The page tree root's `/Kids` as compact references.
 /// ISO 32000-2 §7.7.3.2, Table 30.
 fn root_kids(
     doc: &XrefDocument<'_>,
     pages_ref: ObjRef,
     limits: &Limits,
 ) -> Result<Vec<ObjRef>, CosError> {
-    let (type_entry, kids) = {
+    // The root's /Type is not read: qpdf, mutool and pdfinfo all count the kids of a root typed
+    // /Page, /Catalog or /Foo, or untyped, so it is read as /Pages since it has /Kids
+    // (CONSTITUTION 17, PR #734 R1.1).
+    let kids = {
         let node = doc.resolve(pages_ref)?;
-        let dict = node
+        let kids = node
             .as_dict()
-            .ok_or(CosError::Malformed("page tree root is not a dictionary"))?;
-        let kids = match dict.get(b"Kids").and_then(Object::as_ref) {
-            Some(r) => Entry::Indirect(r),
-            None => Entry::Value(kid_refs(dict.get(b"Kids"), limits)?),
-        };
-        (Entry::of(dict.get(b"Type"), NodeType::of), kids)
-    };
-    // The root has /Kids (checked below), so a missing /Type, or one that is not a name, is
-    // read as /Pages, the kids' rule (#78). A name other than /Pages is malformed (#555).
-    match type_entry.read(doc, NodeType::of)? {
-        None | Some(NodeType::Pages) => {}
-        Some(NodeType::Page | NodeType::Other) => {
-            return Err(CosError::Malformed("page tree root has no valid /Type"));
+            .ok_or(CosError::Malformed("page tree root is not a dictionary"))?
+            .get(b"Kids");
+        match kids.and_then(Object::as_ref) {
+            Some(r) => r,
+            None => return kid_refs(kids, limits),
         }
-    }
-    match kids {
-        Entry::Value(kids) => Ok(kids),
-        Entry::Indirect(r) => kid_refs(Some(&*doc.resolve(r)?), limits),
-    }
+    };
+    kid_refs(Some(&*doc.resolve(kids)?), limits)
 }
 
 /// A `/Kids` array as compact references. ISO 32000-2 §7.7.3.2, Table 30.
