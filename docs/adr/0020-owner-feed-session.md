@@ -217,6 +217,20 @@ are not Planner records (steps 8 and 11), and the work mix leaves owner sessions
 §3; task 2 adds `owner-feed` to the left-out words). Every other session type, the review-body
 pick and the `owner-routed` picks included, writes its journal as today.
 
+*Amended by #706* (the owner's instruction
+https://github.com/jacobdam/jpdf3/issues/668#issuecomment-7258711706, ask 2): every session
+type now follows a no-change rule. A session whose only write is its pick log line (no push,
+and nothing created, changed, deleted or rerun on GitHub) writes no journal entry and opens no
+PR, unless it has a lesson, a non-empty `Ignored:` line or work left half-done. Three kinds
+always record, since a rule reads their records as state: a Planner session (steps 8 and 11),
+a `worker main-red` session (ops/TICK.md rule b's "red for 3 sessions"), and an audit or retro,
+which writes its own record file. The owner feed session keeps the narrower rule above. The
+text is ops/TICK.md §5; #711 adds the pick log's `noop` outcome word. The work mix moves: its
+window is the newest 20 records, so a no-change session drops out of it and an older record
+comes in, and the reading can change by one per such session (or become not measured when
+fewer than 20 records are left in its 7 days); it then measures the sessions
+that did something.
+
 **The records fast path.** A PR whose every changed path is a record path (a stricter subset of
 ADR 0011 §3's record commit, applied to the PR's whole diff against its base: each path added
 or modified under `ops/journal/YYYY-MM-DD/<name>.md`, or added as `ops/lessons/pending/<name>.md`
