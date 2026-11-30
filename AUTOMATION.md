@@ -198,8 +198,9 @@ later push; later `PRODUCT.md` PRs get the design ADR PR's 24-hour `/hold` windo
 `/approve`).
 
 ADR 0020 (#529; tasks #561 and #562) adds the **Owner feed** session (ops/TICK.md §11) and
-routes, and amends ADR 0011 §1 and §2's precedence step 1. Each owner item (an owner issue, a
-conversation or inline review comment; not a review body) is *handled* (a `done:` reply links
+routes, and amends ADR 0011 §1 and §2's precedence step 1. Each owner item (an owner issue
+without a skip label, or a conversation or inline review comment from the feed's `FLOOR` on;
+not a review body) is *handled* (a `done:` reply links
 it), *routed* (an open `owner-work` issue, or an open agent PR, carries its work on an
 `Owner instruction: <URL>` line; an owner issue routes itself with the label) or *unrouted*.
 Step 1 picks, in this order: review bodies (`worker owner-comment <url>`, as before), routes
