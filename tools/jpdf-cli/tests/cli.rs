@@ -449,6 +449,8 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         ("encrypt", "user-password"),
         ("encrypt", "owner-password"),
         ("sign", "p12-password"),
+        ("sign", "p12"),
+        ("info", "out"),
     ] {
         let arg = format!("--{flag}={marker}");
         let o = cli(&[cmd, pdf.to_str().unwrap(), &arg])?;
@@ -480,6 +482,16 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
         "jpdf-cli: info: unknown flag \"--pass-word\"\n"
+    );
+    // A byte that is not UTF-8 before the `=` stays escaped in the name (S2.1 of PR #737).
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(&pdf)
+        .arg(OsStr::from_bytes(b"--bad\xff=hunter2=marker"))
+        .output()?;
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "jpdf-cli: flag \"--bad\\xFF=…\" is not valid UTF-8\n"
     );
     let mut bad = b"--password=".to_vec();
     bad.extend_from_slice(marker.as_bytes());

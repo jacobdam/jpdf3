@@ -139,7 +139,8 @@ escapes and is still left in the message, except `"`, `'` and `\` (line breaks, 
 characters, U+2028/U+2029, format characters such as U+202E), so an OS error text or a message
 that forgets the quoting can't print a second line or a terminal escape sequence. No message
 shows a flag's value (passwords included): a value given as its own argument is never echoed,
-and a `--name=value` argument is named only up to its first `=` (in the unknown-flag and the
+and a `--name=value` argument is named only up to its first `=` (its `{:?}` form cut there,
+so the name keeps its escapes, such as `"--bad\xFF=…"`; in the unknown-flag and the
 not-valid-UTF-8 messages, and in the unknown-command message when it comes before the command:
 `unknown command "--password=…"`). Other arguments are shown in full.
 
@@ -364,15 +365,18 @@ holds at most one uncached parsed object.
   exit 2 at once with "not a regular file"; a missing file, an unknown flag and a directory
   whose name holds LF, CR or U+2028 each print exactly one stderr line with the text quoted
   and escaped (#557); `--password=<marker>` (and the other password flags, and a non-UTF-8
-  value after `=`) never shows the marker on stderr; a missing path with a `0xFF` byte and an
+  value after `=`, `--p12=` and `--out=`, and `--password=` before the command) never shows the
+  marker, which holds a second `=`, on stderr; a byte that is not UTF-8 before the `=` stays
+  `\xFF`; a missing path with a `0xFF` byte and an
   LF shows them as `\xFF` and `\n` on one line. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
   passes; `max + 1` and an endless source fail); the stderr line escapes every C0 and C1
-  control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text, non-ASCII included, as
-  it is (#557).
+  control character, DEL, U+2028, U+2029, U+202E and U+200B and leaves other text (non-ASCII,
+  quotes, backslashes) as it is (#557); the not-a-regular-file message shows a `0xFF` byte of
+  the path as `\xFF`.
 - `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
   sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
   `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end case

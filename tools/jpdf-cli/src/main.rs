@@ -154,16 +154,15 @@ impl fmt::Display for OneLine<'_> {
     }
 }
 
-/// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
-/// never shows the value, which may be a password (P12).
+/// How a flag argument is named in a message: its `{:?}` form cut after the first `=`, so a
+/// `--name=value` form never shows the value, which may be a password (P12). No escape that
+/// `{:?}` writes holds a `=`, so the first `=` of that form is the argument's first `=`, and the
+/// name keeps its escapes (`\xFF` for a byte that is not UTF-8).
 fn flag_shown(arg: &OsStr) -> String {
-    let bytes = arg.as_encoded_bytes();
-    match bytes.iter().position(|&b| b == b'=') {
-        Some(i) => {
-            let name = String::from_utf8_lossy(bytes.get(..i).unwrap_or_default());
-            format!("{:?}", format!("{name}=…"))
-        }
-        None => format!("{arg:?}"),
+    let shown = format!("{arg:?}");
+    match shown.find('=').and_then(|i| shown.get(..i)) {
+        Some(name) => format!("{name}=…\""),
+        None => shown,
     }
 }
 
@@ -363,6 +362,8 @@ mod tests {
             ("a\tb\u{1b}[2Jc\0d", r"a\tb\u{1b}[2Jc\0d"),
             ("a\u{85}b\u{2028}c\u{2029}d", r"a\u{85}b\u{2028}c\u{2029}d"),
             ("a\u{202e}b\u{200b}c", r"a\u{202e}b\u{200b}c"),
+            // Quotes and backslashes pass through (S2.4 of PR #737).
+            ("it's \"x\" \\ y", "it's \"x\" \\ y"),
             // Text a `{:?}` site already escaped passes through as it is.
             (r#""x\ny""#, r#""x\ny""#),
         ];
@@ -388,6 +389,20 @@ mod tests {
                 format!("jpdf-cli: {shown}\n"),
                 "{message:?}"
             );
+        }
+    }
+
+    /// S2.5 of PR #737: the not-a-regular-file message shows a path that is not UTF-8 with its
+    /// bad byte escaped as `\xFF`, not replaced.
+    #[cfg(unix)]
+    #[test]
+    fn not_a_regular_file_shows_a_bad_byte_escaped() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = fs::metadata(std::env::temp_dir()).unwrap();
+        let path = Path::new(OsStr::from_bytes(b"d\xff\nir"));
+        match check_metadata(path, &dir, 1) {
+            Err(f) => assert_eq!(f.message, r#"cannot read "d\xFF\nir": not a regular file"#),
+            Ok(n) => panic!("accepted a directory: {n}"),
         }
     }
 
