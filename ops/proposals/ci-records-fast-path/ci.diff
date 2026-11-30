@@ -1,0 +1,169 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 22e87ce..79d0add 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -24,8 +24,62 @@ env:
+   CARGO_TERM_COLOR: never
+ 
+ jobs:
++  # ---------------------------------------------------------------- trusted: the records fast path
++  # ADR 0020: a PR whose whole diff is journal files and new pending lessons skips the build,
++  # test and judge jobs. The classifier runs from the BASE commit's ops/judge, so a PR can't
++  # change the rule that grades it; anything but a clean `true` (no classifier on the base, a
++  # git error, a push, a schedule) is a full run.
++  classify:
++    name: records-only
++    runs-on: ubuntu-24.04
++    timeout-minutes: 10
++    outputs:
++      records_only: ${{ steps.classify.outputs.records_only }}
++    steps:
++      - name: Checkout classifier (base commit)
++        if: github.event_name == 'pull_request'
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          ref: ${{ env.JUDGE_REF }}
++          path: judge
++          persist-credentials: false
++          sparse-checkout: |
++            ops/judge
++      - name: Checkout code under test (classifier)
++        if: github.event_name == 'pull_request'
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          path: pr
++          persist-credentials: false
++          fetch-depth: 2
++      # The diff is the merge commit against its first parent: exactly what merging adds to the
++      # base branch. Only PRs into the default branch qualify: a PR on another base (stacked on
++      # an unjudged branch) takes the full run, since retargeting it later starts no new run.
++      - name: Records only?
++        id: classify
++        env:
++          EVENT: ${{ github.event_name }}
++          BASE_REF: ${{ github.event.pull_request.base.ref }}
++          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
++          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
++        run: |
++          out=false
++          if [ "$EVENT" = pull_request ] && [ -n "$BASE_REF" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ] &&
++            [ -f judge/ops/judge/records_only.py ]; then
++            p1=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^1") &&
++              p2=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^2") &&
++              ! git -C pr rev-parse --verify --quiet "$GITHUB_SHA^3" >/dev/null &&
++              [ "$p2" = "$HEAD_SHA" ] &&
++              out=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") || out=false
++          fi
++          [ "$out" = true ] || out=false
++          echo "records_only: $out"
++          echo "records_only=$out" >> "$GITHUB_OUTPUT"
++
+   # ---------------------------------------------------------------- trusted: references + judge self-test
+   reference:
++    needs: classify
++    if: needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     steps:
+@@ -99,6 +153,8 @@ jobs:
+ 
+   # ---------------------------------------------------------------- trusted: static policy
+   policy:
++    needs: classify
++    if: needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 30
+     steps:
+@@ -149,7 +205,8 @@ jobs:
+ 
+   # ---------------------------------------------------------------- UNTRUSTED: builds and runs agent code
+   untrusted:
+-    needs: reference
++    needs: [classify, reference]
++    if: needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 120
+     steps:
+@@ -225,6 +282,8 @@ jobs:
+ 
+   # ---------------------------------------------------------------- UNTRUSTED: project tasks (xtask)
+   project-linux:
++    needs: classify
++    if: needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 90
+     steps:
+@@ -269,7 +328,8 @@ jobs:
+   project-macos:
+     # macOS runners are scarce: run on main and nightly, not on every PR. Its journeys are
+     # "unknown" (never regressions) on PRs; milestone gates use the nightly run.
+-    if: github.event_name != 'pull_request'
++    needs: classify
++    if: github.event_name != 'pull_request' && needs.classify.outputs.records_only != 'true'
+     runs-on: macos-15
+     timeout-minutes: 90
+     steps:
+@@ -338,10 +398,12 @@ jobs:
+           retention-days: 14
+ 
+   # ---------------------------------------------------------------- trusted: the verdict
++  # The full verdict. The required check is `judge-verdict` (the job after this one), which
++  # passes only if this job succeeded or the PR is records only and this job was skipped.
+   verdict:
+-    name: judge-verdict
+-    needs: [reference, policy, untrusted, project-linux, project-macos]
+-    if: always()
++    name: judge-verdict (full)
++    needs: [classify, reference, policy, untrusted, project-linux, project-macos]
++    if: always() && needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     permissions:
+@@ -475,6 +537,47 @@ jobs:
+           path: report/baseline.json
+           retention-days: 90
+ 
++  # ---------------------------------------------------------------- trusted: the required check
++  # ADR 0020. Passes a full run only when the full verdict succeeded, and a records-only PR only
++  # when the classifier said so (exactly `true`) on a pull_request into the default branch and
++  # the full verdict was skipped. Every other state (a failed or cancelled classifier, a missing output, a skipped
++  # full verdict on a full run) fails: skipped never counts as success here.
++  verdict-gate:
++    name: judge-verdict
++    needs: [classify, verdict]
++    if: always()
++    runs-on: ubuntu-24.04
++    timeout-minutes: 5
++    steps:
++      - name: Full verdict passed, or records only
++        env:
++          NEEDS: ${{ toJSON(needs) }}
++          EVENT: ${{ github.event_name }}
++          BASE_REF: ${{ github.event.pull_request.base.ref }}
++          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
++        run: |
++          python3 -I - <<'GATE'
++          import json, os, sys
++          needs = json.loads(os.environ["NEEDS"])
++          event = os.environ["EVENT"]
++          into_default = os.environ["BASE_REF"] != "" and os.environ["BASE_REF"] == os.environ["DEFAULT_BRANCH"]
++          c, v = needs.get("classify") or {}, needs.get("verdict") or {}
++          ro = (c.get("outputs") or {}).get("records_only")
++          print("classify:", c.get("result"), "records_only:", ro, "full verdict:", v.get("result"), "event:", event)
++          if c.get("result") != "success":
++              sys.exit("classify did not succeed")
++          if ro == "true" and event == "pull_request" and into_default and v.get("result") == "skipped":
++              line = "judge-verdict: records only (ADR 0020): every changed path is a record path; build, test and judge jobs skipped"
++              print(line)
++              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
++                  f.write(line + "\n")
++              sys.exit(0)
++          if ro == "false" and v.get("result") == "success":
++              print("judge-verdict: full verdict passed")
++              sys.exit(0)
++          sys.exit("judge-verdict: no full verdict success and not records only")
++          GATE
++
+   # ---------------------------------------------------------------- deploy the web app + dashboard
+   pages:
+     needs: verdict
