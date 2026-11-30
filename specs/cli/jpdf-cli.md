@@ -26,7 +26,8 @@ flag of CONTRACT §1:
 Argument validation (all failures exit **2** with one line on stderr, nothing on stdout):
 - unknown command, unknown flag, flag without value, repeated flag, missing required flag,
   missing or extra positional argument (an unknown flag is named as given, quoted:
-  `info: unknown flag "--foo"`);
+  `info: unknown flag "--foo"`; a flag given as `--name=value`, which is unknown, is named only
+  up to its `=`: `info: unknown flag "--password=…"`);
 - `--page`: integer in 1..=4294967295; `--dpi`: integer 1..=2400; `--rect`: four finite numbers `x0,y0,x1,y1`;
   `--color`: three integers 0..=255; `--kind` must be `highlight`; `--save` must be
   `incremental`; `--mode` must be `full`.
@@ -133,10 +134,13 @@ Not applicable (read-only).
 Every failure prints exactly one line (#557). A message shows user text (a path, an unknown
 command, flag or extra argument) quoted as a Rust string literal (`{:?}`): `"`, `\`, line
 breaks, other control characters and bytes that are not UTF-8 come out escaped (`\n`, `\r`,
-`\u{2028}`, `\xFF`). The line writer then escapes any line break or other control character
-still left in the message (`char::is_control`, U+2028 and U+2029, written as Rust escapes),
-so an OS error text or a message that forgets the quoting can't print a second line or a
-terminal escape sequence. Flag values (passwords included) are never shown.
+`\u{2028}`, `\xFF`). The line writer then escapes, char by char, whatever `char::escape_debug`
+escapes and is still left in the message, except `"`, `'` and `\` (line breaks, other control
+characters, U+2028/U+2029, format characters such as U+202E), so an OS error text or a message
+that forgets the quoting can't print a second line or a terminal escape sequence. No message
+shows a flag's value (passwords included): a value given as its own argument is never echoed,
+and a `--name=value` argument is named only up to its `=` (in the unknown-flag and the
+not-valid-UTF-8 messages).
 
 No other exit code is ever produced; panics are bugs (no `catch_unwind` that would hide them
 from the judge).
@@ -277,7 +281,9 @@ Self-check (#77):
   (the missing-file, not-a-regular-file or unknown-flag message) fails
   `user_text_with_a_line_break_stays_on_one_line` (LF, CR and U+2028 in each); a line writer
   that skips the escaping, or misses control characters or U+2028/U+2029, fails
-  `report_escapes_line_breaks_and_control_characters`.
+  `report_escapes_line_breaks_and_control_characters`. Showing a `--name=value` argument in
+  full in the unknown-flag or the not-valid-UTF-8 message fails
+  `a_flag_value_after_equals_is_never_shown`.
   String room (#113): dropping the whole-token check, or making it off by one either way,
   fails the two `string_room_*` tests (each token kind at the limit and one past; the strict
   version also fails the older room tests). Dropping the in-loop room checks (keeping only the
@@ -356,13 +362,15 @@ holds at most one uncached parsed object.
   before opening, with the exact-boundary case; a FIFO, a directory, `/dev/null` and `/dev/zero`
   exit 2 at once with "not a regular file"; a missing file, an unknown flag and a directory
   whose name holds LF, CR or U+2028 each print exactly one stderr line with the text quoted
-  and escaped (#557). Tests remove their FIFO, directory and sparse files.
+  and escaped (#557); `--password=<marker>` (and the other password flags, and a non-UTF-8
+  value after `=`) never shows the marker on stderr. Tests remove their FIFO, directory and sparse files.
 - `tools/jpdf-cli/tests/dependency_gate.rs`: the #146 phase gate on the resolved dependency
   graph (only parse-only crates; specs/tooling/cli-dependency-gate.md, #154).
 - `tools/jpdf-cli/src/main.rs` unit tests: the non-blocking open (`jpdf-fsio`, which has its
   own FIFO test) returns at once on a FIFO and the opened-file check refuses it; reading stops one byte past the limit (exactly `max`
   passes; `max + 1` and an endless source fail); the stderr line escapes LF, CR, tab, ESC,
-  NUL, U+0085, U+2028 and U+2029 and leaves other text, non-ASCII included, as it is (#557).
+  NUL, U+0085, U+2028, U+2029, U+202E and U+200B and leaves other text, non-ASCII included, as
+  it is (#557).
 - `crates/jpdf-syntax/src/boundary_tests.rs` (#556): the lexing budget at `n` and `n - 1` for
   sources that end on each token kind (`[]`, `<<>>`, `/A#41`, `/AB`, `(x)`, `<41>`, `<4>`, `[1]`,
   `7 `, `7 0 `, `7 0 R`, `<</K []>>`, each with its byte count pinned), the string-then-end case

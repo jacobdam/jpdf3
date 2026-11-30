@@ -424,3 +424,49 @@ fn user_text_with_a_line_break_stays_on_one_line() -> io::Result<()> {
     }
     Ok(())
 }
+
+/// R1.1 of PR #737: a flag given as `--name=value` is an unknown flag, and its message names it
+/// only up to the `=`, so a password given that way never reaches stderr (P12). The near miss
+/// without `=` is still shown in full; a non-UTF-8 value after `=` is cut the same way.
+#[cfg(unix)]
+#[test]
+fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let pdf = temp_file(&minimal_pdf(1))?;
+    let marker = "hunter2-marker";
+    for (cmd, flag) in [
+        ("info", "password"),
+        ("encrypt", "user-password"),
+        ("encrypt", "owner-password"),
+        ("sign", "p12-password"),
+    ] {
+        let arg = format!("--{flag}={marker}");
+        let o = cli(&[cmd, pdf.to_str().unwrap(), &arg])?;
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(code(&o), Some(2), "{err}");
+        assert_eq!(
+            err,
+            format!("jpdf-cli: {cmd}: unknown flag \"--{flag}=…\"\n")
+        );
+        assert!(!err.contains(marker), "{err}");
+    }
+    let o = cli(&["info", pdf.to_str().unwrap(), "--pass-word"])?;
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "jpdf-cli: info: unknown flag \"--pass-word\"\n"
+    );
+    let mut bad = b"--password=".to_vec();
+    bad.extend_from_slice(marker.as_bytes());
+    bad.push(0xff);
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(&pdf)
+        .arg(OsStr::from_bytes(&bad))
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert_eq!(err, "jpdf-cli: flag \"--password=…\" is not valid UTF-8\n");
+    std::fs::remove_file(&pdf)?;
+    Ok(())
+}

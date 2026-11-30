@@ -134,21 +134,36 @@ fn report(out: &mut impl Write, f: &Failure) -> io::Result<()> {
 }
 
 /// A message shown on one line: every message quotes user text with `{:?}`, and this escapes
-/// any line break or other control character still left (an OS error text, a future message
-/// that forgets the quoting), so a failure never prints a second line (#557).
+/// whatever `{:?}` would escape that is still left (an OS error text, a future message that
+/// forgets the quoting): line breaks, other control characters, U+2028/U+2029 and format
+/// characters such as U+202E, so a failure never prints a second line (#557). Quotes and
+/// backslashes stay as they are, so text a `{:?}` site already quoted is not escaped twice.
 struct OneLine<'a>(&'a str);
 
 impl fmt::Display for OneLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for c in self.0.chars() {
-            // U+2028/U+2029 are not control characters but are line breaks to some readers.
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-                write!(f, "{}", c.escape_default())?;
+            let escaped = c.escape_debug();
+            if escaped.len() > 1 && !matches!(c, '"' | '\'' | '\\') {
+                write!(f, "{escaped}")?;
             } else {
                 f.write_char(c)?;
             }
         }
         Ok(())
+    }
+}
+
+/// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
+/// never shows the value, which may be a password (P12).
+fn flag_shown(arg: &OsStr) -> String {
+    let bytes = arg.as_encoded_bytes();
+    match bytes.iter().position(|&b| b == b'=') {
+        Some(i) => {
+            let name = String::from_utf8_lossy(bytes.get(..i).unwrap_or_default());
+            format!("{:?}", format!("{name}=…"))
+        }
+        None => format!("{arg:?}"),
     }
 }
 
@@ -177,7 +192,10 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
     while let Some(arg) = iter.next() {
         let looks_like_flag = arg.as_encoded_bytes().starts_with(b"--");
         if looks_like_flag && arg.to_str().is_none() {
-            return Err(Failure::usage(format!("flag {arg:?} is not valid UTF-8")));
+            return Err(Failure::usage(format!(
+                "flag {} is not valid UTF-8",
+                flag_shown(arg)
+            )));
         }
         let text = arg.to_str().unwrap_or_default();
         if let Some(flag) = text.strip_prefix("--").filter(|_| looks_like_flag) {
@@ -186,7 +204,9 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
                 .iter()
                 .chain(cmd.optional)
                 .find(|f| **f == flag)
-                .ok_or_else(|| Failure::usage(format!("{}: unknown flag {arg:?}", cmd.name)))?;
+                .ok_or_else(|| {
+                    Failure::usage(format!("{}: unknown flag {}", cmd.name, flag_shown(arg)))
+                })?;
             if seen.contains(known) {
                 return Err(Failure::usage(format!("--{known} given twice")));
             }
@@ -335,8 +355,9 @@ mod tests {
             ("plain é ✓", "plain é ✓"),
             ("a\nb", r"a\nb"),
             ("a\rb", r"a\rb"),
-            ("a\tb\u{1b}[2Jc\0d", r"a\tb\u{1b}[2Jc\u{0}d"),
+            ("a\tb\u{1b}[2Jc\0d", r"a\tb\u{1b}[2Jc\0d"),
             ("a\u{85}b\u{2028}c\u{2029}d", r"a\u{85}b\u{2028}c\u{2029}d"),
+            ("a\u{202e}b\u{200b}c", r"a\u{202e}b\u{200b}c"),
             // Text a `{:?}` site already escaped passes through as it is.
             (r#""x\ny""#, r#""x\ny""#),
         ];
