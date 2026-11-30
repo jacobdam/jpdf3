@@ -429,6 +429,37 @@ fn soft_cap_boundary_try_reserve() {
 }
 
 #[test]
+fn soft_cap_boundary_try_reserve_exact() {
+    let g = Fake::new(H);
+    let m = meter(&g);
+    // len 10 = capacity 10: 3 more grow the capacity to exactly 13, 3 × 4 bytes (try_reserve
+    // would double to 20).
+    let mut v: Vec<u32> = Vec::with_capacity(10);
+    v.extend(0..10);
+    g.room(11);
+    assert_eq!(m.try_reserve_exact(&mut v, 3), refused(12));
+    assert_eq!((v.len(), v.capacity()), (10, 10), "unchanged on refusal");
+    g.room(12);
+    assert_eq!(m.try_reserve_exact(&mut v, 3), Ok(()));
+    assert_eq!(v.capacity(), 13);
+    // Spare capacity: len 5, capacity 13, 9 more need 14, a growth of 1 element (4 bytes).
+    v.truncate(5);
+    g.room(3);
+    assert_eq!(m.try_reserve_exact(&mut v, 9), refused(4));
+    g.room(4);
+    assert_eq!(m.try_reserve_exact(&mut v, 9), Ok(()));
+    assert_eq!((v.len(), v.capacity()), (5, 14));
+    // No growth needed: nothing is checked, even past S.
+    g.set(usize::MAX);
+    assert_eq!(m.try_reserve_exact(&mut v, 9), Ok(()));
+    assert_eq!(m.try_reserve_exact(&mut v, 0), Ok(()));
+    assert_eq!(
+        m.try_reserve_exact(&mut v, usize::MAX),
+        Err(MemError::Overflow)
+    );
+}
+
+#[test]
 fn soft_cap_boundary_try_push() {
     let g = Fake::new(H);
     let m = meter(&g);

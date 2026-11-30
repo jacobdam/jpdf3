@@ -263,6 +263,15 @@ impl<'g> Meter<'g> {
         self.grow_to(v, new_cap)
     }
 
+    /// Room for exactly `additional` more elements: the capacity grows to `len + additional`
+    /// when it is smaller (no amortized doubling), so a caller can keep a capacity bound. The
+    /// vector grows by std's reallocation of its own buffer (a moving one briefly holds both,
+    /// as for [`Meter::try_reserve`]), not by a second buffer the caller fills.
+    pub fn try_reserve_exact<T>(&self, v: &mut Vec<T>, additional: usize) -> Result<(), MemError> {
+        let required = v.len().checked_add(additional).ok_or(MemError::Overflow)?;
+        self.grow_to(v, required)
+    }
+
     /// Pushes `x` after making room for it.
     pub fn try_push<T>(&self, v: &mut Vec<T>, x: T) -> Result<(), MemError> {
         self.try_reserve(v, 1)?;
@@ -397,6 +406,11 @@ pub fn try_with_capacity<T>(n: usize) -> Result<Vec<T>, MemError> {
 /// [`Meter::try_reserve`] on the global meter.
 pub fn try_reserve<T>(v: &mut Vec<T>, additional: usize) -> Result<(), MemError> {
     GLOBAL.try_reserve(v, additional)
+}
+
+/// [`Meter::try_reserve_exact`] on the global meter.
+pub fn try_reserve_exact<T>(v: &mut Vec<T>, additional: usize) -> Result<(), MemError> {
+    GLOBAL.try_reserve_exact(v, additional)
 }
 
 /// [`Meter::try_push`] on the global meter.

@@ -97,7 +97,7 @@ impl Inflate for MinizFlate {
                     if out.len() >= cap {
                         return Err(BackendError::LimitExceeded("output"));
                     }
-                    out = grow_zeroed(&out, out_pos, cap)?;
+                    grow_zeroed(&mut out, cap)?;
                     continue;
                 }
                 TINFLStatus::Failed => return Err(BackendError::Malformed("invalid flate data")),
@@ -121,19 +121,27 @@ impl Inflate for MinizFlate {
     }
 }
 
-/// A zero-filled buffer of the next length with the first `used` bytes of `out` copied in.
-/// While it is built both buffers are alive (at most `out.len()` + `cap` bytes), as in a
-/// reallocation; both are charged through `jpdf-mem`.
-fn grow_zeroed(out: &[u8], used: usize, cap: usize) -> Result<Vec<u8>, BackendError> {
-    let mut next = mem(jpdf_mem::try_filled(
-        0u8,
-        grown_len(out.len(), out.len().saturating_add(1), cap),
+/// Zeros used to fill new room in the inflate buffer (no allocation: the room is reserved).
+const ZEROS: [u8; MIN_OUTPUT] = [0; MIN_OUTPUT];
+
+/// Grows `out` (full, below `cap`) to the next length, zero-filled. The capacity grows to
+/// exactly that length through `jpdf_mem::try_reserve_exact`, a reallocation of `out` itself:
+/// no second buffer is built and copied, so the adapter never holds two output buffers
+/// (specs/core/memory-budget.md: a stage keeps the buffers it holds at once within the cap).
+fn grow_zeroed(out: &mut Vec<u8>, cap: usize) -> Result<(), BackendError> {
+    let next = grown_len(out.len(), out.len().saturating_add(1), cap);
+    mem(jpdf_mem::try_reserve_exact(
+        out,
+        next.saturating_sub(out.len()),
     ))?;
-    match (next.get_mut(..used), out.get(..used)) {
-        (Some(dst), Some(src)) => dst.copy_from_slice(src),
-        _ => return Err(BackendError::InvalidArgument("flate output position")),
+    while out.len() < next {
+        let fill = ZEROS
+            .get(..next.saturating_sub(out.len()).min(MIN_OUTPUT))
+            .unwrap_or(&[]);
+        // Within the reserved capacity: no allocation.
+        mem(jpdf_mem::try_extend_from_slice(out, fill))?;
     }
-    Ok(next)
+    Ok(())
 }
 
 /// Appends `chunk` to `out`, growing it through `jpdf-mem` to at most `cap` bytes of capacity.
@@ -144,15 +152,13 @@ fn push_capped(out: &mut Vec<u8>, chunk: &[u8], cap: usize) -> Result<(), Backen
         .filter(|&n| n <= cap)
         .ok_or(BackendError::LimitExceeded("output"))?;
     if needed > out.capacity() {
-        // A fresh buffer of exactly the grown length, so the capacity never passes `cap`
-        // (std's amortized growth could double past it).
-        let mut next = mem(jpdf_mem::try_with_capacity(grown_len(
-            out.capacity(),
-            needed,
-            cap,
-        )))?;
-        mem(jpdf_mem::try_extend_from_slice(&mut next, out))?;
-        *out = next;
+        // An exact reallocation of `out` itself, so the capacity never passes `cap` (std's
+        // amortized growth could double past it) and no second buffer is built.
+        let next = grown_len(out.capacity(), needed, cap);
+        mem(jpdf_mem::try_reserve_exact(
+            out,
+            next.saturating_sub(out.len()),
+        ))?;
     }
     mem(jpdf_mem::try_extend_from_slice(out, chunk))
 }

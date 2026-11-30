@@ -19,9 +19,9 @@ Status: implemented (#446)
    output buffer that the adapter owns (the decoded bytes are the back-reference window), the
    zlib header parsed for `FlateFormat::Zlib` and not for `Raw`, and `IGNORE_ADLER32`. The buffer starts
    at `min(cap, max(4096, 2 × input length))` zero bytes; when the decoder reports more output
-   and the buffer is below the cap, a new zero-filled buffer of `min(cap, max(2 × length,
-   length + 1, 4096))` bytes replaces it with the decoded prefix copied in, and decoding
-   resumes where it stopped. Statuses:
+   and the buffer is below the cap, the buffer's capacity grows to exactly `min(cap, max(2 ×
+   length, length + 1, 4096))` bytes (`jpdf_mem::try_reserve_exact`, a reallocation of the
+   buffer itself), the new room is zero-filled, and decoding resumes where it stopped. Statuses:
 
    | miniz_oxide status | result |
    |---|---|
@@ -70,15 +70,23 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   output buffer's **capacity**, not only its length, stays within the cap (ADR 0017
   Requirements on future callers, item 4): every buffer is allocated at an exact length no
   larger than the cap, through `jpdf_mem::try_filled` (inflate) or `try_with_capacity`
-  (deflate), never by std's amortized growth. Exact-boundary tests: the cap equal to the output
+  (deflate) and grown by `jpdf_mem::try_reserve_exact`, never by std's amortized growth. Exact-boundary tests: the cap equal to the output
   length passes with capacity within it, one below fails, for sizes 0 to 300 000 across the
   growth steps, in both formats and both directions (Tests). A cap of 0 accepts only empty
   inflate output; deflate always writes at least one byte, so it fails.
 - **Capacity of a result** below the cap is at most `max(first buffer, 2 × output length)`:
   each growth doubles a full buffer.
-- **Growth step:** while a new buffer is built both are alive, so a call holds at most the old
-  buffer plus the new one (under `2 × cap`), as a reallocation would; both are charged through
-  `jpdf-mem`.
+- **Growth step:** the adapter holds one output buffer at a time and grows it by reallocation
+  (`jpdf_mem::try_reserve_exact`, which charges the growth); it never builds a second buffer
+  and copies. A moving reallocation briefly holds the old and the new allocation inside the
+  allocator; that is allocator behavior, which the measurement covers (P8;
+  specs/core/memory-charging.md item 5).
+- **Reservations (ADR 0017 Requirements on future callers, item 4):** the adapter's output
+  buffers are its own allocations, each charged through `jpdf-mem` when it grows, so the soft
+  cap refuses the growth that would pass it. The reservation covers what miniz_oxide allocates
+  itself: nothing for inflate (`decompress` allocates nothing, so no reservation is taken), the
+  compressor's heap for deflate (below). Output is not reserved up front, which would charge
+  the cap for every small stream.
 - **Working memory** is a constant: the decompressor's 10 504 bytes of state are on the stack
   (miniz_oxide 0.8.9, 64-bit) and `decompress` allocates nothing; the compressor's heap buffers
   (253 614 bytes in 0.8.9 by its source: the dictionary, hash chain and table, local output
@@ -89,8 +97,11 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   cap, so it runs at most about `log2(cap / 4096) + 2` times; each pass calls
   `jpdf_mem::checkpoint()`. Deflate is one call.
 - **Bombs:** 1 GiB of zeros (6.5 MiB of fixed-Huffman input) and 16 MiB of zeros deflated at
-  `Best`, each under a 64 KiB cap, stop with `LimitExceeded` (the conformance suite's
-  `flate.large_bomb` and `flate.zip_bomb`); the adapter never holds more than the cap of output.
+  `Best`, each under a 64 KiB cap, end with `LimitExceeded` (the conformance suite's
+  `flate.large_bomb` and `flate.zip_bomb`). The suite sees only that variant (and, indirectly,
+  that the call didn't run out of memory or time); that the adapter stops at the cap and holds
+  no more than the cap of output follows from its structure (the buffer is the decoder's only
+  output space, and a full buffer at the cap returns), not from a test that counts bytes.
 
 ## Security
 - **Panics:** the adapter's own code uses no indexing, `unwrap` or unchecked arithmetic (the
@@ -103,8 +114,10 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   - Arithmetic on input-derived values: `first_len` and `grown_len` saturate; `push_capped`
     uses `checked_add` before comparing with the cap; positions add with `saturating_add`
     (`read` and `written` are bounded by the slices).
-  - What broken implementation still passes? An adapter that checks the length after
-    decoding everything passes the length checks but not `flate.large_bomb` (1 GiB); one that
+  - What broken implementation still passes? An adapter that collects all of the output and
+    checks the length after decoding passes the length checks but not `flate.large_bomb`
+    (1 GiB of output); one that decodes everything into a reused window and only then reports
+    `LimitExceeded` passes it too (no test counts the bytes decoded before the refusal); one that
     lets std's `Vec` growth double past the cap passes the conformance suite (it reads
     lengths) but not the capacity tests here; one that maps every level to 6 passes the round
     trips but not `compression_levels_differ`; one that treats a cap of 0 as unlimited fails
@@ -157,4 +170,7 @@ copied.
 - Fuzz: `fuzz/fuzz_targets/backend_flate.rs` (specs/tooling/fuzz.md): raw, zlib and templated
   inflate under a 1 MiB cap (a result with capacity over the cap is a crash), then a deflate
   round trip that must return the input. `cargo xtask fuzz --seconds 20 --target
-  backend_flate` reached 1677 edges from the 4 seeds (789 at start), with no crash.
+  backend_flate` reached 1677 edges from the 4 seeds (789 at start), with no crash. When the
+  templated stream decodes completely to `n` bytes (`n` ≥ 1, at most about 264 KB for a
+  4096-byte input), it is inflated again at the cap `n` (must be the same bytes, capacity
+  within `n`) and `n − 1` (must be `LimitExceeded("output")`).

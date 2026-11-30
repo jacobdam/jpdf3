@@ -780,6 +780,9 @@ mod tests {
         for n in names {
             assert!(!seeds_for(n).is_empty(), "{n} has no seeds");
         }
+        // Each target gets its own format's seeds (a mix-up still passes the check above).
+        assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
+        assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
     }
 
     #[test]

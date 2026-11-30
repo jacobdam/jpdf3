@@ -206,6 +206,20 @@ fn inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum() {
         MinizFlate.inflate(cut, FlateFormat::Raw, &limits(9)),
         Err(BackendError::LimitExceeded("output"))
     );
+    // `4b 04` (S1.2 of PR #724): a fixed block with the literal `a`, cut before its end code.
+    // CPython's zlib also gives `a` and an unfinished stream.
+    for cap in [1, 2] {
+        let d = MinizFlate.inflate(&[0x4b, 0x04], FlateFormat::Raw, &limits(cap));
+        assert_eq!(
+            d.map(|d| (d.status, d.value.capacity() <= cap, d.value)),
+            Ok((DecodeStatus::Truncated, true, b"a".to_vec())),
+            "cap {cap}"
+        );
+    }
+    assert_eq!(
+        MinizFlate.inflate(&[0x4b, 0x04], FlateFormat::Raw, &limits(0)),
+        Err(BackendError::LimitExceeded("output"))
+    );
     // A wrong Adler-32: the same bytes, complete.
     let mut bad_sum = zlib.clone();
     if let Some(last) = bad_sum.last_mut() {

@@ -251,9 +251,10 @@ mod tests {
         );
     }
 
-    /// The seeds' stream fingerprints. CPython read them as `jpdf flate seed `; that text 17
-    /// times then `jppp` and `x` with `px` repeated; `jpdf flate seed ` then `hellohellohellohel`;
-    /// and an error ("invalid distance too far back").
+    /// Fingerprints of the seeds' streams, each decoded once by CPython: `jpdf flate seed `;
+    /// that text 17 times, then `jpppp`, `x` and `px` repeated; `jpdf flate seed ` then
+    /// `hellohellohellohel`; and an error ("invalid distance too far back"). The test pins the
+    /// streams; the decoded text is what CPython printed, not asserted here.
     const SEEDS: [(&str, (usize, u32)); 4] = [
         ("literals.bin", (22, 2_185_678_204)),
         ("copies.bin", (30, 4_098_019_590)),

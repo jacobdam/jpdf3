@@ -70,6 +70,7 @@ refuse (item 1).
    |---|---|---|
    | `try_with_capacity::<T>(n) -> Vec<T>` | `n × size_of::<T>()` | `try_reserve_exact(n)` |
    | `try_reserve(&mut Vec<T>, additional)` | the growth in bytes: `(new_cap − capacity) × size_of::<T>()`, nothing when `len + additional ≤ capacity` | `try_reserve_exact` to `new_cap` |
+   | `try_reserve_exact(&mut Vec<T>, additional)` | the growth to exactly `len + additional`: `(len + additional − capacity) × size_of::<T>()`, nothing when it fits | `try_reserve_exact` (the vector's own reallocation; a moving one briefly holds both, as below) |
    | `try_push(&mut Vec<T>, x)` | `try_reserve(v, 1)` | `push` into reserved room |
    | `try_extend_from_slice(&mut Vec<T>, &[T])`, `T: Copy` | `try_reserve(v, s.len())` | `extend(s.iter().copied())` into reserved room |
    | `try_filled(x, n) -> Vec<T>`, `T: Copy` | `try_with_capacity(n)` | `resize_with(n, || x)` into reserved room |
@@ -99,7 +100,7 @@ refuse (item 1).
    structures without a fallible std API (B-tree nodes, `Box`, `Arc`), and for the bytes a
    B-tree split or a hash table's control bytes add beyond the estimate, the 128 MiB between
    `S` and `H` is the margin (ADR 0017 §2), and the measurement (task 8) checks it.
-   `try_reserve` checks only the growth: while a moving reallocation copies, the old buffer
+   `try_reserve` and `try_reserve_exact` check only the growth: while a moving reallocation copies, the old buffer
    and the new one are both live, so the bytes handed out can briefly pass the checked sum by
    the old capacity. How the allocator counts a reallocation is task 7's, and whether that
    passes the margin is a measurement (task 8, #517), not a term here (P8).
