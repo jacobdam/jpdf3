@@ -14,8 +14,10 @@ instruction, step 2). A second check (#235) reads where each allowed crate's tar
 as `cargo metadata` reports it, since `cargo tree` doesn't show that.
 
 - **Allowed set** (`ALLOWED`): `jpdf-cli` (`tools/jpdf-cli`), `jpdf-engine`, `jpdf-cos`,
-  `jpdf-syntax`, `jpdf-traits` (under `crates/`) and `jpdf-fsio` (`tools/fsio`). Each entry is a
-  package name and its workspace directory.
+  `jpdf-syntax`, `jpdf-mem`, `jpdf-traits` (under `crates/`) and `jpdf-fsio` (`tools/fsio`). Each
+  entry is a package name and its workspace directory. `jpdf-mem` joined in #513 (ADR 0017 task
+  4, §Enforcement 2): it is the charging path jpdf-syntax allocates through, with no dependency
+  and no decode or raster code (specs/core/memory-charging.md).
 - **Command:** `cargo tree --manifest-path <workspace>/Cargo.toml -p <root>… -e normal,build
   --all-features --target all --prefix none --no-dedupe --format {p} --charset ascii --color never
   --locked --offline`, with `$CARGO` (falling back to `cargo` on `PATH`). A non-zero exit is an
@@ -58,7 +60,7 @@ as `cargo metadata` reports it, since `cargo tree` doesn't show that.
     `name`, `manifest_path` or a `targets` array, a target without a string `name`, a `kind` array
     of strings or a string `src_path`) is an error, so a format change fails the gate.
 - **Tests** (all in `dependency_gate.rs`):
-  - `cli_graph_is_parse_only`: roots are all six allowed crates, so `--all-features` turns on every
+  - `cli_graph_is_parse_only`: roots are all seven allowed crates, so `--all-features` turns on every
     feature of each. A feature of `jpdf-engine` that pulls in a decoder is caught even if the
     judge's `-p jpdf-cli` build would not enable it (another workspace member might, and Cargo
     unifies features in a workspace build).
@@ -81,7 +83,7 @@ as `cargo metadata` reports it, since `cargo tree` doesn't show that.
     the fixture's manifest that its lockfile doesn't record, `cargo tree failed` (`--locked`). The
     fixture directory is removed after a pass.
   - `cli_crates_compile_only_their_own_sources`: the target-path check on the workspace, for all
-    six allowed crates.
+    seven allowed crates.
   - `metadata_args_are_exactly_these`: reads the `cargo metadata` command's arguments back, as
     `tree_args_are_exactly_these` does.
   - `control_cargo_metadata_failure_is_an_error`: a manifest path that doesn't exist is
@@ -105,7 +107,7 @@ as `cargo metadata` reports it, since `cargo tree` doesn't show that.
     symlink alias that resolves to it (unix); parentheses (also `) (`) inside a path; every allowed
     crate at its path passes; each kind of outsider and a relative source that does name the allowed
     directory from the test's working directory are each exactly one violation; one outsider among
-    the six allowed crates is reported by name.
+    the seven allowed crates is reported by name.
 
 Changing the gate: when #146 closes, the gate and this test go away (or the allowed set grows) in
 the PR that closes it. Adding a parse-only crate to the CLI path means adding it to `ALLOWED` in a

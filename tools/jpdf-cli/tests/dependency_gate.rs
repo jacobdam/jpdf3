@@ -24,6 +24,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("jpdf-engine", "crates/jpdf-engine"),
     ("jpdf-cos", "crates/jpdf-cos"),
     ("jpdf-syntax", "crates/jpdf-syntax"),
+    ("jpdf-mem", "crates/jpdf-mem"),
     ("jpdf-traits", "crates/jpdf-traits"),
     ("jpdf-fsio", "tools/fsio"),
 ];

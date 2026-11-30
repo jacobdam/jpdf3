@@ -8,9 +8,9 @@ Status: implemented
 ## Behavior
 Issue #510, ADR 0017 task 1 (docs/adr/0017-memory-architecture.md §2; principle P8). A new crate
 `crates/jpdf-mem`, `#![forbid(unsafe_code)]`, with no dependencies. It is the one fallible path
-through which the engine's non-test code will allocate runtime-sized buffers. No crate uses it
-yet: tasks 4 and 5 migrate jpdf-syntax, jpdf-cos, jpdf-engine, jpdf-traits and jpdf-cli onto it,
-task 6 adds the lint that makes it the only path, and task 7 adds the allocator (`jpdf-alloc`)
+through which the engine's non-test code will allocate runtime-sized buffers. jpdf-syntax uses
+it (task 4, #513, specs/core/syntax-memory.md); task 5 migrates jpdf-cos, jpdf-engine,
+jpdf-traits and jpdf-cli onto it, task 6 adds the lint that makes it the only path, and task 7 adds the allocator (`jpdf-alloc`)
 whose counter feeds it. Until task 7 no binary installs a gauge, so only `try_reserve` can
 refuse (item 1).
 
@@ -60,8 +60,8 @@ refuse (item 1).
    it admits allocates (ADR 0017 §2: the bytes count twice during the call, which can refuse a
    call early).
 4. **`checkpoint() -> Result<(), MemError>`:** a check of 0 bytes: it fails once the counted and
-   reserved bytes alone pass `S`. Input loops that allocate call it (P8; the callers come in
-   tasks 4 and 5).
+   reserved bytes alone pass `S`. Input loops that allocate call it (P8): jpdf-syntax's from
+   its lexing-budget check (specs/core/syntax-memory.md item 3), the other crates' in task 5.
 5. **Allocation helpers.** Each computes its request in bytes with checked arithmetic
    (`MemError::Overflow` on overflow), admits it (item 3), allocates, then releases it; where std has a
    fallible API it uses it, and its refusal is `MemError::Alloc`:
@@ -111,7 +111,8 @@ refuse (item 1).
 7. **`MemError`** (`Clone`, `Copy`, `Eq`): `SoftCap { requested }`, `Alloc`, `Overflow`.
    Display: `memory: soft cap reached (<requested> bytes requested)`, `memory: allocation
    refused`, `memory: size overflow`. Callers map every variant to their own
-   `LimitExceeded("memory")` (tasks 4 and 5). `AlreadyInstalled` is its own type: installing
+   `LimitExceeded("memory")` (jpdf-syntax: `SyntaxError::LimitExceeded("memory")`, task 4; the
+   others in task 5). `AlreadyInstalled` is its own type: installing
    twice is a setup bug, not a memory limit.
 
 ## Persistence
