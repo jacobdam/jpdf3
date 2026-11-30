@@ -23,15 +23,18 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    `jpdf-cli: limit exceeded: memory` and exits 2 (ADR 0017 §2) once a gauge can refuse.
 3. **Checkpoints.** The lexing budget's check (`LexBudget::check`) is also the memory
    checkpoint: after the lexing budget passes, it calls `jpdf_mem::checkpoint()`. That check
-   runs in every iteration of every scanning loop (whitespace, comments, regular runs, names,
-   literal and hexadecimal strings) and before every token (`next_token`), so it is the
-   checkpoint of each input loop of the crate: an array's or dictionary's items, an xref
-   section's rows, the `/Prev` chain (each section starts with a token), and the reference
-   look-ahead. An iteration steps over one byte, except a name's `#xx` escape (3 bytes), a
-   literal string's escape (up to 4 bytes: `\` and three octal digits, or `\` CR LF) and its
-   CR LF fold (2 bytes), so checks are at most 4 bytes apart. The loop over a section's trailer
-   entries (`fill_from`, which keeps `/Root` and `/Size`) checkpoints once per entry. With both spent at one check, the lexing budget's error
-   (`bytes lexed per document`) is returned and the gauge is not read.
+   runs in every iteration of every loop that steps over input bytes (whitespace, comments,
+   regular runs, names, literal and hexadecimal strings) and before every token
+   (`next_token`), so it is the checkpoint of each input loop of the crate: an array's or
+   dictionary's items, an xref section's rows, the `/Prev` chain (each section starts with a
+   token), and the reference look-ahead. An iteration steps over one byte, except a name's
+   `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and three octal
+   digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps over input,
+   checks are at most 4 bytes apart. Passes over a token already stepped over, which allocate
+   nothing (`classify_regular` counting a regular run's digits and reading its number), have
+   no checkpoint. The loop over a section's trailer entries (`fill_from`, which keeps `/Root`
+   and `/Size`) checkpoints once per entry. With both spent at one check, the lexing budget's
+   error (`bytes lexed per document`) is returned and the gauge is not read.
 4. **Charging sites** (all of the crate's non-test allocations):
 
    | Site | Charge |
@@ -57,9 +60,10 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    and a span the resolve recorded is taken back when its cache entry is refused, so a failed
    resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
    charged to the lexing budget and `max_objects_per_document`, as for any re-parse, so
-   resolving the object again re-parses it and returns the same value and caches it when those
-   budgets and the memory have room for a second parse; otherwise it fails with their limit
-   error. A refused open returns no document.
+   resolving the object again re-parses it and returns the same value when those budgets and
+   the memory have room for a second parse (otherwise it fails with their limit error), and
+   caches it when it fits what is left of the retained budget (specs/core/resolve-cache.md).
+   A refused open returns no document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
    `max_objects_per_parse`, the lexing budget, the retained budget charged by `alloc_bytes`,
    and every other `Limits` field are checked as before; the memory charge is an extra check.
@@ -114,13 +118,16 @@ the parser, whenever the meter refuses a charge or a checkpoint. No new variant,
   - A copy of input-sized data through `Clone`, `ToOwned`, `From`/`Into` or `Extend`, which
     neither the counter nor the lint sees (ADR 0017 §3). The crate's non-test code has none
     (the `Arc::clone` of a cached object copies a pointer); new ones are a P8 reviewer check.
-  - A checkpoint, or a helper's admission, that reads the gauge but ignores its answer: the
-    sweep fails it, since it refuses one read at a time and the run must end at that read.
-    A swallowed error of a `push` into spare capacity changes nothing (that push reads no
-    gauge and can't be refused), so no test can see it.
-  - A checkpoint left out of a loop whose other checks still run, such as `fill_from`'s (its
-    loop allocates only the two admitted key copies): the tests count reads per loop only for
-    the lexer's loops (`every_input_loop_checkpoints`). A P8 reviewer check.
+  - A checkpoint, or a helper's admission, that reads the gauge but ignores its answer, on a
+    path the two sweeps reach: they refuse one read at a time and the run must end at that
+    read. `a_refusal_at_any_check_is_the_memory_limit` reaches every site of item 4 and a
+    comment; `every_push_path_propagates_a_refusal_at_its_growth` puts each decoded-byte path
+    (plain byte, nested `(` and `)`, CR LF fold, each named escape, octal and unknown escapes,
+    hex pair, implied final 0, name byte, `#xx`) and the array and dictionary pushes at the push
+    that grows its buffer. A path no fixture reaches at a refused read (a new one) passes.
+  - A checkpoint left out of a loop whose other checks still run: the tests count reads per
+    loop for the lexer's loops (`every_input_loop_checkpoints`) and the trailer loop
+    (`the_trailer_loop_checkpoints_each_entry`); a new loop is a P8 reviewer check.
   - A sort whose admission is dropped before the sort runs (spec item 4, "held for the sort"):
     the fake gauge counts nothing during the sort, so no test sees when the reservation ends
     until task 7's allocator counts the scratch. This is a P8 reviewer check.
@@ -151,10 +158,17 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   give at least 2000 more gauge reads, though the buffers grow only about 11 more times.
 - `a_refusal_at_any_check_is_the_memory_limit`: a file with two sections, free, missing and
   other-generation objects, strings with escapes, hexadecimal strings, names, arrays,
-  dictionaries and references (an unknown escape at the byte that grows its buffer); each gauge
-  read refused in turn, alone, the open or the resolve making it fails with the memory error and
-  reads the gauge no more; refused at every read, the same resolve fails the same way; lifted,
+  dictionaries, references and a comment (an unknown escape at the byte that grows its
+  buffer); each gauge read refused in turn, alone, the open or the resolve making it fails with
+  the memory error and reads the gauge no more; refused at every read, the same resolve fails the same way; lifted,
   every object resolves to the unrestricted run's value and the cache holds the same bytes.
+- `every_push_path_propagates_a_refusal_at_its_growth`: the paths listed under Security, each
+  parsed with each gauge read refused in turn, alone: the memory error, ending at that read.
+- `the_trailer_loop_checkpoints_each_entry`: 3 ignored entries read the gauge 3 times; a
+  refusal at the first or the third is the memory error.
+- `a_retry_pays_the_per_document_budgets_again`: a resolve refused at its cache entry, then
+  lifted, at `max_objects_per_document` 3 (the open's 2 objects, the refused resolve's 1: the
+  retry is that limit's error) and 4 (the value, cached).
 - `a_refused_resolve_records_no_span`: object 2's entry points inside object 1's string (so
   object 2 overlaps object 1 once object 1 is read, the control); refused at each read of
   object 1's resolve, alone, and lifted, object 2 still resolves to `true`.
@@ -166,7 +180,8 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `tests/global_meter.rs` (`the_process_gauge_bounds_the_public_api`): outside the crate's unit
   tests, a gauge installed with `jpdf_mem::install` bounds `XrefDocument`: a 5000-byte string
   opens and resolves at 4096 bytes of room and fails with the memory error at 4095; with no
-  room, the open fails.
+  room, the open fails; and `startxref -1`, lexed without allocating, is the bad offset with the
+  counted bytes exactly at `S` and the memory error one byte past it.
 - `the_lexing_budget_is_checked_before_memory`: both spent at one check → the lexing error and
   one gauge read; one byte more of lexing budget → the memory error from that check.
 - `mem::tests::every_mem_error_is_the_memory_limit`: each `MemError` variant maps to

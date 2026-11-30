@@ -15,8 +15,8 @@ const MEMORY: SyntaxError = SyntaxError::LimitExceeded("memory");
 
 /// A gauge whose soft cap is `room` bytes and that counts nothing, except at its
 /// `refuse_only`-th read and from its `refuse_from`-th read on (0-based): there it reports every
-/// byte of the address space as counted, so that check fails. `reads` counts the calls of `counted`, one per check (a helper's admission, a
-/// checkpoint).
+/// byte of the address space as counted, so that check fails. `reads` counts the calls of
+/// `counted`, one per check (a helper's admission, a checkpoint).
 struct Fake {
     room: AtomicUsize,
     reads: AtomicUsize,
@@ -295,8 +295,8 @@ fn every_site() -> (Vec<u8>, u32) {
 
 /// A refusal of any one gauge read, from the first to the last, with every other read passing,
 /// ends the open or the resolve that made it with the memory limit, never a panic or another
-/// answer: so no check (a helper's admission or a checkpoint) has its answer ignored, even
-/// where a later check would refuse too. Refused at every read, the failed resolve fails the
+/// answer: so no check this file reaches (a helper's admission or a checkpoint) has its answer
+/// ignored, even where a later check would refuse too. Refused at every read, the failed resolve fails the
 /// same way again (nothing was cached); with the refusal lifted, the same document resolves
 /// every object to what an unrestricted run gives and caches the same bytes.
 #[test]
