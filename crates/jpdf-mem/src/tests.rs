@@ -749,13 +749,19 @@ fn copy_of<T: Copy>(x: &T) -> T {
     *x
 }
 
+/// Calls `Clone` through a `T: Clone` bound, so clippy's `clone_on_copy` has no `Copy` type to
+/// flag at the call.
+fn clone_of<T: Clone>(x: &T) -> T {
+    x.clone()
+}
+
 #[test]
 fn probe_counts_its_clones() {
     clones();
     // The control: a call of the hand-written `Clone` is counted, also for the `Copy` instance
-    // (through a fully qualified call, which clippy's `clone_on_copy` doesn't see).
+    // (through the generic `clone_of`).
     assert_eq!(Probe(5u16).clone(), Probe(5));
-    assert_eq!(<Probe<u8> as Clone>::clone(&Probe(6)), Probe(6));
+    assert_eq!(clone_of(&Probe(6u8)), Probe(6));
     assert_eq!(clones(), 2);
     // `Probe<u8>` is `Copy`, and a copy is not counted.
     assert_eq!(copy_of(&Probe(7u8)), Probe(7));
@@ -779,13 +785,21 @@ fn try_filled_never_calls_clone() {
 fn try_extend_from_slice_never_calls_clone() {
     let g = Fake::new(H);
     let m = meter(&g);
-    clones();
-    let mut v = vec![Probe(0u8)];
-    assert_eq!(
-        m.try_extend_from_slice(&mut v, &[Probe(1), Probe(2), Probe(3)]),
-        Ok(())
-    );
-    assert_eq!(clones(), 0);
-    assert_eq!(v, [Probe(0), Probe(1), Probe(2), Probe(3)]);
-    assert_eq!(clones(), 0);
+    // A destination that must grow, and one with exactly 3 spare slots (no growth).
+    for spare in [0, 3] {
+        clones();
+        let mut v = Vec::with_capacity(1 + spare);
+        v.push(Probe(0u8));
+        let cap = v.capacity();
+        assert_eq!(
+            m.try_extend_from_slice(&mut v, &[Probe(1), Probe(2), Probe(3)]),
+            Ok(())
+        );
+        assert_eq!(clones(), 0, "spare {spare}");
+        assert_eq!(v, [Probe(0), Probe(1), Probe(2), Probe(3)]);
+        assert_eq!(clones(), 0, "spare {spare}");
+        if spare == 3 {
+            assert_eq!(v.capacity(), cap, "no growth");
+        }
+    }
 }
