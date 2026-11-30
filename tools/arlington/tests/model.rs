@@ -362,7 +362,8 @@ fn pinned_loading_accepts_a_blob_at_the_size_cap() {
 }
 
 /// `read_pinned_blob` (the notice files): a blob of exactly `MAX_FILE_BYTES` is read, one byte
-/// more is refused by its size check before the blob is read (#543).
+/// more is refused with the size check's `(max …)` error (#543). The test sees only the error,
+/// not whether the blob was read before it.
 #[test]
 fn pinned_blob_reads_are_capped_at_the_limit() {
     let (dir, _, _) = fixture_repo("pin-blob-cap");

@@ -899,13 +899,15 @@ mod tests {
         assert_eq!(limit, 1 << 20);
         let at = dir.join("at.md");
         let over = dir.join("over.md");
-        let written = fs::write(&at, vec![b'x'; limit])
-            .and_then(|()| fs::write(&over, vec![b'x'; limit + 1]));
+        // A distinct last byte, so a read that drops or replaces it fails.
+        let mut text = vec![b'x'; limit];
+        text[limit - 1] = b'z';
+        let written = fs::write(&at, &text).and_then(|()| fs::write(&over, vec![b'x'; limit + 1]));
         // Both reads run before any assertion, so the directory is removed either way.
         let (got_at, got_over) = (read_text(&at), read_text(&over));
         let _ = fs::remove_dir_all(&dir);
         written.unwrap();
-        assert_eq!(got_at.map(|s| s.len()), Ok(limit));
+        assert_eq!(got_at.map(String::into_bytes), Ok(text));
         assert_eq!(
             got_over.map(|s| s.len()),
             Err("file is 1048577 bytes, above the 1048576-byte limit".to_owned())
