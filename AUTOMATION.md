@@ -199,14 +199,15 @@ later push; later `PRODUCT.md` PRs get the design ADR PR's 24-hour `/hold` windo
 
 ADR 0020 (#529; tasks #561 and #562) adds the **Owner feed** session (ops/TICK.md §11) and
 routes, and amends ADR 0011 §1 and §2's precedence step 1. Each owner item (an owner issue
-without a skip label, or a conversation or inline review comment from the feed's `FLOOR` on;
-not a review body) is *handled* (a `done:` reply links
+without a skip label, or a conversation or inline review comment from the feed's `FLOOR` on
+that is not an `/approve` the design window counts, #372; not a review body) is *handled* (a `done:` reply links
 it), *routed* (an open `owner-work` issue, or an open agent PR, carries its work on an
 `Owner instruction: <URL>` line; an owner issue routes itself with the label) or *unrouted*.
 Step 1 picks, in this order: review bodies (`worker owner-comment <url>`, as before), routes
 (`worker owner-routed #N`, `design-technical owner-routed #N`, `design owner-routed #N`; a routed
 PR through step 3's failing-own-PR test), then `owner-feed` for the unrouted items: at once for
-an owner issue (open, or closed and still owing its `done:`) or an item that suspends a pick,
+an owner issue (open, or closed and still owing its `done:` under ADR 0020 step 1.4's terms) or
+an item that suspends a pick,
 else once the newest unrouted comment is 10 minutes old (a quiet period) or the oldest an hour
 old (ADR 0020, *The pick*). The owner feed session handles or routes every listed item (at most 25, oldest first)
 in one pass and writes no code; it writes a journal only when there is an `Ignored:` line, a
