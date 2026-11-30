@@ -28,9 +28,9 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    (`next_token`), so it is the checkpoint of every loop that tokenizes or consumes tokens: an
    array's or dictionary's items, an xref section's rows, the `/Prev` chain (each section
    starts with a token), and the reference look-ahead. An iteration steps over one byte,
-   except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and three octal
-   digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps over input,
-   checks are at most 4 bytes apart. Two kinds of pass over input allocate nothing and have no
+   except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and
+   three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps
+   over input, checks are at most 4 bytes apart. Two kinds of pass over input allocate nothing and have no
    checkpoint: the `startxref` search before any lexing (`find_startxref`: a backward scan of
    at most the file's last 64 KiB, `STARTXREF_WINDOW`), and passes over a token the lexer
    already stepped over (`classify_regular` counting a regular run's digits and reading its
