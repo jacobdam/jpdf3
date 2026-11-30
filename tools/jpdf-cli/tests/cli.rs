@@ -475,10 +475,14 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     // The same before the command for another flag and for a value that is not UTF-8 (S3.1 of
     // PR #737).
     let p12 = format!("--p12-password={marker}");
+    let user = format!("--user-password={marker}");
+    let owner = format!("--owner-password={marker}");
     let mut bad_first = format!("--password={marker}").into_bytes();
     bad_first.push(0xff);
     for (first, cmd, name) in [
         (OsStr::new(&p12), "sign", "--p12-password"),
+        (OsStr::new(&user), "encrypt", "--user-password"),
+        (OsStr::new(&owner), "encrypt", "--owner-password"),
         (OsStr::from_bytes(&bad_first), "info", "--password"),
     ] {
         let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
