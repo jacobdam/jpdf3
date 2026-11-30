@@ -60,11 +60,12 @@ impl Inflate for MinizFlate {
         let cap = limits.max_output_bytes;
         // A non-wrapping output buffer: the decoded bytes are the back-reference window, so
         // the decompressor needs no window of its own. The whole input is passed at once, so
-        // `HAS_MORE_INPUT` is not set: the end of the input is `FailedCannotMakeProgress`
-        // (truncated). With the flag, miniz_oxide would report a truncated stream that fills
-        // the buffer exactly as `HasMoreOutput`, a false limit error at the exact cap. The
-        // Adler-32 is read but not compared: consensus readers ignore a mismatch, and the bytes
-        // don't change (jpdf_traits::Inflate).
+        // `HAS_MORE_INPUT` is not set: the end of the input in a Huffman block is
+        // `FailedCannotMakeProgress` (truncated); with the flag, miniz_oxide would report it as
+        // `HasMoreOutput` whenever the buffer is full. A stored block cut short still reports
+        // `HasMoreOutput` on a full buffer (it checks for room before input), so at the cap
+        // `status_past_cap` decides. The Adler-32 is read but not compared: consensus readers
+        // ignore a mismatch, and the bytes don't change (jpdf_traits::Inflate).
         let mut flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
             | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
         if format == FlateFormat::Zlib {
@@ -84,6 +85,12 @@ impl Inflate for MinizFlate {
             let (status, read, written) = decompress(&mut state, rest, &mut out, out_pos, flags);
             in_pos = in_pos.saturating_add(read);
             out_pos = out_pos.saturating_add(written);
+            let status = if status == TINFLStatus::HasMoreOutput && out.len() >= cap {
+                let rest = input.get(in_pos..).unwrap_or(&[]);
+                status_past_cap(&state, rest, &out, out_pos, flags)?
+            } else {
+                status
+            };
             let status = match status {
                 TINFLStatus::Done => DecodeStatus::Complete,
                 TINFLStatus::NeedsMoreInput | TINFLStatus::FailedCannotMakeProgress => {
@@ -119,6 +126,39 @@ impl Inflate for MinizFlate {
             });
         }
     }
+}
+
+/// The deflate window (RFC 1951 §3.2.1): the farthest a back-reference reaches.
+const WINDOW: usize = 32_768;
+
+/// At the cap, what the decoder would report with room to spare: a clone of its state runs on
+/// a ring copy of the last [`WINDOW`] decoded bytes (miniz_oxide's wrapping mode), with the
+/// rest of the input. If it writes anything, the stream has output past the cap
+/// (`HasMoreOutput`); if not, its status stands (`FailedCannotMakeProgress` for a stored block
+/// cut short, `Done` for a stream that ends exactly at the cap). The ring is a constant 32 KiB,
+/// charged through `jpdf-mem` and dropped before the call returns; `out` is not changed.
+fn status_past_cap(
+    state: &DecompressorOxide,
+    rest: &[u8],
+    out: &[u8],
+    out_pos: usize,
+    flags: u32,
+) -> Result<TINFLStatus, BackendError> {
+    let mut ring = mem(jpdf_mem::try_filled(0u8, WINDOW))?;
+    let start = out_pos.saturating_sub(WINDOW);
+    for (i, &b) in out.get(start..out_pos).unwrap_or(&[]).iter().enumerate() {
+        if let Some(slot) = ring.get_mut(start.saturating_add(i) % WINDOW) {
+            *slot = b;
+        }
+    }
+    let mut probe = state.clone();
+    let wrapping = flags & !inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    let (status, _, written) = decompress(&mut probe, rest, &mut ring, out_pos % WINDOW, wrapping);
+    Ok(if written > 0 {
+        TINFLStatus::HasMoreOutput
+    } else {
+        status
+    })
 }
 
 /// Zeros used to fill new room in the inflate buffer (no allocation: the room is reserved).

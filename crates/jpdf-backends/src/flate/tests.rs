@@ -133,17 +133,21 @@ fn inflate_errors_map_to_their_variants() {
         MinizFlate.inflate(&[0x07], FlateFormat::Raw, &unlimited()),
         Err(BackendError::Malformed("invalid flate data"))
     );
-    // CM = 7 is not deflate (RFC 1950 §2.2): 0x77 with FLG 0x01 passes FCHECK
-    // (0x7701 = 31 × 983), so only the CM check rejects it; 0x78 0x01 is a valid header.
+    // CM = 7 is not deflate (RFC 1950 §2.2): 0x77 with FLG 0x09 passes FCHECK
+    // (0x7709 = 31 × 983), so only the CM check rejects it; 0x78 0x01 is a valid header.
     let mut bad_header = deflated(b"abc", FlateFormat::Zlib);
     assert_eq!(bad_header.get(..1), Some(&[0x78][..]));
     if let (Some(cmf), Some(flg)) = (bad_header.first().copied(), bad_header.get(1).copied()) {
         assert_eq!((u16::from(cmf) << 8 | u16::from(flg)) % 31, 0);
     }
     let mut good_header = bad_header.clone();
-    for (header, cmf) in [(&mut bad_header, 0x77), (&mut good_header, 0x78)] {
+    for (header, cmf, flg) in [
+        (&mut bad_header, 0x77, 0x09),
+        (&mut good_header, 0x78, 0x01),
+    ] {
+        assert_eq!((u16::from(cmf) << 8 | u16::from(flg)) % 31, 0);
         if let Some(h) = header.get_mut(..2) {
-            h.copy_from_slice(&[cmf, 0x01]);
+            h.copy_from_slice(&[cmf, flg]);
         }
     }
     assert_eq!(
@@ -218,6 +222,63 @@ fn inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum() {
     }
     assert_eq!(
         MinizFlate.inflate(&[0x4b, 0x04], FlateFormat::Raw, &limits(0)),
+        Err(BackendError::LimitExceeded("output"))
+    );
+    // A stored block cut short with its bytes filling the cap (R2.1 of PR #724): truncated at
+    // the cap and above, over the limit one below. CPython's zlib also gives the prefix with
+    // `eof` false. Raw and zlib, LEN 2 cut after 1 byte, and LEN 5000 cut after 4096.
+    let mut long = vec![0x01, 0x88, 0x13, 0x77, 0xec];
+    long.extend(noise(4096, 11));
+    let cases: [(Vec<u8>, FlateFormat, usize); 3] = [
+        (
+            vec![0x01, 0x02, 0x00, 0xfd, 0xff, 0x61],
+            FlateFormat::Raw,
+            1,
+        ),
+        (
+            vec![0x78, 0x01, 0x01, 0x02, 0x00, 0xfd, 0xff, 0x61],
+            FlateFormat::Zlib,
+            1,
+        ),
+        (long, FlateFormat::Raw, 4096),
+    ];
+    for (input, format, n) in &cases {
+        for cap in [*n, n + 1, 1 << 20] {
+            let d = MinizFlate.inflate(input, *format, &limits(cap));
+            let Ok(d) = d else {
+                panic!("{format:?} {n} at cap {cap}: {d:?}");
+            };
+            assert_eq!(
+                (d.status, d.value.len()),
+                (DecodeStatus::Truncated, *n),
+                "cap {cap}"
+            );
+            assert!(d.value.capacity() <= cap);
+        }
+        assert_eq!(
+            MinizFlate.inflate(input, *format, &limits(n - 1)),
+            Err(BackendError::LimitExceeded("output")),
+            "{format:?} {n}"
+        );
+    }
+    // Every cut of a stream of stored blocks (noise does not compress) and of a Huffman-coded
+    // one, at the cap equal to what the cut decodes to: never `LimitExceeded`.
+    for plain in [noise(9000, 12), text(9000)] {
+        let raw = deflated(&plain, FlateFormat::Raw);
+        for cut in (1..raw.len()).step_by(7) {
+            let prefix = raw.get(..cut).unwrap_or(&[]);
+            let Ok(full) = MinizFlate.inflate(prefix, FlateFormat::Raw, &unlimited()) else {
+                continue;
+            };
+            let at = MinizFlate.inflate(prefix, FlateFormat::Raw, &limits(full.value.len()));
+            assert_eq!(at, Ok(full), "cut {cut}");
+        }
+    }
+    // A Huffman block whose output runs past the cap is still over the limit at the cap: the
+    // probe writes the pending copy.
+    let zeros = deflated(&[0; 10_000], FlateFormat::Raw);
+    assert_eq!(
+        MinizFlate.inflate(&zeros, FlateFormat::Raw, &limits(9_999)),
         Err(BackendError::LimitExceeded("output"))
     );
     // A wrong Adler-32: the same bytes, complete.

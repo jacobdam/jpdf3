@@ -28,7 +28,7 @@ Status: implemented (#446)
    | `Done` | `Ok`, `DecodeStatus::Complete` |
    | `NeedsMoreInput`, `FailedCannotMakeProgress`, with output | `Ok`, `DecodeStatus::Truncated`, the bytes decoded so far |
    | the same, no output | `Err(Truncated)` |
-   | `HasMoreOutput`, buffer at the cap | `Err(LimitExceeded("output"))` |
+   | `HasMoreOutput`, buffer at the cap | the probe below: `Err(LimitExceeded("output"))` if it writes a byte, else the row of its status |
    | `HasMoreOutput`, buffer below the cap | grow and continue |
    | `Failed` (bad block type, code lengths, distance too far back, bad zlib header, …) | `Err(Malformed("invalid flate data"))` |
    | `Adler32Mismatch` (not returned while `IGNORE_ADLER32` is set) | `Err(Malformed("flate Adler-32 mismatch"))` |
@@ -38,9 +38,15 @@ Status: implemented (#446)
    (the trait's rule). A wrong checksum is ignored and the bytes are the same, which the trait
    allows and consensus readers do. Corrupt data is `Malformed` with no salvage: the trait
    promises salvage for truncation only. `HAS_MORE_INPUT` is not set (the whole input is one
-   slice): with it, miniz_oxide reports a truncated stream that fills the buffer exactly as
-   `HasMoreOutput`, so a truncated stream whose decoded bytes equal the cap would read as
-   `LimitExceeded`; without it, it is `Ok(Truncated)`.
+   slice): with it, miniz_oxide reports any truncated stream that fills the buffer exactly as
+   `HasMoreOutput`. Without it, a Huffman block cut short is `FailedCannotMakeProgress`, but a
+   stored block cut short still reports `HasMoreOutput` on a full buffer (it checks for room
+   before input). So when `HasMoreOutput` comes at the cap, the adapter runs a clone of the
+   decoder state on a 32 KiB ring copy of the last decoded bytes (miniz_oxide's wrapping mode)
+   with the rest of the input: if that writes a byte, the output really passes the cap
+   (`LimitExceeded`); if not, its status is the answer (`Truncated` for a cut stored block,
+   `Complete` for a stream that ends exactly at the cap). A truncated stream whose decoded
+   bytes equal the cap is therefore `Ok(Truncated)`.
    `usage` is `DecodeUsage::default()` (Inflate doesn't charge work).
 3. **Deflate** uses `deflate::core::compress_to_output` with `TDEFLFlush::Finish` on a
    compressor built by `create_comp_flags_from_zip_params(level, window_bits, 0)`: window
@@ -88,7 +94,9 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   compressor's heap for deflate (below). Output is not reserved up front, which would charge
   the cap for every small stream.
 - **Working memory** is a constant: the decompressor's 10 504 bytes of state are on the stack
-  (miniz_oxide 0.8.9, 64-bit) and `decompress` allocates nothing; the compressor's heap buffers
+  (miniz_oxide 0.8.9, 64-bit, twice while the at-cap probe runs on a clone) and `decompress`
+  allocates nothing; the probe's 32 KiB ring is charged through `jpdf_mem::try_filled` and
+  dropped before the call returns; the compressor's heap buffers
   (253 614 bytes in 0.8.9 by its source: the dictionary, hash chain and table, local output
   buffer and Huffman tables) are admitted first with `jpdf_mem::admit(320 KiB)` for the whole
   call, and the 65 712-byte `CompressorOxide` value is boxed through `jpdf_mem::try_box`. The
@@ -159,8 +167,11 @@ copied.
     decoded once by CPython's `zlib` back to its input;
   - `inflate_errors_map_to_their_variants` (a CM of 7 with a valid FCHECK, next to the same
     header with CM 8), `inflate_salvages_a_truncated_stream_and_tolerates_a_bad_checksum`
-    (including a truncated stream whose output equals the cap: truncated at caps 10, 11 and
-    1 MiB, over the cap at 9),
+    (including truncated streams whose output equals the cap: a Huffman block at caps 10, 11
+    and 1 MiB and over the cap at 9; stored blocks cut short, raw and zlib, LEN 2 after 1 byte
+    and LEN 5000 after 4096, at n, n + 1 and 1 MiB, over the cap at n − 1; every 7th cut of
+    9000 bytes of noise and of text at the cap equal to its output; 10 000 zeros at 9999 over
+    the cap),
     `a_zero_cap_accepts_only_empty_output`, `compression_levels_differ`, `sizes_grow_within_the_cap`,
     `a_refused_charge_is_a_memory_limit`;
   - `the_fuzz_template_decodes_to_its_ops`: the fuzz template's streams decode to what a
