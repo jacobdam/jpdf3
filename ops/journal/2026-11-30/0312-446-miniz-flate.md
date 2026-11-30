@@ -1,0 +1,9 @@
+## 03:12 UTC #446 Backend adapter: miniz_oxide 0.8.9 behind Inflate and Deflate
+- Session: worker ready #446
+- Picked: rule i because #446 is the lowest-numbered ready issue in M1 with its dependencies closed (#565, the owner's imported vet audits, closed 2026-11-29 and on main in d16da91)
+- Did: PR #724: `jpdf_backends::MinizFlate` (default feature `miniz-oxide`, `miniz_oxide = "=0.8.9"`), output buffers grown at exact lengths through `jpdf-mem` (new `jpdf_mem::try_reserve_exact`), compressor heap admitted, an at-cap probe on a one-byte stack slot so a cut stored block at the exact cap is truncated, not over the limit; passes `conformance::flate` plus 12 adapter tests (capacity at the exact cap, CPython-verified Deflate fingerprints, stored-block cuts); fuzz target `backend_flate` with the `jpdf_testgen::deflate_from_fuzz_ops` template and seeds; spec specs/core/backend-flate.md. Nightly extra fuzz default 1200 s → 900 s per target so 4 targets keep the 60-minute budget (explained in the PR). `cargo xtask admit miniz_oxide@0.8.9` re-run: admitted. Filed #725 (S4.1, deferred minor).
+- Result: final check clean; `ai-review` success posted on this commit, auto-merge on.
+- Cost: about 70% of context; review rounds 4/4 + final check; regraded 1, overturned by the next reviewer 0; deferred: #725
+- Codex: ok in rounds 1, 3, 4, unavailable in round 2 (flagged for possible cybersecurity risk); B/M/m/n = 3/7/2/0; unique confirmed: S1.1 (second output buffer during growth, fixed by `try_reserve_exact`), S3.1 (the 32 KiB probe ring, now one stack byte), S1.5/S1.7/S1.8/S1.9 (text and test strength); Opus-only: R2.1 (stored-block cut at the exact cap), R4.1; disputed: 1 (S1.3, accepted)
+- Lesson: a decoder's "buffer full" status can come before its "needs input" status; sweep every cut of a stored and a Huffman stream at its exact output before round 1 (ops/lessons/pending/2026-11-30-0312-446-miniz-flate.md)
+- Ignored: none
