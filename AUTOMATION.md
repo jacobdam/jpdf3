@@ -197,6 +197,21 @@ an ADR there files the product part again as a new `design-product` issue. v1 (#
 later push; later `PRODUCT.md` PRs get the design ADR PR's 24-hour `/hold` window (and its
 `/approve`).
 
+ADR 0020 (#529; tasks #561 and #562) adds the **Owner feed** session (ops/TICK.md §11) and
+routes, and amends ADR 0011 §1 and §2's precedence step 1. Each owner item (an owner issue, a
+conversation or inline review comment; not a review body) is *handled* (a `done:` reply links
+it), *routed* (an open `owner-work` issue, or an open agent PR, carries its work on an
+`Owner instruction: <URL>` line; an owner issue routes itself with the label) or *unrouted*.
+Step 1 picks, in this order: review bodies (`worker owner-comment <url>`, as before), routes
+(`worker owner-routed #N`, `design-technical owner-routed #N`, `design owner-routed #N`; a routed
+PR through step 3's failing-own-PR test), then `owner-feed` for the unrouted items: at once for
+an owner issue (open, or closed and still owing its `done:`) or an item that suspends a pick,
+else once the newest unrouted comment is 10 minutes old (a quiet period) or the oldest an hour
+old (ADR 0020, *The pick*). The owner feed session handles or routes every listed item (at most 25, oldest first)
+in one pass and writes no code; it writes a journal only when there is an `Ignored:` line, a
+lesson or an item left unrouted (ADR 0020's journal rule). The per-item `worker owner-issue #N`
+and `worker owner-done #N` picks are gone.
+
 ## 5. Completeness: building the right thing
 
 ### 5.1 User journeys (the scope, written by the agent)
@@ -543,7 +558,11 @@ means not seen yet; "picked up" without "done:" means in progress or interrupted
 resumes it). `owner-issues.sh` (#179) fetches conversation comments, inline review comments
 (repo-wide) and review bodies (open PRs only: a review on a PR that merges before a session sees
 it is missed, so use a conversation comment or `/hold` on a PR about to merge) and keeps each
-comment until a "done:" reply links it.
+comment until a "done:" reply links it. Owner issues and comments go to one owner feed
+session (ADR 0020, §4.1 above), which carries each out in place or routes its work to an
+`owner-work` issue or an agent PR; the route keeps rule a's priority while it is open, and once
+it closes the next owner feed session posts the item's "done:" (or routes it again when the
+work PR closed unmerged). A review body keeps its own session.
 
 **Jump in, lightest to heaviest**
 1. Issue or comment labeled `human` → top priority for the next session.
