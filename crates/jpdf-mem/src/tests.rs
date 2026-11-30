@@ -785,7 +785,7 @@ fn try_filled_never_calls_clone() {
 fn try_extend_from_slice_never_calls_clone() {
     let g = Fake::new(H);
     let m = meter(&g);
-    // A destination that must grow, and one with exactly 3 spare slots (no growth).
+    // A destination made with no spare slot (it grows), and one with at least 3 (it doesn't).
     for spare in [0, 3] {
         clones();
         let mut v = Vec::with_capacity(1 + spare);
