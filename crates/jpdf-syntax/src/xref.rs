@@ -362,10 +362,10 @@ fn parse_section(
         Some(Token::Keyword(b"xref")) => {}
         not_xref => {
             let stream = matches!(not_xref, Some(Token::Integer(_))) && is_xref_stream(&mut p)?;
-            // `next_token` checks the lexing budget before each token, so the bytes of the last
-            // one read here were charged but not checked: check them before any answer (S2.1,
-            // S3.1), so a spent budget is always a limit error. A limit error that the look-ahead
-            // already returned (nesting depth, string bytes) comes back unchanged (S5.1).
+            // Since #556 `next_token` checks the lexing budget before it returns a token or a
+            // malformed error, so every byte read here was checked; this check before any answer
+            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit error that the look-ahead already returned
+            // (nesting depth, string bytes) comes back unchanged (S5.1).
             p.lexer.check_budget()?;
             return Err(if stream {
                 SyntaxError::Unsupported("cross-reference streams")
@@ -1152,6 +1152,17 @@ mod tests {
             let got = XrefDocument::parse(&data, &l).map(|_| ());
             assert_eq!(got, Err(SyntaxError::LimitExceeded(limit)), "depth {depth}");
         }
+        // One byte under, the lexer refuses the `[` token itself, before the depth check (#556).
+        let l = Limits {
+            lex_budget_factor: 0,
+            lex_budget_slack: 11,
+            max_nesting_depth: 0,
+            ..Limits::default()
+        };
+        assert_eq!(
+            XrefDocument::parse(&data, &l).map(|_| ()),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        );
     }
 
     /// The same test for a `/Prev` offset: the newest section parses, and the error names the

@@ -169,6 +169,32 @@ fn lex_budget_is_exact_for_every_token_kind() {
     }
 }
 
+/// #556 R1.2: a token that fails to lex after charging an unchecked byte (`>x`: the `>` and
+/// the peek; `<z`: the `z`) answers the budget's error when that byte was past the budget, and
+/// its malformed error when it was not.
+#[test]
+fn lex_error_after_a_spent_budget_is_the_budget_error() {
+    for (src, n, malformed) in [
+        (&b">x"[..], 1, err("unexpected '>'", 0)),
+        (b"<z", 2, err("invalid hexadecimal string", 1)),
+    ] {
+        let at = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            parse_with(src, &limits)
+        };
+        assert_eq!(at(n), Err(malformed), "{src:?}: at the budget");
+        assert_eq!(
+            at(n.saturating_sub(1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            "{src:?}: one byte under"
+        );
+    }
+}
+
 /// A one-object file: catalog `1 0 obj << /Type /Catalog /K [] >>`, its xref and trailer.
 fn one_object_file() -> Vec<u8> {
     let mut f = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /K [] >>\nendobj\n".to_vec();

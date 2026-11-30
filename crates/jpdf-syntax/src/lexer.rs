@@ -291,7 +291,26 @@ impl<'a, 'b> Lexer<'a, 'b> {
         let Some(b) = self.peek() else {
             return Ok(None);
         };
-        let tok = match b {
+        let tok = match self.token(b, start) {
+            Ok(tok) => tok,
+            // A token that fails to lex may have charged a byte after its last check (`>x`,
+            // `<z`): a spent budget is the answer then, not the malformed error (#556 R1.2).
+            Err(e @ SyntaxError::Malformed { .. }) => {
+                self.check()?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        // Several tokens charge their last byte after their last check (`[`, `]`, `<<`, `>>`, a
+        // name's final byte or `#xx`, a string's closing `)` or `>`), so check once more before
+        // the token is returned: no token is answered with the budget spent (#556).
+        self.check()?;
+        Ok(Some(tok))
+    }
+
+    /// Lexes the token that starts with `b` at `start` (the caller has skipped whitespace).
+    fn token(&mut self, b: u8, start: usize) -> Result<Token<'a>, SyntaxError> {
+        Ok(match b {
             b'[' => {
                 self.bump();
                 Token::ArrayStart
@@ -334,12 +353,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 let word = self.regular_run()?;
                 classify_regular(word, start)?
             }
-        };
-        // Several tokens charge their last byte after their last check (`[`, `]`, `<<`, `>>`, a
-        // name's final byte or `#xx`, a string's closing `)` or `>`), so check once more before
-        // the token is returned: no token is answered with the budget spent (#556).
-        self.check()?;
-        Ok(Some(tok))
+        })
     }
 
     /// ISO 32000-2 §7.3.5: `#xx` escapes in names.
