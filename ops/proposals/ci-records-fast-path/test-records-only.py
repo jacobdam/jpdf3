@@ -168,6 +168,9 @@ NEAR = [  # (name, change): classifier prints false
     ("not a leap day", add("ops/journal/2026-02-29/2330-x.md")),
     ("short date", add("ops/journal/2026-1-01/2330-x.md")),
     ("name starting with a dot", add("ops/journal/2026-11-29/.x.md")),
+    ("name starting with a hyphen", add("ops/journal/2026-11-29/-x.md")),
+    ("name starting with an underscore", add("ops/journal/2026-11-29/_x.md")),
+    ("lesson name starting with a hyphen", add("ops/lessons/pending/-x.md")),
     ("name with a space", add("ops/journal/2026-11-29/a b.md")),
     ("capitalised directory", index_add("ops/Journal/2026-11-29/2330-x.md")),
     ("capitalised pending directory", index_add("ops/lessons/Pending/2026-11-29-x.md")),
@@ -258,19 +261,33 @@ def run_block(workflow_text, step_name):
     return None
 
 
+def merge(repo, parents, tree_of=None):
+    """A merge commit of parents with the tree of tree_of (default: the last parent), as
+    GitHub's PR merge commit (the PR head on its base); tagged so part 2's clones carry it."""
+    tree = git(repo, "rev-parse", (tree_of or parents[-1]) + "^{tree}")
+    args = ["commit-tree", tree, "-m", "merge"]
+    for p in parents:
+        args += ["-p", p]
+    sha = git(repo, *args)
+    git(repo, "tag", "-f", "m-" + sha, sha)
+    return sha
+
+
 def part2(classifier, workflow_text, src, base, tmp):
     block = run_block(workflow_text, "Records only?")
     check(block is not None, "workflow has a `Records only?` run block")
     if block is None:
         return
-    records = head_commit(src, base, add(J))
-    full = head_commit(src, base, chain(add(J), edit("ops/TICK.md")))
+    rec_head = head_commit(src, base, add(J))
+    full_head = head_commit(src, base, chain(add(J), edit("ops/TICK.md")))
+    records = merge(src, [base, rec_head])
+    full = merge(src, [base, full_head])
+    other = head_commit(src, base, edit("ops/TICK.md"))
+    octopus = merge(src, [base, rec_head, other], tree_of=rec_head)  # records tree, PR head second
 
-    def run(name, event, head, script=None, origin=True, base_sha=base):
+    def run(event, sha, head=rec_head, script=None, base_ref="main", default="main"):
         w = tempfile.mkdtemp(dir=tmp, prefix="step-")
         git(tmp, "clone", "-q", "--no-checkout", src, os.path.join(w, "pr"))
-        if not origin:
-            git(os.path.join(w, "pr"), "remote", "set-url", "origin", os.path.join(w, "nowhere"))
         judge = os.path.join(w, "judge", "ops", "judge")
         os.makedirs(judge)
         if script is None:
@@ -280,31 +297,42 @@ def part2(classifier, workflow_text, src, base, tmp):
                 f.write(script)
         out_file = os.path.join(w, "github_output")
         open(out_file, "w").close()
-        env = dict(os.environ, EVENT=event, BASE_SHA=base_sha, GITHUB_SHA=head, GITHUB_OUTPUT=out_file,
-                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        env = dict(os.environ, EVENT=event, BASE_REF=base_ref, DEFAULT_BRANCH=default, HEAD_SHA=head,
+                   GITHUB_SHA=sha, GITHUB_OUTPUT=out_file, GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1")
         r = subprocess.run(["bash", "-e", "-c", block], cwd=w, env=env, capture_output=True, text=True)
         with open(out_file) as f:
             got = f.read()
         return r.returncode, got
 
     def expect(name, want, *a, **kw):
-        code, got = run(name, *a, **kw)
+        code, got = run(*a, **kw)
         check(code == 0 and got == "records_only=%s\n" % want,
               "step: %s -> exit %d, output %r (want %s)" % (name, code, got, want))
 
-    expect("records-only PR", "true", "pull_request", records)
-    expect("full PR", "false", "pull_request", full)
+    expect("records-only PR into main", "true", "pull_request", records)
+    expect("records-only PR, default branch named trunk", "true", "pull_request", records,
+           base_ref="trunk", default="trunk")
+    expect("full PR", "false", "pull_request", full, head=full_head)
     expect("records diff on a push", "false", "push", records)
     expect("records diff on a schedule", "false", "schedule", records)
     expect("records diff, event pull_request_target", "false", "pull_request_target", records)
+    expect("records PR on another base (stacked)", "false", "pull_request", records, base_ref="t/1-x")
+    expect("records PR, base ref empty", "false", "pull_request", records, base_ref="", default="")
+    expect("records PR, base ref main but default unknown", "false", "pull_request", records, default="")
+    expect("merge of another head than the PR's", "false", "pull_request", records, head=other)
+    expect("commit under test is not a merge", "false", "pull_request", rec_head)
+    expect("octopus merge", "false", "pull_request", octopus)
+    expect("unknown commit under test", "false", "pull_request", "1" * 40)
     expect("no classifier on the base", "false", "pull_request", records, script=False)
-    expect("base fetch fails", "false", "pull_request", records, origin=False)
-    expect("no base sha", "false", "pull_request", records, base_sha="")
     expect("classifier prints true and exits 1", "false", "pull_request", records,
            script="import sys\nprint('true')\nsys.exit(1)\n")
     expect("classifier prints TRUE", "false", "pull_request", records, script="print('TRUE')\n")
     expect("classifier prints true twice", "false", "pull_request", records, script="print('true')\nprint('true')\n")
     expect("classifier prints ' true'", "false", "pull_request", records, script="print(' true')\n")
+    expect("classifier diffs against the first parent", "true", "pull_request", records,
+           script="import sys\nprint('true' if sys.argv[3] == %r and sys.argv[4] == %r else 'false')\n"
+           % (base, records))
 
 
 GATE_CASES = [  # (name, classify result, records_only output, full verdict result, event, passes)
@@ -314,6 +342,9 @@ GATE_CASES = [  # (name, classify result, records_only output, full verdict resu
     ("full run cancelled", "success", "false", "cancelled", "pull_request", False),
     ("full run skipped", "success", "false", "skipped", "pull_request", False),
     ("records only, full verdict skipped", "success", "true", "skipped", "pull_request", True),
+    ("records only into another base", "success", "true", "skipped", "pull_request", False, "t/1-x"),
+    ("records only, base ref empty", "success", "true", "skipped", "pull_request", False, ""),
+    ("full run passed on another base", "success", "false", "success", "pull_request", True, "t/1-x"),
     ("records only on a push", "success", "true", "skipped", "push", False),
     ("records only, full verdict ran and passed", "success", "true", "success", "pull_request", False),
     ("records only, full verdict failed", "success", "true", "failure", "pull_request", False),
@@ -332,12 +363,15 @@ def part3(workflow_text, tmp):
     check(block is not None, "workflow has the gate's run block")
     if block is None:
         return
-    for name, cres, ro, vres, event, passes in GATE_CASES:
+    for case in GATE_CASES:
+        name, cres, ro, vres, event, passes = case[:6]
+        base_ref = case[6] if len(case) > 6 else "main"
         outputs = {} if ro is None else {"records_only": ro}
         needs = {"classify": {"result": cres, "outputs": outputs}, "verdict": {"result": vres, "outputs": {}}}
         summary = os.path.join(tmp, "summary")
         open(summary, "w").close()
-        env = dict(os.environ, NEEDS=json.dumps(needs), EVENT=event, GITHUB_STEP_SUMMARY=summary)
+        env = dict(os.environ, NEEDS=json.dumps(needs), EVENT=event, BASE_REF=base_ref, DEFAULT_BRANCH="main",
+                   GITHUB_STEP_SUMMARY=summary)
         r = subprocess.run(["bash", "-e", "-c", block], env=env, capture_output=True, text=True)
         check((r.returncode == 0) == passes, "gate: %s -> exit %d (want %s)" % (name, r.returncode,
                                                                                   "pass" if passes else "fail"))
@@ -345,7 +379,8 @@ def part3(workflow_text, tmp):
             said = "records only" in f.read()
         check(said == (passes and ro == "true"), "gate summary: %s -> records-only line %s" % (name, said))
     for broken in ("{}", "not json"):
-        env = dict(os.environ, NEEDS=broken, EVENT="pull_request", GITHUB_STEP_SUMMARY=os.devnull)
+        env = dict(os.environ, NEEDS=broken, EVENT="pull_request", BASE_REF="main", DEFAULT_BRANCH="main",
+                   GITHUB_STEP_SUMMARY=os.devnull)
         r = subprocess.run(["bash", "-e", "-c", block], env=env, capture_output=True, text=True)
         check(r.returncode != 0, "gate: needs %r -> exit %d (want fail)" % (broken, r.returncode))
 
@@ -393,6 +428,11 @@ def part4(workflow_text):
     check("ref: ${{ env.JUDGE_REF }}" in text and "path: judge" in text, "classify checks out the judge at the base")
     check(key(cl, "needs") is None, "classify depends on no job")
     check("records_only: ${{ steps.classify.outputs.records_only }}" in text, "classify exports the step's output")
+    check("fetch-depth: 2" in text, "classify fetches the merge commit's parents")
+    for env_line in ("EVENT: ${{ github.event_name }}", "BASE_REF: ${{ github.event.pull_request.base.ref }}",
+                     "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
+                     "HEAD_SHA: ${{ github.event.pull_request.head.sha }}"):
+        check(re.search(r"(?m)^          %s$" % re.escape(env_line), text) is not None, "classify step env %s" % env_line)
     block = run_block(workflow_text, "Records only?") or ""
     check("judge/ops/judge/records_only.py --repo pr " in block, "the step runs the base commit's classifier")
     check("pr/ops/judge" not in block and "pr/ops/proposals" not in block, "the step runs no classifier from the PR")
@@ -415,6 +455,11 @@ def part4(workflow_text):
     check(key(g, "name") == "judge-verdict", "the gate is named judge-verdict")
     check(key(g, "if") == "always()", "the gate always runs")
     check(key(g, "needs") == "[classify, verdict]", "the gate needs classify and the full verdict")
+    gtext = "\n".join(g)
+    for env_line in ("NEEDS: ${{ toJSON(needs) }}", "EVENT: ${{ github.event_name }}",
+                     "BASE_REF: ${{ github.event.pull_request.base.ref }}",
+                     "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}"):
+        check(re.search(r"(?m)^          %s$" % re.escape(env_line), gtext) is not None, "gate env %s" % env_line)
     named = [j for j, lines in js.items() if key(lines, "name") == "judge-verdict"]
     check(named == ["verdict-gate"], "exactly one job is named judge-verdict: %r" % named)
     others = set(js) - {"classify", "reference", "policy", "untrusted", "project-linux", "project-macos",

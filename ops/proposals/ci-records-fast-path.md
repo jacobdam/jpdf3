@@ -46,11 +46,19 @@ raw output carries only modes, ids, status and paths, so no file content is read
 ### The workflow (`ci.diff`)
 1. A new first job, `classify` (name `records-only`), trusted: on a `pull_request` it checks out
    `ops/judge` at `JUDGE_REF` (the base commit, like every judge checkout) and the merge commit
-   under test, fetches the base commit into the latter (`--depth=1`, as the policy job fetches
-   it), and runs `python3 -I judge/ops/judge/records_only.py --repo pr "$BASE_SHA" "$GITHUB_SHA"`.
-   Its output `records_only` is `true` only when the event is `pull_request`, the base commit
-   has the classifier, the fetch and the classifier succeed, and stdout is exactly `true`;
-   everything else (a push, a schedule, `workflow_dispatch`, a failure) is `false`.
+   under test with its parents (`fetch-depth: 2`). It diffs the merge commit against its own
+   first parent, which is exactly what merging adds to the base branch (not against
+   `base.sha`, which can lag the commit GitHub merged onto): it requires the merge commit to have
+   exactly two parents, the second equal to `pull_request.head.sha`, and runs
+   `python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA"`.
+   Its output `records_only` is `true` only when the event is `pull_request`, the PR's base
+   branch is the repository's default branch (`base.ref == repository.default_branch`, both
+   non-empty), the base commit has the classifier, the parent checks and the classifier succeed,
+   and stdout is exactly `true`; everything else (a push, a schedule, `workflow_dispatch`, a PR
+   on another base, a failure) is `false`. **Why the default branch only:** a PR stacked on an
+   unjudged branch would diff as records only against that branch, and retargeting it to main
+   later (`gh pr edit --base main`) starts no new run (the default `pull_request` types leave out
+   `edited`), so its green check would carry the other branch's code into main (PR #709 R1.1).
 2. `reference`, `policy`, `untrusted`, `project-linux` and `project-macos` get `needs: classify`
    and `if: needs.classify.outputs.records_only != 'true'` (`project-macos` keeps its
    `github.event_name != 'pull_request'`). If `classify` fails, they are skipped by `needs`, and
@@ -62,13 +70,13 @@ raw output carries only modes, ids, status and paths, so no file content is read
 4. A new job `verdict-gate`, named **`judge-verdict`** (the required check of
    `ops/rulesets/main.json`, unchanged), `needs: [classify, verdict]`, `if: always()`, one step:
    pass when `classify` succeeded and either its output is exactly `false` and the full verdict
-   succeeded, or its output is exactly `true`, the event is `pull_request` and the full verdict
-   was skipped (it writes `judge-verdict: records only (ADR 0020) …` to the step summary). Every
+   succeeded, or its output is exactly `true`, the event is `pull_request` into the default
+   branch (checked again here) and the full verdict was skipped (it writes `judge-verdict: records only (ADR 0020) …` to the step summary). Every
    other state fails, so a skipped full verdict never passes a full run.
 
-`project-nightly` is unchanged (schedule and dispatch only). The merge commit's diff against the
-base is the PR's change when GitHub built the merge on that base; if GitHub built it on a newer
-base, the diff also holds main's newer commits, which are not records, so the run is full.
+`project-nightly` is unchanged (schedule and dispatch only). Because the diff is the merge
+commit against its first parent, a merge GitHub built on a newer main than `base.sha` is graded
+by what it adds to that newer main; main's own newer commits are not in the diff, records or not.
 
 **Why a gate job instead of `if:` on the verdict's steps.** The verdict job's first steps are
 YAML aliases (`*judge-checkout`, `*tools`, …), and GitHub Actions has no merge keys, so they
@@ -92,10 +100,11 @@ byte for byte and puts the one decision in one place. The full verdict still upl
 | PR, every path a record path | `true` | the five jobs and the full verdict skipped | pass, "records only" |
 | PR, any other path, or none | `false` | full run | the full verdict's result |
 | PR, the base has no classifier (the commit that applies this proposal, a PR based before it) | `false` | full run | the full verdict's result |
-| PR, the base fetch or the classifier fails | `false` | full run | the full verdict's result |
-| PR, `classify` job fails or is cancelled | none | all skipped by `needs` | fail; rule c reruns it (infra) |
+| PR into another branch (stacked on a PR branch), then or later retargeted to main | `false` (base ref) | full run | the full verdict's result |
+| PR, the commit under test is not a two-parent merge of the PR head, or the classifier fails | `false` | full run | the full verdict's result |
+| PR, `classify` job fails or is cancelled | none | the five jobs skipped by `needs`; `judge-verdict (full)` runs and fails its first step | fail; rule c reruns it (infra) |
 | push to main, schedule, `workflow_dispatch` | `false` (event) | full run, nightly as today | the full verdict's result |
-| PR whose merge commit GitHub built on a newer base | `false` (main's commits are in the diff) | full run | the full verdict's result |
+| PR whose merge commit GitHub built on a newer main than `base.sha` | by what the merge adds to that main (its first parent) | as the rows above | as the rows above |
 | PR that adds a journal file and changes the workflow itself | `false` | full run; policy checks the signatures | the full verdict's result |
 | a new push to a records PR that adds code | `false` on the new head | full run (cancel-in-progress cancels the old run) | the full verdict's result |
 | a `/hold` (the PR turns draft) | unchanged | CI runs as for any draft | unchanged; the hold is the merge's gate |
@@ -107,6 +116,11 @@ byte for byte and puts the one decision in one place. The full verdict still upl
   PR that edits `ci.yml` is not records only, and the policy job's signature check refuses it
   unsigned. That exposure (an unsigned PR could rewrite the jobs that grade it) is not new and
   is not changed here.
+- **Which diff is graded.** The merge commit against its own first parent, the main commit it was
+  built on, and only for a PR into the default branch: so the green `judge-verdict` on a head
+  covers what that head adds to main. A PR on another base always takes the full run, which
+  grades its merge into that base (the other branch's code included), as today; retargeting
+  doesn't re-run CI either way, which is why the fast path refuses such PRs (PR #709 R1.1).
 - **What a records PR can carry unjudged.** Markdown under `ops/journal/<date>/` and new files
   under `ops/lessons/pending/`: nothing executes them, and sessions read them as data
   (CONSTITUTION 1). This is ADR 0020's accepted exposure, the same as record commits after a
@@ -130,25 +144,32 @@ byte for byte and puts the one decision in one place. The full verdict still upl
 or the system temp directory; needs git, bash and python3 3.9 or later):
 1. **The classifier on real diffs** (a fresh repo with one of each base file): 6 records-only
    diffs print `true` (a new journal file, an edited one, a new pending lesson, both, two days, a
-   leap-day dotted name); 39 near misses print `false`, each with a changed path flagged (so none
+   leap-day dotted name); 42 near misses print `false`, each with a changed path flagged (so none
    passes as an empty commit): every near miss of ADR 0020's Verification (not `.md`, one level
    deeper, undated, renamed, deleted, 100755, 120000, a changed `README.md`, a modified pending
    lesson on the base, `ops/LESSONS.md`, another path next to a record) plus `.MD`, a suffix
    after `.md`, a directory named `a.md`, a journal or lesson path under another directory, a
-   bad or short date, a dot or space in the name, `ops/Journal/` and `ops/lessons/Pending/`
+   bad or short date, a name starting with `.`, `-` or `_` or holding a space, `ops/Journal/` and `ops/lessons/Pending/`
    written straight to the index (APFS folds case), a gitlink, `readme.md` and `Readme.md`
    (index), the legacy day files, a deleted or deeper lesson, `ops/TICK.md` or code next to a
    journal, the empty diff; and 5 bad inputs exit 2 (a short or unknown id, a ref name, an option,
    no `--repo`);
 2. **The `Records only?` step** (its `run:` block, run with bash in a tree with a `judge/` copy of
-   the classifier and a `pr/` clone): `true` only for a records-only `pull_request`; `false` for
-   a full PR, a push, a schedule, `pull_request_target`, no classifier on the base, a failing
-   fetch, no base id, and a classifier that prints `true` but exits 1, prints `TRUE`, ` true` or
-   two lines;
-3. **The gate step** over 16 `needs` states (each with the summary line checked) and 2 broken
+   the classifier and a `pr/` clone holding merge commits built like GitHub's): `true` only for
+   a records-only `pull_request` into the default branch (`main`, or `trunk` when that is the
+   default), with the classifier given the merge's first parent and the merge; `false` for a
+   full PR, a push, a schedule, `pull_request_target`, a PR on another base, an empty base ref
+   or default branch, a merge of another head than the PR's, a commit under test that is no
+   merge, an octopus merge whose second parent is the PR head, an unknown commit, no classifier
+   on the base, and a classifier that prints `true` but exits 1, prints `TRUE`, ` true` or two
+   lines;
+3. **The gate step** over 19 `needs` states (records only into another base or with an empty
+   base ref fails; a full pass on another base passes) (each with the summary line checked) and 2 broken
    `needs` values;
 4. **Structure:** `JUDGE_REF` is the base commit; `classify` checks out the judge at it, needs no
-   job and exports the step's output; the step runs `judge/ops/judge/records_only.py` and no
+   job, fetches the merge's parents and exports the step's output; the step's and the gate's
+   `env:` lines read the event, base ref, default branch (and, for the step, head) from the
+   event payload; the step runs `judge/ops/judge/records_only.py` and no
    PR copy; each of the five jobs needs `classify` and skips only on its `true` (no `always()`,
    no `||`); the full verdict's name, `if:` and needs; the gate's name, `if:` and needs; exactly
    one job named `judge-verdict`; no job the test doesn't know; `project-nightly` unchanged.
@@ -157,15 +178,16 @@ Results on 2026-11-29 (macOS, `/usr/bin/python3` 3.9.6, and Homebrew python 3.14
 
 | Targets | Result |
 |---|---|
-| the proposal's classifier, main's `ci.yml` (ad7d9b0) | 115 checks, 23 failed: parts 2 to 4 (no `classify` job, step or gate) |
-| the proposal's classifier, `ci.yml` with `ci.diff` | 173 checks, 0 failed (both pythons) |
+| the proposal's classifier, main's `ci.yml` (ad7d9b0) | 142 checks, 32 failed: parts 2 to 4 (no `classify` job, step or gate) |
+| the proposal's classifier, `ci.yml` with `ci.diff` | 201 checks, 0 failed (both pythons) |
 
-`mutants.py` (26 hand mutants, one exact replacement each, in the classifier or the patched
-workflow): all 26 killed. They cover `match`/`search` for `fullmatch`, looser names, no date
+`mutants.py` (33 hand mutants, one exact replacement each, in the classifier or the patched
+workflow): all 33 killed. They cover `match`/`search` for `fullmatch`, looser names, no date
 check, any mode for `M` or `A`, an edited lesson passing, a case-sensitive README test, the
 empty diff passing, `or` for `and` over the paths, no id check; in the step, any output passed
-on, a failing classifier's output kept, pushes allowed, the PR's classifier; in the gate, a push
-or a run full verdict passing as records only, a full pass with no classifier output, a failed
+on, a failing classifier's output kept, pushes allowed, any base branch, an empty base ref,
+no head or octopus check, the diff against the head, the PR's classifier; in the gate, a push,
+any base, a constant event or a run full verdict passing as records only, a full pass with no classifier output, a failed
 classifier, skipped as success; and the jobs' `if:`/`needs`/`name` lines. Three survivors of the
 first run (suffix and prefix paths, `readme.md` folding into `README.md` on APFS) became near
 misses before this count. Removing `--no-renames` is an equivalent mutant (`diff-tree` detects
@@ -206,7 +228,15 @@ new, so no existing protected test runs against either.
 6. `ops/protected-tests/ci-records-fast-path/test-records-only.py ops/judge/records_only.py
    .github/workflows/ci.yml` passes, `python3 ops/judge/selftest.py` passes, and
    `cargo nextest run -p xtask --locked` passes.
-7. The applying PR itself takes the full run (its base has no classifier). The first records
+7. AUTOMATION.md §6.3 (not protected; the same commit, or the agent's follow-up once this is on
+   main): its sentence "`judge-verdict` requires every upstream job, except that `project-macos`
+   runs only on main and nightly …" becomes "`judge-verdict` requires every upstream job, except
+   that `project-macos` runs only on main and nightly (macOS runners are scarce): on PRs its
+   journeys are "unknown", never regressions, and the nightly gates require it; and except that a
+   PR into main whose whole diff is record files (ADR 0020, the records fast path,
+   `ops/judge/records_only.py` run from the base commit) skips every upstream job but
+   `records-only`, and `judge-verdict` passes it as records only."
+8. The applying PR itself takes the full run (its base has no classifier). The first records
    PR after it shows `records-only` → `true`, the five jobs and `judge-verdict (full)` skipped,
    and `judge-verdict` passed with the "records only" summary line; the first work PR shows the
    full run with `judge-verdict` passing after `judge-verdict (full)`.
