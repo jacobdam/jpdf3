@@ -30,11 +30,11 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    starts with a token), and the reference look-ahead. An iteration steps over one byte,
    except a name's `#xx` escape (3 bytes), a literal string's escape (up to 4 bytes: `\` and
    three octal digits; `\` CR LF is 3) and its CR LF fold (2 bytes), so while the lexer steps
-   over input, checks are at most 4 bytes apart. Two kinds of pass over input allocate nothing and have no
-   checkpoint: the `startxref` search before any lexing (`find_startxref`: a backward scan of
-   at most the file's last 64 KiB, `STARTXREF_WINDOW`), and passes over a token the lexer
-   already stepped over (`classify_regular` counting a regular run's digits and reading its
-   number). The loop over a section's trailer entries (`fill_from`, which keeps `/Root`
+   over input, checks are at most 4 bytes apart. Two kinds of pass over input allocate
+   nothing and have no checkpoint: the `startxref` search before any lexing
+   (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
+   and passes over a token the lexer already stepped over (`classify_regular` counting a
+   regular run's digits and reading its number). The loop over a section's trailer entries (`fill_from`, which keeps `/Root`
    and `/Size`) checkpoints once per entry. With both spent at one check, the lexing budget's
    error (`bytes lexed per document`) is returned and the gauge is not read.
 4. **Charging sites** (all of the crate's non-test allocations):
@@ -62,11 +62,12 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    and a span the resolve recorded is taken back when its cache entry is refused, so a failed
    resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
    charged to the lexing budget and `max_objects_per_document`, as for any re-parse. Resolving
-   the object again is a new resolve, checked like a first one against what the document holds
-   by then: it re-parses the object, so it can fail with a per-document limit the refused
-   attempt helped spend, or as an overlap with a span another resolve recorded since, and a
-   parsed object is cached only when it fits what is left of the retained budget
-   (specs/core/resolve-cache.md; a free or missing object's null is never cached). A refused
+   the object again is a new resolve, on the same path as a first one against what the
+   document holds by then. A free or missing object (or one of another generation) is null
+   again, without parsing, and its null is never cached. An in-use object that isn't cached is
+   re-parsed, so the retry can fail with a per-document limit the refused attempt helped spend,
+   or as an overlap with a span another resolve recorded since, and it is cached only when it
+   fits what is left of the retained budget (specs/core/resolve-cache.md). A refused
    open returns no document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
    `max_objects_per_parse`, the lexing budget, the retained budget charged by `alloc_bytes`,
@@ -161,8 +162,9 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   bisection and then checked at the room and one byte under it.
 - `every_input_loop_checkpoints`: 2000 more bytes or tokens in a loop (literal string,
   hexadecimal string, name, whitespace, a regular run of zeros, comment, array items,
-  dictionary entries, xref rows)
-  give at least 2000 more gauge reads, though the buffers grow only about 11 more times.
+  dictionary entries, xref rows) give at least 2000 more gauge reads, though the buffers grow
+  only about 11 more times; 60 more zeros in the generation of `1 <generation> R` (the
+  reference look-ahead) give at least 60 more.
 - `a_refusal_at_any_check_is_the_memory_limit`: a file with two sections, free, missing and
   other-generation objects, strings with escapes, hexadecimal strings, names, arrays,
   dictionaries, references and a comment (an unknown escape at the byte that grows its
@@ -178,6 +180,9 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   lifted, at `max_objects_per_document` 3 (the open's 2 objects, the refused resolve's 1: the
   retry is that limit's error) and 4 (the value, cached); the refused resolve leaves the lexing
   budget used exactly as a successful one does, and only the section's span.
+- `a_retry_needs_the_refused_bytes_in_the_lexing_budget`: the same refusal with a lexing budget
+  of exactly the open's 73 bytes plus 12 for each of the two resolves: at 97 the retry returns
+  the value, at 96 it is `bytes lexed per document`.
 - `the_xref_stream_probe_propagates_a_refusal`: a section offset holding `1 0 obj << /Type /XRef
   >>`, each gauge read refused in turn, alone: the memory error, ending at that read (not
   "expected 'xref'"); unrefused, `Unsupported("cross-reference streams")`.
