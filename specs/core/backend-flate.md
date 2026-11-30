@@ -49,8 +49,7 @@ Status: implemented (#446)
    test input reaches it); otherwise its status is the answer (`Truncated` for a cut stored block,
    `Complete` for a stream that ends exactly at the cap). A truncated stream whose decoded
    bytes equal the cap is therefore `Ok(Truncated)`. The probe decodes at most one byte past
-   the cap and allocates nothing. A stream that is corrupt right after the cap is
-   `LimitExceeded`, not `Malformed` (both are errors).
+   the cap and allocates nothing.
    `usage` is `DecodeUsage::default()` (Inflate doesn't charge work).
 3. **Deflate** uses `deflate::core::compress_to_output` with `TDEFLFlush::Finish` on a
    compressor built by `create_comp_flags_from_zip_params(level, window_bits, 0)`: window

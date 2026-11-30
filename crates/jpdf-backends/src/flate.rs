@@ -138,8 +138,7 @@ impl Inflate for MinizFlate {
 /// `FailedCannotMakeProgress` for a stored block cut short (it checks for room before input,
 /// so it reported `HasMoreOutput` on the full buffer), `Done` for a stream that ends exactly at
 /// the cap. No second output buffer exists and at most one byte is decoded past the cap
-/// (PR #724 S3.1). A stream that is corrupt right after the cap reads as over the cap too:
-/// both are errors. `out` is not changed.
+/// (PR #724 S3.1). `out` is not changed.
 fn status_past_cap(state: &DecompressorOxide, rest: &[u8], flags: u32) -> TINFLStatus {
     let mut slot = [0u8; 1];
     let mut probe = state.clone();
