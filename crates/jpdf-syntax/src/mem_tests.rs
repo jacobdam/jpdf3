@@ -272,6 +272,15 @@ fn every_input_loop_checkpoints() {
         long.saturating_sub(short) >= k,
         "xref rows: {short}, {long}"
     );
+    // The reference look-ahead steps over a generation token of at most 64 bytes (S4.3): 60
+    // more zeros in `1 <generation> R` give at least 60 more reads.
+    let reference = |n: usize| [&b"[1 "[..], &b"0".repeat(n), b" R]"].concat();
+    let short = reads_for(gauge, &file(&[&reference(1)]), 1);
+    let long = reads_for(gauge, &file(&[&reference(61)]), 1);
+    assert!(
+        long.saturating_sub(short) >= 60,
+        "look-ahead: {short}, {long}"
+    );
 }
 
 /// Two sections (`/Prev`), free and missing objects, a generation mismatch, strings with
