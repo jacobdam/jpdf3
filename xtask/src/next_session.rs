@@ -3600,10 +3600,11 @@ mod tests {
             Some("--outcome takes only noop")
         );
         // `parse`'s own message is kept (R1.4).
-        assert_eq!(
-            parse_mode(&a("noop")).err().as_deref(),
-            Some("it takes only --from DIR or --outcome noop")
-        );
+        // Built from `parse`'s message, so a hard-coded copy fails once `parse` changes (R2.1).
+        for bad in ["noop", "--from", "--from d x"] {
+            let want = format!("{} or --outcome noop", parse(&a(bad)).err().unwrap());
+            assert_eq!(parse_mode(&a(bad)).err(), Some(want), "{bad:?}");
+        }
         // `status` takes no outcome.
         assert!(parse(&a("--outcome noop")).is_err());
     }
