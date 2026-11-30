@@ -167,10 +167,14 @@ Self-check:
   - A helper that charges length instead of the growth in capacity: caught by
     `soft_cap_boundary_try_reserve`, which sets the gauge so that the growth fits exactly and one
     byte less doesn't.
-  - A copy helper that calls `Clone` again (`resize`, `extend_from_slice`): no test, since one
-    needs a hand-written `Clone` on a `Copy` type, which the workspace's clippy run
-    (`-D warnings`, `non_canonical_clone_impl`) rejects; the code comments say why the
-    copying calls are what they are.
+  - A copy helper that calls `Clone` again (`resize`, `extend_from_slice`, `cloned`): caught by
+    `try_filled_never_calls_clone` and `try_extend_from_slice_never_calls_clone`, which copy a
+    `Probe<u8>`, a `Copy` type whose hand-written `Clone` counts its calls, and expect 0 calls
+    (`probe_counts_its_clones` checks that a call is counted). The `Clone` impl is generic over
+    `T: Copy` while `Copy` also needs `T: CopyOnly` (`u8` only), so clippy's
+    `non_canonical_clone_impl`, which tests the impl under its own bounds, doesn't apply and no
+    lint is allowed. `try_filled` copies 3 elements: `resize(1, x)` moves `x` without a call,
+    so a 1-element test passes that mutant.
   - A helper that checks instead of holding its reservation: caught for `try_btree_insert`
     (its key's `Ord` runs inside the insert and records the reserved total); not tested for
     `try_hash_reserve`, whose rehash runs the caller's hasher and could be observed the same
