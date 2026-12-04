@@ -211,16 +211,19 @@ P14 (added by this ADR):
    7 lists, including its "new ones" not on main yet (`/Prev 0` read as no `/Prev`, #577, which
    ADR 0021 chose with qpdf and poppler, the majority, against mutool; the `/Length` recovery,
    PR #756's item 7; #555's catalog and `/Pages` shapes); PR #756's item 5 (a usable length
-   before glued `endstream`, point 3's exception); and PR #740's reading (#558). Each of those
-   was decided in a design ADR or reviewed to its cap, and enumerating it now would reopen a
-   decision no finding questions. Every other tolerance is new; for #571 that is item 4's start
+   before glued `endstream`, point 3's exception); and PR #740's reading (#558). Those on main
+   predate this ADR, so it has no evidence rule to hold them to; each named one was decided in
+   a design ADR or reviewed to its cap, and enumerating it now would reopen a decision no
+   finding questions. Every other tolerance is new; for #571 that is item 4's start
    of the data (point 5). For a tolerance over values rather than bytes (an entry's presence
    or type), the places are the entries the rule reads, and each takes these values: absent,
    the accepted value, another value of the same type, one value of each other object type,
-   and the key twice. A value ISO 32000-2 defines (a
-   `null` entry is no entry, §7.3.7) is not a tolerance (ADR 0021 point 1) and needs none.
-   #587 lists the exempt tolerances as ADR 0021 task 1 says, with no enumeration; each gets one
-   when a later PR changes its pattern (requirement 2). This ADR adds nothing to #587's scope.
+   and the key twice. A value ISO 32000-2 defines (a `null` entry is no entry, §7.3.7) is not a
+   tolerance (ADR 0021 point 1) and needs none. #587 lists the exempt tolerances on main, as
+   ADR 0021 task 1 says, with no enumeration; each other exempt tolerance adds its own row to
+   `specs/core/recovery.md` in the PR that lands it (or, if it lands before #587, #587 lists
+   it), also with no enumeration. Each gets an enumeration when a later PR changes its pattern
+   (requirement 2). This ADR adds nothing to #587's scope.
 2. **A widened tolerance** (any change to an accepted pattern) reruns the script and updates
    the table and the test in the same PR.
 3. **A writer** (M5, M6) never relies on a tolerance: it writes the strict form (CONSTITUTION
