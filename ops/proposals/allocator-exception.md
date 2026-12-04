@@ -1,7 +1,8 @@
 # Proposal: CONSTITUTION 3's allocator exception (`crates/jpdf-alloc/src/sys.rs`)
 
 Status: proposed for #511 (ADR 0017 task 2), 2026-11-28; `allocator-exception/policy.py` rebased
-on main's `ops/judge/policy.py` at b04e295 (after #672 and #675) for #632, 2026-11-29. The owner
+on main's `ops/judge/policy.py` at b04e295 (after #672 and #675) for #632, 2026-11-29; its
+`REQUIRED_CLIPPY` names `arithmetic_side_effects` since #547 (`require-arithmetic-lint.md`), 2026-12-04. The owner
 applies it in #512 (ADR 0017 task 3), in two signed PRs (Apply steps). It touches `CONSTITUTION.md`, `ops/judge/policy.py`,
 `ops/judge/protected.txt`, `.claude/hooks/guard.py` and `.github/CODEOWNERS`, all protected
 (CONSTITUTION 12), and non-protected files (the crate's skeleton, three doc passages). The
