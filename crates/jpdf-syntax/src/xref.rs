@@ -1413,6 +1413,19 @@ mod tests {
         }
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        // The overlap check comes first: an older trailer with `/Encrypt` whose string encloses
+        // the newer section is the overlap error at the older section, not unsupported.
+        let mut data = b"%PDF-1.7\n".to_vec();
+        let old = data.len();
+        data.extend(b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Encrypt 9 0 R /X (\n");
+        let new = data.len();
+        data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+        data.extend(format!("trailer\n<< /Size 1 /Prev {old} >>\n) >>\n").as_bytes());
+        data.extend(format!("startxref\n{new}\n%%EOF\n").as_bytes());
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            Err(malformed("cross-reference sections overlap", old))
+        );
     }
 
     /// #78: an in-use entry whose offset is at or past the end of the file reads as free, so

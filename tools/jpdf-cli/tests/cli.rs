@@ -608,7 +608,9 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
         ),
         (
             temp_file(
-                b"%PDF-1.7\n1 0 obj\n<< /Type /XRef /Length 6 >>\nstream\nabcdef\nendstream\nendobj\nstartxref\n9\n%%EOF\n",
+                // A cross-reference stream (ISO 32000-2 §7.5.8) with `/Size`, `/W` and two
+                // encoded entries: object 0 free, object 1 in use at offset 9.
+                b"%PDF-1.7\n1 0 obj\n<< /Type /XRef /Size 2 /W [1 1 1] /Length 6 >>\nstream\n\x00\x00\x00\x01\x09\x00\nendstream\nendobj\nstartxref\n9\n%%EOF\n",
             )?,
             3,
             "not implemented: cross-reference streams",

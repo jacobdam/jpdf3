@@ -477,10 +477,11 @@ holds at most one uncached parsed object.
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
   `true`, `false`, null and a reference, plus a negative `/Prev`),
   `encrypt_in_an_older_trailer_is_unsupported` (`/Encrypt` in the older and in the newer of two
-  trailers, in each position of three alone, and the same chains without it);
+  trailers, in each position of three alone, and the same chains without it; an older
+  `/Encrypt` trailer whose string encloses the newer section is the overlap error);
   `tools/jpdf-cli/tests/cli.rs` `engine_errors_map_to_their_exit_codes` (`/Encrypt`, a nested
-  page tree and a cross-reference stream (a `/Type /XRef` stream object with `/Length` and a body)
-  exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
+  page tree and a cross-reference stream (a `/Type /XRef` stream object with `/Size`, `/W`,
+  `/Length` and two encoded entries) exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
   exact stderr line, and a kid `<< /Type /Page /Type /Pages >>` counts as one page) and
   `dpi_and_color_bounds_are_exact` (`--dpi` 1 and 2400 accepted, 0 and 2401 refused; `--color`
   `0,0,0` and `255,255,255` accepted, two components, four, a trailing comma, and `-1` or
