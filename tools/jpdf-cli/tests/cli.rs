@@ -570,6 +570,43 @@ fn built(objs: &[Vec<u8>], trailer_extra: &[u8]) -> io::Result<PathBuf> {
     temp_file(&jpdf_testgen::classic_pdf(&objs, trailer_extra))
 }
 
+/// A complete one-page file whose only cross-reference section is a cross-reference stream
+/// (ISO 32000-2 §7.5.8): catalog (1), page tree (2), page (3) and the stream (4), whose
+/// dictionary is also the trailer (`/Root`, `/Size`) and whose `/W [1 4 2]` entries list every
+/// object, the stream included.
+fn xref_stream_pdf() -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for body in [
+        &b"<< /Type /Catalog /Pages 2 0 R >>"[..],
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
+    ] {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", offsets.len()).as_bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    offsets.push(xref_at);
+    let mut entries = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
+    for o in &offsets {
+        entries.push(1);
+        entries.extend(u32::try_from(*o).unwrap_or(u32::MAX).to_be_bytes());
+        entries.extend([0, 0]);
+    }
+    out.extend(
+        format!(
+            "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            entries.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&entries);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    out
+}
+
 /// #559 item 8: each kind of engine error gets its own exit code and stderr line
 /// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3 (`/Encrypt`, a nested page tree, a
 /// cross-reference stream), a limit or a malformed file 2.
@@ -607,11 +644,7 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             "malformed PDF: page tree kid has no valid /Type",
         ),
         (
-            temp_file(
-                // A cross-reference stream (ISO 32000-2 §7.5.8) with `/Size`, `/W` and two
-                // encoded entries: object 0 free, object 1 in use at offset 9.
-                b"%PDF-1.7\n1 0 obj\n<< /Type /XRef /Size 2 /W [1 1 1] /Length 6 >>\nstream\n\x00\x00\x00\x01\x09\x00\nendstream\nendobj\nstartxref\n9\n%%EOF\n",
-            )?,
+            temp_file(&xref_stream_pdf())?,
             3,
             "not implemented: cross-reference streams",
         ),
