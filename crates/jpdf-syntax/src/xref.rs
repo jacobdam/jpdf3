@@ -13,8 +13,8 @@ use crate::object::{Dict, ObjRef, Object};
 /// in the last lines; real files often carry trailing junk, so read leniently.
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
-/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes so the default 4M entries cost
-/// 48 MiB (144 MiB at the growth peak; specs/core/memory-budget.md).
+/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes so the default 2^21 entries cost
+/// 24 MiB (72 MiB at the growth peak; specs/core/memory-budget.md).
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -1292,6 +1292,76 @@ mod tests {
             assert_eq!(t.capacity(), expected.len(), "{old} | {new}");
             assert!(t.iter().all(|(k, _)| k.capacity() == 4), "{old} | {new}");
         }
+    }
+
+    /// #559 item 7: `max_xref_entries` counts the entries of every section in the `/Prev` chain
+    /// together. `updated` writes 2 entries in the old section and 1 in the new one: a limit of
+    /// 3 parses, 2 is refused, though each section alone fits it.
+    #[test]
+    fn xref_entry_limit_counts_every_section() {
+        let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
+        let at = |max_xref_entries| {
+            let limits = Limits {
+                max_xref_entries,
+                ..Limits::default()
+            };
+            XrefDocument::parse(&data, &limits).map(|_| ())
+        };
+        assert_eq!(at(3), Ok(()));
+        assert_eq!(
+            at(2),
+            Err(SyntaxError::LimitExceeded("cross-reference entries"))
+        );
+    }
+
+    /// #559 item 10: a `/Prev` that is not a non-negative integer is malformed at the section
+    /// that holds it (ISO 32000-2 §7.5.5), never read as the end of the chain.
+    #[test]
+    fn prev_that_is_not_an_offset_is_malformed() {
+        let with_prev = |prev: &str| {
+            let mut data = b"%PDF-1.7\n".to_vec();
+            let xref_at = data.len();
+            data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+            data.extend(
+                format!("trailer\n<< /Size 1 /Prev {prev} >>\nstartxref\n{xref_at}\n%%EOF\n")
+                    .as_bytes(),
+            );
+            (data, xref_at)
+        };
+        for prev in ["(9)", "9.0", "/N", "[9]", "null", "1 0 R"] {
+            let (data, at) = with_prev(prev);
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                Err(malformed("/Prev is not an integer", at)),
+                "{prev}"
+            );
+        }
+        let (data, at) = with_prev("-1");
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            Err(malformed("negative /Prev offset", at))
+        );
+    }
+
+    /// #559 item 15: an `/Encrypt` entry in any trailer of the `/Prev` chain makes the file
+    /// unsupported, not only one in the newest trailer: the older revisions' strings and
+    /// streams are encrypted whatever the update's trailer says (specs/cli/jpdf-cli.md).
+    #[test]
+    fn encrypt_in_an_older_trailer_is_unsupported() {
+        let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
+        for (old, new) in [
+            ("/Size 2 /Root 1 0 R /Encrypt 9 0 R", "/Size 2"),
+            ("/Size 2 /Root 1 0 R", "/Size 2 /Encrypt 9 0 R"),
+        ] {
+            let data = updated(old, new);
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                encrypted,
+                "{old} | {new}"
+            );
+        }
+        let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
+        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
     }
 
     /// #78: an in-use entry whose offset is at or past the end of the file reads as free, so
