@@ -1,0 +1,102 @@
+--- a/ops/driver/owner-issues.sh
++++ b/ops/driver/owner-issues.sh
+@@ -8,9 +8,24 @@
+ # the tag below, so text that starts with it is agent text and is dropped.
+ #
+ # Handled marker (ops/TICK.md, #173): an owner comment is handled once a conversation comment
+-# by the owner's account whose body starts with "<TAG> done: <comment URL>" exists. Only that
+-# account can mark a comment handled; a stranger's "done:" reply is ignored. A comment edited
+-# after its latest done: reply is pending again.
++# by the owner's account whose body starts with "<TAG> done: <comment URL>" exists in the same
++# conversation: the issue or PR the URL names (an inline review comment's and a review body's
++# replies go on their PR's conversation). The URL ends at the end of the text, whitespace or one
++# of . , ; : ! ? ) (#263 item 4). Only that account can mark a comment handled; a stranger's
++# "done:" reply is ignored. A conversation or inline review comment edited after its latest
++# done: reply, or in the same second (timestamps have whole seconds), is pending again (#263
++# item 5). A review body is read once (owner, #263 rule 1): the REST API gives a review no edit
++# time, so an edit made after its done: reply is not seen; the owner puts a change in a new
++# comment.
++#
++# Endorsed bodies (owner, #263 rule 2; ADR 0011 §7): an untagged owner comment on a tagged issue
++# that the owner's account opened endorses the issue body as it was when the comment was
++# created; a later edit is data until the owner comments again. Each "comment" record on such an
++# issue carries "body_last_edited_at" (GraphQL lastEditedAt, null if never edited) and
++# "body_edited_after": true when that edit is at or after the comment's created_at (the same
++# second counts as after), else false. The REST API has no body edit time, so one GraphQL query
++# reads them; it fails the script like any other call.
++#
+ # Comments created before FLOOR (the date ops/TICK.md names) predate the done: replies; they
+ # keep the old rule (shown while updated in the last 14 days). Comments from FLOOR on stay until
+ # handled, whatever their age; unhandled ones older than WARN_DAYS carry "stale": true and a
+@@ -53,18 +68,23 @@
+     # tag further down (#173 does) is still an instruction.
+     def untagged: ((.body // "") | test("^\\s*" + ($tag | esc)) | not);
+   # URLs named by "<tag> done: <url>" replies from the owner account: a comment, review
+-  # comment or review anchor on this repo. [0-9]+ is greedy and the lookup below is exact, so
+-  # a reply for …-1234 never handles …-123.
++  # comment or review anchor on this repo. [0-9]+ is greedy, the URL must end at the end of the
++  # text, whitespace or . , ; : ! ? ) and the lookup below is exact, so a reply for …-1234 or
++  # …-123extra never handles …-123 (#263 item 4).
+     ("^" + ($tag | esc) + " done: (?<u>https://github\\.com/" + ($repo | esc)
+-      + "/(issues|pull)/[0-9]+#(issuecomment-|discussion_r|pullrequestreview-)[0-9]+)") as $re
+-  # $done: URL -> created_at of its latest done: reply.
+-  | ([$comments[] | select(owner) | .created_at as $at | (.body // "") | capture($re)
+-      | {key: .u, value: $at}]
++      + "/(issues|pull)/(?<n>[0-9]+)#(issuecomment-|discussion_r|pullrequestreview-)[0-9]+)"
++      + "(?=$|[\\s.,;:!?)])") as $re
++  # The number of the issue or PR a comment is on, from its html_url (null if none).
++  | def conv: [(.html_url // "") | capture("/(issues|pull)/(?<n>[0-9]+)#")][0].n;
++  # $done: URL -> created_at of its latest done: reply in the conversation its URL names.
++    ([$comments[] | select(owner) | .created_at as $at | conv as $c | (.body // "") | capture($re)
++      | select(.n == $c) | {key: .u, value: $at}]
+       | group_by(.key) | map({key: .[0].key, value: (map(.value) | max)}) | from_entries) as $done
+-  # Pre-FLOOR: the old 14-day window. From FLOOR on: until a done: reply newer than the last edit.
++  # Pre-FLOOR: the old 14-day window. From FLOOR on: until a done: reply later than the last
++  # edit (an edit in the second of the reply stays pending: #263 item 5).
+   | def pending($t; $u):
+       if $t < $floor then ($u // $t) >= $since14
+-      else $done[.html_url // ""] as $d | $d == null or ($u // $t) > $d end;
++      else $done[.html_url // ""] as $d | $d == null or ($u // $t) >= $d end;
+     def stale($t): $t >= $floor and $t < $warn;
+   ( $issues[] | select(owner and untagged)
+     | {kind: "issue", number, title, labels: [.labels[].name], is_pr: (.pull_request != null), body} ),
+@@ -74,10 +94,39 @@
+     | {kind: "review_comment", url: .html_url, pull_request_url, path, line, created_at,
+        stale: stale(.created_at), body} ),
+   ( $reviews[] | select(owner and untagged and ((.body // "") != ""))
++    # Read once (owner, #263 rule 1): the submit time only, whatever else the record holds.
+     | select(pending(.submitted_at; null))
+     | {kind: "review", url: .html_url, pull_request_url, state, created_at: .submitted_at,
+        stale: stale(.submitted_at), body} )
+ ')
++
++# Endorsed bodies (#263 rule 2): one GraphQL query for every issue that a listed conversation
++# comment is on (a PR's comments have /pull/ URLs and are left out). The query holds only the
++# repo's name and the URLs' digits.
++inums=$("$JQ" -r 'select(.kind == "comment")
++  | [.url | capture("^https://github\\.com/[^/]+/[^/]+/issues/(?<n>[0-9]+)#issuecomment-")][0].n
++  | select(. != null)' <<<"$out" | sort -un)
++if [[ -n "$inums" ]]; then
++  q="query { repository(owner: \"${R%%/*}\", name: \"${R#*/}\") {"
++  for n in $inums; do q+=" i$n: issue(number: $n) { author { login } body lastEditedAt }"; done
++  q+=" } }"
++  gql=$(gh api graphql -f query="$q")
++  out=$(printf '%s\n' "$gql" "$out" | "$JQ" -s -c --arg owner "$OWNER" --arg tag "$TAG" '
++    def esc: gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)");
++    (.[0].data.repository // error("owner-issues: no repository in the GraphQL reply")) as $is
++    | .[1:][]
++    | if .kind != "comment" then . else
++        [.url | capture("^https://github\\.com/[^/]+/[^/]+/issues/(?<n>[0-9]+)#issuecomment-")][0].n
++        as $n
++        | if $n == null then . else
++            ($is["i" + $n] // error("owner-issues: issue \($n) missing from the GraphQL reply")) as $i
++            | if ($i.author.login // "") == $owner and (($i.body // "") | test("^\\s*" + ($tag | esc)))
++              then . + {body_last_edited_at: $i.lastEditedAt,
++                        body_edited_after: ($i.lastEditedAt != null and $i.lastEditedAt >= .created_at)}
++              else . end
++          end
++      end')
++fi
+ [[ -n "$out" ]] && printf '%s\n' "$out"
+ "$JQ" -r 'select(.stale == true) | "owner-issues: unhandled owner comment older than '"$WARN_DAYS"' days: \(.url)"' \
+   <<<"$out" >&2
