@@ -652,7 +652,10 @@ stage.
        `/approve`), the window's end, 24 hours after the later of the notice's `createdAt` and
        the newest `/release`, once `now` is at or past it. A standing `/hold`, or an `M4`
        notice without a counting `/approve`, has no event: nothing is picked until the owner
-       writes. The notice's milestone may also be open with an open issue: then the term
+       writes. A notice whose `owner-open.json` entry lists 100 comments or more has no event
+       either (fail closed, PR #785): `gh issue list` returns an issue's first 100 comments
+       only, so a later `/hold` may be unread, and anyone can comment on a public issue to push
+       it there (Limits). The notice's milestone may also be open with an open issue: then the term
        doesn't hold (the Planner closes that notice on its next ordinary run).
 
      → `planner due`. The reasons, in this order, on the `Rule:` line: `ops/QUEUE.md is missing
@@ -957,6 +960,10 @@ never 2 (no command ran).
   by another session), a milestone the owner asked to close only on `/approve` in a comment
   (TICK §9 step 4; only `M4` is known here: its window's end picks one Planner run, which
   reads the ask and leaves the notice), and a nightly older than `runs.json`'s 20 newest runs.
+  A close notice with 100 comments or more (`gh issue list --json comments` returns the first
+  100) never makes the term hold, whatever its window or commands: a notice spammed that far
+  waits for the owner (it carries `owner-todo`), who closes it and asks for a new one, or has
+  the Planner run by hand; the Planner reads every comment itself (TICK §9 step 4).
   `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
   missed, which costs at most the wait for step 11's daily run.
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
@@ -1145,7 +1152,9 @@ never 2 (no command ran).
 - **The close term** (#526) reads a notice only when its body is tagged and `owner-open.json`
   lists it (the shared account wrote it, #774), and owner commands only from `jacobdam`; an
   outsider's issue with the notice's title, tagged or not and of any number, and an
-  outsider's `/approve` change nothing (before #774 a stranger's tagged, lower-numbered issue
+  outsider's `/approve` change nothing; outsiders' comments that fill the first 100 of a
+  notice's comments (pushing an owner `/hold` out of `gh issue list`'s view) stop its close
+  term instead of opening it (PR #785) (before #774 a stranger's tagged, lower-numbered issue
   became the notice: its window, never held, replaced the owner's). The shared account can write a notice or a command (as it can any
   record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
   and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
@@ -1429,7 +1438,11 @@ of inputs where no step before 11 applies (→ `planner`):
   followed by `/hold`, one under a standing `/hold`, a stranger's, `/approved`, one followed
   by `/release`; M4 past its window is `idle` and due on `/approve`, M5 past its window due;
   exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad
-  `updatedAt`, an owner command without or with a bad `createdAt`, and exit 0 for a `push`
+  `updatedAt`, an owner command without or with a bad `createdAt`; (PR #785) a stranger's notice next to an uncovered issue close (due, the reason names the
+  close and not the stranger's issue), a notice with 99 comments
+  past its window (due) and with 100 (`idle`), 100 with an owner `/approve` among them
+  (`idle`) and 98 plus the `/approve` (due), another owner issue with 100 comments next to the
+  notice (due), the two-notice fixture with `owner-open.json` in both orders; and exit 0 for a `push`
   run or a running nightly without one and a stranger's command without a time; unit tests of
   the time parse (each field's bound), the command words and a record's start (a name
   without a valid time is its day's start);
