@@ -116,6 +116,28 @@ mod tests {
     }
 
     #[test]
+    fn a_short_header_keeps_the_bytes_it_has() {
+        // Ends inside the IV: the bytes present are kept, the rest is zero.
+        let case = crypto_from_fuzz_bytes(&[1, 0, 0, 0xab]);
+        let mut iv = [0u8; 16];
+        iv[0] = 0xab;
+        assert_eq!(case.iv, iv);
+        assert_eq!(case.aes_key, [0; 32]);
+        assert!(case.payload.is_empty());
+        // Ends inside the key material.
+        let mut data = vec![1u8, 0, 0];
+        data.extend([0x11; 16]);
+        data.extend([0x22, 0x33]);
+        let case = crypto_from_fuzz_bytes(&data);
+        assert_eq!(case.iv, [0x11; 16]);
+        let mut key = vec![0u8; 32];
+        key[..2].copy_from_slice(&[0x22, 0x33]);
+        assert_eq!(case.aes_key, key);
+        assert_eq!(case.rc4_key, [0x22]);
+        assert!(case.payload.is_empty());
+    }
+
+    #[test]
     fn the_seeds_cover_both_key_sizes_and_the_longest_rc4_key() {
         let cases: Vec<CryptoCase> = crypto_seeds()
             .iter()

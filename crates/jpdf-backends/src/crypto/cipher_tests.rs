@@ -194,6 +194,28 @@ fn every_length_matches_an_independent_implementation() {
     }
 }
 
+/// RC4 with every key length from 1 to 32 bytes (PDF's 40 to 128 bits and more) and with 255
+/// and 256 bytes, each key `pat(k, 6)` on the 64 bytes `pat(64, 7)`: the SHA-256 of the
+/// concatenated outputs, computed once with Ruby's OpenSSL binding on LibreSSL 3.3.6
+/// (`OpenSSL::Cipher.new("rc4")` with `key_len = k`; `openssl enc -rc4` pads keys to 16 bytes),
+/// so a key schedule that goes wrong at one key length fails here.
+#[test]
+fn every_rc4_key_length_matches_an_independent_implementation() {
+    let mut all = Vec::new();
+    for k in (1..=32).chain([255, 256]) {
+        all.extend(
+            OwnCrypto
+                .rc4(&pat(k, 6), &pat(64, 7), &unlimited())
+                .unwrap(),
+        );
+    }
+    assert_eq!(all.len(), 2176);
+    assert_eq!(
+        sha256(&all),
+        "8b813918c84e1db02f86470c808646b943848e96b422796d8071f22700e4c413"
+    );
+}
+
 /// RC4 accepts keys of 1 and 256 bytes and refuses 0 and 257 (the trait's range); the key
 /// schedule uses every key byte (a 256-byte key differing only in its last byte gives another
 /// keystream: the last swap of the schedule differs, which the first 4096 bytes reach).
@@ -314,6 +336,34 @@ fn errors_come_in_the_specified_order() {
             "{padding:?}"
         );
     }
+    // Whole blocks whose padding is invalid, over the cap: the cap is checked before the
+    // padding (which needs the decrypted buffer).
+    let bad = aes_cbc(
+        Direction::Encrypt,
+        &[0; 16],
+        &[0; 16],
+        &[0; 32],
+        Padding::None,
+    )
+    .unwrap();
+    let r = OwnCrypto.aes_cbc(
+        Direction::Decrypt,
+        &[0; 16],
+        &[0; 16],
+        &bad,
+        Padding::Pkcs7,
+        &cap(31),
+    );
+    assert_eq!(r, Err(BackendError::LimitExceeded("output")));
+    let r = OwnCrypto.aes_cbc(
+        Direction::Decrypt,
+        &[0; 16],
+        &[0; 16],
+        &bad,
+        Padding::Pkcs7,
+        &cap(32),
+    );
+    assert_eq!(r, Err(BackendError::Malformed("AES padding")));
     let r = OwnCrypto.aes_cbc(
         Direction::Decrypt,
         &[0; 16],

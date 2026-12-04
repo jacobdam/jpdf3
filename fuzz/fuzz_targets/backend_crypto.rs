@@ -84,24 +84,36 @@ fuzz_target!(|data: &[u8]| {
         OVER
     );
 
-    // The payload as hostile ciphertext.
+    // The payload as hostile ciphertext. Without padding, CBC decryption is a permutation of
+    // whole blocks (encrypting gives it back); with PKCS #7 the result is that plaintext minus
+    // its padding when the padding is valid (last byte n in 1..=16, the last n bytes all n),
+    // else Malformed.
     let whole = n % 16 == 0;
-    match aes(Direction::Decrypt, payload, Padding::Pkcs7, n) {
-        Ok(p) => assert!(
-            whole && n > 0 && p.len() < n && p.len() + 16 >= n,
-            "unpadded length"
-        ),
-        Err(BackendError::Malformed(_)) => {}
-        other => panic!("pkcs7 decrypt: {other:?}"),
-    }
+    let padded = aes(Direction::Decrypt, payload, Padding::Pkcs7, n);
     match aes(Direction::Decrypt, payload, Padding::None, n) {
-        // CBC without padding is a permutation of whole blocks: encrypting gives it back.
-        Ok(p) => {
-            assert!(whole && p.len() == n, "raw length");
-            let again = aes(Direction::Encrypt, &p, Padding::None, n);
+        Ok(raw) => {
+            assert!(whole && raw.len() == n, "raw length");
+            let again = aes(Direction::Encrypt, &raw, Padding::None, n);
             assert!(matches!(&again, Ok(c) if c == payload), "raw round trip");
+            let pad = raw.last().copied().unwrap_or(0);
+            let keep = raw.len().checked_sub(usize::from(pad));
+            let valid = (1..=16).contains(&pad)
+                && keep.is_some_and(|k| raw.get(k..).is_some_and(|t| t.iter().all(|&b| b == pad)));
+            match (&padded, keep) {
+                (Ok(p), Some(k)) if valid => {
+                    assert_eq!(p.as_slice(), &raw[..k], "unpadded plaintext")
+                }
+                (Err(BackendError::Malformed(_)), _) if !valid => {}
+                other => panic!("pkcs7 decrypt (padding valid: {valid}): {other:?}"),
+            }
         }
-        Err(BackendError::Malformed(_)) => assert!(!whole, "raw decrypt refused whole blocks"),
+        Err(BackendError::Malformed(_)) => {
+            assert!(!whole, "raw decrypt refused whole blocks");
+            assert!(
+                matches!(padded, Err(BackendError::Malformed(_))),
+                "pkcs7 decrypt of a partial block"
+            );
+        }
         other => panic!("raw decrypt: {other:?}"),
     }
 });

@@ -106,14 +106,17 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
   `LimitExceeded("output")`. Exact-boundary tests, at the cap and one below, for each of the
   five shapes (RC4, encryption with and without padding, decryption with and without padding),
   with the returned buffer's capacity within the cap (`the_output_limit_is_exact`), and the
-  conformance suite's own boundary probes.
+  conformance suite's own boundary probes. The cap comes before the memory charge (with both
+  one byte short the error is `output`, crates/jpdf-backends/tests/cipher_memory.rs) and
+  before the padding check (whole blocks with invalid padding over the cap are `output`, at
+  the cap `Malformed`, `errors_come_in_the_specified_order`).
 - **Cipher memory:** each call allocates one buffer, its output at its final length, through
   `jpdf_mem::try_filled`, which charges exactly that many bytes; the decrypted buffer is
   truncated in place (its capacity stays the ciphertext's length). The RC4 state (258 bytes) and
   the AES key schedule (240 bytes of round keys) are on the stack; the S-boxes are two
   256-byte statics. Exact-boundary test: with the output's length left under the soft cap the
-  call succeeds, with one byte less it is `LimitExceeded("memory")`, for RC4, padded encryption
-  and both decryptions (crates/jpdf-backends/tests/cipher_memory.rs).
+  call succeeds, with one byte less it is `LimitExceeded("memory")`, for all five shapes
+  (crates/jpdf-backends/tests/cipher_memory.rs).
 - **Cipher loops:** RC4's key schedule is 256 steps and its stream one step per byte; AES's key
   expansion at most 60 words, each block 10 or 14 rounds, one pass over the blocks; the padding
   check reads at most 16 bytes. No loop depends on anything but the data's length.
@@ -172,12 +175,15 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
   - What broken cipher still passes? The suite's RC4 vectors (RFC 6229 up to offset 4080) and
     SP 800-38A's CBC vectors, FIPS 197 Appendix C and the key-expansion words of Appendix A,
     and every length 0 to 64 (AES) and 0 to 300 (RC4) against LibreSSL, so a wrong round
-    count, S-box entry, row shift, column mix, key-expansion step or chaining fails; the
+    count, S-box entry, row shift, column mix, key-expansion step or chaining fails; RC4's key
+    schedule is checked against LibreSSL at every key length from 1 to 32 bytes and at 255 and
+    256, so a schedule that goes wrong at one PDF key length (5 to 16 bytes) fails; the
     padding is pinned by the suite's explicit-padding answers and its bad-padding probes (also
     after a full first block), and by `the_padding_check_accepts_exactly_pkcs7` (every tail
-    value 0 to 17, a wrong byte at each padding position). Not seen: timing (none claimed),
-    and a key schedule that differs only for key lengths no test uses (none: the trait allows
-    16 and 32 only, both tested).
+    value 0 to 17, a wrong byte at each padding position). Not seen: timing (none claimed), an
+    AES key schedule that differs only for key lengths no test uses (none: the trait allows 16
+    and 32 only, both tested), and an RC4 schedule wrong only for a key length of 33 to 254
+    bytes (outside PDF's range; the round trips and the fuzz target still run them).
   - Filters, gates, parsers: the padding check (above: each byte of it has a should-reject
     case and the valid paddings 1 to 16 a should-accept case) and the fuzz template's header
     reader (tools/jpdf-testgen/src/crypto.rs, tested field by field, short input, exact
@@ -251,6 +257,9 @@ yet; the bench measures it once the security handler decrypts streams with it.
     of the concatenated outputs computed once with LibreSSL 3.3.6's `openssl enc` (`-rc4-40`
     and `-rc4`, since `openssl enc -rc4` pads shorter keys to 16 bytes), and each decryption
     back;
+  - `every_rc4_key_length_matches_an_independent_implementation`: RC4 with keys of 1 to 32,
+    255 and 256 bytes on 64 bytes, the SHA-256 of the outputs computed once with Ruby's
+    OpenSSL binding on LibreSSL 3.3.6 (`key_len` set per key);
   - `rc4_key_length_boundaries` (1 and 256 bytes pass, 0 and 257 fail, the 256th key byte
     counts), `the_output_limit_is_exact`, `errors_come_in_the_specified_order` (item 6's
     order, with a zero cap so a check run late would show), `the_padding_check_accepts_exactly_pkcs7`,
@@ -259,5 +268,5 @@ yet; the bench measures it once the security handler decrypts streams with it.
 - `crates/jpdf-backends/tests/cipher_memory.rs`, `each_call_is_refused_one_byte_below_its_output`
   (Limits, Cipher memory).
 - Fuzz: `backend_crypto` (specs/tooling/fuzz.md) covers the hasher and the cipher through the
-  `jpdf_testgen::crypto_from_fuzz_bytes` template; 60 s locally reached 796 edges in 117 019
+  `jpdf_testgen::crypto_from_fuzz_bytes` template; 60 s locally reached 811 edges in 74 085
   runs with no crash.
