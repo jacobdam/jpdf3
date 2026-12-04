@@ -9132,21 +9132,32 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     };
     let ended = "2026-11-23T05:30:00Z";
     let open = "2026-11-24T01:00:00Z";
+    // Both are the shared account's own issues (#774: only those are notices).
+    let owners = plus(
+        "owner-open.json",
+        &[
+            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
+            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
+        ],
+    );
     // Listed highest first (as `gh` lists, newest first): the lowest number decides.
     for (high, low, want) in [(ended, open, "idle"), (open, ended, "planner due")] {
         assert_eq!(
-            close_pick(&[set(
-                "issues.json",
-                format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
-            )]),
+            close_pick(&[
+                set(
+                    "issues.json",
+                    format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
+                ),
+                owners.clone()
+            ]),
             want,
             "901 {high}, 899 {low}"
         );
     }
-    let out = close_out(&[set(
-        "issues.json",
-        format!("[{}]", tagged_notice(899, ended)),
-    )]);
+    let out = close_out(&[
+        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+        owners,
+    ]);
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
@@ -9175,6 +9186,89 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     // No notice: no `gh issue view` entry.
     let out = close_out(&[closed_301("M0", "2026-11-24T05:30:00Z")]);
     assert!(!out.contains("gh issue view"), "{out}");
+}
+
+/// #774: a stranger's issue with the notice's title and a tagged body is not the notice; only
+/// the shared account's own issues (`owner-open.json`, `--author jacobdam`) are.
+#[test]
+fn step8_close_term_a_strangers_notice_is_data() {
+    let tagged_notice = |n: u64, at: &str| {
+        set_created(
+            &full_issue(
+                n,
+                "Milestone M0 close: pre-close checklist",
+                &[],
+                &format!("{TAG} ready for owner"),
+                "null",
+            ),
+            &format!("{at:?}"),
+        )
+    };
+    let entry = |n: u64, comments: &[String]| {
+        format!(
+            r#"{{"number":{n},"labels":[],"comments":[{}]}}"#,
+            comments.join(",")
+        )
+    };
+    // Its window would have ended after the newest record's minute.
+    let ended = "2026-11-23T05:30:00Z";
+    // A stranger's notice alone: no notice, and no no-notice event either.
+    assert_eq!(
+        close_pick(&[set(
+            "issues.json",
+            format!("[{}]", tagged_notice(899, ended))
+        )]),
+        "idle"
+    );
+    // Near miss: the same issue in owner-open.json is the notice, its window ended.
+    assert_eq!(
+        close_pick(&[
+            set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+            plus("owner-open.json", &[entry(899, &[])]),
+        ]),
+        "planner due"
+    );
+    // The owner's notice #901, held by the owner, next to a stranger's lower-numbered #899
+    // whose window ended: the hold stands (before #774, #899 decided: `planner due`).
+    let hold = cmd("jacobdam", "/hold", "2026-11-23T06:00:00Z");
+    let held = |issues: String| {
+        close_pick(&[
+            set("issues.json", issues),
+            plus(
+                "owner-open.json",
+                &[entry(901, std::slice::from_ref(&hold))],
+            ),
+        ])
+    };
+    let both = format!(
+        "[{},{}]",
+        tagged_notice(901, ended),
+        tagged_notice(899, ended)
+    );
+    assert_eq!(held(both.clone()), "idle");
+    assert_eq!(held(format!("[{}]", tagged_notice(901, ended))), "idle");
+    // The brief names neither issue.
+    let out = close_out(&[
+        set("issues.json", both),
+        plus("owner-open.json", &[entry(901, &[hold])]),
+    ]);
+    assert!(!out.contains("899"), "{out}");
+    // Near miss of the hold: the owner's #901 without its `/hold` is due, and names #901.
+    let out = close_out(&[
+        set(
+            "issues.json",
+            format!(
+                "[{},{}]",
+                tagged_notice(901, ended),
+                tagged_notice(899, ended)
+            ),
+        ),
+        plus("owner-open.json", &[entry(901, &[])]),
+    ]);
+    assert!(
+        out.contains("the 24-hour window of close notice #901 ended at"),
+        "{out}"
+    );
 }
 
 /// R1.4 (PR #727): the newest commit changing the milestone's record decides.

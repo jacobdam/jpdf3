@@ -633,7 +633,9 @@ stage.
        rerun reads the end of the minute instead, to file no rerun for issues it filed
        itself). The term holds when the newest event is not covered. The *close notice* is the lowest-numbered
        `issues.json` entry titled exactly `Milestone <M> close: pre-close checklist` whose body
-       is tagged (any milestone, any labels). Without one, the events are: an
+       is tagged and whose number `owner-open.json` lists (the shared account's own open
+       issues, `--author jacobdam`; #774), any milestone, any labels. Another author's issue
+       with that title and a tagged body is passed over, whatever its number. Without one, the events are: an
        `all-issues.json` entry in `<M>` closed (its `closedAt`), a finished nightly (a
        `runs.json` run with status `completed` and event `schedule` or `workflow_dispatch`, at
        its `updatedAt`: the run the checklist may have started, TICK §9 step 4 (a)), and the
@@ -1140,9 +1142,11 @@ never 2 (no command ran).
   by the command (the pick time is checked to be `YYYY-MM-DDTHH:MM:SSZ`), so no log text and
   no argument reaches it. A forged or missing `noop` line moves a retro count by one session
   (a no-change session counted as died midway, or the reverse) and changes no pick.
-- **The close term** (#526) reads a notice only when its body is tagged, and owner commands
-  only from `jacobdam`; an outsider's issue with the notice's title and an outsider's
-  `/approve` change nothing. The shared account can write a notice or a command (as it can any
+- **The close term** (#526) reads a notice only when its body is tagged and `owner-open.json`
+  lists it (the shared account wrote it, #774), and owner commands only from `jacobdam`; an
+  outsider's issue with the notice's title, tagged or not and of any number, and an
+  outsider's `/approve` change nothing (before #774 a stranger's tagged, lower-numbered issue
+  became the notice: its window, never held, replaced the owner's). The shared account can write a notice or a command (as it can any
   record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
   and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
   bodies are compared, never printed; the reason prints numbers and times only.
@@ -1412,8 +1416,11 @@ of inputs where no step before 11 applies (→ `planner`):
   newest of two events decides in either input order (one covered, one not: due; both
   covered: `idle`), and the reason names it (a tie names the issue); of two commits changing
   `m0.md`, the newer decides; with three Planner records today (the cap) an event is still
-  `planner due`. Of two tagged notices listed highest first, the lowest number decides (its
-  window open: `idle`; ended: due); the notice reasons and the `gh issue view <N> --comments`
+  `planner due`. Of two tagged owner-account notices listed highest first, the lowest number decides (its
+  window open: `idle`; ended: due); a stranger's tagged notice (not in `owner-open.json`)
+  alone is no notice (its window ended after the record: `idle`), the same issue listed there
+  is due, and a stranger's lower-numbered tagged notice with an ended window next to the
+  owner's held notice leaves the hold standing (`idle`; the owner's notice alone: `idle`) (#774); the notice reasons and the `gh issue view <N> --comments`
   Load entry are pinned (and absent without a notice). The
   notice: its window ended exactly at `now` (due), one second later (`idle`), before the
   record's minute (`idle`), after it (due), and the same as an untagged notice or one for

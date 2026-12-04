@@ -127,15 +127,21 @@ fn command(body: &str) -> Option<Cmd> {
     .map(|(_, c)| c)
 }
 
-/// The owner commands on each issue of `owner-open.json` (the shared account's open issues,
-/// which hold the agent's notices): `(issue, createdAt, command)` in list order. Each command
-/// comment by `jacobdam`, on any issue, needs a valid `createdAt`; other comments need none.
-fn commands(text_: &str) -> Result<Vec<(u64, i64, Cmd)>, String> {
+/// An owner command on an issue: `(issue, createdAt, command)`.
+type Command = (u64, i64, Cmd);
+
+/// The issues of `owner-open.json` (the shared account's open issues, `--author jacobdam`,
+/// which hold the agent's notices) and the owner commands on each: the issue numbers, and
+/// `(issue, createdAt, command)` in list order. Each command comment by `jacobdam`, on any
+/// issue, needs a valid `createdAt`; other comments need none.
+fn commands(text_: &str) -> Result<(Vec<u64>, Vec<Command>), String> {
     let what = "owner-open.json";
     let v = parse_list(text_, what)?;
+    let mut nums = Vec::new();
     let mut out = Vec::new();
     for i in list(&v, what)? {
         let n = number(i, "number", what)?;
+        nums.push(n);
         for c in list(field(i, "comments", what)?, what)? {
             let login = match field(c, "author", what)? {
                 Value::Null => None,
@@ -149,7 +155,7 @@ fn commands(text_: &str) -> Result<Vec<(u64, i64, Cmd)>, String> {
             }
         }
     }
-    Ok(out)
+    Ok((nums, out))
 }
 
 /// The instant before which a Planner record covers an event: the start of the minute in its
@@ -180,16 +186,20 @@ pub(super) struct Inputs<'a> {
 /// milestone close, with the notice's number when there is one; `None` otherwise. Owner
 /// commands are parsed whatever is picked.
 pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, String> {
-    let cmds = commands(inp.owner_open)?;
+    let (owners, cmds) = commands(inp.owner_open)?;
     let m = inp.milestone;
     if inp.issues.iter().any(|i| i.milestone.as_deref() == Some(m)) {
         return Ok(None);
     }
     let title = notice_title(m);
+    // The notice is the shared account's own issue (#774): the repository is public, so anyone
+    // can file one with this title and a tagged body. Only an issue `owner-open.json` lists
+    // (`--author jacobdam`) counts; any other is data (CONSTITUTION 1) and is passed over,
+    // whatever its number. The lowest-numbered owner-account notice decides.
     let notice = inp
         .issues
         .iter()
-        .find(|i| i.title == title && tagged(&i.body));
+        .find(|i| i.title == title && tagged(&i.body) && owners.contains(&i.number));
     let event: Option<(i64, String)> = match notice {
         Some(n) => {
             let created = secs(&n.created)
