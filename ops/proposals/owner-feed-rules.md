@@ -142,7 +142,7 @@ Results on 2026-12-04 (macOS, jq 1.7.1, bash 3.2.57):
 | Run | Result |
 |---|---|
 | new test, the proposed script | 135 passed, 0 failed |
-| new test, main's script | 120 passed, 15 failed: every item 4, item 5 and rule 2 case (and the GraphQL failure cases) |
+| new test, main's script | 120 passed, 15 failed: the cases where the old rule was wrong (136, 137, 138, review comment 311 and review 413 for item 4; 140 for item 5), the rule 2 fields and the GraphQL query, failure and missing-issue cases; the other new cases (139, 141, 143, 144 to 149, review 412) pass on main too, as they should |
 | main's test, the proposed script | setup fails: main's fake `gh` refuses the GraphQL call (so the test is replaced in the same commit) |
 | `cargo xtask protected-tests --copy ops/driver/owner-issues.sh=<copy> --test owner-comment-tracking=ops/proposals/owner-feed-rules/test-owner-issues.sh` | every entry ok |
 | the same without `--test` | `owner-comment-tracking: exit 1` (main's test, as above), every other entry ok |
@@ -172,7 +172,9 @@ passed as `{}`, PR comments queried too, and no query at all. All 15 are killed.
    lists the comments on tagged owner-account issues.
 7. Set this file's Status line to applied with the commit, and
    `git rm ops/proposals/owner-feed-rules/mutants.py` (P5: an applied proposal's directory keeps
-   only its `.md` and `.diff`; the mutant results stay in this file).
+   only its `.md` and `.diff`; the mutant results stay in this file). Update the links above:
+   the test's to `ops/protected-tests/owner-comment-tracking/test-owner-issues.sh`, and
+   `mutants.py`'s to "removed at apply; results under Tests".
 
 After the apply, #263 gets its done: reply, and the next session that edits ops/TICK.md drops
 the "once `ops/proposals/owner-feed-rules.md` is applied" clauses from §0 and §2 rule a.
