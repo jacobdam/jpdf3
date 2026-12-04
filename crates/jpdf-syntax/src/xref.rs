@@ -158,7 +158,7 @@ impl<'a> XrefDocument<'a> {
         let value = match p.parse_object()? {
             // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
             Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
-                let length = stream::length_of(&dict, |l| self.indirect_length(l, r))?;
+                let length = || stream::length_of(&dict, |l| self.indirect_length(l, r));
                 let data = stream::read_body(&mut p.lexer, self.data, length)?;
                 Object::Stream(Box::new(Stream { dict, data }))
             }

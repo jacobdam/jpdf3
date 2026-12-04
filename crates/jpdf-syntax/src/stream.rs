@@ -32,7 +32,8 @@ pub(crate) fn length_of(
     }
 }
 
-/// Reads a stream body. `lexer` stands just after the `stream` keyword; on success it stands
+/// Reads a stream body. `lexer` stands just after the `stream` keyword; `length` gives its
+/// `/Length` ([`length_of`]) and is called after the end-of-line marker is found; on success it stands
 /// just after `endstream`, and the result is the raw data's byte range in `data`.
 ///
 /// 1. The end-of-line marker after `stream` is skipped (`Lexer::skip_stream_eol`); with none,
@@ -46,13 +47,14 @@ pub(crate) fn length_of(
 pub(crate) fn read_body(
     lexer: &mut Lexer<'_, '_>,
     data: &[u8],
-    length: Length,
+    length: impl FnOnce() -> Result<Length, SyntaxError>,
 ) -> Result<Range<usize>, SyntaxError> {
     if !lexer.skip_stream_eol()? {
         return Err(malformed("no end-of-line marker after stream", lexer.pos()));
     }
     let start = lexer.pos();
-    if let Length::Value(n) = length
+    // Read only now, so a stream with no marker is refused before its length object is read.
+    if let Length::Value(n) = length()?
         && let Some(end) = usize::try_from(n)
             .ok()
             .and_then(|n| start.checked_add(n))

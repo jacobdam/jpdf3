@@ -112,6 +112,14 @@ fn a_length_followed_by_endstream_is_trusted() {
     body.extend(b"\nendstreamendobj");
     let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
     assert_eq!(bytes, data);
+    for after in ["endstreamendobj", "endstream% c"] {
+        let mut body = format!("<< /Length {} >>\nstream\n", len()).into_bytes();
+        body.extend(DATA);
+        body.extend(b"\n");
+        body.extend(after.as_bytes());
+        let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
+        assert_eq!(bytes, DATA, "{after}");
+    }
     // Empty data.
     let f = file(&[b"<< /Length 0 >>\nstream\nendstream"]);
     let (stream, bytes) = read(&f, 1).expect("resolves");
@@ -435,6 +443,9 @@ fn the_stream_look_ahead_reads_a_bounded_part_of_the_next_token() {
     // `<< >>`, then the space, then 6 bytes of the token.
     assert_eq!(resolve_charge(&six), "1 0 obj\n<< >> xxxxxx".len());
     assert_eq!(resolve_charge(&long), resolve_charge(&six));
+    // A long token that starts with `stream` costs the same 6 bytes too.
+    let prefixed = file(&[format!("<< >> stream{}", "x".repeat(10_000)).as_bytes()]);
+    assert_eq!(resolve_charge(&prefixed), resolve_charge(&six));
 }
 
 /// A `/Length` that names the stream itself is unusable without parsing anything: it costs what
@@ -450,4 +461,48 @@ fn a_length_naming_its_own_stream_parses_nothing() {
     let charged = resolve_charge(&other);
     let baseline = resolve_charge(&missing);
     assert!(charged > baseline, "{charged} vs {baseline}");
+}
+
+/// The end-of-line marker is checked before an indirect `/Length` is read: a stream without one
+/// is `Malformed` at the marker even when reading its length object would hit a limit.
+#[test]
+fn a_missing_marker_is_found_before_the_length_is_read() {
+    let f = file(&[
+        b"<< /Length 2 0 R >>\nstream(ab)\nendstream",
+        b"(0123456789abcdefg)",
+    ]);
+    let limits = Limits {
+        max_string_bytes_per_parse: 16,
+        ..Limits::default()
+    };
+    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    let at = f.windows(6).position(|w| w == b"stream").expect("keyword");
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::Malformed {
+            what: "no end-of-line marker after stream",
+            offset: at.saturating_add(6),
+        })
+    );
+    // Control: with the marker, the length object is read and its limit is the answer.
+    let f = file(&[
+        b"<< /Length 2 0 R >>\nstream\n(ab)\nendstream",
+        b"(0123456789abcdefg)",
+    ]);
+    let doc = XrefDocument::parse(&f, &limits).expect("parses");
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::LimitExceeded("string bytes in one object"))
+    );
+}
+
+/// Spaces after `stream` are charged: the same stream with two more spaces costs two more bytes.
+#[test]
+fn spaces_after_the_stream_keyword_are_charged() {
+    let plain = file(&[&stream_body(&format!("/Length {}", len()), "\n", "\n")]);
+    let spaced = file(&[&stream_body(&format!("/Length {}", len()), "  \n", "\n")]);
+    assert_eq!(
+        resolve_charge(&spaced),
+        resolve_charge(&plain).saturating_add(2)
+    );
 }
