@@ -84,3 +84,10 @@ script = "rust-lexer-strip/test-strip.py"
 targets = [".claude/hooks/guard.py"]
 platforms = ["macos"]
 tools = ["python=python3"]
+
+[[entry]]
+name = "guard-reactions"
+script = "guard-reactions/test-reactions.py"
+targets = [".claude/hooks/guard.py"]
+platforms = ["macos"]
+tools = ["python=python3"]
