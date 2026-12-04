@@ -32,9 +32,10 @@ pub(crate) fn length_of(
     }
 }
 
-/// Reads a stream body. `lexer` stands just after the `stream` keyword; `length` gives its
-/// `/Length` ([`length_of`]) and is called after the end-of-line marker is found; on success it stands
-/// just after `endstream`, and the result is the raw data's byte range in `data`.
+/// Reads a stream body. `lexer` stands just after the `stream` keyword; on success the lexer
+/// stands just after `endstream`, and the result is the raw data's byte range in `data`.
+/// `length` gives the `/Length` ([`length_of`]); it is called only once the end-of-line
+/// marker is found.
 ///
 /// 1. The end-of-line marker after `stream` is skipped (`Lexer::skip_stream_eol`); with none,
 ///    the object is `Malformed` (reference engines read it two ways).

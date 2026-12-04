@@ -28,12 +28,14 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    slice when the range is out of bounds or backwards; it never panics.
 4. **Data start** (§7.3.8.1: `stream` is followed by CRLF or LF). This is checked before an
    indirect `/Length` is read (item 6), so a stream without a marker is refused even when its
-   length object would hit a limit (`a_missing_marker_is_found_before_the_length_is_read`). Read leniently where the
-   reference engines agree: spaces (0x20) after `stream` are skipped, then one CRLF, LF or lone
-   CR is skipped. With no end-of-line marker after the spaces (data right after `stream`, or
-   another white-space byte such as a tab before the marker) the data's start is not marked,
-   so the object is `Malformed("no end-of-line marker after stream")` at the byte where the
-   marker was expected (the reading rule under the table).
+   length object would hit a limit (`a_missing_marker_is_found_before_the_length_is_read`).
+   Read leniently where the reference engines agree: spaces (0x20) after `stream` are skipped,
+   then one CRLF, LF or lone CR is skipped, or one tab or form feed that is not followed by CR
+   or LF (both engines start the data after it). With none of these after the spaces (data
+   right after `stream`, a NUL, or a tab or form feed followed by CR or LF), the engines read
+   the start two ways (table below), so the object is
+   `Malformed("no end-of-line marker after stream")` at the byte where the marker was expected
+   (the reading rule under the table).
 5. **Data end, with a usable `/Length`.** `/Length` is used when it is an integer `n >= 0`
    (directly, or the value of the indirect object it references, item 6), the data
    `start..start + n` ends inside the file, and the bytes after it are any white space (Table 1)
@@ -78,6 +80,8 @@ raw data was read with `qpdf --show-object=4 --raw-stream-data` (qpdf 12.4.2) an
 | `/Length 34` over `endstreamx ` and the 23 bytes, then LF and `endstreamendobj` | 44 bytes (the data, the LF and `endstream`) | the 34 bytes | the 34 bytes (item 5) |
 | no marker: `/Length 4`, `stream(ab)` or `stream  (ab)` | `(ab)` | `ab)` and the LF (drops the first byte) | `Malformed` (item 4) |
 | `/Length 23`, a tab then LF after `stream` | the 23 bytes | the LF and the 23 bytes | `Malformed` (item 4) |
+| `/Length 23`, a tab, a form feed, or a space and a tab, then the data | the 23 bytes | the 23 bytes | the 23 bytes (item 4) |
+| `/Length 23`, a NUL then the data | the NUL, the 23 bytes and the LF (25) | the 23 bytes | `Malformed` (item 4) |
 | `/Length` missing, a real, negative, past the end of the file, too short, or the stream itself | recovers, keeps the LF before `endstream` | recovers, removes the LF | recovers, removes the LF (item 7) |
 | `/Length 28` (too long, inside the file, no `endstream` there) | recovers (24 bytes, keeps the LF) | warns "Length incorrect" and reads 204 bytes, to the end of the file | recovers, 23 bytes (item 7) |
 | `/Length 5 0 R`, object 5 is `23` | the 23 bytes | the 23 bytes | the 23 bytes (item 6) |
@@ -88,10 +92,11 @@ raw data was read with `qpdf --show-object=4 --raw-stream-data` (qpdf 12.4.2) an
 **The reading rule.** A stream is read when the file marks both ends of its data: the start
 by an end-of-line marker after `stream` (after spaces), the end by `endstream`, either right
 after a usable `/Length` or, when the length is unusable, the first one after the start
-(item 7). A shape that lacks either mark (no end-of-line marker after `stream`, white space
-other than spaces before the marker, no `endstream` after the data) is `Malformed`: the
-engines read each of those differently, so there is no consensus to follow (CONSTITUTION 17),
-and refusing reads nothing wrong. Where the engines differ on a marked shape, we take the
+(item 7); a tab or form feed before the data counts as the start's mark, since both engines
+read it so. A shape that lacks either mark (one of item 4's refused starts, or no `endstream`
+after the data) is `Malformed`: for each one tested, the engines read it differently (the
+table's rows), so there is no consensus to follow (CONSTITUTION 17), and refusing reads
+nothing wrong. Where the engines differ on a marked shape, we take the
 reading that keeps to those marks:
 - In the recovered rows, qpdf stops at the same `endstream` we do and keeps the end-of-line
   marker before it; we remove the marker, as §7.3.8.1 says (it is not data) and as mutool does
@@ -105,9 +110,10 @@ reading that keeps to those marks:
 
 **ADR 0021 and P11.** Item 7 is a tolerance (ADR 0021 point 7: "a stream `/Length` recovered
 by searching for `endstream` (#571)"), and so are the lenient forms of item 4 (spaces before
-the marker, a lone CR) and item 5's `endstream` with bytes glued after it (`endstreamendobj`:
+the marker, a lone CR, a tab or form feed for it) and item 5's `endstream` with bytes glued after it (`endstreamendobj`:
 a token ends at a delimiter or white space, §7.2.3; mutool reads it so, qpdf doesn't), whose
-rows are in the table. `Recovery`, its kinds and `specs/core/recovery.md` don't exist on main yet: ADR
+rows are in the table. `Recovery`, its kinds and `specs/core/recovery.md` don't exist on main
+yet: ADR
 0021 task 1 (#587) adds them and lists every tolerance on main then, these included, with its
 fixture, near miss and engines (the table above gives them). Until #587 merges, these
 tolerances set no recovery bit.
@@ -189,11 +195,12 @@ Self-check:
   as a wrong answer by these tests unless it recurses (the mutual-reference test would
   overflow the stack).
 - After a trusted length, `endstream` may have `endobj` glued to it (the data, which holds the
-  bytes `endstream`, is kept whole), and item 4 refuses a missing marker: `a_length_followed_by_endstream_is_trusted`,
-  `data_starts_after_each_end_of_line_marker`. The look-ahead's bound and the self-reference's
+  bytes `endstream`, is kept whole), and item 4 refuses a missing marker:
+  `a_length_followed_by_endstream_is_trusted`, `data_starts_after_each_end_of_line_marker`. The look-ahead's bound and the self-reference's
   zero parse are pinned by charge: `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
-  `a_length_naming_its_own_stream_parses_nothing`, `a_missing_marker_is_found_before_the_length_is_read`,
-`spaces_after_the_stream_keyword_are_charged`.
+  `a_length_naming_its_own_stream_parses_nothing`,
+  `a_missing_marker_is_found_before_the_length_is_read`,
+  `spaces_after_the_stream_keyword_are_charged`.
 - The look-ahead's near misses: `streamx`, `stream1`, `% stream` (a comment), `(stream)`, and
   `stream` after an array or an integer are not streams; `stream` after a comment or glued to
   `>>` is (`only_a_dictionary_followed_by_the_stream_keyword_is_a_stream`).
@@ -221,7 +228,8 @@ skipped). A recovered one costs one pass over its data. Measured by the budget t
 `only_a_dictionary_followed_by_the_stream_keyword_is_a_stream`,
 `an_object_inside_stream_data_overlaps_the_stream`, `stream_reads_are_inside_the_lexing_budget`,
 `stream_data_out_of_range_is_empty`, `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
-`a_length_naming_its_own_stream_parses_nothing`, `a_missing_marker_is_found_before_the_length_is_read`,
+`a_length_naming_its_own_stream_parses_nothing`,
+`a_missing_marker_is_found_before_the_length_is_read`,
 `spaces_after_the_stream_keyword_are_charged`. `crates/jpdf-syntax/src/stream.rs`:
 `strip_eol_removes_one_marker_inside_the_data_only`. `crates/jpdf-syntax/src/xref.rs`:
 `retained_cost_counts_every_allocation` (the stream case). Fuzz: `syntax_resolve`

@@ -284,8 +284,9 @@ impl<'a, 'b> Lexer<'a, 'b> {
 
     /// ISO 32000-2 §7.3.8.1: after `stream`, an end-of-line marker (CRLF or LF) before the data.
     /// Read leniently where reference engines agree (specs/core/streams.md): spaces before it
-    /// are skipped and a lone CR counts as one. Returns false, having stepped over the spaces
-    /// only, when no marker follows them (no consensus reading: the caller refuses it).
+    /// are skipped, and a lone CR, or a tab or form feed followed by data, counts as one.
+    /// Returns false, having stepped over the spaces only, when no marker follows them (no
+    /// consensus reading: the caller refuses it).
     pub(crate) fn skip_stream_eol(&mut self) -> Result<bool, SyntaxError> {
         while self.peek() == Some(b' ') {
             self.bump();
@@ -300,6 +301,17 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 true
             }
             Some(b'\n') => {
+                self.bump();
+                true
+            }
+            // A tab or form feed standing in for the marker: the engines agree on these when
+            // data follows, and disagree when a CR or LF does.
+            Some(b'\t' | 0x0C)
+                if !matches!(
+                    self.data.get(self.pos.saturating_add(1)),
+                    Some(b'\r' | b'\n')
+                ) =>
+            {
                 self.bump();
                 true
             }

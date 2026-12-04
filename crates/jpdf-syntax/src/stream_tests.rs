@@ -56,7 +56,9 @@ fn len() -> usize {
 /// Each marker (and the lenient forms) with a correct `/Length`.
 #[test]
 fn data_starts_after_each_end_of_line_marker() {
-    for eol in ["\n", "\r\n", "\r", "  \n", "  \r\n", " \r"] {
+    for eol in [
+        "\n", "\r\n", "\r", "  \n", "  \r\n", " \r", "\t", "\x0c", " \t",
+    ] {
         let f = file(&[&stream_body(&format!("/Length {}", len()), eol, "\n")]);
         let (stream, bytes) = read(&f, 1).expect("resolves");
         assert_eq!(bytes, DATA, "eol {eol:?}");
@@ -107,11 +109,14 @@ fn a_length_followed_by_endstream_is_trusted() {
     // holding the bytes `endstream` is kept whole.
     let mut data = b"endstreamx ".to_vec();
     data.extend(DATA);
-    let mut body = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
-    body.extend(&data);
-    body.extend(b"\nendstreamendobj");
-    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
-    assert_eq!(bytes, data);
+    for after in ["endstreamendobj", "endstream% c"] {
+        let mut body = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend(&data);
+        body.extend(b"\n");
+        body.extend(after.as_bytes());
+        let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
+        assert_eq!(bytes, data, "{after}");
+    }
     for after in ["endstreamendobj", "endstream% c"] {
         let mut body = format!("<< /Length {} >>\nstream\n", len()).into_bytes();
         body.extend(DATA);
@@ -477,6 +482,12 @@ fn a_missing_marker_is_found_before_the_length_is_read() {
     };
     let doc = XrefDocument::parse(&f, &limits).expect("parses");
     let at = f.windows(6).position(|w| w == b"stream").expect("keyword");
+    // With an integer length object, the error is the same either way; that the length was
+    // not read shows in the cache, which holds nothing.
+    let g = file(&[b"<< /Length 2 0 R >>\nstream(ab)\nendstream", b"4"]);
+    let lazy = XrefDocument::parse(&g, &Limits::default()).expect("parses");
+    assert!(lazy.resolve(obj(1)).is_err());
+    assert_eq!(lazy.retained_bytes(), 0);
     assert_eq!(
         doc.resolve(obj(1)).map(|_| ()),
         Err(SyntaxError::Malformed {
