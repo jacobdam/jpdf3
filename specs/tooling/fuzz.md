@@ -99,7 +99,7 @@ Not applicable (tooling).
 ## Limits
 Targets use `Limits::default()`, the same as `jpdf-cli`, so a finding is a real-world bug.
 The run limits mirror the judge: 2048 MB RSS per target process (parallel runs can use up to
-`jobs` × 2048 MB together: 8 GB for 4 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
+`jobs` × 2048 MB together: 8 GB for a batch of 4 of the 5 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
 same per-process limit as the judge's one-at-a-time runs; only that runner is sized for it:
 `jobs` caps by cores, not memory, so on a machine with less than `jobs` × 2 GB free the
 kernel can kill a run, which is then reported as a crash in that target; use `--target` there);
@@ -124,13 +124,15 @@ macOS (arm64) and Linux (x86_64) with a nightly toolchain. The engine code fuzze
 on every platform.
 
 ## Performance
-`--short` adds about 30 s of fuzzing (one batch of 4 targets on the 4-core CI runner; it was
-93 s one after another, #240) plus the one-off nightly build (about 34 s) to `ci linux`; on CI
+`--short` adds about 60 s of fuzzing (5 targets in two batches, 4 then 1, on the 4-core CI
+runner; with 4 targets it was one batch, about 30 s, and 93 s one after another before #240;
+#570's fifth target, `backend_crypto`, added the second batch, about 30 s on every `ci linux`
+run) plus the one-off nightly build (about 34 s) to `ci linux`; on CI
 the nightly install, plus a cargo-fuzz build from source when its cache misses, takes about
 25 s more. The caches (`ops/proposals/ci-fuzz-tools-cache.md`,
 applied in #254) restore the cargo-fuzz binary, the fuzz build output and the Playwright
 browser, so on a hit the cargo-fuzz build is gone and only the workspace crates rebuild. On a
-2-core machine the short run takes two batches, about 60 s. Locally, a 20 s run reaches ≈ 900
+2-core machine the short run takes three batches, about 90 s. Locally, a 20 s run reaches ≈ 900
 coverage edges on the template targets from an empty corpus versus 33 for `engine_open`
 without seeds (≈ 1150 with seeds).
 
@@ -160,4 +162,4 @@ without seeds (≈ 1150 with seeds).
   commands). Running the install commands happens only on CI and has no unit test.
 - `xtask/tests/check_specs.rs`: `fuzz` usage errors exit 2; `ci linux` in a tree without
   `fuzz/` ends with the fuzz error line and exits 1.
-- `cargo fuzz list` (as the judge runs it) lists the four targets; `cargo xtask fuzz --short` runs them.
+- `cargo fuzz list` (as the judge runs it) lists the five targets; `cargo xtask fuzz --short` runs them.

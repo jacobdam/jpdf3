@@ -12,7 +12,8 @@ use jpdf_traits::{BackendError, Cipher, DecodeLimits, Direction, Padding};
 /// The AES block size in bytes.
 const BLOCK: usize = 16;
 
-/// A buffer of `data.len()` bytes holding a copy of `data`, charged through `jpdf-mem`.
+/// A buffer of `len` bytes (`len ≥ data.len()`): a copy of `data`, then zeros, charged through
+/// `jpdf-mem`.
 fn copy_of(data: &[u8], len: usize) -> Result<Vec<u8>, BackendError> {
     let mut out = mem(jpdf_mem::try_filled(0u8, len))?;
     if let Some(head) = out.get_mut(..data.len()) {

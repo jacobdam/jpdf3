@@ -247,9 +247,11 @@ fn the_output_limit_is_exact() {
     assert!(at.len() == 48 && at.capacity() <= 48);
     assert_eq!(enc(47, &[3; 40], Padding::Pkcs7), over);
     // A whole block of data gets a whole block of padding.
-    assert_eq!(enc(48, &[3; 32], Padding::Pkcs7).map(|v| v.len()), Ok(48));
+    let at = enc(48, &[3; 32], Padding::Pkcs7).unwrap();
+    assert!(at.len() == 48 && at.capacity() <= 48);
     assert_eq!(enc(47, &[3; 32], Padding::Pkcs7), over);
-    assert_eq!(enc(32, &[3; 32], Padding::None).map(|v| v.len()), Ok(32));
+    let at = enc(32, &[3; 32], Padding::None).unwrap();
+    assert!(at.len() == 32 && at.capacity() <= 32);
     assert_eq!(enc(31, &[3; 32], Padding::None), over);
 
     // Decryption: the cap is on the ciphertext's length.
@@ -259,7 +261,8 @@ fn the_output_limit_is_exact() {
     let at = dec(48, Padding::Pkcs7).unwrap();
     assert!(at == [3; 40] && at.capacity() <= 48);
     assert_eq!(dec(47, Padding::Pkcs7), over);
-    assert_eq!(dec(48, Padding::None).map(|v| v.len()), Ok(48));
+    let at = dec(48, Padding::None).unwrap();
+    assert!(at.len() == 48 && at.capacity() <= 48);
     assert_eq!(dec(47, Padding::None), over);
 }
 
