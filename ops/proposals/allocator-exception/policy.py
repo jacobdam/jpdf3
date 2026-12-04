@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 SKIP_DIRS = {"target", ".git", "node_modules", "dist", "build", "DerivedData", ".build", "worktrees"}
 REQUIRED_CLIPPY = ["unwrap_used", "expect_used", "panic", "indexing_slicing", "unimplemented", "todo",
                    "unreachable", "dbg_macro", "exit", "mem_forget", "cast_possible_truncation",
-                   "cast_sign_loss", "cast_possible_wrap"]
+                   "cast_sign_loss", "cast_possible_wrap", "arithmetic_side_effects"]
 DENIED = ["unsafe_code", *REQUIRED_CLIPPY]
 SPEC_SECTIONS = ["Persistence", "Undo", "Errors", "Limits", "Security", "Accessibility", "Platforms", "Performance"]
 REPO = "jacobdam/jpdf3"
