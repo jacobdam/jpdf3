@@ -9220,6 +9220,22 @@ fn step8_close_term_a_strangers_notice_is_data() {
         )]),
         "idle"
     );
+    // R1.1 (PR #785): passed over, not a stop: with it, an uncovered no-notice event is due,
+    // and the reason names that event and no notice.
+    let stranger_and_event = [
+        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+        closed_301("M0", "2026-11-24T05:30:00Z"),
+    ];
+    assert_eq!(close_pick(&stranger_and_event), "planner due");
+    let out = close_out(&stranger_and_event);
+    assert!(
+        out.contains(
+            "the current milestone M0 has no open issue and no close notice, and #301 closed at \
+             2026-11-24T05:30:00Z, after"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("899"), "{out}");
     // Near miss: the same issue in owner-open.json is the notice, its window ended.
     assert_eq!(
         close_pick(&[
@@ -9247,7 +9263,7 @@ fn step8_close_term_a_strangers_notice_is_data() {
     );
     assert_eq!(held(both.clone()), "idle");
     assert_eq!(held(format!("[{}]", tagged_notice(901, ended))), "idle");
-    // The brief names neither issue.
+    // The brief never names the stranger's #899.
     let out = close_out(&[
         set("issues.json", both),
         plus("owner-open.json", &[entry(901, &[hold])]),
