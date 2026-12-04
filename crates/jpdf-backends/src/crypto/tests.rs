@@ -150,7 +150,9 @@ fn two_states_of_one_algorithm_are_independent() {
         let prefix: &[u8] = if primed { b"abc" } else { b"" };
         // Primed: the first state has input before the second starts; else both start empty.
         let mut one = OwnCrypto.start(algorithm).unwrap();
-        one.update(prefix);
+        if primed {
+            one.update(prefix);
+        }
         let mut two = OwnCrypto.start(algorithm).unwrap();
         let mut one_all = prefix.to_vec();
         let mut two_all = Vec::new();
@@ -297,13 +299,21 @@ fn tail<const B: usize, const E: u8>(seed: u128, fed: usize) -> (u128, Vec<u8>)
 where
     Last<B, E>: Compress<B>,
 {
+    tail_in::<B, E>(seed, fed, 1)
+}
+
+/// [`tail`], with the `fed` bytes given in updates of `chunk` bytes.
+fn tail_in<const B: usize, const E: u8>(seed: u128, fed: usize, chunk: usize) -> (u128, Vec<u8>)
+where
+    Last<B, E>: Compress<B>,
+{
     let mut framed = Framed::new(Last::<B, E>::default());
     let buffered = usize::try_from(seed.checked_rem(B as u128).unwrap()).unwrap();
     framed.absorb(&vec![0x61; buffered]);
     assert_eq!(framed.filled, buffered);
     framed.total = seed;
-    for _ in 0..fed {
-        HashState::update(&mut framed, &[0x61]);
+    for part in vec![0x61; fed].chunks(chunk) {
+        HashState::update(&mut framed, part);
     }
     let total = framed.total;
     let last16 = framed.digest();
@@ -318,7 +328,8 @@ where
 /// field at each boundary, in each encoding: 2^32 bytes (a 32-bit count would wrap there), the
 /// 2^64-bit wrap of the 64-bit fields and the 2^128-bit wrap of the 128-bit one, each one byte
 /// below, at and above, from a buffer state a real stream reaches (so the last update completes
-/// a block at the boundary), and the count itself wrapping past `u128::MAX`.
+/// a block at the boundary), the count itself wrapping past `u128::MAX`, and whole blocks given
+/// in one update from an empty buffer ending exactly at each boundary.
 #[test]
 fn the_byte_count_reaches_the_length_field_at_every_boundary() {
     let at = |boundary: u128| [(boundary - 2, 1), (boundary - 2, 2), (boundary - 2, 3)];
@@ -360,7 +371,38 @@ fn the_byte_count_reaches_the_length_field_at_every_boundary() {
             (count, le(bits % (1 << 64))),
             "Le64 u128::MAX - 1 + {fed}"
         );
+    } // Whole blocks in one update from an empty buffer (the copy-free path), ending exactly at
+    // each boundary: one block, and two blocks in one call.
+    for boundary in [1u128 << 32, 1 << 61] {
+        for blocks in [1u128, 2] {
+            let count = boundary;
+            let bits = (count * 8) % (1 << 64);
+            let (s64, s128) = (boundary - 64 * blocks, boundary - 128 * blocks);
+            let (f64, f128) = (64 * blocks as usize, 128 * blocks as usize);
+            let case = format!("{boundary}, {blocks} block(s)");
+            assert_eq!(
+                tail_in::<64, 0>(s64, f64, f64),
+                (count, le(bits)),
+                "Le64 {case}"
+            );
+            assert_eq!(
+                tail_in::<64, 1>(s64, f64, f64),
+                (count, be64(bits)),
+                "Be64 {case}"
+            );
+            assert_eq!(
+                tail_in::<128, 2>(s128, f128, f128),
+                (count, be(count * 8).to_vec()),
+                "Be128 {case}"
+            );
+        }
     }
+    let (count, field) = tail_in::<128, 2>((1 << 125) - 128, 128, 128);
+    assert_eq!(
+        (count, field),
+        (1 << 125, be(0).to_vec()),
+        "Be128 2^125, one block"
+    );
 }
 
 /// Each state is one fixed-size box (`jpdf_mem::try_box` charges exactly this; the

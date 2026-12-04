@@ -76,7 +76,8 @@ signatures). Callers map `BackendError` into their own errors (P2).
   8 modulo 2^128 (`wrapping_shl(3)`), of which each encoding keeps its bits. Exact-boundary
   tests, one byte below, at and above each: 2^32 bytes, the 2^64-bit wrap of the 64-bit fields
   and the 2^128-bit wrap of the 128-bit one, through `update` and the padding
-  (`the_byte_count_reaches_the_length_field_at_every_boundary`) and through the encoding alone
+  (`the_byte_count_reaches_the_length_field_at_every_boundary`, in all three encodings) and
+  through the encoding alone
   (`the_length_field_keeps_the_bits_each_encoding_has_room_for`).
 
 ## Security
@@ -106,8 +107,8 @@ Not applicable.
 The same on every target (no platform code, no SIMD).
 
 ## Performance
-No budget of its own yet. The security handler's Algorithm 2.B (at least 64 rounds of SHA-256/384/512
-over short inputs) and signature digests will be measured by the bench
+No budget of its own yet. The security handler's Algorithm 2.B (at least 64 rounds of
+SHA-256/384/512 over short inputs) and signature digests will be measured by the bench
 (specs/tooling/bench.md) once they use it. A million bytes through all five algorithms take
 under 0.4 s in the unoptimized test build.
 
@@ -127,18 +128,24 @@ under 0.4 s in the unoptimized test build.
     update between), and three-part splits around whole blocks;
   - `interleaved_states_do_not_share_anything` (one state per algorithm) and
     `two_states_of_one_algorithm_are_independent` (two live states per algorithm, different
-    messages, interleaved updates);
+    messages, interleaved updates, the first state primed before the second starts or both
+    started empty);
   - `the_length_field_keeps_the_bits_each_encoding_has_room_for`: one byte below, at and above
-    2^61 bytes (the 2^64-bit wrap) in all three encodings and 2^125 bytes (the 2^128-bit wrap),
-    and the count `u128::MAX`;
+    2^32 bytes and 2^61 bytes (the 2^64-bit wrap) in all three encodings and 2^125 bytes (the
+    2^128-bit wrap), and the count `u128::MAX`;
   - `the_byte_count_reaches_the_length_field_at_every_boundary`: `Framed` with a recording
-    compression function, its count seeded two bytes below 2^32, 2^61 and 2^125 bytes and fed
-    1 to 3 more bytes one `update` at a time, and the count wrapping past `u128::MAX`;
+    compression function in each encoding (`Le64`, `Be64`, `Be128`), its buffer holding the
+    `count mod B` bytes a real stream leaves and its count seeded two bytes below 2^32, 2^61
+    and (128-bit field) 2^125 bytes, then fed 1 to 3 more bytes one `update` at a time; the
+    count it then holds and the length field it writes are both checked, also across the
+    count's own wrap past `u128::MAX`, and for one and two whole blocks given in one update
+    from an empty buffer (the copy-free path) ending exactly at 2^32, 2^61 and 2^125 bytes;
   - `each_state_is_one_small_fixed_size_value`: the five states' sizes;
   - `a_refused_charge_is_a_memory_limit`.
 - `crates/jpdf-backends/tests/crypto_memory.rs`, `start_is_refused_one_byte_below_the_state_size`:
-  a fake global gauge leaves exactly each state's size under the soft cap (`start` succeeds and
-  hashes), then one byte less (`start` and `digest` fail with `LimitExceeded("memory")`).
+  a fake global gauge leaves exactly each state's size under the soft cap (`start` succeeds,
+  the value the returned box points to has that size, and it hashes), then one byte less (`start`
+  and `digest` fail with `LimitExceeded("memory")`).
 - Mutation (`cargo mutants -p jpdf-backends` on `crates/jpdf-backends/src/crypto*`, #569):
   every viable mutant is caught except 11 equivalent ones, each swapping `|` and `^`: in MD5's
   F and G and in SHA-1's and SHA-2's Ch the two terms are never both set, and in Maj either
