@@ -46,6 +46,8 @@ fn start_is_refused_one_byte_below_the_state_size() {
         let state = OwnCrypto.start(algorithm);
         assert!(state.is_ok(), "{algorithm:?} at exactly {size} bytes left");
         if let Ok(mut state) = state {
+            // The box `start` returns is the charged state itself, not a wrapper around it.
+            assert_eq!(std::mem::size_of_val(&*state), size, "{algorithm:?}");
             state.update(b"abc");
             assert_eq!(
                 state.finish().len(),

@@ -65,9 +65,9 @@ signatures). Callers map `BackendError` into their own errors (P2).
   SHA-384 and SHA-512 on 64-bit macOS, aarch64 and x86_64), boxed through `jpdf_mem::try_box`,
   which charges exactly that. Exact-boundary test: with the state's size left under the soft
   cap `start` succeeds, with one byte less it is `LimitExceeded("memory")`
-  (crates/jpdf-backends/tests/crypto_memory.rs). Hashing allocates nothing else until `finish`, whose result is a `Vec` of exactly
-  the digest length (16 to 64 bytes, a constant per algorithm, not a runtime value: P8's
-  `jpdf-mem` rule covers runtime-sized allocations).
+  (crates/jpdf-backends/tests/crypto_memory.rs). Hashing allocates nothing else until
+  `finish`, whose result is a `Vec` of exactly the digest length (16 to 64 bytes, a constant
+  per algorithm, not a runtime value: P8's `jpdf-mem` rule covers runtime-sized allocations).
 - **Loops:** `update` compresses each whole block of its input once, in one pass;
   `finish` compresses at most 2 more blocks: the padding is the `0x80` byte, a run of zeros
   computed from the buffer position (shorter than one block) and the length field, so the

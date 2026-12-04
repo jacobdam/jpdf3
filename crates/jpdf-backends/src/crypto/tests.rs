@@ -136,29 +136,30 @@ fn every_split_gives_the_one_shot_digest() {
     }
 }
 
-/// States are independent: interleaved updates of five states give each its own digest.
 /// Two live states of the same algorithm, fed different messages in interleaved updates,
-/// each give their own message's digest (pinned by the known answers above).
+/// each give their own message's digest (pinned by the known answers above), whether the
+/// first had input before the second started or both started empty.
 #[test]
 fn two_states_of_one_algorithm_are_independent() {
     let first = pattern(200);
     let second: Vec<u8> = first.iter().map(|b| b ^ 0x5a).collect();
-    for algorithm in HashAlgorithm::ALL {
+    for (algorithm, primed) in HashAlgorithm::ALL
+        .into_iter()
+        .flat_map(|a| [(a, true), (a, false)])
+    {
+        let prefix: &[u8] = if primed { b"abc" } else { b"" };
+        // Primed: the first state has input before the second starts; else both start empty.
         let mut one = OwnCrypto.start(algorithm).unwrap();
-        one.update(b"abc");
+        one.update(prefix);
         let mut two = OwnCrypto.start(algorithm).unwrap();
-        let mut one_all = b"abc".to_vec();
+        let mut one_all = prefix.to_vec();
+        let mut two_all = Vec::new();
         for (a, b) in first.chunks(37).zip(second.chunks(41)) {
             one.update(a);
             one_all.extend(a);
             two.update(b);
+            two_all.extend(b);
         }
-        let two_all: Vec<u8> = second
-            .chunks(41)
-            .take(first.chunks(37).count())
-            .flatten()
-            .copied()
-            .collect();
         let (one, two) = (one.finish(), two.finish());
         assert_ne!(one, two, "{algorithm:?}");
         assert_eq!(
@@ -174,6 +175,7 @@ fn two_states_of_one_algorithm_are_independent() {
     }
 }
 
+/// States are independent: interleaved updates of five states give each its own digest.
 #[test]
 fn interleaved_states_do_not_share_anything() {
     let data = pattern(200);
@@ -202,7 +204,8 @@ fn be(x: u128) -> [u8; 16] {
     x.to_be_bytes()
 }
 
-/// The length field at the exact wrap of each encoding: 2^61 bytes is 2^64 bits, which the
+/// The length field one byte below, at and above 2^32 bytes (where a 32-bit count would wrap)
+/// and at the exact wrap of each encoding: 2^61 bytes is 2^64 bits, which the
 /// 64-bit fields keep as 0 (one byte less: 2^64 − 8; one more: 8), in their own byte order;
 /// 2^125 bytes is 2^128 bits, which the 128-bit field keeps as 0.
 #[test]
@@ -219,6 +222,9 @@ fn the_length_field_keeps_the_bits_each_encoding_has_room_for() {
         out
     };
     let cases = [
+        ((1 << 32) - 1, (1u128 << 35) - 8),
+        (1 << 32, 1 << 35),
+        ((1 << 32) + 1, (1 << 35) + 8),
         (wrap64 - 1, (1u128 << 64) - 8),
         (wrap64, 0),
         (wrap64 + 1, 8),
@@ -242,11 +248,12 @@ fn the_length_field_keeps_the_bits_each_encoding_has_room_for() {
 
 /// A compression function that keeps the last 16 bytes of the last block it was given and
 /// returns them as its digest, so `Framed::digest` yields the length field it wrote (the last
-/// 8 or 16 bytes of the final block).
+/// 8 or 16 bytes of the final block). `E` picks the encoding: 0 is `Le64` (MD5), 1 `Be64`
+/// (SHA-1, SHA-256), 2 `Be128` (SHA-384/512, 128-byte blocks).
 #[derive(Debug, Clone, Default)]
-struct Last<const B: usize>([u8; 16]);
+struct Last<const B: usize, const E: u8>([u8; 16]);
 
-impl<const B: usize> Last<B> {
+impl<const B: usize, const E: u8> Last<B, E> {
     fn keep(&mut self, block: &[u8]) {
         if let Some(tail) = block.get(B.saturating_sub(16)..) {
             self.0.copy_from_slice(tail);
@@ -259,8 +266,8 @@ impl<const B: usize> Last<B> {
     }
 }
 
-impl Compress<64> for Last<64> {
-    const LENGTH: Length = Length::Be64;
+impl<const E: u8> Compress<64> for Last<64, E> {
+    const LENGTH: Length = if E == 0 { Length::Le64 } else { Length::Be64 };
     const OUTPUT: usize = 16;
     fn compress(&mut self, block: &[u8; 64]) {
         self.keep(block);
@@ -270,7 +277,7 @@ impl Compress<64> for Last<64> {
     }
 }
 
-impl Compress<128> for Last<128> {
+impl Compress<128> for Last<128, 2> {
     const LENGTH: Length = Length::Be128;
     const OUTPUT: usize = 16;
     fn compress(&mut self, block: &[u8; 128]) {
@@ -281,50 +288,84 @@ impl Compress<128> for Last<128> {
     }
 }
 
-/// The length field `Framed` writes after a count seeded at `seed` bytes and `fed` more bytes
-/// through `HashState::update` (one update per byte, so a count that is not carried across
-/// calls shows): the last 8 bytes of the final block for 64-byte blocks, 16 for 128-byte ones.
-fn tail<const B: usize>(seed: u128, fed: usize) -> Vec<u8>
+/// Runs `Framed` from a reachable state at a count of `seed` bytes (its buffer holding
+/// `seed % B` bytes, as a real stream of that length leaves it), feeds `fed` more bytes one
+/// `update` at a time (so a count not carried across calls shows), and returns the byte count
+/// it then holds and the length field its padding writes (the last 8 or 16 bytes of the final
+/// block).
+fn tail<const B: usize, const E: u8>(seed: u128, fed: usize) -> (u128, Vec<u8>)
 where
-    Last<B>: Compress<B>,
+    Last<B, E>: Compress<B>,
 {
-    let mut framed = Framed::new(Last::<B>::default());
+    let mut framed = Framed::new(Last::<B, E>::default());
+    let buffered = usize::try_from(seed.checked_rem(B as u128).unwrap()).unwrap();
+    framed.absorb(&vec![0x61; buffered]);
+    assert_eq!(framed.filled, buffered);
     framed.total = seed;
     for _ in 0..fed {
         HashState::update(&mut framed, &[0x61]);
     }
+    let total = framed.total;
     let last16 = framed.digest();
-    last16[16usize.saturating_sub(<Last<B> as Compress<B>>::LENGTH.len())..].to_vec()
+    let length = <Last<B, E> as Compress<B>>::LENGTH.len();
+    (
+        total,
+        last16[16usize.checked_sub(length).unwrap()..].to_vec(),
+    )
 }
 
 /// The byte count `update` keeps is carried across calls modulo 2^128 and reaches the length
-/// field at each boundary: 2^32 bytes (a 32-bit count would wrap there), the 2^64-bit wrap of
-/// the 64-bit field and the 2^128-bit wrap of the 128-bit one, each one byte below, at and
-/// above, and the count itself wrapping past `u128::MAX`.
+/// field at each boundary, in each encoding: 2^32 bytes (a 32-bit count would wrap there), the
+/// 2^64-bit wrap of the 64-bit fields and the 2^128-bit wrap of the 128-bit one, each one byte
+/// below, at and above, from a buffer state a real stream reaches (so the last update completes
+/// a block at the boundary), and the count itself wrapping past `u128::MAX`.
 #[test]
 fn the_byte_count_reaches_the_length_field_at_every_boundary() {
     let at = |boundary: u128| [(boundary - 2, 1), (boundary - 2, 2), (boundary - 2, 3)];
-    for (seed, fed) in at(1 << 32) {
-        let bits = (seed + fed as u128) * 8;
-        assert_eq!(tail::<64>(seed, fed), be(bits)[8..], "64, {seed} + {fed}");
-        assert_eq!(tail::<128>(seed, fed), be(bits), "128, {seed} + {fed}");
-    }
-    for (seed, fed) in at(1 << 61) {
-        let bits = ((seed + fed as u128) * 8) % (1 << 64);
-        assert_eq!(tail::<64>(seed, fed), be(bits)[8..], "64, {seed} + {fed}");
+    let le = |bits: u128| bits.to_le_bytes()[..8].to_vec();
+    let be64 = |bits: u128| be(bits)[8..].to_vec();
+    for boundary in [1u128 << 32, 1 << 61] {
+        for (seed, fed) in at(boundary) {
+            let count = seed + fed as u128;
+            let bits = (count * 8) % (1 << 64);
+            let case = format!("{seed} + {fed}");
+            assert_eq!(tail::<64, 0>(seed, fed), (count, le(bits)), "Le64 {case}");
+            assert_eq!(tail::<64, 1>(seed, fed), (count, be64(bits)), "Be64 {case}");
+            assert_eq!(
+                tail::<128, 2>(seed, fed),
+                (count, be(count * 8).to_vec()),
+                "Be128 {case}"
+            );
+        }
     }
     for (seed, fed) in at(1 << 125) {
-        let bits = (seed + fed as u128).wrapping_mul(8);
-        assert_eq!(tail::<128>(seed, fed), be(bits), "128, {seed} + {fed}");
+        let count = seed + fed as u128;
+        let bits = count.wrapping_mul(8);
+        assert_eq!(
+            tail::<128, 2>(seed, fed),
+            (count, be(bits).to_vec()),
+            "{seed} + {fed}"
+        );
     }
-    // The count wraps: u128::MAX + 1 byte is 0 bytes, 0 bits.
-    assert_eq!(tail::<128>(u128::MAX, 1), be(0));
-    assert_eq!(tail::<128>(u128::MAX, 2), be(8));
+    // The count itself wraps: from u128::MAX − 1, one byte below, at and above the wrap.
+    for (fed, count) in [(1, u128::MAX), (2, 0), (3, 1)] {
+        let bits = count.wrapping_mul(8);
+        assert_eq!(
+            tail::<128, 2>(u128::MAX - 1, fed),
+            (count, be(bits).to_vec()),
+            "u128::MAX - 1 + {fed}"
+        );
+        assert_eq!(
+            tail::<64, 0>(u128::MAX - 1, fed),
+            (count, le(bits % (1 << 64))),
+            "Le64 u128::MAX - 1 + {fed}"
+        );
+    }
 }
 
 /// Each state is one fixed-size box (`jpdf_mem::try_box` charges exactly this; the
-/// integration test tests/crypto_memory.rs pins the same numbers at the soft cap), under the
-/// 256 bytes the spec states. Measured on aarch64 and x86_64 macOS.
+/// integration test tests/crypto_memory.rs pins the same numbers at the soft cap), as the
+/// spec's Limits list them. Measured on aarch64 and x86_64 macOS.
 #[test]
 fn each_state_is_one_small_fixed_size_value() {
     use std::mem::size_of;
