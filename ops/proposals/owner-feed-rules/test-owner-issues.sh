@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md, applied in 66f4d3c).
+# Tests for ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md, applied in 66f4d3c;
+# ops/proposals/owner-feed-rules.md, #263).
 # Runs a copy of the script against a fake `gh` that serves fixture pages; touches no network
 # and no protected path.
 #   usage: test-owner-issues.sh [script]   (default: the live ops/driver/owner-issues.sh;
@@ -154,7 +155,12 @@ c() { # c ID USER CREATED UPDATED BODY [PATH] [REPO URL]  -> one issue comment o
   c 140 jacobdam "$(d 3)"  "$(d 1)"  "edited in the second of its done reply" ; echo ','
   c 141 jacobdam "$(d 3)"  "$(at 86399)" "edited one second after its done reply" ; echo ','
   c 143 jacobdam "$(d 3)"  "$(at 86401)" "edited one second before its done reply" ; echo ','
-  c 144 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a tab"
+  c 144 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a tab" ; echo ','
+  c 145 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a comma" ; echo ','
+  c 146 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a semicolon" ; echo ','
+  c 147 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a colon" ; echo ','
+  c 148 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by an exclamation mark" ; echo ','
+  c 149 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a question mark"
   echo ']['
   c 201 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-104
 waiting on owner: nothing" ; echo ','
@@ -179,6 +185,11 @@ $T done: $U/issues/7#issuecomment-109" ; echo ','
   c 226 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-412" pull/5 ; echo ','
   c 227 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-413" issues/7 ; echo ','
   c 228 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-144	waiting on owner: nothing" ; echo ','
+  c 229 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-145, see above" ; echo ','
+  c 230 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-146; see above" ; echo ','
+  c 231 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-147: see above" ; echo ','
+  c 232 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-148!" ; echo ','
+  c 233 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-149?" ; echo ','
   c 211 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-119" ; echo ','
   c 212 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-120" ; echo ','
   c 213 jacobdam "$(d 2)" "$(d 2)" "$T done: $U/issues/7#issuecomment-121" ; echo ','
@@ -225,7 +236,9 @@ rv() { # rv ID SUBMITTED BODY [STATE] [USER] [UPDATED]
 { echo '['; rv 403 "$(d 2)" "unhandled review on PR 6"; echo ']['; rv 404 "$(d 2)" "second page review"; echo ']'; } \
   >"$work/fx/reviews-6.json"
 
-# GraphQL issues (#263 rule 2), keyed by number.
+# GraphQL issues (#263 rule 2), keyed by number. This fixture is independent of
+# fx/issues.json: there, number 7 is a tagged agent issue that the open-issue list must hide;
+# here issue 7 is the untagged owner issue that the comment fixtures' default path names.
 jq -n -c --arg t "$T" --arg d1 "$(d 1)" --arg d3 "$(d 3)" '{
   "7":  {author: {login: "jacobdam"}, body: "owner issue, untagged", lastEditedAt: $d1},
   "8":  {author: {login: "jacobdam"}, body: ($t + " filed for the owner"), lastEditedAt: $d3},
@@ -316,6 +329,11 @@ show issues/7#issuecomment-137 "done for ...-137extra does not handle ...-137"
 show issues/7#issuecomment-138 "done for ...-138-2 does not handle ...-138"
 hide issues/7#issuecomment-139 "done followed by a parenthesis"
 hide issues/7#issuecomment-144 "done followed by a tab"
+hide issues/7#issuecomment-145 "done followed by a comma"
+hide issues/7#issuecomment-146 "done followed by a semicolon"
+hide issues/7#issuecomment-147 "done followed by a colon"
+hide issues/7#issuecomment-148 "done followed by an exclamation mark"
+hide issues/7#issuecomment-149 "done followed by a question mark"
 show pull/5#discussion_r311 "review comment's done reply on another issue does not count"
 show pull/5#pullrequestreview-413 "review's done reply on another issue does not count"
 hide pull/5#discussion_r301 "review comment handled on its PR's conversation"

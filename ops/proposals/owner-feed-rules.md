@@ -129,7 +129,7 @@ comment 301 and review 401 hold under the same-conversation rule. Its fake `gh` 
 `gh api graphql -f query=Q` from `fx/gql.json`, checks that each alias `i<N>` names issue `<N>`
 and the repository line, logs the numbers, and fails on `FAIL_ON=graphql`; `GQL_DROP=<N>`
 leaves an issue out of the reply. New cases: item 4 (another issue's reply for a comment, a
-review comment and a review; `…extra`; `…-2`; `)` and a tab after the URL), item 5 (edits in
+review comment and a review; `…extra`; `…-2`; each of `. , ; : ! ? )` and a tab after the URL), item 5 (edits in
 the reply's second, one second after, one second before), rule 1 (review 412 with an
 `updated_at` after its reply), rule 2 (the two fields on tagged owner-account issues 8, 10 and
 12 at each edit time, none on stranger issue 11, untagged issue 7, PR 9's conversation, a review
@@ -141,17 +141,17 @@ Results on 2026-12-04 (macOS, jq 1.7.1, bash 3.2.57):
 
 | Run | Result |
 |---|---|
-| new test, the proposed script | 130 passed, 0 failed |
-| new test, main's script | 115 passed, 15 failed: every item 4, item 5 and rule 2 case (and the GraphQL failure cases) |
+| new test, the proposed script | 135 passed, 0 failed |
+| new test, main's script | 120 passed, 15 failed: every item 4, item 5 and rule 2 case (and the GraphQL failure cases) |
 | main's test, the proposed script | setup fails: main's fake `gh` refuses the GraphQL call (so the test is replaced in the same commit) |
 | `cargo xtask protected-tests --copy ops/driver/owner-issues.sh=<copy> --test owner-comment-tracking=ops/proposals/owner-feed-rules/test-owner-issues.sh` | every entry ok |
 | the same without `--test` | `owner-comment-tracking: exit 1` (main's test, as above), every other entry ok |
 
-Hand mutants (`mutants.py SCRIPT TEST`, 14 replacements): the same-conversation check dropped,
-the URL end check dropped, `-` or letters allowed after the URL, `>` for `>=` in `pending`,
+Hand mutants (`mutants.py SCRIPT TEST`, 15 replacements): the same-conversation check dropped,
+the URL end check dropped, only `.` and `)` ending the URL (round 1's R1.1), `-` or letters allowed after the URL, `>` for `>=` in `pending`,
 reviews reading `updated_at`, `>` or `<=` for `>=` in `body_edited_after`, the author check
 dropped, the tag check dropped, the tag check without leading whitespace, a missing issue
-passed as `{}`, PR comments queried too, and no query at all. All 14 are killed.
+passed as `{}`, PR comments queried too, and no query at all. All 15 are killed.
 
 ## Apply steps (the owner, one signed commit on main)
 1. Check that neither file changed since 8a26941:
@@ -162,13 +162,17 @@ passed as `{}`, PR comments queried too, and no query at all. All 14 are killed.
 4. `git mv -f ops/proposals/owner-feed-rules/test-owner-issues.sh ops/protected-tests/owner-comment-tracking/test-owner-issues.sh`
    (committed as 100755; the manifest entry `owner-comment-tracking` is unchanged: same script,
    target, platform and tools).
-5. `cargo xtask protected-tests` passes (`owner-comment-tracking: ok`, 130 passed).
+5. `cargo xtask protected-tests` passes (`owner-comment-tracking: ok`, 135 passed).
 6. `ops/driver/owner-issues.sh > /tmp/feed-after.jsonl`, then
    `diff <(jq -c 'del(.body_edited_after, .body_last_edited_at)' /tmp/feed-before.jsonl) <(jq -c 'del(.body_edited_after, .body_last_edited_at)' /tmp/feed-after.jsonl)`
-   prints nothing unless a done: reply breaks the new match (then the item is pending again, by
-   design), and `jq -c 'select(has("body_edited_after")) | [.url, .body_edited_after]' /tmp/feed-after.jsonl`
+   prints nothing unless one of three things happened: a done: reply breaks the new match, or a
+   comment was edited in the second of its done: reply (both are pending again, by design), or
+   the feed itself changed between steps 2 and 6 (a new owner comment or done: reply, or a
+   comment leaving the 14-day window); and `jq -c 'select(has("body_edited_after")) | [.url, .body_edited_after]' /tmp/feed-after.jsonl`
    lists the comments on tagged owner-account issues.
-7. Set this file's Status line to applied with the commit, and keep `mutants.py` here.
+7. Set this file's Status line to applied with the commit, and
+   `git rm ops/proposals/owner-feed-rules/mutants.py` (P5: an applied proposal's directory keeps
+   only its `.md` and `.diff`; the mutant results stay in this file).
 
 After the apply, #263 gets its done: reply, and the next session that edits ops/TICK.md drops
 the "once `ops/proposals/owner-feed-rules.md` is applied" clauses from §0 and §2 rule a.

@@ -17,6 +17,7 @@ MUTANTS = [
     ("no same-conversation check", "| select(.n == $c) ", ""),
     ("no URL end check", '\n      + "(?=$|[\\\\s.,;:!?)])") as $re', ") as $re"),
     ("hyphen ends a URL", "(?=$|[\\\\s.,;:!?)])", "(?=$|[-\\\\s.,;:!?)])"),
+    ("only . and ) end a URL", "(?=$|[\\\\s.,;:!?)])", "(?=$|[\\\\s.)])"),
     ("letters end a URL", "(?=$|[\\\\s.,;:!?)])", "(?=$|[\\\\sa-z.,;:!?)])"),
     ("same-second edit handled", "($u // $t) >= $d end", "($u // $t) > $d end"),
     ("reviews read their edit time", "select(pending(.submitted_at; null))",
