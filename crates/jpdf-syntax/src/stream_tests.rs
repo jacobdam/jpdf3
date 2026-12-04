@@ -64,16 +64,29 @@ fn data_starts_after_each_end_of_line_marker() {
         let start = f.windows(2).position(|w| w == b"BT").expect("data");
         assert_eq!(stream.data.start, start, "eol {eol:?}");
     }
-    // No marker: the data starts right after the keyword (a delimiter ends `stream`).
-    let mut body = b"<< /Length 4 >>\nstream".to_vec();
-    body.extend(b"(ab)\nendstream");
-    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
-    assert_eq!(bytes, b"(ab)");
-    // A space run then data: the spaces are skipped, not data.
-    let mut body = b"<< /Length 4 >>\nstream  ".to_vec();
-    body.extend(b"(ab)\nendstream");
-    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
-    assert_eq!(bytes, b"(ab)");
+    // No marker, after spaces or none, or another white-space byte before the marker:
+    // reference engines read these two ways, so they are refused (specs/core/streams.md).
+    // The offset is where the marker was expected.
+    for (after, skipped) in [
+        ("(ab)", 0),
+        ("  (ab)", 2),
+        ("\t\n(ab)", 0),
+        (" \x0c\n(ab)", 1),
+    ] {
+        let mut body = b"<< /Length 4 >>\nstream".to_vec();
+        body.extend(after.as_bytes());
+        body.extend(b"\nendstream");
+        let f = file(&[&body]);
+        let at = f.windows(6).position(|w| w == b"stream").expect("keyword");
+        assert_eq!(
+            read(&f, 1).map(|_| ()),
+            Err(SyntaxError::Malformed {
+                what: "no end-of-line marker after stream",
+                offset: [at, 6, skipped].iter().sum::<usize>(),
+            }),
+            "{after:?}"
+        );
+    }
 }
 
 /// A `/Length` is trusted when `endstream` follows the data it spans, after any white space,
@@ -90,6 +103,23 @@ fn a_length_followed_by_endstream_is_trusted() {
         let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
         assert_eq!(bytes, data, "before {before:?}");
     }
+    // `endstream` must be a whole token: glued to `endobj` the length is not trusted, and the
+    // search (which finds the bytes) gives the data without the marker before it.
+    let mut data = b"endstreamx ".to_vec();
+    data.extend(DATA);
+    let mut body = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
+    body.extend(&data);
+    body.extend(b"\nendstreamendobj");
+    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
+    assert_eq!(
+        bytes, b"",
+        "the search stops at the first `endstream` bytes"
+    );
+    let mut body = format!("<< /Length {} >>\nstream\n", len()).into_bytes();
+    body.extend(DATA);
+    body.extend(b"\nendstreamendobj");
+    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
+    assert_eq!(bytes, DATA);
     // Empty data.
     let f = file(&[b"<< /Length 0 >>\nstream\nendstream"]);
     let (stream, bytes) = read(&f, 1).expect("resolves");
@@ -393,4 +423,39 @@ fn stream_data_out_of_range_is_empty() {
     );
     let (high, low) = (5, 2);
     assert!(doc.stream_data(&foreign(high..low)).is_empty());
+}
+
+/// Bytes one resolve of object 1 charges to the lexing budget.
+fn resolve_charge(f: &[u8]) -> usize {
+    let doc = XrefDocument::parse(f, &Limits::default()).expect("parses");
+    let parsed = doc.read_state().0;
+    let _ = doc.resolve(obj(1));
+    doc.read_state().0.saturating_sub(parsed)
+}
+
+/// The look-ahead after a dictionary reads at most 6 bytes of the next token (#113): a long
+/// token there costs what a 6-byte one does.
+#[test]
+fn the_stream_look_ahead_reads_a_bounded_part_of_the_next_token() {
+    let six = file(&[b"<< >> xxxxxx"]);
+    let long_token = format!("<< >> {}", "x".repeat(10_000));
+    let long = file(&[long_token.as_bytes()]);
+    // `<< >>`, then the space, then 6 bytes of the token.
+    assert_eq!(resolve_charge(&six), "1 0 obj\n<< >> xxxxxx".len());
+    assert_eq!(resolve_charge(&long), resolve_charge(&six));
+}
+
+/// A `/Length` that names the stream itself is unusable without parsing anything: it costs what
+/// a reference to a missing object costs.
+#[test]
+fn a_length_naming_its_own_stream_parses_nothing() {
+    let own = file(&[&stream_body("/Length 1 0 R", "\n", "\n")]);
+    let missing = file(&[&stream_body("/Length 9 0 R", "\n", "\n")]);
+    assert_eq!(own.len(), missing.len());
+    assert_eq!(resolve_charge(&own), resolve_charge(&missing));
+    // Control: a reference to a real (non-integer) object is parsed and charged.
+    let other = file(&[&stream_body("/Length 2 0 R", "\n", "\n"), b"<< /N 1 >>"]);
+    let doc_len = stream_body("/Length 2 0 R", "\n", "\n").len();
+    let charged = resolve_charge(&other);
+    assert!(charged > resolve_charge(&missing), "{charged} vs {doc_len}");
 }

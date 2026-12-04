@@ -19,21 +19,26 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
 2. **Where streams come from.** Only `XrefDocument::resolve`: §7.3.8.1 says every stream is an
    indirect object. After the object's value, if the value is a dictionary and the next token
    (after white space and comments) is exactly the keyword `stream`, the object is a stream. The
-   look-ahead reads at most 7 bytes of that token (`stream` and one more to see that it ends),
+   look-ahead charges at most 6 bytes of that token and looks at one more to see that it ends,
    so a long token there is not scanned; when it is not `stream`, the position goes back to the
    value's end, so the object's span is what it was before #571. A non-dictionary value
    followed by `stream` is that value (`[ ] stream` is an array).
 3. **`XrefDocument::stream_data(&Stream) -> &[u8]`** returns the data's bytes from the file.
    A `Stream` from another document gives the bytes of this file in that range, or an empty
    slice when the range is out of bounds or backwards; it never panics.
-4. **Data start** (§7.3.8.1: `stream` is followed by CRLF or LF). Read leniently: spaces (0x20)
-   after `stream` are skipped, then one CRLF, LF or lone CR is skipped; with no end-of-line
-   marker the data starts right after the spaces.
+4. **Data start** (§7.3.8.1: `stream` is followed by CRLF or LF). Read leniently where the
+   reference engines agree: spaces (0x20) after `stream` are skipped, then one CRLF, LF or lone
+   CR is skipped. With no end-of-line marker after the spaces (data right after `stream`, or
+   another white-space byte such as a tab before the marker) the engines read the data two
+   ways (table below), so the object is `Malformed("no end-of-line marker after stream")` at
+   the byte where the marker was expected (ADR 0021 point 1: a tolerance has one reading).
 5. **Data end, with a usable `/Length`.** `/Length` is used when it is an integer `n >= 0`
    (directly, or the value of the indirect object it references, item 6), the data
    `start..start + n` ends inside the file, and the bytes after it are any white space (Table 1)
-   and then `endstream` (whatever follows `endstream`: `endstreamendobj` is accepted). The data
-   is then exactly `start..start + n`, even when it holds the bytes `endstream`.
+   and then the token `endstream` (the end of the file or a byte that is not regular must
+   follow it: in `endstreamendobj` the length is not trusted, and item 7's search reads the
+   stream). The data is then exactly `start..start + n`, even when it holds the bytes
+   `endstream`.
 6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked,
    overlap checked) **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own
@@ -68,24 +73,28 @@ raw data was read with `qpdf --show-object=4 --raw-stream-data` (qpdf 12.4.2) an
 | `/Length 23`, LF, CRLF, lone CR after `stream` | the 23 bytes | the 23 bytes | the 23 bytes (item 4) |
 | spaces, then LF after `stream` | the 23 bytes | the 23 bytes | the 23 bytes (item 4) |
 | `/Length 23`, `endstream` glued to the data | the 23 bytes | the 23 bytes | the 23 bytes (item 5) |
+| `/Length 23`, `endstreamendobj` after the LF | 33 bytes, past the LF into `endstreamendobj` | the 23 bytes | the 23 bytes, through item 7 (the token test of item 5 fails) |
+| no marker: `/Length 4`, `stream(ab)` or `stream  (ab)` | `(ab)` | `ab)` and the LF (drops the first byte) | `Malformed` (item 4) |
+| `/Length 23`, a tab then LF after `stream` | the 23 bytes | the LF and the 23 bytes | `Malformed` (item 4) |
 | `/Length` missing, a real, negative, past the end of the file, too short, or the stream itself | recovers, keeps the LF before `endstream` | recovers, removes the LF | recovers, removes the LF (item 7) |
-| `/Length 28` (too long, inside the file, no `endstream` there) | recovers | takes the 28 bytes | recovers (item 7) |
+| `/Length 28` (too long, inside the file, no `endstream` there) | recovers (24 bytes, keeps the LF) | warns "Length incorrect" and reads 204 bytes, to the end of the file | recovers, 23 bytes (item 7) |
 | `/Length 5 0 R`, object 5 is `23` | the 23 bytes | the 23 bytes | the 23 bytes (item 6) |
 | `stream` with the data glued on (`streamBT`) | not a stream | not a stream | not a stream (one token, item 2) |
-| no `endstream` anywhere after the data | reads some data | takes `/Length`'s bytes | `Malformed` (item 7) |
+| no `endstream` anywhere after the data (`/Length 28`) | 24 bytes | 206 bytes, to the end of the file | `Malformed` (item 7) |
 
 Both engines recover a missing or wrong length by finding `endstream`; we follow them. They
 differ on the end-of-line marker before `endstream` in a recovered stream; we remove it, as
-mutool does and as §7.3.8.1 says (the marker is not data). They differ on a too-long length
-that ends inside the file; we check for `endstream` after the length, as qpdf does (a length
-that doesn't end at `endstream` is wrong, so its bytes are not trusted). A stream with no
-`endstream` at all is the one case we refuse where both engines read something: their two
-readings disagree, so there is no consensus to follow, and ADR 0021 point 1 admits only a
-deviation with one reading.
+§7.3.8.1 says (the marker is not data). On a too-long length that ends inside the file, qpdf
+recovers the data and mutool reads to the end of the file; we recover, as qpdf does (a length
+that doesn't end at `endstream` is wrong, so its bytes are not trusted). We refuse three
+shapes where both engines read something but read it differently, since ADR 0021 point 1
+admits only a deviation with one reading: a stream with no `endstream` at all, no end-of-line
+marker after `stream` (or white space other than spaces before it), and, as a trusted length,
+`endstreamendobj` (the search then reads it, with the bytes mutool gives).
 
 **ADR 0021 and P11.** Item 7 is a tolerance (ADR 0021 point 7: "a stream `/Length` recovered
-by searching for `endstream` (#571)"), and so are the lenient forms of item 4 (spaces, a lone
-CR, no marker). `Recovery`, its kinds and `specs/core/recovery.md` don't exist on main yet: ADR
+by searching for `endstream` (#571)"), and so are the lenient forms of item 4 (spaces before
+the marker, a lone CR), whose rows are in the table. `Recovery`, its kinds and `specs/core/recovery.md` don't exist on main yet: ADR
 0021 task 1 (#587) adds them and lists every tolerance on main then, these included, with its
 fixture, near miss and engines (the table above gives them). Until #587 merges, these
 tolerances set no recovery bit.
@@ -98,6 +107,7 @@ with an EOL after `stream` and before `endstream` (read leniently, write strictl
 Not applicable.
 
 ## Errors
+- `Malformed("no end-of-line marker after stream", <offset>)`: item 4.
 - `Malformed("stream without endstream", <data start>)`: no `endstream` after the data's start
   when `/Length` is unusable (item 7).
 - `Malformed("indirect objects overlap", …)`: as before, now with spans that cover stream data
@@ -165,6 +175,11 @@ Self-check:
   killed by the pinned total). A reader that follows a length into a stream body is not seen
   as a wrong answer by these tests unless it recurses (the mutual-reference test would
   overflow the stack).
+- `endstream` after a trusted length is a whole token (`endstreamendobj` is not), and item 4
+  refuses a missing marker: `a_length_followed_by_endstream_is_trusted`,
+  `data_starts_after_each_end_of_line_marker`. The look-ahead's bound and the self-reference's
+  zero parse are pinned by charge: `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
+  `a_length_naming_its_own_stream_parses_nothing`.
 - The look-ahead's near misses: `streamx`, `stream1`, `% stream` (a comment), `(stream)`, and
   `stream` after an array or an integer are not streams; `stream` after a comment or glued to
   `>>` is (`only_a_dictionary_followed_by_the_stream_keyword_is_a_stream`).
@@ -191,7 +206,8 @@ skipped). A recovered one costs one pass over its data. Measured by the budget t
 `a_stream_without_endstream_is_malformed`,
 `only_a_dictionary_followed_by_the_stream_keyword_is_a_stream`,
 `an_object_inside_stream_data_overlaps_the_stream`, `stream_reads_are_inside_the_lexing_budget`,
-`stream_data_out_of_range_is_empty`. `crates/jpdf-syntax/src/stream.rs`:
+`stream_data_out_of_range_is_empty`, `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
+`a_length_naming_its_own_stream_parses_nothing`. `crates/jpdf-syntax/src/stream.rs`:
 `strip_eol_removes_one_marker_inside_the_data_only`. `crates/jpdf-syntax/src/xref.rs`:
 `retained_cost_counts_every_allocation` (the stream case). Fuzz: `syntax_resolve`
 (specs/tooling/fuzz.md).

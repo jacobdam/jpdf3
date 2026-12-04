@@ -35,9 +35,10 @@ pub(crate) fn length_of(
 /// Reads a stream body. `lexer` stands just after the `stream` keyword; on success it stands
 /// just after `endstream`, and the result is the raw data's byte range in `data`.
 ///
-/// 1. The end-of-line marker after `stream` is skipped (`Lexer::skip_stream_eol`).
+/// 1. The end-of-line marker after `stream` is skipped (`Lexer::skip_stream_eol`); with none,
+///    the object is `Malformed` (reference engines read it two ways).
 /// 2. A usable `/Length` is trusted when the data it spans ends inside the file and is followed,
-///    after white space, by `endstream` (§7.3.8.1).
+///    after white space, by the token `endstream` (§7.3.8.1).
 /// 3. Otherwise (missing, not an integer, negative, past the end of the file, or not followed
 ///    by `endstream`), the data runs to the first `endstream` after its start, minus one
 ///    end-of-line marker before it (CRLF, LF or CR). The search is charged to the document's
@@ -47,7 +48,9 @@ pub(crate) fn read_body(
     data: &[u8],
     length: Length,
 ) -> Result<Range<usize>, SyntaxError> {
-    lexer.skip_stream_eol()?;
+    if !lexer.skip_stream_eol()? {
+        return Err(malformed("no end-of-line marker after stream", lexer.pos()));
+    }
     let start = lexer.pos();
     if let Length::Value(n) = length
         && let Some(end) = usize::try_from(n)
@@ -57,7 +60,7 @@ pub(crate) fn read_body(
     {
         lexer.seek(end);
         lexer.skip_whitespace()?;
-        if lexer.eat_literal(ENDSTREAM)? {
+        if lexer.eat_token(ENDSTREAM)? {
             return Ok(start..end);
         }
         lexer.seek(start);

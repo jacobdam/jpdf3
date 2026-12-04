@@ -283,24 +283,30 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// ISO 32000-2 §7.3.8.1: after `stream`, an end-of-line marker (CRLF or LF) before the data.
-    /// Read leniently (specs/core/streams.md): spaces before it are skipped, a lone CR counts as
-    /// one, and with none the data starts right here.
-    pub(crate) fn skip_stream_eol(&mut self) -> Result<(), SyntaxError> {
+    /// Read leniently where reference engines agree (specs/core/streams.md): spaces before it
+    /// are skipped and a lone CR counts as one. Returns false, having stepped over the spaces
+    /// only, when no marker follows them (no consensus reading: the caller refuses it).
+    pub(crate) fn skip_stream_eol(&mut self) -> Result<bool, SyntaxError> {
         while self.peek() == Some(b' ') {
             self.bump();
             self.check()?;
         }
-        match self.peek() {
+        let found = match self.peek() {
             Some(b'\r') => {
                 self.bump();
                 if self.peek() == Some(b'\n') {
                     self.bump();
                 }
+                true
             }
-            Some(b'\n') => self.bump(),
-            _ => {}
-        }
-        self.check()
+            Some(b'\n') => {
+                self.bump();
+                true
+            }
+            _ => false,
+        };
+        self.check()?;
+        Ok(found)
     }
 
     /// Steps over white space (Table 1), not comments: between stream data and `endstream`.
@@ -312,18 +318,19 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.check()
     }
 
-    /// If the input continues with the bytes `lit` (whatever follows them), steps over them and
+    /// If the input continues with the token `kw` (the bytes `kw`, then the end of input or a
+    /// byte that is not regular: `endstreamendobj` is not `endstream`), steps over it and
     /// returns true; otherwise charges nothing and returns false.
-    pub(crate) fn eat_literal(&mut self, lit: &[u8]) -> Result<bool, SyntaxError> {
-        if !self
-            .data
-            .get(self.pos..)
-            .is_some_and(|rest| rest.starts_with(lit))
-        {
+    pub(crate) fn eat_token(&mut self, kw: &[u8]) -> Result<bool, SyntaxError> {
+        let Some(rest) = self.data.get(self.pos..) else {
+            return Ok(false);
+        };
+        let whole = rest.starts_with(kw) && !rest.get(kw.len()).copied().is_some_and(is_regular);
+        if !whole {
             return Ok(false);
         }
-        self.budget.charge(lit.len());
-        self.pos = self.pos.saturating_add(lit.len());
+        self.budget.charge(kw.len());
+        self.pos = self.pos.saturating_add(kw.len());
         self.check()?;
         Ok(true)
     }
