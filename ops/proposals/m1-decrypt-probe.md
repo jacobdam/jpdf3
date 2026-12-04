@@ -91,7 +91,9 @@ cumulative, so M2 and later still require `smoke_probe_unlock`.
 **What M1 must build to pass it:** xref streams (#575) and object streams (#576), since
 `--object-streams=generate` writes both; the handler's file key, user and owner password checks
 for R2 to R6 (#579, #580); and decryption of streams (#581): an object stream is a stream.
-String decryption is not exercised (a page tree holds no strings that `info` needs). On main
+String decryption is not exercised (a page tree holds no strings that `info` needs). The
+expectations match ADR 0022 (#568): every revision R2 to R6 is read, R5 included (point 6),
+and a wrong password is `IncorrectPassword`, exit 2 (point 10). On main
 today, `jpdf-cli info` exits 3 on every `unlock` input ("not implemented: cross-reference
 streams"), so `probe_unlock` starts at 0 and the ratchet baseline holds no `unlock` probe
 until they pass.
