@@ -349,7 +349,10 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
 `judge-verdict` (must come from GitHub Actions, app id 15368, so a hand-posted status can't
 satisfy it) and `ai-review`. `judge-verdict` requires every upstream job, except that
 `project-macos` runs only on main and nightly (macOS runners are scarce): on PRs its journeys
-are "unknown", never regressions, and the nightly gates require it. Protected paths also need
+are "unknown", never regressions, and the nightly gates require it; and except that a PR into
+main whose whole diff is record files (ADR 0020, the records fast path,
+`ops/judge/records_only.py` run from the base commit) skips every upstream job but
+`records-only`, and `judge-verdict` passes it as records only. Protected paths also need
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies
