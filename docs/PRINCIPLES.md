@@ -375,3 +375,26 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   stage's output is (P8).
 - **Paths:** `crates/jpdf-crypt/`, `crates/jpdf-syntax/`, `crates/jpdf-filters/`,
   `crates/jpdf-engine/`, `tools/jpdf-cli/`, `bindings/`, `specs/core/security-handler.md`.
+
+## P14. A tolerance accepts a closed set, measured against the engines on all its neighbors
+- **Invariant:** every tolerance (P11) states its accepted inputs as an exact pattern, and
+  within its neighborhood (every input that differs from an accepted shape in the places the
+  rule looks at, over all values each place can take, up to the rule's look-ahead plus one)
+  the reader accepts exactly the inputs on which the reference engines agree, plus those
+  split inputs whose reading ISO 32000-2 or the file's own framing picks independently, with
+  the reading the engines give. The engines' readings come from a committed script and its
+  committed output, with the engine versions.
+- **Decided in:** ADR 0025.
+- **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
+  start). Then: per tolerance, a table-driven test that reads the committed engine output and
+  checks every neighborhood input (measurement). That a new tolerance has one is reviewer
+  vigilance.
+- **Reviewers check:** a lenient read states its pattern exactly, with no "any X" that the
+  table doesn't cover; the neighborhood enumerates every byte class or value the rule
+  distinguishes up to its look-ahead plus one, with each terminator class and the unbounded
+  parts repeated; the table is the committed script's output (rerun it on a few inputs); the
+  test takes expected outcomes from the table, not from the pattern; a split input is
+  accepted only with a named witness that doesn't depend on the reading it picks.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
+  `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
