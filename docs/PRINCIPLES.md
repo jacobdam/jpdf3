@@ -385,8 +385,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   accepts exactly the inputs on which the engines agree, with their reading, plus a split
   input only where ADR 0025 point 3's framing exception picks one engine's reading, with that
   engine's reading. The engines' readings come from a committed script and its committed
-  output, with the engine versions. The tolerances ADR 0021 admitted before it keep their
-  rows until a change to their pattern.
+  output, with the engine versions. Only the tolerances ADR 0025's Requirements on future
+  callers 1 exempts (on main at its merge, and PR #740's reading) keep their rows without
+  one, until a change to their pattern.
 - **Decided in:** ADR 0025.
 - **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
   start). Then: per tolerance, a table-driven test that reads the committed engine output and
