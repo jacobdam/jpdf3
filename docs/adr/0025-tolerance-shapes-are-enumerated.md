@@ -83,9 +83,8 @@ with every input in that range.**
    delimiters, and regular bytes, so the sequences run over the six Table 1 bytes and VT, and
    the delimiter class and the regular class also appear as terminators. Each sequence is
    followed in turn by a regular byte, a delimiter (`(`) and `%`, and once more after any
-   unbounded part of the pattern repeated eight times. Each
-   input's reading by both reference engines is recorded by a committed script, with the engine
-   versions in its output header.
+   unbounded part of the pattern repeated eight times. Each input's reading by both reference
+   engines is recorded by a committed script, with the engine versions in its output header.
 3. **Admitted = the inputs on which the engines agree.** An input is in the set when both
    engines give the same reading, where "the same" ignores only what ISO 32000-2 itself says
    isn't content (§7.3.8.1: the end-of-line marker before `endstream`). An input the engines
@@ -153,15 +152,15 @@ first terminator); one that is wrong on a byte that the sweep put in a class wit
 byte, after a prefix the sweep didn't try (task 1's sweep tries every prefix of 0 to 2 of the
 seven bytes, so a class that splits only after a longer prefix is missed); one that matches a
 table the script generated wrongly (a reviewer reruns the script on its fixtures and
-spot-checks a split input by hand with both engines); and one
-that matches the table on these engine versions while newer versions read differently, which
-only a rerun shows.
+spot-checks a split input by hand with both engines); and one that matches the table on these
+engine versions while newer versions read differently, which only a rerun shows.
 
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
 | #571 | folded into task 1 | Its scope is task 1's. PR #756 closes unmerged, and task 1 starts from its branch at 76b36ac. |
 | #558 | kept | PR #740 waits on the owner's answer to its design question; nothing here changes its code. Its reading was reviewed to its cap before this ADR, so it is exempt by name (Requirements on future callers 1); a later change to it is enumerated (requirement 2). |
+| #577 | kept | `/Prev 0` read as no `/Prev` (ADR 0021 point 2) is exempt by name (Requirements on future callers 1), so its scope is unchanged; a later change to that reading is enumerated (requirement 2). |
 | #587 | kept | ADR 0021 task 1 lists every tolerance on main, as it says; this ADR adds nothing to its scope (Requirements on future callers 1). |
 
 ## Tasks
@@ -185,8 +184,9 @@ P14 (added by this ADR):
 >   input only where ADR 0025 point 3's framing exception picks one engine's reading, with that
 >   engine's reading. The engines' readings come from a committed script and its committed
 >   output, with the engine versions. Only the tolerances ADR 0025's Requirements on future
->   callers 1 exempts (on main at its merge, and PR #740's reading) keep their rows without
->   one, until a change to their pattern.
+>   callers 1 exempts by name (those on main at its merge, ADR 0021 point 7's list, PR #756's
+>   item 5 and PR #740's reading) keep their rows without one, until a change to their
+>   pattern.
 > - **Decided in:** ADR 0025.
 > - **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
 >   start). Then: per tolerance, a table-driven test that reads the committed engine output and
@@ -206,13 +206,18 @@ P14 (added by this ADR):
 ## Requirements on future callers
 1. **Every new tolerance** in any crate gives its exact pattern, its neighborhood, the script
    and committed engine table for it, and the test that reads the table, as points 1 to 4 say.
-   One cutoff decides what is new: a tolerance is exempt only if it is on main when this ADR
-   merges, or is PR #740's reading (#558), which was reviewed to its cap before this ADR and
-   waits only on the owner. Every other tolerance is new, including those ADR 0021 point 7
-   lists that are not on main yet (`/Prev 0`, #577). For a tolerance over values rather than
-   bytes (`/Prev 0`, a page leaf without `/Type`), the places are the entries the rule reads,
-   and each takes these values: absent, the accepted value, another value of the same type,
-   one value of each other object type, and the key twice. A value ISO 32000-2 defines (a
+   One cutoff decides what is new. Exempt, by name, are the tolerances decided before this ADR
+   with their own engine evidence: those on main when it merges; every tolerance ADR 0021 point
+   7 lists, including its "new ones" not on main yet (`/Prev 0` read as no `/Prev`, #577, which
+   ADR 0021 chose with qpdf and poppler, the majority, against mutool; the `/Length` recovery,
+   PR #756's item 7; #555's catalog and `/Pages` shapes); PR #756's item 5 (a usable length
+   before glued `endstream`, point 3's exception); and PR #740's reading (#558). Each of those
+   was decided in a design ADR or reviewed to its cap, and enumerating it now would reopen a
+   decision no finding questions. Every other tolerance is new; for #571 that is item 4's start
+   of the data (point 5). For a tolerance over values rather than bytes (an entry's presence
+   or type), the places are the entries the rule reads, and each takes these values: absent,
+   the accepted value, another value of the same type, one value of each other object type,
+   and the key twice. A value ISO 32000-2 defines (a
    `null` entry is no entry, §7.3.7) is not a tolerance (ADR 0021 point 1) and needs none.
    #587 lists the exempt tolerances as ADR 0021 task 1 says, with no enumeration; each gets one
    when a later PR changes its pattern (requirement 2). This ADR adds nothing to #587's scope.
