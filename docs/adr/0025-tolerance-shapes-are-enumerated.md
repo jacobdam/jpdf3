@@ -15,16 +15,18 @@ probes the shape next to a sampled one and finds the engines splitting there.
 
 - **PR #756 (#571, stream objects).** Item 4 of its spec (`specs/core/streams.md` on the PR
   branch) decides which bytes between the keyword `stream` and the data mark the data's start
-  (§7.3.8.1 allows only CRLF or LF). Four of its five rounds had a finding on that one rule:
-  R1.3 (no marker: qpdf reads `(ab)`, mutool drops the first byte), R1.7 (a tab and then LF),
-  S4.1 (a lone tab or form feed, which both engines accept), and R5.1 in the final check (a tab
-  or form feed followed by more white space, which the engines split on). The PR reached the
+  (§7.3.8.1 allows only CRLF or LF). Three of its five rounds found that its accepted set
+  didn't match the engines: R1.3 (no marker: qpdf reads `(ab)`, mutool drops the first byte)
+  and R1.7 (a tab and then LF) in round 1, S4.1 (a lone tab or form feed, which both engines
+  accept) in round 4, and R5.1 in the final check (a tab or form feed followed by more white
+  space, which the engines split on). Round 2's S2.2 and S2.3 were on the same step, about the
+  order of its checks and its budget charge. The PR reached the
   cap and went to design on R5.1 alone. The rest of the PR had converged: rounds 4 and 5
   confirmed every other fix.
 - **PR #740 (#558, trailer nulls).** Its rule "a `null` entry is no entry" also changed what
-  the lookup does with duplicate keys, and each round found another duplicate-key shape the PR
-  now read differently from the old lookup or from the engines (S1.1, S3.1, S4.1; R4.1 on the
-  text claiming none). That PR waits on the owner's answer to its own design question.
+  the lookup does with duplicate keys, and rounds 1, 2 and 4 each found a duplicate-key shape
+  the PR now read differently from the old lookup or from the engines (S1.1, S2.1, S4.1; S3.1
+  repeated S1.1, and R4.1 was on the text claiming none). That PR waits on the owner's answer to its own design question.
 
 **The probe (this session, 2026-12-04, qpdf 12.4.2 and mutool 1.28.6).** For every sequence of
 0 to 3 bytes drawn from Table 1's six white-space bytes (NUL, HT, LF, FF, CR, SP) between
@@ -34,6 +36,14 @@ of them and split on 135. PR #756 at 76b36ac accepts all 124 and also accepts **
 split sequences (every tab or form feed followed by HT, FF or SP, and longer runs that start
 so). R5.1's four fixtures are four of those 48. A tab or form feed followed by NUL is not one:
 both engines start the data at the NUL.
+
+Round 1 of this ADR's review (R1.1) then found the same kind of gap in this probe: vertical tab
+(0x0B) is not Table 1 white space, but qpdf skips it after `stream`. So the probe was run again
+with the byte classes taken from the engines, not from Table 1: every one of the 256 byte
+values as one byte after each of `stream`, `stream` HT, FF, SP, LF, CR, VT and SP VT (2048
+inputs), which shows that the engines' readings of the start differ only on the six Table 1
+bytes and VT; then every sequence of 0 to 3 bytes over those seven (400 sequences). The engines
+agree on the start for 159 of the 400 and split on 241.
 
 The class: **a tolerance's accepted set is chosen by generalizing from samples, so it is never
 known to match the engines on the inputs next to the samples.**
@@ -59,18 +69,28 @@ with every input in that range.**
 2. **The evidence is an enumeration of the neighborhood, not a sample.** The neighborhood is
    every input that differs from an accepted shape only in the places the rule looks at, over
    the values each place can take, up to the rule's look-ahead plus one. For a rule over a run
-   of bytes, that is every sequence of up to L bytes over the byte classes the rule
-   distinguishes (for white space, all six Table 1 bytes), where L is the longest fixed part of
-   the pattern plus one. Each sequence is followed in turn by a regular byte, a delimiter and
+   of bytes, that is every sequence of up to L bytes over the byte classes **either engine or
+   the rule** distinguishes, where L is the rule's look-ahead (the most bytes it reads to decide)
+   plus one. The classes come from a sweep, not from ISO 32000-2's tables: every one of the 256
+   byte values at each position the rule reads, through both engines; a byte whose readings
+   match those of a byte already chosen at every position is in that byte's class, and one
+   byte of each class goes into the enumeration (for #571: the six Table 1 bytes, VT, and one
+   regular byte standing for the other 249 values). Each sequence is followed in turn by a regular byte, a delimiter and
    `%`, and once more after any unbounded part of the pattern repeated eight times. Each
    input's reading by both reference engines is recorded by a committed script, with the engine
    versions in its output header.
 3. **Admitted = the inputs on which the engines agree.** An input is in the set when both
    engines give the same reading, where "the same" ignores only what ISO 32000-2 itself says
    isn't content (§7.3.8.1: the end-of-line marker before `endstream`). An input the engines
-   split on is refused, unless ISO 32000-2 or the file's own framing picks one of the two
-   readings, independently of the reading it picks (a `/Length` whose end is followed by
-   `endstream`: PR #756's spec items 5 and 7). The spec names that witness on the row. The
+   split on is refused, with one exception: the file's own framing picks one engine's reading
+   by a test that doesn't depend on that reading. The precedent, and today the only case, is
+   PR #756's spec item 5: a usable `/Length` whose end is followed by the bytes `endstream`
+   (`endstreamendobj`), which mutool reads as the length says and qpdf reads past (33 and 44
+   bytes). CONSTITUTION 17 asks to read "the way consensus engines do", and where they split
+   there is no consensus to copy; the exception reads only bytes one reference engine reads,
+   and the length and the keyword, two marks the file sets independently, agree on them. So it
+   reads no byte that no engine reads, which ADR 0021 point 1's "the reference engines that
+   read it so" allows (one engine, named on the row). A new exception needs a design ADR. The
    start of a stream's data is fixed before the length is read (PR #756 S2.2), so the length
    is no witness for the start: a start the engines split on is refused.
 4. **The test reads the measurement, not the rule.** One table-driven test per tolerance runs
@@ -78,13 +98,15 @@ with every input in that range.**
    refused, and for an accepted one its reading, with the expected outcome taken from the
    committed engine table. The test doesn't re-derive the outcome from the code's pattern, so
    a pattern that is wrong for some input fails it.
-5. **Applied to #571.** The start of a stream's data is `SP*` followed by one of: CR LF, LF,
-   CR, or a single HT or FF whose next byte is not HT, LF, FF, CR or SP. Everything else
-   between `stream` and the data is `Malformed("no end-of-line marker after stream")`. On the
-   259 sequences of the probe (each followed by the data, a regular byte) this accepts exactly
-   the 124 the engines agree on and refuses the 135 they split on; task 1's test adds the other
-   terminators and the repeated spaces of point 2. PR #756's other readings (items 2, 3 and 5 to 8 of its spec) are kept as
-   rounds 4 and 5 confirmed them. Task 1 re-lands the PR with this rule and point 4's test.
+5. **Applied to #571.** Let W be HT, LF, VT, FF, CR and SP. The start of a stream's data is
+   `SP*` followed by one of: CR LF; LF; CR; a single HT or FF whose next byte is not in W; or,
+   after at least one SP, a single VT whose next byte is not in W. Everything else between
+   `stream` and the data is `Malformed("no end-of-line marker after stream")`. On the 400
+   sequences of the probe (each followed by the data, a regular byte) this accepts exactly the
+   159 the engines agree on, with the same start, and refuses the 241 they split on, and it
+   matches all 2048 inputs of the 256-value sweep; task 1's test adds the other terminators and
+   the repeated spaces of point 2. PR #756's other readings (items 2, 3 and 5 to 8 of its spec)
+   are kept as rounds 4 and 5 confirmed them. Task 1 re-lands the PR with this rule and point 4's test.
 
 ## The invariant
 For every tolerance, the set of inputs the reader accepts within the tolerance's neighborhood
@@ -109,13 +131,18 @@ refuses where it says agreed) breaks it.
 
 ## Verification
 Task 1's test, with the probe table of this session as its data, fails for PR #756 at 76b36ac
-(48 inputs accepted where the table says split) and passes for point 5's rule. A hand mutant
-that drops any one alternative of the pattern (CR alone, HT, FF, the `SP*` prefix) or widens
-the HT/FF guard by one byte class flips at least one of the 259 inputs, so it fails.
+(it accepts 48 of the 259 Table 1 sequences, and more with VT, where the table says split) and
+passes for point 5's rule. A hand mutant that drops any one alternative of the pattern (CR
+alone, HT, FF, SP VT, the `SP*` prefix) or moves one byte class into or out of the guard's set
+W flips at least one of the 400 inputs, so it fails. The 256-value sweep is what catches a
+byte class missing from the enumeration: without it, the 259-sequence test passed a rule that
+was wrong on VT (R1.1 of this ADR's review).
 
 What broken implementation still passes: one that is wrong only outside the neighborhood (for
 a byte run, a sequence longer than L that isn't an unbounded part repeated, or bytes after the
-first terminator); one that matches a table the script generated wrongly (a reviewer reruns
+first terminator); one that is wrong on a byte that the sweep put in a class with another
+byte, at a position the sweep didn't try (the sweep tries one byte after each prefix of length
+0 to 2, so a class that splits only at position 3 or later is missed); one that matches a table the script generated wrongly (a reviewer reruns
 the script on its fixtures and spot-checks a split input by hand with both engines); and one
 that matches the table on these engine versions while newer versions read differently, which
 only a rerun shows.
@@ -124,50 +151,57 @@ only a rerun shows.
 | Issue | Outcome | Why |
 |---|---|---|
 | #571 | folded into task 1 | Its scope is task 1's. PR #756 closes unmerged, and task 1 starts from its branch at 76b36ac. |
-| #558 | kept | PR #740 waits on the owner's answer to its design question; nothing here changes its code. Its duplicate-key reading gets its `specs/core/recovery.md` row under #587, which Requirements on future callers 1 covers. |
-| #587 | kept | ADR 0021 task 1 lists every tolerance on main; Requirements on future callers 1 says what each row carries. |
+| #558 | kept | PR #740 waits on the owner's answer to its design question; nothing here changes its code. Its reading, if it merges, is a tolerance already on main when #587 lists it (Requirements on future callers 1). |
+| #587 | kept | ADR 0021 task 1 lists every tolerance on main, as it says; this ADR adds nothing to its scope (Requirements on future callers 1). |
 
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Syntax: stream objects (ISO 32000-2 §7.3.8), #571's scope, re-landed from PR #756's branch at 76b36ac with point 5's start rule: `skip_stream_eol`'s HT/FF guard refuses a next byte of HT, LF, FF, CR or SP; the spec's item 4, its table (R5.1's four fixtures as split rows, a tab then NUL as an agreed row) and its reading rule say so, and the comment in `lexer.rs` no longer claims the engines agree on any white space after a tab. Point 4's test: the probe script (point 2, the 259 white-space sequences of length 0 to 3, each followed by a regular byte, `(` and `%`, and each again after eight leading spaces) and its committed output as test data, and one table-driven test in jpdf-syntax that reads that output and checks every input's acceptance and data start. R5.2's line wrapping. About 1300 added lines, most of them PR #756's; the engine table is generated data. M1. | #757 |
+| 1 | Syntax: stream objects (ISO 32000-2 §7.3.8), #571's scope, re-landed from PR #756's branch at 76b36ac with point 5's start rule: `skip_stream_eol`'s HT/FF guard refuses a next byte in W (HT, LF, VT, FF, CR, SP), and a VT after at least one SP is accepted under the same guard; the spec's item 4, its table (R5.1's four fixtures and a tab then VT as split rows, a tab then NUL and SP VT as agreed rows) and its reading rule say so, and the comment in `lexer.rs` no longer claims the engines agree on any white space after a tab. Point 4's test: the probe script (point 2, the 256-value sweep, then the 400 sequences of length 0 to 3 over the six Table 1 bytes and VT, each followed by a regular byte, `(` and `%`, and each again after eight leading spaces) and its committed output as test data, and one table-driven test in jpdf-syntax that reads that output and checks every input's acceptance and data start. R5.2's line wrapping. About 1300 added lines, most of them PR #756's; the engine table is generated data. M1. | #757 |
 
-When the tasks are filed (ops/TICK.md §8 step 5), the filing session comments on #587 with
-Requirements on future callers 1.
+When the tasks are filed (ops/TICK.md §8 step 5), the filing session comments on #587 that a
+tolerance it adds beyond those on main follows Requirements on future callers 1.
 
 ## What reviewers check against
 P14 (added by this ADR):
 
 > **P14. A tolerance accepts a closed set, measured against the engines on all its neighbors**
-> - **Invariant:** every tolerance (P11) states its accepted inputs as an exact pattern, and
->   within its neighborhood (every input that differs from an accepted shape in the places the
->   rule looks at, over all values each place can take, up to the rule's look-ahead plus one)
->   the reader accepts exactly the inputs on which the reference engines agree, plus those
->   split inputs whose reading ISO 32000-2 or the file's own framing picks independently, with
->   the reading the engines give. The engines' readings come from a committed script and its
->   committed output, with the engine versions.
+> - **Invariant:** every tolerance (P11) added or changed after ADR 0025 states its accepted
+>   inputs as an exact pattern, and within its neighborhood (every input that differs from an
+>   accepted shape in the places the rule reads, up to the rule's look-ahead plus one, over one
+>   value of each class that either reference engine or the rule distinguishes, the classes
+>   found by sweeping all 256 byte values, or ADR 0025's value list, at each place) the reader
+>   accepts exactly the inputs on which the engines agree, with their reading, plus a split
+>   input only where ADR 0025 point 3's framing exception picks one engine's reading, with that
+>   engine's reading. The engines' readings come from a committed script and its committed
+>   output, with the engine versions. The tolerances ADR 0021 admitted before it keep their
+>   rows until a change to their pattern.
 > - **Decided in:** ADR 0025.
 > - **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
 >   start). Then: per tolerance, a table-driven test that reads the committed engine output and
 >   checks every neighborhood input (measurement). That a new tolerance has one is reviewer
 >   vigilance.
 > - **Reviewers check:** a lenient read states its pattern exactly, with no "any X" that the
->   table doesn't cover; the neighborhood enumerates every byte class or value the rule
->   distinguishes up to its look-ahead plus one, with each terminator class and the unbounded
->   parts repeated; the table is the committed script's output (rerun it on a few inputs); the
->   test takes expected outcomes from the table, not from the pattern; a split input is
->   accepted only with a named witness that doesn't depend on the reading it picks.
+>   table doesn't cover; its byte classes come from the 256-value sweep through both engines,
+>   not from ISO 32000-2's tables; the neighborhood enumerates one value of each class at each
+>   place up to the look-ahead plus one, with each terminator class and the unbounded parts
+>   repeated; the table is the committed script's output (rerun it on a few inputs); the test
+>   takes expected outcomes from the table, not from the pattern; a split input is accepted only
+>   under ADR 0025 point 3's exception, naming the engine whose reading it takes.
 > - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
 >   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
 >   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
 
 ## Requirements on future callers
-1. **Every tolerance row** in `specs/core/recovery.md` (#587, and every later tolerance in any
-   crate) gives the tolerance's exact pattern, its neighborhood, the script and committed
-   engine table for it, and the test that reads the table, as points 1 to 4 say. A tolerance
-   whose neighborhood can't be enumerated in a test that runs in seconds (a rule over
-   arbitrary values, not a few byte classes) narrows its pattern until it can, or is
-   `Malformed`.
+1. **Every new tolerance** in any crate (one added after this ADR merges) gives its exact
+   pattern, its neighborhood, the script and committed engine table for it, and the test that
+   reads the table, as points 1 to 4 say. For a tolerance over values rather than bytes (`/Prev
+   0`, a `null` entry, a page leaf without `/Type`), the places are the entries the rule reads,
+   and each takes these values: absent, the accepted value, another value of the same type,
+   one value of each other object type, and the key twice. The tolerances ADR 0021 already
+   admitted (its point 7) stay admitted: #587 lists them as ADR 0021 task 1 says, with no
+   enumeration, and each gets one when a later PR changes its pattern (requirement 2). This
+   ADR adds nothing to #587's scope.
 2. **A widened tolerance** (any change to an accepted pattern) reruns the script and updates
    the table and the test in the same PR.
 3. **A writer** (M5, M6) never relies on a tolerance: it writes the strict form (CONSTITUTION
