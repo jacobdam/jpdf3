@@ -50,7 +50,7 @@ def workspace(line: str | None) -> str:
             '[profile.release]\noverflow-checks = true\n\n[profile.dev]\noverflow-checks = true\n')
 
 
-def run(policy: Path, ws: str, lib: str) -> str:
+def run(policy: Path, ws: str, lib: str) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         judge = t / "judge"

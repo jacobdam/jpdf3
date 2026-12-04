@@ -37,8 +37,9 @@ so the one line covers both checks:
    <level>` when the line is missing (`None`), `"allow"`, `"warn"`, or a table whose `level`
    is one of those. `"forbid"` and a table at deny (`{ level = "deny", priority = 1 }`) pass.
 2. `check_sources`: `<file>:<line>: relaxing denied lint(s) ['arithmetic_side_effects']` for
-   an `allow(`, `expect(` or `warn(` naming it, in any attribute form (`#[...]`, `#![...]`,
-   inside `cfg_attr(...)`, next to other lints). `deny` and `forbid` attributes pass, and so
+   an `allow(`, `expect(` or `warn(` naming it whose parentheses open and close on one line
+   (`#[...]`, `#![...]`, inside `cfg_attr(...)`, next to other lints). An attribute whose list
+   spans lines is not reported (below). `deny` and `forbid` attributes pass, and so
    does a longer name that contains it (`arithmetic_side_effects_x`): the check compares whole
    lowercase words.
 
@@ -51,8 +52,8 @@ the lint and two needles: the workspace finding (the fixture has no clippy table
 None`) and the local one at `lib.rs:9`.
 
 **Main's tree passes.** The lint is denied at the workspace level, and no `.rs` file on main
-allows, expects or warns it (`git grep arithmetic_side_effects` finds only the root
-`Cargo.toml`, the four crate-root `#![deny]` lines and the allocator proposal's test). With
+allows, expects or warns it (`git grep arithmetic_side_effects -- '*.rs' '*.toml'` finds
+only the root `Cargo.toml` and the four crate-root `#![deny]` lines). With
 the diff, `policy.py --root .` prints the same report as main's (`## Policy: PASS`), checked in
 this PR's session.
 
@@ -93,8 +94,14 @@ lacks, so it was run as `policy_unit` alone; CI's judge job runs all of it.
   `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and the others in `REQUIRED_CLIPPY`
   (checked with clippy 0.1.100: both errors of `a + b.unwrap()` disappear). `check_sources`
   compares the names in the attribute with `DENIED` and doesn't know groups, so this gap
-  predates the proposal and is wider than it. It is filed separately (see the PR); this
+  predates the proposal and is wider than it. It is filed as #745; this
   proposal doesn't change it.
+- **A multi-line attribute.** `check_sources` matches one line at a time, so
+  `#[allow(\n    clippy::arithmetic_side_effects\n)]`, the shape rustfmt gives a long lint
+  list, is not reported, for this lint or any other in `DENIED` (PR #746 R1.1). Filed as #747.
+- **A hyphenated workspace key.** `check_workspace` reads only the underscore key, so
+  `arithmetic-side-effects = { level = "allow", priority = 1 }` next to the deny line passes,
+  and rustc applies the allow (PR #746 R1.2). It affects every `REQUIRED_CLIPPY` lint. Also #747.
 - **Text the scan doesn't read**: an attribute produced by a macro or build script, or code in
   a file `walk` skips. Review sees it; the policy can't.
 - **Crate-root denies.** The four `#![deny(clippy::arithmetic_side_effects)]` lines are not
@@ -125,7 +132,7 @@ lacks, so it was run as `policy_unit` alone; CI's judge job runs all of it.
 
 ## Risk if not applied
 
-Any later M1 PR can lower `arithmetic_side_effects`, for the workspace or one function, and no
-gate notices; only a reviewer reading the diff would. The lint is what keeps unchecked
+Any later M1 PR can lower `arithmetic_side_effects`, for the workspace or one function, in the
+plainest form (`"allow"` in `Cargo.toml`, a one-line `#[allow(...)]`), and no gate notices; only a reviewer reading the diff would. The lint is what keeps unchecked
 arithmetic on input-derived values (lengths, offsets, counts from PDF bytes) out of the
 parser, where an overflow is a panic on hostile input.
