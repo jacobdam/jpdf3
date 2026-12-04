@@ -10,10 +10,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Fake {
     counted: AtomicUsize,
+    /// Reads of `counted`: `jpdf-mem` reads the gauge on every admission, so a call that
+    /// admits nothing leaves this unchanged.
+    reads: AtomicUsize,
 }
 
 impl Gauge for Fake {
     fn counted(&self) -> usize {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.counted.load(Ordering::SeqCst)
     }
     fn hard_cap(&self) -> usize {
@@ -26,13 +30,15 @@ const S: usize = 1 << 20;
 
 static GAUGE: Fake = Fake {
     counted: AtomicUsize::new(0),
+    reads: AtomicUsize::new(0),
 };
 
 /// With exactly the output's length left under the soft cap each call succeeds; with one byte
 /// less it fails with `LimitExceeded("memory")`. The charge is the final length: the data for
 /// RC4 and decryption (the ciphertext, before the padding is removed), the padded length for
 /// encryption. With both one byte short (the output cap and the room under the soft cap), the
-/// cap is checked first: `LimitExceeded("output")`, nothing allocated.
+/// cap is checked first: `LimitExceeded("output")`. Over the cap with room to spare, the call
+/// doesn't reach `jpdf-mem` at all (no gauge read), so nothing is allocated before the check.
 #[test]
 fn each_call_is_refused_one_byte_below_its_output() {
     assert_eq!(jpdf_mem::install(&GAUGE), Ok(()));
@@ -109,5 +115,20 @@ fn each_call_is_refused_one_byte_below_its_output() {
             Err(BackendError::LimitExceeded("output")),
             "{name} with the cap and the room both one byte short"
         );
+        GAUGE.counted.store(0, Ordering::SeqCst);
+        let reads = GAUGE.reads.load(Ordering::SeqCst);
+        assert_eq!(
+            call(&short),
+            Err(BackendError::LimitExceeded("output")),
+            "{name} over the cap with room to spare"
+        );
+        assert_eq!(
+            GAUGE.reads.load(Ordering::SeqCst),
+            reads,
+            "{name} admitted memory before its cap check"
+        );
+        // Control: the same call within the cap does read the gauge.
+        assert!(call(&unlimited).is_ok());
+        assert!(GAUGE.reads.load(Ordering::SeqCst) > reads, "{name} control");
     }
 }

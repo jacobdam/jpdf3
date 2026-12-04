@@ -107,7 +107,8 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
   five shapes (RC4, encryption with and without padding, decryption with and without padding),
   with the returned buffer's capacity within the cap (`the_output_limit_is_exact`), and the
   conformance suite's own boundary probes. The cap comes before the memory charge (with both
-  one byte short the error is `output`, crates/jpdf-backends/tests/cipher_memory.rs) and
+  one byte short the error is `output`, and over the cap with room to spare the call never
+  reads the memory gauge, so nothing was admitted: crates/jpdf-backends/tests/cipher_memory.rs) and
   before the padding check (whole blocks with invalid padding over the cap are `output`, at
   the cap `Malformed`, `errors_come_in_the_specified_order`).
 - **Cipher memory:** each call allocates one buffer, its output at its final length, through
@@ -183,7 +184,9 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
     value 0 to 17, a wrong byte at each padding position). Not seen: timing (none claimed), an
     AES key schedule that differs only for key lengths no test uses (none: the trait allows 16
     and 32 only, both tested), and an RC4 schedule wrong only for a key length of 33 to 254
-    bytes (outside PDF's range; the round trips and the fuzz target still run them).
+    bytes (outside PDF's range; no deterministic test runs such a key: the round trips use 1, 5,
+    16 and 256 bytes, and only the fuzz target, whose header can select any length from 1 to
+    256, round-trips them).
   - Filters, gates, parsers: the padding check (above: each byte of it has a should-reject
     case and the valid paddings 1 to 16 a should-accept case) and the fuzz template's header
     reader (tools/jpdf-testgen/src/crypto.rs, tested field by field, short input, exact
