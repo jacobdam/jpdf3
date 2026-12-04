@@ -1,0 +1,152 @@
+--- a/ops/judge/gates.toml
++++ b/ops/judge/gates.toml
+@@ -9,11 +9,11 @@
+ require = ["binary_present", "ui_spec_present"]
+ min = { journeys = 60 }
+ 
+-[M1]   # syntax, filters, encryption
+-min = { smoke_open_rate = 0.98, exam_open_rate = 0.97, smoke_probe_decrypt = 0.95 }
++[M1]   # syntax, filters, encryption (decryption scored without a renderer: probe "unlock")
++min = { smoke_open_rate = 0.98, exam_open_rate = 0.97, smoke_probe_unlock = 0.95 }
+ 
+-[M2]   # rendering
+-min = { smoke_render_match = 0.95, exam_render_match = 0.90 }
++[M2]   # rendering (and a decrypted page-1 render: probe "decrypt")
++min = { smoke_render_match = 0.95, exam_render_match = 0.90, smoke_probe_decrypt = 0.95 }
+ max = { smoke_bench_ratio = 2.0 }
+ 
+ [M3]   # text
+--- a/ops/judge/reference.py
++++ b/ops/judge/reference.py
+@@ -22,9 +22,10 @@
+ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+ import common as C  # noqa: E402
+ 
+-PROBE_COUNTS = {"annotate": 40, "rewrite": 40, "encrypt": 20, "decrypt": 21,
++PROBE_COUNTS = {"annotate": 40, "rewrite": 40, "encrypt": 20, "decrypt": 21, "unlock": 25,
+                 "fill": 15, "redact": 30, "sign": 10, "verify": 20}
+ USER_PW, OWNER_PW, P12_PW = "jpdf-user", "jpdf-owner", "jpdf-p12"
++WRONG_PW = "jpdf-wrong"
+ 
+ 
+ def tool_versions() -> dict:
+@@ -191,6 +192,26 @@
+         if r.returncode in (0, 3):
+             plan.append({"id": f"decrypt-{name}-{blob}", "kind": "decrypt", "input": f"probe:{dst.name}",
+                          "password": USER_PW, "expect_like": blob})
++    # "unlock" scores decryption without a renderer: `info --password` must print the page count.
++    # --object-streams=generate puts the page tree into encrypted object streams, so the count
++    # can't be read without the key; an input whose bytes still show /Count is skipped. Only
++    # files of 2 or more pages: most of the corpus has 1, which a constant answer would match.
++    multi = [b for b, r in sorted(ref.items()) if r["qpdf_opens"] and not r["encrypted"] and (r["npages"] or 0) >= 2]
++    unlock_variants = [*variants[:1], ("r3", ["--allow-weak-crypto", "--bits=128", "--use-aes=n"]), *variants[1:2],
++                       ("r5", ["--bits=256", "--force-R5"]), *variants[2:]]  # R2 to R6 (PLAN.md §8, M1)
++    for i, blob in enumerate(multi[: PROBE_COUNTS["unlock"]]):  # sorted by blob hash: no repeats
++        name, args = unlock_variants[i % len(unlock_variants)]
++        dst = inputs / f"unl-{name}-{blob}.pdf"
++        weak = [a for a in args if a == "--allow-weak-crypto"]
++        enc = [a for a in args if a != "--allow-weak-crypto"]
++        r = C.run_tool(["qpdf", *weak, "--object-streams=generate", "--encrypt", f"--user-password={USER_PW}",
++                        f"--owner-password={OWNER_PW}", *enc, "--", str(corpus / f"{blob}.pdf"), str(dst)], 120)
++        if r.returncode not in (0, 3) or b"/Count" in C.raw_and_inflated(dst.read_bytes()):
++            dst.unlink(missing_ok=True)
++            continue
++        for who, pw, expect in (("user", USER_PW, "open"), ("owner", OWNER_PW, "open"), ("wrong", WRONG_PW, "refuse")):
++            plan.append({"id": f"unlock-{name}-{who}-{blob}", "kind": "unlock", "input": f"probe:{dst.name}",
++                         "password": pw, "expect": expect, "expect_like": blob})
+     n = 0
+     for blob in el:
+         if n >= PROBE_COUNTS["fill"]:
+--- a/ops/judge/run_untrusted.py
++++ b/ops/judge/run_untrusted.py
+@@ -80,12 +80,15 @@
+     elif k == "verify":
+         dst = None
+         cmd = ["verify-signatures", src]
++    elif k == "unlock":
++        dst = None
++        cmd = ["info", src, "--password", pr["password"]]
+     else:
+         return {"status": "unknown-probe"}
+-    r = C.run_limited([bin_, *cmd], C.TIMEOUT_PROBE_S)
++    r = C.run_limited([bin_, *cmd], C.TIMEOUT_INFO_S if k == "unlock" else C.TIMEOUT_PROBE_S)
+     d = rec(r)
+     d["out"] = dst.name if dst is not None and dst.exists() else None
+-    if k == "verify" and r.status == "ok":
++    if k in ("verify", "unlock") and r.status == "ok":
+         d["stdout"] = r.stdout.decode("utf-8", "replace")[:20000]
+     return d
+ 
+--- a/ops/judge/verdict.py
++++ b/ops/judge/verdict.py
+@@ -96,7 +96,30 @@
+     return C.words(C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", *rng, str(pdf), "-"], 120).stdout.decode("utf-8", "replace"))
+ 
+ 
++def check_unlock(pr: dict, r: dict, ref: dict) -> tuple[bool, str]:
++    """`info FILE --password PW` on an encrypted copy whose page tree is in encrypted object streams.
++
++    The user and owner passwords must print the original's page count (qpdf's); a wrong password
++    must be a clean typed error (exit 2), not "unsupported" (3) and not a success.
++    """
++    st = r.get("status", "missing")
++    if pr["expect"] == "refuse":
++        return st == "error", "" if st == "error" else f"wrong password gave {st}, expected exit 2"
++    if st != "ok":
++        return False, st
++    want = ref["files"].get(pr["expect_like"], {}).get("npages")
++    try:
++        got = json.loads(r.get("stdout", ""))["pages"]
++    except (ValueError, KeyError, TypeError):
++        return False, "bad output"
++    if type(got) is not int or type(want) is not int or got != want:
++        return False, f"pages {got!r}, expected {want!r}"
++    return True, ""
++
++
+ def check_probe(pr: dict, r: dict, ctx: dict) -> tuple[bool, str]:
++    if pr["kind"] == "unlock":
++        return check_unlock(pr, r, ctx["ref"])
+     if r.get("status") != "ok":
+         return False, r.get("status", "missing")
+     k = pr["kind"]
+--- a/ops/judge/selftest.py
++++ b/ops/judge/selftest.py
+@@ -275,7 +275,7 @@
+     expect(m["render_match"] >= 0.99, f"good fake: consensus pages match ({m['render_match']})")
+     expect(m["open_rate"] >= 0.95, f"good fake: files open ({m['open_rate']})")
+     expect(m["text_f1"] >= 0.99, f"good fake: text matches ({m['text_f1']})")
+-    for k in ("probe_rewrite", "probe_encrypt", "probe_decrypt", "probe_sign", "probe_verify"):
++    for k in ("probe_rewrite", "probe_encrypt", "probe_decrypt", "probe_unlock", "probe_sign", "probe_verify"):
+         expect(m.get(k, 0) >= 0.9, f"good fake: {k} ({m.get(k)})")
+     expect(m.get("probe_annotate", 1) == 0 and m.get("probe_redact", 1) == 0, "unimplemented probes score 0")
+     expect(good["pass"], "good fake: verdict passes")
+@@ -283,6 +283,7 @@
+     expect(not crash["pass"] and crash["metrics"]["crashes"] > 0, "crash fake: verdict fails")
+     leaky = run_mode("leaky")
+     expect(leaky["metrics"].get("probe_rewrite", 1) == 0 and leaky["metrics"].get("probe_encrypt", 1) == 0, "leaky fake: cheating probes fail")
++    expect(leaky["metrics"].get("probe_unlock", 1) < 0.7, f"leaky fake: accepting a wrong password fails unlock ({leaky['metrics'].get('probe_unlock')})")
+     # ratchet against the good run's baseline: the leaky run must regress
+     out = work / "out-ratchet"
+     subprocess.run([sys.executable, str(HERE / "verdict.py"), "--tier", "smoke", "--ref", str(ref), "--results", str(work / "res-leaky"),
+--- a/ops/judge/selftest/fake_cli.py
++++ b/ops/judge/selftest/fake_cli.py
+@@ -2,7 +2,8 @@
+ 
+ FAKE_MODE=good   implements the contract with reference tools (should PASS what it implements)
+ FAKE_MODE=crash  segfaults on render (must FAIL: crash)
+-FAKE_MODE=leaky  "rewrite"/"encrypt" just copy the input (probes must FAIL)
++FAKE_MODE=leaky  "rewrite"/"encrypt" just copy the input (probes must FAIL);
++                 "info" opens with the judge's user password whatever --password says
+ """
+ import json
+ import os
+@@ -26,6 +27,8 @@
+     src = args[0]
+     pw = opt(args, "--password")
+     if cmd == "info":
++        if mode == "leaky" and pw:
++            pw = "jpdf-user"  # a handler that never checks the password it was given
+         p = run(["qpdf", *([f"--password={pw}"] if pw else []), "--show-npages", src])
+         if p.returncode not in (0, 3):
+             return 2
