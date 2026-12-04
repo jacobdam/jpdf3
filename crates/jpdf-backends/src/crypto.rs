@@ -1,5 +1,7 @@
-//! Our own [`Hasher`]: MD5 (RFC 1321), SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4),
-//! written from those documents (specs/core/backend-crypto.md; ADR 0016 decision 2, #455).
+//! Our own [`Hasher`]: MD5 (RFC 1321), SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4), and
+//! our own [`jpdf_traits::Cipher`]: RC4 (ISO 32000-2 §7.6.3) and AES-128/256 in CBC mode
+//! (FIPS 197, SP 800-38A; `cipher.rs`), written from those documents
+//! (specs/core/backend-crypto.md; ADR 0016 decision 2, #455, #570).
 //! No third-party crate and no code from another engine or crypto library (CONSTITUTION 16).
 //!
 //! All five share one Merkle–Damgård framing ([`Framed`]): a block buffer, a byte count, and
@@ -7,10 +9,15 @@
 //! length in bits). Each algorithm supplies only its compression function and digest
 //! encoding ([`Compress`]).
 
+mod aes;
+mod cipher;
 mod md5;
+mod rc4;
 mod sha1;
 mod sha2;
 
+#[cfg(test)]
+mod cipher_tests;
 #[cfg(test)]
 mod tests;
 

@@ -25,7 +25,7 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
    - `--max-minutes M` (1 ≤ M ≤ 1440, default 120): the time budget for the runs (item 7).
    - `--bench-minutes B` (0 ≤ B ≤ 120, default 20): the bench's time limit (item 12); 0 skips
      the bench.
-   - `--fuzz-seconds S` (0 ≤ S ≤ 3600, the cap of `cargo xtask fuzz --seconds`; default 900):
+   - `--fuzz-seconds S` (0 ≤ S ≤ 3600, the cap of `cargo xtask fuzz --seconds`; default 720):
      the fuzz time per target (item 13); 0 skips the fuzz pass.
    - `--file-issues` (no value): the `issues` step files with `gh` (item 16); without it the
      step only counts the findings, so a local run never writes to GitHub.
@@ -563,10 +563,10 @@ Today `jpdf-cli` answers `info` and exits 3 for the rest, so the 5250-file tier 
 minutes (2 min 39 s on a local run). The budget (item 7) bounds the run once commands are
 implemented. The limits part (item 11) adds about 15 s before the regress runs (at most 140 s of
 runs). The CI job has 240 min (`timeout-minutes`). With the defaults the worst case of the
-budgeted parts is 120 + 1 (one run past the budget) + 20 (bench) + ⌈4 targets × 900 s / 60⌉ =
-60 (fuzz on one core; 15 on the 4-core runner) = 201 min. The default was 1200 s for 3 targets;
-#446 added the fourth (`backend_flate`) and lowered it to 900 s, so the night's fuzz time stays 60
-min on one core. A test checks that this sum, for the
+budgeted parts is 120 + 1 (one run past the budget) + 20 (bench) + ⌈5 targets × 720 s / 60⌉ =
+60 (fuzz on one core; 24 on the 4-core runner, two batches) = 201 min. The default was 1200 s for
+3 targets; #446 added the fourth (`backend_flate`) and lowered it to 900 s, and #570 the fifth
+(`backend_crypto`) and lowered it to 720 s, so the night's fuzz time stays 60 min on one core. A test checks that this sum, for the
 number of fuzz targets in `fuzz/fuzz_targets/`, leaves at least 30 min of the 240 for the rest:
 the limits part, the fetch, the release builds, the cargo-fuzz install (built from source on
 CI: this job has no cache for it) and the fuzz targets' build. That 30 min is an estimate; none

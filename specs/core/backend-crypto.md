@@ -1,12 +1,14 @@
-# Crypto backend (our own): hashes
+# Crypto backend (our own): hashes and ciphers
 
 Area: core (`crates/jpdf-backends`)
 ISO 32000-2 clauses: §7.6.4.3 (MD5 in key derivation, revisions 2–4), §7.6.4.3.4
-(Algorithm 2.B, SHA-256/384/512, revision 6), §12.8 (SHA-1 and SHA-2 in signatures);
-RFC 1321 (MD5); FIPS 180-4 (SHA-1, SHA-256, SHA-384, SHA-512)
+(Algorithm 2.B, SHA-256/384/512, revision 6), §12.8 (SHA-1 and SHA-2 in signatures), §7.6.3
+(RC4 and AES-CBC with PKCS #7 padding, Algorithm 1 and 1.A);
+RFC 1321 (MD5); FIPS 180-4 (SHA-1, SHA-256, SHA-384, SHA-512); FIPS 197 (AES); NIST SP 800-38A
+§6.2 (CBC)
 Journeys: none directly (every journey that opens an encrypted file or verifies a signature
 goes through it once the security handler and signatures use it)
-Status: implemented, hashes (#569); the cipher is #570, which extends this spec
+Status: implemented, hashes (#569) and ciphers (#570)
 
 ## Behavior
 1. **`jpdf_backends::OwnCrypto`** implements `jpdf_traits::Hasher`
@@ -15,9 +17,10 @@ Status: implemented, hashes (#569); the cipher is #570, which extends this spec
    from RFC 1321 and FIPS 180-4 with no third-party crate, because no RustCrypto version passes
    admission (ADR 0016 decision 2, #455). It is behind the Cargo feature `own-crypto` (PLAN §3:
    one feature per adapter), which is in `jpdf-backends`' default features so the workspace test
-   run builds and tests it. Part 2 (#570) adds `jpdf_traits::Cipher` to the same struct and
-   feature. The struct holds no state; each `start` returns a new state. Nothing calls it yet
-   outside its tests: the security handler is later work.
+   run builds and tests it. It also implements `jpdf_traits::Cipher` (#570): RC4 and AES-128/256 in
+   CBC mode, written from ISO 32000-2 §7.6.3, FIPS 197 and SP 800-38A (items 4 to 6). The struct holds no state; each `start` returns a new state, and each cipher call
+   builds its own key schedule. Nothing calls it yet outside its tests and the fuzz target: the
+   security handler is later work (#579).
 2. **One framing for all five** (`Framed` in crates/jpdf-backends/src/crypto.rs): input is
    buffered into blocks (64 bytes for MD5, SHA-1 and SHA-256; 128 for SHA-384/512); whole
    blocks are compressed straight from the input when the buffer is empty. `update` adds the
@@ -44,6 +47,41 @@ Status: implemented, hashes (#569); the cipher is #570, which extends this spec
    definitions (fractional parts of square and cube roots of the first primes) with CPython
    when written. A wrong constant changes every digest, so the known answers below pin each
    one.
+4. **RC4** (`rc4`, crates/jpdf-backends/src/crypto/rc4.rs): a key of 1 to 256 bytes (the
+   trait's range; PDF uses 5 to 16), else `InvalidArgument("RC4 key length")`. The key
+   schedule starts `S` as the identity and, for `i` = 0 to 255, adds `S[i]` and
+   `key[i mod keylength]` to `j` and swaps `S[i]` and `S[j]`; each output byte is the input
+   byte XOR `S[S[i] + S[j]]` after `i` steps by one, `j` adds `S[i]` and the two swap (all
+   indices modulo 256). The output is as long as the input; encryption and decryption are the
+   same call.
+5. **AES** (crates/jpdf-backends/src/crypto/aes.rs): a 16-byte key is AES-128 (`Nk` = 4, 10
+   rounds), a 32-byte key AES-256 (`Nk` = 8, 14 rounds); any other length, 24 bytes (AES-192,
+   which PDF doesn't use) included, is `InvalidArgument("AES key length")`. The key expansion
+   is FIPS 197 §5.2 (`RotWord`, `SubWord`, `Rcon` doubling in GF(2^8), and the extra `SubWord`
+   at `i mod 8 = 4` for 32-byte keys), the cipher §5.1 (`SubBytes`, `ShiftRows`,
+   `MixColumns`, `AddRoundKey`, no `MixColumns` in the last round) and the inverse cipher §5.3
+   (`InvShiftRows`, `InvSubBytes`, `AddRoundKey`, `InvMixColumns`). The S-box and its inverse
+   are computed once per process (a `LazyLock`) from §5.1.1's definition (the inverse in
+   GF(2^8) as `x^254`, then the affine map with `0x63`), not typed in; multiplication in
+   GF(2^8) is shift-and-add with `xtime` (§4.2.1).
+6. **CBC and padding** (`aes_cbc`, crates/jpdf-backends/src/crypto/cipher.rs): SP 800-38A §6.2,
+   in place on the output buffer, the IV as `C_0`. The checks, in this order:
+   1. the key length (item 5);
+   2. the data length: encryption with `Padding::None` of data that isn't whole blocks is
+      `InvalidArgument("AES data length is not a multiple of 16")`; decryption of data that
+      isn't whole blocks is `Malformed("AES ciphertext length is not a multiple of 16")`, and
+      of empty data with `Padding::Pkcs7` `Malformed("AES ciphertext is empty")` (empty data
+      without padding decrypts or encrypts to empty output);
+   3. the output cap (Limits).
+
+   Encryption with `Padding::Pkcs7` appends `n` bytes of value `n`, `n = 16 - len mod 16`
+   (1 to 16: whole-block data gets a whole block, ISO 32000-2 §7.6.3's PKCS #5 padding).
+   Decryption with `Padding::Pkcs7` reads the last byte `n` and accepts only `1 ≤ n ≤ 16` with
+   each of the last `n` bytes equal to `n`, else `Malformed("AES padding")`; the result is the
+   plaintext without those bytes. ISO 32000-2 §7.6.3 also has a 16-byte IV at the start of each
+   encrypted string or stream; splitting it off is the caller's (the security handler, #579),
+   not this trait's: `aes_cbc` takes the IV as its own argument. Being lenient with broken
+   padding is also the caller's (the trait's `Padding::None`).
 
 ## Persistence
 Not applicable (no state across calls).
@@ -54,10 +92,36 @@ Not applicable.
 ## Errors
 `start` (and so `digest`) fails only with `Err(LimitExceeded("memory"))`, when `jpdf-mem`
 refuses the state's box (ADR 0017 §2). `update` and `finish` can't fail (the trait's
-signatures). Callers map `BackendError` into their own errors (P2).
+signatures). The cipher's errors are items 4 to 6's: `InvalidArgument` for a key length (and
+unpadded encryption of a partial block), `Malformed` for a ciphertext's length or padding,
+`LimitExceeded("output")` over the cap and `LimitExceeded("memory")` when `jpdf-mem` refuses
+the output buffer. No error carries key or data bytes (ADR 0022 point 3). Callers map
+`BackendError` into their own errors (P2).
 
 ## Limits
-- **No `DecodeLimits` field applies:** the trait takes none, since the digest is fixed-size
+- **Cipher output cap** (`DecodeLimits::max_output_bytes`, the only field the cipher reads):
+  checked before anything is allocated, against the output's final length: RC4's data length,
+  encryption's data length plus the padding (or the data length unpadded), decryption's
+  ciphertext length (an upper bound of the plaintext, as the trait says). Over the cap is
+  `LimitExceeded("output")`. Exact-boundary tests, at the cap and one below, for each of the
+  five shapes (RC4, encryption with and without padding, decryption with and without padding),
+  with the returned buffer's capacity within the cap (`the_output_limit_is_exact`), and the
+  conformance suite's own boundary probes. The cap comes before the memory charge (with both
+  one byte short the error is `output`, and over the cap with room to spare the call never
+  reads the memory gauge, so nothing was admitted: crates/jpdf-backends/tests/cipher_memory.rs) and
+  before the padding check (whole blocks with invalid padding over the cap are `output`, at
+  the cap `Malformed`, `errors_come_in_the_specified_order`).
+- **Cipher memory:** each call allocates one buffer, its output at its final length, through
+  `jpdf_mem::try_filled`, which charges exactly that many bytes; the decrypted buffer is
+  truncated in place (its capacity stays the ciphertext's length). The RC4 state (258 bytes) and
+  the AES key schedule (240 bytes of round keys) are on the stack; the S-boxes are two
+  256-byte statics. Exact-boundary test: with the output's length left under the soft cap the
+  call succeeds, with one byte less it is `LimitExceeded("memory")`, for all five shapes
+  (crates/jpdf-backends/tests/cipher_memory.rs).
+- **Cipher loops:** RC4's key schedule is 256 steps and its stream one step per byte; AES's key
+  expansion at most 60 words, each block 10 or 14 rounds, one pass over the blocks; the padding
+  check reads at most 16 bytes. No loop depends on anything but the data's length.
+- **Hashes: no `DecodeLimits` field applies:** the trait takes none, since the digest is fixed-size
   and the work is linear in the input the caller already holds. Bounding how much a caller
   hashes is the caller's job (Algorithm 2.B's rounds, a signature's byte range).
 - **Memory:** each state is one fixed-size value (a block buffer of 64 or 128 bytes, the
@@ -86,8 +150,16 @@ signatures). Callers map `BackendError` into their own errors (P2).
   destructured, the one table lookup (MD5's message word) uses `get`, and every modular sum
   is a `wrapping_*` operation, as the algorithms define it. The conformance suite catches and
   reports a panic.
-- **Side channels:** none claimed for the hashes. The cipher's statement (no side-channel
-  resistance, and ADR 0016's reason) is #570's.
+- **Side channels: none claimed.** The hashes and RC4 index tables with secret-derived
+  values, and AES is table-based (S-box lookups indexed by key and data bytes) and so not
+  constant-time; the padding check returns as soon as a byte differs. This is accepted, not
+  overlooked (ADR 0016, Consequences; ADR 0022 point 4): the cipher works on a key derived from
+  the document password on the user's own machine, whoever holds the file can test passwords
+  offline at any speed, and a cache-timing attack needs code running next to ours, which ADR
+  0016 puts outside what we claim. Private-key operations never reach this code (PLAN §6.4).
+- **Key material:** the RC4 state and the AES key schedule have no `Debug` or `Clone`, live on
+  the stack of one call and are not wiped afterwards (not claimed, ADR 0022 point 3); the
+  output `Vec` is the caller's to overwrite.
 - **Self-check:**
   - Arithmetic on input- or caller-derived values: the byte count (`wrapping_add`, modulo
     2^128 by design), the buffer position (`saturating_add`, bounded by the block size), and
@@ -97,20 +169,42 @@ signatures). Callers map `BackendError` into their own errors (P2).
     127/128 bytes and every length from 0 to 300), multi-block input, uneven and empty updates,
     and a million bytes, so a wrong constant, rotation, word order, byte order, schedule or
     padding position fails. Not seen by any test: a hash that is slow (no timing test).
-  - Filters, gates, parsers: none added.
+  - Arithmetic in the cipher: the padded length (`checked_add`, an overflow is
+    `LimitExceeded("output")`), `len mod 16` (a constant divisor), RC4's and the key
+    schedule's indices (`wrapping_add` on `u8`, modulo 256 by definition) and the key
+    expansion's word index (`saturating_*`, bounded by 60). No product of input values.
+  - What broken cipher still passes? The suite's RC4 vectors (RFC 6229 up to offset 4080) and
+    SP 800-38A's CBC vectors, FIPS 197 Appendix C and the key-expansion words of Appendix A,
+    and every length 0 to 64 (AES) and 0 to 300 (RC4) against LibreSSL, so a wrong round
+    count, S-box entry, row shift, column mix, key-expansion step or chaining fails; RC4's key
+    schedule is checked against LibreSSL at every key length from 1 to 32 bytes and at 255 and
+    256, so a schedule that goes wrong at one PDF key length (5 to 16 bytes) fails; the
+    padding is pinned by the suite's explicit-padding answers and its bad-padding probes (also
+    after a full first block), and by `the_padding_check_accepts_exactly_pkcs7` (every tail
+    value 0 to 17, a wrong byte at each padding position). Not seen: timing (none claimed), an
+    AES key schedule that differs only for key lengths no test uses (none: the trait allows 16
+    and 32 only, both tested), and an RC4 schedule wrong only for a key length of 33 to 254
+    bytes (outside PDF's range; no deterministic test runs such a key: the round trips use 1, 5,
+    16 and 256 bytes, and only the fuzz target, whose header can select any length from 1 to
+    256, round-trips them).
+  - Filters, gates, parsers: the padding check (above: each byte of it has a should-reject
+    case and the valid paddings 1 to 16 a should-accept case) and the fuzz template's header
+    reader (tools/jpdf-testgen/src/crypto.rs, tested field by field, short input, exact
+    header and one byte past it).
 - **Supply chain:** nothing added; the feature has no dependency.
 
 ## Accessibility
 Not applicable.
 
 ## Platforms
-The same on every target (no platform code, no SIMD).
+The same on every target (no platform code, no SIMD, no AES instructions).
 
 ## Performance
 No budget of its own yet. The security handler's Algorithm 2.B (at least 64 rounds of
 SHA-256/384/512 over short inputs) and signature digests will be measured by the bench
 (specs/tooling/bench.md) once they use it. A million bytes through all five algorithms take
-under 0.4 s in the unoptimized test build.
+under 0.4 s in the unoptimized test build. The cipher is byte-wise (no T-tables) and not timed
+yet; the bench measures it once the security handler decrypts streams with it.
 
 ## Tests
 - `crates/jpdf-backends/src/crypto/tests.rs`:
@@ -152,4 +246,30 @@ under 0.4 s in the unoptimized test build.
   F and G and in SHA-1's and SHA-2's Ch the two terms are never both set, and in Maj either
   `^` turned into `|` still computes the majority (with Rust's precedence, `x | (y ^ z)` and
   `(x ^ y) | z`).
-- Fuzz: the target covering the hasher and the cipher is #570's.
+- `crates/jpdf-backends/src/crypto/cipher_tests.rs`:
+  - `passes_the_cipher_conformance_suite`: `jpdf_traits::conformance::crypto::run_cipher`
+    (RFC 6229, SP 800-38A F.2.1/F.2.2/F.2.5/F.2.6, PKCS #7 round trips 0 to 33 bytes and
+    explicit-padding answers, bad paddings, IV use, lengths, key lengths, output caps);
+  - `aes_matches_the_fips_197_examples`: Appendix C.1 and C.3, both directions;
+  - `the_key_expansion_matches_fips_197_appendix_a`: A.1's words 0–7 and 40–43, A.3's words
+    8–9, 12, 51–54 and 59, and no schedule for 0, 15, 17, 24, 31 or 33 bytes;
+  - `the_sboxes_are_fips_197s`: six S-box entries of FIPS 197 Figure 7, the inverse box for
+    all 256 bytes, and §4.2's two products;
+  - `every_length_matches_an_independent_implementation`: PKCS #7 encryption of 0 to 64 bytes
+    with AES-128 and AES-256 and RC4 of 0 to 300 bytes with a 5- and a 16-byte key, the SHA-256
+    of the concatenated outputs computed once with LibreSSL 3.3.6's `openssl enc` (`-rc4-40`
+    and `-rc4`, since `openssl enc -rc4` pads shorter keys to 16 bytes), and each decryption
+    back;
+  - `every_rc4_key_length_matches_an_independent_implementation`: RC4 with keys of 1 to 32,
+    255 and 256 bytes on 64 bytes, the SHA-256 of the outputs computed once with Ruby's
+    OpenSSL binding on LibreSSL 3.3.6 (`key_len` set per key);
+  - `rc4_key_length_boundaries` (1 and 256 bytes pass, 0 and 257 fail, the 256th key byte
+    counts), `the_output_limit_is_exact`, `errors_come_in_the_specified_order` (item 6's
+    order, with a zero cap so a check run late would show), `the_padding_check_accepts_exactly_pkcs7`,
+    `cbc_chains_each_block_to_the_previous` (a flipped ciphertext bit garbles its own block and
+    flips the same bit in the next).
+- `crates/jpdf-backends/tests/cipher_memory.rs`, `each_call_is_refused_one_byte_below_its_output`
+  (Limits, Cipher memory).
+- Fuzz: `backend_crypto` (specs/tooling/fuzz.md) covers the hasher and the cipher through the
+  `jpdf_testgen::crypto_from_fuzz_bytes` template; 60 s locally reached 811 edges in 74 085
+  runs with no crash.
