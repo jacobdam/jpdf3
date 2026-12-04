@@ -367,10 +367,199 @@ fn fifo_and_devices_exit_2_without_blocking() -> io::Result<()> {
         assert!(o.stdout.is_empty());
         assert_eq!(
             String::from_utf8_lossy(&o.stderr),
-            format!("jpdf-cli: cannot read {path}: not a regular file\n")
+            format!("jpdf-cli: cannot read {path:?}: not a regular file\n")
         );
     }
     std::fs::remove_file(&fifo)?;
     std::fs::remove_dir(&dir)?;
+    Ok(())
+}
+
+/// A character that ends a line or moves the cursor when stderr is shown.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Issue #557: every failure prints exactly one stderr line, even when the path or flag it
+/// names holds a line break. The user text is shown quoted, with the break escaped: a missing
+/// file, an unknown flag, and a directory (not a regular file), each with LF, CR and U+2028.
+#[cfg(unix)]
+#[test]
+fn user_text_with_a_line_break_stays_on_one_line() -> io::Result<()> {
+    let base = temp_file(b"")?;
+    std::fs::remove_file(&base)?;
+    let pdf = temp_file(&minimal_pdf(1))?;
+    let pdf = pdf.to_str().unwrap();
+    for brk in ["\n", "\r", "\u{2028}"] {
+        let shown = format!("{brk:?}");
+        let shown = shown.trim_matches('"');
+        let missing = base.with_extension(format!("no{brk}such"));
+        let missing = missing.to_str().unwrap();
+        let dir = base.with_extension(format!("d{brk}ir"));
+        std::fs::create_dir_all(&dir)?;
+        let dir = dir.to_str().unwrap();
+        let flag = format!("--foo{brk}bar");
+        let cases: [(&[&str], String); 3] = [
+            (
+                &["info", missing],
+                format!("jpdf-cli: cannot read {missing:?}: No such file or directory"),
+            ),
+            (
+                &["info", pdf, &flag],
+                format!("jpdf-cli: info: unknown flag \"--foo{shown}bar\""),
+            ),
+            (
+                &["info", dir],
+                format!("jpdf-cli: cannot read {dir:?}: not a regular file"),
+            ),
+        ];
+        for (args, want) in cases {
+            let o = cli(args)?;
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(code(&o), Some(2), "{args:?}: {err}");
+            assert!(o.stdout.is_empty(), "{args:?}");
+            assert!(want.contains(shown), "{want}");
+            assert!(!want.contains(brk), "{want}");
+            assert!(err.starts_with(&want), "{args:?}: {err:?} vs {want:?}");
+            let body = err.strip_suffix('\n').unwrap_or_else(|| panic!("{err:?}"));
+            assert!(!body.contains(breaks_a_line), "{args:?}: {err:?}");
+            // The missing-file line ends with the OS error text; the others are known in full.
+            if args.get(1) != Some(&missing) {
+                assert_eq!(body, want, "{args:?}");
+            }
+        }
+        std::fs::remove_dir(dir)?;
+    }
+    Ok(())
+}
+
+/// R1.1 of PR #737: a flag given as `--name=value` is an unknown flag, and its message names it
+/// only up to the `=`, so a password given that way never reaches stderr (P12). The near miss
+/// without `=` is still shown in full; a non-UTF-8 value after `=` is cut the same way.
+#[cfg(unix)]
+#[test]
+fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let pdf = temp_file(&minimal_pdf(1))?;
+    // The `=` inside the marker pins the cut at the first `=` (R2.2 of PR #737).
+    let marker = "hunter2=marker";
+    for (cmd, flag) in [
+        ("info", "password"),
+        ("encrypt", "user-password"),
+        ("encrypt", "owner-password"),
+        ("sign", "p12-password"),
+        ("sign", "p12"),
+        ("info", "out"),
+    ] {
+        let arg = format!("--{flag}={marker}");
+        let o = cli(&[cmd, pdf.to_str().unwrap(), &arg])?;
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(code(&o), Some(2), "{err}");
+        assert_eq!(
+            err,
+            format!("jpdf-cli: {cmd}: unknown flag \"--{flag}=…\"\n")
+        );
+        assert!(!err.contains(marker), "{err}");
+    }
+    // Before the command, it is an unknown command, named the same way (R2.1 of PR #737).
+    let arg = format!("--password={marker}");
+    let o = cli(&[&arg, "info", pdf.to_str().unwrap()])?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert!(
+        err.starts_with("jpdf-cli: unknown command \"--password=…\"; usage: "),
+        "{err}"
+    );
+    assert!(!err.contains(marker), "{err}");
+    // The same before the command for another flag and for a value that is not UTF-8 (S3.1 of
+    // PR #737).
+    let p12 = format!("--p12-password={marker}");
+    let user = format!("--user-password={marker}");
+    let owner = format!("--owner-password={marker}");
+    let mut bad_first = format!("--password={marker}").into_bytes();
+    bad_first.push(0xff);
+    for (first, cmd, name) in [
+        (OsStr::new(&p12), "sign", "--p12-password"),
+        (OsStr::new(&user), "encrypt", "--user-password"),
+        (OsStr::new(&owner), "encrypt", "--owner-password"),
+        (OsStr::from_bytes(&bad_first), "info", "--password"),
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+            .arg(first)
+            .arg(cmd)
+            .arg(&pdf)
+            .output()?;
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(code(&o), Some(2), "{err}");
+        assert!(o.stdout.is_empty(), "{o:?}");
+        assert_eq!(
+            err,
+            format!(
+                "jpdf-cli: unknown command \"{name}=…\"; usage: jpdf-cli <info|render|text|annotate|rewrite|encrypt|fill|redact|sign|verify-signatures> FILE [--flag VALUE]... (see ops/judge/CONTRACT.md)\n"
+            )
+        );
+    }
+    // A first argument without `--` is shown in full, `=` included.
+    let o = cli(&["in=fo", pdf.to_str().unwrap()])?;
+    assert!(
+        String::from_utf8_lossy(&o.stderr).starts_with("jpdf-cli: unknown command \"in=fo\"; "),
+        "{o:?}"
+    );
+    let o = cli(&["info", pdf.to_str().unwrap(), "--pass-word"])?;
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "jpdf-cli: info: unknown flag \"--pass-word\"\n"
+    );
+    // A byte that is not UTF-8 before the `=` stays escaped in the name (S2.1 of PR #737).
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(&pdf)
+        .arg(OsStr::from_bytes(b"--bad\xff=hunter2=marker"))
+        .output()?;
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "jpdf-cli: flag \"--bad\\xFF=…\" is not valid UTF-8\n"
+    );
+    let mut bad = b"--password=".to_vec();
+    bad.extend_from_slice(marker.as_bytes());
+    bad.push(0xff);
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(&pdf)
+        .arg(OsStr::from_bytes(&bad))
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert_eq!(err, "jpdf-cli: flag \"--password=…\" is not valid UTF-8\n");
+    std::fs::remove_file(&pdf)?;
+    Ok(())
+}
+
+/// S1.2 of PR #737: a path that is not UTF-8 is shown as Rust's `{:?}` shows it, the bad byte
+/// as `\xFF` (not a lossy U+FFFD), and on one line with a line break escaped next to it.
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_shown_escaped() -> io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let base = temp_file(b"")?;
+    std::fs::remove_file(&base)?;
+    let mut bytes = base.as_os_str().as_bytes().to_vec();
+    bytes.extend_from_slice(b".a\xff\nb");
+    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        .arg("info")
+        .arg(OsStr::from_bytes(&bytes))
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    let shown = format!("{:?}", base.as_os_str());
+    let shown = shown.strip_suffix('"').unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(
+        err,
+        format!(
+            "jpdf-cli: cannot read {shown}.a\\xFF\\nb\": No such file or directory (os error 2)\n"
+        )
+    );
     Ok(())
 }
