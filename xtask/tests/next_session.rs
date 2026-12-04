@@ -9311,14 +9311,53 @@ fn step8_close_term_a_cut_off_comment_list_is_held() {
     let n = |c: &[String]| close_pick(&notice("M0", at, c));
     assert_eq!(n(&filler(99)), "planner due");
     assert_eq!(n(&filler(100)), "idle");
-    // A counting `/approve` among them is not read either: the view may miss a later `/hold`.
-    let mut with_approve = filler(99);
-    with_approve.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
-    assert_eq!(n(&with_approve), "idle");
-    // Near misses: 99 comments with the `/approve` last (100 in all is cut off, so 98 + 1).
-    let mut approve_98 = filler(98);
-    approve_98.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
-    assert_eq!(n(&approve_98), "planner due");
+    // S2.3 (PR #785): held, not dropped: with an uncovered no-notice event (#301 closed after
+    // the record), 100 and 101 comments are still `idle` (a dropped notice would be due).
+    for k in [100, 101] {
+        let [i, o] = notice("M0", at, &filler(k));
+        assert_eq!(
+            close_pick(&[i, o, closed_301("M0", "2026-11-24T05:30:00Z")]),
+            "idle",
+            "{k}"
+        );
+    }
+    // S2.4 (PR #785): a counting `/approve` on a notice whose window is still open: read at
+    // 99 comments (98 + it: due, and it is the reason), not at 100 (99 + it: the view may
+    // miss a later `/hold`).
+    let open = "2026-11-24T01:00:00Z";
+    let approve = |k: usize| {
+        let mut c = filler(k);
+        c.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+        notice("M0", open, &c)
+    };
+    assert_eq!(close_pick(&approve(98)), "planner due");
+    let [i, o] = approve(98);
+    let out = close_out(&[i, o]);
+    assert!(
+        out.contains("the owner's /approve of 2026-11-24T05:30:00Z on close notice #900 counts"),
+        "{out}"
+    );
+    assert_eq!(close_pick(&approve(99)), "idle");
+    // Near miss of the reason: the open window alone at 99 comments is `idle`.
+    assert_eq!(close_pick(&notice("M0", open, &filler(99))), "idle");
+    // S2.1 (PR #785): a bad `createdAt` exits 1 whether or not the notice is cut off.
+    for k in [99, 100] {
+        let [i, o] = notice("M0", "2026-11-23T25:30:00Z", &filler(k));
+        let all = [
+            i,
+            o,
+            set(
+                "records.txt",
+                format!(
+                    "{}{}",
+                    base_records(),
+                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+                ),
+            ),
+        ];
+        let code = run_with(&all).unwrap().status.code();
+        assert_eq!(code, Some(1), "{k}");
+    }
     // Another owner issue with 100 comments doesn't stop the notice.
     let [i, _] = notice("M0", at, &[]);
     let other = format!(

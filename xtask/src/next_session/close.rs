@@ -211,11 +211,16 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
     // 100 comments isn't read, and anyone can comment on a public issue to push it there. It
     // has no event, as under a standing `/hold` (fail closed; Limits).
     let cut_off = notice.is_some_and(|n| owners.iter().any(|(m, cut)| *m == n.number && *cut));
-    let event: Option<(i64, String)> = match notice {
-        Some(_) if cut_off => None,
-        Some(n) => {
-            let created = secs(&n.created)
-                .ok_or_else(|| format!("issues.json: createdAt {:?}", n.created))?;
+    // The notice's `createdAt` is checked whether or not it is cut off (S2.1, PR #785).
+    let created = match notice {
+        Some(n) => Some(
+            secs(&n.created).ok_or_else(|| format!("issues.json: createdAt {:?}", n.created))?,
+        ),
+        None => None,
+    };
+    let event: Option<(i64, String)> = match (notice, created) {
+        (Some(_), _) if cut_off => None,
+        (Some(n), Some(created)) => {
             // Newest last: by time, a tie keeps list order (the later wins).
             let mut own: Vec<(i64, Cmd)> = cmds
                 .iter()
@@ -258,7 +263,7 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
                     }),
             }
         }
-        None => {
+        _ => {
             let doc = format!("docs/milestones/{}.md", m.to_ascii_lowercase());
             let mut events: Vec<(i64, String)> = Vec::new();
             for (n, mm, at) in inp.closes {
