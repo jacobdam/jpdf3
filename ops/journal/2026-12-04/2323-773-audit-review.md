@@ -1,0 +1,9 @@
+## 23:23 UTC PR #773 Audit 0008 review rounds (resumed from the 22:08 session)
+- Session: worker own-pr #773
+- Picked: rule c because PR #773 (audit 0008, #772) had no `ai-review` result on its head; the 22:08 session (`audit due`) had pushed docs/audits/0008.md and the round 1 brief, then ended before round 1 with no driver process left running and its journal draft uncommitted (placeholders for Result and Cost)
+- Did: the 22:08 session's work, from its uncommitted draft: filed and claimed #772, PR #773; security, product-code and xtask-code reviewers plus Codex on the security brief, all reports and the findings-to-issues map posted on PR #773; new issues #774 (sev:high, M1), #775 to #783; comments on #217, #514, #751, #759, #774, #776; `owner-todo` off #708; #562 closed; asked the Planner to pull #745 into M1; cargo mutants; docs/audits/0008.md; one pending lesson moved into ops/LESSONS.md. This session: review rounds 1 to 3 on PR #773. Round 1 fixes: Codex severity counts, the test-run sentence (test-unlock.py 31/45, lexer-strip timed runs), filed #784 (CX.4, security, sev:medium, M10), stated the sev:low filing gap, `(codex)` comments on #774 and #776–#783, PR description. Round 2: R1.3's dispute (AS.2 stays medium) was rejected, so #217 was regraded sev:medium → sev:high and moved M10 → M1 with a comment (rule d now has #217 and #774); AS.10's grade; #784's title. Did not move the pending lessons 2026-11-30-0409 and 2026-12-04-2038: PR #768 already deletes them. The 22:08 session's draft journal was left out (it was incomplete); this entry records its work.
+- Result: `ai-review` success posted on this commit, auto-merge on
+- Cost: about 35% of the context; review rounds 3/4; regraded 0, disputes 1 (R1.3, rejected by the next reviewer); deferred: none (R1.4 filed as #784, a security finding)
+- Codex: skipped (the PR changes docs/ and ops/ only; Codex ran in the audit itself: ok, B/M/m/n = 4/9/1/0)
+- Lesson: none
+- Ignored: none
