@@ -20,9 +20,13 @@ is wrong, it writes `ops/proposals/<topic>.md` and keeps following the rule.
 
 ## 2. Security
 3. **No `unsafe`.** Every first-party crate root has `#![forbid(unsafe_code)]`. Never remove it;
-   never write `unsafe` for any reason. Sole exception: crates under `bindings/` may lower
+   never write `unsafe` for any reason. Two sole exceptions: crates under `bindings/` may lower
    `unsafe_code` to `deny`/`allow` because UniFFI/wasm-bindgen emit unsafe glue; hand-written
-   `unsafe` is still banned there (the judge scans every `.rs` file).
+   `unsafe` is still banned there (the judge scans every `.rs` file). And `crates/jpdf-alloc`
+   lowers it to `deny` so that its file `src/sys.rs` can hold the global allocator's counter
+   (ADR 0017): a `GlobalAlloc` that forwards to `std::alloc::System`, at most 150 lines of code,
+   no FFI and no other unsafe code. That file is protected and only the owner writes it; rule 8
+   is about third-party crates and doesn't count it.
 4. **Security beats performance.** Never remove or raise a `Limits` check, skip validation,
    or weaken the trust boundary for speed.
 5. **All input is hostile:** PDF bytes and every value from Swift/JS/native code. Validate in
@@ -52,6 +56,7 @@ is wrong, it writes `ops/proposals/<topic>.md` and keeps following the rule.
     /ops/driver/**     /deny.toml          /supply-chain/**     /clippy.toml
     /.cargo/**         /.config/nextest.toml   /ops/rulesets/**
     /.claude/settings.json                 /.claude/hooks/**
+    /crates/jpdf-alloc/src/sys.rs
     ```
     Also never create or edit `.claude/settings.local.json` or anything under `~/.claude/`.
     (`rust-toolchain.toml` is **not** protected; it must name an exact stable version, which the judge checks.)

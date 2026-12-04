@@ -277,6 +277,7 @@ files, keyboard shortcuts, drag & drop). Each gap becomes a new journey plus a `
 /ops/rulesets/**          /supply-chain/**              /clippy.toml
 /.cargo/**                /.config/nextest.toml         /.claude/settings.json
 /.claude/hooks/**
+/crates/jpdf-alloc/src/sys.rs
 ```
 The agent never edits these. It writes `ops/proposals/<topic>.md` instead and keeps
 working under the current rules. `rust-toolchain.toml` is deliberately **not** protected,

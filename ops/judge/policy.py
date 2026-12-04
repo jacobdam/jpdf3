@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 SKIP_DIRS = {"target", ".git", "node_modules", "dist", "build", "DerivedData", ".build", "worktrees"}
 REQUIRED_CLIPPY = ["unwrap_used", "expect_used", "panic", "indexing_slicing", "unimplemented", "todo",
                    "unreachable", "dbg_macro", "exit", "mem_forget", "cast_possible_truncation",
-                   "cast_sign_loss", "cast_possible_wrap"]
+                   "cast_sign_loss", "cast_possible_wrap", "arithmetic_side_effects"]
 DENIED = ["unsafe_code", *REQUIRED_CLIPPY]
 SPEC_SECTIONS = ["Persistence", "Undo", "Errors", "Limits", "Security", "Accessibility", "Platforms", "Performance"]
 REPO = "jacobdam/jpdf3"
@@ -32,6 +32,38 @@ _ALLOW = re.compile(r"\b(allow|expect|warn)\s*\(([^)]*)\)")
 _IGNORE = re.compile(r"#\[ignore\b(?:\s*=\s*\"([^\"]*)\")?")
 _SWIFT_BAD = re.compile(r"\b(Unsafe[A-Z]\w*|withUnsafe\w*|unsafeBitCast|unsafeDowncast|Unmanaged|assumingMemoryBound)\b")
 _TS_BAD = re.compile(r"\beval\s*\(|\bnew\s+Function\s*\(|dangerouslySetInnerHTML|\.innerHTML\s*=|\.outerHTML\s*=|document\.write\s*\(")
+
+# CONSTITUTION 3's allocator exception (ops/proposals/allocator-exception.md, ADR 0017 §1): the
+# one file of hand-written `unsafe`, accepted only while protected.txt lists it, in the forms
+# _ALLOC_OK allows, with none of _ALLOC_BAD and at most ALLOC_MAX_LINES lines of code.
+ALLOC_PKG = "crates/jpdf-alloc/Cargo.toml"
+ALLOC_LIB = "crates/jpdf-alloc/src/lib.rs"
+ALLOC_UNSAFE = "crates/jpdf-alloc/src/sys.rs"
+ALLOC_MAX_LINES = 150
+# Rust's whitespace (Pattern_White_Space; Python's \s lacks its U+200E and U+200F), and a comment,
+# which strip_rust blanks, may stand before a macro's bang (#632 CX.8). A macro renamed with
+# `use ... as` is invoked by another name, but the `use` names it, so the bare words of `asm`,
+# `global_asm` and the `include` macros are banned too (`macro_rules` can't be renamed); a false
+# positive costs little in the one file this checks.
+_ALLOC_WS = "[\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029]*"
+_ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
+                        rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
+                        r"|\b(?:global_)?asm\b|\binclude(?:_str|_bytes)?\b")
+# Each `unsafe` there starts one of: the impl, an `unsafe fn` named like one of its methods, or a
+# block that only passes plain variables to one of those methods of `System`.
+_ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
+_ALLOC_OK = re.compile(rf"unsafe\s+impl\s+GlobalAlloc\s+for\s+CappedAlloc\s*\{{|unsafe\s+fn\s+{_ALLOC_METHOD}\s*\("
+                       rf"|unsafe\s*\{{\s*System\s*\.\s*{_ALLOC_METHOD}\s*\(\s*\w+(?:\s*,\s*\w+)*\s*,?\s*\)\s*\}}")
+# The rest of the crate is kept safe by the compiler, not by a text scan: lib.rs (the one scope
+# that only denies unsafe_code) is fixed code that mounts sys.rs and safe.rs, and every other .rs
+# file in the crate starts with #![forbid(unsafe_code)], which no allow inside it can lift.
+ALLOC_DIR = "crates/jpdf-alloc"
+ALLOC_DENY = "#![deny(unsafe_code)]"
+ALLOC_FORBID = "#![forbid(unsafe_code)]"
+ALLOC_SAFE = "crates/jpdf-alloc/src/safe.rs"
+ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
+_ALLOC_REEXPORT = re.compile(r"pub use safe::[\w:{}, *]+;")
 
 
 # One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
@@ -266,9 +298,22 @@ def check_packages(root: Path, wlints: dict, r: Report):
         pdir = man.parent
         in_fuzz = rel.startswith("fuzz/")
         in_bindings = rel.startswith("bindings/")
+        in_alloc = rel == ALLOC_PKG
         lints = t.get("lints")
         if in_fuzz:
             pass  # cargo-fuzz crate: not a workspace member; source scan still applies
+        elif in_alloc:
+            # CONSTITUTION 3: unsafe_code lowered to exactly "deny", so that only sys.rs can allow it.
+            want = json.loads(json.dumps(wlints))
+            got = json.loads(json.dumps(lints if isinstance(lints, dict) else {}))
+            uc = got.get("rust", {}).pop("unsafe_code", None)
+            want.get("rust", {}).pop("unsafe_code", None)
+            if uc != "deny" or got != want:
+                r.add(f"{rel}: jpdf-alloc lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
+            targets = [t.get("lib", {}), *(x for k in ("bin", "test", "example", "bench") for x in t.get(k, []))]
+            if "build" in t["package"] or (pdir / "build.rs").exists() or "proc-macro" in t.get("lib", {}) \
+                    or any(not isinstance(x, dict) or "path" in x for x in targets):
+                r.add(f"{rel}: jpdf-alloc has no build script, no proc-macro and no target `path`")
         elif in_bindings and lints and lints != {"workspace": True}:
             # Binding generators emit unsafe glue; only unsafe_code may be lowered to deny/allow.
             want = json.loads(json.dumps(wlints))
@@ -283,8 +328,10 @@ def check_packages(root: Path, wlints: dict, r: Report):
             continue
         roots = [pdir / "src/lib.rs", pdir / "src/main.rs", *sorted((pdir / "src/bin").glob("*.rs"))]
         for cr in roots:
-            if cr.exists() and "#![forbid(unsafe_code)]" not in cr.read_text():
-                r.add(f"{cr.relative_to(root)}: missing #![forbid(unsafe_code)]")
+            attr = ALLOC_DENY if cr.relative_to(root).as_posix() == ALLOC_LIB and in_alloc \
+                else "#![forbid(unsafe_code)]"
+            if cr.exists() and attr not in cr.read_text():
+                r.add(f"{cr.relative_to(root)}: missing {attr}")
 
 
 def issue_open(n: int) -> bool | None:
@@ -304,14 +351,18 @@ def check_sources(root: Path, r: Report):
     for f in walk(root, (".rs",)):
         rel = f.relative_to(root).as_posix()
         src = read_rust(f)
+        alloc = rel == ALLOC_UNSAFE and is_protected(rel, protected_list())
+        if alloc:
+            check_alloc_unsafe(src, r)
         seen: set[str] = set()
         for code in rust_views(src):
             for i, line in enumerate(code.split("\n"), 1):  # rustc counts lines at LF only
                 msgs = []
-                if _UNSAFE.search(line):
+                if _UNSAFE.search(line) and not alloc:
                     msgs.append(f"{rel}:{i}: `unsafe` is forbidden in first-party code")
                 for m in _ALLOW.finditer(line):
-                    bad = [n for n in re.findall(r"[a-z_]+", m.group(2)) if n in DENIED]
+                    bad = [n for n in re.findall(r"[a-z_]+", m.group(2))
+                           if n in DENIED and not (alloc and n == "unsafe_code")]
                     if bad:
                         msgs.append(f"{rel}:{i}: relaxing denied lint(s) {bad}")
                 for msg in msgs:
@@ -336,6 +387,73 @@ def check_sources(root: Path, r: Report):
         for i, line in enumerate(f.read_text("utf-8", "replace").splitlines(), 1):
             if _TS_BAD.search(line):
                 r.add(f"{f.relative_to(root)}:{i}: forbidden web API (eval/innerHTML/dangerouslySetInnerHTML)")
+
+
+def check_alloc_unsafe(src: str, r: Report) -> None:
+    """The allocator exception's file (CONSTITUTION 3) holds a `GlobalAlloc` over `System` and its
+    counters only: every `unsafe` in one of the _ALLOC_OK forms; no FFI, linker attributes, code
+    inclusion, macros or modules; at most ALLOC_MAX_LINES non-blank lines of code. It reads every
+    view rust_views gives (strip_rust keeps line breaks, so line numbers and the cap count real
+    lines; lines end at LF only, as rustc counts them) and reports each finding once."""
+    msgs: list[str] = []
+    most = 0
+    for code in rust_views(src):
+        lines = code.split("\n")
+        for m in _ALLOC_BAD.finditer(code):  # the whole text: a token may span lines (`include\n!`)
+            i = code.count("\n", 0, m.start()) + 1
+            token = " ".join(m.group(0).split())
+            msgs.append(f"{ALLOC_UNSAFE}:{i}: `{token}` is not allowed in the allocator exception")
+        for m in _UNSAFE.finditer(code):
+            if not _ALLOC_OK.match(code, m.start()):
+                i = code.count("\n", 0, m.start()) + 1
+                msgs.append(f"{ALLOC_UNSAFE}:{i}: `unsafe` here is not the GlobalAlloc impl, one of its "
+                            f"methods, or a block forwarding to System")
+        if len(re.findall(r"\bunsafe\s+impl\b", code)) > 1:
+            msgs.append(f"{ALLOC_UNSAFE}: more than one `unsafe impl`")
+        most = max(most, sum(1 for line in lines if line.strip()))
+    if most > ALLOC_MAX_LINES:
+        msgs.append(f"{ALLOC_UNSAFE}: {most} lines of code, over the allocator exception's {ALLOC_MAX_LINES}")
+    for msg in dict.fromkeys(msgs):
+        r.add(msg)
+
+
+def code_lines(text: str) -> list[str]:
+    """The stripped lines of `text` that are neither blank nor `//` comments. Lines end at "\n" only,
+    as a Rust `//` comment does: splitlines() also breaks at \r, \f, U+2028 and others, which would
+    let a comment hide the line after the separator from rustc but not from this check."""
+    return [line.strip() for line in text.split("\n") if line.strip() and not line.strip().startswith("//")]
+
+
+def check_alloc_crate(root: Path, r: Report) -> None:
+    """crates/jpdf-alloc only denies unsafe_code, so everything in it but sys.rs must sit under a
+    forbid: lib.rs's code is exactly ALLOC_LIB_CODE plus `pub use safe::...;` re-exports;
+    src/safe.rs exists (not src/safe/mod.rs); every other .rs file in the crate, in any directory
+    but the crate's own target/, starts with #![forbid(unsafe_code)] (after `//` comment lines);
+    no symlinks."""
+    top = root / ALLOC_DIR
+    if not top.exists():
+        return
+    lib = root / ALLOC_LIB
+    code = code_lines(lib.read_bytes().decode("utf-8", "replace")) if lib.is_file() and not lib.is_symlink() else []
+    n = len(ALLOC_LIB_CODE)
+    if code[:n] != ALLOC_LIB_CODE or not all(_ALLOC_REEXPORT.fullmatch(line) for line in code[n:]):
+        r.add(f"{ALLOC_LIB}: its code must be exactly {' '.join(ALLOC_LIB_CODE)} and then only "
+              f"`pub use safe::...;` lines")
+    if not (root / ALLOC_SAFE).is_file() or (top / "src/safe/mod.rs").exists():
+        r.add(f"{ALLOC_SAFE}: must exist, and src/safe/mod.rs must not")
+    for dp, dns, fns in os.walk(top):
+        if Path(dp) == top:
+            dns[:] = [d for d in dns if d != "target"]
+        for name in [*dns, *fns]:
+            p = Path(dp) / name
+            rel = p.relative_to(root).as_posix()
+            if p.is_symlink():
+                r.add(f"{rel}: symlinks are not allowed in {ALLOC_DIR}")
+                continue
+            if name in fns and name.endswith(".rs") and rel not in (ALLOC_LIB, ALLOC_UNSAFE):
+                first = next(iter(code_lines(p.read_bytes().decode("utf-8", "replace"))), "")
+                if first != ALLOC_FORBID:
+                    r.add(f"{rel}: must start with {ALLOC_FORBID} (after `//` comment lines)")
 
 
 def check_specs(root: Path, r: Report):
@@ -532,6 +650,7 @@ def main():
     wl = check_workspace(a.root, r)
     check_packages(a.root, wl, r)
     check_sources(a.root, r)
+    check_alloc_crate(a.root, r)
     check_specs(a.root, r)
     check_supply_chain(a.root, r)
     if a.deps:
