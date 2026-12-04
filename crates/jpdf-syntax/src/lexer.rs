@@ -97,7 +97,16 @@ impl LexBudget {
     }
 
     fn charge_one(&self) {
-        self.used.set(self.used.get().saturating_add(1));
+        self.charge(1);
+    }
+
+    fn charge(&self, n: usize) {
+        self.used.set(self.used.get().saturating_add(n));
+    }
+
+    /// Bytes that may still be charged before `check` fails.
+    fn remaining(&self) -> usize {
+        self.max.saturating_sub(self.used.get())
     }
 
     fn check(&self) -> Result<(), SyntaxError> {
@@ -249,6 +258,106 @@ impl<'a, 'b> Lexer<'a, 'b> {
             self.check()?;
         }
         Ok(self.data.get(start..self.pos))
+    }
+
+    /// Moves to `pos` without charging the bytes in between: stream data is skipped, not lexed
+    /// (specs/core/streams.md). Callers pass a position inside the data or its end.
+    pub(crate) fn seek(&mut self, pos: usize) {
+        self.pos = pos.min(self.data.len());
+    }
+
+    /// If the next token (after white space and comments) is exactly the keyword `kw`, steps
+    /// over it and returns true. Otherwise returns false and moves back to where it started;
+    /// the bytes looked at stay charged. At most `kw.len() + 1` bytes of a token are read, so a
+    /// long token is not scanned (#113).
+    pub(crate) fn eat_keyword(&mut self, kw: &[u8]) -> Result<bool, SyntaxError> {
+        let save = self.pos;
+        self.skip_whitespace_and_comments()?;
+        if self.short_regular_run(kw.len())? == Some(kw) {
+            self.check()?;
+            return Ok(true);
+        }
+        self.pos = save;
+        self.check()?;
+        Ok(false)
+    }
+
+    /// ISO 32000-2 §7.3.8.1: after `stream`, an end-of-line marker (CRLF or LF) before the data.
+    /// Read leniently (specs/core/streams.md): spaces before it are skipped, a lone CR counts as
+    /// one, and with none the data starts right here.
+    pub(crate) fn skip_stream_eol(&mut self) -> Result<(), SyntaxError> {
+        while self.peek() == Some(b' ') {
+            self.bump();
+            self.check()?;
+        }
+        match self.peek() {
+            Some(b'\r') => {
+                self.bump();
+                if self.peek() == Some(b'\n') {
+                    self.bump();
+                }
+            }
+            Some(b'\n') => self.bump(),
+            _ => {}
+        }
+        self.check()
+    }
+
+    /// Steps over white space (Table 1), not comments: between stream data and `endstream`.
+    pub(crate) fn skip_whitespace(&mut self) -> Result<(), SyntaxError> {
+        while self.peek().is_some_and(is_whitespace) {
+            self.bump();
+            self.check()?;
+        }
+        self.check()
+    }
+
+    /// If the input continues with the bytes `lit` (whatever follows them), steps over them and
+    /// returns true; otherwise charges nothing and returns false.
+    pub(crate) fn eat_literal(&mut self, lit: &[u8]) -> Result<bool, SyntaxError> {
+        if !self
+            .data
+            .get(self.pos..)
+            .is_some_and(|rest| rest.starts_with(lit))
+        {
+            return Ok(false);
+        }
+        self.budget.charge(lit.len());
+        self.pos = self.pos.saturating_add(lit.len());
+        self.check()?;
+        Ok(true)
+    }
+
+    /// Searches forward for the bytes `needle`. Found: charges every byte up to the needle's
+    /// end, moves there and returns where the needle starts. The search never reads past what
+    /// the lexing budget has left: a needle that doesn't end within it fails with the budget's
+    /// `LimitExceeded`, so a remaining budget of exactly the bytes up to the needle's end
+    /// passes. Not found before the end of input (within the budget): charges the bytes
+    /// searched and returns `None`, the position unchanged.
+    pub(crate) fn find(&mut self, needle: &[u8]) -> Result<Option<usize>, SyntaxError> {
+        if needle.is_empty() {
+            return Ok(Some(self.pos));
+        }
+        let rest = self.data.get(self.pos..).unwrap_or_default();
+        let room = self.budget.remaining();
+        let window = rest.get(..room).unwrap_or(rest);
+        if let Some(at) = window.windows(needle.len()).position(|w| w == needle) {
+            let scanned = at.saturating_add(needle.len());
+            let start = self.pos.saturating_add(at);
+            self.budget.charge(scanned);
+            self.pos = self.pos.saturating_add(scanned);
+            self.check()?;
+            return Ok(Some(start));
+        }
+        if window.len() < rest.len() {
+            // The budget ran out before the end of input: one byte past it is spent, so the
+            // check fails.
+            self.budget.charge(window.len().saturating_add(1));
+        } else {
+            self.budget.charge(window.len());
+        }
+        self.check()?;
+        Ok(None)
     }
 
     /// After an integer: if `gen R` follows (ISO 32000-2 §7.3.10), consumes it and returns the

@@ -1,5 +1,6 @@
 //! `XrefDocument::parse`, then `resolve` on every object number the xref table could name and
-//! on the trailer's `/Root`, in file order and again (re-reads must be safe).
+//! on the trailer's `/Root`, in file order and again (re-reads must be safe), and
+//! `stream_data` on every stream that resolves.
 //! Spec: specs/tooling/fuzz.md.
 #![no_main]
 #![forbid(unsafe_code)]
@@ -21,7 +22,11 @@ fuzz_target!(|data: &[u8]| {
         }
         for _pass in 0..2 {
             for num in 0..MAX_NUM {
-                let _ = doc.resolve(ObjRef { num, generation: 0 });
+                if let Ok(value) = doc.resolve(ObjRef { num, generation: 0 })
+                    && let Some(stream) = value.as_stream()
+                {
+                    let _ = doc.stream_data(stream);
+                }
             }
         }
     }

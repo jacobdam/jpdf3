@@ -12,6 +12,9 @@ mod budget;
 mod error;
 mod lexer;
 mod object;
+mod stream;
+#[cfg(test)]
+mod stream_tests;
 mod xref;
 
 pub use budget::{
@@ -20,5 +23,5 @@ pub use budget::{
 };
 pub use error::SyntaxError;
 pub use jpdf_traits::Limits;
-pub use object::{Dict, ObjRef, Object};
+pub use object::{Dict, ObjRef, Object, Stream};
 pub use xref::XrefDocument;

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token};
-use crate::object::{Dict, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object, Stream};
+use crate::stream;
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
 /// in the last lines; real files often carry trailing junk, so read leniently.
@@ -149,24 +150,47 @@ impl<'a> XrefDocument<'a> {
         if let Some(cached) = self.cache.borrow().get(&r) {
             return Ok(Arc::clone(cached));
         }
+        let Some(offset) = self.offset_of(r) else {
+            return Ok(Arc::new(Object::Null));
+        };
+        let mut p = self.open_object(r, offset)?;
+        // `endobj` is not required: the value, and the body of a stream, is all we need.
+        let value = match p.parse_object()? {
+            // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
+            Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
+                let length = stream::length_of(&dict, |l| self.indirect_length(l, r))?;
+                let data = stream::read_body(&mut p.lexer, self.data, length)?;
+                Object::Stream(Box::new(Stream { dict, data }))
+            }
+            value => value,
+        };
+        let value = Arc::new(value);
+        self.finish(r, offset, p.lexer.pos(), &value)?;
+        Ok(value)
+    }
+
+    /// The raw (still encoded) data of a stream this document returned: the bytes of the file
+    /// in `stream.data`. A stream from another document gives whatever bytes of this file lie
+    /// in that range (empty when it is out of bounds), never a panic.
+    pub fn stream_data(&self, stream: &Stream) -> &'a [u8] {
+        self.data.get(stream.data.clone()).unwrap_or_default()
+    }
+
+    /// The offset of `r`'s entry, if it is in use with `r`'s generation. Otherwise `r` is the
+    /// null object (ISO 32000-2 §7.3.10: a reference to a free or missing object).
+    fn offset_of(&self, r: ObjRef) -> Option<usize> {
         let entry = self
             .entries
             .binary_search_by_key(&r.num, |e| e.num)
             .ok()
-            .and_then(|i| self.entries.get(i));
-        let Some(&Entry {
-            offset,
-            generation,
-            in_use: true,
-            ..
-        }) = entry
-        else {
-            return Ok(Arc::new(Object::Null));
-        };
-        if generation != r.generation {
-            return Ok(Arc::new(Object::Null));
-        }
-        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+            .and_then(|i| self.entries.get(i))?;
+        (entry.in_use && entry.generation == r.generation)
+            .then(|| usize::try_from(entry.offset).unwrap_or(usize::MAX))
+    }
+
+    /// Checks that no parsed object covers `offset` and reads the `N G obj` header there; the
+    /// returned parser stands before the object's value.
+    fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
         self.check_no_overlap(offset, None)?;
         let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
         let header = (
@@ -179,14 +203,58 @@ impl<'a> XrefDocument<'a> {
                 if n == i64::from(r.num) && g == i64::from(r.generation) => {}
             _ => return Err(malformed("object header does not match xref", offset)),
         }
-        // `endobj` (or `stream`) is not required: the value is all we need.
-        let value = p.parse_object()?;
-        let end = p.lexer.pos();
+        Ok(p)
+    }
+
+    /// Records the span `offset..end` of the object `r` just parsed, and caches it.
+    fn finish(
+        &self,
+        r: ObjRef,
+        offset: usize,
+        end: usize,
+        value: &Arc<Object>,
+    ) -> Result<(), SyntaxError> {
         self.check_no_overlap(offset, Some(end))?;
         self.spans.borrow_mut().insert(offset, end);
-        let value = Arc::new(value);
-        self.remember(r, &value);
-        Ok(value)
+        self.remember(r, value);
+        Ok(())
+    }
+
+    /// The value of the indirect `/Length` `l` of the stream object `stream` (ISO 32000-2
+    /// §7.3.8.2). Only an integer is usable. The object's value is parsed without looking for
+    /// a stream body after it, so reading a length never reads another stream, and a length
+    /// that is the stream itself, or a stream whose length leads back to it, can't recurse
+    /// (specs/core/streams.md). An integer is recorded and cached as `resolve` does; any other
+    /// value is neither (it may be a stream's dictionary, whose full resolve comes later). A
+    /// `Malformed` object is unusable, so the stream's length is recovered; a limit is final.
+    fn indirect_length(&self, l: ObjRef, stream: ObjRef) -> Result<stream::Length, SyntaxError> {
+        let unusable = Ok(stream::Length::Unusable);
+        if l == stream {
+            return unusable;
+        }
+        if let Some(cached) = self.cache.borrow().get(&l) {
+            return Ok(cached
+                .as_integer()
+                .map_or(stream::Length::Unusable, stream::Length::Value));
+        }
+        let Some(offset) = self.offset_of(l) else {
+            return unusable;
+        };
+        let read = self.open_object(l, offset).and_then(|mut p| {
+            let value = p.parse_object()?;
+            Ok((value, p.lexer.pos()))
+        });
+        match read {
+            Ok((Object::Integer(n), end)) => {
+                match self.finish(l, offset, end, &Arc::new(Object::Integer(n))) {
+                    Ok(()) => Ok(stream::Length::Value(n)),
+                    Err(SyntaxError::Malformed { .. }) => unusable,
+                    Err(e) => Err(e),
+                }
+            }
+            Ok(_) | Err(SyntaxError::Malformed { .. }) => unusable,
+            Err(e) => Err(e),
+        }
     }
 
     /// Caches `value` if it fits in what is left of the retained-bytes budget; otherwise leaves
@@ -244,17 +312,26 @@ fn heap_bytes(o: &Object) -> u64 {
             alloc_bytes(size_u64(items.capacity()).saturating_mul(size_u64(size_of::<Object>()))),
             |sum, item| sum.saturating_add(heap_bytes(item)),
         ),
-        Object::Dict(d) => d.0.iter().fold(
-            alloc_bytes(
-                size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
-            ),
-            |sum, (k, v)| {
-                sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
-                    .saturating_add(heap_bytes(v))
-            },
-        ),
+        Object::Dict(d) => dict_heap_bytes(d),
+        Object::Stream(s) => {
+            alloc_bytes(size_u64(size_of::<Stream>())).saturating_add(dict_heap_bytes(&s.dict))
+        }
         Object::Null | Object::Bool(_) | Object::Integer(_) | Object::Real(_) | Object::Ref(_) => 0,
     }
+}
+
+/// Heap bytes owned by a dictionary: its entry buffer, keys and values. The data of a stream
+/// is a range of the file, not owned.
+fn dict_heap_bytes(d: &Dict) -> u64 {
+    d.0.iter().fold(
+        alloc_bytes(
+            size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
+        ),
+        |sum, (k, v)| {
+            sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
+                .saturating_add(heap_bytes(v))
+        },
+    )
 }
 
 fn size_u64(n: usize) -> u64 {
@@ -1002,6 +1079,17 @@ mod tests {
         // 2 slots (112 bytes, a 128-byte chunk), key K (32), a 1-slot array (32 bytes, a
         // 48-byte chunk), its string (32), key LL (32).
         assert_eq!(retained_cost(&dict), base + 128 + 32 + 48 + 32 + 32);
+        // A stream: its box (a 24-byte dictionary and a 16-byte range, a 48-byte chunk) and the
+        // same dictionary's buffers. The data is a range of the file, not owned.
+        let Some(d) = dict.as_dict().cloned() else {
+            panic!("a dictionary")
+        };
+        assert_eq!(size_of::<Stream>(), 40);
+        let stream = Object::Stream(Box::new(Stream {
+            dict: d,
+            data: 0..1_000_000,
+        }));
+        assert_eq!(retained_cost(&stream), base + 48 + 128 + 32 + 48 + 32 + 32);
 
         // Spare capacity counts everywhere: the dictionary buffer, keys and names (the parser
         // grows them by pushing, so real ones usually have some).
