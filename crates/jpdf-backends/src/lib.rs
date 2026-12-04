@@ -3,8 +3,13 @@
 //! `jpdf_traits::conformance` suite in its own tests.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "own-crypto")]
+mod crypto;
 #[cfg(feature = "miniz-oxide")]
 mod flate;
+
+#[cfg(feature = "own-crypto")]
+pub use crypto::OwnCrypto;
 
 #[cfg(feature = "miniz-oxide")]
 pub use flate::MinizFlate;
