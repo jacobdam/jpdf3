@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Fake {
     counted: AtomicUsize,
-    /// Reads of `counted`: `jpdf-mem` reads the gauge on every admission, so a call that
-    /// admits nothing leaves this unchanged.
+    /// Reads of `counted`: `jpdf-mem` reads the gauge on every admission attempt, granted or
+    /// refused, so a call that never attempts one leaves this unchanged.
     reads: AtomicUsize,
 }
 
