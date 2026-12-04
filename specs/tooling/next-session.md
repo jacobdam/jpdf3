@@ -960,12 +960,12 @@ never 2 (no command ran).
   by another session), a milestone the owner asked to close only on `/approve` in a comment
   (TICK §9 step 4; only `M4` is known here: its window's end picks one Planner run, which
   reads the ask and leaves the notice), and a nightly older than `runs.json`'s 20 newest runs.
+  `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
+  missed, which costs at most the wait for step 11's daily run.
   A close notice with 100 comments or more (`gh issue list --json comments` returns the first
   100) never makes the term hold, whatever its window or commands: a notice spammed that far
   waits for the owner (it carries `owner-todo`), who closes it and asks for a new one, or has
   the Planner run by hand; the Planner reads every comment itself (TICK §9 step 4).
-  `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
-  missed, which costs at most the wait for step 11's daily run.
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
   feed comment and in practice one or two a run (an owner item on an issue labeled
   `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
@@ -1151,10 +1151,11 @@ never 2 (no command ran).
   (a no-change session counted as died midway, or the reverse) and changes no pick.
 - **The close term** (#526) reads a notice only when its body is tagged and `owner-open.json`
   lists it (the shared account wrote it, #774), and owner commands only from `jacobdam`; an
-  outsider's issue with the notice's title, tagged or not and of any number, and an
-  outsider's `/approve` change nothing; outsiders' comments that fill the first 100 of a
-  notice's comments (pushing an owner `/hold` out of `gh issue list`'s view) stop its close
-  term instead of opening it (PR #785) (before #774 a stranger's tagged, lower-numbered issue
+  outsider's issue with the notice's title, tagged or not and of any number, is never a
+  notice, and an outsider's comment is never an owner command. Every comment counts toward a
+  notice's first 100, an outsider's `/approve` included: comments that reach 100 (which could
+  push an owner `/hold` out of `gh issue list`'s view) stop its close term instead of opening
+  it, so outsider text can delay a close but never start one (PR #785) (before #774 a stranger's tagged, lower-numbered issue
   became the notice: its window, never held, replaced the owner's). The shared account can write a notice or a command (as it can any
   record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
   and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
@@ -1440,8 +1441,9 @@ of inputs where no step before 11 applies (→ `planner`):
   exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad
   `updatedAt`, an owner command without or with a bad `createdAt`; (PR #785) a stranger's notice next to an uncovered issue close (due, the reason names the
   close and not the stranger's issue), a notice with 99 comments
-  past its window (due) and with 100 (`idle`), 100 with an owner `/approve` among them
-  (`idle`) and 98 plus the `/approve` (due), another owner issue with 100 comments next to the
+  past its window (due) and with 100 (`idle`), 100 and 101 next to an uncovered issue close (`idle`), on an open window 98 comments
+  plus an owner `/approve` (due, the approval is the reason) and 99 plus it (`idle`), the open
+  window at 99 alone (`idle`), a bad notice `createdAt` with 99 and with 100 comments (exit 1), another owner issue with 100 comments next to the
   notice (due), the two-notice fixture with `owner-open.json` in both orders; and exit 0 for a `push`
   run or a running nightly without one and a stranger's command without a time; unit tests of
   the time parse (each field's bound), the command words and a record's start (a name
