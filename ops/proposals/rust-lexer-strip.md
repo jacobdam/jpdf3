@@ -1,10 +1,10 @@
 # Proposal: one-pass Rust lexer for the `unsafe` scans (#554)
 
-Status: proposed for #554 (sev:high, rule d), 2026-11-29. It changes `ops/judge/policy.py`,
-`ops/judge/selftest.py` and `.claude/hooks/guard.py`, all protected (CONSTITUTION 12), so the
-owner applies it with signed commits. The exact diffs are in `ops/proposals/rust-lexer-strip/`
-(`policy.diff`, `selftest.diff`, `guard.diff`), and the tests are in
-`ops/proposals/rust-lexer-strip/test-strip.py`.
+Status: **applied**. The diffs in `ops/proposals/rust-lexer-strip/` (`policy.diff`,
+`selftest.diff`, `guard.diff`) went in with 6c0cb7c (PR #675, #646); the test moved to
+`ops/protected-tests/rust-lexer-strip/test-strip.py` as the manifest entries
+`rust-lexer-strip-policy` and `rust-lexer-strip-guard` in the owner's signed commit for #677,
+2026-12-05 (ADR 0014). Proposed for #554 (sev:high, rule d), 2026-11-29.
 
 ## Problem
 
