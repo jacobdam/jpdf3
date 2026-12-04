@@ -11,4 +11,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jpdf-mem = { path = "../jpdf-mem" }
 jpdf-traits = { path = "../jpdf-traits" }
