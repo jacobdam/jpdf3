@@ -315,7 +315,8 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
 - **Hard limits:** each invocation has a time limit and a memory limit (rlimit).
   Exceeding either counts as a crash.
 - **Checks:**
-  - policy: `forbid(unsafe_code)` in every crate root; no `unsafe` token in first-party source;
+  - policy: `forbid(unsafe_code)` in every crate root (`deny` in `crates/jpdf-alloc`, CONSTITUTION 3);
+    no `unsafe` token in first-party source outside the protected `crates/jpdf-alloc/src/sys.rs`;
     workspace lints intact; no `allow(...)` of the denied lints; overflow checks on;
     `#[ignore]` only with a link to an open issue
   - `cargo deny`, `cargo vet`, dependency `unsafe` scan (§6.4)

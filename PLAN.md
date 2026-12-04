@@ -13,7 +13,7 @@ working in this repo are in [CLAUDE.md](CLAUDE.md).
 
 | # | Requirement | Decision |
 |---|---|---|
-| R1 | **Security first** | Core in Rust, `#![forbid(unsafe_code)]` in every first-party crate. Hard resource limits. No PDF JavaScript execution. Continuous fuzzing. |
+| R1 | **Security first** | Core in Rust, `#![forbid(unsafe_code)]` in every first-party crate except the allocator counter (CONSTITUTION 3). Hard resource limits. No PDF JavaScript execution. Continuous fuzzing. |
 | R2 | **Performance** | Important, but never at the cost of R1. No `unsafe`, no skipped checks for speed. Borrow *techniques* from PDFium / MuPDF / pdf.js / Poppler / qpdf, never their code. |
 | R3 | **Platforms** | macOS (SwiftUI) and Web (React + MUI) first; iOS and Android later. |
 | R4 | **Untrusted native layer** | The core validates every value that crosses the FFI/WASM boundary. Native code is a thin shell with as little logic as possible. |
