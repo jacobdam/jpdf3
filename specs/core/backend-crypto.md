@@ -138,8 +138,9 @@ under 0.4 s in the unoptimized test build.
     `count mod B` bytes a real stream leaves and its count seeded two bytes below 2^32, 2^61
     and (128-bit field) 2^125 bytes, then fed 1 to 3 more bytes one `update` at a time; the
     count it then holds and the length field it writes are both checked, also across the
-    count's own wrap past `u128::MAX`, and for one and two whole blocks given in one update
-    from an empty buffer (the copy-free path) ending exactly at 2^32, 2^61 and 2^125 bytes;
+    count's own wrap past `u128::MAX` (`Le64` and `Be128`), and for one and two whole blocks
+    given in one update from an empty buffer (the copy-free path) ending exactly at 2^32,
+    2^61 and 2^125 bytes;
   - `each_state_is_one_small_fixed_size_value`: the five states' sizes;
   - `a_refused_charge_is_a_memory_limit`.
 - `crates/jpdf-backends/tests/crypto_memory.rs`, `start_is_refused_one_byte_below_the_state_size`:

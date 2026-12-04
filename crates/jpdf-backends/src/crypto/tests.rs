@@ -371,7 +371,9 @@ fn the_byte_count_reaches_the_length_field_at_every_boundary() {
             (count, le(bits % (1 << 64))),
             "Le64 u128::MAX - 1 + {fed}"
         );
-    } // Whole blocks in one update from an empty buffer (the copy-free path), ending exactly at
+    }
+
+    // Whole blocks in one update from an empty buffer (the copy-free path), ending exactly at
     // each boundary: one block, and two blocks in one call.
     for boundary in [1u128 << 32, 1 << 61] {
         for blocks in [1u128, 2] {
@@ -397,12 +399,14 @@ fn the_byte_count_reaches_the_length_field_at_every_boundary() {
             );
         }
     }
-    let (count, field) = tail_in::<128, 2>((1 << 125) - 128, 128, 128);
-    assert_eq!(
-        (count, field),
-        (1 << 125, be(0).to_vec()),
-        "Be128 2^125, one block"
-    );
+    for blocks in [1usize, 2] {
+        let fed = 128 * blocks;
+        assert_eq!(
+            tail_in::<128, 2>((1 << 125) - fed as u128, fed, fed),
+            (1 << 125, be(0).to_vec()),
+            "Be128 2^125, {blocks} block(s)"
+        );
+    }
 }
 
 /// Each state is one fixed-size box (`jpdf_mem::try_box` charges exactly this; the
