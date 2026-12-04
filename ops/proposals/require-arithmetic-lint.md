@@ -133,6 +133,7 @@ lacks, so it was run as `policy_unit` alone; CI's judge job runs all of it.
 ## Risk if not applied
 
 Any later M1 PR can lower `arithmetic_side_effects`, for the workspace or one function, in the
-plainest form (`"allow"` in `Cargo.toml`, a one-line `#[allow(...)]`), and no gate notices; only a reviewer reading the diff would. The lint is what keeps unchecked
-arithmetic on input-derived values (lengths, offsets, counts from PDF bytes) out of the
-parser, where an overflow is a panic on hostile input.
+plainest form (`"allow"` in `Cargo.toml`, a one-line `#[allow(...)]`), and no gate notices;
+only a reviewer reading the diff would. The lint is what keeps unchecked arithmetic on
+input-derived values (lengths, offsets, counts from PDF bytes) out of the parser, where an
+overflow is a panic on hostile input.
