@@ -17,6 +17,7 @@ Status: implemented
    | `engine_objects` | bytes split by 0xFF (`FF 00` = a literal 0xFF byte, so bodies can hold any byte): chunk 0 = extra trailer entries, chunks 1… = object bodies numbered from 1 (max 64; later chunks ignored), wrapped by `jpdf_testgen::from_fuzz_chunks` into a file whose xref table is always correct | object parser, dictionaries, `/Prev` and trailer handling, page tree, from an empty corpus |
    | `syntax_resolve` | the same input both raw and through the template; `XrefDocument::parse`, then `resolve` on `/Root` and on object numbers 0–255 twice | `resolve` on in-use, free, missing and re-read objects and overlap checks (template half); mismatched headers and generations only through the raw half, which mutates the `engine_open` seeds |
    | `backend_flate` | the bytes inflated raw and as zlib, and the `jpdf_testgen::deflate_from_fuzz_ops` template (opcode bytes for literals, copies, block changes and stored blocks, written as fixed-Huffman and stored blocks) inflated raw, each under a 1 MiB cap; then the bytes deflated (format and level from the first byte) and inflated back | `jpdf_backends::MinizFlate` (specs/core/backend-flate.md): Huffman decoding, back-references, truncation, the output cap and its buffer capacity, the round trip |
+   | `backend_crypto` | the `jpdf_testgen::crypto_from_fuzz_bytes` template: byte 0 the flags (bit 0: AES-256), byte 1 the RC4 key length minus 1, byte 2 the split point, 16 IV bytes, 32 bytes of key material, then the payload (a short input reads as zero-padded), so every input is a valid call; the payload hashed with every algorithm in one update and in two, RC4'd and back, AES-CBC encrypted with PKCS #7 and decrypted back, each at its exact output cap and one below, then decrypted as hostile ciphertext with and without padding | `jpdf_backends::OwnCrypto` (specs/core/backend-crypto.md): the hashes' framing at every split, RC4 with 1- to 256-byte keys, AES-128/256-CBC, the padding check (a plaintext of the right length or `Malformed`, never another result), the output cap and its buffer capacity |
    A `cli_args` target is not added: argument parsing lives in the `jpdf-cli` binary and is
    covered by `tools/jpdf-cli/tests/cli.rs`; a target needs a library entry point (later, if
    the parser grows).
@@ -25,7 +26,8 @@ Status: implemented
    nested page tree, and a truncated file (`engine_open`); three chunk-format inputs
    (`engine_objects`); `syntax_resolve` gets both sets; `backend_flate` gets four template
    inputs (literals, copies, a stored block, a copy too far back), whose streams CPython's `zlib`
-   read once as their tests say. The same generator writes the test files
+   read once as their tests say; `backend_crypto` gets four (AES-128 with a partial last block,
+   AES-256 with whole blocks, a 256-byte RC4 key, a header with no payload). The same generator writes the test files
    of `crates/jpdf-engine/tests/open.rs` and `tools/jpdf-cli/tests/cli.rs` (a dev-dependency of
    jpdf-engine and jpdf-cli, #86) and the bench files (a normal dependency of the bench, xtask
    and the fuzz targets, none of them shipped), so those test files no longer carry their own copy of it. Other
