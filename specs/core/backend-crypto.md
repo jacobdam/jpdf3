@@ -66,8 +66,9 @@ signatures). Callers map `BackendError` into their own errors (P2).
   the digest length (16 to 64 bytes, a constant per algorithm, not a runtime value: P8's
   `jpdf-mem` rule covers runtime-sized allocations).
 - **Loops:** `update` compresses each whole block of its input once, in one pass;
-  `finish` adds at most 2 blocks (the padding writes at most one block plus 16 bytes, a byte
-  at a time). No loop depends on anything but the input's length.
+  `finish` compresses at most 2 more blocks: the padding is the `0x80` byte, a run of zeros
+  computed from the buffer position (shorter than one block) and the length field, so the
+  padding has no loop of its own. No loop depends on anything but the input's length.
 - **Counters:** the byte count wraps modulo 2^128 (`wrapping_add`); the bit count is that times
   8 modulo 2^128 (`wrapping_shl(3)`), of which each encoding keeps its bits. The
   exact-boundary case is the 2^64-bit wrap of the 64-bit fields
@@ -126,4 +127,9 @@ under 0.4 s in the unoptimized test build.
   - `the_length_field_keeps_the_bits_each_encoding_has_room_for`: 2^61 + 3 bytes (2^64 + 24
     bits) in all three encodings, and the 2^128 wrap;
   - `a_refused_charge_is_a_memory_limit`.
+- Mutation (`cargo mutants -p jpdf-backends` on `crates/jpdf-backends/src/crypto*`, #569):
+  every viable mutant is caught except 11 equivalent ones, each swapping `|` and `^`: in MD5's
+  F and G and in SHA-1's and SHA-2's Ch the two terms are never both set, and in Maj either
+  `^` turned into `|` still computes the majority (with Rust's precedence, `x | (y ^ z)` and
+  `(x ^ y) | z`).
 - Fuzz: the target covering the hasher and the cipher is #570's.

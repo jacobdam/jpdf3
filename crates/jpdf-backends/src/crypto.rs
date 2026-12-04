@@ -109,6 +109,9 @@ trait Compress<const B: usize> {
     fn chaining_bytes(&self) -> [u8; 64];
 }
 
+/// Zero bytes for the padding, as many as the largest block.
+const ZEROS: [u8; 128] = [0; 128];
+
 /// The Merkle–Damgård framing shared by every algorithm: buffers input into `B`-byte blocks,
 /// counts it, and pads the last block.
 #[derive(Debug, Clone)]
@@ -172,9 +175,12 @@ impl<C: Compress<B>, const B: usize> Framed<C, B> {
         // (one more block when fewer than that are left after the `1` bit).
         self.absorb(&[0x80]);
         let end = B.saturating_sub(C::LENGTH.len());
-        while self.filled != end {
-            self.absorb(&[0]);
-        }
+        // `filled < B` and `end < B`, so the run is shorter than one block.
+        let zeros = match end.checked_sub(self.filled) {
+            Some(n) => n,
+            None => B.saturating_sub(self.filled).saturating_add(end),
+        };
+        self.absorb(ZEROS.get(..zeros).unwrap_or(&[]));
         self.absorb(length.get(..C::LENGTH.len()).unwrap_or(&[]));
         let bytes = self.core.chaining_bytes();
         bytes.get(..C::OUTPUT).unwrap_or(&[]).to_vec()
