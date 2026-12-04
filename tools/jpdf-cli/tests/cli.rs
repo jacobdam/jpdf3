@@ -571,7 +571,8 @@ fn built(objs: &[Vec<u8>], trailer_extra: &[u8]) -> io::Result<PathBuf> {
 }
 
 /// #559 item 8: each kind of engine error gets its own exit code and stderr line
-/// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3, a limit or a malformed file 2.
+/// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3 (`/Encrypt`, a nested page tree, a
+/// cross-reference stream), a limit or a malformed file 2.
 #[test]
 fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
     let tree = jpdf_testgen::page_tree(1);
@@ -604,6 +605,11 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             built(&with_kid(b"<< /Type /Foo >>"), b"")?,
             2,
             "malformed PDF: page tree kid has no valid /Type",
+        ),
+        (
+            temp_file(b"%PDF-1.7\n1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n9\n%%EOF\n")?,
+            3,
+            "not implemented: cross-reference streams",
         ),
     ];
     for (f, want, line) in cases {
@@ -639,6 +645,8 @@ fn dpi_and_color_bounds_are_exact() -> io::Result<()> {
         ("255,255,255", 3),
         ("1,2", 2),
         ("1,2,3,4", 2),
+        ("-1,0,0", 2),
+        ("256,0,0", 2),
         ("1,2,3,", 2),
     ] {
         let o = cli(&[

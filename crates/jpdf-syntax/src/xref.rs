@@ -13,8 +13,8 @@ use crate::object::{Dict, ObjRef, Object};
 /// in the last lines; real files often carry trailing junk, so read leniently.
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
-/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes so the default 2^21 entries cost
-/// 24 MiB (72 MiB at the growth peak; specs/core/memory-budget.md).
+/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes so the default 2^21 entries take
+/// 24 MiB (the memory model allows 72 MiB for the table's growth; specs/core/memory-budget.md).
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -1294,12 +1294,43 @@ mod tests {
         }
     }
 
+    /// A chain of classic sections with one (free) entry each, oldest first; each later one
+    /// gets `/Prev` to the one before, and `startxref` points at the newest.
+    fn chain(trailers: &[&str]) -> Vec<u8> {
+        let mut data = b"%PDF-1.7\n".to_vec();
+        let mut prev: Option<usize> = None;
+        for t in trailers {
+            let at = data.len();
+            data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+            let p = prev.map(|p| format!(" /Prev {p}")).unwrap_or_default();
+            data.extend(format!("trailer\n<< {t}{p} >>\n").as_bytes());
+            prev = Some(at);
+        }
+        let newest = prev.unwrap_or_default();
+        data.extend(format!("startxref\n{newest}\n%%EOF\n").as_bytes());
+        data
+    }
+
     /// #559 item 7: `max_xref_entries` counts the entries of every section in the `/Prev` chain
     /// together. `updated` writes 2 entries in the old section and 1 in the new one: a limit of
     /// 3 parses, 2 is refused, though each section alone fits it.
     #[test]
     fn xref_entry_limit_counts_every_section() {
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
+        let at = |max_xref_entries| {
+            let limits = Limits {
+                max_xref_entries,
+                ..Limits::default()
+            };
+            XrefDocument::parse(&data, &limits).map(|_| ())
+        };
+        assert_eq!(at(3), Ok(()));
+        assert_eq!(
+            at(2),
+            Err(SyntaxError::LimitExceeded("cross-reference entries"))
+        );
+        // Past the first hop too: three sections of one entry each fit 3, not 2.
+        let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         let at = |max_xref_entries| {
             let limits = Limits {
                 max_xref_entries,
@@ -1328,7 +1359,7 @@ mod tests {
             );
             (data, xref_at)
         };
-        for prev in ["(9)", "9.0", "/N", "[9]", "null", "1 0 R"] {
+        for prev in ["(9)", "9.0", "/N", "[9]", "<<>>", "true", "null", "1 0 R"] {
             let (data, at) = with_prev(prev);
             assert_eq!(
                 XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
@@ -1344,8 +1375,8 @@ mod tests {
     }
 
     /// #559 item 15: an `/Encrypt` entry in any trailer of the `/Prev` chain makes the file
-    /// unsupported, not only one in the newest trailer: the older revisions' strings and
-    /// streams are encrypted whatever the update's trailer says (specs/cli/jpdf-cli.md).
+    /// unsupported, not only one in the newest trailer: an update can't show that the older
+    /// revisions' objects are not encrypted (specs/cli/jpdf-cli.md, ADR 0022 point 5).
     #[test]
     fn encrypt_in_an_older_trailer_is_unsupported() {
         let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
@@ -1361,6 +1392,14 @@ mod tests {
             );
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
+        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        // Only the oldest of three trailers has it.
+        let data = chain(&["/Size 1 /Encrypt 9 0 R", "/Size 1", "/Size 1"]);
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            encrypted
+        );
+        let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
     }
 
