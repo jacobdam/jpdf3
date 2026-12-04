@@ -91,3 +91,10 @@ script = "guard-reactions/test-reactions.py"
 targets = [".claude/hooks/guard.py"]
 platforms = ["macos"]
 tools = ["python=python3"]
+
+[[entry]]
+name = "ci-records-fast-path"
+script = "ci-records-fast-path/test-records-only.py"
+targets = ["ops/judge/records_only.py", ".github/workflows/ci.yml"]
+platforms = ["linux", "macos"]
+tools = ["bash", "git", "python3"]
