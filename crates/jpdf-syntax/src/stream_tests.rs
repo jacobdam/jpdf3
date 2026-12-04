@@ -103,23 +103,15 @@ fn a_length_followed_by_endstream_is_trusted() {
         let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
         assert_eq!(bytes, data, "before {before:?}");
     }
-    // `endstream` must be a whole token: glued to `endobj` the length is not trusted, and the
-    // search (which finds the bytes) gives the data without the marker before it.
+    // Whatever follows `endstream` (an `endobj` glued to it): the length is trusted, so data
+    // holding the bytes `endstream` is kept whole.
     let mut data = b"endstreamx ".to_vec();
     data.extend(DATA);
     let mut body = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
     body.extend(&data);
     body.extend(b"\nendstreamendobj");
     let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
-    assert_eq!(
-        bytes, b"",
-        "the search stops at the first `endstream` bytes"
-    );
-    let mut body = format!("<< /Length {} >>\nstream\n", len()).into_bytes();
-    body.extend(DATA);
-    body.extend(b"\nendstreamendobj");
-    let (_, bytes) = read(&file(&[&body]), 1).expect("resolves");
-    assert_eq!(bytes, DATA);
+    assert_eq!(bytes, data);
     // Empty data.
     let f = file(&[b"<< /Length 0 >>\nstream\nendstream"]);
     let (stream, bytes) = read(&f, 1).expect("resolves");
@@ -455,7 +447,7 @@ fn a_length_naming_its_own_stream_parses_nothing() {
     assert_eq!(resolve_charge(&own), resolve_charge(&missing));
     // Control: a reference to a real (non-integer) object is parsed and charged.
     let other = file(&[&stream_body("/Length 2 0 R", "\n", "\n"), b"<< /N 1 >>"]);
-    let doc_len = stream_body("/Length 2 0 R", "\n", "\n").len();
     let charged = resolve_charge(&other);
-    assert!(charged > resolve_charge(&missing), "{charged} vs {doc_len}");
+    let baseline = resolve_charge(&missing);
+    assert!(charged > baseline, "{charged} vs {baseline}");
 }

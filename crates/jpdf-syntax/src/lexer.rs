@@ -318,19 +318,19 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.check()
     }
 
-    /// If the input continues with the token `kw` (the bytes `kw`, then the end of input or a
-    /// byte that is not regular: `endstreamendobj` is not `endstream`), steps over it and
-    /// returns true; otherwise charges nothing and returns false.
-    pub(crate) fn eat_token(&mut self, kw: &[u8]) -> Result<bool, SyntaxError> {
-        let Some(rest) = self.data.get(self.pos..) else {
-            return Ok(false);
-        };
-        let whole = rest.starts_with(kw) && !rest.get(kw.len()).copied().is_some_and(is_regular);
-        if !whole {
+    /// If the input continues with the bytes `lit` (whatever follows them: `endstreamendobj`
+    /// starts with `endstream`), steps over them and returns true; otherwise charges nothing and
+    /// returns false. Only the bytes of `lit` are looked at.
+    pub(crate) fn eat_literal(&mut self, lit: &[u8]) -> Result<bool, SyntaxError> {
+        if !self
+            .data
+            .get(self.pos..)
+            .is_some_and(|rest| rest.starts_with(lit))
+        {
             return Ok(false);
         }
-        self.budget.charge(kw.len());
-        self.pos = self.pos.saturating_add(kw.len());
+        self.budget.charge(lit.len());
+        self.pos = self.pos.saturating_add(lit.len());
         self.check()?;
         Ok(true)
     }

@@ -29,16 +29,15 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
 4. **Data start** (§7.3.8.1: `stream` is followed by CRLF or LF). Read leniently where the
    reference engines agree: spaces (0x20) after `stream` are skipped, then one CRLF, LF or lone
    CR is skipped. With no end-of-line marker after the spaces (data right after `stream`, or
-   another white-space byte such as a tab before the marker) the engines read the data two
-   ways (table below), so the object is `Malformed("no end-of-line marker after stream")` at
-   the byte where the marker was expected (ADR 0021 point 1: a tolerance has one reading).
+   another white-space byte such as a tab before the marker) the data's start is not marked,
+   so the object is `Malformed("no end-of-line marker after stream")` at the byte where the
+   marker was expected (the reading rule under the table).
 5. **Data end, with a usable `/Length`.** `/Length` is used when it is an integer `n >= 0`
    (directly, or the value of the indirect object it references, item 6), the data
    `start..start + n` ends inside the file, and the bytes after it are any white space (Table 1)
-   and then the token `endstream` (the end of the file or a byte that is not regular must
-   follow it: in `endstreamendobj` the length is not trusted, and item 7's search reads the
-   stream). The data is then exactly `start..start + n`, even when it holds the bytes
-   `endstream`.
+   and then the bytes `endstream`, whatever follows them (`endstreamendobj` is accepted; no
+   byte after them is read). The data is then exactly `start..start + n`, even when it holds
+   the bytes `endstream`.
 6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked,
    overlap checked) **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own
@@ -73,24 +72,30 @@ raw data was read with `qpdf --show-object=4 --raw-stream-data` (qpdf 12.4.2) an
 | `/Length 23`, LF, CRLF, lone CR after `stream` | the 23 bytes | the 23 bytes | the 23 bytes (item 4) |
 | spaces, then LF after `stream` | the 23 bytes | the 23 bytes | the 23 bytes (item 4) |
 | `/Length 23`, `endstream` glued to the data | the 23 bytes | the 23 bytes | the 23 bytes (item 5) |
-| `/Length 23`, `endstreamendobj` after the LF | 33 bytes, past the LF into `endstreamendobj` | the 23 bytes | the 23 bytes, through item 7 (the token test of item 5 fails) |
+| `/Length 23`, `endstreamendobj` after the LF | 33 bytes, past the LF into `endstreamendobj` | the 23 bytes | the 23 bytes (item 5) |
+| `/Length 34` over `endstreamx ` and the 23 bytes, then LF and `endstreamendobj` | 44 bytes (the data, the LF and `endstream`) | the 34 bytes | the 34 bytes (item 5) |
 | no marker: `/Length 4`, `stream(ab)` or `stream  (ab)` | `(ab)` | `ab)` and the LF (drops the first byte) | `Malformed` (item 4) |
 | `/Length 23`, a tab then LF after `stream` | the 23 bytes | the LF and the 23 bytes | `Malformed` (item 4) |
 | `/Length` missing, a real, negative, past the end of the file, too short, or the stream itself | recovers, keeps the LF before `endstream` | recovers, removes the LF | recovers, removes the LF (item 7) |
 | `/Length 28` (too long, inside the file, no `endstream` there) | recovers (24 bytes, keeps the LF) | warns "Length incorrect" and reads 204 bytes, to the end of the file | recovers, 23 bytes (item 7) |
 | `/Length 5 0 R`, object 5 is `23` | the 23 bytes | the 23 bytes | the 23 bytes (item 6) |
 | `stream` with the data glued on (`streamBT`) | not a stream | not a stream | not a stream (one token, item 2) |
-| no `endstream` anywhere after the data (`/Length 28`) | 24 bytes | 206 bytes, to the end of the file | `Malformed` (item 7) |
+| no `endstream` anywhere after the data: `/Length 28`, the data, then `\nendobj junk\nendobj` | 24 bytes | 206 bytes, to the end of the file | `Malformed` (item 7) |
+| the same, `/Length 23`, the data, then `\nendstrea` and `\nendobj` | 33 bytes | 203 bytes, to the end of the file | `Malformed` (item 7) |
 
-Both engines recover a missing or wrong length by finding `endstream`; we follow them. They
-differ on the end-of-line marker before `endstream` in a recovered stream; we remove it, as
-§7.3.8.1 says (the marker is not data). On a too-long length that ends inside the file, qpdf
-recovers the data and mutool reads to the end of the file; we recover, as qpdf does (a length
-that doesn't end at `endstream` is wrong, so its bytes are not trusted). We refuse three
-shapes where both engines read something but read it differently, since ADR 0021 point 1
-admits only a deviation with one reading: a stream with no `endstream` at all, no end-of-line
-marker after `stream` (or white space other than spaces before it), and, as a trusted length,
-`endstreamendobj` (the search then reads it, with the bytes mutool gives).
+**The reading rule.** A stream is read when the file marks both ends of its data: the start
+by an end-of-line marker after `stream` (after spaces), the end by `endstream`, either right
+after a usable `/Length` or, when the length is unusable, the first one after the start
+(item 7). With both marks, qpdf reads every row above to the same `endstream` we do; the only
+difference is the end-of-line marker before `endstream` in a recovered stream, which qpdf
+keeps and we remove, as §7.3.8.1 says (the marker is not data) and as mutool does in the rows
+where it recovers. mutool doesn't recover a too-long length that ends inside the file (it
+warns and reads to the end of the file); we follow qpdf there, since a length that doesn't
+end at `endstream` is wrong and its bytes are not trusted. After a trusted length we read
+`endstreamendobj` as mutool does (qpdf runs past it). A shape that lacks either mark (no
+end-of-line marker after `stream`, white space other than spaces before the marker, no
+`endstream` after the data) is `Malformed`: the engines read each of those differently, so
+there is no consensus to follow (CONSTITUTION 17), and refusing reads nothing wrong.
 
 **ADR 0021 and P11.** Item 7 is a tolerance (ADR 0021 point 7: "a stream `/Length` recovered
 by searching for `endstream` (#571)"), and so are the lenient forms of item 4 (spaces before
@@ -175,8 +180,8 @@ Self-check:
   killed by the pinned total). A reader that follows a length into a stream body is not seen
   as a wrong answer by these tests unless it recurses (the mutual-reference test would
   overflow the stack).
-- `endstream` after a trusted length is a whole token (`endstreamendobj` is not), and item 4
-  refuses a missing marker: `a_length_followed_by_endstream_is_trusted`,
+- After a trusted length, `endstream` may have `endobj` glued to it (the data, which holds the
+  bytes `endstream`, is kept whole), and item 4 refuses a missing marker: `a_length_followed_by_endstream_is_trusted`,
   `data_starts_after_each_end_of_line_marker`. The look-ahead's bound and the self-reference's
   zero parse are pinned by charge: `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
   `a_length_naming_its_own_stream_parses_nothing`.
