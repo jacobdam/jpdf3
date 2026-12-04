@@ -173,8 +173,8 @@ PLAN.md change.
 - **Limits:** the probe runs under `TIMEOUT_INFO_S` (20 s, CONTRACT.md's `info` limit) and the
   2 GiB address-space limit of every untrusted run; up to 75 more `info` runs per night.
 - **What the tests can't see:** the full nightly corpus (1080 files) wasn't run; the
-  multi-page share was measured on two 60-file samples (7 and 3 qpdf-openable, unencrypted multi-page files), so the
-  number of inputs on the full corpus is an estimate (around 5 to 10% of 1080, above 25).
+  multi-page share was measured on two 60-file samples (7 and 3 qpdf-openable, unencrypted
+  multi-page files), so the number of inputs on the full corpus is an estimate (around 5 to 10% of 1080, above 25).
 
 ## Test plan
 
@@ -246,8 +246,8 @@ and in an `ubuntu:24.04` container (Python 3.12, qpdf 11.9.0, CI's versions):
    The script reruns itself under `JPDF_TOOL_PYTHON`, as `test-arith-lint.py` does, since the
    runner starts it with `env python3` (3.9 on macOS). The script finds the repo from its own
    path (`parents[3]`: `<root>/ops/<proposals or protected-tests>/<topic>/test-unlock.py`), the
-   same from either directory; a `--copy` path with no `lib/` beside it imports the repo's
-   `ops/judge/lib/common.py`.
+   same from either directory; a `--copy` path with no `lib/` beside it imports the first
+   `lib/common.py` already on the path (an earlier target's, else the repo's `ops/judge/lib`).
 3. In the same commit, bump the entry count in `the_committed_manifest_passes_its_checks`
    (`xtask/src/protected_tests/tests.rs`, `3 + <n>` and its doc comment) by one, and the
    "entries on main" paragraph of `specs/tooling/protected-tests.md`; other proposals waiting

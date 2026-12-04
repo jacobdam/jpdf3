@@ -6,9 +6,10 @@ usage: test-unlock.py VERDICT RUN_UNTRUSTED REFERENCE GATES
         ops/judge/gates.toml of the repo this script is in)
 
 Each argument is the file under test: the live protected file, or a patched copy. The script
-imports the three Python files from the paths given (each with the lib/common.py beside it,
-else the repo's ops/judge/lib/common.py), never writes next to them, and works in a temporary directory. The reference cases need qpdf on PATH
-and are skipped, with a SKIP line, without it.
+imports the three Python files from the paths given, each with the lib/common.py beside it;
+a copy with no lib/ beside it gets the first lib/common.py already on the path (an earlier
+file's, else the repo's ops/judge/lib). It never writes next to them and works in a temporary
+directory. The reference cases need qpdf on PATH and are skipped, with a SKIP line, without it.
 Python 3.11+ (tomllib). Exit 0 when every case passed, 1 otherwise.
 """
 from __future__ import annotations
@@ -49,7 +50,8 @@ def check(cond: bool, name: str) -> None:
 
 def load(name: str, path: Path):
     # Each file imports `common` from the lib/ next to it; drop the copy an earlier load cached
-    # so it does. A copy with no lib/ beside it uses the repo's ops/judge/lib (appended last).
+    # so it does. A copy with no lib/ beside it uses the first lib/ already on the path: an
+    # earlier file's, else the repo's ops/judge/lib (appended last).
     sys.modules.pop("common", None)
     if not (path.parent / "lib" / "common.py").exists():
         lib = str(ROOT / "ops" / "judge" / "lib")
