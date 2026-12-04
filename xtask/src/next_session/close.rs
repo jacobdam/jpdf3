@@ -129,20 +129,28 @@ fn command(body: &str) -> Option<Cmd> {
 
 /// An owner command on an issue: `(issue, createdAt, command)`.
 type Command = (u64, i64, Cmd);
+/// An issue of `owner-open.json`: its number, and whether its comment list may be cut off.
+type OwnerIssue = (u64, bool);
+
+/// The comments `gh issue list --json comments` returns per issue: the first (oldest) 100
+/// (its GraphQL query reads `comments(first: 100)`). An entry with this many may have more.
+const COMMENT_PAGE: usize = 100;
 
 /// The issues of `owner-open.json` (the shared account's open issues, `--author jacobdam`,
-/// which hold the agent's notices) and the owner commands on each: the issue numbers, and
+/// which hold the agent's notices) and the owner commands on each: each issue number with
+/// whether its comment list may be cut off (`COMMENT_PAGE` or more listed), and
 /// `(issue, createdAt, command)` in list order. Each command comment by `jacobdam`, on any
 /// issue, needs a valid `createdAt`; other comments need none.
-fn commands(text_: &str) -> Result<(Vec<u64>, Vec<Command>), String> {
+fn commands(text_: &str) -> Result<(Vec<OwnerIssue>, Vec<Command>), String> {
     let what = "owner-open.json";
     let v = parse_list(text_, what)?;
     let mut nums = Vec::new();
     let mut out = Vec::new();
     for i in list(&v, what)? {
         let n = number(i, "number", what)?;
-        nums.push(n);
-        for c in list(field(i, "comments", what)?, what)? {
+        let comments = list(field(i, "comments", what)?, what)?;
+        nums.push((n, comments.len() >= COMMENT_PAGE));
+        for c in comments {
             let login = match field(c, "author", what)? {
                 Value::Null => None,
                 a => Some(text(a, "login", what)?),
@@ -196,11 +204,15 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
     // can file one with this title and a tagged body. Only an issue `owner-open.json` lists
     // (`--author jacobdam`) counts; any other is data (CONSTITUTION 1) and is passed over,
     // whatever its number. The lowest-numbered owner-account notice decides.
-    let notice = inp
-        .issues
-        .iter()
-        .find(|i| i.title == title && tagged(&i.body) && owners.contains(&i.number));
+    let notice = inp.issues.iter().find(|i| {
+        i.title == title && tagged(&i.body) && owners.iter().any(|(n, _)| *n == i.number)
+    });
+    // A notice whose comment list may be cut off (S1.1, PR #785): a `/hold` past the first
+    // 100 comments isn't read, and anyone can comment on a public issue to push it there. It
+    // has no event, as under a standing `/hold` (fail closed; Limits).
+    let cut_off = notice.is_some_and(|n| owners.iter().any(|(m, cut)| *m == n.number && *cut));
     let event: Option<(i64, String)> = match notice {
+        Some(_) if cut_off => None,
         Some(n) => {
             let created = secs(&n.created)
                 .ok_or_else(|| format!("issues.json: createdAt {:?}", n.created))?;

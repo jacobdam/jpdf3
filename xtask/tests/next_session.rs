@@ -9140,19 +9140,29 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
             r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
         ],
     );
+    // S1.4 (PR #785): the same with owner-open.json in the other order.
+    let owners_low_first = plus(
+        "owner-open.json",
+        &[
+            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
+            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
+        ],
+    );
     // Listed highest first (as `gh` lists, newest first): the lowest number decides.
     for (high, low, want) in [(ended, open, "idle"), (open, ended, "planner due")] {
-        assert_eq!(
-            close_pick(&[
-                set(
-                    "issues.json",
-                    format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
-                ),
-                owners.clone()
-            ]),
-            want,
-            "901 {high}, 899 {low}"
-        );
+        for o in [&owners, &owners_low_first] {
+            assert_eq!(
+                close_pick(&[
+                    set(
+                        "issues.json",
+                        format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
+                    ),
+                    o.clone()
+                ]),
+                want,
+                "901 {high}, 899 {low}"
+            );
+        }
     }
     let out = close_out(&[
         set("issues.json", format!("[{}]", tagged_notice(899, ended))),
@@ -9284,6 +9294,49 @@ fn step8_close_term_a_strangers_notice_is_data() {
     assert!(
         out.contains("the 24-hour window of close notice #901 ended at"),
         "{out}"
+    );
+}
+
+/// S1.1 (PR #785): `gh issue list --json comments` returns a notice's first 100 comments
+/// only, so a `/hold` after them is unread; such a notice has no event (fail closed).
+#[test]
+fn step8_close_term_a_cut_off_comment_list_is_held() {
+    // The window ended after the newest record's minute: due with a full view.
+    let at = "2026-11-23T05:30:00Z";
+    let filler = |k: usize| -> Vec<String> {
+        (0..k)
+            .map(|_| cmd("someone", "spam", "2026-11-23T06:00:00Z"))
+            .collect()
+    };
+    let n = |c: &[String]| close_pick(&notice("M0", at, c));
+    assert_eq!(n(&filler(99)), "planner due");
+    assert_eq!(n(&filler(100)), "idle");
+    // A counting `/approve` among them is not read either: the view may miss a later `/hold`.
+    let mut with_approve = filler(99);
+    with_approve.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    assert_eq!(n(&with_approve), "idle");
+    // Near misses: 99 comments with the `/approve` last (100 in all is cut off, so 98 + 1).
+    let mut approve_98 = filler(98);
+    approve_98.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    assert_eq!(n(&approve_98), "planner due");
+    // Another owner issue with 100 comments doesn't stop the notice.
+    let [i, _] = notice("M0", at, &[]);
+    let other = format!(
+        r#"{{"number":901,"labels":[],"comments":[{}]}}"#,
+        filler(100).join(",")
+    );
+    assert_eq!(
+        close_pick(&[
+            i,
+            plus(
+                "owner-open.json",
+                &[
+                    other,
+                    r#"{"number":900,"labels":[],"comments":[]}"#.to_owned()
+                ]
+            )
+        ]),
+        "planner due"
     );
 }
 
