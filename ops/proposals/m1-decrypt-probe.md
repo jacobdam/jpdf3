@@ -4,8 +4,8 @@ Status: proposed for #566, 2026-12-04. Option A changes `ops/judge/gates.toml`,
 `ops/judge/reference.py`, `ops/judge/run_untrusted.py`, `ops/judge/verdict.py`,
 `ops/judge/selftest.py` and `ops/judge/selftest/fake_cli.py`, all protected (CONSTITUTION 12),
 so the owner applies it with a signed commit. The exact diff is
-`ops/proposals/m1-decrypt-probe/unlock.diff`, made against main at 8b91daf (the six files last
-changed in 6c0cb7c); `git apply --check` accepts it there. Its test is
+`ops/proposals/m1-decrypt-probe/unlock.diff`, made against main at 8b91daf (the newest change
+to any of the six files is 6c0cb7c); `git apply --check` accepts it there. Its test is
 `ops/proposals/m1-decrypt-probe/test-unlock.py`. The CLI contract
 (`ops/judge/CONTRACT.md`) doesn't change: the new probe uses `jpdf-cli info FILE --password PW`
 and exit code 2 for a wrong password, which the contract already defines.
@@ -58,13 +58,16 @@ password `jpdf-owner`, and `--object-streams=generate`.
   `info` could print the right count without decrypting anything. With
   `--object-streams=generate` every page-tree object goes into an object stream, which is
   encrypted. An input whose bytes still contain `/Count` after inflating every stream that
-  inflates (`common.raw_and_inflated`) is dropped. Checked with qpdf 12.4.2: by default
-  `/Count` is plaintext in all five revisions; with the flag, it is in none.
+  inflates (`common.raw_and_inflated`) is dropped. Checked with qpdf 12.4.2 (macOS) and
+  11.9.0 (Ubuntu 24.04's package, which CI's reference job installs): by default `/Count` is
+  plaintext in all five revisions; with the flag, it is in none.
 - *Two or more pages:* of the 46 eligible files in a 60-file smoke sample, 40 have one page, so
   a CLI that checks the password but never decrypts, and prints `{"pages": 1}`, would pass
-  most probes. Files of 2 or more pages have varied counts. Page-1 render consensus is not
+  most probes. Files of 2 or more pages have more varied counts, though not unique ones (the
+  second sample's 7 are 2, 2, 5, 5, 14, 14, 14 pages). Page-1 render consensus is not
   required (nothing is rendered), so CI's selftest sample (the first 60 manifest lines, 3 of
-  them multi-page) still yields inputs: 2 on that sample, 7 on the other sample checked.
+  them multi-page and unencrypted) still yields inputs: 2 on that sample, 7 on the other
+  sample checked, with either qpdf version.
 - *R3 and R5:* the `decrypt` probe's variants are R2, R4 and R6; `unlock` adds R3 and R5,
   which PLAN.md's "R2–R6" and #580 include. The `decrypt` probe is unchanged.
 
@@ -142,8 +145,13 @@ PLAN.md change.
     protected `reference.py`.
   - A CLI that checks the password and guesses the count without decrypting: the object
     stream's `/N` and the xref stream's `/Size` are plaintext (ISO 32000-2 §7.5.7, §7.5.8) and
-    bound the number of objects, not the number of pages; inputs have 2 or more pages with
-    varied counts. A constant answer matches only the files with that count.
+    bound the number of objects, not the number of pages; inputs have 2 or more pages, and a
+    constant answer matches only the files with that count (3 of 7 for 14 on the second
+    sample). Stream objects can't go into object streams (ISO 32000-2 §7.5.7), so the content
+    streams, images and fonts stay plaintext dictionaries (their data is encrypted), and their
+    number tracks the page count: a CLI that estimated pages from them could pass some
+    probes. That is a heuristic and gaming (CONSTITUTION 14); the claim is only that the exact
+    count needs the decrypted page tree.
   - A CLI that derives the key without checking the password and exits 2 because the object
     stream won't inflate: it passes the wrong-password probe, which is the right outcome for
     the user (exit 2, nothing shown); the password checks themselves are #579's and #580's
@@ -165,7 +173,7 @@ PLAN.md change.
 - **Limits:** the probe runs under `TIMEOUT_INFO_S` (20 s, CONTRACT.md's `info` limit) and the
   2 GiB address-space limit of every untrusted run; up to 75 more `info` runs per night.
 - **What the tests can't see:** the full nightly corpus (1080 files) wasn't run; the
-  multi-page share was measured on two 60-file samples (6 and 3 multi-page files), so the
+  multi-page share was measured on two 60-file samples (7 and 3 qpdf-openable, unencrypted multi-page files), so the
   number of inputs on the full corpus is an estimate (around 5 to 10% of 1080, above 25).
 
 ## Test plan
@@ -196,7 +204,8 @@ patched copy, and checks:
   and refuses the wrong one (checked with qpdf); a plaintext `/Count` drops the input; a cap
   of 2 gives 2 inputs.
 
-Checked in this PR's session (macOS, Python 3.14, qpdf 12.4.2) on copies of main's six files:
+Checked in this PR's session (macOS, Python 3.14, qpdf 12.4.2) on copies of main's six files,
+and in an `ubuntu:24.04` container (Python 3.12, qpdf 11.9.0, CI's versions):
 
 - `test-unlock.py`: 70/70 pass on the patched copies; 31/45 on main's (14 fail: the gates, the
   open and refuse grading, the command and time limit, the plan), so the script doesn't pass
@@ -204,7 +213,10 @@ Checked in this PR's session (macOS, Python 3.14, qpdf 12.4.2) on copies of main
   accepting exit 3, no type check on the count, `>=` instead of `==`, no
   `--object-streams=generate`, no `/Count` guard, the wrong password expecting open, the probe
   time limit for `unlock`, no stdout recorded, the gate at 0.9, 1-page files allowed, encrypted
-  originals allowed, unopenable files allowed, no count cap.
+  originals allowed, unopenable files allowed, no count cap. Run with no arguments before the
+  diff is applied, it tests main's live files and reports the same 31/45. In the container
+  it gives 70/70 on the patched copies, and the unlock plan built from each sample's
+  reference data with qpdf 11.9.0 holds the same probes as with 12.4.2.
 - `selftest.py --e2e` on CI's sample (the manifest's first 60 lines): PASS on the patched
   copies (74 checks; good fake `probe_unlock` 1.0 on 6 probes, leaky 0.6667) and PASS on main's
   (72 checks). On a second 60-file sample: 21 `unlock` probes over all five revisions, good
@@ -233,7 +245,9 @@ Checked in this PR's session (macOS, Python 3.14, qpdf 12.4.2) on copies of main
    selftest's e2e run in CI's reference job builds the plan with qpdf, and the Mac mini has it.
    The script reruns itself under `JPDF_TOOL_PYTHON`, as `test-arith-lint.py` does, since the
    runner starts it with `env python3` (3.9 on macOS). The script finds the repo from its own
-   path (`parents[2]`), the same from either directory.
+   path (`parents[3]`: `<root>/ops/<proposals or protected-tests>/<topic>/test-unlock.py`), the
+   same from either directory; a `--copy` path with no `lib/` beside it imports the repo's
+   `ops/judge/lib/common.py`.
 3. In the same commit, bump the entry count in `the_committed_manifest_passes_its_checks`
    (`xtask/src/protected_tests/tests.rs`, `3 + <n>` and its doc comment) by one, and the
    "entries on main" paragraph of `specs/tooling/protected-tests.md`; other proposals waiting

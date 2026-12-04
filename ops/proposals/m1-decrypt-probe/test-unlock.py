@@ -6,8 +6,8 @@ usage: test-unlock.py VERDICT RUN_UNTRUSTED REFERENCE GATES
         ops/judge/gates.toml of the repo this script is in)
 
 Each argument is the file under test: the live protected file, or a patched copy. The script
-imports the three Python files from the paths given (each finds its own lib/common.py), never
-writes next to them, and works in a temporary directory. The reference cases need qpdf on PATH
+imports the three Python files from the paths given (each with the lib/common.py beside it,
+else the repo's ops/judge/lib/common.py), never writes next to them, and works in a temporary directory. The reference cases need qpdf on PATH
 and are skipped, with a SKIP line, without it.
 Python 3.11+ (tomllib). Exit 0 when every case passed, 1 otherwise.
 """
@@ -31,7 +31,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]  # <root>/ops/<proposals|protected-tests>/<topic>/<file>
 DEFAULTS = ["ops/judge/verdict.py", "ops/judge/run_untrusted.py", "ops/judge/reference.py", "ops/judge/gates.toml"]
 FAILS: list[str] = []
 PASSED = 0
@@ -48,6 +48,13 @@ def check(cond: bool, name: str) -> None:
 
 
 def load(name: str, path: Path):
+    # Each file imports `common` from the lib/ next to it; drop the copy an earlier load cached
+    # so it does. A copy with no lib/ beside it uses the repo's ops/judge/lib (appended last).
+    sys.modules.pop("common", None)
+    if not (path.parent / "lib" / "common.py").exists():
+        lib = str(ROOT / "ops" / "judge" / "lib")
+        if lib not in sys.path:
+            sys.path.append(lib)
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
