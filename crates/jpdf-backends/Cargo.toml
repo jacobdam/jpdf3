@@ -17,8 +17,8 @@ workspace = true
 default = ["miniz-oxide", "own-crypto"]
 # `Inflate` and `Deflate` through miniz_oxide (ADR 0016 decision 1; specs/core/backend-flate.md).
 miniz-oxide = ["dep:miniz_oxide"]
-# `Hasher` (and, with #570, `Cipher`) written from RFC 1321 and FIPS 180-4, no third-party crate
-# (ADR 0016 decision 2; specs/core/backend-crypto.md).
+# Our own `Hasher`, written from RFC 1321 and FIPS 180-4 (and, with #570, `Cipher`), no
+# third-party crate (ADR 0016 decision 2; specs/core/backend-crypto.md).
 own-crypto = []
 
 [dependencies]

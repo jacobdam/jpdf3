@@ -61,8 +61,11 @@ signatures). Callers map `BackendError` into their own errors (P2).
   and the work is linear in the input the caller already holds. Bounding how much a caller
   hashes is the caller's job (Algorithm 2.B's rounds, a signature's byte range).
 - **Memory:** each state is one fixed-size value (a block buffer of 64 or 128 bytes, the
-  chaining value and two counters, under 256 bytes), boxed through `jpdf_mem::try_box`, which
-  charges it. Hashing allocates nothing else until `finish`, whose result is a `Vec` of exactly
+  chaining value and two counters: 112 bytes for MD5 and SHA-1, 128 for SHA-256, 224 for
+  SHA-384 and SHA-512 on 64-bit macOS, aarch64 and x86_64), boxed through `jpdf_mem::try_box`,
+  which charges exactly that. Exact-boundary test: with the state's size left under the soft
+  cap `start` succeeds, with one byte less it is `LimitExceeded("memory")`
+  (crates/jpdf-backends/tests/crypto_memory.rs). Hashing allocates nothing else until `finish`, whose result is a `Vec` of exactly
   the digest length (16 to 64 bytes, a constant per algorithm, not a runtime value: P8's
   `jpdf-mem` rule covers runtime-sized allocations).
 - **Loops:** `update` compresses each whole block of its input once, in one pass;
@@ -70,8 +73,10 @@ signatures). Callers map `BackendError` into their own errors (P2).
   computed from the buffer position (shorter than one block) and the length field, so the
   padding has no loop of its own. No loop depends on anything but the input's length.
 - **Counters:** the byte count wraps modulo 2^128 (`wrapping_add`); the bit count is that times
-  8 modulo 2^128 (`wrapping_shl(3)`), of which each encoding keeps its bits. The
-  exact-boundary case is the 2^64-bit wrap of the 64-bit fields
+  8 modulo 2^128 (`wrapping_shl(3)`), of which each encoding keeps its bits. Exact-boundary
+  tests, one byte below, at and above each: 2^32 bytes, the 2^64-bit wrap of the 64-bit fields
+  and the 2^128-bit wrap of the 128-bit one, through `update` and the padding
+  (`the_byte_count_reaches_the_length_field_at_every_boundary`) and through the encoding alone
   (`the_length_field_keeps_the_bits_each_encoding_has_room_for`).
 
 ## Security
@@ -90,10 +95,7 @@ signatures). Callers map `BackendError` into their own errors (P2).
     each algorithm's empty input, one block, the padding boundaries (55/56, 63/64, 111/112,
     127/128 bytes and every length from 0 to 300), multi-block input, uneven and empty updates,
     and a million bytes, so a wrong constant, rotation, word order, byte order, schedule or
-    padding position fails. Not seen by any test: a wrong length encoding beyond 2^61 bytes
-    other than through `Length::field` (the framing calls it with its own count, which the
-    sweep checks for small lengths), a hash that is slow (no timing test), and a refused
-    `try_box` (only `mem()`'s mapping is tested; `jpdf-mem`'s own tests cover the refusal).
+    padding position fails. Not seen by any test: a hash that is slow (no timing test).
   - Filters, gates, parsers: none added.
 - **Supply chain:** nothing added; the feature has no dependency.
 
@@ -123,10 +125,20 @@ under 0.4 s in the unoptimized test build.
     independent implementation;
   - `every_split_gives_the_one_shot_digest`: every two-part split of 300 bytes (with an empty
     update between), and three-part splits around whole blocks;
-  - `interleaved_states_do_not_share_anything`;
-  - `the_length_field_keeps_the_bits_each_encoding_has_room_for`: 2^61 + 3 bytes (2^64 + 24
-    bits) in all three encodings, and the 2^128 wrap;
+  - `interleaved_states_do_not_share_anything` (one state per algorithm) and
+    `two_states_of_one_algorithm_are_independent` (two live states per algorithm, different
+    messages, interleaved updates);
+  - `the_length_field_keeps_the_bits_each_encoding_has_room_for`: one byte below, at and above
+    2^61 bytes (the 2^64-bit wrap) in all three encodings and 2^125 bytes (the 2^128-bit wrap),
+    and the count `u128::MAX`;
+  - `the_byte_count_reaches_the_length_field_at_every_boundary`: `Framed` with a recording
+    compression function, its count seeded two bytes below 2^32, 2^61 and 2^125 bytes and fed
+    1 to 3 more bytes one `update` at a time, and the count wrapping past `u128::MAX`;
+  - `each_state_is_one_small_fixed_size_value`: the five states' sizes;
   - `a_refused_charge_is_a_memory_limit`.
+- `crates/jpdf-backends/tests/crypto_memory.rs`, `start_is_refused_one_byte_below_the_state_size`:
+  a fake global gauge leaves exactly each state's size under the soft cap (`start` succeeds and
+  hashes), then one byte less (`start` and `digest` fail with `LimitExceeded("memory")`).
 - Mutation (`cargo mutants -p jpdf-backends` on `crates/jpdf-backends/src/crypto*`, #569):
   every viable mutant is caught except 11 equivalent ones, each swapping `|` and `^`: in MD5's
   F and G and in SHA-1's and SHA-2's Ch the two terms are never both set, and in Maj either

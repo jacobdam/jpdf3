@@ -137,6 +137,43 @@ fn every_split_gives_the_one_shot_digest() {
 }
 
 /// States are independent: interleaved updates of five states give each its own digest.
+/// Two live states of the same algorithm, fed different messages in interleaved updates,
+/// each give their own message's digest (pinned by the known answers above).
+#[test]
+fn two_states_of_one_algorithm_are_independent() {
+    let first = pattern(200);
+    let second: Vec<u8> = first.iter().map(|b| b ^ 0x5a).collect();
+    for algorithm in HashAlgorithm::ALL {
+        let mut one = OwnCrypto.start(algorithm).unwrap();
+        one.update(b"abc");
+        let mut two = OwnCrypto.start(algorithm).unwrap();
+        let mut one_all = b"abc".to_vec();
+        for (a, b) in first.chunks(37).zip(second.chunks(41)) {
+            one.update(a);
+            one_all.extend(a);
+            two.update(b);
+        }
+        let two_all: Vec<u8> = second
+            .chunks(41)
+            .take(first.chunks(37).count())
+            .flatten()
+            .copied()
+            .collect();
+        let (one, two) = (one.finish(), two.finish());
+        assert_ne!(one, two, "{algorithm:?}");
+        assert_eq!(
+            one,
+            OwnCrypto.digest(algorithm, &one_all).unwrap(),
+            "{algorithm:?}"
+        );
+        assert_eq!(
+            two,
+            OwnCrypto.digest(algorithm, &two_all).unwrap(),
+            "{algorithm:?}"
+        );
+    }
+}
+
 #[test]
 fn interleaved_states_do_not_share_anything() {
     let data = pattern(200);
@@ -160,30 +197,142 @@ fn interleaved_states_do_not_share_anything() {
     }
 }
 
-/// The length field of a message of 2^61 + 3 bytes, 2^64 + 24 bits: MD5, SHA-1 and SHA-256
-/// keep the low 64 bits (24), in their own byte order; SHA-384/512 keep all 128.
+/// The big-endian bytes of `x` as the 16-byte field [`Length::field`] returns.
+fn be(x: u128) -> [u8; 16] {
+    x.to_be_bytes()
+}
+
+/// The length field at the exact wrap of each encoding: 2^61 bytes is 2^64 bits, which the
+/// 64-bit fields keep as 0 (one byte less: 2^64 − 8; one more: 8), in their own byte order;
+/// 2^125 bytes is 2^128 bits, which the 128-bit field keeps as 0.
 #[test]
 fn the_length_field_keeps_the_bits_each_encoding_has_room_for() {
-    let bytes = (1u128 << 61) + 3;
-    let mut le = [0u8; 16];
-    le[0] = 24;
-    assert_eq!(Length::Le64.field(bytes), le);
-    let mut be = [0u8; 16];
-    be[7] = 24;
-    assert_eq!(Length::Be64.field(bytes), be);
-    let mut be128 = [0u8; 16];
-    be128[7] = 1;
-    be128[15] = 24;
-    assert_eq!(Length::Be128.field(bytes), be128);
-    assert_eq!(Length::Be128.field(u128::MAX), {
-        let mut x = [0xffu8; 16];
-        x[15] = 0xf8;
-        x
-    });
+    let wrap64 = 1u128 << 61;
+    let low64 = |bits: u128| {
+        let mut out = [0u8; 16];
+        out[..8].copy_from_slice(&be(bits)[8..]);
+        out
+    };
+    let low64_le = |bits: u128| {
+        let mut out = [0u8; 16];
+        out[..8].copy_from_slice(&bits.to_le_bytes()[..8]);
+        out
+    };
+    let cases = [
+        (wrap64 - 1, (1u128 << 64) - 8),
+        (wrap64, 0),
+        (wrap64 + 1, 8),
+        (wrap64 + 3, 24),
+    ];
+    for (bytes, kept) in cases {
+        assert_eq!(Length::Be64.field(bytes), low64(kept), "Be64 {bytes}");
+        assert_eq!(Length::Le64.field(bytes), low64_le(kept), "Le64 {bytes}");
+        assert_eq!(Length::Be128.field(bytes), be(bytes * 8), "Be128 {bytes}");
+    }
+    let wrap128 = 1u128 << 125;
+    assert_eq!(Length::Be128.field(wrap128 - 1), be(u128::MAX - 7));
+    assert_eq!(Length::Be128.field(wrap128), be(0));
+    assert_eq!(Length::Be128.field(wrap128 + 1), be(8));
+    assert_eq!(Length::Be128.field(u128::MAX), be(u128::MAX - 7));
     assert_eq!(
         (Length::Le64.len(), Length::Be64.len(), Length::Be128.len()),
         (8, 8, 16)
     );
+}
+
+/// A compression function that keeps the last 16 bytes of the last block it was given and
+/// returns them as its digest, so `Framed::digest` yields the length field it wrote (the last
+/// 8 or 16 bytes of the final block).
+#[derive(Debug, Clone, Default)]
+struct Last<const B: usize>([u8; 16]);
+
+impl<const B: usize> Last<B> {
+    fn keep(&mut self, block: &[u8]) {
+        if let Some(tail) = block.get(B.saturating_sub(16)..) {
+            self.0.copy_from_slice(tail);
+        }
+    }
+    fn bytes(&self) -> [u8; 64] {
+        let mut out = [0; 64];
+        out[..16].copy_from_slice(&self.0);
+        out
+    }
+}
+
+impl Compress<64> for Last<64> {
+    const LENGTH: Length = Length::Be64;
+    const OUTPUT: usize = 16;
+    fn compress(&mut self, block: &[u8; 64]) {
+        self.keep(block);
+    }
+    fn chaining_bytes(&self) -> [u8; 64] {
+        self.bytes()
+    }
+}
+
+impl Compress<128> for Last<128> {
+    const LENGTH: Length = Length::Be128;
+    const OUTPUT: usize = 16;
+    fn compress(&mut self, block: &[u8; 128]) {
+        self.keep(block);
+    }
+    fn chaining_bytes(&self) -> [u8; 64] {
+        self.bytes()
+    }
+}
+
+/// The length field `Framed` writes after a count seeded at `seed` bytes and `fed` more bytes
+/// through `HashState::update` (one update per byte, so a count that is not carried across
+/// calls shows): the last 8 bytes of the final block for 64-byte blocks, 16 for 128-byte ones.
+fn tail<const B: usize>(seed: u128, fed: usize) -> Vec<u8>
+where
+    Last<B>: Compress<B>,
+{
+    let mut framed = Framed::new(Last::<B>::default());
+    framed.total = seed;
+    for _ in 0..fed {
+        HashState::update(&mut framed, &[0x61]);
+    }
+    let last16 = framed.digest();
+    last16[16usize.saturating_sub(<Last<B> as Compress<B>>::LENGTH.len())..].to_vec()
+}
+
+/// The byte count `update` keeps is carried across calls modulo 2^128 and reaches the length
+/// field at each boundary: 2^32 bytes (a 32-bit count would wrap there), the 2^64-bit wrap of
+/// the 64-bit field and the 2^128-bit wrap of the 128-bit one, each one byte below, at and
+/// above, and the count itself wrapping past `u128::MAX`.
+#[test]
+fn the_byte_count_reaches_the_length_field_at_every_boundary() {
+    let at = |boundary: u128| [(boundary - 2, 1), (boundary - 2, 2), (boundary - 2, 3)];
+    for (seed, fed) in at(1 << 32) {
+        let bits = (seed + fed as u128) * 8;
+        assert_eq!(tail::<64>(seed, fed), be(bits)[8..], "64, {seed} + {fed}");
+        assert_eq!(tail::<128>(seed, fed), be(bits), "128, {seed} + {fed}");
+    }
+    for (seed, fed) in at(1 << 61) {
+        let bits = ((seed + fed as u128) * 8) % (1 << 64);
+        assert_eq!(tail::<64>(seed, fed), be(bits)[8..], "64, {seed} + {fed}");
+    }
+    for (seed, fed) in at(1 << 125) {
+        let bits = (seed + fed as u128).wrapping_mul(8);
+        assert_eq!(tail::<128>(seed, fed), be(bits), "128, {seed} + {fed}");
+    }
+    // The count wraps: u128::MAX + 1 byte is 0 bytes, 0 bits.
+    assert_eq!(tail::<128>(u128::MAX, 1), be(0));
+    assert_eq!(tail::<128>(u128::MAX, 2), be(8));
+}
+
+/// Each state is one fixed-size box (`jpdf_mem::try_box` charges exactly this; the
+/// integration test tests/crypto_memory.rs pins the same numbers at the soft cap), under the
+/// 256 bytes the spec states. Measured on aarch64 and x86_64 macOS.
+#[test]
+fn each_state_is_one_small_fixed_size_value() {
+    use std::mem::size_of;
+    assert_eq!(size_of::<Framed<md5::Md5, 64>>(), 112);
+    assert_eq!(size_of::<Framed<sha1::Sha1, 64>>(), 112);
+    assert_eq!(size_of::<Framed<sha2::Sha256, 64>>(), 128);
+    assert_eq!(size_of::<Framed<sha2::Sha384Out, 128>>(), 224);
+    assert_eq!(size_of::<Framed<sha2::Sha512Out, 128>>(), 224);
 }
 
 #[test]
