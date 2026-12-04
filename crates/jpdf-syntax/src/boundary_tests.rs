@@ -701,6 +701,11 @@ fn dict_get_returns_the_first_duplicate_key() {
     // what null and duplicates mean; this pins today's answer).
     let o = parse(b"<< /K null /K 1 >>").expect("parses");
     assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), Some(&Object::Null));
+    let o = parse(b"<< /K 1 /K null >>").expect("parses");
+    assert_eq!(
+        o.as_dict().and_then(|d| d.get(b"K")),
+        Some(&Object::Integer(1))
+    );
 }
 
 fn parse_with_room(src: &[u8], room: usize) -> Result<Object, SyntaxError> {
@@ -726,6 +731,9 @@ fn dictionary_keys_are_charged_to_the_string_room() {
     // key after the nested dictionary closes does not.
     assert!(parse_with_room(b"<< /A << /B 1 >> >>", 2).is_ok());
     assert_eq!(parse_with_room(b"<< /A << /B 1 >> /C 2 >>", 2), room_err);
+    // The same with the nested dictionary inside an array.
+    assert!(parse_with_room(b"<< /A [<< /B 1 >>] >>", 2).is_ok());
+    assert_eq!(parse_with_room(b"<< /A [<< /B 1 >>] /C 2 >>", 2), room_err);
 }
 
 /// A budget of exactly `max` lexed bytes, and the bytes `src` lexed before the parse answered.
@@ -741,8 +749,10 @@ fn lexed_at(src: &[u8], max: usize) -> (Result<Object, SyntaxError>, usize) {
 }
 
 /// #559 item 3: the lexing budget stops a long whitespace run and a long comment while they
-/// are scanned (exactly one byte past the budget), not after the run. A 10-byte input that ends
-/// in a run of either kind parses at a budget of 10 and fails at 9.
+/// are scanned (exactly one byte past the budget), not after the run: at budgets of 9 and 10
+/// a 1 000-byte run stops after 10 and 11 lexed bytes. A 10-byte input whose run comes before
+/// a name parses at a budget of 10 and fails at 9; the checks on the name set that boundary,
+/// and the stop counts are what pin the run's own checks.
 #[test]
 fn lexing_budget_stops_whitespace_and_comment_runs_mid_scan() {
     let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
@@ -755,10 +765,12 @@ fn lexing_budget_stops_whitespace_and_comment_runs_mid_scan() {
     let space = [&vec![b' '; 1000][..], b"1"].concat();
     let comment = [&b"%"[..], &vec![b'c'; 1000], b"\n1"].concat();
     for src in [space, comment] {
-        let (r, used) = lexed_at(&src, 10);
-        assert_eq!(r, spent, "{:?}", src.first());
-        // The check before each byte stops the scan once byte 11 is charged.
-        assert_eq!(used, 11, "{:?}", src.first());
+        for max in [9, 10] {
+            let (r, used) = lexed_at(&src, max);
+            assert_eq!(r, spent, "{:?} at {max}", src.first());
+            // The check before each byte stops the scan once byte `max + 1` is charged.
+            assert_eq!(used, max + 1, "{:?} at {max}", src.first());
+        }
     }
 }
 
@@ -772,6 +784,7 @@ fn literal_string_escape_table() {
         (b"(\\n\\r\\t\\b\\f)", b"\n\r\t\x08\x0C"),
         (b"(\\(\\)\\\\)", b"()\\"),
         (b"(\\q)", b"q"),
+        (b"(\\8)", b"8"),
         (b"(\\101)", b"A"),
         (b"(a\\\nb)", b"ab"),
         (b"(a\\\rb)", b"ab"),
@@ -792,6 +805,13 @@ fn character_classes_separate_tokens() {
     assert_eq!(parse(b"[1 %c\n2]"), ints(2));
     // `%` is a delimiter too: it ends the integer before it.
     assert_eq!(parse(b"[1%c\n2]"), ints(2));
+    assert_eq!(
+        parse(b"[/A%c\n2]"),
+        Ok(Object::Array(vec![
+            Object::Name(b"A".to_vec()),
+            Object::Integer(2)
+        ]))
+    );
     assert_eq!(
         parse(b"[1(x)]"),
         Ok(Object::Array(vec![
@@ -816,6 +836,13 @@ fn reference_numbers_are_exact_at_their_type_edges() {
         parse(b"0 0 R"),
         Ok(Object::Ref(ObjRef {
             num: 0,
+            generation: 0
+        }))
+    );
+    assert_eq!(
+        parse(b"1 -0 R"),
+        Ok(Object::Ref(ObjRef {
+            num: 1,
             generation: 0
         }))
     );

@@ -39,9 +39,9 @@ After validation every command except `info` exits **3** (not implemented) witho
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
 - an unencrypted document: each trailer of the `/Prev` chain is checked once its section has
-  parsed, and an `/Encrypt` entry in any of them, not only the newest, is `not implemented:
-  encrypted documents` (exit 3). An error met while reading the chain first (a limit, a
-  malformed section) is reported instead. An update's trailer without `/Encrypt` can't show
+  parsed and passed the overlap check, and an `/Encrypt` entry in any of them, not only the
+  newest, is `not implemented: encrypted documents` (exit 3). An error met first (a limit, a
+  malformed section, a section that overlaps an earlier one) is reported instead. An update's trailer without `/Encrypt` can't show
   that the older revisions' objects are not encrypted, so it doesn't make the file
   unencrypted (#559 item 15; docs/adr/0022-standard-security-handler-boundary.md point 5 reads
   it the same way: an update trailer without it takes the older one). Today `/Encrypt null`
@@ -136,7 +136,7 @@ Not applicable (read-only).
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
 | malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
-| unsupported structure (xref stream, `/Encrypt` in any parsed trailer of the chain, nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
+| unsupported structure (xref stream, `/Encrypt` in a trailer of the chain read without an earlier error, nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
 
 Every failure prints exactly one line (#557). A message shows user text (a path, an unknown
@@ -462,26 +462,29 @@ holds at most one uncached parsed object.
   `dict_get_returns_the_first_duplicate_key`, `dictionary_keys_are_charged_to_the_string_room`
   (two keys of 4 bytes fit a room of 4, a fifth key byte in either key does not),
   `lexing_budget_stops_whitespace_and_comment_runs_mid_scan` (a 1 000-byte space run and comment
-  stop after exactly 11 lexed bytes at a 10-byte budget; a 10-byte input ending in each kind of
-  run parses at 10 and fails at 9), `literal_string_escape_table` (Table 3's `\n`, `\r`, `\t`,
-  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, an unknown escape, and the continuation after
+  stop after exactly 10 and 11 lexed bytes at budgets of 9 and 10; a 10-byte input whose run of
+  each kind comes before a name parses at 10 and fails at 9, a boundary the name's checks set), `literal_string_escape_table` (Table 3's `\n`, `\r`, `\t`,
+  `\b`, `\f`, `\(`, `\)`, `\\` and one octal escape, two unknown escapes (`\q`, `\8`), and the continuation after
   LF, CR and CR LF), `character_classes_separate_tokens` (NUL, tab, LF, FF, CR and space
-  separate integers; a comment ends at CR; `%` and `(` end a regular run),
+  separate integers; a comment ends at CR; `%` ends an integer and a name, `(` a regular run),
   `reference_numbers_are_exact_at_their_type_edges` (`4294967295 65535 R` and `0 0 R` are
-  references, `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the duplicate-key test also
-  pins `<< /K null /K 1 >>` to null and the key-room test a nested dictionary's keys;
-  `crates/jpdf-syntax/src/xref.rs` `xref_entry_limit_counts_every_section` (2 + 1 entries, and
-  three sections of one entry: a limit of 3 parses, 2 is refused),
+  references, as is `1 -0 R`; `4294967296 0 R`, `1 65536 R` and `1 -1 R` invalid); the
+  duplicate-key test also pins `<< /K null /K 1 >>` to null and `<< /K 1 /K null >>` to 1, and
+  the key-room test a nested dictionary's keys, directly and inside an array;
+  `crates/jpdf-syntax/src/xref.rs` `xref_entry_limit_counts_every_section` (2 + 1 entries: a limit
+  of 3 parses, 2 is refused; chains of 3 to 6 one-entry sections: a limit of `n` parses, `n - 1`
+  is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
-  a boolean, null and a reference, plus a negative `/Prev`),
+  `true`, `false`, null and a reference, plus a negative `/Prev`),
   `encrypt_in_an_older_trailer_is_unsupported` (`/Encrypt` in the older and in the newer of two
-  trailers, in the oldest of three, and the same chains without it);
+  trailers, in each position of three alone, and the same chains without it);
   `tools/jpdf-cli/tests/cli.rs` `engine_errors_map_to_their_exit_codes` (`/Encrypt`, a nested
-  page tree and a cross-reference stream exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
+  page tree and a cross-reference stream (a `/Type /XRef` stream object with `/Length` and a body)
+  exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
   exact stderr line, and a kid `<< /Type /Page /Type /Pages >>` counts as one page) and
   `dpi_and_color_bounds_are_exact` (`--dpi` 1 and 2400 accepted, 0 and 2401 refused; `--color`
-  `0,0,0` and `255,255,255` accepted, two components, four, a trailing comma, `-1,0,0` and
-  `256,0,0` refused).
+  `0,0,0` and `255,255,255` accepted, two components, four, a trailing comma, and `-1` or
+  `256` in each of the three positions refused).
 - Deterministic property test (seeded xorshift; the workspace has no admitted `proptest` yet,
   see #16): thousands of random byte strings and mutated/truncated valid files never panic.
 - E2E test IDs: none.

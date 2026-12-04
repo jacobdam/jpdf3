@@ -607,7 +607,9 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             "malformed PDF: page tree kid has no valid /Type",
         ),
         (
-            temp_file(b"%PDF-1.7\n1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n9\n%%EOF\n")?,
+            temp_file(
+                b"%PDF-1.7\n1 0 obj\n<< /Type /XRef /Length 6 >>\nstream\nabcdef\nendstream\nendobj\nstartxref\n9\n%%EOF\n",
+            )?,
             3,
             "not implemented: cross-reference streams",
         ),
@@ -646,7 +648,11 @@ fn dpi_and_color_bounds_are_exact() -> io::Result<()> {
         ("1,2", 2),
         ("1,2,3,4", 2),
         ("-1,0,0", 2),
+        ("0,-1,0", 2),
+        ("0,0,-1", 2),
         ("256,0,0", 2),
+        ("0,256,0", 2),
+        ("0,0,256", 2),
         ("1,2,3,", 2),
     ] {
         let o = cli(&[

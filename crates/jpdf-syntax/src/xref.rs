@@ -1329,20 +1329,23 @@ mod tests {
             at(2),
             Err(SyntaxError::LimitExceeded("cross-reference entries"))
         );
-        // Past the first hop too: three sections of one entry each fit 3, not 2.
-        let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
-        let at = |max_xref_entries| {
-            let limits = Limits {
-                max_xref_entries,
-                ..Limits::default()
+        // Past the first hop too: `n` sections of one entry each fit a limit of `n`, not `n - 1`.
+        for n in 3..=6 {
+            let data = chain(&vec!["/Size 1"; n]);
+            let at = |max_xref_entries| {
+                let limits = Limits {
+                    max_xref_entries,
+                    ..Limits::default()
+                };
+                XrefDocument::parse(&data, &limits).map(|_| ())
             };
-            XrefDocument::parse(&data, &limits).map(|_| ())
-        };
-        assert_eq!(at(3), Ok(()));
-        assert_eq!(
-            at(2),
-            Err(SyntaxError::LimitExceeded("cross-reference entries"))
-        );
+            assert_eq!(at(n), Ok(()), "{n} sections");
+            assert_eq!(
+                at(n - 1),
+                Err(SyntaxError::LimitExceeded("cross-reference entries")),
+                "{n} sections"
+            );
+        }
     }
 
     /// #559 item 10: a `/Prev` that is not a non-negative integer is malformed at the section
@@ -1359,7 +1362,9 @@ mod tests {
             );
             (data, xref_at)
         };
-        for prev in ["(9)", "9.0", "/N", "[9]", "<<>>", "true", "null", "1 0 R"] {
+        for prev in [
+            "(9)", "9.0", "/N", "[9]", "<<>>", "true", "false", "null", "1 0 R",
+        ] {
             let (data, at) = with_prev(prev);
             assert_eq!(
                 XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
@@ -1376,7 +1381,9 @@ mod tests {
 
     /// #559 item 15: an `/Encrypt` entry in any trailer of the `/Prev` chain makes the file
     /// unsupported, not only one in the newest trailer: an update can't show that the older
-    /// revisions' objects are not encrypted (specs/cli/jpdf-cli.md, ADR 0022 point 5).
+    /// revisions' objects are not encrypted (specs/cli/jpdf-cli.md, ADR 0022 point 5). The
+    /// entry is checked once its section has parsed and passed the overlap check, so an error
+    /// met first (a limit, a malformed or overlapping section) is the answer instead.
     #[test]
     fn encrypt_in_an_older_trailer_is_unsupported() {
         let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
@@ -1393,12 +1400,17 @@ mod tests {
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // Only the oldest of three trailers has it.
-        let data = chain(&["/Size 1 /Encrypt 9 0 R", "/Size 1", "/Size 1"]);
-        assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            encrypted
-        );
+        // In each position of a three-section chain alone.
+        for at in 0..3 {
+            let mut trailers = vec!["/Size 1"; 3];
+            trailers[at] = "/Size 1 /Encrypt 9 0 R";
+            let data = chain(&trailers);
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                encrypted,
+                "trailer {at}"
+            );
+        }
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
     }
