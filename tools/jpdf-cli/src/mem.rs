@@ -353,16 +353,34 @@ mod tests {
         assert_eq!(line(None), format!("{base}\n"));
         assert_eq!(line(Some(Some(123))), format!("{base}, VmPeak 123 kB\n"));
         assert_eq!(line(Some(None)), format!("{base}, VmPeak unknown\n"));
-        // `write_report` reads the allocator: a fresh one has a peak of 0.
+        // `write_report`, the production path: the allocator's peak (0 for a fresh one) and
+        // cap, then on Linux the kernel's own `VmPeak` (between two full reads of
+        // /proc/self/status around it, the value only growing), else nothing.
+        #[cfg(target_os = "linux")]
+        let kernel = || vm_peak_field(&std::fs::read("/proc/self/status").unwrap()).unwrap();
+        #[cfg(target_os = "linux")]
+        let before = kernel();
         let mut out = Vec::new();
         write_report(&mut out, &CappedAlloc::new(7)).unwrap();
         let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.starts_with("jpdf-cli: memory: peak 0 bytes, cap 7 bytes"),
-            "{out:?}"
-        );
-        assert_eq!(out.lines().count(), 1);
-        assert_eq!(os_peak().is_some(), cfg!(target_os = "linux"));
+        let rest = out
+            .strip_prefix("jpdf-cli: memory: peak 0 bytes, cap 7 bytes")
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            let after = kernel();
+            let kb: u64 = rest
+                .strip_prefix(", VmPeak ")
+                .and_then(|r| r.strip_suffix(" kB\n"))
+                .and_then(|k| k.parse().ok())
+                .unwrap();
+            assert!(
+                before <= kb && kb <= after,
+                "{before} {kb} {after}: {out:?}"
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(rest, "\n");
     }
 
     /// The reader returns the kernel's own `VmPeak`: between two full reads of the file (the

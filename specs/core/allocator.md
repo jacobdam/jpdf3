@@ -28,7 +28,9 @@ rest, none of it in `sys.rs`:
       as it is parsed, before the cap moves. std copies each value (`std::env::var_os`) as it
       copies each argument: counted by the allocator, outside `jpdf-mem`, and bounded only by
       the OS's limits on the environment (on Linux and macOS, the same `ARG_MAX` that bounds
-      the arguments), so a long value (leading zeros) raises the counted peak by its length;
+      the arguments). A long value (leading zeros) raises the live count by its length while
+      it is held, so it raises the reported peak only when nothing later in the run goes
+      higher;
    2. on a malformed value: the usage error, exit 2, and nothing else (no argument or file is
       read and no report is written);
    3. otherwise lowers the cap (`lower_cap`) and installs `ALLOC` as `jpdf-mem`'s gauge
@@ -87,8 +89,8 @@ Not applicable.
 - `H` = 1536 MiB; a front end lowers it, never raises it (`lower_cap` takes the minimum). Exact
   boundaries: `cap.rs` (alloc, realloc and alloc_zeroed up to the cap pass and one byte more is
   refused, at `H` and at a lowered cap; alloc_zeroed in child processes) and `memory.rs`
-  (`1536` is `H`, `1537` and longer values are `H`, `1535` is `H − 1 MiB`, `129` passes and
-  `128` fails; `1537x` fails).
+  (`1536` is `H`, `1537` and any larger number, however many digits, is `H`, `1535` is
+  `H − 1 MiB`, `129` passes and `128` fails; `1537x` fails).
 - `S = H − 128 MiB` is jpdf-mem's (specs/core/memory-charging.md); `cap.rs` checks it through
   this gauge at `S` and `S + 1`.
 

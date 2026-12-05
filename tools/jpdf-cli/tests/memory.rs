@@ -205,7 +205,7 @@ fn a_lowered_cap_fails_a_valid_file_with_limit_exceeded_memory() -> io::Result<(
 fn a_malformed_variable_is_a_usage_error_before_the_file_is_read() -> io::Result<()> {
     // A path in a fresh directory, never created.
     let missing = Scratch::new()?;
-    let mut bad_caps: Vec<&OsStr> = "128 0 1 -1 +200 0x200 200M 200.5"
+    let mut bad_caps: Vec<&OsStr> = "128 0 1 -1 +200 0x200 200M 200.5 1537x"
         .split(' ')
         .map(OsStr::new)
         .collect();
