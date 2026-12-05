@@ -271,8 +271,9 @@ gate them.
      (2) an open agent PR adds or changes `docs/milestones/mN.md`: rule c works it; or (3)
      `docs/milestones/mN.md` on main records a checklist run (its `Checklist run:` line) that
      no close notice for `Mn`, open or closed, names: run the re-check, then file the notice
-     (below). And (4) the owner closed a notice for `Mn` (no tagged `jacobdam` comment on it
-     says why, as this step's own closes have) while `Mn` is still open: leave this step, run
+     (below). And (4) the owner closed a notice for `Mn` while `Mn` is still open: no tagged
+     `jacobdam` comment on it says why (this step closes a notice only with one), and no PR or
+     commit closed it (`ClosedEvent.closer` null, `gh api repos/jacobdam/jpdf3/issues/<N>/timeline`): leave this step, run
      no checklist and file no notice for `Mn` until the owner asks for one in an untagged
      comment (an owner feed item, which routes it here).
    - **Checklist** (each item recorded with evidence links, from `docs/milestones/_TEMPLATE.md`,
@@ -313,7 +314,8 @@ gate them.
      Anything missing in (b) or (d) gets an issue in `Mn`, like a failing gate criterion. If
      any item fails, record the checklist in the journal only, write no
      `docs/milestones/mN.md`, and stop.
-   - **Re-check** (before filing the notice, and in every Planner run that finds it open):
+   - **Re-check** (before and right after filing the notice, and in every Planner run that
+     finds it open):
      `Mn` has no open issue, no issue in `Mn` has its `closedAt` after the `Checklist run:`
      time (to the second, taken when (c)'s lists were read, so each closed issue (c) lists
      closed before it; a later close is an issue filed, reopened or moved back and closed
@@ -327,9 +329,13 @@ gate them.
      on main: a tagged issue titled `Milestone Mn close: pre-close checklist`, in no milestone,
      labeled `owner-todo`, whose body names the `Checklist run:` line, links the PR and
      `docs/milestones/mN.md`, names the judged commit and says `ready for owner: close Mn: tag
-     mN on <judged commit> (git tag mN <judged commit>, git push origin mN), close the GitHub
+     mN on <judged commit> (git tag -a mN -m Mn <judged commit>, git push origin mN: an annotated
+     tag, whose creation time rule h reads), close the GitHub
      milestone Mn, then close this issue`. It has no window and reads no `/approve`: the owner
      closes when ready (an owner comment on it is an ordinary owner item, ops/tick/owner-feed.md).
+     Right after filing it, the same session runs the re-check once more (a close between the
+     first re-check and the filing is before the notice's `createdAt`, which the scheduler
+     doesn't read) and closes the notice as the re-check says if it fails.
      The Planner closes it only as this step says (an open issue in `Mn`, a failed re-check, `Mn`
      closed on GitHub); the owner's close takes its `owner-todo` off.
 

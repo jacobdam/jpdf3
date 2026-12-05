@@ -636,7 +636,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        signal, so the audit or retro issue must carry it (ops/tick/audit.md, ops/tick/retro.md); one without it is not
        seen, and the term is picked as before.
      Rule h's other incidents need no term of their own: main red for 3 sessions ends in a
-     revert (rule b), and a gate that passes gets its milestone tag (rule j).
+     revert (rule b), and a milestone tag is pushed by the owner, who closes the milestone (#859):
+     the tag itself is the incident.
      The user-advocate slot (every 2nd audit slot) comes with task 8 (#251); until then every
      due slot is an audit.
   8. **Planner due** (rule j; ADR 0011 §1): skipped when the Planner ran today (step 11's
@@ -1068,8 +1069,11 @@ never 2 (no command ran).
   uncovered, so the next session is a Planner again: the safe side for a close that should
   move. Not events: an issue moved out of the milestone (no time in any input; the Planner's
   own moves happen in a run that reaches step 4 anyway, and step 11's daily run covers a move
-  by another session), an issue that leaves the milestone while a notice is open (the
-  Planner's re-check finds it on its next run, ops/tick/planner.md step 4), and a nightly older
+  by another session), an issue that leaves the milestone while a notice is open (the term
+  makes no Planner run for it: the next Planner run picked for another reason, at the latest
+  the 7-day term's, re-checks and closes the notice, ops/tick/planner.md step 4, and the owner
+  may close the milestone before that run; the notice's checklist lists what left before it),
+  and a nightly older
   than `runs.json`'s 20 newest runs. A notice the owner closed with the milestone still open
   is not read (closed issues aren't in `issues.json`), so the no-notice events come back: at
   most one Planner run per finished nightly, each leaving step 4 at once (its case 4) (#859).

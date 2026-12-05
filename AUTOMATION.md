@@ -459,7 +459,7 @@ empty and the gate passes (ops/tick/planner.md step 4, #508):
    exit criteria on main, and every issue that left the milestone with its reason
 2. notify the owner: once that record is on main and a re-check finds nothing closed or left
    since the checklist, a close notice issue (`owner-todo`) asks the owner to close; a Planner
-   re-checks while it is open and closes it if an issue of the milestone reopens or closes since
+   re-checks while it is open and closes it if an issue of the milestone reopens, closes or leaves since
 3. the owner tags `mN` on the judged commit and closes the milestone (owner ruling on #840,
    #859): no session tags or closes a milestone
 4. the next Planner generates the next milestone's backlog when it has none

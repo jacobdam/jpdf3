@@ -9290,7 +9290,7 @@ fn step8_close_term_with_a_notice_the_owner_closes() {
         with(created, closed_301("M0", "2026-11-24T05:40:00Z")),
         "planner due"
     );
-    // Near misses: one second before the notice (the filing re-check judged it), in M1,
+    // Near misses: one second before the notice (the re-check after filing judged it), in M1,
     // still open, and after the notice but covered by the record.
     assert_eq!(
         with(created, closed_301("M0", "2026-11-24T05:29:59Z")),
@@ -9490,7 +9490,8 @@ fn step8_close_term_inputs_malformed_exit_1() {
         assert_eq!(o.status.code(), Some(1), "{name}: {text}");
     }
     // Near misses: a push run needs no updatedAt; owner commands are no longer read (#859),
-    // so an owner `/approve` or `/hold` without a `createdAt` is no error.
+    // so an owner `/hold` without a `createdAt` and an `/approve` with a bad one are no error
+    // (both exit 1 before #859), nor a stranger's `/hold` without one.
     for (name, text) in [
         (
             "runs.json",
@@ -9500,6 +9501,18 @@ fn step8_close_term_inputs_malformed_exit_1() {
         (
             "runs.json",
             format!("[{}]", nightly(1, "in_progress", "schedule", "x")),
+        ),
+        (
+            "owner-open.json",
+            r#"[{"number":238,"labels":[],"comments":[{"author":{"login":"jacobdam"},"body":"/hold"}]}]"#
+                .to_owned(),
+        ),
+        (
+            "owner-open.json",
+            format!(
+                r#"[{{"number":238,"labels":[],"comments":[{}]}}]"#,
+                cmd("jacobdam", "/approve", "2026-11-24 05:30")
+            ),
         ),
         (
             "owner-open.json",

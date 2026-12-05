@@ -175,8 +175,9 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
     };
     let event: Option<(i64, String)> = match (notice, created) {
         // The owner's turn (#859): only work no checklist judged moves a stage, the Planner's
-        // re-check, which stops the close (ops/tick/planner.md step 4). The notice was filed
-        // after its re-check, so a close in the notice's own second counts (the safe side).
+        // re-check, which stops the close (ops/tick/planner.md step 4). The session that files
+        // the notice re-checks once more after filing it, which judges every close before the
+        // notice's `createdAt`; a close in that second counts too (the safe side).
         (Some(n), Some(created)) => newest(closed_events(Some(created))).map(|(at, why)| {
             (
                 at,
