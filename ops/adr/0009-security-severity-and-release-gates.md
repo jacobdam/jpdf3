@@ -10,7 +10,7 @@ and an `ops-sev:*` label instead, and is counted by no gate. The `sev:high` row'
 bypass and the guard example of the `sev:medium` row moved there; the license-check example
 stays.
 Amended 2026-12-06 (owner ruling on #843, option 2; route #862): in a light-lane PR (ADR 0012
-§1), a medium or low security finding graded minor that isn't a quick fix is dropped like any
+§1), a medium or low security finding graded minor or nit that isn't a quick fix is dropped like any
 other minor, with no issue (Scheduling and Consequences, below).
 
 ## Context

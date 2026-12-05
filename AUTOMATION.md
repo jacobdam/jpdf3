@@ -407,8 +407,8 @@ on the strict list (the paths `.claude/`, `ops/driver/`, `ops/judge/`, `ops/rule
 0012; and the security, owner-instruction, guard, protected-path and review rules) is in the
 light lane: ≤ 3000 lines, one test that selects and one that doesn't per pick or rule, at most 2
 review rounds (the final check is round 3), majors fixed without a re-review of their own,
-minors (security and ops-security ones included, #843) dropped instead of filed. Everything else, the product and the apps included, keeps the
-full rules (ops/tick/review.md).
+minors (security and ops-security ones included, #843) dropped instead of filed. Everything
+else, the product and the apps included, keeps the full rules (ops/tick/review.md).
 
 This check is softer than the judge: it runs locally and could in principle be faked.
 The judge is the hard backstop.
