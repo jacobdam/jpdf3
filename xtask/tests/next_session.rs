@@ -9949,6 +9949,42 @@ fn every_pick_loads_its_session_type_file() {
             &[WORKER],
         ),
         (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-1x-05: plan","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-12-05 retry","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026/12/05: plan","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-12-05","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
             vec![
                 prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
                 issues(issue(343, "x", &[])),

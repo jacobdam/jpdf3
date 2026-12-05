@@ -396,7 +396,9 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        `issues.json` doesn't list), then, for each agent PR in `prs.json` of any state that is
        a subject, links one, or (for a URL) names the URL in its body, the PR's number and the
        FNV-1a 64 of its whole parsed object but `mergeable`, which GitHub recomputes lazily
-       after main moves (state, draft, auto-merge, labels, body, check rollup), then each feed line on a subject (an owner issue line, or a
+       after main moves (state, draft, auto-merge, labels, body, title, check rollup; `title` joined
+       the object with ADR 0028, so each such state changed once then, and a title edit is a
+       change), then each feed line on a subject (an owner issue line, or a
        comment whose own subjects meet the item's), sorted. Every such pick gets a `Notes:`
        line `owner item <item> has state <state>, logged with this pick: …` and logs the state
        as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
