@@ -410,7 +410,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `-F clippy::<lint>` for every lint of `REQUIRED_CLIPPY` in `ops/judge/policy.py` and reads
   clippy's configuration only from the judge copy's `clippy.toml` (`CLIPPY_CONF_DIR`), so no
   attribute, manifest spelling or clippy configuration file lowers a denied lint in code that
-  run compiles; first-party code doesn't use the `clippy` cfg; the judge's and the guard's
+  run compiles, since no first-party package has a build script or a proc-macro target (code
+  that runs inside that build, where the workflow's flags and variables don't bind it);
+  first-party code doesn't use the `clippy` cfg; the judge's and the guard's
   text matching of lint attributes and manifest keys are early messages, not the gate. (2)
   For every text rustc lexes without error in an edition, `strip_rust`'s view for that edition
   (`ops/judge/policy.py`, `.claude/hooks/guard.py`) blanks no byte rustc reads as code;
@@ -420,24 +422,24 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Decided in:** ADR 0026.
 - **Enforced by:** nothing yet; ADR 0026's tasks add it. Task 1: the `-F` flags and
   `CLIPPY_CONF_DIR` in the `clippy` step of `.github/workflows/ci.yml`, the flags printed from
-  `REQUIRED_CLIPPY` (a gate, through an `ops/proposals/` file, CONSTITUTION 12), a fixture
-  crate per variant, and policy reports of extra clippy configuration files and the `clippy`
-  cfg. Task 2: a differential harness in `ops/protected-tests/` that compares each view with
-  rustc's own report of the bytes it lexes as code (a measurement). The rest is reviewer
-  vigilance.
+  `REQUIRED_CLIPPY` (a gate, through an `ops/proposals/` file, CONSTITUTION 12), a fixture crate
+  per variant, a policy gate on first-party build scripts and proc-macro targets, and policy
+  reports of extra clippy configuration files and the `clippy` cfg. Task 2: a differential
+  harness in `ops/protected-tests/` that compares each view with rustc's own report of the bytes
+  it lexes as code (a measurement). The rest is reviewer vigilance.
 - **Reviewers check:** a new denied lint is in `REQUIRED_CLIPPY` (a rustc lint: `DENIED` and a
-  `forbid`); a new scan of Rust source or manifests for a rule rustc can enforce asks rustc,
-  and one that can't reads as code whatever it can't place, has a harness case, and says in
-  its spec why rustc can't decide it; a change to `strip_rust` or its views keeps task 2's
-  harness passing once it exists and adds a case for the form it changes; once task 1 is
-  applied, a finding that a text matcher of lint levels misses a spelling is a minor unless
-  the clippy run with the flags and the judge's configuration also accepts it, and a finding
-  about the guard that the judge catches is a minor; a macro that reaches `unwrap`, `expect`
-  or `panic!` is a finding, since clippy skips them in expansions; first-party code under a
-  `cfg` or feature the judged run doesn't enable, or a first-party macro another crate
-  expands, meets ADR 0026's requirements on future callers.
+  `forbid`); a new scan of Rust source or manifests for a rule rustc can enforce asks rustc, and
+  one that can't reads as code whatever it can't place, has a harness case, and says in its spec
+  why rustc can't decide it; a change to `strip_rust` or its views keeps task 2's harness
+  passing once it exists and adds a case for the form it changes; once task 1 is applied, a
+  finding that a text matcher of lint levels misses a spelling is a minor unless the clippy run
+  with the flags and the judge's configuration also accepts it, and a finding about the guard
+  that the judge catches is a minor; a macro that reaches `unwrap`, `expect` or `panic!` is a
+  finding, since clippy skips them in expansions; first-party code under a `cfg` or feature the
+  judged run doesn't enable, a first-party build script or proc-macro crate, or a first-party
+  macro another crate expands, meets ADR 0026's requirements on future callers.
 - **Paths:** `ops/judge/policy.py`, `ops/judge/selftest.py`, `.claude/hooks/guard.py`,
-  `.github/workflows/ci.yml`, `Cargo.toml`, `clippy.toml`, `**/.clippy.toml`,
-  `**/clippy.toml`, `ops/protected-tests/rust-lexer-strip/`,
+  `.github/workflows/ci.yml`, `Cargo.toml`, `**/Cargo.toml`, `**/build.rs`, `clippy.toml`,
+  `**/.clippy.toml`, `**/clippy.toml`, `ops/protected-tests/rust-lexer-strip/`,
   `ops/protected-tests/rust-lexer-oracle/`, `ops/proposals/forbid-denied-lints*`,
   `ops/proposals/rust-lexer*`.
