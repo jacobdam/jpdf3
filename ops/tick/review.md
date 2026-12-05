@@ -252,7 +252,7 @@ gh api repos/jacobdam/jpdf3/statuses/<sha> \
   -f target_url=<URL of the last triage comment>
 ```
 (`state=failure` if unresolved findings remain.) `ai-review` is a required check. Order (ADR 0011
-ops/tick/worker.md): write the records (ops/tick/record.md), commit them to the PR as a record commit and push; then post
+§3): write the records (ops/tick/record.md), commit them to the PR as a record commit and push; then post
 `ai-review` on that head; then enable auto-merge. A session that ends before the post leaves a
 PR with no `ai-review` on its head, which `cargo xtask next-session` step 3 hands to the next
 session.
