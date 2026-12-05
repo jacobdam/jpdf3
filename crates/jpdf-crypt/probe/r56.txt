@@ -1,0 +1,83 @@
+# python3 -I r56.py forge | check | probe <dir>; qpdf version 12.4.2, mutool 1.28.6, LibreSSL 3.3.6, 2026-12-05
+## forge
+r6cut 6 -4 true 11a8e1351bbfdff75c8e734c8e1e1591650c30a47906aa0554e64303ec261922cdebd791f0f1892c7ad2a0b0c6ba291c 102134d5ddf5a7a3e15d641d78104df1842d41028394292f5238e6ffe121bde528afa62fda2da80cba3e32cc17df8bfa e5aee2d212499fd614f29cd225d2e6fce87c5e0ee33fa512d5773e2666002142 16e206d08700a5c2d4c8bfba9ac2318ffbead79d290875d97bba8f24e5d628e8 7243e4cf1dae9c1ffbfb1cfb57a66fd3 86c8259835a5e9b9bce059076bb03b58ea059639c7ee8570c6bea9373ab3684c
+r6pmis 6 -4 true 668eeba2d7b14530d468c95af5bb17f026da7cf8c864787201edd7da7376caa4bdb109551199fa288b47fa218b84bad3 55141fa25bbe2a333005240612560aa051f704a08a0424ce45a332f35d672f3966f9520641d6d40a4557d96bcdae9890 d8133f252d7e174ac36d85e2e0995e7439e33b8b636f77b1d0c353a1c5256ca0 d409009b710a4c08a3d1834c3de42600c8eaa3b21a83771e6e866c80b94954bc 924a49f54963eeb23dcde3698bf54f9e bb2da17850180eae02c8cdacf2189bcceeb8cc551797b7f22813f6fc27e8f6a8
+r6pnom 6 -4 true b46d9536f4320074d3dfe1ee16923f4d5d925639067c3928920f3b632d456ad3ed2751da8c1de5feede8ea7bc5bceb6e 4246379f6a700b64ef58943bdd2297ce7269e6b20c13253f59069d9bcac47eccad5a050fbc7cd65aa87f338b1a75b7c3 2ac6c40e3df105ff6a0fa7613d38f3d3adbbb89175f9c5eea51ef1c2941cc348 fa461fdc9e1c69f43c98b736a6de8462c5434d1488cd87e05ab0a3f6ab3d6dbc f4a61dd732fa4887ca7a702be6b59830 2b5ea7998f5a35b8febe43f25a9773bf6730e8423acf03c23e56b367f6a30ea5
+r6pf 6 -3904 true 29d5fe2dfceffbbf50f39f86e40f40d383744df429ffde47484da13e3fa667df8598ed4345ac3a70c03fec6e3cb591fb 6956a3544a68605441e20de46078d35740b2511a6afde62c8f250697b0627e6387237b9aa9ba81d4fb4255d73dc5a1c6 6cdae1d78704365c27042a46ec5db342c3af2089c1b697466765fb07ca5ce2d5 8ed270c58a34b869af007445f8de6cd9e8c5ab72ad904f1f380a2cb52aee373d f34e5548cac45db10f943cf2b60536f5 e92dcfb123daecf9809130d06e10f0601bdfccd764aee5de3dc324faeeddaf33
+r5f 5 -4 true d03020f379bd7b6d11c2699a1b751b5643c1c4525d61d74ab34090fb455887efa3b96f28d8724ab32b569c6888cc5dd3 b49c8e9e4ac518196ae32dc434d4cd0b01828ea21a7526293eb7d49ffeb5602569072c8522f8a965bcbb48fd888bfd22 df5ddc62cf8af330bda3fae5ed27a2c4501180b2d40f65f2450b61719a24fb6a 044fa2ba8a682b518b8dcbea906a655c7d63c27386148e0c69eb194e4764791d 8f173c1954d561a298e332339b1f1db7 df348668c539895d4ee4ff708215731e5b4fc4f618ec265c284c571521c50808
+r6eq 6 -4 true d41e79d178c83f9550d76f815aaefa768f4c69d5ab574763cf66158f8e43ec54b0799dd83460206ca537e833f546b073 90cc9bedeceeffe84b80092e45e9476709d256706bc9e2ad0a0edf24d6d7d5f8a50ddbf8cbfa68d32c5926127f807d7d 449496e375b3eaf86ad3291480a0a1e2ea453cfc18c1f55a0d5ca2faddf2384a 464ea2fdb4c9fd92b43bec64f49b590378068f224c86e9a564765fee409ea349 c830f604fb952c61dd9c91a406deef6b e1f2bd9d7ee8428840f80c1edea723519b76e5b9911f2adf7cbe0c1290b85bda
+## check
+r5 user5 User 0,0 key-matches
+r5 owner5 Owner 0,0,0 key-matches
+r5 nope - 0,0
+r5 ~ - 0,0
+r5f user User 0,0 key-matches
+r5f owner Owner 0,0,0 key-matches
+r6 user6 User 66,66 key-matches fcffffffffffffff54616462a4b22b39
+r6 owner6 Owner 69,65,75 key-matches fcffffffffffffff54616462a4b22b39
+r6 nope - 69,67
+r6 ~ - 68,75
+r6empty ~ User 65,67 key-matches fcffffffffffffff54616462dedecdfe
+r6empty owner6e Owner 64,66,68 key-matches fcffffffffffffff54616462dedecdfe
+r6meta user6m User 68,68 key-matches fcffffffffffffff4661646255a016dc
+r6meta owner6m Owner 66,74,65 key-matches fcffffffffffffff4661646255a016dc
+r6perm user6p User 64,64 key-matches c0f2ffffffffffff546164627b99923f
+r6perm owner6p Owner 78,71,89 key-matches c0f2ffffffffffff546164627b99923f
+r6perm nope - 71,66
+r6utf8 日本 User 64,66 key-matches fcffffffffffffff5461646281459bc5
+r6utf8 ö Owner 65,69,67 key-matches fcffffffffffffff5461646281459bc5
+r6cut X127 User 66,77 key-matches fcffffffffffffff546164627f70c76d
+r6cut X127yz User 66,77 key-matches fcffffffffffffff546164627f70c76d
+r6cut X127ow User 66,77 key-matches fcffffffffffffff546164627f70c76d
+r6cut X126 - 64,66
+r6pmis user User 74,98 key-matches c0f2ffffffffffff546164621c5a4994
+r6pmis owner Owner 69,68,67 key-matches c0f2ffffffffffff546164621c5a4994
+r6pnom user User 74,67 key-matches fcffffffffffffff5478646276b16735
+r6pf user User 83,64 key-matches c0f0ffffffffffff54616462f643d70a
+r6pf owner Owner 73,68,66 key-matches c0f0ffffffffffff54616462f643d70a
+r6eq user User 76,76 key-matches fcffffffffffffff54616462fdc2022f
+r6eq owner Owner 73,71,70 key-matches fcffffffffffffff54616462fdc2022f
+reading r6eq at-most
+reading r6perm at-most less-than
+reading r6utf8 at-most less-than
+hostile ff 68 66
+hostile 00 81 70
+## probe
+r6pmis    user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+v5r4      user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner password
+o49       user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+o64       user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+o47       user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing owner password
+u49       user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u64       user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u47       user    | qpdf: opens key 0394f34b (warns: /Perms)   | mutool: refuses: encryption dictionary missing user password
+u40       user    | qpdf: opens key 2d55ca19 (warns: /Perms)   | mutool: refuses: encryption dictionary missing user password
+oe33      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing owner encryption key
+oe31      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing owner encryption key
+ue33      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing user encryption key
+ue31      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing user encryption key
+nooe      user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner encryption key
+noue      user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing user encryption key
+perms17   user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+perms15   user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+noperms   user    | qpdf: refuses                              | mutool: opens
+cfaesv2   user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens (warns)
+cfv2      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens (warns)
+cflen16   user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens (warns)
+cflen256  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+v4r6      user    | qpdf: refuses                              | mutool: refuses: invalid encryption key length
+o49       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+o64       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+oe33      owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing owner encryption key
+nooe      owner   | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner encryption key
+r6cut     X127    | qpdf: opens key 86c82598                   | mutool: opens
+r6cut     X127yz  | qpdf: opens key 86c82598                   | mutool: opens
+r6cut     X127ow  | qpdf: opens key 86c82598                   | mutool: opens
+r6cut     X126    | qpdf: refuses                              | mutool: refuses: cannot authenticate password: <file>
+r6eq      user    | qpdf: opens key e1f2bd9d                   | mutool: opens
+r6eq      owner   | qpdf: opens key e1f2bd9d                   | mutool: opens
+r6eq      usex    | qpdf: refuses                              | mutool: refuses: cannot authenticate password: <file>
+r5f       user    | qpdf: opens key df348668                   | mutool: opens
+r5f       owner   | qpdf: opens key df348668                   | mutool: opens
+r6pnom    user    | qpdf: opens key 2b5ea799 (warns: /Perms)   | mutool: opens
+r6pf      user    | qpdf: opens key e92dcfb1                   | mutool: opens
