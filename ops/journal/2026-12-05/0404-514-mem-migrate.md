@@ -1,0 +1,9 @@
+## 04:04 UTC #514 Memory 5/11: jpdf-traits, jpdf-cos and jpdf-cli allocate through jpdf-mem
+- Session: worker ready #514
+- Picked: rule i because #514 was the lowest-numbered ready issue in M1 with its dependencies (#236, #513) closed (no ready product issue had its dependencies closed)
+- Did: PR #801. Charging modules over `jpdf-mem` in jpdf-traits (`check_scene`'s stack, `charge_output`'s copy), jpdf-cos (the page walk's kid list and seen set, audit 0008 CX.4) and jpdf-cli (the argument list via `start`, `read_capped` in charged 64 KiB chunks with the size limit before growth, `parse_args` without argv-sized copies). jpdf-engine needed no change. jpdf-traits' `conformance` module is behind `cfg(any(test, feature = "conformance"))`: 1002 workspace tests before, 1024 after, none removed; jpdf-traits alone lists 166 before and 173 after. Spec specs/core/runtime-memory.md. Filed #802 (part 2 of #514: jpdf-cli's failure messages) and told #515 it needs #802. Moved the four pending lesson files into ops/LESSONS.md.
+- Result: 4 review rounds, round 4 clean apart from a nit deferred to #520 (empty post-cap diff); `ai-review` success posted on this commit, auto-merge on
+- Cost: ~70% of context; review rounds 4/4; regraded 2 (S1.4, S3.1), overturned by the next reviewer 0; deferred: #802 (S3.1), #520 (R4.1)
+- Codex: ok (4 runs); B/M/m/n = 0/14/2/0; unique confirmed: S1.1 (size limit before growth, `the_size_limit_comes_before_the_growth`), S1.3 (32-bit fake cap), S1.6 and S2.1 (startup and exit path tested through `start` and `finish`), S1.7/S2.2/S3.2 (clone inventory text), S2.3/S3.3 (growth-rule bound text), S1.10 (standalone inventory); Opus-only: R1.3, R1.6, R2.1, R2.2, R3.1, R4.1; disputed: 0
+- Lesson: see ops/lessons/pending/2026-12-05-0404-514-mem-migrate.md
+- Ignored: none
