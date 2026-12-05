@@ -7,36 +7,37 @@ r6pf 6 -3904 true 29d5fe2dfceffbbf50f39f86e40f40d383744df429ffde47484da13e3fa667
 r5f 5 -4 true d03020f379bd7b6d11c2699a1b751b5643c1c4525d61d74ab34090fb455887efa3b96f28d8724ab32b569c6888cc5dd3 b49c8e9e4ac518196ae32dc434d4cd0b01828ea21a7526293eb7d49ffeb5602569072c8522f8a965bcbb48fd888bfd22 df5ddc62cf8af330bda3fae5ed27a2c4501180b2d40f65f2450b61719a24fb6a 044fa2ba8a682b518b8dcbea906a655c7d63c27386148e0c69eb194e4764791d 8f173c1954d561a298e332339b1f1db7 df348668c539895d4ee4ff708215731e5b4fc4f618ec265c284c571521c50808
 r6eq 6 -4 true d41e79d178c83f9550d76f815aaefa768f4c69d5ab574763cf66158f8e43ec54b0799dd83460206ca537e833f546b073 90cc9bedeceeffe84b80092e45e9476709d256706bc9e2ad0a0edf24d6d7d5f8a50ddbf8cbfa68d32c5926127f807d7d 449496e375b3eaf86ad3291480a0a1e2ea453cfc18c1f55a0d5ca2faddf2384a 464ea2fdb4c9fd92b43bec64f49b590378068f224c86e9a564765fee409ea349 c830f604fb952c61dd9c91a406deef6b e1f2bd9d7ee8428840f80c1edea723519b76e5b9911f2adf7cbe0c1290b85bda
 ## check
-r5 user5 User 0,0 key-matches
-r5 owner5 Owner 0,0,0 key-matches
+r5 user5 User 0,0
+r5 owner5 Owner 0,0,0
 r5 nope - 0,0
 r5 ~ - 0,0
-r5f user User 0,0 key-matches
-r5f owner Owner 0,0,0 key-matches
-r6 user6 User 66,66 key-matches fcffffffffffffff54616462a4b22b39
-r6 owner6 Owner 69,65,75 key-matches fcffffffffffffff54616462a4b22b39
+r5f user User 0,0
+r5f owner Owner 0,0,0
+r6 user6 User 66,66 fcffffffffffffff54616462a4b22b39
+r6 owner6 Owner 69,65,75 fcffffffffffffff54616462a4b22b39
 r6 nope - 69,67
 r6 ~ - 68,75
-r6empty ~ User 65,67 key-matches fcffffffffffffff54616462dedecdfe
-r6empty owner6e Owner 64,66,68 key-matches fcffffffffffffff54616462dedecdfe
-r6meta user6m User 68,68 key-matches fcffffffffffffff4661646255a016dc
-r6meta owner6m Owner 66,74,65 key-matches fcffffffffffffff4661646255a016dc
-r6perm user6p User 64,64 key-matches c0f2ffffffffffff546164627b99923f
-r6perm owner6p Owner 78,71,89 key-matches c0f2ffffffffffff546164627b99923f
+r6empty ~ User 65,67 fcffffffffffffff54616462dedecdfe
+r6empty owner6e Owner 64,66,68 fcffffffffffffff54616462dedecdfe
+r6meta user6m User 68,68 fcffffffffffffff4661646255a016dc
+r6meta owner6m Owner 66,74,65 fcffffffffffffff4661646255a016dc
+r6perm user6p User 64,64 c0f2ffffffffffff546164627b99923f
+r6perm owner6p Owner 78,71,89 c0f2ffffffffffff546164627b99923f
 r6perm nope - 71,66
-r6utf8 日本 User 64,66 key-matches fcffffffffffffff5461646281459bc5
-r6utf8 ö Owner 65,69,67 key-matches fcffffffffffffff5461646281459bc5
-r6cut X127 User 66,77 key-matches fcffffffffffffff546164627f70c76d
-r6cut X127yz User 66,77 key-matches fcffffffffffffff546164627f70c76d
-r6cut X127ow User 66,77 key-matches fcffffffffffffff546164627f70c76d
+r6utf8 日本 User 64,66 fcffffffffffffff5461646281459bc5
+r6utf8 ö Owner 65,69,67 fcffffffffffffff5461646281459bc5
+r6cut X127 User 66,77 fcffffffffffffff546164627f70c76d
+r6cut X127y User 66,77 fcffffffffffffff546164627f70c76d
+r6cut X127yz User 66,77 fcffffffffffffff546164627f70c76d
+r6cut X127ow User 66,77 fcffffffffffffff546164627f70c76d
 r6cut X126 - 64,66
-r6pmis user User 74,98 key-matches c0f2ffffffffffff546164621c5a4994
-r6pmis owner Owner 69,68,67 key-matches c0f2ffffffffffff546164621c5a4994
-r6pnom user User 74,67 key-matches fcffffffffffffff5478646276b16735
-r6pf user User 83,64 key-matches c0f0ffffffffffff54616462f643d70a
-r6pf owner Owner 73,68,66 key-matches c0f0ffffffffffff54616462f643d70a
-r6eq user User 76,76 key-matches fcffffffffffffff54616462fdc2022f
-r6eq owner Owner 73,71,70 key-matches fcffffffffffffff54616462fdc2022f
+r6pmis user User 74,98 c0f2ffffffffffff546164621c5a4994
+r6pmis owner Owner 69,68,67 c0f2ffffffffffff546164621c5a4994
+r6pnom user User 74,67 fcffffffffffffff5478646276b16735
+r6pf user User 83,64 c0f0ffffffffffff54616462f643d70a
+r6pf owner Owner 73,68,66 c0f0ffffffffffff54616462f643d70a
+r6eq user User 76,76 fcffffffffffffff54616462fdc2022f
+r6eq owner Owner 73,71,70 fcffffffffffffff54616462fdc2022f
 reading r6eq at-most
 reading r6perm at-most less-than
 reading r6utf8 at-most less-than
@@ -66,11 +67,18 @@ cfv2      user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens (
 cflen16   user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens (warns)
 cflen256  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 v4r6      user    | qpdf: refuses                              | mutool: refuses: invalid encryption key length
+udupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing user password
+udupright user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+odupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner password
+pdupwrong user    | qpdf: refuses                              | mutool: opens (warns)
 o49       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 o64       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u49       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u64       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 oe33      owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: refuses: encryption dictionary missing owner encryption key
 nooe      owner   | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner encryption key
 r6cut     X127    | qpdf: opens key 86c82598                   | mutool: opens
+r6cut     X127y   | qpdf: opens key 86c82598                   | mutool: opens
 r6cut     X127yz  | qpdf: opens key 86c82598                   | mutool: opens
 r6cut     X127ow  | qpdf: opens key 86c82598                   | mutool: opens
 r6cut     X126    | qpdf: refuses                              | mutool: refuses: cannot authenticate password: <file>

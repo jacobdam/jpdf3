@@ -197,11 +197,20 @@ thread_local! {
     pub(crate) static LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// The entry bound, then no key twice: `Dict::get` reads a duplicate key's first value, qpdf
+/// 12.4.2 and mutool 1.28.6 its last (a wrong second `/U` or `/O` after a valid one makes both
+/// refuse a file jpdf would open; specs/core/security-handler.md item 7). At most 64 × 63 / 2
+/// key comparisons, before any lookup.
 fn bounded(d: &Dict) -> Result<(), CryptError> {
     if d.0.len() > MAX_DICT_ENTRIES {
         return Err(CryptError::Malformed(
             "dictionary with more than 64 entries",
         ));
+    }
+    for (i, (key, _)) in d.0.iter().enumerate() {
+        if d.0.iter().skip(i.saturating_add(1)).any(|(k, _)| k == key) {
+            return Err(CryptError::Malformed("a key appears twice in a dictionary"));
+        }
     }
     Ok(())
 }
@@ -241,8 +250,9 @@ fn field<const N: usize>(
 }
 
 /// `/O` or `/U` of revisions 5 and 6: at least 48 bytes, read by the leading 48 (ADR 0022
-/// point 11's tolerance; qpdf 12.4.2 and mutool 1.28.6 both open 49 and 64 bytes and both
-/// refuse 47, specs/core/security-handler.md item 7).
+/// point 11's tolerance; qpdf 12.4.2 and mutool 1.28.6 both open 49 and 64 bytes; at 47
+/// mutool refuses and qpdf opens, so shorter is `Malformed`, specs/core/security-handler.md
+/// item 7).
 fn field48(
     d: &Dict,
     key: &'static [u8],
@@ -270,8 +280,8 @@ fn widen(v: [u8; 32]) -> [u8; 48] {
 
 /// `/StmF`, `/StrF` or `/EFF` of a `/V` 4 or 5 dictionary: `/Identity` (the default), or the
 /// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
-/// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 if present (bytes,
-/// the standard handler's unit, §7.6.5 Table 25).
+/// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
+/// standard handler's unit, §7.6.5 Table 25) or 256 (bits) if present.
 fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, CryptError> {
     let name = match get(d, key) {
         None => return Ok(CryptFilter::Identity),
@@ -312,15 +322,20 @@ fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, Cryp
         },
         Some(v) => return Err(not_a(v, "/CFM is not a name")),
     };
-    let (len, wrong) = if version == 5 {
-        (32, "crypt filter /Length other than 32 bytes")
+    // `/AESV3`'s 32-byte key is also written as 256 (bits): qpdf 12.4.2 and mutool 1.28.6 both
+    // open that to the same key with no warning (specs/core/security-handler.md item 7).
+    let (lengths, wrong): (&[i64], _) = if version == 5 {
+        (
+            &[32, 256],
+            "crypt filter /Length other than 32 bytes or 256 bits",
+        )
     } else {
-        (16, "crypt filter /Length other than 16 bytes")
+        (&[16], "crypt filter /Length other than 16 bytes")
     };
     if filter != CryptFilter::Identity {
         match get(entry, b"Length") {
             None => {}
-            Some(Object::Integer(n)) if *n == len => {}
+            Some(Object::Integer(n)) if lengths.contains(n) => {}
             Some(Object::Integer(_)) => return Err(CryptError::Unsupported(wrong)),
             Some(v) => return Err(not_a(v, "crypt filter /Length is not an integer")),
         }

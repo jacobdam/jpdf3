@@ -2,7 +2,8 @@
 //! Tests). The vectors come from files qpdf 12.4.2 encrypted (fixtures we created,
 //! CONSTITUTION 18); each row's key is qpdf's `--show-encryption-key` output.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use jpdf_backends::OwnCrypto;
 use jpdf_syntax::{Dict, ObjRef, Object};
@@ -172,7 +173,8 @@ fn error(want: &str) -> CryptError {
 /// return one byte more or less than its input (on calls with `rc4_len` input bytes only, when
 /// set), `fail_rc4` makes RC4 fail. The same for SHA-2 runs and AES calls (`aesv3` tests):
 /// an AES call is refused unless its cap is 16 for 16 input bytes, 32 for 32, and
-/// `MAX_K1_BYTES` otherwise.
+/// 15 296 otherwise (ADR 0022 point 11's K1 bound, written here as a literal). `fail_aes`
+/// honours `aes_len` too. `sha_lens` records the bytes each SHA-2 run hashed, in order.
 #[derive(Default)]
 struct Counting {
     md5: Cell<u32>,
@@ -191,6 +193,22 @@ struct Counting {
     /// When not 0, `long_aes` and `short_aes` change only the calls with this input length.
     aes_len: usize,
     fail_aes: bool,
+    sha_lens: Rc<RefCell<Vec<usize>>>,
+}
+
+/// A SHA-2 state that records how many bytes it hashed.
+struct Recording(Box<dyn HashState>, usize, Rc<RefCell<Vec<usize>>>);
+
+impl HashState for Recording {
+    fn update(&mut self, data: &[u8]) {
+        self.1 = self.1.saturating_add(data.len());
+        self.0.update(data);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.2.borrow_mut().push(self.1);
+        self.0.finish()
+    }
 }
 
 struct Short(Box<dyn HashState>);
@@ -212,7 +230,10 @@ impl Hasher for Counting {
         let md5 = algorithm == HashAlgorithm::Md5;
         let count = if md5 { &self.md5 } else { &self.sha };
         count.set(count.get().saturating_add(1));
-        let state = OwnCrypto.start(algorithm)?;
+        let mut state = OwnCrypto.start(algorithm)?;
+        if !md5 {
+            state = Box::new(Recording(state, 0, Rc::clone(&self.sha_lens)));
+        }
         Ok(if (md5 && self.short_md5) || (!md5 && self.short_sha) {
             Box::new(Short(state))
         } else {
@@ -254,16 +275,16 @@ impl Cipher for Counting {
         self.aes.set(self.aes.get().saturating_add(1));
         let cap = match data.len() {
             16 | 32 => data.len(),
-            _ => crate::aesv3::MAX_K1_BYTES,
+            _ => 15_296,
         };
         if limits.max_output_bytes != cap {
             return Err(BackendError::InvalidArgument("test: AES cap"));
         }
-        if self.fail_aes {
+        let here = self.aes_len == 0 || self.aes_len == data.len();
+        if self.fail_aes && here {
             return Err(BackendError::Malformed("test backend"));
         }
         let mut out = OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)?;
-        let here = self.aes_len == 0 || self.aes_len == data.len();
         if self.long_aes && here {
             out.push(0);
         }

@@ -120,8 +120,11 @@ impl Ctx<'_> {
         })
     }
 
-    /// Algorithm 2.A's hash: SHA-256 of the password, the salt and `udata` for revision 5, and
-    /// Algorithm 2.B for revision 6.
+    /// Algorithm 2.A's hash: Algorithm 2.B for revision 6, and for revision 5 SHA-256 of the
+    /// password, the salt and `udata`. ISO 32000-2 deprecates revision 5 and gives it no hash
+    /// of its own; the single SHA-256 is Adobe's Extension Level 3 (Adobe Supplement to ISO
+    /// 32000, BaseVersion 1.7), which qpdf 12.4.2 writes (`r5`) and mutool 1.28.6 reads
+    /// (`r5f`; specs/core/security-handler.md item 7).
     fn hash(&self, pw: &AesCandidate, salt: &[u8], udata: &[u8]) -> Result<Key32, CryptError> {
         let k = self.sha(HashAlgorithm::Sha256, &[pw.as_slice(), salt, udata])?;
         if self.scheme.revision == 5 {

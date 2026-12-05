@@ -117,3 +117,17 @@ pub(crate) fn wipe(v: &mut Vec<u8>) {
     v.iter_mut().for_each(|b| *b = 0);
     std::hint::black_box(v);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Secret;
+
+    /// `clear` zeroes the bytes that were in use, not only the length.
+    #[test]
+    fn clear_zeroes_the_used_bytes() {
+        let mut s = Secret::<4>::from_prefix(&[1, 2, 3]);
+        s.clear();
+        assert_eq!(s.bytes, [0; 4]);
+        assert_eq!(s.len, 0);
+    }
+}

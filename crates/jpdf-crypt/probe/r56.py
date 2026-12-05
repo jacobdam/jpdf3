@@ -136,14 +136,23 @@ def cases():
 
 
 def check():
+    """Exits non-zero when a case's who, rounds or key differs from the tests' table."""
     vs = vectors()
+    failed = []
     for f in cases():
         pw = {"~": "", "X126": X127[1:]}.get(f[1], f[1].replace("X127", X127))
         v = vs[f[0]]
         who, key, rounds = unlock(v, pw)
-        line = [f[0], f[1], who or "-", ",".join(map(str, rounds))]
+        rounds = ",".join(map(str, rounds))
+        line = [f[0], f[1], who or "-", rounds]
+        # The tests' expectations: who ("-" and "?" are failures) and the rounds of each hash.
+        if (who or "-") != {"?": "-"}.get(f[2], f[2]) or rounds != f[3]:
+            line.append("DIFFERS-FROM-THE-TESTS")
+            failed.append(f[0] + " " + f[1])
         if key is not None:
-            line.append("key-matches" if key == v["key"] else "KEY-DIFFERS")
+            if key != v["key"]:
+                line.append("KEY-DIFFERS")
+                failed.append(f[0] + " " + f[1])
             if v["R"] == 6:
                 line.append(aes("-aes-256-ecb", key, None, v["Perms"], True).hex())
         print(" ".join(line))
@@ -155,6 +164,8 @@ def check():
     for fill in ("ff", "00"):
         f48 = bytes.fromhex(fill * 48)
         print("hostile", fill, h2b(b"x", f48[32:40], b"")[1], h2b(b"x", f48[32:40], f48)[1])
+    if failed:
+        sys.exit("differs: " + "; ".join(failed))
 
 
 def pdf(path, v, extra=None, drop=(), cfm="AESV3", cflen=32, V=5):
@@ -191,6 +202,10 @@ def opens(path, pw):
     err = m.stderr.strip().splitlines()
     bad = [l for l in err if "error" in l and "malformed page tree" not in l]
     mtxt = ("refuses: " + bad[0].split(": ", 1)[-1].replace(path, "<file>")) if bad else "opens"
+    if m.returncode < 0 or q.returncode < 0:
+        sys.exit("an engine was killed by a signal on " + path)
+    if not bad and m.returncode != 0 and "malformed page tree" not in m.stderr:
+        mtxt = "failed with exit %d and no error line" % m.returncode
     if any("warning" in l for l in err):
         mtxt += " (warns)"
     return qtxt, mtxt
@@ -220,18 +235,23 @@ def probe(d):
         "cflen16": dict(cflen=16),
         "cflen256": dict(cflen=256),
         "v4r6": dict(V=4),
+        # A key twice (the value text carries the second key): which one each engine reads.
+        "udupwrong": dict(extra={"U": "<%s> /U /Wrong" % b["U"].hex()}),
+        "udupright": dict(extra={"U": "/Wrong /U <%s>" % b["U"].hex()}),
+        "odupwrong": dict(extra={"O": "<%s> /O /Wrong" % b["O"].hex()}),
+        "pdupwrong": dict(extra={"P": "-4 /P /Wrong"}),
     }
     runs = [("r6pmis", b, {}, "user"), ("v5r4", dict(b, R=4), {}, "user")]
     runs += [(n, b, kw, "user") for n, kw in edits.items()]
-    runs += [(n, b, edits[n], "owner") for n in ("o49", "o64", "oe33", "nooe")]
+    runs += [(n, b, edits[n], "owner") for n in ("o49", "o64", "u49", "u64", "oe33", "nooe")]
     vs = {v["name"]: v for v in (make(n, r, u, o, **kw) for n, r, u, o, kw in FORGED)}
-    for n, pws in (("r6cut", (X127, X127 + "yz", X127 + "ow", X127[1:])), ("r6eq", ("user", "owner", "usex")),
+    for n, pws in (("r6cut", (X127, X127 + "y", X127 + "yz", X127 + "ow", X127[1:])), ("r6eq", ("user", "owner", "usex")),
                    ("r5f", ("user", "owner")), ("r6pnom", ("user",)), ("r6pf", ("user",))):
         runs += [(n, vs[n], {}, pw) for pw in pws]
     for name, v, kw, pw in runs:
         path = os.path.join(d, name + ".pdf")
         pdf(path, v, **kw)
-        label = {X127: "X127", X127 + "yz": "X127yz", X127 + "ow": "X127ow", X127[1:]: "X126"}.get(pw, pw)
+        label = {X127: "X127", X127 + "y": "X127y", X127 + "yz": "X127yz", X127 + "ow": "X127ow", X127[1:]: "X126"}.get(pw, pw)
         q, m = opens(path, pw)
         print("%-9s %-7s | qpdf: %-36s | mutool: %s" % (name, label, q, m))
 

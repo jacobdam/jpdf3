@@ -111,7 +111,8 @@ impl fmt::Debug for StandardHandler {
 /// candidates, each checked as user password (52 MD5 runs and 20 RC4 passes for revisions 3
 /// and 4, 1 and 1 for revision 2) and as owner password (51 more MD5 runs and 20 RC4 passes, 1
 /// and 1, then a user check). Revisions 5 and 6: one candidate, at most three hashes (two
-/// validations and one key) of at most 287 Algorithm 2.B rounds each, and two AES calls.
+/// validations and one key) of at most 287 Algorithm 2.B rounds each (one AES call per round), and two more AES calls
+/// (the key and `/Perms`).
 pub fn unlock(
     encrypt: &Dict,
     first_id: &[u8],
