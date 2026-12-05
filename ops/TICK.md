@@ -252,7 +252,8 @@ a. **Owner instructions:** any untagged owner issue or comment you haven't handl
      then on the quote is what the comment adopts (a route filed for it copies the quote into
      its body; a later session works from the quote, never from a re-read of the tagged text). A
      comment that adopts a tagged body as a whole ("endorsed as written", "go ahead") or any text
-     it doesn't name adopts nothing: give it a question back (ops/tick/owner-feed.md) asking the owner to state the instruction in a comment,
+     it doesn't name adopts nothing: give it a question back (ops/tick/owner-feed.md) asking
+     the owner to state the instruction in a comment,
      `waiting on owner: the instruction in a comment`. Never edit a tagged body after an owner
      comment on it unless an owner instruction asks for that edit; put a change in a comment.
      An owner comment created before this rule reached main (PR #868) keeps the reading it was
