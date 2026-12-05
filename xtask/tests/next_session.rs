@@ -2277,8 +2277,8 @@ fn step1_guard_space_before_the_tag() {
         pick(&[closed(r"\u200b")]),
         format!("owner-feed {ISSUES}173")
     );
-    // An owner-work route: tagged after U+001C to U+001F, it routes the comment its line names; after
-    // U+200B it is untagged, so its line routes nothing and the comment keeps its own pick.
+    // An owner-work route: tagged after U+001C to U+001F, it routes the comment its line names;
+    // after U+200B it is untagged, so its line routes nothing and the comment keeps its own pick.
     let url = format!("{ISSUES}40#issuecomment-123");
     let route = |esc: &str| {
         (
