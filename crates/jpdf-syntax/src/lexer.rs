@@ -57,14 +57,17 @@ pub(crate) enum Token<'a> {
 
 /// Bytes lexed so far for one document, against `Limits::lex_budget`. Every byte the lexer
 /// steps over is charged, including look-ahead that is later re-read, so lexing fails while
-/// scanning rather than after. Objects and xref sections may overlap in hostile files (an
-/// object hidden inside another's string, a trailer whose `/Prev` points into its own string);
-/// without one budget per document, resolving them rescans the same bytes quadratically.
-#[derive(Debug)]
+/// scanning rather than after. The exception is a whitespace-and-comment run the reference
+/// look-ahead rewound over: the lexer remembers the last two such runs and jumps over a run
+/// again without charging it a second time (`Lexer::skipped`). Objects and xref sections may
+/// overlap in hostile files (an object hidden inside another's string, a trailer whose `/Prev`
+/// points into its own string); without one budget per document, resolving them rescans the
+/// same bytes quadratically.
 ///
 /// It also counts objects produced across all parses of the document: non-overlapping objects
 /// can still be cheap to write and expensive to build (`[]` is 2 bytes), so time is bounded by
 /// objects as well as bytes.
+#[derive(Debug)]
 pub(crate) struct LexBudget {
     used: Cell<usize>,
     max: usize,

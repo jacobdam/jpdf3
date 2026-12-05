@@ -563,3 +563,156 @@ fn a_path_that_is_not_utf8_is_shown_escaped() -> io::Result<()> {
     );
     Ok(())
 }
+
+/// A one-page file built from `objs` (object 1 the catalog) and extra trailer entries.
+fn built(objs: &[Vec<u8>], trailer_extra: &[u8]) -> io::Result<PathBuf> {
+    let objs: Vec<&[u8]> = objs.iter().map(Vec::as_slice).collect();
+    temp_file(&jpdf_testgen::classic_pdf(&objs, trailer_extra))
+}
+
+/// A complete one-page file whose only cross-reference section is a cross-reference stream
+/// (ISO 32000-2 §7.5.8): catalog (1), page tree (2), page (3) and the stream (4), whose
+/// dictionary is also the trailer (`/Root`, `/Size`) and whose `/W [1 4 2]` entries list every
+/// object, the stream included.
+fn xref_stream_pdf() -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for body in [
+        &b"<< /Type /Catalog /Pages 2 0 R >>"[..],
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
+    ] {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", offsets.len()).as_bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    offsets.push(xref_at);
+    let mut entries = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
+    for o in &offsets {
+        entries.push(1);
+        entries.extend(u32::try_from(*o).unwrap_or(u32::MAX).to_be_bytes());
+        entries.extend([0, 0]);
+    }
+    out.extend(
+        format!(
+            "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            entries.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&entries);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// #559 item 8: each kind of engine error gets its own exit code and stderr line
+/// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3 (`/Encrypt`, a nested page tree, a
+/// cross-reference stream), a limit or a malformed file 2.
+#[test]
+fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
+    let tree = jpdf_testgen::page_tree(1);
+    let with_kid = |kid: &[u8]| {
+        let mut objs = tree.clone();
+        objs[2] = kid.to_vec();
+        objs
+    };
+    let mut deep = tree.clone();
+    deep[0] = [
+        &b"<< /Type /Catalog /Pages 2 0 R /X "[..],
+        &[b'['; 300],
+        &[b']'; 300],
+        b" >>",
+    ]
+    .concat();
+    let cases = [
+        (
+            built(&tree, b"/Encrypt 9 0 R")?,
+            3,
+            "not implemented: encrypted documents",
+        ),
+        (
+            built(&with_kid(b"<< /Type /Pages /Kids [] /Count 0 >>"), b"")?,
+            3,
+            "not implemented: nested page trees",
+        ),
+        (built(&deep, b"")?, 2, "limit exceeded: nesting depth"),
+        (
+            built(&with_kid(b"<< /Type /Foo >>"), b"")?,
+            2,
+            "malformed PDF: page tree kid has no valid /Type",
+        ),
+        (
+            temp_file(&xref_stream_pdf())?,
+            3,
+            "not implemented: cross-reference streams",
+        ),
+    ];
+    for (f, want, line) in cases {
+        let o = cli(&["info", f.to_str().unwrap()])?;
+        assert_eq!(code(&o), Some(want), "{line}: {o:?}");
+        assert!(o.stdout.is_empty(), "{line}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            format!("jpdf-cli: {line}\n")
+        );
+    }
+    // #559 item 1, end to end: the first of two `/Type` keys decides, so this kid is a page.
+    let f = built(&with_kid(b"<< /Type /Page /Type /Pages >>"), b"")?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
+    Ok(())
+}
+
+/// #559 item 9: `--dpi` is exact at both ends of 1..=2400 and `--color` takes exactly three
+/// components in 0..=255. An accepted value reaches the command (exit 3, not implemented); a
+/// refused one is an argument error (exit 2).
+#[test]
+fn dpi_and_color_bounds_are_exact() -> io::Result<()> {
+    let f = temp_file(&minimal_pdf(1))?;
+    let f = f.to_str().unwrap();
+    for (dpi, want) in [("1", 3), ("2400", 3), ("2401", 2), ("0", 2)] {
+        let o = cli(&["render", f, "--page", "1", "--dpi", dpi, "--out", "o"])?;
+        assert_eq!(code(&o), Some(want), "--dpi {dpi}: {o:?}");
+    }
+    for (color, want) in [
+        ("0,0,0", 3),
+        ("255,255,255", 3),
+        ("1,2", 2),
+        ("1,2,3,4", 2),
+        ("-1,0,0", 2),
+        ("0,-1,0", 2),
+        ("0,0,-1", 2),
+        ("256,0,0", 2),
+        ("0,256,0", 2),
+        ("0,0,256", 2),
+        ("1,2,3,", 2),
+    ] {
+        let o = cli(&[
+            "annotate",
+            f,
+            "--out",
+            "o",
+            "--page",
+            "1",
+            "--kind",
+            "highlight",
+            "--rect",
+            "0,0,1,1",
+            "--color",
+            color,
+            "--save",
+            "incremental",
+        ])?;
+        assert_eq!(code(&o), Some(want), "--color {color}: {o:?}");
+        let refused = "jpdf-cli: --color: expected R,G,B with each in 0..=255\n";
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr) == refused,
+            want == 2,
+            "{color}"
+        );
+    }
+    Ok(())
+}
