@@ -1624,9 +1624,9 @@ of inputs where no step before 11 applies (→ `planner`):
   `author` without a string `login`; `body` null) and a missing file. Unit
   tests in `xtask/src/next_session/routes.rs`: the exact line (whitespace before, text after a
   space, a digit or `#` after, text before, no space after the colon, a bare URL), the number
-  an item sits on, and the pick word per label; `work_target_words` (#807): `worker
-  owner-routed #N` is a work record (ADR 0027 clause 2), and the Design `owner-routed` picks
-  are not;
+  an item sits on, and the pick word per label; `work_target_words` in
+  `xtask/src/next_session.rs` (#807): `worker owner-routed #N` is a work record (ADR 0027
+  clause 2), and the Design `owner-routed` picks are not;
 - PR routes (#686, ADR 0020 Verification, *routed PRs* and *suspension*, PR half):
   `same_as_step3` reruns a fixture with its first PR's body given the line for a feed comment
   and asserts the routed run picks `worker owner-routed #N` exactly when the plain run picks
