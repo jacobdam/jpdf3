@@ -432,10 +432,12 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   else; `git_command()` has exactly the `-c` list in order and leaves no inherited `GIT_*`
   variable.
 - `tools/arlington/src/fetch.rs` unit tests, `parse_batch` (#730): step 5's header size re-check,
-  which no repository reaches because step 4 refuses the blob first, is fed its `--batch`
-  output directly: a blob at 1 MiB is read; a fully framed blob one byte past is refused as a
-  limit error naming its size (with the check removed, or `>` as `==`, it would be read); a
-  `usize::MAX` header is a limit error, not the size-overflow fetch error.
+  which only a git reporting two sizes for one blob reaches (a cache unchanged between the
+  two calls never does: step 4 refuses the blob first), is fed its `--batch` output directly:
+  a blob at 1 MiB is read; a fully framed blob one byte past is refused as a limit error naming
+  its size (with the check removed, or `>` as `==`, it would be read), and so is a second blob
+  one past after a first at the cap; a `usize::MAX` header is a limit error, not the
+  size-overflow fetch error.
 - `tools/arlington/src/sha1.rs` unit tests: FIPS vectors (empty, `abc`, 448-bit, one
   million `a`), the empty blob and empty tree ids.
 - `tools/arlington/tests/model.rs`, vendored data: the real copy matches the pins and loads

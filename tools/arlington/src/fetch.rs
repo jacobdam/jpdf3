@@ -870,6 +870,25 @@ mod batch_tests {
     }
 
     #[test]
+    fn a_second_blob_one_past_the_cap_is_refused() {
+        // The re-check runs for every object, not only the first (R1.1): the first blob is at
+        // the cap and read, the second is framed one byte past and refused by name.
+        const ID2: &str = "89abcdef0123456789abcdef0123456789abcdef";
+        let past = MAX_FILE_BYTES.checked_add(1).unwrap();
+        let mut batch = object(MAX_FILE_BYTES, &vec![b'x'; MAX_FILE_BYTES]);
+        batch.extend(format!("{ID2} blob {past}\n").into_bytes());
+        batch.extend(vec![b'y'; past]);
+        batch.push(b'\n');
+        let mut entries = entry();
+        entries.push(("b.tsv".to_string(), ID2.to_string()));
+        let err = parse_batch(&batch, entries).unwrap_err();
+        assert!(
+            matches!(&err, Error::Limit(m) if *m == format!("b.tsv is {past} bytes")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
     fn a_header_far_past_the_cap_is_a_limit_not_an_overflow() {
         // Without the check, `checked_add` would refuse usize::MAX as a Fetch error instead.
         let err = parse_batch(&object(usize::MAX, b""), entry()).unwrap_err();
