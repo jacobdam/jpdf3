@@ -135,16 +135,17 @@ once, only when asked for.
   binary's global allocator and holds exactly one test, so that nothing else in the process
   allocates while it reads the counter (a second test would run beside it under `cargo test`).
   `count.rs`: alloc, alloc_zeroed, realloc up and down and dealloc each change the count by
-  exactly the block's size, and the peak by an exact amount (each step that sets a new peak
-  asks for the room below the old peak plus a few bytes). `cap.rs`: the cap is `H`; the
-  gauge's two values and jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and
+  exactly the block's size, and the peak by an exact amount (each step that sets a new peak asks
+  for the room below the old peak plus a few bytes). libtest's own thread can still allocate
+  between two reads under load (#883), so `count.rs` runs its steps up to 3 times and passes on
+  the first attempt with every check right; a counting bug fails all 3. `cap.rs`: the cap is `H`;
+  the gauge's two values and jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and
   `H + 1` (a refusal charges nothing and leaves the block); alloc_zeroed up to the cap and one
   byte past it in two child processes of the same test (at `H`, and at a cap lowered to 64 MiB
-  above the count), each of which must abort with std's message naming the refused size
-  (`SIGABRT` on Unix); `lower_cap` above the cap changes nothing; a cap lowered below the
-  count refuses one byte, lets a shrink pass (a refused shrink would abort) and then passes
-  exactly up to the new cap, for alloc and for realloc. The steps at `H` reserve address space
-  and never write it.
+  above the count), each of which must abort with std's message naming the refused size (`SIGABRT`
+  on Unix); `lower_cap` above the cap changes nothing; a cap lowered below the count refuses one
+  byte, lets a shrink pass (a refused shrink would abort) and then passes exactly up to the new
+  cap, for alloc and for realloc. The steps at `H` reserve address space and never write it.
 - `crates/jpdf-alloc/src/safe.rs`: `H` is 1536 MiB.
 - `tools/jpdf-cli/src/mem.rs` unit tests: the cap's clamp and floor, every malformed shape
   (also not UTF-8), the report variable, the cap read first (the report variable unread after
