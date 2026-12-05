@@ -19,24 +19,30 @@ use jpdf_mem::{Gauge, MemError, Meter, SOFT_CAP_MARGIN};
 #[global_allocator]
 static ALLOC: CappedAlloc = CappedAlloc::new(HARD_CAP);
 
-/// Set in the child process that checks alloc_zeroed's refusal: std has no fallible zeroed
+/// Set in the child processes that check alloc_zeroed's refusal: std has no fallible zeroed
 /// allocation on stable, so `vec![0; n]` past the cap aborts (`handle_alloc_error`), and only a
-/// child process can show it.
+/// child process can show it. `h` checks the cap `H`; `lowered` first lowers the cap to 64 MiB
+/// above the count and checks that.
 const ZEROED_CHILD: &str = "JPDF_ALLOC_TEST_ZEROED_CHILD";
 
 const TEST_NAME: &str = "the_cap_refuses_one_byte_past_it";
 
 #[test]
 fn the_cap_refuses_one_byte_past_it() {
-    if std::env::var_os(ZEROED_CHILD).is_some() {
-        // alloc_zeroed at `H` exactly passes, one byte past it is refused (an abort). stderr is
-        // unbuffered, so the lines written between the reads allocate nothing.
-        let room = HARD_CAP.checked_sub(ALLOC.used()).unwrap();
+    if let Some(mode) = std::env::var_os(ZEROED_CHILD) {
+        // alloc_zeroed up to the cap exactly passes, one byte past it is refused (an abort).
+        // stderr is unbuffered, so the lines written between the reads allocate nothing.
+        if mode == "lowered" {
+            ALLOC.lower_cap(ALLOC.used().checked_add(64 * MIB).unwrap());
+        }
+        let cap = ALLOC.cap();
+        let room = cap.checked_sub(ALLOC.used()).unwrap();
         let at: Vec<u8> = black_box(vec![0; room]);
         let at_cap = ALLOC.used();
         drop(black_box(at));
+        eprintln!("cap={cap}");
         eprintln!("at={at_cap}");
-        let over = HARD_CAP
+        let over = cap
             .checked_sub(ALLOC.used())
             .unwrap()
             .checked_add(1)
@@ -47,30 +53,42 @@ fn the_cap_refuses_one_byte_past_it() {
         return;
     }
 
-    // alloc_zeroed, in a child process (before anything here lowers the cap).
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([TEST_NAME, "--exact", "--nocapture", "--test-threads=1"])
-        .env(ZEROED_CHILD, "1")
-        .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&child.stderr);
-    let field = |name: &str| -> Option<usize> {
-        err.lines()
-            .find_map(|l| l.strip_prefix(name))
-            .and_then(|v| v.parse().ok())
-    };
-    assert_eq!(field("at="), Some(HARD_CAP), "zeroed at the cap: {err}");
-    let over = field("over=").unwrap();
-    assert!(
-        err.contains(&format!("memory allocation of {over} bytes failed")),
-        "zeroed one byte past the cap must be refused: {err}"
-    );
-    assert!(!err.contains("not refused"), "{err}");
-    assert!(!child.status.success());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        assert_eq!(child.status.signal(), Some(6), "SIGABRT: {err}");
+    // alloc_zeroed, in child processes (before anything here lowers the cap).
+    for mode in ["h", "lowered"] {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([TEST_NAME, "--exact", "--nocapture", "--test-threads=1"])
+            .env(ZEROED_CHILD, mode)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&child.stderr);
+        let field = |name: &str| -> Option<usize> {
+            err.lines()
+                .find_map(|l| l.strip_prefix(name))
+                .and_then(|v| v.parse().ok())
+        };
+        let cap = field("cap=").unwrap();
+        if mode == "h" {
+            assert_eq!(cap, HARD_CAP, "{err}");
+        } else {
+            assert!(cap > 64 * MIB && cap < HARD_CAP, "{err}");
+        }
+        assert_eq!(
+            field("at="),
+            Some(cap),
+            "{mode}: zeroed up to the cap: {err}"
+        );
+        let over = field("over=").unwrap();
+        assert!(
+            err.contains(&format!("memory allocation of {over} bytes failed")),
+            "{mode}: zeroed one byte past the cap must be refused: {err}"
+        );
+        assert!(!err.contains("not refused"), "{err}");
+        assert!(!child.status.success());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(child.status.signal(), Some(6), "{mode}: SIGABRT: {err}");
+        }
     }
 
     // The cap and the gauge.
@@ -93,6 +111,21 @@ fn the_cap_refuses_one_byte_past_it() {
             requested: room.checked_add(1).unwrap()
         })
     );
+    // The gauge reads the live count, not a stale one: with 1 MiB more held, `counted` is
+    // 1 MiB higher and the room to `S` 1 MiB smaller; after the free, both are back.
+    let before = Gauge::counted(&ALLOC);
+    let held: Vec<u8> = black_box(Vec::with_capacity(MIB));
+    let counted_held = Gauge::counted(&ALLOC);
+    let room_held = soft.checked_sub(ALLOC.used()).unwrap();
+    let at_held = meter.check(room_held);
+    let past_held = meter.check(room_held.checked_add(1).unwrap());
+    drop(black_box(held));
+    let counted_after = Gauge::counted(&ALLOC);
+    assert_eq!(counted_held, before.checked_add(MIB).unwrap());
+    assert_eq!(room_held, room.checked_sub(MIB).unwrap());
+    assert_eq!(at_held, Ok(()));
+    assert!(past_held.is_err());
+    assert_eq!(counted_after, before);
 
     // alloc at `H`: one byte past is refused and charges nothing, exactly `H` passes, and then
     // even one more byte is refused.
@@ -155,6 +188,15 @@ fn the_cap_refuses_one_byte_past_it() {
     let at = last.try_reserve_exact(room);
     let full = ALLOC.used();
     drop(black_box(last));
+    // realloc at the lowered cap: growing `big` by `room + 1` is refused and leaves it as it
+    // was, growing it by `room` passes; shrinking it back frees the room again.
+    let room = lowered.checked_sub(ALLOC.used()).unwrap();
+    let half = MIB / 2;
+    let grow_past = big.try_reserve_exact(half.checked_add(room).unwrap().checked_add(1).unwrap());
+    let kept = big.capacity();
+    let grow_at = big.try_reserve_exact(half.checked_add(room).unwrap());
+    let grown_full = ALLOC.used();
+    big.shrink_to(half);
     ALLOC.lower_cap(HARD_CAP);
     assert_eq!((cap, gauge_cap), (lowered, lowered));
     assert_eq!(soft, Some(0), "S saturates at 0 under a cap below 128 MiB");
@@ -169,5 +211,9 @@ fn the_cap_refuses_one_byte_past_it() {
     assert!(past.is_err(), "one byte past a lowered cap");
     assert_eq!(at, Ok(()), "up to a lowered cap");
     assert_eq!(full, lowered);
+    assert!(grow_past.is_err(), "realloc one byte past a lowered cap");
+    assert_eq!(kept, half);
+    assert_eq!(grow_at, Ok(()), "realloc up to a lowered cap");
+    assert_eq!(grown_full, lowered);
     assert_eq!(ALLOC.cap(), lowered, "lowering never raises");
 }

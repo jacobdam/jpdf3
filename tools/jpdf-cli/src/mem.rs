@@ -7,7 +7,7 @@
 //! (`JPDF_MEM_CAP_MIB`, `JPDF_MEM_REPORT`; ADR 0017 §1 and §4, task 7;
 //! specs/core/allocator.md) and writes the memory report at exit.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 
 use jpdf_alloc::{CappedAlloc, HARD_CAP, MIB};
@@ -72,13 +72,18 @@ pub(crate) fn report_on(value: Option<&OsStr>) -> Result<bool, Failure> {
     }
 }
 
-/// Both variables, the cap's first. The caller drops the values it read before
-/// [`install`] lowers the cap, so they never sit under it.
-pub(crate) fn settings(cap: Option<&OsStr>, report: Option<&OsStr>) -> Result<Settings, Failure> {
-    Ok(Settings {
-        cap: cap_bytes(cap)?,
-        report: report_on(report)?,
-    })
+/// Both variables, read through `cap` and `report` (`std::env::var_os` in `main`): the cap's
+/// first, and the report's only once the cap's value is valid. Each value is dropped as soon as
+/// it is parsed, so none is alive when [`install`] lowers the cap. std copies each value
+/// (bounded by the OS's limits on the environment), counted by the allocator but outside
+/// `jpdf-mem`, as it copies each argument (specs/core/allocator.md item 3).
+pub(crate) fn settings(
+    cap: impl FnOnce() -> Option<OsString>,
+    report: impl FnOnce() -> Option<OsString>,
+) -> Result<Settings, Failure> {
+    let cap = cap_bytes(cap().as_deref())?;
+    let report = report_on(report().as_deref())?;
+    Ok(Settings { cap, report })
 }
 
 /// Lowers the allocator's cap and installs it as the process's gauge (`jpdf_mem::install`),
@@ -91,15 +96,36 @@ pub(crate) fn install(alloc: &'static CappedAlloc, settings: Settings) -> Result
 
 /// The memory report (`JPDF_MEM_REPORT=1`), one stderr line after everything else:
 /// `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, where `P` is the allocator's counted
-/// peak and `C` its cap, and on Linux `, VmPeak <K> kB` from `/proc/self/status` (`, VmPeak
-/// unknown` when it can't be read). Nothing here allocates, so the peak it prints is the run's.
+/// peak (the high-water mark of the bytes it charged) and `C` its cap, and on Linux
+/// `, VmPeak <K> kB` from `/proc/self/status` (`, VmPeak unknown` when it can't be read).
+/// Nothing here allocates, so the peak it prints is the run's.
 pub(crate) fn write_report(out: &mut impl Write, alloc: &CappedAlloc) -> io::Result<()> {
-    let (peak, cap) = (alloc.peak(), alloc.cap());
+    write_report_line(out, alloc.peak(), alloc.cap(), os_peak())
+}
+
+/// The OS's peak for the report: `None` where it has none (not Linux), else `VmPeak` in kB or
+/// `Some(None)` when it can't be read.
+#[cfg(target_os = "linux")]
+fn os_peak() -> Option<Option<u64>> {
+    Some(vm_peak_kb())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn os_peak() -> Option<Option<u64>> {
+    None
+}
+
+fn write_report_line(
+    out: &mut impl Write,
+    peak: usize,
+    cap: usize,
+    vm_peak: Option<Option<u64>>,
+) -> io::Result<()> {
     write!(out, "jpdf-cli: memory: peak {peak} bytes, cap {cap} bytes")?;
-    #[cfg(target_os = "linux")]
-    match vm_peak_kb() {
-        Some(kb) => write!(out, ", VmPeak {kb} kB")?,
-        None => write!(out, ", VmPeak unknown")?,
+    match vm_peak {
+        None => {}
+        Some(Some(kb)) => write!(out, ", VmPeak {kb} kB")?,
+        Some(None) => write!(out, ", VmPeak unknown")?,
     }
     writeln!(out)
 }
@@ -119,7 +145,22 @@ fn vm_peak_kb() -> Option<u64> {
             Err(_) => return None,
         }
     }
-    vm_peak_field(buf.get(..len)?)
+    let filled = len == buf.len();
+    vm_peak_field(complete_lines(buf.get(..len)?, filled))
+}
+
+/// The part of a read that holds whole lines: all of it when the read reached the file's end,
+/// else (the buffer filled) up to and including its last newline, so a line the buffer's end
+/// cuts is dropped instead of read short.
+#[cfg(any(target_os = "linux", test))]
+fn complete_lines(read: &[u8], filled: bool) -> &[u8] {
+    if !filled {
+        return read;
+    }
+    match read.iter().rposition(|&b| b == b'\n') {
+        Some(i) => read.get(..=i).unwrap_or_default(),
+        None => &[],
+    }
 }
 
 /// The value of the `VmPeak:` line of a `/proc/<pid>/status` text, in kB: after the name,
@@ -237,12 +278,14 @@ mod tests {
             assert_eq!(cap(value), Ok(want), "{value:?}");
         }
         let message = "JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129";
-        for value in "128 0 00 1 -1 +200 0x200 200M 200.5 1e3".split(' ').chain([
+        let bad = "128 0 00 1 -1 +200 0x200 200M 200.5 1e3 1537x 1537.0 99999999999999999999999x";
+        for value in bad.split(' ').chain([
             "",
             " 200",
             "200 ",
             "2 00",
             "200\n",
+            "1537 ",
             "\u{661}\u{662}\u{669}",
         ]) {
             assert_eq!(cap(value), Err(message.to_owned()), "{value:?}");
@@ -273,12 +316,21 @@ mod tests {
         }
     }
 
-    /// The cap is read first: with both malformed, the cap's message is the one shown.
+    /// The cap is read first, and the report variable only once the cap's value is valid.
     #[test]
     fn settings_read_the_cap_first() {
-        let got = settings(Some(OsStr::new("x")), Some(OsStr::new("x"))).map_err(|f| f.message);
+        let read = std::cell::Cell::new(false);
+        let got = settings(
+            || Some("x".into()),
+            || {
+                read.set(true);
+                Some("x".into())
+            },
+        )
+        .map_err(|f| f.message);
         assert_eq!(got, Err(bad_cap().message));
-        let got = settings(Some(OsStr::new("200")), Some(OsStr::new("1"))).ok();
+        assert!(!read.get(), "the report variable read after a bad cap");
+        let got = settings(|| Some("200".into()), || Some("1".into())).ok();
         assert_eq!(
             got,
             Some(Settings {
@@ -288,28 +340,56 @@ mod tests {
         );
     }
 
-    /// The report line of a fresh allocator (no global allocator here: a local one, so its
-    /// peak is 0).
+    /// The report line: the counted peak and the cap, then the OS's peak in each of its three
+    /// forms, each line exactly.
     #[test]
     fn report_line_format() {
-        let alloc = CappedAlloc::new(7);
+        let line = |vm| {
+            let mut out = Vec::new();
+            write_report_line(&mut out, 5_000, 7, vm).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let base = "jpdf-cli: memory: peak 5000 bytes, cap 7 bytes";
+        assert_eq!(line(None), format!("{base}\n"));
+        assert_eq!(line(Some(Some(123))), format!("{base}, VmPeak 123 kB\n"));
+        assert_eq!(line(Some(None)), format!("{base}, VmPeak unknown\n"));
+        // `write_report` reads the allocator: a fresh one has a peak of 0.
         let mut out = Vec::new();
-        write_report(&mut out, &alloc).unwrap();
+        write_report(&mut out, &CappedAlloc::new(7)).unwrap();
         let out = String::from_utf8(out).unwrap();
-        let line = out.strip_suffix('\n').unwrap();
-        assert!(!line.contains('\n'));
-        let rest = line
-            .strip_prefix("jpdf-cli: memory: peak 0 bytes, cap 7 bytes")
-            .unwrap();
-        if cfg!(target_os = "linux") {
-            let kb = rest
-                .strip_prefix(", VmPeak ")
-                .and_then(|r| r.strip_suffix(" kB"))
-                .and_then(|k| k.parse::<u64>().ok());
-            assert!(kb.is_some_and(|k| k > 0), "{line:?}");
-        } else {
-            assert_eq!(rest, "");
-        }
+        assert!(
+            out.starts_with("jpdf-cli: memory: peak 0 bytes, cap 7 bytes"),
+            "{out:?}"
+        );
+        assert_eq!(out.lines().count(), 1);
+        assert_eq!(os_peak().is_some(), cfg!(target_os = "linux"));
+    }
+
+    /// The reader returns the kernel's own `VmPeak`: between two full reads of the file (the
+    /// value only grows), never a number made up from the counter.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vm_peak_is_the_kernels() {
+        let read = || vm_peak_field(&std::fs::read("/proc/self/status").unwrap()).unwrap();
+        let before = read();
+        let got = vm_peak_kb().unwrap();
+        let after = read();
+        assert!(before <= got && got <= after, "{before} {got} {after}");
+    }
+
+    /// A read that filled the buffer keeps whole lines only: a `VmPeak` line ending at the
+    /// buffer's last byte with its newline is read, the same line with its newline past the
+    /// buffer is dropped; at the file's end the last line counts without a newline.
+    #[test]
+    fn a_line_cut_by_the_buffer_is_dropped() {
+        let whole = b"Name:\tx\nVmPeak:\t7 kB\n";
+        assert_eq!(vm_peak_field(complete_lines(whole, true)), Some(7));
+        let cut = b"Name:\tx\nVmPeak:\t7 kB";
+        assert_eq!(vm_peak_field(complete_lines(cut, true)), None);
+        let cut_extra = b"Name:\tx\nVmPeak:\t7 kB extra";
+        assert_eq!(vm_peak_field(complete_lines(cut_extra, true)), None);
+        assert_eq!(vm_peak_field(complete_lines(cut, false)), Some(7));
+        assert_eq!(complete_lines(b"no newline", true), b"");
     }
 
     /// `VmPeak` from a status text: each shape the kernel prints passes; a cut, missing or

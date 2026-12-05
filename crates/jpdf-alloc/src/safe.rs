@@ -12,7 +12,7 @@ pub const MIB: usize = 1_048_576;
 /// The hard cap `H`: 1536 MiB (ADR 0017 §1). A binary that holds the engine installs
 /// `CappedAlloc::new(HARD_CAP)` and may lower the cap, never raise it. The 512 MiB below the
 /// judge's 2 GiB address-space limit is for what the counter doesn't see (the binary, thread
-/// stacks, the C allocator's own overhead), which `cargo xtask limits` measures (task 8).
+/// stacks, the C allocator's own overhead), which `cargo xtask limits` will measure (task 8).
 pub const HARD_CAP: usize = 1_610_612_736;
 
 /// The process's memory gauge for `jpdf-mem` (ADR 0017 §2): the counted bytes are the

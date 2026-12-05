@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use std::ffi::OsStr;
-use std::io;
+use std::fs::{DirBuilder, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,9 +31,44 @@ fn info(file: &Path, env: &[(&str, &OsStr)]) -> io::Result<Output> {
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
+/// A fresh directory of this test's own under Cargo's per-target temporary directory (not the
+/// shared system one) and a file path in it. `DirBuilder::create` fails if the directory
+/// already exists, so nothing here writes into or removes another directory, and the file is
+/// created with `create_new`. Both are removed when dropped.
+struct Scratch {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl Scratch {
+    /// The directory, created; `path` is not created.
+    fn new() -> io::Result<Self> {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("jpdf-cli-memory-{}-{n}", std::process::id()));
+        DirBuilder::new().create(&dir)?;
+        let path = dir.join("file.pdf");
+        Ok(Self { dir, path })
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
 /// A valid one-page file of more than 2 MiB: a 2 MiB comment after the header, then the
 /// objects, whose xref offsets account for it.
-fn big_pdf() -> io::Result<PathBuf> {
+fn big_pdf() -> io::Result<Scratch> {
     let mut bytes = HEADER.to_vec();
     bytes.push(b'%');
     bytes.resize(2 * MIB, b'x');
@@ -49,12 +85,13 @@ fn big_pdf() -> io::Result<PathBuf> {
             trailer_extra: b"",
         },
     );
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("jpdf-cli-memory-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{n}.pdf"));
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+    let file = Scratch::new()?;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&*file)?
+        .write_all(&bytes)?;
+    Ok(file)
 }
 
 fn text(b: &[u8]) -> String {
@@ -63,7 +100,7 @@ fn text(b: &[u8]) -> String {
 
 /// The report line's fields: (peak, cap), after checking its shape. On Linux it ends with a
 /// `VmPeak` in kB that covers the counted peak (the heap is part of the address space), so a
-/// report that can't read it, or reads a wrong number, fails.
+/// report that can't read it, or reads a number below the counted peak, fails.
 fn report_fields(line: &str) -> Option<(usize, usize)> {
     let rest = line.strip_prefix("jpdf-cli: memory: peak ")?;
     let (peak, rest) = rest.split_once(" bytes, cap ")?;
@@ -87,7 +124,7 @@ fn report_fields(line: &str) -> Option<(usize, usize)> {
 #[test]
 fn the_report_shows_the_counted_peak_and_the_cap() -> io::Result<()> {
     let f = big_pdf()?;
-    let size = usize::try_from(std::fs::metadata(&f)?.len()).unwrap();
+    let size = usize::try_from(std::fs::metadata(&*f)?.len()).unwrap();
     let o = info(&f, &[(REPORT, OsStr::new("1"))])?;
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert_eq!(text(&o.stdout), "{\"pages\": 1}\n");
@@ -166,7 +203,8 @@ fn a_lowered_cap_fails_a_valid_file_with_limit_exceeded_memory() -> io::Result<(
 /// doesn't exist, so reading it would print `cannot read` instead. No report follows it.
 #[test]
 fn a_malformed_variable_is_a_usage_error_before_the_file_is_read() -> io::Result<()> {
-    let missing = std::env::temp_dir().join("jpdf-cli-memory-no-such-file.pdf");
+    // A path in a fresh directory, never created.
+    let missing = Scratch::new()?;
     let mut bad_caps: Vec<&OsStr> = "128 0 1 -1 +200 0x200 200M 200.5"
         .split(' ')
         .map(OsStr::new)

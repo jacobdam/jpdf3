@@ -137,18 +137,18 @@ fn flag_bit(i: usize) -> u32 {
         .unwrap_or(0)
 }
 
-/// The process's global allocator: it counts every heap byte and refuses past its cap `H`
-/// (ADR 0017 §1, P8; specs/core/allocator.md). `main` lowers the cap from `JPDF_MEM_CAP_MIB`
-/// and installs it as `jpdf-mem`'s gauge before anything else.
+/// The process's global allocator: it counts the heap bytes Rust allocates and refuses past
+/// its cap `H` (ADR 0017 §1, P8; specs/core/allocator.md). `main` lowers the cap from
+/// `JPDF_MEM_CAP_MIB` and installs it as `jpdf-mem`'s gauge before anything else.
 #[global_allocator]
 static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::HARD_CAP);
 
 fn main() -> ExitCode {
     let mut err = io::stderr();
-    // The environment's values are dropped at the end of this statement, before the cap moves.
+    // Each value is dropped once parsed, before the cap moves.
     let settings = mem::settings(
-        std::env::var_os(mem::CAP_VAR).as_deref(),
-        std::env::var_os(mem::REPORT_VAR).as_deref(),
+        || std::env::var_os(mem::CAP_VAR),
+        || std::env::var_os(mem::REPORT_VAR),
     );
     let code = match settings {
         Err(f) => finish(Err(f), &mut err),
