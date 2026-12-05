@@ -280,3 +280,25 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
+
+## P21. A test binary without libtest takes a closed argument set; a counter test checks a read after every allocator call
+- **Invariant:** a test target declared with `harness = false` takes only filters, `--list`,
+  `--format terse` (or `--format=terse`), `--ignored`, `--exact` and `--nocapture` (what `cargo
+  test` and `cargo nextest` pass on their own), refuses any other argument with exit 101 before
+  any check runs, and exits 0 only when every check of every selected test passed or no test
+  was selected. In a test that compares exact values of the process-wide allocation counter,
+  every allocator call between its first and last read is followed, before the next call, by a
+  read of the count and the peak, each compared exactly with the value the call must give,
+  computed from the reads before the call.
+- **Decided in:** ADR 0032.
+- **Enforced by:** nothing yet; ADR 0032 task 1 adds the argument reader's table test (a
+  gate: it runs in CI's nextest run) and the one helper every step of `count.rs` goes through
+  (types, in part). `cargo mutants` on jpdf-alloc is the measurement. That no allocator call
+  is made outside the helper is reviewer vigilance.
+- **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
+  101 before a check runs; a difference from libtest outside the set is not a finding unless
+  the binary exits 0 for it; every allocator call in the checks (setup calls included) is
+  followed by a read of both values before the next call, and each is checked exactly; no
+  retry of a counter check.
+- **Paths:** `crates/jpdf-alloc/tests/`, `crates/jpdf-alloc/Cargo.toml`,
+  `specs/core/allocator.md`, and any `Cargo.toml` that declares a `harness = false` test.
