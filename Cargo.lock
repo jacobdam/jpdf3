@@ -81,6 +81,11 @@ dependencies = [
 [[package]]
 name = "jpdf-crypt"
 version = "0.0.0"
+dependencies = [
+ "jpdf-backends",
+ "jpdf-syntax",
+ "jpdf-traits",
+]
 
 [[package]]
 name = "jpdf-edit"

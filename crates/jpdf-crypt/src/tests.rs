@@ -1,0 +1,570 @@
+//! Tests of the standard security handler, revisions 2 to 4 (specs/core/security-handler.md,
+//! Tests). The vectors come from files qpdf 12.4.2 encrypted (fixtures we created,
+//! CONSTITUTION 18); each row's key is qpdf's `--show-encryption-key` output.
+
+use std::cell::Cell;
+
+use jpdf_backends::OwnCrypto;
+use jpdf_syntax::{Dict, ObjRef, Object};
+use jpdf_traits::{
+    BackendError, Cipher, DecodeLimits, Direction, HashAlgorithm, HashState, Hasher, Padding,
+};
+
+use crate::password::candidates;
+use crate::secret::{Secret, wipe};
+use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unlock, unlock};
+
+/// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
+/// (`-` for none), `/EncryptMetadata`, `/O`, `/U` (`_` stands for the 16 bytes qpdf pads
+/// revision 3 and 4 values with), the first `/ID` element and the file key. `/P` is -4.
+const VECTORS: &str = "\
+r2 1 2 40 - true ba43e2793cd46231a3a14cff75b818d8b70b0bfc1610910daab5aa22dd763b39 7b84121201f7c222e5de0f7c070bf0c63d528361ccc487daed8e92b8e7af6cba fda852d950af7ae36550769e0c184930 e82cc613a7
+r3 2 3 128 - true 30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d72 34957f9d5aa16d3f1f001a5765939c33_ d52a70c166e0d6d545bc784ac6806db8 25a68c6a96eab824a75f5c6f85bef147
+r4rc4 4 4 128 V2 true 4f1c98a5b8ad69da8e1c145805509469435e9ecd49648a516148f38ac6e699e0 193fcdcb0e8842225b1e6be9c1caa5e0_ 4b589016ef2f3e8404bfb43eeafa40d4 366949c0efd969a55a119953836b1e97
+r4aes 4 4 128 AESV2 true 2cafd27726c3e44903891e0d9bb1b45b0edd928fc12cea949d5d7ef444c5662f b56e46f37dfd3b3c56708b4c56013efe_ 3870e9e57bf850b7e1187cc7ebd40efc 94fb2cd7b506c67544936785ad86731e
+r4meta 4 4 128 AESV2 false 0ae7640a19a6aaa76f62e68eca1b57c3180c0b23d7b8b6798ebd82d933bbcd93 712f89261483cb1cb32fd87a7f817402_ c24df7d0e033e44853ea8521f0e200fc 88ef2205a8faee1d413a4be6ef3bcceb
+r3empty 2 3 128 - true 07c0943251ffee04172a9cc0ae9d24935468c88d11ce5dc950fffa6ce2d72191 01b1e2f71670a0ccd9507de98384c971_ 4816e069f67bcbd4cc8bbce686d08ba3 2a66582320fc74928b1befe2890f4ad2
+r3pdfdoc 2 3 128 - true d1e184fec6d3820e1827be567ad6109c206e28b9c717071f944c84868fdc4f83 ecdccf53809266220fcd66bb28ec7e43_ b18776eabf66bcf85afca24d5061b6f7 f055ff396364179a52e95ab500a14cc4
+r3utf8 2 3 128 - true f151fea5115ce521ab261486878a0f904206e4e5fa9ea65ea3c5c96a1bf85741 3dac18dadd677f440afa6d247437840f_ a417b244d64ad4b42427d226472550d7 e08e98b1f0ea3f63a8b13677536acbac";
+
+const UPAD: &str = "0021446990b9e4114071a4d9104984c1";
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .filter_map(|i| s.get(i..i.saturating_add(2)))
+        .filter_map(|b| u8::from_str_radix(b, 16).ok())
+        .collect()
+}
+
+fn key(k: &str) -> Vec<u8> {
+    k.as_bytes().to_vec()
+}
+
+/// A vector's encryption dictionary, its first `/ID` element and its file key.
+fn vector(file: &str) -> (Dict, Vec<u8>, Vec<u8>) {
+    let Some(f) = VECTORS
+        .lines()
+        .map(|l| l.split(' ').collect::<Vec<_>>())
+        .find(|f| f[0] == file)
+    else {
+        panic!("{file}")
+    };
+    let mut d = vec![
+        (key("Filter"), Object::Name(key("Standard"))),
+        (key("V"), Object::Integer(f[1].parse().unwrap_or(0))),
+        (key("R"), Object::Integer(f[2].parse().unwrap_or(0))),
+        (key("Length"), Object::Integer(f[3].parse().unwrap_or(0))),
+        (key("O"), Object::String(hex(f[6]))),
+        (key("U"), Object::String(hex(&f[7].replace('_', UPAD)))),
+        (key("P"), Object::Integer(-4)),
+    ];
+    if f[4] != "-" {
+        d.push((key("CF"), value(&format!("cf:CFM=/{},Length=16", f[4]))));
+        d.push((key("StmF"), Object::Name(key("StdCF"))));
+        d.push((key("StrF"), Object::Name(key("StdCF"))));
+    }
+    if f[5] == "false" {
+        d.push((key("EncryptMetadata"), Object::Bool(false)));
+    }
+    (Dict(d), hex(f[8]), hex(f[9]))
+}
+
+/// A test value: `/Name`, an integer, `1.5`, `true`, `R` (a reference), `s:hex`, or
+/// `cf:K=v,…`, a `/CF` dictionary whose one filter `/StdCF` has those entries (`cfx`: whose
+/// `/StdCF` is the integer 1).
+fn value(t: &str) -> Object {
+    if let Some(n) = t.strip_prefix('/') {
+        Object::Name(key(n))
+    } else if let Some(h) = t.strip_prefix("s:") {
+        Object::String(hex(h))
+    } else if let Some(entries) = t.strip_prefix("cf:") {
+        let e = entries
+            .split(',')
+            .filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (key(k), value(v)));
+        let std_cf = Object::Dict(Dict(e.collect()));
+        Object::Dict(Dict(vec![(key("StdCF"), std_cf)]))
+    } else if t == "cfx" {
+        Object::Dict(Dict(vec![(key("StdCF"), Object::Integer(1))]))
+    } else if t == "R" {
+        Object::Ref(ObjRef {
+            num: 9,
+            generation: 0,
+        })
+    } else if let Ok(b) = t.parse::<bool>() {
+        Object::Bool(b)
+    } else if let Ok(i) = t.parse::<i64>() {
+        Object::Integer(i)
+    } else if let Ok(r) = t.parse::<f64>() {
+        Object::Real(r)
+    } else {
+        panic!("{t}")
+    }
+}
+
+/// `file`'s dictionary with `edits` applied: `Key value` sets an entry, `Key -` removes it.
+fn edited(file: &str, edits: &str) -> (Dict, Vec<u8>) {
+    let (mut d, id, _) = vector(file);
+    for e in edits.split(';').filter(|e| !e.is_empty()) {
+        let Some((k, v)) = e.trim().split_once(' ') else {
+            panic!("{e}")
+        };
+        d.0.retain(|(dk, _)| dk.as_slice() != k.as_bytes());
+        if v != "-" {
+            d.0.push((key(k), value(v)));
+        }
+    }
+    (d, id)
+}
+
+/// An expected error: `pw` (IncorrectPassword), `M:text` (Malformed), `U:text`
+/// (Unsupported).
+fn error(want: &str) -> CryptError {
+    match want.split_once(':') {
+        Some(("M", s)) => CryptError::Malformed(Box::leak(s.to_string().into_boxed_str())),
+        Some(("U", s)) => CryptError::Unsupported(Box::leak(s.to_string().into_boxed_str())),
+        _ if want == "pw" => CryptError::IncorrectPassword,
+        _ => panic!("{want}"),
+    }
+}
+
+/// Counts MD5 runs and RC4 passes around `OwnCrypto`; `short` makes MD5 return 15 bytes and
+/// RC4 return one byte more than its input.
+#[derive(Default)]
+struct Counting {
+    md5: Cell<u32>,
+    rc4: Cell<u32>,
+    short_md5: bool,
+    long_rc4: bool,
+}
+
+struct Short(Box<dyn HashState>);
+
+impl HashState for Short {
+    fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        let mut d = self.0.finish();
+        d.pop();
+        d
+    }
+}
+
+impl Hasher for Counting {
+    fn start(&self, algorithm: HashAlgorithm) -> Result<Box<dyn HashState>, BackendError> {
+        if algorithm == HashAlgorithm::Md5 {
+            self.md5.set(self.md5.get().saturating_add(1));
+        }
+        let state = OwnCrypto.start(algorithm)?;
+        Ok(if self.short_md5 {
+            Box::new(Short(state))
+        } else {
+            state
+        })
+    }
+}
+
+impl Cipher for Counting {
+    fn rc4(&self, key: &[u8], data: &[u8], limits: &DecodeLimits) -> Result<Vec<u8>, BackendError> {
+        self.rc4.set(self.rc4.get().saturating_add(1));
+        let mut out = OwnCrypto.rc4(key, data, limits)?;
+        if self.long_rc4 {
+            out.resize(33, 0);
+        }
+        Ok(out)
+    }
+
+    fn aes_cbc(
+        &self,
+        direction: Direction,
+        key: &[u8],
+        iv: &[u8; 16],
+        data: &[u8],
+        padding: Padding,
+        limits: &DecodeLimits,
+    ) -> Result<Vec<u8>, BackendError> {
+        OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)
+    }
+}
+
+/// The result of an unlock and its (MD5, RC4) counts.
+type Outcome = (Result<(Unlock, Vec<u8>), CryptError>, (u32, u32));
+
+fn run_on(d: &Dict, id: &[u8], password: Option<&str>) -> Outcome {
+    let c = Counting::default();
+    let r = unlock(d, id, password, &c, &c).map(|h| (h.unlocked_by(), h.file_key().to_vec()));
+    (r, (c.md5.get(), c.rc4.get()))
+}
+
+fn run(file: &str, password: Option<&str>) -> Outcome {
+    let (d, id, _) = vector(file);
+    run_on(&d, &id, password)
+}
+
+/// Every vector unlocks with its user and its owner password to qpdf's key, and the work
+/// pins which candidate and which check unlocked it: a user check is 1 + 50 MD5 runs and 20
+/// RC4 passes for revisions 3 and 4 (1 and 1 for revision 2); an owner check is 51 MD5 runs
+/// and 20 RC4 passes (1 and 1) followed by a user check. Columns: file, password (`~` for none), who, MD5, RC4.
+#[test]
+fn qpdf_vectors_unlock_with_the_user_and_the_owner_password() {
+    let cases = "\
+        r2 user2 User 1 1; r2 owner2 Owner 3 3; r3 user3 User 52 20; r3 owner3 Owner 155 60;\
+        r4rc4 user4 User 52 20; r4rc4 owner4 Owner 155 60; r4aes user4a User 52 20;\
+        r4aes owner4a Owner 155 60; r4meta user4m User 52 20; r4meta owner4m Owner 155 60;\
+        r3empty ~ User 52 20; r3empty owner3e Owner 155 60; r3pdfdoc €•Šé User 52 20;\
+        r3pdfdoc Œwner Owner 207 80; r3utf8 日本 User 52 20; r3utf8 ö Owner 207 80";
+    // €•Šé: candidate (a), PDFDocEncoding A0 80 97 E9, unlocks first. Œwner and ö have two
+    // candidates: both user checks fail, then (a) unlocks as owner. 日本 has no (a).
+    for case in cases.split(';') {
+        let f: Vec<&str> = case.split_whitespace().collect();
+        let pw = (f[1] != "~").then_some(f[1]);
+        let who = if f[2] == "User" {
+            Unlock::User
+        } else {
+            Unlock::Owner
+        };
+        let work = (f[3].parse().unwrap_or(0), f[4].parse().unwrap_or(0));
+        assert_eq!(run(f[0], pw), (Ok((who, vector(f[0]).2)), work), "{case}");
+    }
+    assert_eq!(run("r3empty", Some("")), run("r3empty", None));
+}
+
+/// A wrong password is `IncorrectPassword`, no password `PasswordRequired`, after exactly the
+/// bounded work: two user checks and two owner checks when the text has two candidates.
+#[test]
+fn a_wrong_or_missing_password_fails_after_the_bounded_work() {
+    let wrong = Err(CryptError::IncorrectPassword);
+    assert_eq!(run("r2", Some("nope")), (wrong.clone(), (3, 3)));
+    assert_eq!(run("r3", Some("nope")), (wrong.clone(), (155, 60)));
+    assert_eq!(run("r3", Some("é")), (wrong.clone(), (310, 120)));
+    assert_eq!(run("r3", Some("")), (wrong, (155, 60)));
+    let required = Err(CryptError::PasswordRequired);
+    assert_eq!(run("r3", None), (required.clone(), (155, 60)));
+    assert_eq!(run("r4aes", None), (required, (155, 60)));
+}
+
+/// The password input bound: 1024 bytes are checked, 1025 fail before any work; bytes count,
+/// not characters.
+#[test]
+fn password_input_boundary() {
+    let at = "a".repeat(MAX_PASSWORD_INPUT_BYTES);
+    let past = "a".repeat(MAX_PASSWORD_INPUT_BYTES + 1);
+    assert_eq!(
+        run("r3", Some(&at)),
+        (Err(CryptError::IncorrectPassword), (155, 60))
+    );
+    assert_eq!(
+        run("r3", Some(&past)),
+        (Err(CryptError::PasswordInputTooLong), (0, 0))
+    );
+    assert!(matches!(candidates(Some(&"é".repeat(512))), Ok(c) if c.len() == 2));
+    let past = format!("{}a", "é".repeat(512));
+    assert!(matches!(
+        candidates(Some(&past)),
+        Err(CryptError::PasswordInputTooLong)
+    ));
+}
+
+/// The first `/ID` element: 1024 bytes are hashed, 1025 are `Malformed` before any work.
+#[test]
+fn id_boundary() {
+    let (d, _, _) = vector("r3");
+    let at = run_on(&d, &[0; MAX_ID_BYTES], Some("user3"));
+    assert_eq!(at, (Err(CryptError::IncorrectPassword), (155, 60)));
+    let past = run_on(&d, &[0; MAX_ID_BYTES + 1], Some("user3"));
+    let m = CryptError::Malformed("first /ID element longer than 1024 bytes");
+    assert_eq!(past, (Err(m), (0, 0)));
+}
+
+/// Edits of one vector's dictionary and what `unlock` with its user password gives: `ok`
+/// (unlocked by the user password), `pw` (a valid dictionary this password doesn't open,
+/// since the key changed), or the error. Each bound has its value at the bound and past it.
+const EDITS: &str = "\
+r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d72 => ok
+r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7 => M:/O not 32 bytes
+r3 | O s:30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d7200 => M:/O not 32 bytes
+r3 | O - => M:/O missing
+r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d9104984c100 => M:/U not 32 bytes
+r3 | U s:34957f9d5aa16d3f1f001a5765939c330021446990b9e4114071a4d91049 => M:/U not 32 bytes
+r3 | U - => M:/U missing
+r3 | U 1 => M:/U not 32 bytes
+r3 | Length 40 => pw
+r3 | Length 48 => pw
+r3 | Length 120 => pw
+r3 | Length - => pw
+r3 | Length 32 => M:/Length not a multiple of 8 from 40 to 128
+r3 | Length 41 => M:/Length not a multiple of 8 from 40 to 128
+r3 | Length 127 => M:/Length not a multiple of 8 from 40 to 128
+r3 | Length 136 => M:/Length not a multiple of 8 from 40 to 128
+r3 | Length -128 => M:/Length not a multiple of 8 from 40 to 128
+r3 | Length 128.0 => M:an integer entry is not an integer
+r3 | Filter - => M:/Filter missing
+r3 | Filter /Adobe.PubSec => U:security handler other than /Standard
+r3 | Filter s:00 => M:/Filter is not a name
+r3 | R - => M:/R missing
+r3 | R 7 => U:security handler revision above 6
+r3 | R 2 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | R 4 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | R -1 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V - => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V 0 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V 3 => U:/V 3 (unpublished algorithm)
+r3 | V 1 => pw
+r3 | V 4 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V 5 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V 6 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | V 5; R 5 => U:security handler revisions 5 and 6
+r3 | V 5; R 6 => U:security handler revisions 5 and 6
+r2 | V 1; R 3 => pw
+r2 | V 2; R 2 => M:/V and /R are not a pair ISO 32000-2 defines
+r3 | P - => M:/P missing
+r3 | P 4294967292 => ok
+r3 | P 4294967296 => M:/P outside 32 bits
+r3 | P -2147483649 => M:/P outside 32 bits
+r3 | P -2147483648 => pw
+r3 | P 4294967295 => pw
+r3 | P R => U:indirect value in the encryption dictionary
+r3 | O R => U:indirect value in the encryption dictionary
+r3 | EncryptMetadata false => ok
+r3 | EncryptMetadata 0 => ok
+r4rc4 | EncryptMetadata true => ok
+r4rc4 | EncryptMetadata false => pw
+r4rc4 | EncryptMetadata /false => M:/EncryptMetadata is not a boolean
+r4rc4 | Length 40 => ok
+r4rc4 | Length - => ok
+r4rc4 | StmF /Other => M:crypt filter not in /CF
+r4rc4 | StmF s:00 => M:/StmF, /StrF or /EFF is not a name
+r4rc4 | StrF R => U:indirect value in the encryption dictionary
+r4rc4 | CF - => M:crypt filter not in /CF
+r4rc4 | CF 1 => M:/CF is not a dictionary
+r4rc4 | CF cfx => M:a /CF entry is not a dictionary
+r4rc4 | CF cf:CFM=/AESV3 => M:/CFM not /None, /V2 or /AESV2 for /V 4
+r4rc4 | CF cf:CFM=2 => M:/CFM is not a name
+r4rc4 | CF cf:CFM=/V2,Length=5 => U:crypt filter /Length other than 16 bytes
+r4rc4 | CF cf:CFM=/V2,Length=17 => U:crypt filter /Length other than 16 bytes
+r4rc4 | CF cf:CFM=/V2,Length=128 => U:crypt filter /Length other than 16 bytes
+r4rc4 | CF cf:CFM=/V2,Length=/16 => M:crypt filter /Length is not an integer
+r4rc4 | CF cf:CFM=/V2 => ok";
+
+#[test]
+fn dictionary_edits() {
+    let mut n = 0;
+    for line in EDITS.lines() {
+        let Some((file, rest)) = line.split_once(" | ") else {
+            panic!("{line}")
+        };
+        let Some((edits, want)) = rest.split_once(" => ") else {
+            panic!("{line}")
+        };
+        let (d, id) = edited(file, edits);
+        let pw = vector_password(file);
+        let got = unlock(&d, &id, Some(pw), &OwnCrypto, &OwnCrypto).map(|h| h.unlocked_by());
+        let want = if want == "ok" {
+            Ok(Unlock::User)
+        } else {
+            Err(error(want))
+        };
+        assert_eq!(got, want, "{line}");
+        n += 1;
+    }
+    assert_eq!(n, 65);
+}
+
+fn vector_password(file: &str) -> &'static str {
+    match file {
+        "r2" => "user2",
+        "r3" => "user3",
+        _ => "user4",
+    }
+}
+
+/// `/V 4`: the filters `/StrF`, `/StmF` and `/EFF` choose, in that order, and their defaults.
+#[test]
+fn version_4_crypt_filters() {
+    let (rc4, aes, id) = (CryptFilter::Rc4, CryptFilter::AesV2, CryptFilter::Identity);
+    let cases = [
+        ("", [rc4, rc4, rc4]),
+        ("EFF /Identity", [rc4, rc4, id]),
+        ("StrF /Identity", [id, rc4, rc4]),
+        ("StrF -", [id, rc4, rc4]),
+        ("StmF -", [rc4, id, id]),
+        ("StmF -; EFF /StdCF", [rc4, id, rc4]),
+        ("CF cf:CFM=/AESV2", [aes, aes, aes]),
+        ("CF cf:CFM=/None,Length=5", [id, id, id]),
+        ("CF cf:", [id, id, id]),
+    ];
+    for (edits, want) in cases {
+        let (d, i) = edited("r4rc4", edits);
+        let h = unlock(&d, &i, Some("user4"), &OwnCrypto, &OwnCrypto);
+        let got = h.map(|h| {
+            let s = h.scheme();
+            [s.strings, s.streams, s.embedded_files]
+        });
+        assert_eq!(got, Ok(want), "{edits}");
+    }
+}
+
+/// A backend that returns a digest or an RC4 output of the wrong length is a `Backend` error.
+#[test]
+fn a_backend_returning_the_wrong_length_is_an_error() {
+    let (d, id, _) = vector("r3");
+    for (short_md5, long_rc4, what) in [
+        (true, false, "MD5 digest length"),
+        (false, true, "RC4 output length"),
+    ] {
+        let c = Counting {
+            short_md5,
+            long_rc4,
+            ..Counting::default()
+        };
+        let got = unlock(&d, &id, Some("user3"), &c, &c).map(|h| h.unlocked_by());
+        assert_eq!(
+            got,
+            Err(CryptError::Backend(BackendError::InvalidArgument(what)))
+        );
+    }
+}
+
+/// Candidates: PDFDocEncoding first when every character has a code, then UTF-8 when it
+/// differs; both cut to 32 bytes and compared after the cut.
+#[test]
+fn password_candidates() {
+    let got = |t: &str| -> Vec<Vec<u8>> {
+        let c = candidates(Some(t)).unwrap_or_default();
+        c.iter().map(|c| c.as_slice().to_vec()).collect()
+    };
+    assert_eq!(got("abc"), [b"abc".to_vec()]);
+    assert_eq!(got(""), [Vec::<u8>::new()]);
+    assert_eq!(got("é"), [vec![0xE9], vec![0xC3, 0xA9]]);
+    assert_eq!(got("\u{0}\u{7F}"), [vec![0x00, 0x7F]]);
+    assert_eq!(got("日本"), ["日本".as_bytes().to_vec()]);
+    // U+00A0, U+00AD and U+0080 to U+009F have no PDFDocEncoding code.
+    for t in ["é\u{A0}", "é\u{AD}", "é\u{80}", "é\u{9F}"] {
+        assert_eq!(got(t), [t.as_bytes().to_vec()], "{t:?}");
+    }
+    let a32 = "a".repeat(32);
+    assert_eq!(got(&"a".repeat(40)), [vec![b'a'; 32]]);
+    // A character after the cut still decides whether (a) exists ...
+    assert_eq!(got(&format!("{a32}日")), [vec![b'a'; 32]]);
+    // ... and (a) and (b) that differ only after the cut are one candidate.
+    assert_eq!(got(&format!("{a32}é")), [vec![b'a'; 32]]);
+    // 31 × "a" + "é": (a) ends E9, (b) is cut inside é's UTF-8.
+    let (mut a, mut b) = (vec![b'a'; 31], vec![b'a'; 31]);
+    a.push(0xE9);
+    b.push(0xC3);
+    assert_eq!(got(&format!("{}é", "a".repeat(31))), [a, b]);
+    assert_eq!(candidates(None).map(|c| c.len()), Ok(1));
+}
+
+/// The 40 PDFDocEncoding characters outside U+0000 to U+00FF, as qpdf 12.4.2 encodes them.
+#[test]
+fn pdfdoc_specials() {
+    let table = "02d8:18 02c7:19 02c6:1a 02d9:1b 02dd:1c 02db:1d 02da:1e 02dc:1f 2022:80 2020:81 \
+        2021:82 2026:83 2014:84 2013:85 0192:86 2044:87 2039:88 203a:89 2212:8a 2030:8b 201e:8c \
+        201c:8d 201d:8e 2018:8f 2019:90 201a:91 2122:92 fb01:93 fb02:94 0141:95 0152:96 0160:97 \
+        0178:98 017d:99 0131:9a 0142:9b 0153:9c 0161:9d 017e:9e 20ac:a0";
+    let pairs: Vec<&str> = table.split_whitespace().collect();
+    assert_eq!(pairs.len(), 40);
+    for pair in pairs {
+        let Some((u, b)) = pair.split_once(':') else {
+            panic!("{pair}")
+        };
+        let c = u32::from_str_radix(u, 16).ok().and_then(char::from_u32);
+        let Some(c) = c else { panic!("{u}") };
+        let first =
+            candidates(Some(&c.to_string())).map(|v| v.first().map(|x| x.as_slice().to_vec()));
+        assert_eq!(first, Ok(Some(hex(b))), "{u}");
+    }
+}
+
+/// The leak test (ADR 0022 Enforcement 3): no error variant, and no `Debug` of the handler or
+/// of a secret, holds the marker password, a candidate or the file key.
+#[test]
+fn nothing_formatted_holds_a_secret() {
+    let marker = "Marker-Pässwörd-1";
+    let (d, id, file_key) = vector("r3");
+    let encodings = |b: &[u8]| {
+        let lower: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        [
+            lower.to_uppercase(),
+            lower,
+            format!("{b:?}"),
+            String::from_utf8_lossy(b).into_owned(),
+        ]
+    };
+    let mut needles: Vec<String> = vec![marker.to_string(), "user3".to_string()];
+    needles.extend(encodings(&file_key));
+    let marker_candidates = candidates(Some(marker)).unwrap_or_default();
+    assert_eq!(marker_candidates.len(), 2);
+    for c in &marker_candidates {
+        needles.extend(encodings(c.as_slice()));
+    }
+    let errors = [
+        run("r3", Some(marker)).0.err(),
+        run("r3", None).0.err(),
+        run("r3", Some(&"a".repeat(MAX_PASSWORD_INPUT_BYTES + 1)))
+            .0
+            .err(),
+        run_on(&edited("r3", "O -").0, &id, Some(marker)).0.err(),
+        run_on(&edited("r3", "Filter /X").0, &id, Some(marker))
+            .0
+            .err(),
+        Some(CryptError::Backend(BackendError::InvalidArgument(
+            "RC4 output length",
+        ))),
+    ];
+    let mut texts: Vec<String> = errors
+        .iter()
+        .flatten()
+        .flat_map(|e| [format!("{e}"), format!("{e:?}")])
+        .collect();
+    let Ok(h) = unlock(&d, &id, Some("user3"), &OwnCrypto, &OwnCrypto) else {
+        panic!("unlock")
+    };
+    assert_eq!(h.file_key(), file_key, "the needle is the real key");
+    texts.push(format!("{h:?}"));
+    texts.extend(marker_candidates.iter().map(|c| format!("{c:?}")));
+    assert_eq!(texts.len(), 2 * 6 + 1 + 2);
+    // The texts say something, so a formatter that prints nothing doesn't pass.
+    assert_eq!(texts[0], "incorrect password");
+    assert_eq!(texts[2], "a password is required");
+    assert_eq!(texts[4], "password longer than 1024 bytes");
+    assert_eq!(texts[6], "malformed encryption dictionary: /O missing");
+    assert_eq!(
+        texts[8],
+        "not implemented: security handler other than /Standard"
+    );
+    assert_eq!(
+        texts[10],
+        "crypto backend: invalid argument: RC4 output length"
+    );
+    assert!(texts[12].starts_with("StandardHandler { scheme: Scheme { version: 2, revision: 3"));
+    assert!(
+        texts[12].ends_with("unlocked_by: User, .. }"),
+        "{}",
+        texts[12]
+    );
+    for t in &texts {
+        for n in needles.iter().filter(|n| n.len() >= 4) {
+            assert!(!t.contains(n.as_str()), "{t:?} holds {n:?}");
+        }
+    }
+}
+
+/// `wipe` overwrites a backend's buffer; `Secret` keeps at most `N` bytes.
+#[test]
+fn secret_storage() {
+    let mut v = vec![1u8, 2, 3];
+    wipe(&mut v);
+    assert_eq!(v, [0, 0, 0]);
+    assert!(Secret::<2>::from_vec(vec![1, 2, 3]).is_none());
+    let s = Secret::<4>::from_prefix(&[1, 2, 3, 4, 5]);
+    assert_eq!(s.as_slice(), [1, 2, 3, 4]);
+    assert_eq!(s.prefix(2), [1, 2]);
+    assert_eq!(s.prefix(9), [1, 2, 3, 4]);
+    assert_eq!(s.xor_each(1).as_slice(), [0, 3, 2, 5]);
+    assert_eq!(format!("{s:?}"), "Secret");
+}
