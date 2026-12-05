@@ -268,6 +268,8 @@ fn case(id: &'static str, status: &'static str) -> CaseResult {
         exit: None,
         signal: None,
         ms: None,
+        report: None,
+        baseline: None,
         stderr: None,
     }
 }

@@ -250,7 +250,27 @@ pub fn run_child(
     stderr_cap: u64,
     keep: Keep,
 ) -> Option<Outcome> {
+    run_child_env(bin, args, &[], limit, stderr_cap, keep)
+}
+
+/// [`run_child`] with changes to the inherited environment: `(name, Some(value))` sets a
+/// variable, `(name, None)` removes it (the limits harness's `JPDF_MEM_REPORT` and
+/// `JPDF_MEM_CAP_MIB`, specs/tooling/limits.md item 5).
+pub fn run_child_env(
+    bin: &Path,
+    args: &[OsString],
+    env: &[(&str, Option<&str>)],
+    limit: Duration,
+    stderr_cap: u64,
+    keep: Keep,
+) -> Option<Outcome> {
     let mut cmd = Command::new(bin);
+    for (name, value) in env {
+        match value {
+            Some(v) => cmd.env(name, v),
+            None => cmd.env_remove(name),
+        };
+    }
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

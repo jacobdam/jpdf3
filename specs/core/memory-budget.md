@@ -129,9 +129,16 @@ the 2 GiB unused.
     table, cache map) **and** the payloads (the cached objects' `Arc`s and their buffers, which a
     parse allocates in the middle of its own scratch memory). Until then the peak is an
     estimate that accounts for one earlier phase, not a proven bound, and a peak under 2 GiB
-    does not certify that a run fits.
-  - **Gate:** no decode or raster phase runs on the jpdf-cli path until #146 is closed, by a
-    #25 measurement or by the structural fix above. Today parse is the only phase on that path.
+    does not certify that a run fits. The parse-only part of that measurement is the limits
+    harness's `cache-history` case (specs/tooling/limits.md item 4, #517, which closes #146): at
+    500 MiB on Linux under `RLIMIT_AS` its `VmPeak` was 686 MiB against a counted peak of
+    660 MiB, and every case's OS peak is checked against 2 GiB − 64 MiB on each run.
+  - **Gate:** no decode or raster phase runs on the jpdf-cli path until the first decode or
+    raster phase adds its own hostile cases to the limits harness (for decode: #146's history
+    with a maximal decode after it) and passes them on Linux and macOS, in the PR that changes
+    the dependency gate's allowed set (ADR 0017, Requirements on future callers 3). #146 closes
+    with the parse-only measurement (#517); the gate stays. Today parse is the only phase on that
+    path.
     Since #154, `tools/jpdf-cli/tests/dependency_gate.rs` enforces it on the package graph Cargo
     resolves for jpdf-cli: only the parse-only workspace crates, at their workspace paths
     (specs/tooling/cli-dependency-gate.md). It sees packages, not code: decode or raster code

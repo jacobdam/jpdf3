@@ -6,7 +6,7 @@ Journeys: none (it runs the journeys' web E2E tests; ops/judge/CONTRACT.md §2)
 Status: implemented
 
 ## Behavior
-`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs seven checks, each one even
+`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs eight checks, each one even
 when an earlier one failed, so one run shows every problem. Since #369 the order is decided by
 one driver, `ci_linux::drive` in `xtask/src/ci_linux.rs`, which records each check's result as
 a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that log
@@ -31,11 +31,21 @@ a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that l
    macOS runs them too, and the macOS-only entries print `not run (not listed for linux)`;
    `cargo xtask protected-tests` on its own runs the host's entries. On main today the one
    Linux entry is `hold-automerge` (`.github/workflows/owner-commands.yml`). It needs nothing
-   the earlier checks write, so it comes last.
+   the earlier checks write.
+7. `limits`: the limits harness (specs/tooling/limits.md, ADR 0017 §4, #517) at `--mib 64`,
+   writing `DIR/limits/limits.json`: it builds the release `jpdf-cli`, runs the ten cases under
+   the Linux `ulimit -v 2097152` (on another host without it, as `cargo xtask limits` does)
+   and checks each run's counted peak against the committed baseline
+   `ops/metrics/limits-peaks.json` for the host's platform at 64, and on Linux its OS peak
+   against 2 GiB − 64 MiB, so a PR that worsens a case fails before it merges. It needs
+   nothing the earlier checks write and is the longest of the Rust checks (a release build,
+   then about 5 s of runs), so it comes last. Without `tools/jpdf-cli/Cargo.toml` under the
+   working directory it fails at once, before cargo (which would find an enclosing
+   workspace).
 
 Each check prints what it printed before #369 (`xtask: web: ok`, `xtask: dashboard: no page,
-nothing copied`, `check-specs: ok`, `check-instructions: ok (<n> files)`, `xtask: fuzz: no crash`, `xtask: arlington: …`, or its
-error), and the log itself prints nothing. `protected-tests` prints the runner's lines
+nothing copied`, `check-specs: ok`, `check-instructions: ok (<n> files)`, `xtask: fuzz: no crash`, `xtask: arlington: …`, the limits harness's line per case and
+summary, or its error), and the log itself prints nothing. `protected-tests` prints the runner's lines
 (`xtask: protected-tests: <entry>: ok`, `… not run (not listed for linux)`, or the failure) and
 the scripts' own output; the step adds no line of its own.
 
@@ -47,8 +57,9 @@ Not applicable.
 
 ## Errors
 Every check's failure is `Failed` (exit 1; `protected-tests failed` for the protected-tests
-step, whose runner exit code is anything but 0); no check of `ci linux` is an infrastructure failure
-(75) or a finding (4) today. A failed check doesn't stop the later ones. The dashboard step's
+step, whose runner exit code is anything but 0; `limits: <reason>` for a limits tool failure).
+A limits case that did not pass is a `Finding` (exit 4, unless a `Failed` check makes it 1);
+no check is an infrastructure failure (75). A failed check doesn't stop the later ones. The dashboard step's
 own results (specs/tooling/dashboard.md, Errors): a missing snapshot or a missing
 `site/dashboard/` is `Ok` with its note; a snapshot that isn't a regular file, is larger than
 1 MiB or can't be copied is `Failed` with `dashboard: <reason>`.
@@ -56,7 +67,7 @@ own results (specs/tooling/dashboard.md, Errors): a missing snapshot or a missin
 ## Limits
 No new limit. Each check keeps its own (specs/tooling/dashboard.md: the 1 MiB snapshot copy,
 boundary-tested in `xtask/src/ci_linux.rs`, where the copy lives, #433). The driver runs a
-fixed seven steps, no loop (the protected-tests runner loops over the manifest's entries,
+fixed eight steps, no loop (the protected-tests runner loops over the manifest's entries,
 within its own limits, specs/tooling/protected-tests.md).
 
 ## Security
@@ -67,12 +78,14 @@ protected path (CONSTITUTION 12; the runner opens no target for writing). Self-c
 - Arithmetic: none in the driver.
 - What broken implementation still passes? A driver that skips a step after a failure, or
   swaps two steps, fails the recording-fake tests (the full order with every step `Ok`, and
-  with each step failing alone, seven runs). A protected-tests adapter that runs the host's
+  with each step failing alone, eight runs). A limits adapter that maps a failed case to `Ok`
+  or a tool failure to a finding fails `limits_outcomes`; one that runs another `--mib` than
+  64 is reviewer vigilance (`LIMITS_MIB` is pinned, the call is not). A protected-tests adapter that runs the host's
   entries instead of the Linux ones fails its adapter test on a macOS host (checked by a hand
   mutant); on a Linux host the two are the same run. One that maps a runner failure to `Ok`
   fails the same test's second half and the exit-code mapping test. A dashboard adapter that copies into `DIR` instead
   of `DIR/site/`, or maps an error to `Ok`, fails the adapter test. A `main` that bypasses the
-  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `fuzz` or `arlington` that maps a failure
+  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `fuzz`, `arlington` or `limits` that maps a failure
   to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by").
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order"; it has the
   should-run cases above (each failing step alone, with every other step `Ok`). A run where
@@ -89,11 +102,13 @@ Not applicable (a command-line tool).
 Linux CI (`project-linux`) and local runs on macOS; the driver has no platform code.
 
 ## Performance
-No change: the same checks run once each.
+The limits step adds a release build of `jpdf-cli` and about 5 s of runs (ten files of 64 MiB,
+written and removed one at a time).
 
 ## Tests
 `xtask/src/ci_linux.rs` unit tests: the order with every step `Ok` (exit 0); each step failing
-alone, the other five `Ok`: all six still run in order, exit 1; the dashboard step's mapping
+alone, the other seven `Ok`: all eight still run in order, exit 1; `limits_outcomes` (every case
+passed `Ok`, a failed case `Finding`, a tool failure `Failed`); the dashboard step's mapping
 (copied, no page, no snapshot, an error); and the real dashboard adapter against a scratch
 `DIR`, copying into `DIR/site/dashboard/data.json` and failing on a snapshot that is a
 directory; the protected-tests step's mapping (runner exit 0 is `Ok`, 1, 2, 4 and 75 are
@@ -101,5 +116,5 @@ directory; the protected-tests step's mapping (runner exit 0 is `Ok`, 1, 2, 4 an
 writes a marker and a macOS-only entry that exits 1 give `Ok` with the marker written, and the
 Linux script made to exit 1 gives `Failed`.
 `xtask/tests/check_specs.rs` also runs the real `ci linux` in fixture trees and checks
-exit 1; `ci_linux_runs_the_check_after_writing_e2e` pins the order of its last four checks'
-lines (check-specs, fuzz, arlington, protected-tests), which covers part of the real wiring.
+exit 1; `ci_linux_runs_the_check_after_writing_e2e` pins the order of its last five checks'
+lines (check-specs, fuzz, arlington, protected-tests, limits), which covers part of the real wiring.

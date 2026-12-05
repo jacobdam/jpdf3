@@ -63,8 +63,8 @@ rest, none of it in `sys.rs`:
    tabs, digits and ` kB`. A read that fills the buffer keeps only its whole lines (up to its
    last newline), so a `VmPeak` line the buffer's end cuts is `unknown`, never a shorter
    number. Writing the line uses no heap buffer (`write!` to unbuffered stderr, the stack
-   buffer), so `P` is the run's peak. Nothing reads the report yet: `cargo xtask limits` will
-   (task 8).
+   buffer), so `P` is the run's peak. `cargo xtask limits` reads it on every case
+   (specs/tooling/limits.md item 6).
 6. **The dependency gate:** `jpdf-alloc` joins the allowed set of
    `tools/jpdf-cli/tests/dependency_gate.rs` (specs/tooling/cli-dependency-gate.md). It depends
    only on `jpdf-mem` and holds no decode or raster code. The gate checks which packages are in
@@ -115,7 +115,7 @@ Not applicable.
   `memory.rs`): `128`/`129`, `1536`/`1537`/`1537x`, `0`/`01`/`1` for the report, every listed
   malformed shape against `0160` (leading zeros pass).
 - What these tests can't see: allocations outside the counter (the C allocator's overhead,
-  stacks); task 8 will measure them.
+  stacks); `cargo xtask limits` measures them through `VmPeak` on Linux (specs/tooling/limits.md).
 
 ## Accessibility
 Not applicable (no UI).

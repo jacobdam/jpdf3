@@ -7,7 +7,9 @@ Status: implemented
 
 ## Behavior
 specs/core/memory-budget.md ("Phases run one at a time", **Gate**) says no decode or raster phase
-runs on the jpdf-cli path until #146 is closed, by a #25 measurement or by a structural fix.
+runs on the jpdf-cli path until that phase's own hostile cases are in the limits harness and pass
+on Linux and macOS (ADR 0017, Requirements on future callers 3; restated by #517, which measured
+the parse-only part of #146 and closed it).
 `tools/jpdf-cli/tests/dependency_gate.rs` (#154) enforces that on the package graph Cargo resolves,
 never on Rust sources or manifests read as text (PR #151: a text scan can always be bypassed; owner
 instruction, step 2). A second check (#235) reads where each allowed crate's targets compile from,
@@ -111,8 +113,9 @@ as `cargo metadata` reports it, since `cargo tree` doesn't show that.
     directory from the test's working directory are each exactly one violation; one outsider among
     the seven allowed crates is reported by name.
 
-Changing the gate: when #146 closes, the gate and this test go away (or the allowed set grows) in
-the PR that closes it. Adding a parse-only crate to the CLI path means adding it to `ALLOWED` in a
+Changing the gate: the allowed set grows (or the gate and this test go away) only in the PR of
+the first decode or raster phase on the jpdf-cli path, once that PR's own limits-harness cases
+(specs/tooling/limits.md) pass on Linux and macOS. Adding a parse-only crate to the CLI path means adding it to `ALLOWED` in a
 PR that says why it runs no decode or raster phase.
 
 ## Persistence
@@ -136,9 +139,9 @@ generate-lockfile` and two (about 150 ms). The target-path tests run one `cargo 
 128 levels; the input is Cargo's own output for our workspace.
 
 ## Security
-- Threat: a decode or raster backend reaching the jpdf-cli binary while #146 is open, so the parse
-  heap's high-water mark and a decode's mappings can add up past the 2 GiB the judge allows
-  (specs/core/memory-budget.md).
+- Threat: a decode or raster backend reaching the jpdf-cli binary before its harness cases are
+  measured, so the parse heap's high-water mark and a decode's mappings can add up past the 2 GiB
+  the judge allows (specs/core/memory-budget.md).
 - Arithmetic: none.
 - What broken implementation still passes?
   - **Code, not packages:** the gate sees crates, not what is in them. Decode or raster code written
