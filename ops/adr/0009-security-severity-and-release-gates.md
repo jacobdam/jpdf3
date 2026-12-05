@@ -9,6 +9,9 @@ CONSTITUTION rules about what ships; a threat to the loop's own integrity carrie
 and an `ops-sev:*` label instead, and is counted by no gate. The `sev:high` row's CONSTITUTION 1
 bypass and the guard example of the `sev:medium` row moved there; the license-check example
 stays.
+Amended 2026-12-05 (owner ruling on #843, option 2; route #862): in a light-lane PR (ADR 0012
+§1), a medium or low security finding graded minor or nit that isn't a quick fix is dropped like any
+other minor, with no issue (Scheduling and Consequences, below).
 
 ## Context
 The biggest product risk is never delivering. TICK rule d put every `security` issue ahead of the
@@ -40,7 +43,10 @@ Scheduling (TICK §3):
   there; they don't jump the queue before then.
 - In a PR review, a medium or low security finding may be deferred to such an issue instead of
   fixed in the PR (triage `deferred: #N`), unless the fix is small. Blocker and major findings
-  are still fixed in the PR.
+  are still fixed in the PR. In a light-lane PR (ADR 0012 §1), such a finding graded minor or
+  nit that isn't a quick fix is dropped instead, `dropped (light lane, ADR 0012)`, with no issue
+  (owner ruling on #843, option 2). The drop replaces only the deferral: a finding that is
+  `sev:high` or above by the table is handled as ADR 0010 point 5 says, in either lane.
 
 ### Latent highs (owner issue #466)
 A **latent high** is a `sev:critical` or `sev:high` issue whose failure path doesn't exist on
@@ -84,7 +90,8 @@ crates (CONSTITUTION 11).
 
 ## Consequences
 - Sessions spend their time on the M1–M4 path. Medium and low work waits in M10, visible and
-  counted, instead of being dropped.
+  counted, instead of being dropped, except a light-lane PR's minor findings (Scheduling, above):
+  those are dropped and not counted.
 - The release gate depends on labels being honest; audits re-check the labels of open security
   issues and raise any that were under-rated.
 - CONSTITUTION 4 is unchanged: a severity never justifies removing or raising a `Limits` check or
