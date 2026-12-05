@@ -22,7 +22,12 @@ use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unl
 /// implementation (hashlib MD5, its own RC4) computed them on `r3`'s `/ID`, `r3l40` with
 /// Algorithm 3's 50 runs over the whole digest as ISO 32000-2 writes it, `r3l40t` over its first
 /// 5 bytes, as qpdf 12.4.2 and mutool 1.28.6 read it. Both engines open both with `user40` to
-/// the key below, and only `r3l40t` with `owner40`.
+/// the key below, and only `r3l40t` with `owner40`. `r3l48t` (user `user`, owner `owner`, a
+/// 6-byte key, the engines' reading) is the second reviewer's (PR #882 S1.3), reproduced by the
+/// same Python. `r3bytes` is qpdf's with `--password-mode=bytes`: its passwords are the UTF-8
+/// bytes of `é` (user) and `ö` (owner), so only candidate (b) opens it. `r3idlong` (user
+/// `user`, owner `owner`) is the Python's with a 1024-byte first `/ID` element, the bytes 0 to
+/// 255 four times (`long` below).
 const VECTORS: &str = "\
 r2 1 2 40 - true ba43e2793cd46231a3a14cff75b818d8b70b0bfc1610910daab5aa22dd763b39 7b84121201f7c222e5de0f7c070bf0c63d528361ccc487daed8e92b8e7af6cba fda852d950af7ae36550769e0c184930 e82cc613a7
 r3 2 3 128 - true 30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d72 34957f9d5aa16d3f1f001a5765939c33_ d52a70c166e0d6d545bc784ac6806db8 25a68c6a96eab824a75f5c6f85bef147
@@ -33,7 +38,10 @@ r3empty 2 3 128 - true 07c0943251ffee04172a9cc0ae9d24935468c88d11ce5dc950fffa6ce
 r3pdfdoc 2 3 128 - true d1e184fec6d3820e1827be567ad6109c206e28b9c717071f944c84868fdc4f83 ecdccf53809266220fcd66bb28ec7e43_ b18776eabf66bcf85afca24d5061b6f7 f055ff396364179a52e95ab500a14cc4
 r3utf8 2 3 128 - true f151fea5115ce521ab261486878a0f904206e4e5fa9ea65ea3c5c96a1bf85741 3dac18dadd677f440afa6d247437840f_ a417b244d64ad4b42427d226472550d7 e08e98b1f0ea3f63a8b13677536acbac
 r3l40 2 3 40 - true ab4fb95ae55c977e2be0a839c269456413f053d1cffaf6b864c83e0ac2e15ee7 45415d1df6b5bbc056860aa718415aea00000000000000000000000000000000 d52a70c166e0d6d545bc784ac6806db8 731cfa4b81
-r3l40t 2 3 40 - true 47c9194f76a481df906d59da48ee08642b43821d49bdf94d8577c5185e219c2a 58c901e626b99f9e8a67eacee131dbb600000000000000000000000000000000 d52a70c166e0d6d545bc784ac6806db8 416f61a927";
+r3l40t 2 3 40 - true 47c9194f76a481df906d59da48ee08642b43821d49bdf94d8577c5185e219c2a 58c901e626b99f9e8a67eacee131dbb600000000000000000000000000000000 d52a70c166e0d6d545bc784ac6806db8 416f61a927
+r3l48t 2 3 48 - true ef173807971da4489decb7bad5a6512e87424b275d1c6372b36299734715ba56 057d6182064c0834c2539e63fd5c365600000000000000000000000000000000 000102030405060708090a0b0c0d0e0f 88ca3a9fc957
+r3bytes 2 3 128 - true 2f6566e9cd869f42d6f08706fb4924e738d2ddc57fdca661f90935c4d1256b75 2bef54c70a7fdf10fcf2b0660ef8d3ab_ 4eee028c5c3a232880324c44bf5ff84d dfd7d24e0afde35f7652a3adfa202150
+r3idlong 2 3 128 - true 0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b891756671 b5fc98aaa71ace2fb3c8b10026dbe0a400000000000000000000000000000000 long a81d309394fa775410c9ed47ba35fdae";
 
 const UPAD: &str = "0021446990b9e4114071a4d9104984c1";
 
@@ -75,7 +83,15 @@ fn vector(file: &str) -> (Dict, Vec<u8>, Vec<u8>) {
     if f[5] == "false" {
         d.push((key("EncryptMetadata"), Object::Bool(false)));
     }
-    (Dict(d), hex(f[8]), hex(f[9]))
+    let id = if f[8] == "long" { long_id() } else { hex(f[8]) };
+    (Dict(d), id, hex(f[9]))
+}
+
+/// `r3idlong`'s first `/ID` element: 1024 bytes, 0 to 255 four times.
+fn long_id() -> Vec<u8> {
+    (0..1024u32)
+        .filter_map(|i| u8::try_from(i % 256).ok())
+        .collect()
 }
 
 /// A test value: `/Name`, an integer, `1.5`, `true`, `R` (a reference), `s:hex`, or
@@ -93,6 +109,17 @@ fn value(t: &str) -> Object {
             .map(|(k, v)| (key(k), value(v)));
         let std_cf = Object::Dict(Dict(e.collect()));
         Object::Dict(Dict(vec![(key("StdCF"), std_cf)]))
+    } else if t == "cf2" {
+        let text = value("cf:CFM=/AESV2,Length=16");
+        let stream = value("cf:CFM=/V2");
+        let entry = |o: Object| match o {
+            Object::Dict(Dict(mut e)) => e.remove(0).1,
+            o => o,
+        };
+        Object::Dict(Dict(vec![
+            (key("TextCF"), entry(text)),
+            (key("StreamCF"), entry(stream)),
+        ]))
     } else if t == "cfx" {
         Object::Dict(Dict(vec![(key("StdCF"), Object::Integer(1))]))
     } else if t == "R" {
@@ -137,14 +164,16 @@ fn error(want: &str) -> CryptError {
     }
 }
 
-/// Counts MD5 runs and RC4 passes around `OwnCrypto`; `short` makes MD5 return 15 bytes and
-/// RC4 return one byte more than its input.
+/// Counts MD5 runs and RC4 passes around `OwnCrypto`, and refuses an RC4 call whose output
+/// cap isn't 32; `short_md5` makes MD5 return 15 bytes, `long_rc4` and `short_rc4` make RC4
+/// return one byte more or less than its input.
 #[derive(Default)]
 struct Counting {
     md5: Cell<u32>,
     rc4: Cell<u32>,
     short_md5: bool,
     long_rc4: bool,
+    short_rc4: bool,
 }
 
 struct Short(Box<dyn HashState>);
@@ -178,9 +207,16 @@ impl Hasher for Counting {
 impl Cipher for Counting {
     fn rc4(&self, key: &[u8], data: &[u8], limits: &DecodeLimits) -> Result<Vec<u8>, BackendError> {
         self.rc4.set(self.rc4.get().saturating_add(1));
+        // Every RC4 call of the handler is given a 32-byte output cap.
+        if limits.max_output_bytes != 32 {
+            return Err(BackendError::InvalidArgument("test: RC4 cap not 32"));
+        }
         let mut out = OwnCrypto.rc4(key, data, limits)?;
         if self.long_rc4 {
-            out.resize(33, 0);
+            out.push(0);
+        }
+        if self.short_rc4 {
+            out.pop();
         }
         Ok(out)
     }
@@ -224,9 +260,15 @@ fn qpdf_vectors_unlock_with_the_user_and_the_owner_password() {
         r4aes owner4a Owner 155 60; r4meta user4m User 52 20; r4meta owner4m Owner 155 60;\
         r3empty ~ User 52 20; r3empty owner3e Owner 155 60; r3pdfdoc €•Šé User 52 20;\
         r3pdfdoc Œwner Owner 207 80; r3utf8 日本 User 52 20; r3utf8 ö Owner 207 80;\
-        r3l40 user40 User 52 20; r3l40 owner40 Owner 155 60; r3l40t user40 User 52 20";
+        r3l40 user40 User 52 20; r3l40 owner40 Owner 155 60; r3l40t user40 User 52 20;\
+        r3l40t owner40 Owner 258 100; r3l48t user User 52 20; r3l48t owner Owner 258 100;\
+        r3bytes é User 104 40; r3bytes ö Owner 310 120; r3idlong user User 52 20;\
+        r3idlong owner Owner 155 60";
     // €•Šé: candidate (a), PDFDocEncoding A0 80 97 E9, unlocks first. Œwner and ö have two
-    // candidates: both user checks fail, then (a) unlocks as owner. 日本 has no (a).
+    // candidates: both user checks fail, then (a) unlocks as owner. 日本 has no (a). r3bytes
+    // opens with (b) only: é after (a) fails as user; ö after both user checks and (a) as
+    // owner. A short key's owner check tries the ISO reading of Algorithm 3 and then the
+    // engines' (r3l40t, r3l48t: 52 + 103 + 103 MD5 runs).
     for case in cases.split(';') {
         let f: Vec<&str> = case.split_whitespace().collect();
         let pw = (f[1] != "~").then_some(f[1]);
@@ -249,14 +291,13 @@ fn a_wrong_or_missing_password_fails_after_the_bounded_work() {
     assert_eq!(run("r2", Some("nope")), (wrong.clone(), (3, 3)));
     assert_eq!(run("r3", Some("nope")), (wrong.clone(), (155, 60)));
     assert_eq!(run("r3", Some("é")), (wrong.clone(), (310, 120)));
-    assert_eq!(run("r3", Some("")), (wrong, (155, 60)));
+    assert_eq!(run("r3", Some("")), (wrong.clone(), (155, 60)));
     let required = Err(CryptError::PasswordRequired);
     assert_eq!(run("r3", None), (required.clone(), (155, 60)));
     assert_eq!(run("r4aes", None), (required, (155, 60)));
-    // Algorithm 3 over the whole digest (ISO 32000-2): an O computed over its first 5 bytes,
-    // as qpdf and mutool read it, doesn't open with the owner password.
-    let owner = run("r3l40t", Some("owner40"));
-    assert_eq!(owner, (Err(CryptError::IncorrectPassword), (155, 60)));
+    // A key shorter than 16 bytes: each owner check runs both readings of Algorithm 3.
+    assert_eq!(run("r3l40", Some("nope")), (wrong.clone(), (258, 100)));
+    assert_eq!(run("r3l40", Some("é")), (wrong, (516, 200)));
 }
 
 /// The password input bound: 1024 bytes are checked, 1025 fail before any work; bytes count,
@@ -273,7 +314,7 @@ fn password_input_boundary() {
         run("r3", Some(&past)),
         (Err(CryptError::PasswordInputTooLong), (0, 0))
     );
-    assert!(matches!(candidates(Some(&"é".repeat(512))), Ok(c) if c.len() == 2));
+    assert!(matches!(candidates(Some(&"é".repeat(512))), Ok(c) if c.iter().count() == 2));
     let past = format!("{}a", "é".repeat(512));
     assert!(matches!(
         candidates(Some(&past)),
@@ -284,10 +325,20 @@ fn password_input_boundary() {
 /// The first `/ID` element: 1024 bytes are hashed, 1025 are `Malformed` before any work.
 #[test]
 fn id_boundary() {
-    let (d, _, _) = vector("r3");
-    let at = run_on(&d, &[0; MAX_ID_BYTES], Some("user3"));
-    assert_eq!(at, (Err(CryptError::IncorrectPassword), (155, 60)));
-    let past = run_on(&d, &[0; MAX_ID_BYTES + 1], Some("user3"));
+    assert_eq!(MAX_ID_BYTES, 1024);
+    let (d, mut id, key) = vector("r3idlong");
+    assert_eq!(id.len(), 1024);
+    assert_eq!(
+        run_on(&d, &id, Some("user")),
+        (Ok((Unlock::User, key)), (52, 20))
+    );
+    // Every byte is hashed: the last one changed, the key no longer matches.
+    if let Some(last) = id.last_mut() {
+        *last ^= 1;
+    }
+    let wrong = (Err(CryptError::IncorrectPassword), (155, 60));
+    assert_eq!(run_on(&d, &id, Some("user")), wrong);
+    let past = run_on(&d, &[0; 1025], Some("user"));
     let m = CryptError::Malformed("first /ID element longer than 1024 bytes");
     assert_eq!(past, (Err(m), (0, 0)));
 }
@@ -421,6 +472,12 @@ fn version_4_crypt_filters() {
         ("CF cf:CFM=/AESV2", [aes, aes, aes]),
         ("CF cf:CFM=/None,Length=5", [id, id, id]),
         ("CF cf:", [id, id, id]),
+        ("CF cf2; StrF /TextCF; StmF /StreamCF", [aes, rc4, rc4]),
+        (
+            "CF cf2; StrF /TextCF; StmF /StreamCF; EFF /TextCF",
+            [aes, rc4, aes],
+        ),
+        ("CF cf2; StrF /StreamCF; StmF /TextCF", [rc4, aes, aes]),
     ];
     for (edits, want) in cases {
         let (d, i) = edited("r4rc4", edits);
@@ -436,17 +493,22 @@ fn version_4_crypt_filters() {
 /// A backend that returns a digest or an RC4 output of the wrong length is a `Backend` error.
 #[test]
 fn a_backend_returning_the_wrong_length_is_an_error() {
-    let (d, id, _) = vector("r3");
-    for (short_md5, long_rc4, what) in [
-        (true, false, "MD5 digest length"),
-        (false, true, "RC4 output length"),
+    // r3's first RC4 call has 16 bytes of input, r2's 32.
+    for (file, pw, short_md5, long_rc4, short_rc4, what) in [
+        ("r3", "user3", true, false, false, "MD5 digest length"),
+        ("r3", "user3", false, true, false, "RC4 output length"),
+        ("r3", "user3", false, false, true, "RC4 output length"),
+        ("r2", "user2", false, true, false, "RC4 output length"),
+        ("r2", "user2", false, false, true, "RC4 output length"),
     ] {
+        let (d, id, _) = vector(file);
         let c = Counting {
             short_md5,
             long_rc4,
+            short_rc4,
             ..Counting::default()
         };
-        let got = unlock(&d, &id, Some("user3"), &c, &c).map(|h| h.unlocked_by());
+        let got = unlock(&d, &id, Some(pw), &c, &c).map(|h| h.unlocked_by());
         assert_eq!(
             got,
             Err(CryptError::Backend(BackendError::InvalidArgument(what)))
@@ -459,8 +521,8 @@ fn a_backend_returning_the_wrong_length_is_an_error() {
 #[test]
 fn password_candidates() {
     let got = |t: &str| -> Vec<Vec<u8>> {
-        let c = candidates(Some(t)).unwrap_or_default();
-        c.iter().map(|c| c.as_slice().to_vec()).collect()
+        let c = candidates(Some(t)).map(|c| c.iter().map(|x| x.as_slice().to_vec()).collect());
+        c.unwrap_or_default()
     };
     assert_eq!(got("abc"), [b"abc".to_vec()]);
     assert_eq!(got(""), [Vec::<u8>::new()]);
@@ -491,7 +553,10 @@ fn password_candidates() {
     a.push(0xE9);
     b.push(0xC3);
     assert_eq!(got(&format!("{}é", "a".repeat(31))), [a, b]);
-    assert_eq!(candidates(None).map(|c| c.len()), Ok(1));
+    assert_eq!(candidates(None).map(|c| c.iter().count()), Ok(1));
+    // A character after the cut with no code removes (a) also when the cut prefixes differ.
+    let t = format!("é{}日", "a".repeat(31));
+    assert_eq!(got(&t), [t.as_bytes().get(..32).unwrap_or(&[]).to_vec()]);
 }
 
 /// The 40 PDFDocEncoding characters outside U+0000 to U+00FF, as qpdf 12.4.2 encodes them.
@@ -509,8 +574,8 @@ fn pdfdoc_specials() {
         };
         let c = u32::from_str_radix(u, 16).ok().and_then(char::from_u32);
         let Some(c) = c else { panic!("{u}") };
-        let first =
-            candidates(Some(&c.to_string())).map(|v| v.first().map(|x| x.as_slice().to_vec()));
+        let first = candidates(Some(&c.to_string()))
+            .map(|v| v.iter().next().map(|x| x.as_slice().to_vec()));
         assert_eq!(first, Ok(Some(hex(b))), "{u}");
     }
 }
@@ -532,9 +597,11 @@ fn nothing_formatted_holds_a_secret() {
     };
     let mut needles: Vec<String> = vec![marker.to_string(), "user3".to_string()];
     needles.extend(encodings(&file_key));
-    let marker_candidates = candidates(Some(marker)).unwrap_or_default();
-    assert_eq!(marker_candidates.len(), 2);
-    for c in &marker_candidates {
+    let Ok(marker_candidates) = candidates(Some(marker)) else {
+        panic!("candidates")
+    };
+    assert_eq!(marker_candidates.iter().count(), 2);
+    for c in marker_candidates.iter() {
         needles.extend(encodings(c.as_slice()));
     }
     let errors = [
@@ -547,9 +614,13 @@ fn nothing_formatted_holds_a_secret() {
         run_on(&edited("r3", "Filter /X").0, &id, Some(marker))
             .0
             .err(),
-        Some(CryptError::Backend(BackendError::InvalidArgument(
-            "RC4 output length",
-        ))),
+        {
+            let c = Counting {
+                long_rc4: true,
+                ..Counting::default()
+            };
+            unlock(&d, &id, Some(marker), &c, &c).err()
+        },
     ];
     let mut texts: Vec<String> = errors
         .iter()
@@ -562,7 +633,24 @@ fn nothing_formatted_holds_a_secret() {
     assert_eq!(h.file_key(), file_key, "the needle is the real key");
     texts.push(format!("{h:?}"));
     texts.extend(marker_candidates.iter().map(|c| format!("{c:?}")));
-    assert_eq!(texts.len(), 2 * 6 + 1 + 2);
+    texts.push(format!("{:?}", Secret::<16>::from_prefix(&file_key)));
+    assert_eq!(texts.len(), 2 * 6 + 1 + 3);
+    let debug = [
+        "IncorrectPassword",
+        "PasswordRequired",
+        "PasswordInputTooLong",
+        "Malformed(\"/O missing\")",
+        "Unsupported(\"security handler other than /Standard\")",
+        "Backend(InvalidArgument(\"RC4 output length\"))",
+    ];
+    for (i, want) in debug.iter().enumerate() {
+        assert_eq!(texts.get(2 * i + 1).map(String::as_str), Some(*want));
+    }
+    assert!(
+        texts[13..].iter().all(|t| t == "Secret"),
+        "{:?}",
+        &texts[13..]
+    );
     // The texts say something, so a formatter that prints nothing doesn't pass.
     assert_eq!(texts[0], "incorrect password");
     assert_eq!(texts[2], "a password is required");
@@ -595,7 +683,19 @@ fn secret_storage() {
     let mut v = vec![1u8, 2, 3];
     wipe(&mut v);
     assert_eq!(v, [0, 0, 0]);
-    assert!(Secret::<2>::from_vec(vec![1, 2, 3]).is_none());
+    // The conversion overwrites the buffer it reads, whether it keeps the bytes or not.
+    let mut kept = vec![1u8, 2];
+    assert_eq!(
+        Secret::<2>::from_vec(&mut kept).map(|s| s.as_slice().to_vec()),
+        Some(vec![1, 2])
+    );
+    assert_eq!(kept, [0, 0]);
+    let mut over = vec![1u8, 2, 3];
+    assert!(Secret::<2>::from_vec(&mut over).is_none());
+    assert_eq!(over, [0, 0, 0]);
+    let mut p = Secret::<2>::from_prefix(&[]);
+    assert!(p.push(7) && p.push(8) && !p.push(9));
+    assert_eq!(p.as_slice(), [7, 8]);
     let s = Secret::<4>::from_prefix(&[1, 2, 3, 4, 5]);
     assert_eq!(s.as_slice(), [1, 2, 3, 4]);
     assert_eq!(s.prefix(2), [1, 2]);

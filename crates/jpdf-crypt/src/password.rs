@@ -14,35 +14,37 @@ pub(crate) type Candidate = Secret<32>;
 /// when every character has a code there, (b) its UTF-8 bytes when they differ from (a).
 /// Each is cut to 32 bytes, and the two are compared after the cut, so the same bytes are
 /// never checked twice. No password from the caller is the empty password.
-pub(crate) fn candidates(text: Option<&str>) -> Result<Vec<Candidate>, CryptError> {
+pub(crate) fn candidates(text: Option<&str>) -> Result<Candidates, CryptError> {
     let text = text.unwrap_or("");
     if text.len() > MAX_PASSWORD_INPUT_BYTES {
         return Err(CryptError::PasswordInputTooLong);
     }
     let utf8 = Secret::from_prefix(text.as_bytes());
-    let mut out = Vec::with_capacity(2);
-    if let Some(doc) = pdfdoc(text).filter(|d| d.as_slice() != utf8.as_slice()) {
-        out.push(doc);
+    Ok(
+        match pdfdoc(text).filter(|d| d.as_slice() != utf8.as_slice()) {
+            Some(doc) => Candidates([Some(doc), Some(utf8)]),
+            None => Candidates([Some(utf8), None]),
+        },
+    )
+}
+
+/// One or two candidates, in order, held without a heap allocation.
+pub(crate) struct Candidates([Option<Candidate>; 2]);
+
+impl Candidates {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Candidate> {
+        self.0.iter().flatten()
     }
-    out.push(utf8);
-    Ok(out)
 }
 
 /// `text` in PDFDocEncoding, cut to 32 bytes, or `None` when a character has no code there.
-/// Every character is checked, also those after the cut.
+/// Every character is checked, also those after the cut. The bytes go straight into a
+/// `Secret`, so they are wiped on drop also when a later character has no code.
 fn pdfdoc(text: &str) -> Option<Candidate> {
-    let mut buf = [0u8; 32];
-    let mut n = 0usize;
+    let mut out = Secret::from_prefix(&[]);
     for c in text.chars() {
-        let b = pdfdoc_byte(c)?;
-        if let Some(slot) = buf.get_mut(n) {
-            *slot = b;
-            n = n.saturating_add(1);
-        }
+        out.push(pdfdoc_byte(c)?);
     }
-    let out = Secret::from_prefix(buf.get(..n).unwrap_or(&[]));
-    buf = [0u8; 32];
-    std::hint::black_box(&mut buf);
     Some(out)
 }
 

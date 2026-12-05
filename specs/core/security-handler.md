@@ -29,7 +29,7 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    | `/Filter` | the name `/Standard` | missing or not a name: `Malformed`; another name: `Unsupported` |
    | `/V`, `/R` | integers (`/V` defaults to 0) forming one of the pairs (1, 2), (1, 3), (2, 3), (4, 4) | `/R` above 6: `Unsupported`; `/V 3`: `Unsupported`; (5, 5) and (5, 6): `Unsupported` until #580; `/R` missing: `Malformed`; any other pair, `/V 0` included: `Malformed` |
    | `/Length` (`/V 2` only) | an integer, a multiple of 8 from 40 to 128; default 40 | `Malformed` |
-   | `/P` | an integer that fits in 32 bits signed or unsigned (-4 and 4294967292 are the same flags) | missing or outside both ranges: `Malformed` |
+   | `/P` | an integer that fits in 32 bits signed or unsigned: §7.6.4.2 reads `/P` as an unsigned 32-bit quantity, so -4 and 4294967292 are two spellings of the same flags (qpdf and mutool open both) | missing or outside both ranges: `Malformed` |
    | `/O`, `/U` | strings of exactly 32 bytes | `Malformed` |
    | `/EncryptMetadata` (`/V 4` only) | a boolean; default `true` | `Malformed` |
    | `/StmF`, `/StrF`, `/EFF` (`/V 4` only) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), `/V2` or `/AESV2` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
@@ -65,7 +65,10 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - *Owner* (Algorithm 7): the RC4 key of Algorithm 3 steps a to d (MD5 of the padded
      candidate; for `/R` 3 and 4, 50 more MD5 runs over the whole digest; the first n bytes)
      decrypts `/O` (`/R 2`: once; `/R` 3 and 4: 20 passes with the key XOR 19 down to 0); the
-     result is checked as a padded user password.
+     result is checked as a padded user password. For a key shorter than 16 bytes (revision 3
+     with `/Length` under 128), when that fails, the check runs once more with step c's 50 MD5
+     runs over the first n bytes of each digest, the reading of qpdf 12.4.2 and mutool 1.28.6
+     (item 7). So an owner check is at most two derivations, as ADR 0022 point 11 allows.
 6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length,
    `/P` as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded
    files: `Identity`, `Rc4` or `AesV2`), `unlocked_by()` (`User` or `Owner`) and the file key,
@@ -83,13 +86,12 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - A crypt filter `/Length` other than 16 is `Unsupported`, not read: the engines disagree
      (on a `/V2` filter of a qpdf-made file, mutool refuses `/Length 5` and opens `/Length
      128`, qpdf opens both), so no reading is chosen here (#881).
-   - Not a difference from the ADR, but from the engines: for a key shorter than 16 bytes
-     (revision 3 with `/Length` under 128), Algorithm 3 step c runs its 50 MD5 runs over the
-     whole previous digest, as ISO 32000-2 writes it, while qpdf 12.4.2 and mutool 1.28.6 run
-     them over its first n bytes (the readings agree for 16-byte keys). Such a file whose `/O`
-     a producer computed the engines' way opens here with its user password but not its owner
-     password (vector `r3l40t`), and one computed the ISO way opens in both engines with the
-     user password only (`r3l40`). Which producers do which is measured in #881.
+   - Two readings of one step, not a tolerance: for a key shorter than 16 bytes, Algorithm 3
+     step c runs its 50 MD5 runs over the whole previous digest, as ISO 32000-2 writes it,
+     while qpdf 12.4.2 and mutool 1.28.6 run them over its first n bytes (the readings agree
+     for 16-byte keys). An owner password computed either way opens here (vectors `r3l40` and
+     `r3l40t`, `r3l48t`); the engines open the ISO-computed one with its user password only.
+     Which producers write which, and what other readers do, is measured in #881.
 
 ## Persistence
 Nothing is written. Unlocking changes no file; the handler lives as long as its caller keeps
@@ -106,7 +108,7 @@ Not applicable.
 | `Unsupported(what)` | item 3's unsupported schemes and forms; a reference in the dictionary | 3 |
 | `IncorrectPassword` | a password was given and no check unlocks | 2 |
 | `PasswordRequired` | no password was given and the empty password doesn't unlock | 2 |
-| `Backend(e)` | a backend failed, or returned a digest other than 16 bytes or an RC4 output over 32 | 2 |
+| `Backend(e)` | a backend failed, or returned a digest other than 16 bytes or an RC4 output of another length than its input | 2 |
 
 `IncorrectPassword` and `PasswordRequired` don't say which check came closest, and their text
 is the same for every revision (point 10). No variant carries a password, a candidate, a key
@@ -123,46 +125,57 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   41, 127 and 136 fail (`dictionary_edits`).
 - Work per call: at most two candidates; a user check is 52 MD5 runs (51 for Algorithm 2, one
   for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 + 32 + 4 + 1024
-  + 4 bytes), 1 and 1 for revision 2;
-  an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1) followed by a user check. So a
-  failed revision 3 or 4 unlock with two candidates is 310 MD5 runs and 120 RC4 passes, pinned
-  by `a_wrong_or_missing_password_fails_after_the_bounded_work`; each RC4 call is given a
-  fixed `DecodeLimits` with an output cap of 32 bytes (its inputs are at most 32 bytes), not
-  one derived from `Limits::decode_limits`: the decryption of document data (#581) takes the
+  + 4 bytes), 1 and 1 for revision 2; an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1)
+  followed by a user check, twice for a key shorter than 16 bytes (item 5). So a failed revision
+  3 or 4 unlock with two candidates is 310 MD5 runs and 120 RC4 passes with a 16-byte key and
+  516 and 200 with a shorter one, pinned by
+  `a_wrong_or_missing_password_fails_after_the_bounded_work`; each RC4 call is given a fixed
+  `DecodeLimits` with an output cap of 32 bytes (its inputs are at most 32 bytes), not one
+  derived from `Limits::decode_limits`: the decryption of document data (#581) takes the
   derived, charged one (P2, P8).
-- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes) and the backends' returned
-  `Vec`s (at most 32 bytes each), one candidate list of at most two entries.
+- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes) and two candidate slots held
+  inline, so jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s
+  (at most 32 bytes each) are theirs to allocate (P8).
+- Dictionary lookups: about 15 `Dict::get` calls, each a scan of the entries the parser
+  already accepted and charged when it built the dictionary (P11's per-parse limits), with no
+  allocation: work linear in input that was already read, not a new bound.
 
 ## Security
 - **Secrets** (point 3, P12): the candidates, padded passwords, file key, RC4 keys and MD5
   outputs are `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug` that
-  prints `Secret`, bytes reachable only inside the crate, zeroed and passed through
-  `black_box` on drop (best effort, not claimed). Each `Vec` a backend returns is copied into
-  a `Secret` and overwritten at once, whatever its length. Not claimed: the backends' internal
-  state, copies the compiler makes when it moves a value, the spare capacity of a `Vec`, and
-  the caller's `&str`.
+  prints `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
+  on drop (best effort, not claimed). Each `Vec` a backend returns is copied into a `Secret` and
+  overwritten in place at once, whatever its length (`secret_storage` reads the zeroed buffer
+  back). The PDFDocEncoding candidate is built in a `Secret` byte by byte, so a character with
+  no code, which ends the conversion, drops a `Secret` too. Not claimed: the backends' internal
+  state, copies the compiler makes when it moves a value, the spare capacity of a `Vec`, and the
+  caller's `&str`.
 - **Leak test** (Enforcement 3): `nothing_formatted_holds_a_secret` formats, with `Display`
   and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`, an
-  `Unsupported` and a `Backend` error, the handler and both candidates of a marker password,
+  `Unsupported` and a `Backend` error (each produced by `unlock`), the handler, both
+  candidates of a marker password and a `Secret` holding the file key,
   and finds neither the marker, its candidates (as hex in both cases, as a byte list and as
-  text) nor the file key; it also pins each text, so a formatter that prints nothing fails.
+  text) nor the file key; it also pins each `Display` and `Debug` text, so a formatter that
+  prints nothing fails.
 - **Self-check:**
   - Arithmetic on input-derived values: `/Length` / 8 and `% 8` (constant divisors, after the
     range check), the conversions of `/V`, `/R` and `/P` (`try_from`, failures typed), the
     candidate position (`saturating_add`, bounded by 32) and the padding index
     (`saturating_sub`, below 32). Nothing else.
   - What broken implementation still passes? The qpdf vectors cover each revision, RC4 40 bits
-    (revision 2) and 128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user password, a
-    PDFDocEncoding password and a UTF-8 one, each with its user and owner password; the work
-    counts pin which candidate and which check unlocked, so a wrong order or a skipped
-    candidate fails. Two revision 3 vectors with a 5-byte key, computed by an independent
+    (revision 2) and 128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user
+    password, a PDFDocEncoding password, a UTF-8 one, and one that opens only with the UTF-8
+    bytes of text PDFDocEncoding can encode (`r3bytes`), each with its user and owner password;
+    the work counts pin which candidate and which check unlocked, so a wrong order or a skipped
+    candidate fails. Revision 3 vectors with a 5- and a 6-byte key, computed by an independent
     Python implementation (qpdf writes 40-bit keys with revision 2 only), tell Algorithm 2's
-    loop (over the first n bytes) from Algorithm 3's (over the whole digest): a loop cut or not
-    cut in the wrong place fails one of them. Every row of item 3 has a rejected value and its accepted neighbour in
-    `dictionary_edits` or `version_4_crypt_filters`. Not seen: an RC4 key of 6 to 15 bytes
-    other than through `/Length` 48 and 120 (valid dictionaries that don't open those files:
-    no vector, since qpdf writes 40 or 128 bits only), and a revision 4 file written by
-    another producer than qpdf.
+    loop (over the first n bytes) from Algorithm 3's two readings: a loop cut or not cut in the
+    wrong place fails one of them. A vector with a 1024-byte `/ID` element opens, and fails with
+    its last byte changed, so the whole element is hashed. Every RC4 call is refused by the
+    tests' backend unless its cap is 32. Every row of item 3 has a rejected value and its
+    accepted neighbour in `dictionary_edits` or `version_4_crypt_filters`. Not seen: an RC4 key
+    of 7 to 15 bytes other than through `/Length` 120 (a valid dictionary that doesn't open that
+    file: no vector), and a revision 4 file written by another producer than qpdf.
   - Filters, gates, parsers: item 3's table is the parser; each term has a should-reject case
     and a should-accept neighbour with every other entry as the vector has it. A dictionary
     with nothing to check (no `/Filter`) is `Malformed`, not unlocked.
@@ -178,20 +191,21 @@ Not applicable.
 The same on every target.
 
 ## Performance
-A revision 3 or 4 unlock is at most 310 MD5 runs over short input and 120 RC4 passes over 16
-or 32 bytes; no budget is set, and nothing measures it.
+A revision 3 or 4 unlock is at most 516 MD5 runs over short input and 200 RC4 passes over 16
+or 32 bytes (310 and 120 with a 16-byte key); no budget is set, and nothing measures it.
 
 ## Tests
 `crates/jpdf-crypt/src/tests.rs`, unit tests with `jpdf_backends::OwnCrypto` behind a counting
 wrapper:
-- `qpdf_vectors_unlock_with_the_user_and_the_owner_password`: 8 qpdf-made files (CONSTITUTION
+- `qpdf_vectors_unlock_with_the_user_and_the_owner_password`: 9 qpdf-made files (CONSTITUTION
   18: only their dictionary values, `/ID` and qpdf's `--show-encryption-key` output are
-  committed), 16 password cases and the empty password given as text, each with the key and
-  the work.
+  committed) and 4 dictionaries the Python implementation computed, 26 password cases and the
+  empty password given as text, each with the key and the work.
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
-  `id_boundary`: the errors and bounds above.
-- `dictionary_edits` (65 rows) and `version_4_crypt_filters`: item 3's table.
+  `id_boundary`, `the_first_failure_in_order_is_the_result`: the errors, bounds and order above.
+- `dictionary_edits` (67 rows) and `version_4_crypt_filters`: item 3's table.
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 
-The ISO 32000-2 text has no worked examples for Algorithms 2 to 7, so the vectors are qpdf's.
+The ISO 32000-2 text has no worked examples for Algorithms 2 to 7, so the vectors are qpdf's
+and the Python implementation's.

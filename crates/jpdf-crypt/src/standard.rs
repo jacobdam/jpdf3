@@ -99,14 +99,14 @@ pub fn unlock(
         cipher,
     };
     let mut found = None;
-    for c in &candidates {
+    for c in candidates.iter() {
         if let Some(key) = ctx.check_user(&pad(c))? {
             found = Some((key, Unlock::User));
             break;
         }
     }
     if found.is_none() {
-        for c in &candidates {
+        for c in candidates.iter() {
             if let Some(key) = ctx.check_owner(c)? {
                 found = Some((key, Unlock::Owner));
                 break;
@@ -153,7 +153,7 @@ impl Ctx<'_> {
         for p in parts {
             state.update(p);
         }
-        Secret::from_vec(state.finish())
+        Secret::from_vec(&mut state.finish())
             .filter(|d| d.as_slice().len() == 16)
             .ok_or(CryptError::Backend(BackendError::InvalidArgument(
                 "MD5 digest length",
@@ -169,9 +169,13 @@ impl Ctx<'_> {
             max_working_bytes: 0,
             max_ops: 0,
         };
-        Secret::from_vec(self.cipher.rc4(key, data, &limits)?).ok_or(CryptError::Backend(
-            BackendError::InvalidArgument("RC4 output length"),
-        ))
+        // RC4's output is as long as its input (the `Cipher` contract); another length is the
+        // backend's error, never a wrong password.
+        Secret::from_vec(&mut self.cipher.rc4(key, data, &limits)?)
+            .filter(|x| x.as_slice().len() == data.len())
+            .ok_or(CryptError::Backend(BackendError::InvalidArgument(
+                "RC4 output length",
+            )))
     }
 
     /// Algorithm 2: the file key from a padded password.
@@ -212,13 +216,33 @@ impl Ctx<'_> {
     }
 
     /// Algorithm 7: the RC4 key of Algorithm 3 steps (a) to (d) from the owner candidate
-    /// decrypts `/O` into the user password, which Algorithm 6 then checks.
+    /// decrypts `/O` into the user password, which Algorithm 6 then checks. Step (c) runs its 50
+    /// MD5 runs over the whole previous digest, as ISO 32000-2 writes it; for a key shorter than
+    /// 16 bytes, where qpdf and mutool run them over its first n bytes instead, that reading is
+    /// tried second (the two agree for 16-byte keys). So an owner check is at most two
+    /// derivations (ADR 0022 point 11).
     fn check_owner(&self, candidate: &Candidate) -> Result<Option<FileKey>, CryptError> {
+        let s = self.scheme;
+        if let Some(key) = self.check_owner_reading(candidate, 16)? {
+            return Ok(Some(key));
+        }
+        if s.revision >= 3 && s.key_len < 16 {
+            return self.check_owner_reading(candidate, s.key_len);
+        }
+        Ok(None)
+    }
+
+    /// One reading of Algorithm 7: step (c) of Algorithm 3 hashes the first `rehash` bytes.
+    fn check_owner_reading(
+        &self,
+        candidate: &Candidate,
+        rehash: usize,
+    ) -> Result<Option<FileKey>, CryptError> {
         let s = self.scheme;
         let mut d = self.md5(&[pad(candidate).as_slice()])?;
         if s.revision >= 3 {
             for _ in 0..50 {
-                d = self.md5(&[d.as_slice()])?;
+                d = self.md5(&[d.prefix(rehash)])?;
             }
         }
         let key: FileKey = Secret::from_prefix(d.prefix(s.key_len));

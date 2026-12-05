@@ -35,12 +35,24 @@ impl<const N: usize> Secret<N> {
         Self { bytes, len: n }
     }
 
-    /// A copy of the bytes a backend returned; the `Vec` is overwritten before it is dropped,
-    /// whatever its length. `None` when it is longer than `N`.
-    pub(crate) fn from_vec(mut v: Vec<u8>) -> Option<Self> {
-        let secret = Self::from_slice(&v);
-        wipe(&mut v);
+    /// A copy of the bytes a backend returned, which are then overwritten in place whatever
+    /// their length, so the caller drops a zeroed `Vec`. `None` when it is longer than `N`.
+    pub(crate) fn from_vec(v: &mut Vec<u8>) -> Option<Self> {
+        let secret = Self::from_slice(v);
+        wipe(v);
         secret
+    }
+
+    /// Appends `b`; `false` (and nothing appended) when all `N` bytes are in use.
+    pub(crate) fn push(&mut self, b: u8) -> bool {
+        match self.bytes.get_mut(self.len) {
+            Some(slot) => {
+                *slot = b;
+                self.len = self.len.saturating_add(1);
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn as_slice(&self) -> &[u8] {
