@@ -33,11 +33,11 @@ const FLAGS: &str = "--list --ignored --include-ignored --exact --nocapture --no
 /// `-Zvalue`). Only `--skip`'s value is read; the output is plain text whatever `--format` says.
 const VALUE_OPTIONS: &str = "--format --test-threads --skip --color --logfile --shuffle-seed -Z";
 
-/// The steps run once per floor, in this order: before each run, a block of the floor's size is
-/// allocated and freed, so that each of the run's blocks that sets a new peak is at least that
-/// large (`steps`). Under libtest those blocks were about 6 KiB (its realloc down shrank 6 706
-/// bytes to 10, #885 S2.2); with no libtest and no floor they are a few hundred bytes. So the
-/// runs cover a few hundred bytes, 8 KiB and 64 KiB.
+/// The steps run once per floor, in this rising order: before each run but the first, a block of
+/// the floor's size is allocated and freed, so that each of the run's blocks that sets a new peak
+/// is at least that large (`steps`). Those sizes also depend on the process's history (its
+/// arguments, for one), as they did under libtest (6 706 or about 10 650 bytes, by machine and
+/// runner, #885 S2.2, R4.1), so `fixed_sizes` pins sizes that don't.
 const PEAK_FLOORS: [usize; 3] = [0, 8_192, 65_536];
 
 /// libtest's exit code for arguments it can't read.
@@ -65,7 +65,8 @@ fn main() -> ExitCode {
     // Every read of the counter happens in `steps`; printing comes after it.
     let outcome = PEAK_FLOORS
         .into_iter()
-        .try_for_each(|floor| steps(floor).map_err(|failure| format!("floor {floor}: {failure}")));
+        .try_for_each(|floor| steps(floor).map_err(|failure| format!("floor {floor}: {failure}")))
+        .and_then(|()| fixed_sizes());
     match outcome {
         Ok(()) => {
             println!("test {NAME} ... ok");
@@ -89,6 +90,7 @@ fn main() -> ExitCode {
 /// or equals it under `--exact`.
 fn parse(args: &[String]) -> Result<(bool, bool), String> {
     let mut flags = Vec::new();
+    let (mut unstable, mut needs_unstable) = (false, None);
     let mut skips = Vec::new();
     let mut filters = Vec::new();
     let mut iter = args.iter();
@@ -115,10 +117,19 @@ fn parse(args: &[String]) -> Result<(bool, bool), String> {
                     .ok_or_else(|| format!("{option} needs a value"))?,
             };
             check_value(option, value)?;
+            unstable |= option == "-Z" && value == "unstable-options";
+            if option == "--shuffle-seed"
+                || (option == "--format" && ["json", "junit"].contains(&value))
+            {
+                needs_unstable = Some(arg.as_str());
+            }
             if option == "--skip" {
                 skips.push(value);
             }
         }
+    }
+    if let Some(arg) = needs_unstable.filter(|_| !unstable) {
+        return Err(format!("{arg} needs -Z unstable-options"));
     }
     let has = |flag: &str| flags.contains(&flag);
     if has("--ignored") && has("--include-ignored") {
@@ -139,7 +150,8 @@ fn parse(args: &[String]) -> Result<(bool, bool), String> {
 }
 
 /// Refuses a value libtest refuses: a thread count that isn't a positive integer, a format other
-/// than libtest's four, a color other than its three, a shuffle seed that isn't an integer.
+/// than libtest's four, a color other than its three, a shuffle seed that isn't an integer
+/// (`parse` refuses `json`, `junit` and a seed without `-Z unstable-options`, as stable libtest).
 fn check_value(option: &str, value: &str) -> Result<(), String> {
     let ok = match option {
         "--test-threads" => value.parse::<usize>().is_ok_and(|n| n > 0),
@@ -238,5 +250,54 @@ fn steps(floor: usize) -> Result<(), String> {
     if peak < used {
         return Err(format!("the peak {peak} is below the count {used}"));
     }
+    Ok(())
+}
+
+/// The checks of `steps` for blocks of fixed sizes, which no history of the process moves: every
+/// power of two from 16 bytes to 1 MiB, one byte less and one more, and the realloc down sizes
+/// the reviewers saw under libtest (#885 S4.1, R4.1). Each call changes the count by exactly the
+/// block's size or the difference, and the peak becomes exactly the larger of the old peak and
+/// the new count.
+fn fixed_sizes() -> Result<(), String> {
+    for k in 4..=20 {
+        let power = 1_usize.checked_shl(k).ok_or("2^k overflows")?;
+        for size in [sub(power, 1)?, power, add(power, 1)?, 6_706, 10_645, 10_725] {
+            fixed_size(size).map_err(|failure| format!("size {size}: {failure}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn fixed_size(size: usize) -> Result<(), String> {
+    // realloc up from 10 bytes to `size`, then down to 10.
+    let mut w: Vec<u8> = black_box(Vec::with_capacity(10));
+    let (u, p) = (ALLOC.used(), ALLOC.peak());
+    let grown = w.try_reserve_exact(size);
+    let (u1, p1) = (ALLOC.used(), ALLOC.peak());
+    w.shrink_to(10);
+    let (u2, p2) = (ALLOC.used(), ALLOC.peak());
+    check_eq!(grown, Ok(()), "realloc up passes");
+    check_eq!(u1, add(u, sub(size, 10)?)?, "realloc up");
+    check_eq!(p1, p.max(u1), "realloc up's peak");
+    check_eq!(w.capacity(), 10, "realloc down's capacity");
+    check_eq!(u2, u, "realloc down");
+    check_eq!(p2, p1, "a shrink keeps the peak");
+    drop(black_box(w));
+
+    // alloc and alloc_zeroed of `size`, each then freed.
+    let u = ALLOC.used();
+    let a: Vec<u8> = black_box(Vec::with_capacity(size));
+    let (u1, p1) = (ALLOC.used(), ALLOC.peak());
+    drop(black_box(a));
+    let u2 = ALLOC.used();
+    let z: Vec<u8> = black_box(vec![0; size]);
+    let (u3, p3) = (ALLOC.used(), ALLOC.peak());
+    drop(black_box(z));
+    check_eq!(u1, add(u, size)?, "alloc");
+    check_eq!(p1, p2.max(u1), "alloc's peak");
+    check_eq!(u2, u, "dealloc");
+    check_eq!(u3, add(u, size)?, "alloc_zeroed");
+    check_eq!(p3, p1.max(u3), "alloc_zeroed's peak");
+    check_eq!(ALLOC.used(), u, "every block was given back");
     Ok(())
 }

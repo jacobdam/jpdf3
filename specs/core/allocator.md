@@ -139,12 +139,16 @@ once, only when asked for.
   libtest's command line in one pass as libtest does (an option's value after `=` or in the next
   argument, whatever it looks like; filters, also after `--`; `--list`, `--ignored`,
   `--include-ignored`, `--exact`, `--skip`), and an unknown option, a value libtest refuses
-  (`--test-threads 0`, a `--format` it lacks) and `--ignored` with `--include-ignored` exit 101
-  instead of being misread (so does `--help`, where libtest prints its usage). It runs the steps
-  three times, after allocating and freeing a block of 0, 8 KiB and 64 KiB first, so the blocks
-  that set a new peak are a few hundred bytes, about 8 KiB and about 64 KiB (about 6 KiB under
-  libtest; #885 S2.2, R3.1). `cap.rs` keeps libtest: no run failed at the same load (0 in 1 500).
-  Its parent's exact reads come after its child processes; each child reads the count right at its
+  (`--test-threads 0`, a `--format` it lacks; `json`, `junit` and `--shuffle-seed` without `-Z
+  unstable-options`, as on stable) and `--ignored` with `--include-ignored` exit 101 instead of
+  being misread (so does `--help`, where libtest prints its usage). It runs the steps three times:
+  as they are, then after allocating and freeing a block of 8 KiB, then 64 KiB, so the blocks that
+  set a new peak are at least that large. Those sizes depend on the process's history, as under
+  libtest (6 706 or about 10 650 bytes, by machine and runner; #885 S2.2, R4.1), so the same
+  checks then run for fixed sizes: every power of two from 16 bytes to 1 MiB, one byte less and
+  one more, and those three libtest sizes, with the peak checked as exactly the larger of the old
+  peak and the new count. `cap.rs` keeps libtest: no run failed at the same load (0 in 1 500). Its
+  parent's exact reads come after its child processes; each child reads the count right at its
   start under libtest, so a child's at-the-cap step could be refused if libtest allocated at that
   moment, which no run showed. `count.rs`: alloc, alloc_zeroed, realloc up and down and dealloc
   each change the count by exactly the block's size, and the peak by an exact amount (each step
