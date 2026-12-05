@@ -12,7 +12,7 @@ use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
 use crate::{Capped, Failure, mem, read_capped, report};
 
-/// A soft cap of 2^40 bytes. `reads` counts the calls of `counted`, one per check (a helper's
+/// A soft cap of 2^30 bytes (it fits a 32-bit `usize`). `reads` counts the calls of `counted`, one per check (a helper's
 /// admission, a checkpoint). At read `at` (0-based) the gauge counts all but `left` bytes of
 /// the soft cap, so that check passes exactly when it asks for at most `left`; every other read
 /// counts nothing. `left == REFUSED` at read `at` counts every byte of the address space, so
@@ -23,7 +23,7 @@ struct Fake {
     left: AtomicUsize,
 }
 
-const SOFT: usize = 1 << 40;
+const SOFT: usize = 1 << 30;
 
 const REFUSED: usize = usize::MAX;
 
@@ -170,20 +170,49 @@ fn reading_checkpoints_every_call() {
     assert_eq!(reads(2010) - reads(10), 2000);
 }
 
-/// The argument list: 3 arguments need exactly 3 × 24 bytes of room (the iterator's exact size
-/// is reserved up front), and one byte less is the memory limit.
+/// The argument list, through `start` (what `main` runs): 2 arguments need exactly 2 × 24 bytes
+/// of room (the iterator's exact size is reserved up front), and one byte less is the memory
+/// limit, which comes before any file is looked at; with the room, the run goes on to the file
+/// (missing here) and fails on it instead.
 #[test]
 fn the_argument_list_needs_its_size_exactly() {
     assert_eq!(size_of::<OsString>(), 24);
     let gauge = fake();
-    let args = || ["info", "a.pdf", "x"].map(OsString::from);
-    gauge.limit(0, 72);
-    assert_eq!(mem::collect(args()).map(|v| v.len()).ok(), Some(3));
-    gauge.limit(0, 71);
+    let run = || {
+        crate::start(["info", "/nonexistent-jpdf-801/x.pdf"].map(OsString::from))
+            .map_err(|f| (f.code, f.message))
+    };
+    gauge.limit(0, 48);
+    match run() {
+        Err((2, m)) => assert!(m.starts_with("cannot read "), "{m}"),
+        other => panic!("expected the missing file, got {other:?}"),
+    }
+    gauge.limit(0, 47);
+    assert_eq!(run(), Err((2, mem::MEMORY.to_owned())));
+    assert_eq!(gauge.reads(), 1);
+}
+
+/// The size limit comes before a growth for bytes past it: metadata 50, limit 100, so the
+/// 51-byte buffer must grow for a longer source. 101 bytes are `limit exceeded: file size`
+/// even with that growth refused (read 2), and no growth is charged; exactly 100 bytes need
+/// the growth and are the memory limit when it is refused.
+#[test]
+fn the_size_limit_comes_before_the_growth() {
+    let gauge = fake();
+    gauge.refuse(2);
     assert_eq!(
-        mem::collect(args()).map(|v| v.len()).map_err(|f| f.message),
-        Err(mem::MEMORY.to_owned())
+        read(&[7u8; 101][..], 50, 100),
+        Err("limit exceeded: file size".to_owned())
     );
+    assert_eq!(
+        gauge.reads(),
+        2,
+        "the admission and one checkpoint, no growth"
+    );
+    gauge.refuse(2);
+    assert_eq!(read(&[7u8; 100][..], 50, 100), Err(mem::MEMORY.to_owned()));
+    gauge.unlimited();
+    assert_eq!(read(&[7u8; 100][..], 50, 100), Ok(100));
 }
 
 /// A memory limit from the engine (jpdf-syntax's or jpdf-cos', passed through unchanged) is

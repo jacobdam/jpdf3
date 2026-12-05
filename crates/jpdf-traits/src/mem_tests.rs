@@ -14,7 +14,7 @@ use crate::{
 
 const MEMORY: BackendError = BackendError::LimitExceeded("memory");
 
-/// A soft cap of 2^40 bytes. `reads` counts the calls of `counted`, one per check (a helper's
+/// A soft cap of 2^30 bytes (it fits a 32-bit `usize`). `reads` counts the calls of `counted`, one per check (a helper's
 /// admission, a checkpoint). At read `at` (0-based) the gauge counts all but `left` bytes of
 /// the soft cap, so that check passes exactly when it asks for at most `left`; every other read
 /// counts nothing. `left == REFUSED` at read `at` counts every byte of the address space, so
@@ -25,7 +25,7 @@ struct Fake {
     left: AtomicUsize,
 }
 
-const SOFT: usize = 1 << 40;
+const SOFT: usize = 1 << 30;
 
 const REFUSED: usize = usize::MAX;
 

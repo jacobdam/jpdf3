@@ -140,7 +140,7 @@ fn flag_bit(i: usize) -> u32 {
 fn main() -> ExitCode {
     // The argument list is charged to the process's meter (specs/core/runtime-memory.md
     // item 4); std copies each argument itself.
-    match mem::collect(std::env::args_os().skip(1)).and_then(|args| run(&args)) {
+    match start(std::env::args_os().skip(1)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
@@ -148,6 +148,11 @@ fn main() -> ExitCode {
             ExitCode::from(f.code)
         }
     }
+}
+
+/// Collects the arguments through the meter, then runs the command.
+fn start(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
+    mem::collect(args).and_then(|args| run(&args))
 }
 
 /// Writes a failure's one stderr line (specs/cli/jpdf-cli.md, Errors).
@@ -408,6 +413,11 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
                 "read returned more bytes than asked for",
             ))
         })?;
+        // Past `max` the size limit is the error, before any growth is charged for the bytes
+        // past it (specs/core/runtime-memory.md item 4).
+        if bytes.len().saturating_add(n) > max {
+            return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
+        }
         mem::extend_from_slice(&mut bytes, got).map_err(Capped::Fail)?;
     }
     if bytes.len() > max {

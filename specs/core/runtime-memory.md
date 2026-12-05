@@ -35,7 +35,7 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
 3. **jpdf-traits**. The `conformance` module and its toy backends are test support and are
    compiled only for jpdf-traits' own tests and with the new `conformance` feature (no default
    features), which `jpdf-backends` enables through a dev-dependency (ADR 0017 §3). The
-   runtime modules allocate at two sites:
+   runtime modules' own code allocates at two sites:
 
    | Site | Charge | A refused charge |
    |---|---|---|
@@ -47,6 +47,10 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    other runtime module allocates a runtime-sized buffer: `codec.rs`, `crypto.rs`, `font.rs` and
    `image.rs` declare trait signatures that return owned buffers (the backends allocate them,
    behind their own admission, P8), and `StrokeStyle::default`'s empty `Vec` allocates nothing.
+   The derived `Clone` of the types that own a buffer (`DecodedImage`, `Bitmap`, `Outline`,
+   `StrokeStyle`, `Pixmap`) allocates when a caller clones one; no code in jpdf-traits does.
+   That is a copy through a trait method ADR 0017 §3 can't list, so a caller that clones one
+   is a P8 reviewer check, not a site of this module.
 4. **jpdf-cli**. A refused charge is the failure `limit exceeded: memory`, exit 2, printed as
    `jpdf-cli: limit exceeded: memory` (ADR 0017 §2). It replaces the earlier text `cannot
    allocate memory for the file` of a failed reservation.
@@ -63,7 +67,12 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
      call is preceded by a `checkpoint`. `read_to_end` is no longer used (it is on ADR 0017
      §3's list).
    - The metadata checks (not a regular file, larger than `max_file_size`) still run before
-     the file is opened, so their errors keep their precedence over the memory limit.
+     the file is opened, so their errors keep their precedence over the file buffer's charges.
+     The argument list is charged before any of them (`start`, which `main` runs), so a
+     refused argument list is the memory limit whatever the file.
+   - The size limit comes before a growth: a chunk that would take the buffer past `max` is
+     `limit exceeded: file size` before its growth is charged, so a source one byte over the
+     limit is the size error even when the meter would refuse that growth.
    - **Not migrated here:** the failure messages (`format!`, `to_string`) and `validate_flag`'s
      two `collect` calls. They are sized by argv and OS error texts and run at most once, on
      the way to exit 2 or 3; #802 (part 2 of #514) moves them before #515's lint denies them.
@@ -94,12 +103,17 @@ one byte less:
 - jpdf-cos, 3 kids, direct and indirect `/Kids`: the kid list needs 24 bytes (3 × 8) and the
   seen set 72 (8 buckets × 9 bytes, `jpdf-mem`'s estimate); on the process meter with every
   object cached, the indirect walk needs a soft cap of exactly 72 and fails at 71 (audit 0008
-  CX.4).
+  CX.4). These gauges count nothing, so each boundary is one request's own size: with a real
+  counter (ADR 0017 task 7) the kid list's 24 bytes are counted when the seen set asks for
+  its 72, and the room needed is their sum plus whatever else is live, which task 8's
+  measurement covers.
 - jpdf-traits: 9 nested clips, and 9 nested layers, grow the stack (16-byte entries) by 64,
   64 and 128 bytes;
   `charge_output`'s copy of 10 bytes needs 10 (9: the buffer is kept, capacity 100).
 - jpdf-cli: a 100-byte file whose metadata says 100 needs 101 bytes; a file that grew from
-  metadata 0 to 100 bytes needs 99 for the growth; 3 arguments need 72 bytes (3 × 24).
+  metadata 0 to 100 bytes needs 99 for the growth; 2 arguments need 48 bytes (2 × 24),
+  through `start`. With metadata 50 and `max` 100, 100 bytes need the growth and 101 bytes
+  are the size error even with the growth refused.
 
 The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 bytes,
 `(ObjRef, ())` 8, `(bool, u64)` 16, `OsString` 24).
@@ -173,9 +187,13 @@ chunk once more (from its stack buffer into the file buffer).
   `a_growing_file_needs_its_growth_exactly`,
   `a_refusal_at_any_read_of_the_file_is_the_memory_limit`, `reading_checkpoints_every_call`
   (2000 more one-byte reads give 2000 more checkpoints),
-  `the_argument_list_needs_its_size_exactly`, `the_memory_limit_is_exit_2`,
+  `the_argument_list_needs_its_size_exactly`, `the_size_limit_comes_before_the_growth`,
+  `the_memory_limit_is_exit_2`,
   `every_command_fits_the_flag_bit_set` (the flag bit set that replaced `parse_args`' list);
   `mem::tests::every_mem_error_is_the_memory_failure`.
 - The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
-  with this change it lists 1023, the same 1002 plus the 21 above (none removed).
+  with this change it lists 1024, the same 1002 plus the 22 above (none removed). Run alone
+  (`cargo nextest list -p jpdf-traits`, so no other package's dev-dependency enables the
+  feature), jpdf-traits lists 166 tests on main and 173 here: the same 166, its 127
+  conformance tests among them, plus its 7 new ones.
 - Every earlier test of these crates runs unchanged with no gauge installed.
