@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! seven checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! eight checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -31,6 +31,9 @@ pub trait Steps {
     /// specs/tooling/protected-tests.md: the manifest checks and the Linux entries (ADR 0014
     /// task 3).
     fn protected_tests(&mut self) -> Outcome;
+    /// specs/tooling/limits.md at `--mib 64` against its baseline (ADR 0017 §4): `Finding`
+    /// when a case failed.
+    fn limits(&mut self) -> Outcome;
 }
 
 /// The order (specs/tooling/ci-linux.md): every step runs; `dashboard` after `web`, which
@@ -43,6 +46,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     log.push("fuzz", s.fuzz());
     log.push("arlington", s.arlington());
     log.push("protected-tests", s.protected_tests());
+    log.push("limits", s.limits());
     log
 }
 
@@ -185,7 +189,30 @@ impl Steps for Real {
             &crate::protected_tests::Opts::default(),
         ))
     }
+
+    fn limits(&mut self) -> Outcome {
+        // The harness prints a line per case and a summary; a tool failure is printed here.
+        let o = limits_outcome(crate::limits::run_at(
+            &self.repo,
+            &self.out.join("limits"),
+            LIMITS_MIB,
+        ));
+        print_failed(&o);
+        o
+    }
 }
+
+/// The limits step's outcome from the harness's result (specs/tooling/limits.md item 8).
+fn limits_outcome(r: Result<bool, String>) -> Outcome {
+    match r {
+        Ok(true) => Outcome::Ok,
+        Ok(false) => Outcome::Finding,
+        Err(e) => Outcome::Failed(format!("limits: {e}")),
+    }
+}
+
+/// `--mib` of the limits step: the smallest, so the step stays short (ADR 0017 §4).
+pub const LIMITS_MIB: u64 = 64;
 
 /// `Ok` for a successful exit code, else `Failed(why)`.
 fn failed_unless_success(code: ExitCode, why: &str) -> Outcome {
@@ -210,7 +237,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const STEPS: [&str; 7] = [
+    const STEPS: [&str; 8] = [
         "web",
         "dashboard",
         "check-specs",
@@ -218,6 +245,7 @@ mod tests {
         "fuzz",
         "arlington",
         "protected-tests",
+        "limits",
     ];
 
     /// A fake that records each call and fails the step named `fail`, if any.
@@ -258,6 +286,9 @@ mod tests {
         }
         fn protected_tests(&mut self) -> Outcome {
             self.step("protected-tests")
+        }
+        fn limits(&mut self) -> Outcome {
+            self.step("limits")
         }
     }
 
@@ -464,5 +495,17 @@ mod tests {
             failed_unless_success(ExitCode::from(1), "x"),
             Outcome::Failed("x".into())
         );
+    }
+
+    /// A failed case is a finding (exit 4), a tool failure exit 1 (specs/tooling/ci-linux.md).
+    #[test]
+    fn limits_outcomes() {
+        assert_eq!(limits_outcome(Ok(true)), Outcome::Ok);
+        assert_eq!(limits_outcome(Ok(false)), Outcome::Finding);
+        assert_eq!(
+            limits_outcome(Err("x".into())),
+            Outcome::Failed("limits: x".into())
+        );
+        assert_eq!(LIMITS_MIB, 64);
     }
 }

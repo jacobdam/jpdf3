@@ -196,9 +196,13 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     such exit of `jpdf-cli`.
 
 11. **Limits cases** (#25). After the build, the memory probe and the watchdog, and before the
-    fetch (so a night without network still runs them), the nightly runs the seven cases of
+    fetch (so a night without network still runs them), the nightly runs the ten cases of
     specs/tooling/limits.md at its default size (500 MiB) with the same `jpdf-cli` and memory
-    wrapper, and writes `DIR/limits.json`. A failed case gives exit 4 (item 10). A tool failure
+    wrapper, checks each run's memory report against the committed baseline
+    `ops/metrics/limits-peaks.json` at 500 for the host's platform (`linux` or `macos`, ADR 0017
+    §4), and writes `DIR/limits.json`. A failed
+    case's issue (item 16) also lists its counted peak, OS peak and baseline when the run had a
+    report. A failed case gives exit 4 (item 10). A tool failure
     there is logged as `xtask: nightly: limits: <problem>` and gives exit 1; the regress part
     runs either way.
 

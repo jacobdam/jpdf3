@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "linux": {
+    "64": {
+      "nested-strings": {"counted": 105383936},
+      "shared-body": {"counted": 106039288},
+      "stacked-prev": {"counted": 100664424},
+      "xref-entries": {"counted": 67109492},
+      "max-per-object": {"counted": 106298838},
+      "dense-kids": {"counted": 202026121},
+      "long-comment": {"counted": 67110898},
+      "memory-cap": {"counted": 743},
+      "cache-history": {"counted": 234856512},
+      "many-small": {"counted": 192893342}
+    },
+    "500": {
+      "nested-strings": {"counted": 618219009},
+      "shared-body": {"counted": 565591289},
+      "stacked-prev": {"counted": 557843561},
+      "xref-entries": {"counted": 524288634},
+      "max-per-object": {"counted": 643754336},
+      "dense-kids": {"counted": 703662355},
+      "long-comment": {"counted": 524290035},
+      "memory-cap": {"counted": 744},
+      "cache-history": {"counted": 692037183},
+      "many-small": {"counted": 650072479}
+    }
+  },
+  "macos": {
+    "64": {
+      "nested-strings": {"counted": 105384119},
+      "shared-body": {"counted": 106039471},
+      "stacked-prev": {"counted": 100664607},
+      "xref-entries": {"counted": 67109675},
+      "max-per-object": {"counted": 106299021},
+      "dense-kids": {"counted": 202026304},
+      "long-comment": {"counted": 67111081},
+      "memory-cap": {"counted": 977},
+      "cache-history": {"counted": 234856695},
+      "many-small": {"counted": 192893525}
+    },
+    "500": {
+      "nested-strings": {"counted": 618219192},
+      "shared-body": {"counted": 565591472},
+      "stacked-prev": {"counted": 557843744},
+      "xref-entries": {"counted": 524288817},
+      "max-per-object": {"counted": 643754519},
+      "dense-kids": {"counted": 703662538},
+      "long-comment": {"counted": 524290218},
+      "memory-cap": {"counted": 978},
+      "cache-history": {"counted": 692037366},
+      "many-small": {"counted": 650072662}
+    }
+  }
+}
