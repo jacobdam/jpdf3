@@ -100,18 +100,27 @@ pub(crate) fn install(alloc: &'static CappedAlloc, settings: Settings) -> Result
 /// `, VmPeak <K> kB` from `/proc/self/status` (`, VmPeak unknown` when it can't be read).
 /// Nothing here allocates, so the peak it prints is the run's.
 pub(crate) fn write_report(out: &mut impl Write, alloc: &CappedAlloc) -> io::Result<()> {
-    write_report_line(out, alloc.peak(), alloc.cap(), os_peak())
+    write_report_from(out, alloc, STATUS)
+}
+
+/// The kernel's status file of this process (Linux).
+const STATUS: &str = "/proc/self/status";
+
+/// [`write_report`] with the status file's path as an argument, so a test can name one that
+/// can't be read.
+fn write_report_from(out: &mut impl Write, alloc: &CappedAlloc, status: &str) -> io::Result<()> {
+    write_report_line(out, alloc.peak(), alloc.cap(), os_peak(status))
 }
 
 /// The OS's peak for the report: `None` where it has none (not Linux), else `VmPeak` in kB or
 /// `Some(None)` when it can't be read.
 #[cfg(target_os = "linux")]
-fn os_peak() -> Option<Option<u64>> {
-    Some(vm_peak_kb())
+fn os_peak(status: &str) -> Option<Option<u64>> {
+    Some(vm_peak_kb(status))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn os_peak() -> Option<Option<u64>> {
+fn os_peak(_status: &str) -> Option<Option<u64>> {
     None
 }
 
@@ -130,12 +139,13 @@ fn write_report_line(
     writeln!(out)
 }
 
-/// The first 16 KiB of `/proc/self/status`, read into a stack buffer, and its `VmPeak`.
+/// The first 16 KiB of the status file (`/proc/self/status`), read into a stack buffer, and
+/// its `VmPeak`.
 #[cfg(target_os = "linux")]
-fn vm_peak_kb() -> Option<u64> {
+fn vm_peak_kb(status: &str) -> Option<u64> {
     use std::io::Read;
     let mut buf = [0u8; 16_384];
-    let mut file = std::fs::File::open("/proc/self/status").ok()?;
+    let mut file = std::fs::File::open(status).ok()?;
     let mut len = 0usize;
     while let Some(free) = buf.get_mut(len..).filter(|b| !b.is_empty()) {
         match file.read(free) {
@@ -381,6 +391,19 @@ mod tests {
         }
         #[cfg(not(target_os = "linux"))]
         assert_eq!(rest, "\n");
+
+        // The same path with a status file that can't be read: `VmPeak unknown` on Linux.
+        let mut out = Vec::new();
+        write_report_from(&mut out, &CappedAlloc::new(7), "/nonexistent-jpdf/status").unwrap();
+        let unknown = if cfg!(target_os = "linux") {
+            ", VmPeak unknown"
+        } else {
+            ""
+        };
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("jpdf-cli: memory: peak 0 bytes, cap 7 bytes{unknown}\n")
+        );
     }
 
     /// The reader returns the kernel's own `VmPeak`: between two full reads of the file (the
@@ -390,7 +413,7 @@ mod tests {
     fn vm_peak_is_the_kernels() {
         let read = || vm_peak_field(&std::fs::read("/proc/self/status").unwrap()).unwrap();
         let before = read();
-        let got = vm_peak_kb().unwrap();
+        let got = vm_peak_kb(STATUS).unwrap();
         let after = read();
         assert!(before <= got && got <= after, "{before} {got} {after}");
     }
