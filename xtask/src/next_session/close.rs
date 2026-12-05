@@ -249,6 +249,20 @@ mod tests {
         }
     }
 
+    /// #859: `owners` reads only each entry's number, never its comments.
+    #[test]
+    fn owners_reads_only_the_numbers() {
+        assert_eq!(
+            owners(r#"[{"number":900,"comments":[]},{"number":7,"comments":[{"x":1}]}]"#),
+            Ok(vec![900, 7])
+        );
+        assert_eq!(owners(r#"[{"number":900,"comments":"x"}]"#), Ok(vec![900]));
+        assert_eq!(owners("[]"), Ok(vec![]));
+        for bad in [r#"[{"comments":[]}]"#, r#"[{"number":"900"}]"#, "{}", "x"] {
+            assert!(owners(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn record_start_is_the_start_of_its_minute_or_day() {
         let day = 20_000;
