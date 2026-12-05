@@ -80,3 +80,27 @@ Reads, as "read by (share), median count":
   11-27 and 11-28).
 - The small types (audit 2, retro 3, planner 4, owner-feed 4, design-technical 7) are too few for
   their medians to be more than a direction.
+
+## After the split
+
+The post-split sizes for ADR 0028 Enforcement 3: `cargo xtask metrics --instructions` on PR
+#828's tree (task 2), in bytes (ops/TICK.md, ops/lessons/all.md, the type's file and what its
+`Next:` and `Lessons:` lines reach). A retro reports a type whose bytes grow more than 25% past
+its row here (ops/tick/retro.md step 5).
+
+| Type | Bytes |
+|---|---:|
+| worker | 89,304 |
+| design-technical | 104,297 |
+| design | 92,347 |
+| planner | 120,698 |
+| audit | 88,951 |
+| retro | 95,325 |
+| owner-feed | 59,453 |
+| idle | 41,414 |
+| fallback | 109,624 |
+
+Area lesson files, added by a brief for its issue's area: engine 15,559, apps 3,861, specs
+3,704, judge-ci 8,252, tooling 12,068. The same command with `--since 2026-11-28 --until
+2026-12-04` reproduces the per-type sessions and median tokens above.
+

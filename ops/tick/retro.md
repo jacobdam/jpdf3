@@ -109,9 +109,10 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      still in `ops/lessons/pending/` (all but its `README.md`) into the files they name, or
      drop a stale one, and delete the file; skip a file that an open agent PR already deletes
      (`git diff --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), as
-     ops/tick/record.md does. Then read `cargo xtask metrics`' instruction-bytes table
-     (specs/tooling/metrics.md): a session type whose bytes grew more than 25% past its
-     post-split size is a finding of this retro (ADR 0028, Enforcement 3);
+     ops/tick/record.md does. Then run `cargo xtask metrics --instructions --checkout <main checkout>`
+     (specs/tooling/metrics.md) for the period and report its table: a session type whose
+     bytes grew more than 25% past its row in ops/metrics/instruction-baseline.md, *After the
+     split*, is a finding of this retro (ADR 0028, Enforcement 3);
    - report the `Ops` milestone's open count, the part of it whose subject is on the strict
      list (ops/tick/review.md Lanes; ADR 0019), and the change of each since the last weekly retro; over 40
      open, close the issues that are no longer true, with a comment. Count the issue groups the

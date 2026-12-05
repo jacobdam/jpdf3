@@ -143,6 +143,41 @@ it); reopened issues, reverts, sessions per task vs the size estimate, judge met
 and mutation scores, and regrades overturned by the next reviewer (the retro adds these by
 hand). Medians are the upper middle value for an even count.
 
+### Instructions per session type (ADR 0028 Enforcement 3)
+`cargo xtask metrics --instructions [--checkout DIR] [--since YYYY-MM-DD] [--until
+YYYY-MM-DD]` (`xtask/src/metrics/per_type.rs`) prints one markdown table, for the retro
+(ops/tick/retro.md step 5); it is a report, never a gate. It runs no command and writes
+nothing. `--until` defaults to today (UTC), `--since` to 6 days before it; `--checkout` (default
+`.`) is the main checkout holding the git-ignored driver files.
+- **Instruction bytes**, per session type, from the current directory's tree: ops/TICK.md,
+  ops/lessons/all.md and the type's starting file (`worker` ops/tick/worker.md,
+  `design-technical`, `design` (design-product.md), `planner`, `audit`, `retro`,
+  `owner-feed`; `idle` none; `fallback` worker.md, ops/lessons/judge-ci.md and tooling.md,
+  as the core's fallback paragraph says), plus every file their `Next:` and `Lessons:` lines
+  reach, each once (a missing file counts 0). A brief's extra lines (`… step 5`, a PR or issue
+  view, the pending lessons) and its area lesson files are not counted; the area files'
+  bytes are listed after the table.
+- **Median tokens**, per session type, by ops/metrics/instruction-baseline.md's method: each
+  row of `DIR/ops/logs/index.tsv` (start `YYYYMMDDTHHMMSSZ`, exit code, session id, duration
+  `<n>s`) whose start's UTC day is in the period; its type is the first word of each
+  `DIR/ops/state/picks.tsv` line timed from its start to start plus duration, 5 s of slack each
+  side, or `fallback` for a line whose exit code isn't 0; its tokens the last line of
+  `DIR/ops/logs/<start>.jsonl` holding `"type":"result"`: `usage`'s `input_tokens`,
+  `cache_read_input_tokens`, `cache_creation_input_tokens` and `output_tokens`, summed. A
+  session with no pick, with picks of two types, or with no such line (or a field missing) is
+  left out and counted. The median of an even count is the mean of the middle two, rounded
+  half to even. A missing index gives the bytes and the line `No session index: no token
+  numbers.`; a missing pick log leaves every session out.
+
+Checked against the driver machine's logs on 2026-12-05: `--since 2026-11-28 --until
+2026-12-04` gives the baseline file's sessions and median tokens for every type, and its 74
+sessions with no pick and 12 with two types. The post-split sizes are in
+ops/metrics/instruction-baseline.md, *After the split*. Tests (`per_type.rs`): the stamp forms
+and an invalid hour, month and missing `Z`; the token sum with an extra field, a missing field
+and no result line; medians odd, even, half to even both ways and at `u64::MAX`; a report with
+two workers (one pick 5 s outside its run), an idle, a fallback with no result line, a
+session with no pick, one with two types and one after the period, and with no index.
+
 ## Persistence
 Writes only under `--out`; each run replaces `metrics.md`, `metrics.json` and the `raw/` files
 it fetches.

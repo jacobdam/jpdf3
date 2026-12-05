@@ -30,6 +30,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
      | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
+     | metrics --instructions [--checkout DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD] \
      | next-session [--from DIR | --outcome noop] | status [--from DIR] | issue-lint [--from DIR] \
      | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
      | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
@@ -118,6 +119,19 @@ fn main() -> ExitCode {
                 Err(e) => {
                     eprintln!("xtask: bench: {e}");
                     ExitCode::from(1)
+                }
+            }
+        }
+        // specs/tooling/metrics.md, *Instructions per session type* (ADR 0028 Enforcement 3).
+        (Some("metrics"), Some("--instructions")) => {
+            match metrics::per_type::parse(args.get(2..).unwrap_or_default()) {
+                Ok(o) => {
+                    print!("{}", metrics::per_type::run(&o));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("xtask: metrics: {e}\n{USAGE}");
+                    ExitCode::from(2)
                 }
             }
         }

@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use crate::tag::after_tag;
 
+pub mod per_type;
+
 /// `--limit` for every `gh` list; a list that returns exactly this many may be cut off.
 pub const LIST_LIMIT: usize = 1000;
 /// Failed CI runs whose jobs are read (`gh run view`), newest first.

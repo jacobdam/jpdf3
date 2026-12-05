@@ -173,6 +173,7 @@ paths = [
   "xtask/src/next_session.rs",
   "xtask/src/next_session/",
   "xtask/src/metrics.rs",
+  "xtask/src/metrics/",
   "xtask/src/dashboard.rs",
   "xtask/src/issue_lint.rs",
   "xtask/src/instructions.rs",
