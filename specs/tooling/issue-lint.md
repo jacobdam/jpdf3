@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: none (project tooling)
-Journeys: none (development tool; docs/adr/0011-session-types-and-scheduler.md §4)
+Journeys: none (development tool; ops/adr/0011-session-types-and-scheduler.md §4)
 Status: implemented
 
 ## Behavior

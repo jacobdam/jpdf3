@@ -61,7 +61,8 @@ GitHub (public repo jacobdam/jpdf3)
 | `ops/QUEUE.md` | the Planner's plan for the current milestone: `Milestone:` line (read by `cargo xtask next-session` step 8), ready list, waits, critical path, design ahead (ops/tick/planner.md) | agent (Planner sessions) |
 | `docs/PRODUCT.md` | what jpdf is for: users, jobs, scope by job with its journeys, non-goals, promises, platforms (ADR 0011 §1; v1 is #311) | agent (Design: product sessions, ops/tick/design-product.md); v1 merges only on the owner's approval, later changes after a 24-hour `/hold` window |
 | `ops/LESSONS.md`, `ops/lessons/<audience>.md` | curated lessons learned (situation → what to do), ≤ 60 entries in all; LESSONS.md is the index, `all.md` is read every session and the others by session type or by the picked issue's area (ADR 0028 clause 4) | agent; curated by retros |
-| `docs/adr/NNNN-*.md` | decisions + reasons | agent |
+| `docs/adr/NNNN-*.md`, `ops/adr/NNNN-*.md` | decisions + reasons: product ADRs in `docs/adr/`, process ADRs in `ops/adr/`, one number sequence, an index in each folder (ADR 0029) | agent |
+| `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md` | the invariants design ADRs decide, product and process, one ID sequence (ADR 0029) | agent (design PRs) |
 | `ops/proposals/*.md` | proposed changes to protected files (never blocking) | agent |
 | `docs/retros/NNNN.md` | retrospectives + action items (§11) | agent |
 | `ops/metrics/` | process metrics (throughput, rework, usage), derived from logs | driver + agent |
@@ -126,14 +127,14 @@ session type it adds.
 Task 3 part 1 (#245) adds the **Design: technical** session (ops/tick/design-technical.md,
 specs/tooling/design-technical.md). A PR over ADR 0010's cap gets `needs-design` instead of
 going to the owner, and a design session ends it with exactly one output: a split of the
-reviewed part, an ADR or principle (`docs/adr/_TEMPLATE-design.md`, `docs/PRINCIPLES.md`) with
+reviewed part, an ADR or principle (`ops/adr/_TEMPLATE-design.md`, docs/PRINCIPLES.md or ops/PRINCIPLES.md) with
 tasks, a ruling followed by one final check, or one question for the owner. One escalation per
 issue (`Designed in:`); a second goes to the owner. Issues labeled `design` and `ready` queue
 design work. Design ADR PRs merge 24 hours after the latest of: marked ready, their last
 `ai-review` success, the owner's last `/release`, unless the owner `/hold`s them, or as soon
 as the owner comments `/approve` on the reviewed content (#372); part 3
 (#314) makes that a scheduler pick, step 3's `worker design-window #N`, which enables
-auto-merge. Reviewer briefs carry the `docs/PRINCIPLES.md` entries for the paths a diff
+auto-merge. Reviewer briefs carry the principle entries (both files) for the paths a diff
 touches. Part 2 (#275) adds step 6 to the scheduler: after steps 1–5 it picks
 `design-technical needs-design #N` (an escalated PR, which step 3 no longer takes), else
 `design-technical design-issue #N` (a `design` and `ready` issue).
@@ -382,7 +383,7 @@ Anthropic, and to OpenAI Codex only through `ops/driver/codex-review.sh`; nothin
 `~/jpdf-research`, credentials or other home-directory files). #161 tracks the launcher's read isolation.
 
 ### 6.8 Independent review (`ai-review`)
-A fresh subagent receives the diff, the spec, CONSTITUTION and the `docs/PRINCIPLES.md` entries for the paths the diff touches, but none of the implementation reasoning. It checks:
+A fresh subagent receives the diff, the spec, CONSTITUTION and the principle entries (docs/PRINCIPLES.md and ops/PRINCIPLES.md) for the paths the diff touches, but none of the implementation reasoning. It checks:
 - rule violations
 - input that could panic, and unchecked arithmetic on values from input
 - bypassed limits
@@ -537,7 +538,7 @@ PLAN.md's tasks; it asks the Planner instead.
 | current state | `cargo xtask status` (open PRs, labels and the scheduler's next step; specs/tooling/status.md) |
 | quality trends | metrics dashboard on GitHub Pages |
 | **the product** | web app on GitHub Pages (every merge); macOS nightly build download |
-| reasoning | PRs, `docs/adr/`, `ops/journal/` |
+| reasoning | PRs, `docs/adr/`, `ops/adr/`, `ops/journal/` |
 | weekly summary | a digest issue (GitHub emails it to you): progress, metrics trends, latest retro, ADRs, proposals, `owner-todo` items |
 | speed & forecast | in the digest: tasks/week, usage per merged PR, and a **forecast finish date per milestone** from the trailing 4-week rate. An alert fires if the forecast slips by more than 25% in a week |
 | live | on the Mac mini: `cmux tmux attach jpdf` (desktop notifications on halt, repeated failures, usage limits, judge alarm); remotely: `ssh mac-mini -t tmux attach -t jpdf` |

@@ -29,9 +29,9 @@ spawn a **fresh reviewer subagent** that reads it. The brief contains ONLY:
 - the linked spec
 - CONSTITUTION.md
 - the severity rubric below
-- the `docs/PRINCIPLES.md` entries whose `Paths:` match a file the diff changes (each with its
-  ADR); ask the reviewer to check the diff against their invariants and "Reviewers check" lines
-- for a design PR (ops/tick/design-technical.md): `docs/adr/_TEMPLATE-design.md` and the ledgers the design read
+- the entries of docs/PRINCIPLES.md and ops/PRINCIPLES.md whose `Paths:` match a file the diff
+  changes (each with its ADR); ask the reviewer to check the diff against their invariants and "Reviewers check" lines
+- for a design PR (ops/tick/design-technical.md): `ops/adr/_TEMPLATE-design.md` and the ledgers the design read
 - for a diff that touches `tools/jpdf-cli/` or a `cargo xtask` command the judge calls:
   ops/judge/CONTRACT.md
 - from round 2 on: the **ledger** (every earlier finding, R and S, with its triage line) and the

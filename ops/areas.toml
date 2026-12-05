@@ -101,8 +101,9 @@ kind = "product"
 lessons = ["apps", "specs"]
 paths = ["apps/macos/", "specs/ui-macos/"]
 
-# What the product is: scope, journeys, the shared UI architecture and the product ADRs (the
-# process ADRs are listed under `process`; longer paths win).
+# What the product is: scope, journeys, the shared UI architecture and the product ADRs.
+# Process ADRs and principles live under `ops/` (ops/adr/, ops/PRINCIPLES.md), so the
+# `process` area owns them by path, with no carve-out here (ADR 0029 clause 2).
 [[area]]
 name = "product"
 kind = "product"
@@ -152,7 +153,8 @@ paths = [
   "supply-chain/",
 ]
 
-# The autonomy system: rules, driver, scheduler, metrics, reviews, audits and retros.
+# The autonomy system: rules, driver, scheduler, metrics, reviews, audits and retros, and its
+# ADRs and principles (ops/adr/, ops/PRINCIPLES.md; ADR 0029).
 [[area]]
 name = "process"
 kind = "process"
@@ -165,9 +167,6 @@ paths = [
   "AUTOMATION.md",
   "CLAUDE.md",
   "LICENSE",
-  "docs/adr/0010-review-rounds-converge.md",
-  "docs/adr/0011-session-types-and-scheduler.md",
-  "docs/adr/_TEMPLATE-design.md",
   "docs/audits/",
   "docs/retros/",
   "xtask/src/next_session.rs",

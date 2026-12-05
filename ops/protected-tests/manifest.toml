@@ -1,4 +1,4 @@
-# Tests of protected files (CONSTITUTION 12; ADR 0014, docs/PRINCIPLES.md P5). Every file in
+# Tests of protected files (CONSTITUTION 12; ADR 0014, ops/PRINCIPLES.md P5). Every file in
 # this directory is this manifest, an entry's script or one of its helpers. `cargo xtask
 # protected-tests` runs each entry listed for the host platform with its targets' paths as the
 # script's arguments, in order (specs/tooling/protected-tests.md).

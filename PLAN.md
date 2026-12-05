@@ -343,7 +343,7 @@ signature from the native layer is rejected.
 5. **No human gate.** Escalations are replaced by mechanical checks and fixed decision
    rules. The full loop, guardrails and discovery handling are in [AUTOMATION.md](AUTOMATION.md).
 6. **Progress tracking:** GitHub Issues as the task queue, labels, `cargo xtask status` and `ops/journal/`
-   for agent state, `docs/adr/` for decisions.
+   for agent state, `docs/adr/` (product) and `ops/adr/` (process) for decisions (ADR 0029).
 
 ---
 

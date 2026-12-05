@@ -241,7 +241,7 @@ gate them.
    with its `Folded into` comment. List each fold and order in `ops/QUEUE.md` (step 5).
 3. **Design ahead** (ADR 0011 §6), when the milestone has no plan yet (`planner due` names it):
    list the cross-cutting concerns the milestone introduces (M2's image decoding: memory,
-   untrusted input, threading, the CLI) and, for each with no `docs/PRINCIPLES.md` entry, file a
+   untrusted input, threading, the CLI) and, for each with no docs/PRINCIPLES.md entry, file a
    `design` issue labeled `ready`, unless one is open. List them in `ops/QUEUE.md`. (ADR 0027
    clause 6 removed the pull by overlap: `Ops` has its own share of step 10, rule i.)
 4. **Milestone backlog empty** (no open issue in it). The `mN` tag can't be deleted (the guard

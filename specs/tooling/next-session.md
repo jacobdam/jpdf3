@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: none (project tooling)
-Journeys: none (development tool; docs/adr/0011-session-types-and-scheduler.md §2, ops/TICK.md §2)
+Journeys: none (development tool; ops/adr/0011-session-types-and-scheduler.md §2, ops/TICK.md §2)
 Status: implemented
 
 ## Behavior
@@ -587,8 +587,11 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        The brief loads the issue, then the design files.
 
      The design files, in order: `ops/tick/design-technical.md`, `specs/tooling/design-technical.md`,
-     `docs/PRINCIPLES.md`, `docs/adr/_TEMPLATE-design.md`,
-     `docs/adr/0010-review-rounds-converge.md`, `docs/adr/0011-session-types-and-scheduler.md §5`.
+     the principles of the kind (ops/areas.toml) of the issue's one listed `area:` label (for a
+     PR, of the issue it closes): `docs/PRINCIPLES.md` for `product`, `ops/PRINCIPLES.md` for
+     `process`, both when there is no such issue or it has no listed `area:` label or more than
+     one (ADR 0029 clause 4); then `ops/adr/_TEMPLATE-design.md`,
+     `ops/adr/0010-review-rounds-converge.md`, `ops/adr/0011-session-types-and-scheduler.md §5`.
      Not in this part: the third term of ADR 0011 §2 step 6 (an area over its threshold, task 4,
      #247).
   7. **Audit, then retro** (rules g, h). From `main-log.txt` (newest first): a *record commit*

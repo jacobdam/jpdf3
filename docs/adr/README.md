@@ -1,0 +1,61 @@
+# Product ADRs
+
+The decisions about the product (ops/areas.toml, areas of `kind = "product"`): the engine, the
+apps and bindings, and the tooling that builds and tests them. Process decisions (the sessions,
+the scheduler, reviews, retros, capacity, the judge) are in [ops/adr/](../../ops/adr/README.md);
+a decision is filed by the kind of what it mainly constrains (ADR 0029, ops/PRINCIPLES.md P18).
+
+**One number sequence.** ADR numbers run across both folders and are never reused or
+renumbered; a new ADR takes the number after the highest in either folder or in an open PR.
+`ADR NNNN` in any file means the one ADR with that number, wherever it is.
+
+| ADR | Kind | File and title |
+|---|---|---|
+| 0002 | product | [0002-web-e2e-ids-and-site.md](0002-web-e2e-ids-and-site.md): Web E2E test IDs, site layout and build tooling |
+| 0003 | product | [0003-macos-project-and-e2e-ids.md](0003-macos-project-and-e2e-ids.md): macOS project format, signing and E2E test IDs |
+| 0004 | product | [0004-limits-and-backend-errors-in-jpdf-traits.md](0004-limits-and-backend-errors-in-jpdf-traits.md): `Limits` and the backend error type live in jpdf-traits |
+| 0005 | product | [0005-fuzz-project-outside-the-workspace.md](0005-fuzz-project-outside-the-workspace.md): The fuzz project lives outside the workspace; seeds are generated |
+| 0006 | product | [0006-arlington-model-fetched-by-pin-not-committed.md](0006-arlington-model-fetched-by-pin-not-committed.md): The Arlington model is fetched by pinned commit and tree id, never committed |
+| 0007 | product | [0007-arlington-tsvs-vendored-and-checked-against-the-pin.md](0007-arlington-tsvs-vendored-and-checked-against-the-pin.md): The Arlington TSVs are vendored and checked against the pin offline |
+| 0008 | product | [0008-caller-limits-are-clamped-to-the-defaults.md](0008-caller-limits-are-clamped-to-the-defaults.md): Caller limits are clamped to the defaults at the engine facade |
+| 0013 | product | [0013-multi-step-tools-report-each-step.md](0013-multi-step-tools-report-each-step.md): Multi-step xtask tools hide which step ran and which failed |
+| 0016 | product | [0016-backend-selection.md](0016-backend-selection.md): Backend selection: one PLAN §3 candidate passes admission, the rest are our own |
+| 0017 | product | [0017-memory-architecture.md](0017-memory-architecture.md): The memory budget is predicted by a model, so every review finds another uncounted case |
+| 0021 | product | [0021-lenient-reading-and-repair.md](0021-lenient-reading-and-repair.md): Every lenient read decides on its own what to recover, so each one is a new review |
+| 0022 | product | [0022-standard-security-handler-boundary.md](0022-standard-security-handler-boundary.md): The standard security handler has no decided trust boundary, so each of its five issues would improvise one |
+| 0023 | product | [0023-archive-member-corpus-rows.md](0023-archive-member-corpus-rows.md): Corpus rows for PDFs inside zip archives, and the `wide` shards |
+| 0024 | product | [0024-compiled-read-gate-cells-and-coverage-fixtures.md](0024-compiled-read-gate-cells-and-coverage-fixtures.md): A compiled-read gate pins each configuration cell and each coverage clause with a fixture |
+| 0025 | product | [0025-tolerance-shapes-are-enumerated.md](0025-tolerance-shapes-are-enumerated.md): A tolerance accepts a closed set of shapes, measured against the engines on all its neighbors |
+
+## Process ADRs moved to ops/adr/ by ADR 0029
+
+A record written before ADR 0029 (a journal, a retro, an audit, an older ADR) may name one of
+these as `docs/adr/<file>`: the file is now at the path below, under the same name. Later
+process ADRs are listed in [ops/adr/README.md](../../ops/adr/README.md), and here too (below)
+only when they also constrain the product.
+
+| ADR | Kind | Path |
+|---|---|---|
+| 0001 | process; also product: the order in which spec ambiguities are decided | [ops/adr/0001-record-architecture-decisions.md](../../ops/adr/0001-record-architecture-decisions.md) |
+| 0009 | process; also product: its table grades threats to what ships | [ops/adr/0009-security-severity-and-release-gates.md](../../ops/adr/0009-security-severity-and-release-gates.md) |
+| 0010 | process | [ops/adr/0010-review-rounds-converge.md](../../ops/adr/0010-review-rounds-converge.md) |
+| 0011 | process | [ops/adr/0011-session-types-and-scheduler.md](../../ops/adr/0011-session-types-and-scheduler.md) |
+| 0012 | process | [ops/adr/0012-light-lane-for-process-prs.md](../../ops/adr/0012-light-lane-for-process-prs.md) |
+| 0014 | process; also product: the `xtask protected-tests` runner | [ops/adr/0014-tests-of-protected-files.md](../../ops/adr/0014-tests-of-protected-files.md) |
+| 0015 | process | [ops/adr/0015-planner-reruns-for-new-issues.md](../../ops/adr/0015-planner-reruns-for-new-issues.md) |
+| 0018 | process | [ops/adr/0018-daily-retro-for-r13.md](../../ops/adr/0018-daily-retro-for-r13.md) |
+| 0019 | process | [ops/adr/0019-a-milestone-holds-its-exit-path.md](../../ops/adr/0019-a-milestone-holds-its-exit-path.md) |
+| 0020 | process | [ops/adr/0020-owner-feed-session.md](../../ops/adr/0020-owner-feed-session.md) |
+| 0026 | process; also product: the workspace lint configuration and build scripts it governs (`Cargo.toml`, `build.rs`) | [ops/adr/0026-rust-source-rules-are-decided-by-the-compiler.md](../../ops/adr/0026-rust-source-rules-are-decided-by-the-compiler.md) |
+| 0027 | process | [ops/adr/0027-product-and-ops-capacity-split.md](../../ops/adr/0027-product-and-ops-capacity-split.md) |
+| 0028 | process | [ops/adr/0028-a-session-loads-only-its-own-instructions.md](../../ops/adr/0028-a-session-loads-only-its-own-instructions.md) |
+
+## Other process ADRs that also constrain the product
+
+A process ADR not moved by ADR 0029 that also constrains the product gets a row here, so both
+sides see it (ADR 0029 clause 1); one that constrains only the process is listed only in
+ops/adr/README.md.
+
+| ADR | Kind | Path |
+|---|---|---|
+| 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [ops/adr/0029-decisions-are-filed-by-kind.md](../../ops/adr/0029-decisions-are-filed-by-kind.md) |

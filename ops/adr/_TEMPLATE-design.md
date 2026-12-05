@@ -8,7 +8,13 @@ last `ai-review` success, the owner's last `/release`, unless the owner comments
 <!--
 Template for the Design: technical session (ADR 0011 §6, ops/tick/design-technical.md). Answer every
 section; write "none" with a reason rather than deleting one. A design PR holds this ADR,
-docs/PRINCIPLES.md entries and nothing else: no code, tests or spec text (ADR 0011 §1).
+principle entries and nothing else: no code, tests or spec text (ADR 0011 §1). File it by the
+kind of what it constrains (ADR 0029, ops/PRINCIPLES.md P18): a product decision as
+`docs/adr/NNNN-<title>.md` with entries in docs/PRINCIPLES.md, a process decision as
+`ops/adr/NNNN-<title>.md` with entries in ops/PRINCIPLES.md; NNNN and new IDs are the next
+across both homes and open PRs, and the folder's README.md gets the ADR's row (the other
+folder's too when it constrains both kinds). Say in the Status line which
+kind it constrains, and the other kind too if it also constrains that.
 -->
 
 ## The problem class
@@ -31,7 +37,7 @@ why it can't be:
    protected: say if this needs an `ops/proposals/` file);
 3. **a measurement:** a harness that measures the real property (memory, time, output) and fails
    on a regression;
-4. **reviewer vigilance:** a "Reviewers check" line in `docs/PRINCIPLES.md`, the weakest level.
+4. **reviewer vigilance:** a "Reviewers check" line in a principles file, the weakest level.
 
 ## Verification
 How we know the enforcement works: the test, replay or measurement, and **what broken
@@ -53,7 +59,7 @@ Each task issue carries `Designed in: #<escalated or design issue>` and `Depends
 (ops/tick/design-technical.md step 3).
 
 ## What reviewers check against
-The `docs/PRINCIPLES.md` entries this ADR adds or changes, quoted with their IDs, and the
+The principle entries (docs/PRINCIPLES.md or ops/PRINCIPLES.md) this ADR adds or changes, quoted with their IDs, and the
 paths they govern. Reviewers of later PRs on those paths get them in their brief (ops/tick/review.md).
 
 ## Requirements on future callers
