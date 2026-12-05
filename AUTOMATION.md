@@ -442,7 +442,7 @@ The judge is the hard backstop.
   flaky, files a `flaky` issue, and it must be fixed within 5 sessions.
 - **Thrash detector:** not built. The idea (the same file churns in more than 5 PRs per day, or
   the same test flips → the next session is an audit focused on it) has no rule in ops/TICK.md
-  or `ops/tick/` and no term in `cargo xtask next-session`; audits come when rule g says.
+  or `ops/tick/` and no term in `cargo xtask next-session`; audits come when ops/tick/audit.md (rule g) says.
 - **Infra failure** (network, GitHub outage, mirror down): rerun, back off, never "fix" code.
 - **Disk:** the driver refuses to start a session below 30 GB free. Old worktrees and
   `target/` dirs are cleaned automatically.
@@ -552,7 +552,8 @@ PLAN.md's tasks; it asks the Planner instead.
 `/hold` waiting for `/release`, or a blocked review waiting for a decision. Sessions add it when
 the owner's turn starts and remove it when the owner's part is done; the full list of cases
 (design windows, `PRODUCT.md` PRs, milestone close notices, repeated picks, a broken scheduler)
-is in ops/TICK.md §0, which this summary doesn't replace.
+is in ops/TICK.md §0 and §2 (rule a's repeated picks, the scheduler's other exits), which this
+summary doesn't replace.
 
 **Replies to owner instructions** (#173): every owner issue, comment, review comment, review body
 and command gets `🤖 jpdf-agent picked up <link>` when a session starts on it and
