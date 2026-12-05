@@ -12,7 +12,7 @@ say what else to read. Read nothing else up front.
 - [PLAN.md](PLAN.md): scope, architecture, milestones.
 - [ops/judge/CONTRACT.md](ops/judge/CONTRACT.md): what the judge expects from `jpdf-cli` and
   `cargo xtask`.
-- [ops/LESSONS.md](ops/LESSONS.md): lessons earlier sessions learned; read the entries for what you touch.
+- `ops/lessons/`: lessons by audience ([ops/LESSONS.md](ops/LESSONS.md) is the index); read the files for what you touch.
 
 ## Conventions
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml` to an exact stable version.

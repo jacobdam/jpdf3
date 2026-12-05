@@ -6,8 +6,8 @@ finish **one** unit of work, record it, and exit. The next session starts fresh,
 except files and GitHub.
 
 Repo: `jacobdam/jpdf3` (cwd). Owner: GitHub user `jacobdam`.
-Read **CONSTITUTION.md** first and obey it exactly. Then the output of `cargo xtask status`, **`ops/LESSONS.md`**
-(what earlier sessions learned the hard way) and `ops/lessons/pending/` (lessons not yet moved into it), then the newest `ops/journal/` entries (§1). Reference docs, not read up front: AUTOMATION.md (the
+Read **CONSTITUTION.md** first and obey it exactly. Then the output of `cargo xtask status`, **`ops/lessons/all.md`**
+(what earlier sessions learned the hard way; ops/LESSONS.md indexes the other lesson files) and `ops/lessons/pending/` (lessons not yet moved), then the newest `ops/journal/` entries (§1). Reference docs, not read up front: AUTOMATION.md (the
 system), PLAN.md (scope and milestones), ops/judge/CONTRACT.md (what the judge checks; read
 when a change touches what the judge calls, ops/tick/worker.md step 2 and ops/tick/review.md).
 
@@ -169,7 +169,7 @@ when a change touches what the judge calls, ops/tick/worker.md step 2 and ops/ti
 ## 1. Orient (keep it short)
 ```sh
 cargo xtask status  # milestone, in flight, next step, blockers (specs/tooling/status.md); any non-zero exit: no status, do no work, exit
-cat ops/LESSONS.md ops/lessons/pending/*.md; ls -d ops/journal/*.md ops/journal/*/*.md | sort | tail -3  # read these
+cat ops/lessons/all.md ops/lessons/pending/*.md; ls -d ops/journal/*.md ops/journal/*/*.md | sort | tail -3  # read these
 ops/driver/owner-issues.sh
 # owner issues (untagged) closed in the last 14 days: one labeled owner-work or with a "picked
 # up" reply, and no "done:" reply, needs the "done:" reply (§0; the scheduler's owner-feed pick)
@@ -195,9 +195,9 @@ scheduler's step 3 pick `worker design-window #N` (#314, #372): file the ADR's t
 #478; a `docs/PRODUCT.md` PR has none, so nothing is filed or posted), then enable auto-merge on it and remove `owner-todo` from its issue, and record the
 session (ops/tick/record.md) in a records PR.
 
-After the scheduler (§2), read the files its brief's `Load:` list names, and nothing more up
-front: a file's `Next:` line is read when the session reaches that part (§2, Where the rules
-live).
+After the scheduler (§2), read the files its brief's `Load:` list names (its type file and its
+lesson files), and nothing more up front: a file's `Next:` and `Lessons:` lines are read when
+the session reaches that part (§2, Where the rules live).
 
 ## 2. Pick exactly one thing (strict priority)
 Run the scheduler from the main checkout (ADR 0011 §2, task 1a; specs/tooling/next-session.md):
@@ -233,7 +233,8 @@ owner interactive session, use `cargo xtask status` or `--from`. It reads only, 
   error output). While an open PR links it, add no comment and open no second PR: work that PR
   under rule c if it fails CI or review or has no `ai-review` result on its head, else only rules
   a, b and f. Otherwise comment `failed again in session <time>` on it and fix it as a Worker
-  (read ops/tick/worker.md). Work under rule a or c on an issue or PR labeled `design-product`
+  (read ops/tick/worker.md, and the lesson files ops/lessons/judge-ci.md and
+  ops/lessons/tooling.md besides §1's all.md). Work under rule a or c on an issue or PR labeled `design-product`
   reads ops/tick/design-product.md instead, and on another one labeled `design`
   ops/tick/design-technical.md.
   At 3 such comments, add `owner-todo`; from then on work only rules a, b, c and f and exit when
@@ -380,7 +381,10 @@ k. **Design: product** → ops/tick/design-product.md (rule k: when it is picked
 This file is the core: every session reads it, and it is the driver's whole prompt. The brief's
 `Load:` list names the `ops/tick/` file of the pick's session type. A file's last line
 `Next: <file>` names the file to read when the session reaches that part of its work (a type
-file, then ops/tick/review.md, then ops/tick/record.md), not up front. A step that cites a step or a
+file, then ops/tick/review.md, then ops/tick/record.md), not up front. A file whose session type
+has lessons of its own starts with `Lessons: ops/lessons/<file>.md`, read when that file is
+opened, like `Next:`; the brief adds the lesson files of the pick's issue (ops/LESSONS.md is
+their index). A step that cites a step or a
 named part of another file (`ops/tick/planner.md step 2`, ops/tick/record.md's Discoveries or
 Deferring, ops/tick/review.md's Lanes) is a duty to read that part when the citing step runs.
 

@@ -1,3 +1,5 @@
+Lessons: ops/lessons/review.md
+
 ## 4. Independent review (required)
 **Lanes (ADR 0012 §1).** A PR is in the **light lane** when every file it changes is owned
 (longest prefix, read from **origin/main's** `ops/areas.toml`) by the `process` or `records`
@@ -161,7 +163,7 @@ Each round K runs in this order:
      origin/main, never its `README.md`; changing or deleting one that is on main is not a
      record change; `ops/STATUS.md`, which #392 removed from main, is not a record path, #403) and a merge whose remerge-diff
      is empty or touches only those paths that way are left out (ADR 0011 §3); a commit
-     touching any other file counts, `ops/LESSONS.md` included;
+     touching any other file counts, `ops/LESSONS.md` and the `ops/lessons/` files included;
    - if the post-cap diff is empty and no blocker or major from any round is open, disputed or
      regraded without a ruling, post `ai-review`. Otherwise, if the post-cap diff adds ≤ 100
      lines and no new file, one **final check** runs (header

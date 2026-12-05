@@ -1,3 +1,5 @@
+Lessons: ops/lessons/design.md
+
 ## 10. DESIGN: PRODUCT session (ADR 0011 §1, §7; no code)
 
 k. **Design: product** → this file. Picked at step 8 after the Planner's terms: `design product v1`
@@ -32,7 +34,7 @@ specs/tooling/next-session.md step 8.
    instead of restating it; the platforms; how the file changes (this section). It invents no
    scope: a feature PLAN and the journeys don't have is a question for the owner in the PR, and
    a journey gap is a `design-product` issue. Write the present tense only for what is on main
-   (LESSONS: overview docs).
+   (ops/lessons/specs.md: overview docs).
 5. **Review** by ops/tick/review.md (no Codex: no `crates/` or `tools/` path). The brief adds this section, ADR
    0011 §1 and §7, PLAN.md §4 and the journey files the diff touches; ask the reviewer to check
    every claim against them (no invented scope, no feature without a journey, no false

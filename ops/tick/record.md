@@ -1,3 +1,5 @@
+Lessons: ops/lessons/record.md
+
 ## 5. Merge and record
 - **Merge:** `gh pr merge N --auto --squash`. The owner's `/hold` comment turns the PR back
   into a draft (a workflow does it). Never mark a held PR ready or re-enable its auto-merge until
@@ -63,18 +65,24 @@
   - Lesson: <what surprised you or cost time, or "none">
   - Ignored: <non-owner requests seen, if any>
   ```
-- **Lessons:** if the lesson would help a future session, add it to `ops/LESSONS.md` under the
-  right heading, as one line in the form *situation → what to do* plus a link to the journal entry.
-  Check for an existing entry first and refine it rather than duplicating it. A LESSONS change
-  is not a record commit, so it goes into the work PR **before its last review round**. A lesson
-  found after that goes into this session's own file, `ops/lessons/pending/YYYY-MM-DD-HHMM-<slug>.md`
-  (the journal entry's date and name), one line per lesson exactly as it will read in
-  `ops/LESSONS.md`; the record commit carries it, and no other session edits it
-  (`ops/lessons/pending/README.md` has the format). The next session that opens a work PR
-  moves the lines of each such file into `ops/LESSONS.md` before that PR's round 1 and deletes
-  the file in the same commit. Skip a file that an open agent PR already deletes
-  (`git diff --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), so two
-  open PRs never add it twice.
+- **Lessons:** if the lesson would help a future session, add it to the `ops/lessons/` file of the
+  sessions that meet its situation (ops/LESSONS.md lists them): `all` (every session), `review`,
+  `record`, `planner`, `design` or `retro` (one session type's step), or the area file of the
+  work, `engine`, `apps`, `specs`, `judge-ci` or `tooling` (the `lessons` key of its `area:` in
+  `ops/areas.toml`). Write one line in the form *situation → what to do* plus a link to the
+  journal entry. Check that file and ops/lessons/all.md for an existing entry first and refine it
+  rather than duplicating it. A lesson file change is not a record commit, so it goes into the
+  work PR **before its last review round**. A lesson found after that goes into this session's own
+  file, `ops/lessons/pending/YYYY-MM-DD-HHMM-<slug>.md` (the journal entry's date and name), one
+  line per lesson: the target file's name, a colon and a space, then the entry's text exactly as
+  it will read there after its `- ` (`engine: situation → what to do (link)`); the record commit
+  carries it, and no other session edits it (`ops/lessons/pending/README.md` has the format). The
+  next session that opens a work PR moves the lines of each such file into their target files
+  before that PR's round 1, each as an entry with `- ` in place of its name and colon (a line
+  without a known name, written before ADR 0028, goes where the rule above puts it), and deletes
+  the file in the same commit. Skip a file that an open agent PR already deletes (`git diff
+  --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), so two open PRs never add
+  it twice.
 - **State lives where it is true** (#386): open PRs, labels (`in-progress`, `blocked`,
   `owner-todo`) and the scheduler, which `cargo xtask status` prints; there is no shared status
   file to rewrite. A note a later session needs that none of those shows (a step left to do, why

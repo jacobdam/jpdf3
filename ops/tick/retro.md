@@ -1,3 +1,5 @@
+Lessons: ops/lessons/retro.md
+
 ## 7. RETRO session (process, not product; daily, ADR 0018)
 
 h. **RETRO session due** (daily, ADR 0018 clause 2: no retro record, a `docs/retros/NNNN.md`
@@ -97,12 +99,19 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
    - refresh the metrics dashboard's snapshot in the retro PR: `cargo xtask dashboard --index
      <main checkout>/ops/logs/index.tsv` rewrites `ops/metrics/dashboard.json`
      (specs/tooling/dashboard.md);
-   - **curate `ops/LESSONS.md`** (keep ≤ 60 entries): merge duplicates, delete stale ones, and
-     promote any lesson that recurred 3+ times into this file, a template or an ADR (then remove
-     it from LESSONS). Fold the lines of every pending lesson file still in
-     `ops/lessons/pending/` (all but its `README.md`) into LESSONS, or drop a stale one, and
-     delete the file; skip a file that an open agent PR already deletes (`git diff
-     --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), as ops/tick/record.md does;
+   - **curate the lesson files** (`ops/lessons/` other than `pending/`; ADR 0028 clause 4; keep
+     ≤ 60 entries in all of them together): merge duplicates, delete stale ones, move an entry
+     whose audience is wrong to the file of the sessions that meet its situation
+     (ops/tick/record.md, Lessons), and promote any lesson that recurred 3+ times into the
+     instruction file of the session types that must follow it (the core when all of them,
+     else their `ops/tick/` file), a template or an ADR (then remove it from its lesson file).
+     Keep ops/LESSONS.md's table of files true. Fold the lines of every pending lesson file
+     still in `ops/lessons/pending/` (all but its `README.md`) into the files they name, or
+     drop a stale one, and delete the file; skip a file that an open agent PR already deletes
+     (`git diff --name-status origin/main...origin/<branch> -- ops/lessons/pending/`), as
+     ops/tick/record.md does. Then read `cargo xtask metrics`' instruction-bytes table
+     (specs/tooling/metrics.md): a session type whose bytes grew more than 25% past its
+     post-split size is a finding of this retro (ADR 0028, Enforcement 3);
    - report the `Ops` milestone's open count, the part of it whose subject is on the strict
      list (ops/tick/review.md Lanes; ADR 0019), and the change of each since the last weekly retro; over 40
      open, close the issues that are no longer true, with a comment. Count the issue groups the

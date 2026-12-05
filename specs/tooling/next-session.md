@@ -65,7 +65,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
 
   - then a blank line and the brief: a `Rule:` line (the TICK letter, or `step 6`, which has
     none, and why this item was picked), a `Load:` list (the commands and files to read, one per line, `- ` first; with the session
-    type file that *Session type files* below names), and a
+    type file that *Session type files* below names, and last the lesson files that *Lesson
+    files* names), and a
     `Notes:` list when there is something to note (each open agent PR on the owner's `/hold`
     and each one on an `owner/` branch, which step 3 doesn't pick; an active judge alarm;
     worktrees whose branch's PR is merged or closed, which can be removed; a due audit or
@@ -877,6 +878,34 @@ other lines; no other line moves. ops/TICK.md, the prompt, is never listed;
 - `ops/tick/audit.md` and `ops/tick/planner.md step 2` (the audit's issue rules apply it):
   `audit due`. `ops/tick/retro.md`: `retro due`. `ops/tick/owner-feed.md (the owner feed
   session)`: `owner-feed`.
+
+## Lesson files (ADR 0028 clause 4)
+After the pick's other lines, its `Load:` list names its lesson files, `ops/lessons/<name>.md`,
+each once and in this order, without moving a line the pick already listed (`lessons::files`;
+`choose` appends them to `choose_pick`'s pick):
+1. a fixed set by a `worker` pick's second word: `main-red`, `flaky` and `nightly` (rules b and
+   e) `ops/lessons/judge-ci.md` and `ops/lessons/tooling.md`; `leftover-worktree` (rule f)
+   `ops/lessons/tooling.md`; any other kind none;
+2. the `lessons` files of the issue the first line's last word names (`#N`, or an issue or PR
+   URL of this repository, as a work record names one): when `N` is a PR in `prs.json`, the
+   issue its first `Closes #N` links (none when it links none), else issue `N`; read from
+   `all-issues.json` (open or closed), its one `area:` label that `ops/areas.toml` lists, and
+   that area's `lessons` key (specs/tooling/issue-lint.md). No file when the issue isn't in
+   `all-issues.json`, has no listed `area:` label or two of them, or the area has no key or
+   `[]`.
+
+`worker owner-repeat` (it posts one note) and `worker design-window` (a merge step) get none, and
+neither does a pick that names no issue (`idle`, `planner…`, `audit due`, `retro due`,
+`owner-feed`, `design product v1`, `worker main-red run <id>` beyond its fixed set).
+ops/lessons/all.md is never listed (ops/TICK.md §1 reads it in every session), and a session
+type's own lesson file comes from the `Lessons:` first line of its `ops/tick/` file, not from
+the brief. The broken-scheduler fallback, which has no brief, reads the files ops/TICK.md's
+fallback paragraph names (`judge-ci` and `tooling`). Pinned by
+`every_pick_loads_its_lesson_files` in `xtask/tests/next_session.rs`: each fixed set, an area
+with two files and one with `[]`, the issue of an own PR and of a review on a PR (never the
+PR's own number), a PR closing nothing, no, two, unknown-case and another issue's `area:`
+labels, a fixed set merged with its issue's area files without repeats, and `idle`, `planner`,
+`owner-repeat` and `design-window` with none.
 
 ## Persistence
 The session copies the first line into its journal entry as

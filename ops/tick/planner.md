@@ -1,3 +1,5 @@
+Lessons: ops/lessons/planner.md
+
 ## 9. PLANNER session (ADR 0011 §1; specs/tooling/next-session.md steps 8 and 11)
 
 j. **Planner** → this file. Picked at step 8 (`planner due`: the current milestone has no plan in
