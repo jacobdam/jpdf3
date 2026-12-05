@@ -140,6 +140,17 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   links. Review deferrals and discoveries are not parts of the PR's issue and stay unlinked.
   An issue has at most one parent: read `gh issue view <part> --json parent` first and link
   only a part whose `parent` is `null`, since an edit may move it from another parent.
+- **Every issue you file carries one `area:` and one `origin:` label** (ADR 0011 §4; #308
+  labelled every open issue on 2026-12-05). The area is the `ops/areas.toml` area that owns the
+  files its fix changes (the longest listed path that is a prefix of a file wins; when the fix
+  spans areas, the area of its main change; an issue whose work is an `ops/proposals/` file
+  takes the area of the protected file it changes: `judge` for `ops/judge/` and `.github/`,
+  `process` for `ops/driver/` and `.claude/`). The origin is one of `owner` (filed on the
+  owner's behalf), `review` (a deferred review finding), `audit`, `qc`, `discovery` (found while
+  working, the Planner's and the retro's filings included) and `follow-up`, which needs a body
+  line exactly `Follow-up of: #N`; a sizing split's part or a design task takes its root
+  issue's origin. Pass both with `--label` on `gh issue create`. `cargo xtask issue-lint`
+  reports an open issue that breaks this.
 - **The guard blocks**, so don't try: force pushes (so never rebase a pushed branch; use `git
   merge origin/main`), remote branch deletes, and any Bash call containing a GitHub CLI write it
   can't parse (heredocs, chains). Write files with Write/Edit and run each CLI write as its own
@@ -755,8 +766,8 @@ session.
   **A strict-list subject** (§4 Lanes: the guard, the owner feed, `ops/proposals/`, the judge,
   the review rules) **chooses no milestone**: such an issue goes to `Ops` unless a term holds,
   and its PR is in the strict lane wherever the issue sits (§4 Lanes). Moving it changes when it
-  is done, never how: CONSTITUTION 12 and `ops/proposals/` still apply. Until #308's `area:`
-  labels exist, judge "process-area" by the files the issue would change.
+  is done, never how: CONSTITUTION 12 and `ops/proposals/` still apply. "Process-area" means
+  an `area:` label of kind `process` in `ops/areas.toml` (§0).
   **Owner picks** (ADR 0019 clause 3): an issue is an owner pick for `Mn` (or `Ops`) when the
   newest owner statement about its milestone names it there. An owner statement is an untagged
   comment by `jacobdam` (its body doesn't start with `🤖 jpdf-agent` after leading whitespace,
@@ -1439,7 +1450,7 @@ gate them.
 4a. **Work mix below 70%** (the brief's `work mix:` note; `planner due` names it, ADR 0011 §3):
    the budget orders, it never blocks. Add product issues to the milestone from PLAN.md §8 (its
    row) and the journeys, each sized by §0 and given its product `area:` label from
-   `ops/areas.toml` (until #308 creates the labels there are none, and step 10 doesn't reorder),
+   `ops/areas.toml` (§0),
    and ready the ones step 2 allows. You may move process issues (not an owner pick or one a
    `Pulled from Ops:` comment holds, step 2, and not one labeled `stall`, which stays in the
    current milestone, §5 term 5) to a later milestone or label them `deferred`,

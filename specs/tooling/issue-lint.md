@@ -10,8 +10,10 @@ ADR 0011 §4 makes problem detection mechanical: every issue carries exactly one
 label from `ops/areas.toml` and exactly one `origin:` label, and a follow-up issue names its
 parent on a `Follow-up of: #N` line. This is task 4 part 1 of 3 (#246): the area list and the
 lint. Part 2 (#308) creates the labels, labels every open issue and adds the per-area metrics;
-part 3 (#247) adds the area threshold, the `design-pending` freeze and the Gardener. Until
-part 2 runs, the lint reports every open issue, which is expected.
+part 3 (#247) adds the area threshold, the `design-pending` freeze and the Gardener. Part 2's
+labels landed on 2026-12-05 (the per-area metrics split off to #809): the lint reported
+`177 open issues, no problems` on the live repo then, and a session that files an issue sets
+both labels (ops/TICK.md §0).
 
 ### `ops/areas.toml`
 A strict subset of TOML: one `[[area]]` table per area, each with exactly these keys, in any
