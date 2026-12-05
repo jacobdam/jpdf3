@@ -6,7 +6,7 @@ process level", 2026-11-22). Supersedes `ops/proposals/review-round-cap.md` (own
 Amended by ADR 0012 (light-lane PRs: a 2-round cap) and ADR 0011 §5 (after the cap, a PR
 whose final check reports anything, or whose post-cap diff is too large for one, goes to a
 Design: technical session; the owner decides only once the design step is spent).
-Point 5's deferral reads with ADR 0009's 2026-12-06 amendment (owner ruling on #843): in the
+Point 5's deferral reads with ADR 0009's 2026-12-05 amendment (owner ruling on #843): in the
 light lane a deferrable security minor is dropped, not deferred.
 
 ## Context
