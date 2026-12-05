@@ -63,6 +63,8 @@ impl<'a> XrefDocument<'a> {
         // inserts, specs/core/syntax-memory.md).
         let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
+        // Set once a trailer's `/Encrypt null` has made the document unencrypted.
+        let mut encrypt_decided = false;
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
@@ -90,8 +92,15 @@ impl<'a> XrefDocument<'a> {
             // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
             // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
             // stream resolve to null. Merge its entries here once streams are read (#78).
-            if section_trailer.get(b"Encrypt").is_some() {
-                return Err(SyntaxError::Unsupported("encrypted documents"));
+            // ISO 32000-2 §7.5.6, §7.3.7 (#861, ADR 0022 point 5): the newest trailer with an
+            // `/Encrypt` key decides. A lone `null` there is an unencrypted document from that
+            // revision on, so older trailers' `/Encrypt` are not read, as qpdf, mutool and
+            // pdfinfo read it; a trailer without the key leaves it to the older ones.
+            if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
+                if section_trailer.get(b"Encrypt").is_some() {
+                    return Err(SyntaxError::Unsupported("encrypted documents"));
+                }
+                encrypt_decided = true;
             }
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it.
@@ -1415,17 +1424,23 @@ mod tests {
         );
     }
 
-    /// #559 item 15: an `/Encrypt` entry in any trailer of the `/Prev` chain makes the file
-    /// unsupported, not only one in the newest trailer: an update can't show that the older
-    /// revisions' objects are not encrypted (specs/cli/jpdf-cli.md, ADR 0022 point 5). The
-    /// entry is checked once its section has parsed and passed the overlap check, so an error
-    /// met first (a limit, a malformed or overlapping section) is the answer instead.
+    /// #559 item 15, #861: the newest trailer of the `/Prev` chain with an `/Encrypt` key
+    /// decides. A non-null value there is unsupported; a trailer without the key leaves it to
+    /// the older trailers, since an update can't show that the older revisions' objects are not
+    /// encrypted; a lone `/Encrypt null` makes the document unencrypted, and older trailers'
+    /// `/Encrypt` are not read (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
+    /// once its section has parsed and passed the overlap check, so an error met first (a limit,
+    /// a malformed or overlapping section) is the answer instead.
     #[test]
-    fn encrypt_in_an_older_trailer_is_unsupported() {
+    fn newest_trailer_with_encrypt_decides() {
         let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
         for (old, new) in [
             ("/Size 2 /Root 1 0 R /Encrypt 9 0 R", "/Size 2"),
             ("/Size 2 /Root 1 0 R", "/Size 2 /Encrypt 9 0 R"),
+            (
+                "/Size 2 /Root 1 0 R /Encrypt null",
+                "/Size 2 /Encrypt 9 0 R",
+            ),
         ] {
             let data = updated(old, new);
             assert_eq!(
@@ -1436,17 +1451,46 @@ mod tests {
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // In each position of a three-section chain alone.
-        for at in 0..3 {
-            let mut trailers = vec!["/Size 1"; 3];
-            trailers[at] = "/Size 1 /Encrypt 9 0 R";
+        let data = updated(
+            "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
+            "/Size 2 /Encrypt null",
+        );
+        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        // Three-section chains, oldest first, one row per shape of each trailer's /Encrypt:
+        // absent (`-`), a lone null (`N`), a reference (`E`), a duplicate key (`NN`: null twice,
+        // `EN`: a reference, then null), another key's null (`X`: `/EncryptX null`, `Y`:
+        // `/X null`). `ok` or `enc` is the answer.
+        let shape = |s: &str| match s {
+            "-" => "/Size 1",
+            "N" => "/Size 1 /Encrypt null",
+            "E" => "/Size 1 /Encrypt 9 0 R",
+            "NN" => "/Size 1 /Encrypt null /Encrypt null",
+            "EN" => "/Size 1 /Encrypt 9 0 R /Encrypt null",
+            "X" => "/Size 1 /EncryptX null",
+            _ => "/Size 1 /X null",
+        };
+        let rows = "E,-,- enc  -,E,- enc  -,-,E enc  E,-,N ok  E,N,- ok  N,-,- ok  E,N,E enc \
+                    N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN enc  E,-,EN enc \
+                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok";
+        let mut rows = rows.split_whitespace();
+        while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
+            let trailers: Vec<&str> = trailers.split(',').map(shape).collect();
             let data = chain(&trailers);
-            assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-                encrypted,
-                "trailer {at}"
-            );
+            let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+            let want = if answer == "ok" {
+                Ok(())
+            } else {
+                encrypted.clone()
+            };
+            assert_eq!(got, want, "{trailers:?}");
         }
+        // After a newer /Encrypt null, an older trailer with /Encrypt is still parsed and
+        // checked: its malformed /Prev is the answer.
+        let data = chain(&["/Size 1 /Encrypt 9 0 R /Prev (x)", "/Size 1 /Encrypt null"]);
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            Err(malformed("/Prev is not an integer", 9))
+        );
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
         // The overlap check comes first: an older trailer with `/Encrypt` whose string encloses
