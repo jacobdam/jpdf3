@@ -481,16 +481,17 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   its pick, and a reference a required file names for the case at hand; everything else is
   reference. A rule a session type must follow is stated once, in a file that type loads (the
   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
-  files point at it and never restate it. The core keeps §0, §1 and §2 under those numbers;
-  a live reference to a section that moved (TICK §3 to §11) names the file and step, never
-  the TICK section number or a bare `§N` standing for one. Other documents' references to
+  files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
+  b, c, e and f under those numbers; a live reference to a section that moved (TICK §3 to
+  §11) or to a moved §2 rule (d, g, h, i, j, k) names the file and step, never the TICK
+  section number or a bare `§N` standing for one. Other documents' references to
   their own sections are out of scope. Records (journals, pending lessons, retros, audits,
   numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
   sections.
 - **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
 - **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
   of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/` outside `pending/`,
-  N from 3 to 11 in both, the former-section table aside; every `ops/tick/` and
+  N from 3 to 11 or `§2` with a moved rule in both, the former-section table aside; every `ops/tick/` and
   `ops/lessons/` literal in `next-session`, every `Next:` and `Lessons:` path and every
   `lessons` name is an existing file; each type file with lessons of its own has its
   `Lessons:` line first; no `ops/tick/` file, and no `ops/lessons/` file outside `pending/`,

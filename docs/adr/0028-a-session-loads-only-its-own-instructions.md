@@ -92,11 +92,13 @@ the prompt, and would have skipped §1's `owner-todo` check (PR #538 R1.1, R1.2)
    file that mentions the rule points at it and does not restate it. (CLAUDE.md's rules for
    owner interactive sessions, such as filing an issue on the owner's behalf, are addressed to
    sessions that don't run TICK and are not in this invariant's scope.)
-3. **References to moved text name files, not section numbers.** The core keeps §0, §1 and §2
-   under those numbers, so references to them (`§2`, `TICK §0`, `ops/TICK.md §1`) stay valid as
-   they are, from any file. A live reference to a section that moves (§3 to §11) names the file
-   (and a step inside it), e.g. `ops/tick/review.md step 6`, never `TICK §4 step 6` or a bare
-   `§4 step 6` standing for one. Other documents' references to their own sections
+3. **References to moved text name files, not section numbers.** The core keeps §0, §1 and the
+   parts of §2 that stay (its exits and rules a, b, c, e, f) under those numbers and letters, so
+   references to them (`§2`, `TICK §0`, `ops/TICK.md §1`, `§2 rule a`) stay valid as they are,
+   from any file. A live reference to a section that moves (§3 to §11) or to a §2 rule that
+   moves (d, g, h, i, j, k) names the file (and a step inside it), e.g.
+   `ops/tick/review.md step 6`, never `TICK §4 step 6`, `§2 h` or a bare `§4 step 6` standing
+   for one. Other documents' references to their own sections
    (AUTOMATION.md's `§6.1`, say) are not in scope. Steps inside a file are numbered append-only
    (a new step between 2 and 3 is 2a, as TICK already does), so a reference stays valid when
    the file grows. Rule letters a–k stay as names; the core's index says which file holds each.
@@ -144,14 +146,22 @@ command the judge calls (CONTRACT.md §2), the cases where it binds.
 ### Clause 2: stable references (brainstorm step 2)
 ops/TICK.md has 322 `§` signs on 279 lines. About 66 of them cite another document (ADR 0011
 §n, PLAN.md §8, AUTOMATION §n, a spec); the rest, about 250 (a rough count the pass makes
-exact), cite TICK's own sections. Those citing §0, §1 or §2 stay as they are (invariant 3).
-Before any text moves, one pass classifies each that cites §3 to §11:
+exact), cite TICK's own sections. Those citing §0, §1 or a §2 part that stays are left as they
+are (invariant 3). Before any text moves, one pass classifies each reference to §3 to §11 or to
+a §2 rule that moves (d, g, h, i, j, k), bare rule letters ("rule d's track test") included:
 - **context:** the reader only needs to know the other rule exists ("the Planner readies it,
   §9"). It becomes a file reference in the new form and creates no reading duty.
 - **duty:** the reader's session must follow the referenced rule (the Planner filing a design
   ADR's tasks by §8 step 5; §9 cites TICK §8 14 times). The rule moves to a file that every
   session type with the duty loads: the core, a shared file (`review.md`, `record.md`), or a new
   small shared file, never a copy.
+
+Two duty cases are known already: rule d's track test and severity terms, which §0's filing
+rule, the audit and the record step apply, and rule i's Ops queue order, which the Planner
+gates by. The pass keeps each where all its readers load it (the core, unless it finds a
+narrower shared home); if both stay in the core, the core grows by up to 4.7 KB (an `idle`
+session's 26 KB becomes about 30 KB) and worker.md shrinks by as much, so a worker's total
+doesn't change.
 
 The pass is done inside the single file first, so the split itself is a move.
 
@@ -178,14 +188,15 @@ apply.
 Who loads what:
 - `cargo xtask next-session` already names the section to read in each brief (`ops/TICK.md §8`,
   `§9`, `§10`, `§11`, `§6`, `§7`, `§8 step 5`, `§2 rule a`). Those strings become the file
-  names in place, with no list reordered (`§2 rule a` becomes `ops/TICK.md rule a`, the core;
-  `§8 step 5` becomes `ops/tick/design-technical.md step 5`). Picks that name no section today
+  names in place, with no list reordered (`§8 step 5` becomes
+  `ops/tick/design-technical.md step 5`; `ops/TICK.md §2 rule a` stays, since rule a stays in
+  the core). Picks that name no section today
   get their session type's file added: `worker ready` and the other worker work picks
   `ops/tick/worker.md`; `worker own-pr` and `worker owner-routed` the file of the type of the PR
   or issue they work. A `design`-labeled PR is a Design: product PR when its linked issue is
-  labeled `design-product` or, with no linked issue, when it changes `docs/PRODUCT.md`
-  (`ops/tick/design-product.md`), else a design ADR PR (`ops/tick/design-technical.md`); a
-  worker issue's or PR's is `ops/tick/worker.md`. `worker design-window` keeps its
+  labeled `design-product` (`ops/tick/design-product.md`), else a design ADR PR
+  (`ops/tick/design-technical.md`); one with no linked issue gets both design files, since
+  `next-session` reads no PR's changed files. A worker issue's or PR's is `ops/tick/worker.md`. `worker design-window` keeps its
   design-technical file and `worker owner-repeat` the core's rule a: a `worker` first line
   doesn't always mean a worker session.
   The brief is the routing table; the core doesn't repeat it.
@@ -244,11 +255,12 @@ needs them instead:
 2. **a lint or gate:** a check inside `cargo xtask ci` (xtask is not protected and CI already
    runs it, so no `ops/proposals/` file), landing in task 2, after task 1 has rewritten every
    live reference to a moved section, failing on:
-   - a `TICK §N` or `TICK.md §N` reference with N from 3 to 11 in any tracked live file (every
+   - a `TICK §N` or `TICK.md §N` reference with N from 3 to 11, or to `§2` followed by a moved
+     rule (`d`, `g`, `h`, `i`, `j` or `k`, with or without `rule`), in any tracked live file (every
      file that is not a record as the invariant lists them; xtask sources and tests, specs,
      templates, docs/PRINCIPLES.md, docs/PRODUCT.md and ops/QUEUE.md included);
    - in an instruction file (ops/TICK.md, `ops/tick/`, `ops/lessons/` other than `pending/`), a
-     bare `§N` with N from 3 to 11: one whose run (consecutive `§N` items joined by `,`, `and`,
+     bare `§N` with N from 3 to 11, or a bare `§2` followed by a moved rule: one whose run (consecutive `§N` items joined by `,`, `and`,
      `or`, `'s`, as in `PLAN.md §1 and §4` or `ADR 0012 §3's and §4's`) doesn't start with the
      name of another document (ADR NNNN, PLAN, AUTOMATION, CONTRACT, CONSTITUTION or a file
      name). A reference to another document that words break out of its run (`ADR 0011 §5's
@@ -279,10 +291,12 @@ classification that matters, so that one rests on review.
 - **The move is a move.** For each task, the sorted non-blank lines of the files it creates
   plus what remains of the file it splits (ops/TICK.md in task 1, ops/LESSONS.md in task 2)
   equal those of the split file before the move, except for lines listed in the PR body (the
-  index, `Next:` and `Lessons:` lines, the fallback paragraph's file names, rewritten
-  references). Task 1 runs it on its split commit (d) against its reference-pass commit (c), so
-  the pass's own rewrites are not moves and count as non-move lines. The PR body shows the
-  command, its output and the non-move count (Tasks, owner ruling).
+  changes to the index, `Next:` and `Lessons:` lines, the fallback paragraph's file names,
+  rewritten references). Task 1 runs it on its split commit (d) against its reference-pass
+  commit (c), and counts non-move lines per commit: (d)'s added lines less (d)'s verified
+  moves, plus every other commit's added lines in full (the reference pass and the tables it
+  adds included). The PR body shows the command, its output and that count (Tasks, owner
+  ruling).
 - **The brief routes every pick.** `xtask/tests/next_session.rs` already pins the `Load:` list of
   each pick; its expectations change from `ops/TICK.md §N` to the files, and one new test holds
   a table from each pick fixture to the session type file its `Load:` list must contain (not
@@ -293,7 +307,8 @@ classification that matters, so that one rests on review.
   own-pr` and `worker owner-routed` one row per type of PR or issue they can work, `planner …` →
   planner.md, `owner-feed` → owner-feed.md, and so on; `idle` → none.
 - **Cost moves.** The first retro after task 1 compares median tokens per session type with
-  task 1's baseline. Expected, as an estimate to be checked: an `idle` session's prompt drops
+  task 1's baseline, reading the logs by hand as retro 0003 did: the `cargo xtask metrics`
+  report (Enforcement 3) comes with task 2. Expected, as an estimate to be checked: an `idle` session's prompt drops
   from about 142 KB to 26 KB, roughly half of its 169 k median; a worker's carries 35 KB instead
   of 142 KB until it reaches review.
 
@@ -308,6 +323,9 @@ classification that matters, so that one rests on review.
   live file other than the instruction files, or a TICK section joined into another document's
   run (`ADR 0011 §2 and §8` meaning TICK §8): the lint matches only `TICK §N`, `TICK.md §N` and,
   in the instruction files, runs that start bare;
+- a moved section whose lines are reordered, or split between two files: the move check
+  compares sorted lines. The reviewer reads the split commit with `git diff --color-moved`,
+  where a moved block that was broken up shows;
 - a `Load:` path assembled at run time from pieces (`format!`), which the literal scan doesn't
   see; the routing test catches it only for the picks its table covers;
 - a wrong extra file that exists: the routing test checks that the type's file is in the list,
@@ -333,7 +351,7 @@ most recent large TICK edit).
 tasks, lines that a verified move adds don't count toward ops/TICK.md §0's 1500-added-line
 limit. A line is a verified move when the move check (Verification) shows it in the old text:
 the PR body gives the command and its output, and counts the added lines it leaves (the
-non-move lines), which must stay ≤ 1500. Everything else in §0's sizing rule is unchanged.
+non-move lines, per commit as Verification says), which must stay ≤ 1500. Everything else in §0's sizing rule is unchanged.
 
 | # | Task (one issue, one PR, ≤ 1500 non-move added lines) | Depends on |
 |---|---|---|
@@ -363,16 +381,17 @@ New entry P17 in docs/PRINCIPLES.md, added by this PR and quoted in full:
 >   its pick, and a reference a required file names for the case at hand; everything else is
 >   reference. A rule a session type must follow is stated once, in a file that type loads (the
 >   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
->   files point at it and never restate it. The core keeps §0, §1 and §2 under those numbers;
->   a live reference to a section that moved (TICK §3 to §11) names the file and step, never
->   the TICK section number or a bare `§N` standing for one. Other documents' references to
+>   files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
+>   b, c, e and f under those numbers; a live reference to a section that moved (TICK §3 to
+>   §11) or to a moved §2 rule (d, g, h, i, j, k) names the file and step, never the TICK
+>   section number or a bare `§N` standing for one. Other documents' references to
 >   their own sections are out of scope. Records (journals, pending lessons, retros, audits,
 >   numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
 >   sections.
 > - **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
 > - **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
 >   of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/` outside `pending/`,
->   N from 3 to 11 in both, the former-section table aside; every `ops/tick/` and
+>   N from 3 to 11 or `§2` with a moved rule in both, the former-section table aside; every `ops/tick/` and
 >   `ops/lessons/` literal in `next-session`, every `Next:` and `Lessons:` path and every
 >   `lessons` name is an existing file; each type file with lessons of its own has its
 >   `Lessons:` line first; no `ops/tick/` file, and no `ops/lessons/` file outside `pending/`,
