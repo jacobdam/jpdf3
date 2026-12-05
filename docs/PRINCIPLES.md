@@ -473,3 +473,24 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
   `xtask/src/next_session/`, `xtask/src/issue_lint.rs`, `specs/tooling/next-session.md`,
   `specs/tooling/issue-lint.md`, `docs/adr/0009-security-severity-and-release-gates.md`.
+
+## P17. A session loads its own instructions; each rule lives in one file its readers load
+- **Invariant:** an autonomous session's required reading is the core (`ops/TICK.md`, the
+  driver's prompt), CONSTITUTION.md, its brief's `Load:` list, the `Next:` files those name,
+  and the lesson files for its pick; everything else is reference. A rule a session type must
+  follow is stated once, in a file that type loads (the core, its `ops/tick/` file, a shared
+  file it reaches by `Next:`, or a lesson file its brief names); other files point at it and
+  never restate it. A live reference names the file and step, never a TICK section number;
+  records (journals, retros, audits, ADRs) keep theirs and resolve through the core's table of
+  former sections.
+- **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
+- **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; every
+  `Load:`, `Next:` and `lessons` name is an existing file; no `ops/tick/` file is unreachable;
+  ADR 0028 tasks 3a and 4b); `xtask/tests/next_session.rs` (each pick's `Load:` list starts with
+  its session type's file); `cargo xtask metrics` reports instruction bytes and median tokens
+  per session type for the retro. Whether a moved rule's readers load it is reviewer vigilance.
+- **Reviewers check:** a new or moved rule is in a file every session type that must follow it
+  loads (the PR names the types); no rule is restated in a second file; a new session type has
+  its own file and a `Load:` line; a new `area:` has a `lessons` key.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `ops/LESSONS.md`, `CLAUDE.md`,
+  `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`, `xtask/src/next_session/`.
