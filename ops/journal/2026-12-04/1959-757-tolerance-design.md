@@ -1,0 +1,9 @@
+## 19:59 UTC #757 / PR #758 Design: a tolerance accepts a closed set of shapes, measured on all its neighbors
+- Session: design-technical needs-design #756
+- Picked: step 6 (Design: technical, ops/TICK.md §8) because PR #756 (#571, stream objects) was escalated after its round-5 final check reported R5.1 (a tab or form feed followed by more white space after `stream`).
+- Did: chose output 2. Probed qpdf 12.4.2 and mutool 1.28.6 on every white-space sequence between `stream` and the data: PR #756 accepted 48 of the 259 Table 1 sequences on which the engines split. Filed design issue #757 (`Designed in: #571`), opened PR #758 with ADR 0025 (a tolerance is an exact pattern; its evidence is both engines' readings on its whole neighborhood, with byte classes from a 256-value sweep; admit only where the engines agree, plus PR #756 item 5's framing exception; a table-driven test reads the committed engine table) and P14 in docs/PRINCIPLES.md (P13 is taken by PR #659). Point 5 fixes #571's start rule: `SP*` then CR LF, LF, CR, HT or FF not followed by HT/LF/VT/FF/CR/SP, or SP+ VT under the same guard (matches the engines on 2,801 sequences and a 2048-input sweep). Closed PR #756 unmerged and #571 as folded into #757. Removed the merged t/569-hasher worktree.
+- Result: 4 review rounds and a final check. The final check approved and reported one nit (R5.1, a line wrap), which by §4 step 6 escalates; #757 carries `Designed in: #571`, so the design step is spent: `ai-review` failure on the head, #757 labeled `blocked` and `owner-todo`, ledgers on #757, waiting on the owner.
+- Cost: about 55% of the context; review rounds 4/4 plus the final check; regraded 0, overturned 0; deferred: none.
+- Codex: skipped (no `crates/` or `tools/` path).
+- Lesson: in ops/lessons/pending/2026-12-04-1959-757-tolerance-design.md.
+- Ignored: none.
