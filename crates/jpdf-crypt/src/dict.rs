@@ -42,6 +42,7 @@ pub struct Scheme {
 /// Reads and validates `encrypt`. Every value it reads must be direct: the caller resolves
 /// references first (ADR 0022 point 5, task 1), so one left here is `Unsupported`.
 pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
+    bounded(encrypt)?;
     match encrypt.get(b"Filter") {
         None => return Err(CryptError::Malformed("/Filter missing")),
         Some(Object::Name(n)) if n.as_slice() == b"Standard" => {}
@@ -89,16 +90,12 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         4 => 16,
         _ => 5,
     };
+    // Any integer, read by its low 32 bits (two's complement): -4, 4294967292 and 8589934588
+    // are the same flags, as qpdf 12.4.2 and mutool 1.28.6 both read them (P14; the probe is
+    // in specs/core/security-handler.md item 3).
     let permissions = match int(encrypt, b"P")? {
         None => return Err(CryptError::Malformed("/P missing")),
-        Some(p) => u32::try_from(p)
-            .ok()
-            .or_else(|| {
-                i32::try_from(p)
-                    .ok()
-                    .map(|p| u32::from_ne_bytes(p.to_ne_bytes()))
-            })
-            .ok_or(CryptError::Malformed("/P outside 32 bits"))?,
+        Some(p) => u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
     };
     let owner = field32(encrypt, b"O", "/O missing", "/O not 32 bytes")?;
     let user = field32(encrypt, b"U", "/U missing", "/U not 32 bytes")?;
@@ -130,6 +127,24 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         owner,
         user,
     })
+}
+
+/// The most entries the encryption dictionary, its `/CF` and a `/CF` entry it uses may have
+/// (12 keys are defined for the first, a few for the others). Checked before any lookup, so
+/// the lookups are bounded work whatever the caller built.
+pub const MAX_DICT_ENTRIES: usize = 64;
+
+/// The longest crypt filter name looked up in `/CF` (the 127-byte name limit of ISO 32000-2
+/// Annex C).
+const MAX_NAME_BYTES: usize = 127;
+
+fn bounded(d: &Dict) -> Result<(), CryptError> {
+    if d.0.len() > MAX_DICT_ENTRIES {
+        return Err(CryptError::Malformed(
+            "dictionary with more than 64 entries",
+        ));
+    }
+    Ok(())
 }
 
 /// A reference where a direct value was read is `Unsupported` (the caller resolves them);
@@ -177,14 +192,19 @@ fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
     if name == b"Identity" {
         return Ok(CryptFilter::Identity);
     }
+    if name.len() > MAX_NAME_BYTES {
+        return Err(CryptError::Malformed(
+            "crypt filter name longer than 127 bytes",
+        ));
+    }
     let cf = match d.get(b"CF") {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
-        Some(Object::Dict(cf)) => cf,
+        Some(Object::Dict(cf)) => bounded(cf).map(|()| cf)?,
         Some(v) => return Err(not_a(v, "/CF is not a dictionary")),
     };
     let entry = match cf.get(name) {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
-        Some(Object::Dict(e)) => e,
+        Some(Object::Dict(e)) => bounded(e).map(|()| e)?,
         Some(v) => return Err(not_a(v, "a /CF entry is not a dictionary")),
     };
     let filter = match entry.get(b"CFM") {

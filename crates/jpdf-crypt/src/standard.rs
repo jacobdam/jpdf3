@@ -77,7 +77,7 @@ impl fmt::Debug for StandardHandler {
 /// Work is bounded whatever the dictionary holds (point 11): at most two candidates, each
 /// checked as user password (52 MD5 runs and 20 RC4 passes for revisions 3 and 4, 1 and 1 for
 /// revision 2) and as owner password (51 more MD5 runs and 20 RC4 passes, 1 and 1, then a user
-/// check; all of it twice for a key shorter than 16 bytes, one run per reading of Algorithm 3).
+/// check).
 pub fn unlock(
     encrypt: &Dict,
     first_id: &[u8],
@@ -125,7 +125,7 @@ pub fn unlock(
 }
 
 /// Algorithm 2 step (a): the first 32 bytes of the candidate followed by `PAD`.
-fn pad(c: &Candidate) -> Block {
+pub(crate) fn pad(c: &Candidate) -> Block {
     let p = c.as_slice();
     let mut buf = [0u8; 32];
     for (i, slot) in buf.iter_mut().enumerate() {
@@ -216,33 +216,16 @@ impl Ctx<'_> {
     }
 
     /// Algorithm 7: the RC4 key of Algorithm 3 steps (a) to (d) from the owner candidate
-    /// decrypts `/O` into the user password, which Algorithm 6 then checks. Step (c) runs its 50
-    /// MD5 runs over the whole previous digest, as ISO 32000-2 writes it; for a key shorter than
-    /// 16 bytes, where qpdf and mutool run them over its first n bytes instead, that reading is
-    /// tried second (the two agree for 16-byte keys). So an owner check is at most two
-    /// derivations (ADR 0022 point 11).
+    /// decrypts `/O` into the user password, which Algorithm 6 then checks. Step (c)'s 50 MD5
+    /// runs hash the first n bytes of each digest, as qpdf 12.4.2 and mutool 1.28.6 both read
+    /// it (P14); ISO 32000-2's text hashes the whole digest, which is the same bytes for a
+    /// 16-byte key and differs only for a shorter one (specs/core/security-handler.md item 7).
     fn check_owner(&self, candidate: &Candidate) -> Result<Option<FileKey>, CryptError> {
-        let s = self.scheme;
-        if let Some(key) = self.check_owner_reading(candidate, 16)? {
-            return Ok(Some(key));
-        }
-        if s.revision >= 3 && s.key_len < 16 {
-            return self.check_owner_reading(candidate, s.key_len);
-        }
-        Ok(None)
-    }
-
-    /// One reading of Algorithm 7: step (c) of Algorithm 3 hashes the first `rehash` bytes.
-    fn check_owner_reading(
-        &self,
-        candidate: &Candidate,
-        rehash: usize,
-    ) -> Result<Option<FileKey>, CryptError> {
         let s = self.scheme;
         let mut d = self.md5(&[pad(candidate).as_slice()])?;
         if s.revision >= 3 {
             for _ in 0..50 {
-                d = self.md5(&[d.prefix(rehash)])?;
+                d = self.md5(&[d.prefix(s.key_len)])?;
             }
         }
         let key: FileKey = Secret::from_prefix(d.prefix(s.key_len));

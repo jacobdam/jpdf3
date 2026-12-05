@@ -16,7 +16,7 @@ mod standard;
 #[cfg(test)]
 mod tests;
 
-pub use dict::{CryptFilter, Scheme};
+pub use dict::{CryptFilter, MAX_DICT_ENTRIES, Scheme};
 pub use error::CryptError;
 pub use password::MAX_PASSWORD_INPUT_BYTES;
 pub use standard::{MAX_ID_BYTES, StandardHandler, Unlock, unlock};
