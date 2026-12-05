@@ -46,19 +46,21 @@ tokenizer, `shlex.split`).
 `path` input (default: the working directory), for Glob joined with the directories its
 `pattern` names before the first wildcard (`*`, `?`, `[`, `{`; an absolute or `~` pattern
 replaces the path; a non-string input is read through `str()`). Roots are compared in one
-form, `_canon`: symlinks resolved, a leading `/System/Volumes/Data` (the macOS data-volume
-firmlink) dropped, and lower-cased, since the home volume is case-insensitive (on a
-case-sensitive volume this only blocks more). It blocks:
+form, `_canon`: symlinks resolved, lower-cased (the home and system volumes are
+case-insensitive; on a case-sensitive volume this only blocks more), and then a leading
+`/system/volumes/data` (the macOS data-volume firmlink, in any case) dropped. It blocks:
 - a root that is a credential directory, lies inside one, or contains one (`~` and `/` too,
   since a recursive search from there reaches them); the credential directories go through
   `_canon` too, so a symlinked `~/.ssh` is matched at its target;
 - for Grep, a root at or inside `ops/judge/corpus` (the directory, the sealed manifest, any
   spelling of their case);
-- for Grep, a root that contains a corpus directory (the working tree's, found from the
-  session's directory up to its `.git`, or an `ops/judge/corpus` right under the root, as in
-  another clone) when the `glob` input contains `exam` or matches the manifest's name or path
-  (Python `fnmatch`). A Grep whose root holds no corpus (`crates/`, `tools/`) gets no `glob`
-  test, so `*.tsv` under `tools/arlington/` and `*example*.rs` under `crates/` pass.
+- for Grep, a root that contains a corpus directory when the `glob` input contains `exam` or
+  matches the manifest's name or path (Python `fnmatch`). A corpus directory is the working
+  tree's (found from the session's directory up to its `.git`; none when no `.git` is above
+  it), or an existing directory at `<root>/ops/judge/corpus`, `<root>/judge/corpus` or
+  `<root>/corpus` whose path ends in `ops/judge/corpus` (another checkout's root, `ops/` or
+  `ops/judge/`, such as the main checkout seen from a worktree). A Grep whose root holds no
+  corpus (`crates/`, `tools/`) gets no `glob` test, so `*.tsv` under `tools/arlington/` and `*example*.rs` under `crates/` pass.
 
 A Glob lists names only, so it gets the credential check and not the manifest one.
 
@@ -81,7 +83,10 @@ the matcher sends them).
   not `exam`) also passes. Owner test plan step 4 below checks what the deny rule does. The
   other way round, a `glob` that can select the manifest blocks a Grep from an ancestor of the
   corpus even when the session wanted other files: `*` or `*.tsv` from the repo root or
-  `ops/`. Narrow the `path` (`tools/arlington/`) or leave the `glob` out.
+  `ops/`. Narrow the `path` (`tools/arlington/`) or leave the `glob` out. And a root two or
+  more levels above another checkout's root (a parent of several clones, say), when the
+  session's own tree isn't under it, gets no `glob` test: the guard looks for a corpus only
+  in the session's tree and at the three places right under the root.
 - Credential and corpus roots are compared lower-cased: on a case-sensitive volume a directory
   named `~/.SSH` or `OPS/JUDGE/CORPUS` that isn't the real one is blocked too.
 - Running time: the `-R`/`--repo` regex (`\bgh\s[^;&|]*?(?:\s-R|--repo)`) is quadratic on a
@@ -92,9 +97,10 @@ the matcher sends them).
 
 ## Test plan
 The owner's signed commit applies both diffs, then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 294/294 passed`
-   (233 on main today plus 61 new cases: 20 Bash and 41 Grep and Glob, 4 of those in a temp
-   tree with symlinks, where `HOME` points for those cases only).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 302/302 passed`
+   (233 on main today plus 69 new cases: 20 Bash and 49 Grep and Glob, 9 of those in a temp
+   tree with symlinks, a clone and a directory with no `.git` above it, where `HOME` points
+   for those cases only).
 2. `cargo xtask protected-tests` passes (its `rust-lexer-strip-guard` and `guard-reactions`
    entries test the guard; the change touches neither the Rust lexer nor the reaction pattern).
 3. In a session started after the commit: a Grep with `path` `~/.ssh` and a Glob with pattern
@@ -106,9 +112,9 @@ The owner's signed commit applies both diffs, then:
 How it was checked before proposing: a scratch copy of the guard in its own `git init` tree
 under `target/scratch/`, with `ops/judge/protected.txt` copied and committed (the self-test
 resolves protected paths from the git root and refuses commits while a protected file is
-modified). Baseline 233/233; patched 294/294 under `/usr/bin/python3` (3.9.6) and
+modified). Baseline 233/233; patched 302/302 under `/usr/bin/python3` (3.9.6) and
 python3.12. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` passes
-(no entry fails on purpose). Twenty-nine hand mutants of the patch, each committed in the
+(no entry fails on purpose). Thirty-six hand mutants of the patch, each committed in the
 scratch tree before its self-test run, all fail it: the raw view alone; the flat view alone
 (the new case `echo a'gh repo delete x'` is matched by the raw view only); the flat view
 keeping backslashes, single quotes, double quotes or backslash-newlines (four mutants); no
@@ -116,10 +122,16 @@ keeping backslashes, single quotes, double quotes or backslash-newlines (four mu
 without its `/` boundary (`~/.ss` and `~/.sshx` cases); Glob ignoring its pattern's
 directories or not expanding `~`; no `str()` on `path` or on `pattern` (two mutants); the
 manifest checks on Glob instead of Grep; `_canon` without `realpath`, without the firmlink
-strip or without lower-casing; the root or the credential directory compared without
-`_canon` (the temp tree's link and symlinked `~/.ssh` cases); no in-corpus root test; the
-corpus-containment test without the working tree's corpus, without the corpus right under the
-root, or replaced by always-true (the `tools/` and `crates/` cases); the `glob` not
+strip, without lower-casing, or stripping the prefix before lower-casing (the lower-case
+`/system/volumes/data` cases); the root or the credential directory compared without
+`_canon` (the temp tree's link and symlinked `~/.ssh` cases); no in-corpus root test, or one
+that matches only the directory itself (a root below it); the corpus-containment test
+without the working tree's corpus, without the corpus under the root, or replaced by
+always-true (the `tools/` and `crates/` cases); the places under the root without
+`judge/corpus` or without `corpus` (the clone's `ops/judge` and `ops` cases), or without the
+`ops/judge/corpus` ending (a `data/corpus` directory); `_git_root` without its walk (a session
+in `crates/` searching `../ops`) or returning the session's directory when no `.git` is
+above it (a `*.tsv` Grep in such a directory, allowed); the `glob` not
 lower-cased; and each of the three `glob` tests (`exam` substring, `fnmatch` on the name,
 `fnmatch` on the path). A harness bug found on the way: without the commit, every mutant
 failed the self-test's three `git commit` cases (the modified guard is an uncommitted
@@ -138,7 +150,7 @@ protected file), so four survivors first looked killed; the cases for them were 
   each input it reads. A guard exception fails open as today (exit 1). The only slower part is
   the pre-existing quadratic regex, run twice.
 - **What broken guard still passes the self-test:** one that blocks more (any extra view, a
-  stricter path test) passes. Each of the 29 mutants above, which drop or weaken one test,
+  stricter path test) passes. Each of the 36 mutants above, which drop or weaken one test,
   fails it; a weakening that none of them names may still pass.
 
 ## Risk if not applied

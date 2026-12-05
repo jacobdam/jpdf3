@@ -16,7 +16,7 @@
  import time
  
  REPO = "jacobdam/jpdf3"
-@@ -314,6 +317,58 @@
+@@ -314,6 +317,61 @@
      if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
          return False
      return p == base or p.startswith(base + os.sep)
@@ -31,18 +31,19 @@
 +def _canon(p):
 +    """A path to compare: symlinks resolved, the macOS data-volume firmlink prefix dropped, and
 +    lower-cased (the home volume is case-insensitive; on a case-sensitive one it only blocks more)."""
-+    p = os.path.realpath(os.path.normpath(p))
-+    if p.startswith("/System/Volumes/Data/"):
-+        p = p[len("/System/Volumes/Data"):]
-+    return p.lower()
++    p = os.path.realpath(os.path.normpath(p)).lower()
++    if p.startswith("/system/volumes/data/"):
++        p = p[len("/system/volumes/data"):]
++    return p
 +
 +
 +def _git_root(d):
-+    """The nearest directory at or above d holding a .git entry (a worktree's file counts), or d."""
++    """The nearest directory at or above d holding a .git entry (a worktree's file counts), or
++    None."""
 +    p = d
 +    while not os.path.exists(os.path.join(p, ".git")):
 +        if os.path.dirname(p) == p:
-+            return d
++            return None
 +        p = os.path.dirname(p)
 +    return p
 +
@@ -52,8 +53,8 @@
 +    directories its pattern names before the first wildcard (an absolute or ~ pattern replaces
 +    it). Block a root that is, lies inside or contains a credential directory (so ~ and / too),
 +    and a Grep of the sealed corpus: a root at or inside ops/judge/corpus, or a root that
-+    contains it (the working tree's, or one right under the root) with a `glob` that can select
-+    the manifest."""
++    contains one (the working tree's, or one at <root>/ops/judge/corpus, <root>/judge/corpus or
++    <root>/corpus, as in another checkout) with a `glob` that can select the manifest."""
 +    real = os.path.join(cwd, os.path.expanduser(str(ti.get("path") or ".")))
 +    if tool == "Glob":
 +        pat = os.path.expanduser(str(ti.get("pattern") or ""))
@@ -67,15 +68,17 @@
 +    if tool == "Grep":
 +        if "/ops/judge/corpus/" in root + "/":
 +            raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-+        corpus = _canon(os.path.join(_git_root(cwd), "ops/judge/corpus"))
-+        if _overlaps(root, corpus) or os.path.isdir(os.path.join(real, "ops/judge/corpus")):
++        near = [os.path.join(real, s) for s in ("ops/judge/corpus", "judge/corpus", "corpus")]
++        holds = any(os.path.isdir(p) and _canon(p).endswith("/ops/judge/corpus") for p in near)
++        git = _git_root(cwd)
++        if holds or (git is not None and _overlaps(root, _canon(os.path.join(git, "ops/judge/corpus")))):
 +            g = str(ti.get("glob") or "").lower()
 +            if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
 +                raise Block("the exam corpus is sealed (CONSTITUTION 13)")
  
  
  def check_write_path(path, cwd):
-@@ -543,8 +598,17 @@
+@@ -543,8 +601,17 @@
      return out
  
  
@@ -95,7 +98,7 @@
      low = c.lower()
      if "exam.tsv" in low:
          raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -554,19 +618,6 @@
+@@ -554,19 +621,6 @@
          raise Block("credential commands are not allowed")
      if re.search(r"(api|uploads)\.github\.com", low):
          raise Block("call GitHub only through `gh` (no direct API URLs)")
@@ -115,7 +118,7 @@
      if re.search(r"\bosascript\b", low) and re.search(r"keystroke|key code|do script|system events", low):
          raise Block("scripting keystrokes into other apps is not allowed")
      if re.search(r"\bsecurity\s+(find-|dump-keychain|export)", c):
-@@ -609,6 +660,29 @@
+@@ -609,6 +663,29 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
@@ -145,7 +148,7 @@
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
      for seg in _SEGMENT_SPLIT.split(cmd):
-@@ -810,6 +884,8 @@
+@@ -810,6 +887,8 @@
          return
      if tool == "Bash":
          check_bash(ti.get("command", ""), cwd)
@@ -154,7 +157,7 @@
  
  
  def main():
-@@ -1035,6 +1111,65 @@
+@@ -1035,6 +1114,68 @@
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
@@ -208,7 +211,10 @@
 +        ("Glob", {"pattern": "~/.SSH/*"}, True),
 +        ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.join(HOME, ".ssh")}, True),
 +        ("Glob", {"pattern": "/System/Volumes/Data" + os.path.join(HOME, ".config/gh/*")}, True),
++        ("Grep", {"pattern": "x", "path": "/system/volumes/data" + os.path.join(HOME, ".ssh")}, True),
++        ("Glob", {"pattern": "/system/volumes/data" + os.path.join(HOME, ".ssh/*")}, True),
 +        ("Grep", {"pattern": "x", "path": R("ops/judge/CORPUS")}, True),
++        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus/sub")}, True),
 +        ("Grep", {"pattern": "x", "glob": "EXAM.tsv"}, True),
 +        ("Grep", {"pattern": "x", "glob": "*"}, True),  # from an ancestor of the corpus: may select it
 +        ("Grep", {"pattern": "x", "path": R("tools/arlington/data/tsv"), "glob": "*.tsv"}, False),
@@ -220,7 +226,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1046,6 +1181,33 @@
+@@ -1046,6 +1187,43 @@
          if blocked != should:
              failures += 1
              print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
@@ -234,14 +240,24 @@
 +        os.symlink(os.path.join(tmp, ".ssh"), os.path.join(tmp, "link"))
 +        os.makedirs(os.path.join(tmp, "clone", "ops", "judge", "corpus"))
 +        globals()["HOME"] = tmp
-+        for tool, ti, should in [
-+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "real")}, True),
-+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "link")}, True),
-+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "clone"), "glob": "*.tsv"}, True),
-+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "clone", "ops", "x"), "glob": "*.tsv"}, False)]:
++        os.makedirs(os.path.join(tmp, "nogit", "sub"))
++        os.makedirs(os.path.join(tmp, "data", "corpus"))
++        clone = os.path.join(tmp, "clone")
++        for tool, ti, should, cwd in [
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "real")}, True, root),
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "link")}, True, root),
++                ("Grep", {"pattern": "x", "path": clone, "glob": "*.tsv"}, True, root),
++                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops"), "glob": "*"}, True, root),
++                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops", "judge"), "glob": "*"}, True, root),
++                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops", "x"), "glob": "*.tsv"}, False, root),
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "data"), "glob": "*.tsv"}, False, root),
++                # the working tree's corpus, found from a subdirectory of the tree up to its .git
++                ("Grep", {"pattern": "x", "path": "../ops", "glob": "*.tsv"}, True, os.path.join(root, "crates")),
++                # no git tree above the session's directory: no working-tree corpus to protect
++                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub"))]:
 +            cases.append((tool, ti, should))
 +            try:
-+                check({"tool_name": tool, "tool_input": ti, "cwd": root})
++                check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
 +                blocked = False
 +            except Block:
 +                blocked = True
