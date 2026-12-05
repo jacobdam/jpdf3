@@ -101,8 +101,9 @@ impl<'a> XrefDocument<'a> {
             // document, so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo
             // read it (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a
             // null is no entry. Anywhere else a lone null is no entry and decides nothing: in an
-            // older trailer, or without that `/Root`, the engines split or may (a duplicate key:
-            // they keep the last entry, this reader the first).
+            // older trailer the newer ones have no `/Encrypt`, which leaves the answer to the
+            // older trailers (#869); without that `/Root` the engines split, or, for a
+            // duplicate `/Root`, keep the last entry where this reader keeps the first (#739).
             if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
                 if section_trailer.get(b"Encrypt").is_some() {
                     return Err(SyntaxError::Unsupported("encrypted documents"));
@@ -1442,7 +1443,8 @@ mod tests {
     /// the older trailers, since an update can't show that the older revisions' objects are not
     /// encrypted; a lone `/Encrypt null` in the newest trailer, with exactly one `/Root` key whose
     /// value is a reference, makes the document unencrypted, and older trailers' `/Encrypt` are
-    /// not read; in an older trailer or without that `/Root` it decides nothing (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
+    /// not read; in an older trailer or without that `/Root` it decides nothing
+    /// (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
     /// once its section has parsed and passed the overlap check, so an error met first (a limit,
     /// a malformed or overlapping section) is the answer instead.
     #[test]

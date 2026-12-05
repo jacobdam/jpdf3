@@ -131,11 +131,16 @@ scheme), and the one place where the decryption rule is applied.
    key and its value is a reference, makes the document unencrypted, and no older trailer's
    `/Encrypt` is read (#861, the owner's ruling on #842, option 1). That is a lenient read,
    not §7.3.7's: by §7.3.7 a null is no entry. qpdf, mutool and pdfinfo read `/Encrypt` from
-   the newest trailer only when it has such a `/Root`, and CONSTITUTION 17 follows them; their
-   table is crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4).
-   Anywhere else a lone null is no entry and decides nothing: in an older trailer, or without
-   that `/Root` (absent, null, not a reference, the key twice), where the engines split (qpdf
-   and mutool find no `/Root` or another one, pdfinfo reads an older `/Encrypt`). In a rebuilt
+   the newest trailer only when it has a `/Root` reference (for them the last entry of the
+   key), and CONSTITUTION 17 follows them; their table is
+   crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4). Anywhere else a
+   lone null is no entry and decides nothing. In an older trailer, the newer ones have no
+   `/Encrypt` key, which leaves the answer to the older trailers (#869, though with the newest
+   trailer's own `/Root` reference the engines open such a file unencrypted). Without that
+   `/Root` (absent, null, not a reference, `/Root 1 0 R /Root null`) the engines split (qpdf
+   and mutool find no `/Root`, pdfinfo reads an older `/Encrypt`); with
+   `/Root null /Root 1 0 R` they read the last entry, a reference, but this reader keeps the
+   first (#739), so it refuses on the safe side. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.
    The objects of older revisions are then read as they are written, undecrypted, as those

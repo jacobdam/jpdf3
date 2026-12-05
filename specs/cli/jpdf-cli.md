@@ -50,10 +50,14 @@ After validation every command except `info` exits **3** (not implemented) witho
   undecrypted. This is a lenient read that follows qpdf, mutool and pdfinfo (CONSTITUTION 17;
   the engine table under Security): with the update's one `/Root` reference, all three read
   `/Encrypt` from the newest trailer only. It departs from §7.3.7, by which a null is no
-  entry. Anywhere else a lone null is no entry, as §7.3.7 says, and decides nothing: in an
-  older trailer, or in a newest trailer whose `/Root` is absent, null, not a reference or a
-  duplicate key, where the engines split (qpdf and mutool find no `/Root` or another one,
-  and pdfinfo reads an older `/Encrypt`). A trailer without the key leaves the answer to the
+  entry. Anywhere else a lone null is no entry, as §7.3.7 says, and decides nothing. In an
+  older trailer, the newer trailers have no `/Encrypt` key, so this is #869's case below: with
+  the newest trailer's own `/Root` reference the engines open the file unencrypted, and the
+  reader still reads the older trailers. In a newest trailer whose `/Root` is absent, null,
+  not a reference or `/Root 1 0 R /Root null`, the engines split (qpdf and mutool find no
+  `/Root`, and pdfinfo reads an older `/Encrypt`). In one with `/Root null /Root 1 0 R`, the
+  engines keep the last entry and read it as the `/Root 1 0 R` case, but the reader keeps the
+  first (#739), so the null decides nothing there either: a refusal on the safe side. A trailer without the key leaves the answer to the
   older trailers: an update's trailer without `/Encrypt` can't show that the older revisions'
   objects are not encrypted, so it doesn't make the file unencrypted (#559 item 15; ADR 0022
   point 5 reads it the same way), though with its own `/Root` reference the three engines
@@ -433,7 +437,9 @@ Self-check (#77):
   a reference to a missing object, not resolved, above; an update with
   `/Encrypt null /Encrypt null` or `/Encrypt 9 0 R /Encrypt null`, where the engines keep the
   last entry and the reader the first, #739). Two revisions with any other `/Root`: the
-  engines split on nearly every file, and the reader opens only the 20 whose older trailer
+  engines split on nearly every file with `/Root` absent, null, a string or
+  `/Root 1 0 R /Root null`, and read `/Root null /Root 1 0 R` as one reference, which the
+  reader doesn't (#739); for all five the reader opens only the 20 whose older trailer
   and update each have no `/Encrypt` key or a lone null, taking `/Root` from the first
   reference it finds (#78). Three revisions: every file the reader opens with the newest
   `/Root` one reference, all three engines open unencrypted; the counts of files opened are
