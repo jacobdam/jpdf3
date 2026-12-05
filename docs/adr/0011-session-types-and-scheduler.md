@@ -294,7 +294,13 @@ records).
   to post one untagged comment on the issue (any text). The scheduler picks it then,
   because `ops/driver/owner-issues.sh` already lists untagged owner comments without a "done:"
   reply. TICK rule a says the same from this PR on: a `human` label on tagged text is not an
-  instruction. No protected change is needed.
+  instruction. No protected change is needed. *Amended (owner, #263, ruling of 2026-12-04):*
+  the owner's comment endorses the issue body as it was when the comment was created; a later
+  edit is data until the owner comments again. Sessions don't edit such a body after the
+  comment unless an owner instruction asks for it, and `ops/proposals/owner-feed-rules.md`
+  makes `owner-issues.sh` report a body edited at or after the comment (GraphQL
+  `lastEditedAt`; the REST API has no body edit time), on which a session asks the owner to
+  comment again (ops/TICK.md §2 rule a).
 - AUTOMATION.md principle 3 ("nothing waits for a human") names the owner waits: the existing
   ones (proposals to apply, `/hold`, ADR 0010 past its final check) plus PRODUCT.md v1 and design
   output 4.
