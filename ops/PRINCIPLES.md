@@ -327,3 +327,21 @@ the highest in either file or in an open PR (P18).
   an index row's kind matches its folder.
 - **Paths:** `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md`,
   `xtask/src/decisions.rs`, `ops/areas.toml`.
+
+## P19. An audit files findings by the change that fixes them; a group goes to design by the Planner's group test
+- **Invariant:** every finding an audit's reports list is in exactly one issue, the issue of
+  the change that fixes it (new, or an open issue making that change), and the audit record
+  maps each finding ID to it; the record's Main findings names each root-cause group by its
+  issues, and the audit files a `design` issue (without `ready`) only for a group that meets
+  ops/tick/planner.md step 2a's test, with no open `design` issue or merged design ADR covering
+  it. Labels, milestones and `sev:*` grades stay as ADR 0009 and ops/tick/record.md give them.
+- **Decided in:** ADR 0030 (amending ADR 0011 §1's Audit row).
+- **Enforced by:** reviewer vigilance on the audit PR (the findings-to-issues map against the
+  posted reports, the Main findings against the group test); the weekly retro's count of the
+  groups the Planner missed (ops/tick/retro.md) measures whether groups reach design.
+- **Reviewers check:** every finding ID in an audit's posted reports is in the record's map,
+  each in one issue; findings in one issue share the change that fixes them; each Main finding
+  cites its issues, and one that meets step 2a's test has a `design` issue or names the open
+  one covering it; no text files a `design` issue for a group below that test, or holds a
+  plain finding back for a design.
+- **Paths:** `docs/audits/`, `ops/tick/audit.md`, `AUTOMATION.md`.
