@@ -433,3 +433,32 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
+
+## P16. Worker capacity is split by configured shares; the exit path and shipping work go first; ops security is its own track
+- **Invariant:** step 10 picks from `Ops` exactly when the Ops records among the newest
+  `window` work records are fewer than `ops / (product + ops)` of them (the `[capacity]` table
+  of `ops/areas.toml`, the only place these numbers live), else from the product queue, and
+  from the other queue when the chosen one is empty. A work record is a `worker` or `qc`
+  record naming an issue or PR (owner sessions included), classed by its issue's `area:` kind.
+  A ready process-area issue in the current milestone is picked before the split and counts
+  as Ops. The product queue takes `exit-path` issues first; only the Planner sets `exit-path`,
+  on the current milestone's issues, by PLAN.md §8's row and `gates.toml`. The Ops queue takes
+  `ops-sev:high`, then `ops-tier:1`, then `ops-tier:2`; `ops-tier:3`, `ops-sev:medium`,
+  `ops-sev:low` and untiered issues are never step 10's. A numbered milestone holds a
+  process-area issue only by its gate or last step (term 1), an owner pick (term 4) or an
+  audit's or retro's ask (term 6). `security` and `sev:*` are for threats to a shipped
+  artifact or its user's data; a threat to the loop's integrity alone carries `ops-security`
+  and one `ops-sev:*`, never both kinds, and only `ops-sev:critical` is rule d's.
+- **Decided in:** ADR 0027 (amending ADRs 0009, 0011 §3, 0012 §2, 0018 clause 4 and 0019).
+- **Enforced by:** `cargo xtask next-session` (the split, the queues, rule d; ADR 0027 task 4)
+  and `cargo xtask issue-lint` (the label shapes, task 5); the tier, the `ops-sev:*` level and
+  the exit path are reviewer vigilance and the audit's (§6).
+- **Reviewers check:** a scheduler change keeps the split's numbers in `[capacity]` and
+  nowhere else, and every work record kind in the window; a filing or moving passage gives an
+  `Ops` issue a tier or `ops-security` and never files a loop threat as `security`; no text
+  adds a way for a process issue into a numbered milestone beyond terms 1, 4 and 6 without an
+  ADR; no tier or severity text relaxes an existing check (it only orders new work); a session
+  other than the Planner never sets `exit-path`.
+- **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
+  `xtask/src/next_session/`, `xtask/src/issue_lint.rs`, `specs/tooling/next-session.md`,
+  `specs/tooling/issue-lint.md`, `docs/adr/0009-security-severity-and-release-gates.md`.
