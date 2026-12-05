@@ -12,7 +12,7 @@
   - **Deferrals:** no open issue carried `Undefer when: work mix ≥ 70%`; none lifted.
   - Checked after: every open `Ops` issue has exactly one of the four `Ops` labels, every `ops-security` issue exactly one `ops-sev:*`, no issue both `security` and `ops-security` or both `sev:*` and `ops-sev:*`; `Ops` holds 58 open issues, M1 57. No `exit-path` labels set (the Planner's, ADR 0027 clause 3).
 - Result: records PR; the regrade decisions reviewed on it (round 1: #816, #817, #193 and #815 regraded, comments on #633, #780 and #218).
-- Cost: about 8% of context; review rounds see the PR; regraded 0, overturned 0; deferred: none
+- Cost: about 10% of context; review rounds 2/4 (round 2: two nits, fixed by notes on #262 and #778); regraded 0, overturned 0; deferred: none
 - Codex: skipped (no crates/ or tools/ path)
 - Lesson: none new
 - Ignored: none
