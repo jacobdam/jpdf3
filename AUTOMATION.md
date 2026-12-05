@@ -55,12 +55,12 @@ GitHub (public repo jacobdam/jpdf3)
 | `specs/**` | feature specs, UI spec | agent |
 | `specs/TRACE.md` | requirement → journeys → specs → tests | agent; judge checks completeness |
 | `ops/TICK.md` | the per-session protocol | agent (process may improve) |
-| `ops/lessons/pending/YYYY-MM-DD-HHMM-<slug>.md` | one file per session holding the lessons it found after its PR's last review round, moved into `ops/LESSONS.md` by the next work PR (format in the directory's `README.md`; ADR 0011 §3) | agent |
+| `ops/lessons/pending/YYYY-MM-DD-HHMM-<slug>.md` | one file per session holding the lessons it found after its PR's last review round, moved into the `ops/lessons/` file each line names by the next work PR (format in the directory's `README.md`; ADR 0011 §3) | agent |
 | `ops/journal/YYYY-MM-DD/HHMM-<slug>.md` | one file per session (since retro 0002; earlier entries in `ops/journal/YYYY-MM-DD.md`), each with a `Session:` line; committed to the session's work PR, or a records PR when there is none (ADR 0011 §3) | agent |
 | `ops/areas.toml` | the areas behind the `area:` labels: name, product or process, the paths each owns (ADR 0011 §4; checked by `cargo xtask issue-lint`) | agent |
 | `ops/QUEUE.md` | the Planner's plan for the current milestone: `Milestone:` line (read by `cargo xtask next-session` step 8), ready list, waits, critical path, design ahead (ops/tick/planner.md) | agent (Planner sessions) |
 | `docs/PRODUCT.md` | what jpdf is for: users, jobs, scope by job with its journeys, non-goals, promises, platforms (ADR 0011 §1; v1 is #311) | agent (Design: product sessions, ops/tick/design-product.md); v1 merges only on the owner's approval, later changes after a 24-hour `/hold` window |
-| `ops/LESSONS.md` | curated lessons learned (situation → what to do), read every session, ≤ 60 entries | agent; curated by retros |
+| `ops/LESSONS.md`, `ops/lessons/<audience>.md` | curated lessons learned (situation → what to do), ≤ 60 entries in all; LESSONS.md is the index, `all.md` is read every session and the others by session type or by the picked issue's area (ADR 0028 clause 4) | agent; curated by retros |
 | `docs/adr/NNNN-*.md` | decisions + reasons | agent |
 | `ops/proposals/*.md` | proposed changes to protected files (never blocking) | agent |
 | `docs/retros/NNNN.md` | retrospectives + action items (§11) | agent |

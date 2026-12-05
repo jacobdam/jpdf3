@@ -2,7 +2,7 @@
 
 Each entry is an invariant of the product's code or its `cargo xtask` tooling, with the ADR
 that decided it, how it is enforced and what a reviewer checks (ADR 0011 §6). The
-CONSTITUTION's rules apply everywhere and are not repeated here; `ops/LESSONS.md` is about how
+CONSTITUTION's rules apply everywhere and are not repeated here; the lesson files (`ops/lessons/`) are about how
 the agent works, not the product.
 
 **Who reads it.** A Worker loads the entries whose `Paths:` cover the files it changes. The

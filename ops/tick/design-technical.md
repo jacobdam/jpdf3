@@ -1,3 +1,5 @@
+Lessons: ops/lessons/design.md
+
 ## 8. DESIGN: TECHNICAL session (ADR 0011 §1, §5, §6; no new code)
 Picked by §2: a PR labeled `needs-design` (escalated by ops/tick/review.md step 6), else a `ready` issue labeled
 `design` (queued by an audit root-cause group, the owner, or another session). Specs:

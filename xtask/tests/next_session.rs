@@ -10263,3 +10263,277 @@ fn every_pick_loads_its_session_type_file() {
         }
     }
 }
+
+/// ADR 0028 clause 4: each pick's lesson files, at the end of its `Load:` list. A fixed set for
+/// rules b, e and f (`judge-ci`, `tooling`), then the `lessons` files of the `area:` of the
+/// issue the pick names (a PR: the issue it closes), each once; nothing for `idle`,
+/// `owner-repeat`, `design-window` and the picks that name no issue.
+#[test]
+fn every_pick_loads_its_lesson_files() {
+    const ENGINE: [&str; 2] = ["ops/lessons/engine.md", "ops/lessons/specs.md"];
+    const B_E: [&str; 2] = ["ops/lessons/judge-ci.md", "ops/lessons/tooling.md"];
+    const PROCESS: [&str; 2] = ["ops/lessons/tooling.md", "ops/lessons/judge-ci.md"];
+    let areas = set(
+        "areas.toml",
+        AREAS
+            .replace(
+                "name = \"engine\"\n",
+                "name = \"engine\"\nlessons = [\"engine\", \"specs\"]\n",
+            )
+            .replace(
+                "name = \"process\"\n",
+                "name = \"process\"\nlessons = [\"tooling\", \"judge-ci\"]\n",
+            )
+            .replace("name = \"records\"\n", "name = \"records\"\nlessons = []\n"),
+    );
+    // `all-issues.json`: each (number, labels).
+    let all = |list: &[(u64, &[&str])]| {
+        let items: Vec<String> = list
+            .iter()
+            .map(|(n, l)| {
+                format!(
+                    r#"{{"number":{n},"milestone":null,"labels":{},"closedAt":null}}"#,
+                    labels(l)
+                )
+            })
+            .collect();
+        set("all-issues.json", format!("[{}]", items.join(",")))
+    };
+    let issues = |i: String| plus("issues.json", &[i]);
+    let prs = |p: String| set("prs.json", format!("[{p}]"));
+    let review = "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-9";
+    let red = set(
+        "runs.json",
+        format!("[{}]", run_entry(20, "completed", "failure", "push")),
+    );
+    // (fixture, first line, its lesson lines in order)
+    let rows: Vec<(Changes, String, Vec<&str>)> = vec![
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(700, &["area:engine"])]),
+            ],
+            "worker ready #700".into(),
+            ENGINE.to_vec(),
+        ),
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(700, &["area:process"])]),
+            ],
+            "worker ready #700".into(),
+            PROCESS.to_vec(),
+        ),
+        // `records` lists no file; no `area:`, two of them, or an unknown one: no area files.
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(700, &["area:records"])]),
+            ],
+            "worker ready #700".into(),
+            vec![],
+        ),
+        (
+            vec![issues(ready(700, "M0", &[], "")), all(&[(700, &["ready"])])],
+            "worker ready #700".into(),
+            vec![],
+        ),
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(700, &["area:engine", "area:process"])]),
+            ],
+            "worker ready #700".into(),
+            vec![],
+        ),
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(700, &["area:Engine"])]),
+            ],
+            "worker ready #700".into(),
+            vec![],
+        ),
+        // Another issue's area is not this one's.
+        (
+            vec![
+                issues(ready(700, "M0", &[], "")),
+                all(&[(701, &["area:engine"])]),
+            ],
+            "worker ready #700".into(),
+            vec![],
+        ),
+        // An own PR: the issue it closes, never the PR's own number.
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                all(&[(343, &["area:engine"]), (341, &["area:process"])]),
+            ],
+            "worker own-pr #341".into(),
+            ENGINE.to_vec(),
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "", "t/1-a", &[], "[]")),
+                all(&[(341, &["area:engine"])]),
+            ],
+            "worker own-pr #341".into(),
+            vec![],
+        ),
+        // A review body on PR #551, which closes #510 (the URL's number is a PR in prs.json).
+        (
+            vec![
+                feed_plus(&[feed_comment("review", review, FLOOR)]),
+                plus(
+                    "prs.json",
+                    &[pr(551, "OPEN", "Closes #510", "t/510-mem", &[], "[]")],
+                ),
+                all(&[(510, &["area:engine"])]),
+            ],
+            format!("worker owner-comment {review}"),
+            ENGINE.to_vec(),
+        ),
+        // Rules b, e and f: the fixed sets, then the issue's area files not already listed.
+        (
+            vec![red.clone()],
+            "worker main-red run 20".into(),
+            B_E.to_vec(),
+        ),
+        (
+            vec![red, all(&[(20, &["area:engine"])])],
+            "worker main-red run 20".into(),
+            B_E.to_vec(),
+        ),
+        (
+            vec![
+                issues(issue(600, "f", &["flaky"])),
+                all(&[(600, &["area:engine"])]),
+            ],
+            "worker flaky #600".into(),
+            [B_E, ENGINE].concat(),
+        ),
+        (
+            vec![
+                issues(issue(600, "f", &["flaky"])),
+                all(&[(600, &["area:process"])]),
+            ],
+            "worker flaky #600".into(),
+            B_E.to_vec(),
+        ),
+        (
+            vec![issues(full_issue(
+                610,
+                "nightly: x",
+                &["bug"],
+                NIGHTLY_BODY,
+                "null",
+            ))],
+            "worker nightly #610".into(),
+            B_E.to_vec(),
+        ),
+        (
+            vec![set(
+                "worktrees.txt",
+                "worktree /w/e\nHEAD f\nbranch refs/heads/t/9-z\n".to_owned(),
+            )],
+            "worker leftover-worktree t/9-z".into(),
+            vec!["ops/lessons/tooling.md"],
+        ),
+        // Other worker kinds have no fixed set.
+        (
+            vec![
+                issues(issue(500, "x", &["crash"])),
+                all(&[(500, &["area:engine"])]),
+            ],
+            "worker crash-security #500".into(),
+            ENGINE.to_vec(),
+        ),
+        (
+            vec![issues(issue(400, "next-session: x", &["bug"]))],
+            "worker scheduler-bug #400".into(),
+            vec![],
+        ),
+        (
+            vec![
+                issues(issue(650, "d", &["design", "ready"])),
+                all(&[(650, &["area:engine"])]),
+            ],
+            "design-technical design-issue #650".into(),
+            ENGINE.to_vec(),
+        ),
+        (
+            vec![
+                with_pr(&design_pr(320, EARLY, &reviewed(EARLY), &[])),
+                design_ready(&[(320, &[])]),
+                issues(issue(321, "adr", &["design", "owner-todo"])),
+                all(&[(321, &["area:engine"])]),
+            ],
+            "worker design-window #320".into(),
+            vec![],
+        ),
+        (
+            vec![all(&[(1, &["area:engine"])])],
+            "planner".into(),
+            vec![],
+        ),
+        (
+            vec![
+                set(
+                    "records.txt",
+                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")]),
+                ),
+                all(&[(1, &["area:engine"])]),
+            ],
+            "idle".into(),
+            vec![],
+        ),
+    ];
+    // The repeated pick (#680): the review body on PR #551, logged twice with its state. Its
+    // issue has an area, but an owner-repeat session only posts one note.
+    let x = "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-7249177002";
+    let mut repeat: Changes = vec![
+        feed_plus(&[feed_comment("review", x, "2026-11-29T02:02:56Z")]),
+        issues(issue(510, "memory", &["bug"])),
+        plus(
+            "prs.json",
+            &[pr(551, "OPEN", "Closes #510", "t/510-mem", &[], "[]")],
+        ),
+        all(&[(510, &["area:engine"])]),
+        areas.clone(),
+    ];
+    let first = String::from_utf8(run_with(&repeat).unwrap().stdout).unwrap();
+    // The repeated pick itself loads them.
+    assert!(first.contains("- ops/lessons/specs.md\n"), "{first}");
+    let s = item_state(&first).expect("a state note");
+    let line = format!("worker owner-comment {x}");
+    repeat.push(set(
+        "picks.tsv",
+        format!(
+            "{}{}",
+            log_pick("2026-11-29T03:28:00Z", &line, &s),
+            log_pick("2026-11-29T03:38:00Z", &line, &s)
+        ),
+    ));
+    let mut rows = rows;
+    rows.push((repeat, format!("worker owner-repeat {x}"), vec![]));
+    for (mut changes, want, files) in rows {
+        changes.push(areas.clone());
+        let o = run_with(&changes).unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{want}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert_eq!(out.lines().next(), Some(want.as_str()), "{out}");
+        let load = load_lines(&out);
+        let tail = &load[load.len().saturating_sub(files.len())..];
+        assert_eq!(tail, files.as_slice(), "{want}: Load:\n{out}");
+        let lessons = load
+            .iter()
+            .filter(|l| l.starts_with("ops/lessons/"))
+            .count();
+        assert_eq!(lessons, files.len(), "{want}: Load:\n{out}");
+    }
+}

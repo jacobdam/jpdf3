@@ -104,6 +104,14 @@ pub struct Area {
     pub name: String,
     pub kind: Kind,
     pub paths: Vec<String>,
+    /// The `lessons` key (ADR 0028 clause 4): the `ops/lessons/<name>.md` files a pick of an
+    /// issue in this area loads. `None` when the key is missing, which the lint reports.
+    pub lessons: Option<Vec<String>>,
+}
+
+/// The lesson file a `lessons` name stands for (ADR 0028 clause 4).
+pub fn lesson_file(name: &str) -> String {
+    format!("ops/lessons/{name}.md")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +222,29 @@ pub fn lint(
         );
     }
     for a in &areas {
+        match &a.lessons {
+            None => {
+                problems = problems.saturating_add(1);
+                let _ = writeln!(
+                    text,
+                    "{AREAS_FILE}: area {} has no lessons key (ADR 0028 clause 4)",
+                    a.name
+                );
+            }
+            Some(names) => {
+                for l in names {
+                    let file = lesson_file(l);
+                    if !files.contains(file.as_str()) {
+                        problems = problems.saturating_add(1);
+                        let _ = writeln!(
+                            text,
+                            "{AREAS_FILE}: lessons name {l} of area {} names no tracked file {file}",
+                            a.name
+                        );
+                    }
+                }
+            }
+        }
         for p in &a.paths {
             if !covers(p, &files) {
                 problems = problems.saturating_add(1);
@@ -463,6 +494,7 @@ struct Partial {
     name: Option<String>,
     kind: Option<String>,
     paths: Option<Vec<String>>,
+    lessons: Option<Vec<String>>,
 }
 
 /// The areas of `ops/areas.toml` (its `[capacity]` table is checked and left out); the unit
@@ -538,7 +570,7 @@ pub fn parse_config(text: &str) -> Result<(Vec<Area>, Option<Capacity>), String>
                     return Err(err(&format!("{key} repeated")));
                 }
             }
-            "paths" => {
+            "paths" | "lessons" => {
                 // An array may span lines: gather text up to its closing `]`.
                 let mut acc = value.to_owned();
                 while !acc.contains(']') {
@@ -547,12 +579,17 @@ pub fn parse_config(text: &str) -> Result<(Vec<Area>, Option<Capacity>), String>
                             acc.push(' ');
                             acc.push_str(more.trim());
                         }
-                        None => return Err(err("paths array not closed")),
+                        None => return Err(err(&format!("{key} array not closed"))),
                     }
                 }
-                let items = array(&acc).ok_or_else(|| err("expected [\"path\", …]"))?;
-                if cur.paths.replace(items).is_some() {
-                    return Err(err("paths repeated"));
+                let items = array(&acc).ok_or_else(|| err("expected [\"…\", …]"))?;
+                let slot = if key == "paths" {
+                    &mut cur.paths
+                } else {
+                    &mut cur.lessons
+                };
+                if slot.replace(items).is_some() {
+                    return Err(err(&format!("{key} repeated")));
                 }
             }
             _ => return Err(err(&format!("unknown key {key:?}"))),
@@ -593,7 +630,23 @@ pub fn parse_config(text: &str) -> Result<(Vec<Area>, Option<Capacity>), String>
                 return Err(at(format!("path {path:?} listed twice")));
             }
         }
-        areas.push(Area { name, kind, paths });
+        let mut seen_lessons = BTreeSet::new();
+        for l in p.lessons.iter().flatten() {
+            if !valid_name(l) {
+                return Err(at(format!(
+                    "lessons name {l:?} is not [a-z][a-z0-9-]* of at most {MAX_NAME} bytes"
+                )));
+            }
+            if !seen_lessons.insert(l.clone()) {
+                return Err(at(format!("lessons name {l:?} listed twice")));
+            }
+        }
+        areas.push(Area {
+            name,
+            kind,
+            paths,
+            lessons: p.lessons,
+        });
     }
     for req in REQUIRED_PROCESS {
         if !areas
@@ -728,6 +781,15 @@ mod tests {
                 };
                 assert!(ok, "{p} of {} names no file", a.name);
             }
+            // ADR 0028 clause 4: every area has the key, and each name is a lesson file.
+            let names = a.lessons.as_ref().expect("every area has a lessons key");
+            for l in names {
+                assert!(
+                    root.join(lesson_file(l)).is_file(),
+                    "lessons {l} of {}",
+                    a.name
+                );
+            }
         }
     }
 
@@ -771,6 +833,24 @@ mod tests {
         assert_eq!(a[2].name, "x-1");
         assert_eq!(a[2].kind, Kind::Product);
         assert_eq!(a[2].paths, vec!["a/".to_owned(), "b.md".to_owned()]);
+    }
+
+    #[test]
+    fn lessons_key_parses_or_is_absent() {
+        // ADR 0028 clause 4: a multi-line array like `paths`, an empty one, or no key (`None`,
+        // which the lint reports, not the parser).
+        let text = format!(
+            "{}[[area]]\nname = \"x\"\nkind = \"product\"\nlessons = [\n  \"engine\",\n  \"judge-ci\",\n]\npaths = [\"x/\"]\n[[area]]\nname = \"y\"\nkind = \"product\"\nlessons = []\npaths = [\"y/\"]\n",
+            base()
+        );
+        let a = parse_areas(&text).expect("parses");
+        assert_eq!(a[0].lessons, None);
+        assert_eq!(
+            a[2].lessons,
+            Some(vec!["engine".to_owned(), "judge-ci".to_owned()])
+        );
+        assert_eq!(a[3].lessons, Some(Vec::new()));
+        assert_eq!(lesson_file("judge-ci"), "ops/lessons/judge-ci.md");
     }
 
     #[test]
@@ -830,15 +910,15 @@ mod tests {
             (b.clone() + &area("x", "product", "[\"x/\""), "not closed"),
             (
                 b.clone() + &area("x", "product", r#"["x/"] # c"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", r#"["x/" "y/"]"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", "[\n  # c\n  \"x/\",\n]"),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x\ty", "product", r#"["x/"]"#),
@@ -846,7 +926,7 @@ mod tests {
             ),
             (
                 b.clone() + &area("x", "product", "[\"a\tb\"]"),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (b.clone() + "[[area]]\nname = \"x\" # c\n", "expected one"),
             (b.clone() + "[[area]]\nname = 'x'\n", "expected one"),
@@ -896,7 +976,7 @@ mod tests {
             ),
             (
                 b.clone() + &area("x", "product", r#"["a\b"]"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", r#"["a b"]"#),
@@ -917,6 +997,32 @@ mod tests {
             (
                 area("process", "process", r#"["ops/"]"#),
                 "no area \"records\"",
+            ),
+            // The `lessons` key (ADR 0028 clause 4): once, names like area names, each once,
+            // an array that closes.
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = []\nlessons = []\n",
+                "lessons repeated",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"Engine\"]\n",
+                "lessons name \"Engine\" is not",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a/b\"]\n",
+                "lessons name \"a/b\" is not",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a\", \"a\"]\n",
+                "lessons name \"a\" listed twice",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a\",\n",
+                "lessons array not closed",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = \"a\"]\n",
+                "expected [\"…\"",
             ),
             (
                 area("process", "process", r#"["ops/"]"#)

@@ -1,0 +1,99 @@
+# Lessons: tooling
+
+Read by a pick whose issue's `area:` lists `tooling` in ops/areas.toml, and the picks of rules b, e and f (the brief's `Load:` list). The index, format and cap are in ops/LESSONS.md;
+journal links are relative to `ops/`, as they were there.
+
+- macOS/BSD shell → no `timeout` binary (exit 127); system `python3` lacks `tomllib`, so use
+  `/opt/homebrew/bin/python3.14 -I` for judge scripts; colima/docker mounts only `$HOME`
+  ([journal](journal/2026-11-20.md)); `cargo` may be off PATH (`export PATH=$HOME/.cargo/bin:$PATH`,
+  [journal](journal/2026-11-25/1750-301-nightly-bench.md)). BSD grep exits 2 on an ERE with an empty alternative
+  (`(a|)$`), so `! grep -v …` passes everything: accept only the exact success code (`(( $? == 1 ))` for `grep -qv`)
+  and test a bad input; BSD awk rejects a newline in `-v`: pass multi-line data through `ENVIRON`. Extract the code
+  under test from the patched script by its exact text so the tests can't drift ([journal](journal/2026-11-22.md), PR #171).
+  Shell tests: GNU `touch -d '2 days 23 hours ago'` sets a future time, so an age-boundary case passes every mutant →
+  use `touch -d "@$(( $(date +%s) - <seconds> ))"` and check it with `stat` once
+  ([journal](journal/2026-11-25/1636-342-keep-open-worktrees.md)). Both forms are GNU-only: macOS `touch` rejects
+  them, so a driver test (the driver runs on the Mac mini) must also run there. Use POSIX `TZ=UTC0 touch -t` with a
+  stamp from `date -u -d @<epoch>` (GNU) or `date -u -r <epoch>` (BSD), in that order, and read each mtime back
+  (`stat -c %Y`, then `stat -f %m`) so a date that didn't take stops the run, as
+  ops/protected-tests/driver-keep-open-worktrees/test.sh's `aged` does; check on Linux with `colima start` and a
+  `debian:trixie` container (#366, [journal](journal/2026-11-28/0041-366-touch-portable.md)).
+- Timing tests → with shell-script fake engines the first exec of a freshly written script on macOS can take ~2 s:
+  give timed assertions a warmup run and generous upper bounds, and when a test needs the script to reach a point
+  before a deadline, have it signal that point (atomic rename of a marker) and retry with a longer limit if it didn't
+  (#75, PR #103). File mtimes (`stat -f %m`) have 1 s resolution, so an off-by-one at the limit survives: measure
+  below a second (perl `Time::HiRes`) and test "half a second under survives / stops at the limit" (PR #127).
+  Process groups: test group kills only from Rust (a stray `kill -- -PGID` in the tool shell kills the session's
+  shell); never let a test feed a value that could become `kill -- -1` (`1`, `01`), even "to check the guard refuses
+  it": write only ids of sleepers you spawned in their own group, test the guard with the kill command textually
+  swapped for `echo` (assert the swap happened), and prove each "unregister before reap/kill" order with a test-only
+  event recorder (PR #133) ([journal](journal/2026-11-21.md), PR #59).
+- Proposing a guard/hook change that "skips quoted text" → shlex is not the shell: `#` comments, zsh `=word`, newlines
+  inside quoted text and duplicated copies elsewhere in the command all differ. Allowlist the remainder word by word,
+  pin every alternative with a direct assert plus a mutant, and fuzz with a real bash and zsh oracle (fake gh on PATH)
+  ([journal](journal/2026-11-21.md), PR #129). A rule built on the guard's own shell tokenizer drew a new misread each
+  round (`${...}`, heredoc delimiters, backticks; PR #183 hit the cap): design it fail-closed (a "couldn't read it the
+  shell's way" marker the rule blocks on), never compare counts between two parsers, and keep a parser-shaped fix out
+  of a small finding's PR ([journal](journal/2026-11-22.md), PR #183). The hook fails open on a timeout or exception:
+  use a one-pass tokenizer, not nested-quantifier regexes, and self-test adversarial timing inputs that contain the
+  trigger word ([journal](journal/2026-11-21.md), PR #119).
+- A worktree sits inside the main checkout (`.claude/worktrees/<x>`) → guarding "never write inside the repo" from a
+  tool built in a worktree: refuse any path with an enclosing `.git`, check before creating directories, and re-check
+  subdirectories for symlinks; write new manifest/data parsers against the judge's real files first (smoke lists one
+  blob twice) ([journal](journal/2026-11-21.md), PR #65). Trusting config for a tool run with the driver's permissions
+  (cargo, rustup): they read config from **every ancestor directory**, and `<main checkout>/.claude/worktrees/`,
+  `target/`, `ops/state/` and `~/.cargo` are writable by sessions and not protected. Walk the ancestors, pin env
+  overrides (`RUSTUP_TOOLCHAIN`), and keep anything that decides what to kill or run in the driver's memory, not a
+  file ([journal](journal/2026-11-22.md), PR #171). A change that makes an xtask command write under the main checkout
+  (found from the git common dir): every test, and every hand mutant you run, must run in a fresh `git init` repo with
+  `GIT_CEILING_DIRECTORIES`, or it writes the real checkout's file; check the real file after mutants
+  ([journal](journal/2026-11-28/0945-481-pick-log.md)).
+- Deciding how to fetch from an external data host (corpus sources, archives) → probe the host itself before writing the design, read-only: its public bucket listing, a `HEAD` per URL form, one `Range` read and the archive's central directory; Digital Corpora's page lists per-file GovDocs1 directories that are 404 on the bucket, and its download host only 302-redirects to S3, which `fetch` refuses ([journal](journal/2026-11-29/1043-650-archive-adr.md)). Checking an RC4 implementation against an independent one → `openssl enc -rc4 -K <hex>` zero-pads a shorter key to 16 bytes (a 3-byte key gives the wrong stream) and has only `-rc4-40` besides; for other key lengths use Ruby's binding (`OpenSSL::Cipher.new("rc4")`, `key_len = k` before `key =`), which on the mini's LibreSSL 3.3.6 reproduces RFC 6229's 64-bit vector; system Python has no RC4 or AES and no `cryptography` module ([journal](journal/2026-12-04/2038-570-cipher.md)).
+- A test that builds git fixtures whose paths differ only in letter case (`ops/Journal/`, `readme.md` next to `README.md`) → on the Mac mini's case-insensitive APFS the file write lands on the existing path, so the near miss "passes" for the wrong reason; add such paths with `git hash-object -w` and `git update-index --add --cacheinfo`, and assert each near miss changed a path (a hand mutant found it, [journal](journal/2026-11-29/2330-564-records-fast-path.md)).
+- Running git on a cache a stranger could plant (`--cache DIR`), or reading pinned data from it → git writes through a
+  symlink at any path it touches (refs, packs, reflogs, FETCH_HEAD, shallow), follows gitfiles, runs hooks and config
+  programs: require the whole cache to be plain directories and regular files, allow-list its config keys, and put
+  every setting on the `-c` command line (naming dangerous paths took 3 review rounds, PR #131). Pinning ids is not
+  integrity: git doesn't re-hash on read, replace refs remap blobs, and `git -C` walks up into the parent repo (or
+  obeys an inherited `GIT_DIR`); use `--git-dir`, `--no-replace-objects`, a scrubbed `GIT_*` env, `fsck --full` before
+  reading, and `cat-file --batch-check` sizes before `--batch` (PR #62) ([journal](journal/2026-11-21.md)).
+- A test that passes for the wrong reason (beyond the template's "replace each term with `true`") → a loop that writes
+  each bad case to one fixture path and runs a later step after the loop checks only the last case: run every step
+  inside the loop (PR #506 R1.1); a near-miss fixture made with a broad string `replace` (an author login) can also
+  change another field (a URL holding the login): replace the exact JSON field and check with a hand mutant
+  (#373); a "step X fails → tool failure" test whose blocking state also breaks a later step passes without X's check:
+  choose a state that fails only X, or have the function say which step failed (PR #351 R2.1); a claim that a fixture
+  keeps N flags independent: compute each word's set of fixture items, opposites included, by script and run one swap
+  mutant per pair (PR #393 took three rounds by eye) ([journal](journal/2026-11-28/0959-500-unknown-schema.md),
+  [journal](journal/2026-11-27/0901-373-design-window.md), [journal](journal/2026-11-25/1750-301-nightly-bench.md),
+  [journal](journal/2026-11-27/1501-390-status.md)). A test that claims something did not happen (an object not read,
+  a step skipped) → assert a counter from the first draft (a `#[cfg(test)]` accessor over the lexing budget and span
+  list), not a fixture that would fail if touched: an error-discarding read passes the fixture, and PR #542 spent
+  rounds 2 to 4 on it. Write every coverage comment as the exact cases a test runs ("such as", never a list that reads
+  as complete): a nit on such a parenthetical in the final check escalated the PR
+  ([journal](journal/2026-11-28/1549-87-mutants.md)).
+- Writing a test harness for a filter or an issue-filing tool (beyond the template's self-check) → a filter that
+  mirrors another check (the guard's tag rule) needs cases run through both, including leading whitespace and the
+  characters each side strips (audit 0005 AC.1, AS.1). A fake CLI must run the script's real arguments (build the JSON
+  from the requested `--json` fields and apply its `--jq` with jq), and every guard needs a case per command
+  ([journal](journal/2026-11-23.md), PR #264 R1.1, R1.2). Assert each shown record's body and the exact output set,
+  not membership (PR #265, CX.7). A "newest N by time" test needs a fixture where time order differs from id order,
+  list order and reversed list order (PR #267). A tool that files or updates issues across nights (dedup by a key)
+  needs a two-nights-over-the-cap test (a shared write cap spent on updates starves new findings: create first) and a
+  finding whose label changes between nights (PR #384 R1.1, R1.2,
+  [journal](journal/2026-11-27/1405-302-nightly-issues.md)).
+- Changing the scheduler or a tool that reads GitHub or git state → put the filtering of input built live from command
+  output (git reads) in a pure function over the command text with a fake reader, and decide per failure (bad bytes,
+  oversize) whether it skips, exits 1 or exits 2, before round 1 (PR #285 R1.1:
+  [journal](journal/2026-11-23/2225-243-step11.md)). A rule keyed to a label's `labeled` event (who parked what, and
+  when): GitHub writes no event when a carried label is added again, so tell sessions to remove and re-add it, and
+  compare the event with the session's own action (its "picked up" reply), not only with the item: PR #681 R1.1 and
+  R1.2 ([journal](journal/2026-11-29/1803-667-parked-item.md)). An alarm that replaces a pick when the same pick
+  repeats: don't count the alarm's own pick toward the row, and fire once per item and state: its action (a label)
+  may park nothing (a closed issue, an owner PR) or be undone by the owner, and an alarm that counts itself then
+  re-fires every run (PR #682 R1.1, R1.2, [journal](journal/2026-11-29/1845-680-repeat-pick.md)). A change that gives
+  existing text a new meaning (a PR body's `Owner instruction:` line now routes its item): `grep` the test file for
+  that text before the first run and decide per fixture whether it tests the old term (then reword it to a near miss
+  and say so in the PR) or the new one (then change its expected pick); PR #691 found four such fixtures one failing
+  run at a time ([journal](journal/2026-11-29/2008-686-routed-prs.md)).
+- A script that rewrites `§N` references line by line → a run whose document name ends the previous line (`Order (ADR 0011` at the end of one line, its section number at the start of the next) reads as bare; check each rewritten run that starts a line against the previous line's last words (PR #826 rewrote ADR 0011 §3 as a TICK file; found by the #827 trial) ([journal](journal/2026-12-05/1010-730-batch-header.md)).

@@ -49,7 +49,7 @@ there, and writes nothing in the repo.
 - `--no-default-features`: the probe sets `default-features = false` on the candidate.
 - `--python PATH` (default `python3`): the interpreter for the judge's scan. It needs Python
   3.11 or later (`policy.py` imports `tomllib`); macOS's `/usr/bin/python3` is 3.9, so pass
-  `/opt/homebrew/bin/python3.14` there (ops/LESSONS.md).
+  `/opt/homebrew/bin/python3.14` there (ops/lessons/tooling.md).
 - Each flag at most once, every value present and `--python` non-empty; anything else
   (`--all-features`, say) is a usage error.
 
@@ -191,7 +191,7 @@ both fail `probe` (exit 1); cargo's quoted message says which.
 - Tool output is read whole into memory (`Command::output`). It comes from cargo, cargo-deny,
   cargo-vet (its JSON report, crate-derived `suggest` data included) and the judge's script run
   on registry crates, not from a document.
-- No step has a timeout (macOS has no `timeout`, ops/LESSONS.md): a stalled download stalls the
+- No step has a timeout (macOS has no `timeout`, ops/lessons/tooling.md): a stalled download stalls the
   tool. It is run by hand in a session, which can stop it.
 
 ## Security

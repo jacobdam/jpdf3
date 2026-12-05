@@ -560,7 +560,7 @@ fn script(dir: &Path, body: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A first exec of a fresh script can be slow on macOS (ops/LESSONS.md): warm it up.
+    // A first exec of a fresh script can be slow on macOS (ops/lessons/tooling.md): warm it up.
     let _ = std::process::Command::new(&p).env("WARM", "1").output();
     p
 }

@@ -17,12 +17,13 @@ both labels (ops/TICK.md §0).
 
 ### `ops/areas.toml`
 A strict subset of TOML: one `[[area]]` table per area, each with exactly these keys, in any
-order:
+order (`lessons` may be missing to the parser; the lint reports it):
 
 ```toml
 [[area]]
 name = "engine"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-engine/", "tools/jpdf-cli/"]
 ```
 
@@ -41,6 +42,13 @@ paths = ["crates/jpdf-engine/", "tools/jpdf-cli/"]
   and no `*`; no path is listed twice in the file. Paths may nest (`ops/` and `ops/journal/`):
   the longest listed path that is a prefix of a file owns it (the rule part 2's area-based
   consumers use; part 1 only lists paths). A file no path covers belongs to no area.
+- `lessons` (ADR 0028 clause 4): the lesson files `cargo xtask next-session` loads for a pick
+  of an issue in the area, each name standing for `ops/lessons/<name>.md`
+  (specs/tooling/next-session.md, *Lesson files*). An array of names in the `name` form
+  (`[a-z][a-z0-9-]*`, at most 45 bytes), each once; `[]` (no lesson file of its own) is
+  allowed. A repeated key, a bad or repeated name or an array that doesn't close is an error
+  naming the area's line. The parser takes an area without the key (`None`), so a new area
+  doesn't stop the scheduler; the lint reports it (below).
 - Accepted syntax: blank lines, full-line `#` comments (not inside an array), `[[area]]`
   headers, `key = "string"`, and `key = [ "a", "b" ]` arrays that may span lines and may end
   with a comma. Strings hold no `\`, `"`, or control characters, and strings inside an array
@@ -102,8 +110,11 @@ Then ADR 0027's label rules (task 5, #808), label names matched exactly, in this
   misplaced one for the Planner or the audit to remove.
 
 Then `ops/areas.toml: no [capacity] table (ADR 0027 clause 1; cargo xtask next-session needs
-it)` when the table is missing, one area-file line per listed path that covers no tracked file,
-`ops/areas.toml: path <p> of area <a> matches no tracked file`, and a summary line on stdout:
+it)` when the table is missing; per area, `ops/areas.toml: area <a> has no lessons key (ADR
+0028 clause 4)` without the key, or one line per `lessons` name whose file isn't in `git
+ls-files`, `ops/areas.toml: lessons name <l> of area <a> names no tracked file
+ops/lessons/<l>.md`; one area-file line per listed path that covers no tracked file,
+`ops/areas.toml: path <p> of area <a> matches no tracked file`; and a summary line on stdout:
 `issue-lint: <p> problem(s) in <k> of <t> open issues` (area-file problems add to `<p>`; `<k>`
 counts issues only) or `issue-lint: <t> open issues, no problems`.
 
@@ -193,6 +204,10 @@ the three tiers alone, and the same labels outside `Ops` (`M1`, `ops`, `OPS`, no
 wrong-case labels (pass), no current milestone with the issue in M1 and in none, M9 current
 beside M10 (number, not text, order) and `M00000000000000000001` current beside `M2`
 (next-session's reading); the missing `[capacity]` table reported and a malformed one exit 2;
+a missing `lessons` key and a name whose file is missing or only under another directory
+reported (`lessons_names_must_match_tracked_files`), `[]` passing, the parser's rejected
+`lessons` fixtures (repeated key, uppercase and `/` names, a repeated name, an unclosed array
+or a value that isn't one) and the repository's own keys checked against its files;
 malformed `milestone` fields and milestone lists, a full page of 100 milestones (and 99
 passing), and a missing `milestones.json`, exit 2. What still passes broken: a wrong
 `area:` or tier that is one well-formed label (only the audit's reading catches it, ADR 0027

@@ -12,6 +12,7 @@ use jpdf_testgen::json::{self, Value};
 use crate::tag::{TAG, tagged};
 
 mod close;
+mod lessons;
 mod outcome;
 mod parked;
 mod repeat;
@@ -2208,6 +2209,13 @@ fn work_target(rest: &str) -> Option<u64> {
     if !matches!(*kind, "worker" | "qc") || *step == "design-window" {
         return None;
     }
+    named_number(last)
+}
+
+/// The issue or PR number a pick's or record's last word names: `#<digits>`, or an issue or PR
+/// URL of this repository (`…/issues/<digits>` or `…/pull/<digits>`, then anything after a
+/// `#`); `None` for anything else.
+fn named_number(last: &str) -> Option<u64> {
     let digits = match last.strip_prefix('#') {
         Some(d) => d,
         None => {
@@ -2537,8 +2545,24 @@ fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
     }
 }
 
-/// The pick and the brief's notes.
+/// [`choose_pick`]'s pick with its lesson files added at the end of its `Load:` list, each
+/// once (ADR 0028 clause 4, `lessons`), so no line the pick listed moves.
 fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
+    let (mut p, notes) = choose_pick(inp)?;
+    let prs = parse_prs(&inp.prs)?;
+    let meta = issue_meta(&inp.all_issues)?;
+    let (areas, _) =
+        crate::issue_lint::parse_config(&inp.areas).map_err(|e| format!("{AREAS}: {e}"))?;
+    for f in lessons::files(&p.first, &prs, &meta, &areas) {
+        if !p.load.contains(&f) {
+            p.load.push(f);
+        }
+    }
+    Ok((p, notes))
+}
+
+/// The pick and the brief's notes.
+fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let mut prs = parse_prs(&inp.prs)?;
     let held = held_prs(&inp.holds)?;
     for p in &mut prs {

@@ -18,20 +18,23 @@ window = 12
 [[area]]
 name = "engine"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-engine/", "tools/jpdf-cli/main.rs"]
 
 [[area]]
 name = "process"
 kind = "process"
+lessons = []
 paths = ["ops/"]
 
 [[area]]
 name = "records"
 kind = "process"
+lessons = ["tooling"]
 paths = ["ops/journal/"]
 "#;
-const TREE: &str =
-    "crates/jpdf-engine/src/lib.rs\ntools/jpdf-cli/main.rs\nops/TICK.md\nops/journal/a.md\n";
+const TREE: &str = "crates/jpdf-engine/src/lib.rs\ntools/jpdf-cli/main.rs\nops/TICK.md\nops/journal/a.md\n\
+     ops/lessons/engine.md\nops/lessons/specs.md\nops/lessons/tooling.md\n";
 
 fn issue(n: u64, labels: &[&str], body: &str) -> String {
     in_milestone(n, labels, body, None)
@@ -305,8 +308,8 @@ fn issues_are_reported_in_number_order() -> io::Result<()> {
 
 #[test]
 fn area_paths_must_match_tracked_files() -> io::Result<()> {
-    let tree = "crates/jpdf-engine/src/lib.rs\nops/TICK.md\nops/journal/a.md\n";
-    let o = run_dir(&dir_with(AREAS, tree, &format!("[{}]", clean(1)))?)?;
+    let tree = format!("crates/jpdf-engine/src/lib.rs\nops/TICK.md\nops/journal/a.md\n{LESSONS}");
+    let o = run_dir(&dir_with(AREAS, &tree, &format!("[{}]", clean(1)))?)?;
     assert_eq!(
         stdout(&o),
         "ops/areas.toml: path tools/jpdf-cli/main.rs of area engine matches no tracked file\n\
@@ -314,9 +317,34 @@ fn area_paths_must_match_tracked_files() -> io::Result<()> {
     );
     assert_eq!(o.status.code(), Some(1));
     // A directory path needs a file under it, not a sibling with the same prefix.
-    let tree = "crates/jpdf-engine-x/a.rs\ntools/jpdf-cli/main.rs\nops/TICK.md\nops/journal/a.md\n";
-    let o = run_dir(&dir_with(AREAS, tree, &format!("[{}]", clean(1)))?)?;
+    let tree = format!(
+        "crates/jpdf-engine-x/a.rs\ntools/jpdf-cli/main.rs\nops/TICK.md\nops/journal/a.md\n{LESSONS}"
+    );
+    let o = run_dir(&dir_with(AREAS, &tree, &format!("[{}]", clean(1)))?)?;
     assert!(stdout(&o).starts_with("ops/areas.toml: path crates/jpdf-engine/ of area engine"));
+    assert_eq!(o.status.code(), Some(1));
+    Ok(())
+}
+
+/// The lesson files `AREAS` names.
+const LESSONS: &str = "ops/lessons/engine.md\nops/lessons/specs.md\nops/lessons/tooling.md\n";
+
+#[test]
+fn lessons_names_must_match_tracked_files() -> io::Result<()> {
+    // ADR 0028 clause 4: each name is `ops/lessons/<name>.md` in the tracked files. The base
+    // case (`base_is_clean`) has all three; here one is missing, one is a near miss (another
+    // directory) and an area without the key is reported. `lessons = []` (process) is fine.
+    let tree = TREE.replace("ops/lessons/specs.md\n", "ops/lessons/pending/specs.md\n");
+    assert_ne!(tree, TREE);
+    let areas = AREAS.replace("lessons = [\"tooling\"]\n", "");
+    assert_ne!(areas, AREAS);
+    let o = run_dir(&dir_with(&areas, &tree, &format!("[{}]", clean(1)))?)?;
+    assert_eq!(
+        stdout(&o),
+        "ops/areas.toml: lessons name specs of area engine names no tracked file ops/lessons/specs.md\n\
+         ops/areas.toml: area records has no lessons key (ADR 0028 clause 4)\n\
+         issue-lint: 2 problem(s) in 0 of 1 open issues\n"
+    );
     assert_eq!(o.status.code(), Some(1));
     Ok(())
 }

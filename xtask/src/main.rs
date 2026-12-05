@@ -8,6 +8,7 @@ mod ci_linux;
 mod ci_macos;
 mod dashboard;
 mod fuzz;
+mod instructions;
 mod issue_lint;
 mod limits;
 mod macos;
@@ -24,11 +25,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
-     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] \
+     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] | check-instructions \
      | fuzz [--short] [--seconds N] [--target NAME] \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
      | metrics [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out DIR] [--from DIR] [--index FILE] \
+     | metrics --instructions [--checkout DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD] \
      | next-session [--from DIR | --outcome noop] | status [--from DIR] | issue-lint [--from DIR] \
      | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
      | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
@@ -117,6 +119,19 @@ fn main() -> ExitCode {
                 Err(e) => {
                     eprintln!("xtask: bench: {e}");
                     ExitCode::from(1)
+                }
+            }
+        }
+        // specs/tooling/metrics.md, *Instructions per session type* (ADR 0028 Enforcement 3).
+        (Some("metrics"), Some("--instructions")) => {
+            match metrics::per_type::parse(args.get(2..).unwrap_or_default()) {
+                Ok(o) => {
+                    print!("{}", metrics::per_type::run(&o));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("xtask: metrics: {e}\n{USAGE}");
+                    ExitCode::from(2)
                 }
             }
         }
@@ -270,6 +285,8 @@ fn main() -> ExitCode {
             };
             ExitCode::from(protected_tests::run(Path::new("."), &opts))
         }
+        // specs/tooling/check-instructions.md (ADR 0028 Enforcement 2); also a `ci linux` step.
+        (Some("check-instructions"), None) => instructions::run(Path::new(".")),
         (Some("check-specs"), _) => {
             let known = match args.len() {
                 1 => true,
