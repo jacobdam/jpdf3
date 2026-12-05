@@ -277,6 +277,7 @@ files, keyboard shortcuts, drag & drop). Each gap becomes a new journey plus a `
 /ops/rulesets/**          /supply-chain/**              /clippy.toml
 /.cargo/**                /.config/nextest.toml         /.claude/settings.json
 /.claude/hooks/**
+/crates/jpdf-alloc/src/sys.rs
 ```
 The agent never edits these. It writes `ops/proposals/<topic>.md` instead and keeps
 working under the current rules. `rust-toolchain.toml` is deliberately **not** protected,
@@ -314,7 +315,8 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
 - **Hard limits:** each invocation has a time limit and a memory limit (rlimit).
   Exceeding either counts as a crash.
 - **Checks:**
-  - policy: `forbid(unsafe_code)` in every crate root; no `unsafe` token in first-party source;
+  - policy: `forbid(unsafe_code)` in every crate root (`deny` in `crates/jpdf-alloc`, CONSTITUTION 3);
+    no `unsafe` token in first-party source outside the protected `crates/jpdf-alloc/src/sys.rs`;
     workspace lints intact; no `allow(...)` of the denied lints; overflow checks on;
     `#[ignore]` only with a link to an open issue
   - `cargo deny`, `cargo vet`, dependency `unsafe` scan (§6.4)
@@ -349,7 +351,10 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
 `judge-verdict` (must come from GitHub Actions, app id 15368, so a hand-posted status can't
 satisfy it) and `ai-review`. `judge-verdict` requires every upstream job, except that
 `project-macos` runs only on main and nightly (macOS runners are scarce): on PRs its journeys
-are "unknown", never regressions, and the nightly gates require it. Protected paths also need
+are "unknown", never regressions, and the nightly gates require it; and except that a PR into
+main whose whole diff is record files (ADR 0020, the records fast path,
+`ops/judge/records_only.py` run from the base commit) skips every upstream job but
+`records-only`, and `judge-verdict` passes it as records only. Protected paths also need
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies

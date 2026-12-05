@@ -1,10 +1,10 @@
 # Proposal: scan every file of a dependency the compiler can read (#629)
 
-Status: proposed for #629 (sev:high, rule d; audit 0007 AC.101), 2026-11-29. It changes
-`ops/judge/policy.py`, which is protected (CONSTITUTION 12), so the owner applies it with a
-signed commit. The exact diff is `ops/proposals/dep-scan-every-file/policy.diff`, against
-main's `policy.py` at 23225fd. The tests are in
-`ops/proposals/dep-scan-every-file/test-dep-scan.py`.
+Status: **applied**. The diff (`ops/proposals/dep-scan-every-file/policy.diff`, against main's
+`policy.py` at 23225fd) went in with 8930a7f (PR #672, #649); its test moved to
+`ops/protected-tests/dep-scan-every-file/test-dep-scan.py` as the manifest entry
+`dep-scan-every-file` in the owner's signed commit for #677, 2026-12-05 (ADR 0014). Proposed for
+#629 (sev:high, rule d; audit 0007 AC.101), 2026-11-29.
 
 ## Problem
 

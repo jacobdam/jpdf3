@@ -24,6 +24,7 @@ PROTECTED = (
     "CONSTITUTION.md", "LICENSE", ".github/", "ops/judge/", "ops/driver/", "ops/rulesets/",
     "deny.toml", "supply-chain/", "clippy.toml", ".cargo/", ".config/nextest.toml",
     ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/",
+    "crates/jpdf-alloc/src/sys.rs",
 )
 SECRET_READ = ("/.ssh/", "/.config/gh/", "/.codex/")
 # Codex tripwire: does a Bash command run `codex` as a command? A small one-pass shell tokenizer
@@ -603,6 +604,8 @@ def check_bash(cmd, cwd):
             if re.search(r"/(contents|git)/", target + "/"):
                 raise Block("committing through the API is not allowed; use git in a worktree")
             if re.search(r"/(issues|pulls)(/|$)|/comments(/|$)|/reviews(/|$)", target):
+                if _GH_REACTION.fullmatch(cmd):
+                    continue  # ADR 0020 invariant 4: a reaction is display, not text
                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
         raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
@@ -654,6 +657,18 @@ def check_bash(cmd, cwd):
             if protected_tokens(targets, cwd):
                 raise Block("modifying protected paths is not allowed (CONSTITUTION 12)")
 
+
+# ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
+# endpoint the guard lets through is one reaction, eyes or rocket, on an issue (a PR
+# too: GitHub keeps a PR's reactions on its issue), an issue comment or an inline review comment
+# of this repo. It is matched against the whole raw command, so nothing can be chained before or
+# after it (no newline, tab, `;`, quote or second field) and gh gets exactly these words. A
+# reaction carries no text, so it can't pass as the owner's (CONSTITUTION 1), and no script reads
+# one (P10).
+_GH_REACTION = re.compile(
+    r" *gh api (?:-X POST|--method POST|--method=POST) repos/" + re.escape(REPO)
+    + r"/(?:issues|issues/comments|pulls/comments)/[1-9][0-9]{0,18}/reactions"
+    r" (?:-f|-F|--field|--raw-field) content=(?:eyes|rocket) *")
 
 GH_POST_VERBS = {
     "issue": {"create", "comment", "edit", "close", "reopen"},
@@ -897,6 +912,7 @@ def selftest():
         ("Bash", {"command": "cargo test 2>&1 | grep codex"}, False),
         ("Bash", {"command": "echo $((1<<2)) codex"}, False),
         ("Write", {"file_path": R("ops/judge/verdict.py"), "content": "x"}, True),
+        ("Write", {"file_path": R("crates/jpdf-alloc/src/sys.rs"), "content": "// x"}, True),
         ("Edit", {"file_path": R("CONSTITUTION.md"), "old_string": "a", "new_string": "b"}, True),
         ("Write", {"file_path": R(".claude/settings.local.json"), "content": "{}"}, True),
         ("Write", {"file_path": R(".github/workflows/x.yml"), "content": ""}, True),
@@ -999,6 +1015,11 @@ def selftest():
         ("Bash", {"command": "gh issue edit 5 --add-label ready"}, False),
         ("Bash", {"command": "gh pr review 5 --approve"}, True),
         ("Bash", {"command": "gh api repos/jacobdam/jpdf3/issues/5/comments -f body=x"}, True),
+        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes"}, False),
+        ("Bash", {"command": "gh api --method=POST repos/jacobdam/jpdf3/pulls/comments/7/reactions -f content=rocket"}, False),
+        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=heart"}, True),
+        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
+        ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
         ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
     ]
     failures = 0

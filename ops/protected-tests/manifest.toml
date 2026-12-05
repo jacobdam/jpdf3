@@ -63,3 +63,45 @@ script = "owner-comment-tracking/test-owner-issues.sh"
 targets = ["ops/driver/owner-issues.sh"]
 platforms = ["macos"]
 tools = ["bash", "jq"]
+
+[[entry]]
+name = "dep-scan-every-file"
+script = "dep-scan-every-file/test-dep-scan.py"
+targets = ["ops/judge/policy.py"]
+platforms = ["linux", "macos"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11"]
+
+[[entry]]
+name = "rust-lexer-strip-policy"
+script = "rust-lexer-strip/test-strip.py"
+targets = ["ops/judge/policy.py"]
+platforms = ["linux", "macos"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11"]
+
+[[entry]]
+name = "rust-lexer-strip-guard"
+script = "rust-lexer-strip/test-strip.py"
+targets = [".claude/hooks/guard.py"]
+platforms = ["macos"]
+tools = ["python=python3"]
+
+[[entry]]
+name = "guard-reactions"
+script = "guard-reactions/test-reactions.py"
+targets = [".claude/hooks/guard.py"]
+platforms = ["macos"]
+tools = ["python=python3"]
+
+[[entry]]
+name = "ci-records-fast-path"
+script = "ci-records-fast-path/test-records-only.py"
+targets = ["ops/judge/records_only.py", ".github/workflows/ci.yml"]
+platforms = ["linux", "macos"]
+tools = ["bash", "git", "python3"]
+
+[[entry]]
+name = "require-arithmetic-lint"
+script = "require-arithmetic-lint/test-arith-lint.py"
+targets = ["ops/judge/policy.py"]
+platforms = ["linux", "macos"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11"]

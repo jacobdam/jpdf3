@@ -17,6 +17,7 @@ Status: implemented
    | `engine_objects` | bytes split by 0xFF (`FF 00` = a literal 0xFF byte, so bodies can hold any byte): chunk 0 = extra trailer entries, chunks 1… = object bodies numbered from 1 (max 64; later chunks ignored), wrapped by `jpdf_testgen::from_fuzz_chunks` into a file whose xref table is always correct | object parser, dictionaries, `/Prev` and trailer handling, page tree, from an empty corpus |
    | `syntax_resolve` | the same input both raw and through the template; `XrefDocument::parse`, then `resolve` on `/Root` and on object numbers 0–255 twice | `resolve` on in-use, free, missing and re-read objects and overlap checks (template half); mismatched headers and generations only through the raw half, which mutates the `engine_open` seeds |
    | `backend_flate` | the bytes inflated raw and as zlib, and the `jpdf_testgen::deflate_from_fuzz_ops` template (opcode bytes for literals, copies, block changes and stored blocks, written as fixed-Huffman and stored blocks) inflated raw, each under a 1 MiB cap; then the bytes deflated (format and level from the first byte) and inflated back | `jpdf_backends::MinizFlate` (specs/core/backend-flate.md): Huffman decoding, back-references, truncation, the output cap and its buffer capacity, the round trip |
+   | `backend_crypto` | the `jpdf_testgen::crypto_from_fuzz_bytes` template: byte 0 the flags (bit 0: AES-256), byte 1 the RC4 key length minus 1, byte 2 the split point (byte 2 modulo the payload length plus 1, so offsets 0 to 255), 16 IV bytes, 32 bytes of key material, then the payload (a short input reads as zero-padded), so every input is a valid call; the payload hashed with every algorithm in one update and in two, RC4'd and back, AES-CBC encrypted with PKCS #7 and decrypted back, each at its exact output cap and one below, then decrypted as hostile ciphertext with and without padding | `jpdf_backends::OwnCrypto` (specs/core/backend-crypto.md): the hashes' framing split at offsets 0 to 255 of the payload, RC4 with 1- to 256-byte keys, AES-128/256-CBC, the padding check (the unpadded decryption's plaintext without its valid PKCS #7 padding, or `Malformed` when that padding is invalid, never another result), the output cap and its buffer capacity |
    A `cli_args` target is not added: argument parsing lives in the `jpdf-cli` binary and is
    covered by `tools/jpdf-cli/tests/cli.rs`; a target needs a library entry point (later, if
    the parser grows).
@@ -25,7 +26,8 @@ Status: implemented
    nested page tree, and a truncated file (`engine_open`); three chunk-format inputs
    (`engine_objects`); `syntax_resolve` gets both sets; `backend_flate` gets four template
    inputs (literals, copies, a stored block, a copy too far back), whose streams CPython's `zlib`
-   read once as their tests say. The same generator writes the test files
+   read once as their tests say; `backend_crypto` gets four (AES-128 with a partial last block,
+   AES-256 with whole blocks, a 256-byte RC4 key, a header with no payload). The same generator writes the test files
    of `crates/jpdf-engine/tests/open.rs` and `tools/jpdf-cli/tests/cli.rs` (a dev-dependency of
    jpdf-engine and jpdf-cli, #86) and the bench files (a normal dependency of the bench, xtask
    and the fuzz targets, none of them shipped), so those test files no longer carry their own copy of it. Other
@@ -97,7 +99,7 @@ Not applicable (tooling).
 ## Limits
 Targets use `Limits::default()`, the same as `jpdf-cli`, so a finding is a real-world bug.
 The run limits mirror the judge: 2048 MB RSS per target process (parallel runs can use up to
-`jobs` × 2048 MB together: 8 GB for 4 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
+`jobs` × 2048 MB together: 8 GB for a batch of 4 of the 5 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
 same per-process limit as the judge's one-at-a-time runs; only that runner is sized for it:
 `jobs` caps by cores, not memory, so on a machine with less than `jobs` × 2 GB free the
 kernel can kill a run, which is then reported as a crash in that target; use `--target` there);
@@ -122,13 +124,15 @@ macOS (arm64) and Linux (x86_64) with a nightly toolchain. The engine code fuzze
 on every platform.
 
 ## Performance
-`--short` adds about 30 s of fuzzing (one batch of 4 targets on the 4-core CI runner; it was
-93 s one after another, #240) plus the one-off nightly build (about 34 s) to `ci linux`; on CI
+`--short` adds about 60 s of fuzzing (5 targets in two batches, 4 then 1, on the 4-core CI
+runner; with 4 targets it was one batch, about 30 s, and 93 s one after another before #240;
+#570's fifth target, `backend_crypto`, added the second batch, about 30 s on every `ci linux`
+run) plus the one-off nightly build (about 34 s) to `ci linux`; on CI
 the nightly install, plus a cargo-fuzz build from source when its cache misses, takes about
 25 s more. The caches (`ops/proposals/ci-fuzz-tools-cache.md`,
 applied in #254) restore the cargo-fuzz binary, the fuzz build output and the Playwright
 browser, so on a hit the cargo-fuzz build is gone and only the workspace crates rebuild. On a
-2-core machine the short run takes two batches, about 60 s. Locally, a 20 s run reaches ≈ 900
+2-core machine the short run takes three batches, about 90 s. Locally, a 20 s run reaches ≈ 900
 coverage edges on the template targets from an empty corpus versus 33 for `engine_open`
 without seeds (≈ 1150 with seeds).
 
@@ -158,4 +162,4 @@ without seeds (≈ 1150 with seeds).
   commands). Running the install commands happens only on CI and has no unit test.
 - `xtask/tests/check_specs.rs`: `fuzz` usage errors exit 2; `ci linux` in a tree without
   `fuzz/` ends with the fuzz error line and exits 1.
-- `cargo fuzz list` (as the judge runs it) lists the four targets; `cargo xtask fuzz --short` runs them.
+- `cargo fuzz list` (as the judge runs it) lists the five targets; `cargo xtask fuzz --short` runs them.

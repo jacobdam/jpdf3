@@ -19,6 +19,7 @@ members = [
     "crates/jpdf-engine",
     "crates/jpdf-mem",
     "crates/jpdf-backends",
+    "crates/jpdf-alloc",
     "tools/bench",
     "tools/jpdf-cli",
     "tools/arlington",

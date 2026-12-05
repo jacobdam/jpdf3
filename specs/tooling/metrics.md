@@ -71,7 +71,8 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   2. *Review (ADR 0010):* for each merged PR with at least one review header, a row with its
      rounds, whether a final check ran, whether a design final check ran, findings by severity
      for each reviewer, and regrades.
-     - Only comments whose body starts (after leading whitespace) with `🤖 jpdf-agent` count;
+     - Only comments whose body starts (after leading whitespace, as the guard strips it:
+       `xtask/src/tag.rs`, #217) with `🤖 jpdf-agent` count;
        the agent and the owner share one account, so the author can't tell them apart.
      - Headers are read from the first line only. Rounds: the highest K in a
        `**AI review, round K` header on that PR. K counts across PRs for one issue (TICK §4),

@@ -18,7 +18,7 @@ pub const MAX_BENCH_MINUTES: u64 = 120;
 pub const DEFAULT_BENCH_MINUTES: u64 = 20;
 /// `--fuzz-seconds` range (the cap of `cargo xtask fuzz --seconds`) and default; 0 skips it.
 pub const MAX_FUZZ_SECONDS: u64 = 3600;
-pub const DEFAULT_FUZZ_SECONDS: u64 = 900;
+pub const DEFAULT_FUZZ_SECONDS: u64 = 720;
 /// The bench sample: the first verified regress files in blob order (spec item 12).
 pub const BENCH_FILES: usize = 20;
 /// Artifacts copied per fuzz target (spec item 13).

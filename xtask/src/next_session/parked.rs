@@ -408,7 +408,9 @@ mod tests {
         )
         .unwrap();
         let line = |u: &str| {
-            format!(r#"{{"kind":"comment","url":"{SITE}{u}","created_at":"2026-11-29T00:00:00Z"}}"#)
+            format!(
+                r#"{{"kind":"comment","url":"{SITE}{u}","created_at":"2026-11-29T00:00:00Z","body":"b"}}"#
+            )
         };
         let feed = |urls: &[&str]| {
             let l: Vec<String> = urls.iter().map(|u| line(u)).collect();

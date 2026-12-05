@@ -1,15 +1,13 @@
 # Proposal: the CI records fast path (ADR 0020 task 4, #564)
 
-Status: proposed for #564 (ADR 0020 task 4), 2026-11-29. It adds `ops/judge/records_only.py` and
-changes `.github/workflows/ci.yml`, both protected (CONSTITUTION 12), so the owner applies it with
-a signed commit. The files:
-- [`ci-records-fast-path/records_only.py`](ci-records-fast-path/records_only.py): the classifier,
-  to be added as `ops/judge/records_only.py`;
-- [`ci-records-fast-path/ci.diff`](ci-records-fast-path/ci.diff): the workflow change, against main
-  ad7d9b0;
-- [`ci-records-fast-path/test-records-only.py`](ci-records-fast-path/test-records-only.py): the test
-  (ADR 0014), and [`ci-records-fast-path/mutants.py`](ci-records-fast-path/mutants.py), its hand
-  mutants.
+Status: **applied** in the owner's signed commit for #714, 2026-12-05: the classifier is
+`ops/judge/records_only.py`, the workflow change
+([`ci-records-fast-path/ci.diff`](ci-records-fast-path/ci.diff), against main ad7d9b0) is in
+`.github/workflows/ci.yml`, and the test is
+`ops/protected-tests/ci-records-fast-path/test-records-only.py`, the manifest entry
+`ci-records-fast-path` (ADR 0014), with its hand mutants in
+[`ci-records-fast-path/mutants.py`](ci-records-fast-path/mutants.py). Proposed for #564 (ADR 0020
+task 4), 2026-11-29.
 
 ## Problem
 ADR 0020 ("The records fast path"): a records PR, one whose diff is only journal files and new
