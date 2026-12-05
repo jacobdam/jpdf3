@@ -32,7 +32,9 @@ AC.101–AC.115, CX.1–CX.14) went into 11 new issues (#774 to #784) and commen
 by its issues. One security finding is in two issues on purpose: CX.4 (sev:medium) is fixed by
 #514's migration (M1, not a `security` issue) and also has its own M10 issue #784, so the M10
 gate sees its grade. Audits 0005, 0006 and 0007 have Main findings too (docs/audits/0005.md line
-80, 0006.md line 85, 0007.md line 101), and audit 0005 fixed AC.2, AC.3 and AC.5 in its own PR.
+80, 0006.md line 85, 0007.md line 101), and audit 0005's PR fixed
+the spec sentences behind AC.2, AC.3 and AC.5 itself (AC.2 and AC.3 also stayed in #218 for the
+rest of their fix).
 None of the four filed a `design` issue.
 
 Groups still reach design by another path: the Planner's step 2a (a follow-up chain of 3 or
@@ -66,9 +68,10 @@ which ADR 0011 §4 made mechanical (counts over issues), not a filing format.
 ## The invariant
 1. **Filing.** An audit files every finding where the change that fixes it is: findings that
    one change fixes share an issue, a new one or an open issue that already makes that change
-   (a tagged comment naming the finding IDs), or the audit PR itself when it makes the change
-   (a fix the audit may make, as audit 0005 did). The audit record maps every finding ID to its
-   issue or to the audit PR. **The one exception:** a security finding (ADR 0009's table gives
+   (a tagged comment naming the finding IDs), or the audit PR itself when it makes the whole
+   change; a finding the audit PR fixes in part also goes into the issue of the rest, as audit
+   0005's AC.2 and AC.3 did (#218). The audit record maps every finding ID to its issue or to
+   the audit PR. A finding the audit PR fixes whole needs no issue, a security one included. **The one exception:** a security finding (ADR 0009's table gives
    it a `sev:*` grade) whose change is in an issue that is not a `security` issue with that
    grade also gets its own `security` issue with its `sev:*` label, in the milestone ADR 0009
    gives it (M10 for medium and low, as ADR 0011 §1's "also keep their M10 issue" said), so the
@@ -128,8 +131,9 @@ P19, added to ops/PRINCIPLES.md (its full entry there; invariant and reviewer li
 > **P19. An audit files findings by the change that fixes them; a group goes to design by the
 > Planner's group test.** Invariant: every finding an audit's reports list is filed where the
 > change that fixes it is (one issue per change: a new one, an open issue making that change, or
-> the audit PR when it makes the change), and the audit record maps each finding ID there; a
-> security finding whose change is not in a `security` issue of its grade also has its own
+> the audit PR when it makes the whole change; a part it leaves goes into the issue of the
+> rest), and the audit record maps each finding ID there; a security finding whose change is
+> in an issue that is not a `security` issue of its grade also has its own
 > `security` issue with its `sev:*` label, in the milestone ADR 0009 gives it (M10 for medium
 > and low), and the map names both. The record's Main findings names each root-cause group by
 > its issues, and the audit files a `design` issue (without `ready`) only for a group that meets
@@ -157,10 +161,10 @@ Paths: `docs/audits/`, `ops/tick/audit.md`, `AUTOMATION.md`.
 - Easier: an audit's point fixes reach Workers in one Planner step, as they do now; ADR 0011
   and the audit instructions say the same thing; one group test, applied by whoever sees the
   group first.
-- Harder: two things change for an audit. The findings-to-issues map, today a PR comment,
-  is also in the record; and a security finding filed in a non-security issue now always gets
-  its own `security` issue (audit 0008 left sev:low CX.9, CX.11, CX.13 and AS.6 without one, a
-  gap its record names). The audit PR's reviewer gets one more check (the map and the group
+- Harder: one thing changes for an audit: a security finding filed in a non-security issue
+  now always gets its own `security` issue (audit 0008 left sev:low CX.9, CX.10, CX.11, CX.12,
+  CX.13 and AS.6 without one, a gap its record names). The findings-to-issues map is already in
+  recent records (docs/audits/0005.md, 0008.md); task 1 makes audit.md ask for it there. The audit PR's reviewer gets one more check (the map and the group
   test).
 - Not covered: a root-cause group that the counts never see (two issues with one deep cause
   and no follow-up chain) reaches design only through a reviewer, the owner or a later
