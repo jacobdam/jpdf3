@@ -3197,9 +3197,10 @@ fn exit_code(out: &Result<Decision, Error>) -> u8 {
 
 /// One pick log line: the UTC time, the exit code, the pick's first line (empty on an error)
 /// the waiting issues (`#N` comma-separated, empty when none) and a step 1 pick's item state
-/// (#680, 16 hex digits, empty otherwise), tab-separated. A control character in the first line
-/// becomes a space and it is cut to [`MAX_LOG_PICK`] bytes, so a line is always one line of
-/// five fields.
+/// (#680, 16 hex digits, empty otherwise), tab-separated, then for a step 10 pick its numbers
+/// as a sixth field (ADR 0027). A control character in the first line becomes a space and it is
+/// cut to [`MAX_LOG_PICK`] bytes, so a line is always one line of five fields, or six on a step
+/// 10 pick.
 fn log_line(now: i64, out: &Result<Decision, Error>) -> String {
     let (first, waiting, state, split) = match out {
         Ok(d) => (

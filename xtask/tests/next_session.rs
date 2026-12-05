@@ -3782,13 +3782,20 @@ fn step10_ready_issue() {
         pick(&[plus("issues.json", &[ready(701, "M0", &[], "")]), ms("[]")]),
         "planner"
     );
-    // Near misses: no milestone, not ready, each skip label, in flight.
+    // Near misses: no milestone, not ready, each skip label, in flight (each a product-area
+    // issue, so only the filter named misses).
     assert_eq!(
-        with(&[full_issue(701, "r", &["ready"], "", "null")]),
+        with(&[full_issue(701, "r", &["ready", "area:engine"], "", "null")]),
         "planner"
     );
     assert_eq!(
-        with(&[full_issue(701, "r", &[], "", r#"{"title":"M0"}"#)]),
+        with(&[full_issue(
+            701,
+            "r",
+            &["area:engine"],
+            "",
+            r#"{"title":"M0"}"#
+        )]),
         "planner"
     );
     for l in [
@@ -5090,7 +5097,23 @@ fn work_mix_counts_milestone_work_only() {
         mix_pick(&changes)
     };
     let issues = |list: String| set("all-issues.json", list);
+    // Counted as milestone work: the reading says 14 of 20. A record left out instead leaves 6
+    // work records (not measured), which picks `planner` too, so the note is what tells them
+    // apart (PR #814 R1.1, R1.2).
+    let counted = |work: &str, extra: &[(&'static str, Option<String>)]| {
+        let text = mix_records(14, 6, "2026-11-20").replace("worker ready #801", work);
+        let mut changes = vec![set("records.txt", text)];
+        changes.extend_from_slice(extra);
+        let out = mix_brief(&changes);
+        assert!(
+            out.ends_with(
+                "- work mix: 14 of the last 20 work records on milestone work (70%; budget 70%)\n"
+            ),
+            "{work}: {out}"
+        );
+    };
     assert_eq!(with("worker ready #801", &[]), "planner");
+    counted("worker ready #801", &[]);
     // Every Worker step on an issue counts, and a QC session and an owner instruction on one.
     for w in [
         "worker crash-security #801",
@@ -5099,17 +5122,14 @@ fn work_mix_counts_milestone_work_only() {
         "worker owner-comment https://github.com/jacobdam/jpdf3/issues/801#issuecomment-1",
         "qc any #801",
     ] {
-        assert_eq!(with(w, &[]), "planner", "{w}");
+        counted(w, &[]);
     }
     // A PR counts as the issue its first `Closes` links, in any state, by `#N` or a PR URL.
-    assert_eq!(with("worker own-pr #802", &[]), "planner");
-    assert_eq!(with("worker owner-routed #802", &[]), "planner");
-    assert_eq!(
-        with(
-            "worker owner-comment https://github.com/jacobdam/jpdf3/pull/802#discussion_r1",
-            &[]
-        ),
-        "planner"
+    counted("worker own-pr #802", &[]);
+    counted("worker owner-routed #802", &[]);
+    counted(
+        "worker owner-comment https://github.com/jacobdam/jpdf3/pull/802#discussion_r1",
+        &[],
     );
     for state in ["OPEN", "CLOSED"] {
         let p = set(
@@ -5123,7 +5143,7 @@ fn work_mix_counts_milestone_work_only() {
                 pr(802, state, "Closes #801", "t/801-m", &[], GREEN)
             ),
         );
-        assert_eq!(with("worker own-pr #802", &[p]), "planner", "{state}");
+        counted("worker own-pr #802", &[p]);
     }
     // Near misses on the issue: another milestone, no milestone, a process area: in the window
     // and not milestone work (planner due).
@@ -5171,10 +5191,7 @@ fn work_mix_counts_milestone_work_only() {
     }
     // A closed issue counts by its labels (most records name one).
     let closed = r#"[{"number":801,"milestone":{"title":"M0"},"labels":[{"name":"area:engine"}],"closedAt":"2026-11-24T00:00:00Z"},{"number":9,"milestone":null,"labels":[{"name":"area:engine"}],"closedAt":null}]"#;
-    assert_eq!(
-        with("worker ready #801", &[issues(closed.to_owned())]),
-        "planner"
-    );
+    counted("worker ready #801", &[issues(closed.to_owned())]);
     // A PR that links another issue, or none, or that is no agent PR: #802 then counts as the
     // issue it links, or is left out.
     let base_prs = base_of("prs.json");
@@ -5317,7 +5334,18 @@ fn step10_capacity_split() {
         "product = 1\nops = 1\nwindow = 12",
     );
     assert_eq!(
-        mix_pick(&[split_records(9, 3), both, set("areas.toml", halves)]),
+        mix_pick(&[split_records(9, 3), both.clone(), set("areas.toml", halves)]),
+        "worker ready #820"
+    );
+    // And the window: 2 Ops records, then 4 product ones. With `window = 12` all 6 count (8 < 6
+    // is false: product); with `window = 4` the Ops records fall out (0 < 4: Ops).
+    let four = AREAS.replace("window = 12", "window = 4");
+    assert_eq!(
+        mix_pick(&[split_records(4, 2), both.clone()]),
+        "worker ready #304"
+    );
+    assert_eq!(
+        mix_pick(&[split_records(4, 2), both, set("areas.toml", four)]),
         "worker ready #820"
     );
 }
@@ -5392,9 +5420,21 @@ fn step10_queue_orders() {
         ]),
         "worker ready #822"
     );
-    // Never step 10's: tier 3, ops-sev medium, low or critical (rule d's), a tier with
-    // `ops-security`, two tiers, no tier, `ops-security` with two `ops-sev:*`. With only these
-    // and no product issue, step 11 runs; and the ones without exactly one `Ops` label are noted.
+    // Within a rank, the lowest number, whatever the list's order.
+    assert_eq!(
+        mix_pick(&[
+            due.clone(),
+            ops(&[
+                ops_issue(828, &["ops-tier:1"]),
+                ops_issue(827, &["ops-tier:1"])
+            ])
+        ]),
+        "worker ready #827"
+    );
+    // Never step 10's: tier 3, `ops-sev:medium`, `ops-sev:low`, a tier with `ops-security`, two
+    // tiers, no tier. (`ops-sev:critical` and `ops-security` with two `ops-sev:*` are rule d's,
+    // `step4_ops_security_terms`.) With only these and no product issue, step 11 runs; and the
+    // ones without exactly one `Ops` label are noted.
     for labels in [
         vec!["ops-tier:3"],
         vec!["ops-security", "ops-sev:medium"],
@@ -5471,7 +5511,26 @@ fn step10_override_comes_first() {
             "{out}"
         );
     }
-    // Near misses: not ready, in `Ops`, a product area, skipped.
+    // The lowest-numbered of two override candidates.
+    let two = plus(
+        "issues.json",
+        &[
+            full_issue(902, "g", &["ready", "area:judge"], "", r#"{"title":"M0"}"#),
+            full_issue(
+                901,
+                "g",
+                &["ready", "area:process"],
+                "",
+                r#"{"title":"M0"}"#,
+            ),
+            ready(304, "M0", &[], ""),
+        ],
+    );
+    assert!(
+        mix_brief(&[split_records(9, 3), two, set("areas.toml", areas.clone())])
+            .starts_with("worker ready #901\n")
+    );
+    // Near misses: not ready, skipped, an open dependency.
     for other in [
         full_issue(900, "g", &["area:judge"], "", r#"{"title":"M0"}"#),
         full_issue(
@@ -5519,6 +5578,39 @@ fn step4_ops_security_terms() {
     ] {
         assert_eq!(d(&taken), "worker crash-security #830", "{taken:?}");
     }
+    // The order: `ops-sev:critical` with `sev:critical`, before unlabelled `security` and the
+    // ungraded ops issues, before `crash` and `sev:high`; lowest number within each.
+    let order = |issues: &[String]| mix_pick(&[plus("issues.json", issues)]);
+    let ops_crit = full_issue(
+        840,
+        "s",
+        &["area:process", "ops-security", "ops-sev:critical"],
+        "",
+        "null",
+    );
+    let ungraded = full_issue(841, "s", &["area:process", "ops-security"], "", "null");
+    let unlabelled = issue(831, "u", &["security"]);
+    let crash = issue(832, "c", &["crash"]);
+    let high = issue(833, "h", &["security", "sev:high"]);
+    let crit = issue(834, "k", &["security", "sev:critical"]);
+    assert_eq!(
+        order(&[unlabelled.clone(), ops_crit.clone()]),
+        "worker crash-security #840"
+    );
+    assert_eq!(
+        order(&[crash.clone(), ops_crit.clone()]),
+        "worker crash-security #840"
+    );
+    assert_eq!(order(&[crit, ops_crit]), "worker crash-security #834");
+    assert_eq!(
+        order(&[crash, ungraded.clone()]),
+        "worker crash-security #841"
+    );
+    assert_eq!(
+        order(&[high, ungraded.clone()]),
+        "worker crash-security #841"
+    );
+    assert_eq!(order(&[unlabelled, ungraded]), "worker crash-security #831");
     for not in [
         vec!["ops-security", "ops-sev:high"],
         vec!["ops-security", "ops-sev:medium"],
