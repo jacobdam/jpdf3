@@ -329,19 +329,23 @@ the highest in either file or in an open PR (P18).
   `xtask/src/decisions.rs`, `ops/areas.toml`.
 
 ## P19. An audit files findings by the change that fixes them; a group goes to design by the Planner's group test
-- **Invariant:** every finding an audit's reports list is in exactly one issue, the issue of
-  the change that fixes it (new, or an open issue making that change), and the audit record
-  maps each finding ID to it; the record's Main findings names each root-cause group by its
-  issues, and the audit files a `design` issue (without `ready`) only for a group that meets
+- **Invariant:** every finding an audit's reports list is filed where the
+  change that fixes it is (one issue per change: a new one, an open issue making that change, or
+  the audit PR when it makes the change), and the audit record maps each finding ID there; a
+  security finding whose change is not in a `security` issue of its grade also has its own
+  `security` issue with its `sev:*` label, in the milestone ADR 0009 gives it (M10 for medium
+  and low), and the map names both. The record's Main findings names each root-cause group by
+  its issues, and the audit files a `design` issue (without `ready`) only for a group that meets
   ops/tick/planner.md step 2a's test, with no open `design` issue or merged design ADR covering
-  it. Labels, milestones and `sev:*` grades stay as ADR 0009 and ops/tick/record.md give them.
+  it. Other labels, milestones and grades stay as ADR 0009 and ops/tick/record.md give them.
 - **Decided in:** ADR 0030 (amending ADR 0011 §1's Audit row).
 - **Enforced by:** reviewer vigilance on the audit PR (the findings-to-issues map against the
   posted reports, the Main findings against the group test); the weekly retro's count of the
   groups the Planner missed (ops/tick/retro.md) measures whether groups reach design.
-- **Reviewers check:** every finding ID in an audit's posted reports is in the record's map,
-  each in one issue; findings in one issue share the change that fixes them; each Main finding
-  cites its issues, and one that meets step 2a's test has a `design` issue or names the open
-  one covering it; no text files a `design` issue for a group below that test, or holds a
-  plain finding back for a design.
+- **Reviewers check:** every finding ID in an audit's posted reports is in the record's map, in
+  one issue (or the audit PR), plus its own `security` issue when the exception applies;
+  findings in one issue share the change that fixes them; each Main finding cites its issues,
+  and one that meets step 2a's test has a `design` issue or names the open one covering it; no
+  text files a `design` issue for a group below that test, or holds a plain finding back for a
+  design.
 - **Paths:** `docs/audits/`, `ops/tick/audit.md`, `AUTOMATION.md`.
