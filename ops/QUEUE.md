@@ -1,7 +1,7 @@
 # QUEUE: the Planner's plan for the current milestone (ops/TICK.md §9, ADR 0011 §1)
 
 Milestone: M1
-Planned: 2026-12-05 (Planner run `planner due` at 02:11Z: the work mix is below 70%)
+Planned: 2026-12-05 (owner-requested Planner run at 09:20Z, the first after ADR 0027)
 
 `cargo xtask next-session` reads only the `Milestone:` line (step 8: a milestone with no plan
 makes the Planner due). The rest is for sessions and the owner. GitHub labels and `Depends on:`
@@ -16,151 +16,140 @@ This plan reads "all filters" as the general stream filters (ASCIIHex, ASCII85, 
 LZW, Flate, Crypt; #572 to #574, #581): the image filters (DCT, JPX, JBIG2, CCITTFax) are M2
 work (#447 to #450, images), and in M1 the pipeline returns such streams still encoded.
 
+**Scope of this run.** The owner asked for it while an owner interactive session works the
+issues filed after the 02:11Z Planner run. This run left those alone: #796, #798, #802, #803,
+#809, #810, #813, #815, #816, #817, #820 and #821 (and #778 and #262, which #817 and #816 were
+split from). It did not gate, label, fold or comment on them. A later Planner gates them once
+that session is done.
+
 ## Design queue (step 6, before the ready list)
-1. #793 Design: the judge's and guard's text scans over Rust source and lint config miss
-   lexical variants (filed and readied in this run, step 2a; milestone `Ops`). The group: the
-   lint-policy chain #105 → #547 → #747 with #745, the Rust-lexer scan chain #511 → #554 →
-   #645, and #783's CX.11 (the one-pass Rust lexer misreads an edition-2024 raw C string;
-   added by a comment on #793). Retro 0007 counted two groups as forming: the lexer chain
-   (its 7-day clock ends 2026-12-06) and a wider judge-policy group (2026-12-11) that also
-   lists #633, #753, #778 and #783. #793 covers the text scans of that group; #633 (security
-   gate labels), #753 (probe ids), #778 (records fast path, case-alias paths, build
-   directories) and #783's other items are not scans of Rust source or lint config, so they
-   stay outside it.
+1. #793 Design: the judge's and guard's text scans over Rust source and lint config (milestone
+   `Ops`, `ops-tier:3`). PR #795 (ADR 0026) is open.
 
-#757 (design, PR #758) is `owner-todo` (in flight, below).
+## Product queue, in pick order (rule i: `exit-path` first, then lowest number; dependencies closed)
+`exit-path` (ADR 0027 clause 3) was labelled for the first time in this run, on 19 M1 issues:
+the general filters #572 to #574, xref streams #575, object streams #576, repair #577, #578,
+#587 and #588, the security handler #579 to #581 and #720, the `wide` run #583 with its shards
+#651 to #653, and #516 and #517 (named on #575's, #576's, #578's and #581's `Depends on:`
+lines, the latent #146 guard). #796 (stream objects, ADR 0025 task 1) is on the exit path too
+but was left unlabelled (scope, above).
 
-## Ready, in pick order (step 10: lowest number first, dependencies closed)
-No issue has a product `area:` label yet (#308, in `Ops`), so step 10 picks lowest number
-first.
-1. #26 Lexer allocation and object budget (its dependency #513 is closed now).
-2. #514 Memory 5/11: jpdf-cos, jpdf-engine, jpdf-cli and jpdf-traits onto jpdf-mem (#513 is
-   closed now).
-3. #579 Security handler 1/3: R2 to R4 (#569 and #570 are closed now).
-4. #587 Repair: the recovery report (ADR 0021 task 1).
-5. #591 Arlington 2/2 part 2: COS object generator.
-6. #636 Arlington values: name rule and split_items depth tests.
-7. #637 jpdf-mem: estimates, spec wording, wrapper tests.
-8. #639 Nightly issues: crash bodies.
-9. #641 xtask cleanup, audit 0007.
-10. #651 Corpus tiers 2/2 part 2/5: archive-member rows.
-11. #657 shipped_reads: the real dep-info read path.
-12. #661 FIFO and scan-read tests.
-13. #720 Security handler: the encrypted-document typestate (ADR 0022 task 1).
+Exit path, workable now:
+1. #516 Memory 7/11: jpdf-alloc's `Gauge`, the jpdf-cli install and its gate (#514 closed).
+2. #579 Security handler 1/3: R2 to R4.
+3. #587 Repair: the recovery report (ADR 0021 task 1).
+4. #651 Corpus tiers 2/2 part 2/5: archive-member rows.
+5. #720 Security handler: the encrypted-document typestate (ADR 0022 task 1).
+
+Then the other product issues, lowest number first:
+6. #515 Memory 6/11: `cargo xtask mem-lint` (#514 closed).
+7. #591 Arlington 2/2 part 2: COS object generator.
+8. #636 Arlington values: name rule and split_items depth tests.
+9. #637 jpdf-mem: estimates, spec wording, wrapper tests.
+10. #639 Nightly issues: crash bodies.
+11. #641 xtask cleanup, audit 0007.
+12. #657 shipped_reads: the real dep-info read path.
+13. #661 FIFO and scan-read tests.
 14. #730 arlington: the `--batch` header size check's one-past case.
 15. #735 Page tree: indirect `/Kids` and `/Type` to a free entry or a generation mismatch.
 16. #738 jpdf-cli: flag-name redaction leftovers.
-17. #741 specs/cli/jpdf-cli.md: the #558 spec nits (#558 is closed now).
-18. #765 syntax-memory spec item 5: the retry overlap sentence (readied in this run; spec text
-    only).
-19. #769 Arlington not-shipped check 2, part 1/2: the 12 configuration cells as a type (ADR
-    0024 task 1; readied in this run).
-20. #776 jpdf-backends flate memory admission tests, spec and TRACE text (audit 0008; readied
-    in this run).
-21. #782 m1-decrypt-probe proposal: a probe per encryption revision and a decrypted value
-    (audit 0008; readied in this run; a proposal, strict lane; kept in M1 by §5 Discoveries
-    term 1, the gate). #759, the owner's apply, waits for it (its comment asks the owner to).
+17. #741 specs/cli/jpdf-cli.md: the #558 spec nits.
+18. #750 Test strength: PR #749's round-3 near misses (#559 closed).
+19. #765 syntax-memory spec item 5: the retry overlap sentence.
+20. #769 Arlington not-shipped check 2, part 1/2 (ADR 0024 task 1).
+21. #776 jpdf-backends flate memory admission tests, spec and TRACE text.
 
-#559 (tagged, `human`) is `owner-todo` and `blocked`: PR #749 waits for the owner after its
-last check, and the owner's "Accept the resolution" is routed into it.
+Process-area, held in M1 by term 1 (the decrypt gate): #782 m1-decrypt-probe proposal
+revision (ready); #759, the owner's apply (`owner-todo`), waits for it.
+
+## Ops queue, in pick order (rule i: `ops-sev:high`, then `ops-tier:1`, then `ops-tier:2`)
+None of these had `ready` after ADR 0027 task 3 tiered them; this run readied the 24 workable
+ones filed before 02:11Z. #427 (`ops-tier:2`) was already ready.
+- `ops-sev:high` (the ops-security track; protected fixes go through `ops/proposals/`): #182
+  guard rules on raw text, #193 driver and launcher hardening 4, #252 judge-verdict cache
+  scope, #320 colon-refspec push, #630 `/Hold` read as `/release`, #631 design-window
+  `/approve` binding.
+- `ops-tier:1`: #328 metrics light-lane PRs, #482 metrics R13 part 1, #539 driver idle
+  back-off (proposal), #640 metrics and dashboard fixes, #663 ADR task sizing, #689 repeat-pick
+  alarm for owner-routed picks, #753 probe ids stable across corpus changes (proposal), #754
+  m1-decrypt-probe reference cases without qpdf.
+- `ops-tier:2`: #371 dashboard cleanup test, #377 `/approve` reply wording, #394 status fixture
+  comment, #427 proposal life cycle text, #527 m0 pre-close checklist record, #534 TICK
+  rewrap, #708 TICK §0 reaction text (the owner applied guard-reactions in PR #762), #733
+  LESSONS.md wording, #786 the close bullet's rule-a path.
 
 ## Waiting (labeled `ready`, a dependency still open)
-- Stream objects: the old issue #571 was folded on 2026-12-04 into the design issue #757 (its
-  scope is ADR 0025 task 1, PR #758, filed when the design is accepted). #572, #575 and #577
-  named #571 on their `Depends on:` lines, which a not-planned close satisfied; this run
-  replaced it with #757 on each (with a comment). Once task 1 is filed, a Planner names it
-  there instead.
-- Filters and object access, in chain order: #572 (filter pipeline; #757) → #573 (LZW and
-  predictors) → #574 (FlateDecode) → #575 (xref streams; also #757, #517) → #576 (object
+- Filters and object access, in chain order: #572 (filter pipeline; #796) → #573 (LZW and
+  predictors) → #574 (FlateDecode) → #575 (xref streams; also #796, #517) → #576 (object
   streams; also #517).
-- Repair: #577 (#757, #587) → #578 (#576, #577, #517); #588 (ADR 0021 task 2; #577).
+- Repair: #577 (#796, #587) → #578 (#576, #577, #517); #588 (#577).
 - Security handler: #579 (ready above) → #580 → #581 (also #576, #574, #720, #517) → #590
-  (recovery.md rows for jpdf-crypt's tolerances; #581).
-- Memory (ADR 0017): #515 (#514), #516 (#514), #517 (#516), #518 (#517), #519 (#516), #520
-  (#515, #517). The owner's #512 is closed: PR #767 put `crates/jpdf-alloc` with `CappedAlloc`
-  in the protected `sys.rs` on main, so #516's remaining scope is the `Gauge` impl, the
-  jpdf-cli install, the dependency gate and the tests (a comment on #516 says so).
-- Arlington: #592 (part 3; #591); #770 (ADR 0024 task 2; #769; readied in this run).
-- Corpus tiers: #652 (#651, ready above) → #653 → #583 (the `wide` run); #654 (#651).
-- #739 Dict::get duplicate keys: waits for #559 and #587.
-- #745 Judge policy: lint-group allows (pulled from `Ops` in this run, audit 0008's ask;
-  readied, and ordered after the design #793).
-- #750 Test strength: PR #749's round-3 near misses (readied in this run; ordered after #559,
-  whose PR adds the tests it strengthens).
+  (#581).
+- Memory (ADR 0017): #517 (#516), #518 (#517), #519 (#516), #520 (#515, #517).
+- Arlington: #592 (#591); #770 (#769).
+- Corpus tiers: #652 (#651) → #653 → #583 (the `wide` run); #654 (#651).
+- #739 Dict::get duplicate keys: waits for #587.
+- Ops: #483 and #484 (metrics R13 parts 2 and 3) wait for #482.
 
 ## In flight
-- #559 Test strength, PR #749 (draft; `blocked`, `owner-todo`).
-- #757 Design: tolerance shapes, PR #758 (`owner-todo`): the owner's "Option 2" on #757 is
-  routed into the PR, which applied it (b97515a); its 24-hour window started with the "ready
-  for owner" comment on #757 at 2026-12-05T01:53Z and ends 2026-12-06T01:53Z, after which the
-  PR merges and ADR 0025's tasks are filed (unless the owner holds it).
+- #793 Design: Rust-source text scans, PR #795.
 
 ## Not workable now
 - #20 Arlington umbrella: closes after #591 and #592.
 - #22 Corpus tiers umbrella and #64 (Corpus tiers 2/2): close after #651 to #654.
-- #455 Own Hasher and Cipher: umbrella of #569 and #570, both closed now, so no open part
-  of it is left to pick.
-- #508 Milestone close (owner-endorsed): umbrella of #527 (`Ops`); its M1 part #526 is closed.
-- #759: the owner's part (`owner-todo`), waiting for #782's revision.
-- #700 to #703 and #705 (`stall`): diagnoses from retro 0004 for the Planner, no fix scope;
-  they stay in M1 (§5 Discoveries term 5).
-- #146 and #725: deferred (below).
+- #455 Own Hasher and Cipher: umbrella of #569 and #570, both closed; nothing left to pick.
+- #508 Milestone close (owner-endorsed, `Ops`): umbrella of #527; #525 and #526 are closed.
+- #748 (`Ops`, `ops-tier:2`): CLAUDE.md's `thiserror` convention against the hand-written
+  error enums. Its body says CLAUDE.md is the owner's to change, so it waits for the owner's
+  word on which way to go.
+- #700 to #703 and #705 (`stall`, `Ops`, `ops-tier:1`): retro 0004's diagnoses, no fix scope
+  (TICK §7 step 2). Each needs a fix decided before it can be worked.
+- #759: the owner's apply (`owner-todo`), waiting for #782.
+- #146, #725, #176 and #247: deferred (below).
 
 ## Folds and orders (step 2c)
-This run: no fold. #750 ordered after #559 (`Depends on: #559`, comments on both): it
-strengthens the tests PR #749 adds, and #559 is labeled `human` with an open PR, so it can't
-be folded. #745 ordered after #793 (`Depends on: #793`): the design decides how a lint-config
-scan is shown complete. Stale text: #572, #575 and #577 (`Depends on: #571` → #757, above),
-#516 (its crate is on main, comment), #427 (its body says M0; it is in `Ops`, comment).
-Earlier runs: #739 and #741 after #558, #739 after #559 and #587; #597 folded into #637, #596
-into #591; #590 after #581, #581 after #720, #26 after #513, #570 after #569.
+This run: no fold or order. Among the issues filed before 02:11Z, nothing changed that the
+02:11Z run had not compared; the newer issues were left out (scope, above).
+Earlier runs: #750 after #559; #745 after #793; #572, #575 and #577 re-pointed from #571 to
+the stream-objects task (#796 since ADR 0025 merged); #739 and #741 after #558, #739 after
+#559 and #587; #597 folded into #637, #596 into #591; #590 after #581, #581 after #720, #570
+after #569.
 
 ## Pulled from Ops (step 2)
 - #547 (closed), by audit 0007's ask.
-- #745, by audit 0008's ask of 2026-12-04T22:16Z (a tagged `Audit 0008 asks the Planner to
-  pull this into M1` comment): a lint-group allow reaches M1's merged
-  `arithmetic_side_effects` deny. No owner statement on the issue is newer.
+- #745 was pulled by audit 0008's ask at 02:11Z. ADR 0027 task 3 (#806) then graded it product
+  `security`, `sev:medium`, and moved it to M10 (its comment of 07:23Z).
 
 ## Critical path
 Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs streams, filters,
-cross-reference streams and object streams: stream objects (ADR 0025 task 1, filed when PR #758's
-24-hour window ends, 2026-12-06T01:53Z) → #572 → #573 → #574 → #575 → #576, then repair #587 → #577 →
-#578. #575, #576, #578 and #581 also wait for #517 (the latent #146 guard, below), so the
-open-rate path runs through the memory chain: #514 → #516 → #517. PLAN.md §8's `wide`
-criteria need the shards and a run: #651 → #652 → #653 → #583. Decryption: #579 → #580 →
-#581 (with #720). The decrypt criterion also needs #782's revision of the m1-decrypt-probe
-proposal and the owner's apply (#759): as `ops/judge/gates.toml` stands, `smoke_probe_decrypt`
-scores a page-1 render, which is M2 work.
+cross-reference streams and object streams: stream objects #796 → #572 → #573 → #574 → #575 →
+#576, then repair #587 → #577 → #578. #575, #576, #578 and #581 also wait for #517 (the latent
+#146 guard), so the open-rate path runs through the memory chain #516 → #517. PLAN.md §8's
+`wide` criteria need the shards and a run: #651 → #652 → #653 → #583. Decryption: #579 → #580
+→ #581 (with #720). The decrypt criterion also needs #782's revision of the m1-decrypt-probe
+proposal and the owner's apply (#759): as `ops/judge/gates.toml` stands,
+`smoke_probe_decrypt` scores a page-1 render, which is M2 work.
 
 ## Design ahead (ADR 0011 §6)
-M1 has a plan on main, so this run files no design-ahead issue and pulls nothing from `Ops` by
-overlap. Repair is covered by ADR 0021 (P11), encryption by ADR 0022 (P12), decompression by
-P8 (ADR 0017) and P2, tolerances by ADR 0025 once it merges (PR #758).
+M1 has a plan on main, so this run files no design-ahead issue. Repair is covered by ADR 0021
+(P11), encryption by ADR 0022 (P12), decompression by P8 (ADR 0017) and P2, tolerances by ADR
+0025 (P14).
 
 ## Deferred (step 1a)
 - #146 (M1, `sev:high`, latent: parse heap high-water mark next to mmap-backed decode and
-  raster buffers). Undefer when: #517 closed. #517 is open. Neither jpdf-cli nor jpdf-engine
-  (nor jpdf-syntax or jpdf-cos) depends on jpdf-backends or jpdf-alloc, and
-  crates/jpdf-filters is still a 2-line crate root, so no decode or raster buffer is on the
-  jpdf-cli path: the failure path is still missing. Guard: #575, #576, #578 and #581, whose
-  PRs decode streams on the jpdf-cli path, name #517 on their `Depends on:` lines. The issues
-  readied in this run (#745, #750, #765, #769, #770, #776, #782) put no stream decode on the
-  jpdf-cli path (#776 tests jpdf-backends' Flate adapter, which jpdf-cli doesn't depend on),
-  so none gets an entry.
+  raster buffers). Undefer when: #517 closed. #517 is open, and no decode or raster buffer is on
+  the jpdf-cli path yet (the 02:11Z run's check; nothing merged since puts one there). Guard:
+  #575, #576, #578 and #581 name #517 on their `Depends on:` lines. The 24 Ops issues readied
+  in this run put no stream decode on the jpdf-cli path, so none gets an entry.
 - #176 (no milestone, also `owner-todo`): Undefer when: the owner says to start it. No owner
   comment says so.
-- #247 (`Ops`): Undefer when: a retro finds an issue group the Planner missed (ADR 0012 §3).
-  Retro 0007 (weekly) counted 0 missed groups; it doesn't hold.
-- #725 (M1): Undefer when: a PR or issue proposes a miniz_oxide version newer than 0.8.9.
-  Cargo.lock still pins 0.8.9; it doesn't hold.
+- #247 (`Ops`, `ops-tier:1`): Undefer when: a retro finds an issue group the Planner missed
+  (ADR 0012 §3). Retro 0007 counted 0 missed groups; it doesn't hold. It also carries `ready`
+  from before its deferral; the scheduler skips `deferred` issues, so the label is inert.
+- #725 (M1): Undefer when: a PR or issue proposes a miniz_oxide version newer than 0.8.9. No
+  open PR or issue does.
 
 ## Work mix
-work mix: 11 of the last 20 sessions on milestone work (55%; budget 70%)
+work mix: 14 of the last 20 work records on milestone work (70%; budget 70%)
 
-Step 4a: PLAN.md §8's M1 row already has an issue for each item (lexer #26, objects: ADR 0025
-task 1 once filed, xref #575, object streams #576, repair #577, #578, #587 and #588, filters
-#572 to #574, the security handler #579 to #581 and #720), so this run adds none from it.
-Twenty-one issues are ready, three of them newly unblocked product work on the critical paths
-(#26, #514, #579), so the mix is low for want of picks, not of ready product work. No process
-issue left M1 for the budget: #745 was pulled by an audit (term 6 now holds it), #782 is the
-gate's (term 1), and the `stall` issues stay (term 5).
+At the budget, so step 4a adds nothing. ADR 0027's split reads n=12, o=4: Ops is not due.
