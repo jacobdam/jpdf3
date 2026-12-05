@@ -98,3 +98,10 @@ script = "ci-records-fast-path/test-records-only.py"
 targets = ["ops/judge/records_only.py", ".github/workflows/ci.yml"]
 platforms = ["linux", "macos"]
 tools = ["bash", "git", "python3"]
+
+[[entry]]
+name = "require-arithmetic-lint"
+script = "require-arithmetic-lint/test-arith-lint.py"
+targets = ["ops/judge/policy.py"]
+platforms = ["linux", "macos"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11"]
