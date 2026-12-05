@@ -140,12 +140,20 @@ fn flag_bit(i: usize) -> u32 {
 fn main() -> ExitCode {
     // `start` charges the argument list to the process's meter (specs/core/runtime-memory.md
     // item 4); std copies each argument itself.
-    match start(std::env::args_os().skip(1)) {
-        Ok(()) => ExitCode::SUCCESS,
+    ExitCode::from(finish(
+        start(std::env::args_os().skip(1)),
+        &mut io::stderr(),
+    ))
+}
+
+/// The exit code of a run, after writing its failure line (if any) to `err`.
+fn finish(result: Result<(), Failure>, err: &mut impl Write) -> u8 {
+    match result {
+        Ok(()) => 0,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
-            let _ = report(&mut io::stderr(), &f);
-            ExitCode::from(f.code)
+            let _ = report(err, &f);
+            f.code
         }
     }
 }

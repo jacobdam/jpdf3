@@ -434,8 +434,9 @@ budget they are re-parsed, with no error until the lexing budget runs out.
 - `max_string_bytes_per_parse` is exact for every token kind since #113 (merged into this
   branch), which the parse term's `× 3` assumes.
 - Known gap: `read_capped` in jpdf-cli reserves the size from `stat`. A file that grows
-  during the read (below `max_file_size`) makes the buffer double (`read_to_end` before #514,
-  the charged `try_reserve` since: specs/core/runtime-memory.md item 4), up to 3 ×
+  during the read (below `max_file_size`) makes the buffer grow (`read_to_end` before #514,
+  the charged `try_reserve` since, whose new capacity is the largest of the length needed,
+  twice the old one and 8 bytes: specs/core/runtime-memory.md, Security), up to 3 ×
   `max_file_size` at the realloc peak. It needs a local attacker who can write to the file
   while we read it. Tracked in #141.
 

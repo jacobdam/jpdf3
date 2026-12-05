@@ -190,6 +190,20 @@ fn the_argument_list_needs_its_size_exactly() {
     gauge.limit(0, 47);
     assert_eq!(run(), Err((2, mem::MEMORY.to_owned())));
     assert_eq!(gauge.reads(), 1);
+    // What `main` does with it: the one stderr line and exit 2.
+    gauge.limit(0, 47);
+    let mut err = Vec::new();
+    let code = crate::finish(
+        crate::start(["info", "/nonexistent-jpdf-801/x.pdf"].map(OsString::from)),
+        &mut err,
+    );
+    assert_eq!(
+        (code, String::from_utf8(err).expect("UTF-8")),
+        (2, "jpdf-cli: limit exceeded: memory\n".to_owned())
+    );
+    let mut err = Vec::new();
+    assert_eq!(crate::finish(Ok(()), &mut err), 0);
+    assert!(err.is_empty());
 }
 
 /// The size limit comes before a growth for bytes past it: metadata 50, limit 100, so the
