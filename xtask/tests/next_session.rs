@@ -9343,6 +9343,24 @@ fn step8_close_term_a_cut_off_comment_list_is_held() {
     late.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
     late.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
     assert_eq!(close_pick(&notice("M0", open, &late)), "idle");
+    // S4.2 (PR #785): the same pair on M4, which closes only on `/approve`.
+    let m4 = |c: &[String]| {
+        let [i, o] = notice("M4", open, c);
+        close_pick(&[
+            i,
+            o,
+            set(
+                "milestones.json",
+                r#"[{"title":"M4","number":5}]"#.to_owned(),
+            ),
+            set("queue.md", "Milestone: M4\n".to_owned()),
+        ])
+    };
+    let mut m4_approve = filler(98);
+    m4_approve.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    assert_eq!(m4(&m4_approve), "planner due");
+    m4_approve.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
+    assert_eq!(m4(&m4_approve), "idle");
     // Near miss of the reason: the open window alone at 99 comments is `idle`.
     assert_eq!(close_pick(&notice("M0", open, &filler(99))), "idle");
     // S2.1 (PR #785): a bad `createdAt` exits 1 whether or not the notice is cut off.

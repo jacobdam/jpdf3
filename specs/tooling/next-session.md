@@ -964,8 +964,9 @@ never 2 (no command ran).
   missed, which costs at most the wait for step 11's daily run.
   A close notice with 100 comments or more (`gh issue list --json comments` returns the first
   100) never makes the term hold, whatever its window or commands: a notice spammed that far
-  waits for the owner (it carries `owner-todo`), who closes it and asks for a new one, or has
-  the Planner run by hand; the Planner reads every comment itself (TICK §9 step 4).
+  waits for the owner (it carries `owner-todo`), who closes it and asks for a new one; the
+  Planner, before it tags, reads the notice's comments in one 100-per-page request and stops
+  when it returns 100 (TICK §9 step 4).
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
   feed comment and in practice one or two a run (an owner item on an issue labeled
   `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
@@ -1443,7 +1444,8 @@ of inputs where no step before 11 applies (→ `planner`):
   close and not the stranger's issue), a notice with 99 comments
   past its window (due) and with 100 (`idle`), 100 and 101 next to an uncovered issue close (`idle`), on an open window 98 comments
   plus an owner `/approve` (due, the approval is the reason) and 99 plus it (`idle`), the open
-  window at 99 alone (`idle`), a bad notice `createdAt` with 99 and with 100 comments (exit 1), another owner issue with 100 comments next to the
+  window at 99 alone (`idle`), 98 plus the `/approve` plus one more comment (`idle`), and that
+  pair on M4 (due, then `idle`), a bad notice `createdAt` with 99 and with 100 comments (exit 1), another owner issue with 100 comments next to the
   notice (due), the two-notice fixture with `owner-open.json` in both orders; and exit 0 for a `push`
   run or a running nightly without one and a stranger's command without a time; unit tests of
   the time parse (each field's bound), the command words and a record's start (a name
