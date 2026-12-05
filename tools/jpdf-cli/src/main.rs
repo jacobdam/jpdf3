@@ -15,6 +15,10 @@ use std::process::ExitCode;
 
 use jpdf_engine::{Document, EngineError, Limits};
 
+mod mem;
+#[cfg(test)]
+mod mem_tests;
+
 const EXIT_ERROR: u8 = 2;
 const EXIT_NOT_IMPLEMENTED: u8 = 3;
 
@@ -117,8 +121,9 @@ struct Invocation {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match run(&args) {
+    // The argument list is charged to the process's meter (specs/core/runtime-memory.md
+    // item 4); std copies each argument itself.
+    match mem::collect(std::env::args_os().skip(1)).and_then(|args| run(&args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
@@ -347,21 +352,41 @@ enum Capped {
     Fail(Failure),
 }
 
+/// Bytes read per `read` call by [`read_capped`], through a stack buffer.
+const READ_CHUNK: usize = 65_536;
+
 /// Reads `reader` to the end, but never more than `max + 1` bytes: a source longer than its
 /// metadata said (a growing file) fails with the size limit instead of growing memory.
-/// `expected` is the size from metadata, reserved exactly up front: `read_to_end` doubling
-/// would otherwise reserve up to twice the file size, which matters under the judge's 2 GiB
-/// address-space limit.
+/// `expected` is the size from metadata, reserved exactly up front, so a file that keeps its
+/// size never grows the buffer (doubling would otherwise reserve up to twice the file size,
+/// which matters under the judge's 2 GiB address-space limit). Every byte goes through
+/// `jpdf-mem`: the buffer is charged before it is allocated, each chunk is appended through
+/// it, and each read is a checkpoint, so a refused charge is `limit exceeded: memory`
+/// (specs/core/runtime-memory.md item 4).
 fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>, Capped> {
     let cap = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(expected.min(max).saturating_add(1))
-        .map_err(|_| Capped::Fail(Failure::usage("cannot allocate memory for the file")))?;
-    reader
-        .take(cap)
-        .read_to_end(&mut bytes)
-        .map_err(Capped::Io)?;
+    let mut bytes =
+        mem::with_capacity(expected.min(max).saturating_add(1)).map_err(Capped::Fail)?;
+    let mut reader = reader.take(cap);
+    let mut chunk = [0u8; READ_CHUNK];
+    loop {
+        mem::checkpoint().map_err(Capped::Fail)?;
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Capped::Io(e)),
+        };
+        // `Read` promises `n <= chunk.len()`; a reader that breaks it is an I/O error, not a
+        // panic.
+        let got = chunk.get(..n).ok_or_else(|| {
+            Capped::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "read returned more bytes than asked for",
+            ))
+        })?;
+        mem::extend_from_slice(&mut bytes, got).map_err(Capped::Fail)?;
+    }
     if bytes.len() > max {
         return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
     }

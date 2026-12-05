@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jpdf-mem = { path = "../../crates/jpdf-mem" }
 jpdf-engine = { path = "../../crates/jpdf-engine" }
 jpdf-fsio = { path = "../fsio" }
 
