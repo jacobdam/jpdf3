@@ -4,6 +4,7 @@ Status: proposed (design issue #568; queued by the Planner on 2026-11-29, ops/TI
 3, design ahead for M1). A design ADR merges 24 hours after the latest of: its PR marked ready,
 its last `ai-review` success, the owner's last `/release`, unless the owner comments `/hold`
 (ADR 0011 §7; ops/TICK.md §8 step 5). The owner's `/approve` ends the window early.
+Corrected 2026-12-05 (#846): signature verification is M9, as PLAN §8 says; the text said M8.
 
 ## The problem class
 PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our own `Hasher` and
@@ -165,7 +166,7 @@ scheme), and the one place where the decryption rule is applied.
      dictionary whose `/Type` is `/Sig` or `/DocTimeStamp` (§7.6.2 lists the signature
      dictionary's `/Contents` among the unencrypted strings), or of a dictionary its caller
      passes as a signature dictionary: `/Type` is optional for `/Sig`, so the caller that
-     reaches one through a signature field's `/V` (none in M1; signature verification is M8)
+     reaches one through a signature field's `/V` (none in M1; signature verification is M9)
      passes that origin, as for embedded files below; strings when `/StrF` is
      `/Identity`, streams when `/StmF` is (or the stream's own `/Crypt` entry names
      `/Identity`).

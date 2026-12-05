@@ -44,9 +44,10 @@ After validation every command except `info` exits **3** (not implemented) witho
   malformed section, a section that overlaps an earlier one) is reported instead. An update's trailer without `/Encrypt` can't show
   that the older revisions' objects are not encrypted, so it doesn't make the file
   unencrypted (#559 item 15; docs/adr/0022-standard-security-handler-boundary.md point 5 reads
-  it the same way: an update trailer without it takes the older one). Today `/Encrypt null`
-  is such an entry too (exit 3); ADR 0021 and ADR 0022 read it as absent, which #558 makes
-  true;
+  it the same way: an update trailer without it takes the older one). `/Encrypt null` is no
+  entry (§7.3.7, #558), as ADR 0021 and ADR 0022 read it: in a file with one trailer it is an
+  unencrypted document, but an update's `/Encrypt null` doesn't clear an older trailer's
+  non-null `/Encrypt` (A null value is no entry, below);
 - a catalog `/Pages` node whose `/Kids` are all distinct `/Page` leaves (§7.7.3). A
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
   kids found wins; a missing or non-integer `/Count` is ignored the same way.
