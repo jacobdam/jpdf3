@@ -29,7 +29,8 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    entry a filter names may have at most `MAX_DICT_ENTRIES` (64) entries, and a filter name
    looked up in `/CF` at most 127 bytes (ISO 32000-2 Annex C's name limit), each checked
    before any lookup in it: past either, `Malformed` (`dictionary_entry_bounds`, at the bound
-   and one past it for each). The encryption dictionary defines 12 keys and real `/CF`
+   and one past it for each, and past it with an entry a lookup would also refuse, so the
+   bound's error comes first). The encryption dictionary defines 12 keys and real `/CF`
    dictionaries a few, so no file is expected to reach the bound. Each key, in the order read:
 
    | Key | Accepted | Otherwise |
@@ -123,8 +124,10 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      | -4294967300 | opens, P = -4 | opens | FFFFFFFC |
      | 1.5 | refuses | refuses ("missing owner password") | `Malformed` |
 
-     `dictionary_edits` drives the qpdf-made `r3` (`/P -4`) through these spellings: those
-     with the low bits FFFFFFFC open it, the others are valid dictionaries it doesn't open.
+     `dictionary_edits` drives the qpdf-made `r3` (`/P -4`) through every integer spelling:
+     those with the low bits FFFFFFFC open it, the others are valid dictionaries it doesn't
+     open; `permissions_are_the_low_32_bits` checks the jpdf column for each. The probe script
+     and its output are not committed yet (#881).
      The tolerance gets its `Recovery` kind and its row in specs/core/recovery.md once ADR
      0021's `Recovery` type exists (P11).
 
@@ -241,7 +244,7 @@ wrapper:
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
   `id_boundary`, `the_first_failure_in_order_is_the_result`, `dictionary_entry_bounds`: the
   errors, bounds and order above.
-- `dictionary_edits` (71 rows) and `version_4_crypt_filters`: item 3's table.
+- `dictionary_edits` (73 rows), `permissions_are_the_low_32_bits` and `version_4_crypt_filters`: item 3's table.
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 

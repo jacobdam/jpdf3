@@ -406,6 +406,28 @@ fn dictionary_entry_bounds() {
         }
         assert_eq!(open(&d, &id), want, "/StdCF {n}");
     }
+    // The bound comes before any lookup: past it, a dictionary that a lookup would also refuse
+    // gives the bound's error, not the lookup's.
+    let (mut d, id, _) = vector("r4rc4");
+    d.0.retain(|(k, _)| k.as_slice() != b"Filter");
+    pad_to(&mut d, 65);
+    assert_eq!(open(&d, &id), over, "65 entries, no /Filter");
+    let (mut d, id, _) = vector("r4rc4");
+    if let Some((_, cf)) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF") {
+        let mut empty = Dict(Vec::new());
+        pad_to(&mut empty, 65);
+        *cf = Object::Dict(empty);
+    }
+    assert_eq!(open(&d, &id), over, "65-entry /CF without /StdCF");
+    let (mut d, id, _) = vector("r4rc4");
+    if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF")
+        && let Some((_, Object::Dict(e))) = cf.0.first_mut()
+    {
+        e.0.retain(|(k, _)| k.as_slice() != b"CFM");
+        e.0.push((key("CFM"), Object::Name(key("Bad"))));
+        pad_to(e, 65);
+    }
+    assert_eq!(open(&d, &id), over, "65-entry /StdCF with /CFM /Bad");
     for (len, want) in [
         (127, CryptError::Malformed("crypt filter not in /CF")),
         (
@@ -461,6 +483,8 @@ r2 | V 1; R 3 => pw
 r2 | V 2; R 2 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | P - => M:/P missing
 r3 | P 4294967292 => ok
+r3 | P 2147483647 => pw
+r3 | P 2147483648 => pw
 r3 | P 8589934588 => ok
 r3 | P -4294967300 => ok
 r3 | P 4294967296 => pw
@@ -515,7 +539,7 @@ fn dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 71);
+    assert_eq!(n, 73);
 }
 
 fn vector_password(file: &str) -> &'static str {
@@ -523,6 +547,23 @@ fn vector_password(file: &str) -> &'static str {
         "r2" => "user2",
         "r3" => "user3",
         _ => "user4",
+    }
+}
+
+/// `/P`: every spelling of the probe table in specs/core/security-handler.md item 7 gives the
+/// low 32 bits its jpdf column names.
+#[test]
+fn permissions_are_the_low_32_bits() {
+    let table = "-4:fffffffc 4294967292:fffffffc 2147483647:7fffffff 2147483648:80000000 \
+        4294967295:ffffffff -2147483648:80000000 -2147483649:7fffffff 4294967296:00000000 \
+        8589934588:fffffffc -4294967300:fffffffc 1:00000001";
+    for pair in table.split_whitespace() {
+        let Some((p, bits)) = pair.split_once(':') else {
+            panic!("{pair}")
+        };
+        let (d, _) = edited("r3", &format!("P {p}"));
+        let got = crate::dict::parse(&d).map(|s| s.permissions);
+        assert_eq!(got, Ok(u32::from_str_radix(bits, 16).unwrap_or(0)), "{p}");
     }
 }
 
@@ -657,7 +698,7 @@ fn pdfdoc_specials() {
 }
 
 /// The leak test (ADR 0022 Enforcement 3): no error variant, and no `Debug` of the handler or
-/// of a secret (candidates, padded passwords, a digest, the file key), holds the marker
+/// of a secret (candidates, padded candidates, the file key), holds the marker
 /// password, a candidate or the file key; every text is pinned, so an empty formatter fails.
 #[test]
 fn nothing_formatted_holds_a_secret() {

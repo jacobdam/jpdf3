@@ -92,7 +92,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     };
     // Any integer, read by its low 32 bits (two's complement): -4, 4294967292 and 8589934588
     // are the same flags, as qpdf 12.4.2 and mutool 1.28.6 both read them (P14; the probe is
-    // in specs/core/security-handler.md item 3).
+    // in specs/core/security-handler.md item 7).
     let permissions = match int(encrypt, b"P")? {
         None => return Err(CryptError::Malformed("/P missing")),
         Some(p) => u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
