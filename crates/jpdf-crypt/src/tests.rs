@@ -17,6 +17,12 @@ use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unl
 /// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
 /// (`-` for none), `/EncryptMetadata`, `/O`, `/U` (`_` stands for the 16 bytes qpdf pads
 /// revision 3 and 4 values with), the first `/ID` element and the file key. `/P` is -4.
+/// `r3l40` and `r3l40t` (user password `user40`, owner password `owner40`, a 5-byte key) are
+/// not qpdf's, which writes 40-bit keys with revision 2 only: an independent Python
+/// implementation (hashlib MD5, its own RC4) computed them on `r3`'s `/ID`, `r3l40` with
+/// Algorithm 3's 50 runs over the whole digest as ISO 32000-2 writes it, `r3l40t` over its first
+/// 5 bytes, as qpdf 12.4.2 and mutool 1.28.6 read it. Both engines open both with `user40` to
+/// the key below, and only `r3l40t` with `owner40`.
 const VECTORS: &str = "\
 r2 1 2 40 - true ba43e2793cd46231a3a14cff75b818d8b70b0bfc1610910daab5aa22dd763b39 7b84121201f7c222e5de0f7c070bf0c63d528361ccc487daed8e92b8e7af6cba fda852d950af7ae36550769e0c184930 e82cc613a7
 r3 2 3 128 - true 30f43e8562441bf23f658f89d105b22fb7bf367d02d04964998ceff7c6982d72 34957f9d5aa16d3f1f001a5765939c33_ d52a70c166e0d6d545bc784ac6806db8 25a68c6a96eab824a75f5c6f85bef147
@@ -25,7 +31,9 @@ r4aes 4 4 128 AESV2 true 2cafd27726c3e44903891e0d9bb1b45b0edd928fc12cea949d5d7ef
 r4meta 4 4 128 AESV2 false 0ae7640a19a6aaa76f62e68eca1b57c3180c0b23d7b8b6798ebd82d933bbcd93 712f89261483cb1cb32fd87a7f817402_ c24df7d0e033e44853ea8521f0e200fc 88ef2205a8faee1d413a4be6ef3bcceb
 r3empty 2 3 128 - true 07c0943251ffee04172a9cc0ae9d24935468c88d11ce5dc950fffa6ce2d72191 01b1e2f71670a0ccd9507de98384c971_ 4816e069f67bcbd4cc8bbce686d08ba3 2a66582320fc74928b1befe2890f4ad2
 r3pdfdoc 2 3 128 - true d1e184fec6d3820e1827be567ad6109c206e28b9c717071f944c84868fdc4f83 ecdccf53809266220fcd66bb28ec7e43_ b18776eabf66bcf85afca24d5061b6f7 f055ff396364179a52e95ab500a14cc4
-r3utf8 2 3 128 - true f151fea5115ce521ab261486878a0f904206e4e5fa9ea65ea3c5c96a1bf85741 3dac18dadd677f440afa6d247437840f_ a417b244d64ad4b42427d226472550d7 e08e98b1f0ea3f63a8b13677536acbac";
+r3utf8 2 3 128 - true f151fea5115ce521ab261486878a0f904206e4e5fa9ea65ea3c5c96a1bf85741 3dac18dadd677f440afa6d247437840f_ a417b244d64ad4b42427d226472550d7 e08e98b1f0ea3f63a8b13677536acbac
+r3l40 2 3 40 - true ab4fb95ae55c977e2be0a839c269456413f053d1cffaf6b864c83e0ac2e15ee7 45415d1df6b5bbc056860aa718415aea00000000000000000000000000000000 d52a70c166e0d6d545bc784ac6806db8 731cfa4b81
+r3l40t 2 3 40 - true 47c9194f76a481df906d59da48ee08642b43821d49bdf94d8577c5185e219c2a 58c901e626b99f9e8a67eacee131dbb600000000000000000000000000000000 d52a70c166e0d6d545bc784ac6806db8 416f61a927";
 
 const UPAD: &str = "0021446990b9e4114071a4d9104984c1";
 
@@ -205,7 +213,7 @@ fn run(file: &str, password: Option<&str>) -> Outcome {
 }
 
 /// Every vector unlocks with its user and its owner password to qpdf's key, and the work pins which
-/// candidate and which check unlocked it: a user check is 1 + 50 MD5 runs and 20 RC4 passes for
+/// candidate and which check unlocked it: a user check is 1 + 50 + 1 MD5 runs and 20 RC4 passes for
 /// revisions 3 and 4 (1 and 1 for revision 2); an owner check is 51 MD5 runs and 20 RC4 passes (1
 /// and 1) followed by a user check. Columns: file, password (`~` for none), who, MD5, RC4.
 #[test]
@@ -215,7 +223,8 @@ fn qpdf_vectors_unlock_with_the_user_and_the_owner_password() {
         r4rc4 user4 User 52 20; r4rc4 owner4 Owner 155 60; r4aes user4a User 52 20;\
         r4aes owner4a Owner 155 60; r4meta user4m User 52 20; r4meta owner4m Owner 155 60;\
         r3empty ~ User 52 20; r3empty owner3e Owner 155 60; r3pdfdoc €•Šé User 52 20;\
-        r3pdfdoc Œwner Owner 207 80; r3utf8 日本 User 52 20; r3utf8 ö Owner 207 80";
+        r3pdfdoc Œwner Owner 207 80; r3utf8 日本 User 52 20; r3utf8 ö Owner 207 80;\
+        r3l40 user40 User 52 20; r3l40 owner40 Owner 155 60; r3l40t user40 User 52 20";
     // €•Šé: candidate (a), PDFDocEncoding A0 80 97 E9, unlocks first. Œwner and ö have two
     // candidates: both user checks fail, then (a) unlocks as owner. 日本 has no (a).
     for case in cases.split(';') {
@@ -244,6 +253,10 @@ fn a_wrong_or_missing_password_fails_after_the_bounded_work() {
     let required = Err(CryptError::PasswordRequired);
     assert_eq!(run("r3", None), (required.clone(), (155, 60)));
     assert_eq!(run("r4aes", None), (required, (155, 60)));
+    // Algorithm 3 over the whole digest (ISO 32000-2): an O computed over its first 5 bytes,
+    // as qpdf and mutool read it, doesn't open with the owner password.
+    let owner = run("r3l40t", Some("owner40"));
+    assert_eq!(owner, (Err(CryptError::IncorrectPassword), (155, 60)));
 }
 
 /// The password input bound: 1024 bytes are checked, 1025 fail before any work; bytes count,
@@ -277,6 +290,17 @@ fn id_boundary() {
     let past = run_on(&d, &[0; MAX_ID_BYTES + 1], Some("user3"));
     let m = CryptError::Malformed("first /ID element longer than 1024 bytes");
     assert_eq!(past, (Err(m), (0, 0)));
+}
+
+/// Spec item 2's order: the password length, then the dictionary, then the `/ID` length.
+#[test]
+fn the_first_failure_in_order_is_the_result() {
+    let (bad_dict, _) = edited("r3", "O -");
+    let long_pw = "a".repeat(MAX_PASSWORD_INPUT_BYTES + 1);
+    let r = run_on(&bad_dict, &[0; MAX_ID_BYTES + 1], Some(&long_pw));
+    assert_eq!(r, (Err(CryptError::PasswordInputTooLong), (0, 0)));
+    let r = run_on(&bad_dict, &[0; MAX_ID_BYTES + 1], Some("user3"));
+    assert_eq!(r, (Err(CryptError::Malformed("/O missing")), (0, 0)));
 }
 
 /// Edits of one vector's dictionary and what `unlock` with its user password gives: `ok`
@@ -338,6 +362,8 @@ r4rc4 | Length - => ok
 r4rc4 | StmF /Other => M:crypt filter not in /CF
 r4rc4 | StmF s:00 => M:/StmF, /StrF or /EFF is not a name
 r4rc4 | StrF R => U:indirect value in the encryption dictionary
+r4rc4 | EFF /Other => M:crypt filter not in /CF
+r4rc4 | EFF s:00 => M:/StmF, /StrF or /EFF is not a name
 r4rc4 | CF - => M:crypt filter not in /CF
 r4rc4 | CF 1 => M:/CF is not a dictionary
 r4rc4 | CF cfx => M:a /CF entry is not a dictionary
@@ -370,7 +396,7 @@ fn dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 65);
+    assert_eq!(n, 67);
 }
 
 fn vector_password(file: &str) -> &'static str {
@@ -440,6 +466,15 @@ fn password_candidates() {
     assert_eq!(got(""), [Vec::<u8>::new()]);
     assert_eq!(got("é"), [vec![0xE9], vec![0xC3, 0xA9]]);
     assert_eq!(got("\u{0}\u{7F}"), [vec![0x00, 0x7F]]);
+    // U+0001 to U+0017 have codes; U+0018 to U+001F and U+007F don't, as qpdf 12.4.2 encodes
+    // them after a non-ASCII character.
+    assert_eq!(
+        got("é\u{1}\u{17}"),
+        [vec![0xE9, 0x01, 0x17], "é\u{1}\u{17}".as_bytes().to_vec()]
+    );
+    for t in ["é\u{18}", "é\u{1F}", "é\u{7F}"] {
+        assert_eq!(got(t), [t.as_bytes().to_vec()], "{t:?}");
+    }
     assert_eq!(got("日本"), ["日本".as_bytes().to_vec()]);
     // U+00A0, U+00AD and U+0080 to U+009F have no PDFDocEncoding code.
     for t in ["é\u{A0}", "é\u{AD}", "é\u{80}", "é\u{9F}"] {

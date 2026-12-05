@@ -45,12 +45,13 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    then (b) its UTF-8 bytes when they differ from (a). Each is cut to 32 bytes and the two are
    compared after the cut, so the same bytes are never checked twice; whether (a) exists is
    decided by every character, those after the cut too. The encoding is qpdf 12.4.2's, checked
-   for U+0001 to U+001F except U+000A, U+007F, U+0080 to U+00FF and the 40 characters of
-   `pdfdoc_specials` by encrypting a file with each, after an `a`, as the password and reading
-   the bytes qpdf wrote (printable ASCII, U+0000 and U+000A were not probed): U+0000 to U+007F
-   are themselves, U+00A1 to U+00FF themselves except U+00AD, the 40 characters have the codes
-   0x18 to 0x1F and 0x80 to 0xA0, and nothing else has a code (U+0080 to U+00A0 and U+00AD
-   included).
+   for U+0001 to U+007F except U+000A (after an `é`, since qpdf passes an all-ASCII password
+   through unchanged), U+0080 to U+00FF and the 40 characters of `pdfdoc_specials` (after an
+   `a`), by encrypting a file with each as the password and reading the bytes qpdf wrote;
+   U+0000 and U+000A were not probed: U+0000 to U+0017 and U+0020 to U+007E are themselves,
+   U+00A1 to U+00FF themselves except U+00AD, the 40 characters have the codes 0x18 to 0x1F
+   and 0x80 to 0xA0, and nothing else has a code (U+0018 to U+001F, U+007F, U+0080 to U+00A0
+   and U+00AD included).
 5. **Checks** (point 2): each candidate as user password, in order, then each as owner
    password; the first that unlocks ends the search, so one call runs at most four checks.
    - *User* (Algorithm 6): the candidate padded to 32 bytes (Algorithm 2 step a) gives the
@@ -82,6 +83,13 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - A crypt filter `/Length` other than 16 is `Unsupported`, not read: the engines disagree
      (on a `/V2` filter of a qpdf-made file, mutool refuses `/Length 5` and opens `/Length
      128`, qpdf opens both), so no reading is chosen here (#881).
+   - Not a difference from the ADR, but from the engines: for a key shorter than 16 bytes
+     (revision 3 with `/Length` under 128), Algorithm 3 step c runs its 50 MD5 runs over the
+     whole previous digest, as ISO 32000-2 writes it, while qpdf 12.4.2 and mutool 1.28.6 run
+     them over its first n bytes (the readings agree for 16-byte keys). Such a file whose `/O`
+     a producer computed the engines' way opens here with its user password but not its owner
+     password (vector `r3l40t`), and one computed the ISO way opens in both engines with the
+     user password only (`r3l40`). Which producers do which is measured in #881.
 
 ## Persistence
 Nothing is written. Unlocking changes no file; the handler lives as long as its caller keeps
@@ -113,12 +121,15 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   (`id_boundary`).
 - `/O` and `/U`: 32 bytes pass, 31 and 33 are `Malformed`; `/Length`: 40 and 128 pass, 32,
   41, 127 and 136 fail (`dictionary_edits`).
-- Work per call: at most two candidates; a user check is 51 MD5 runs and 20 RC4 passes for
-  revisions 3 and 4 (MD5 over at most 32 + 32 + 4 + 1024 + 4 bytes), 1 and 1 for revision 2;
+- Work per call: at most two candidates; a user check is 52 MD5 runs (51 for Algorithm 2, one
+  for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 + 32 + 4 + 1024
+  + 4 bytes), 1 and 1 for revision 2;
   an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1) followed by a user check. So a
   failed revision 3 or 4 unlock with two candidates is 310 MD5 runs and 120 RC4 passes, pinned
-  by `a_wrong_or_missing_password_fails_after_the_bounded_work`; each RC4 call is given an
-  output cap of 32 bytes.
+  by `a_wrong_or_missing_password_fails_after_the_bounded_work`; each RC4 call is given a
+  fixed `DecodeLimits` with an output cap of 32 bytes (its inputs are at most 32 bytes), not
+  one derived from `Limits::decode_limits`: the decryption of document data (#581) takes the
+  derived, charged one (P2, P8).
 - Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes) and the backends' returned
   `Vec`s (at most 32 bytes each), one candidate list of at most two entries.
 
@@ -140,11 +151,14 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
     range check), the conversions of `/V`, `/R` and `/P` (`try_from`, failures typed), the
     candidate position (`saturating_add`, bounded by 32) and the padding index
     (`saturating_sub`, below 32). Nothing else.
-  - What broken implementation still passes? The qpdf vectors cover each revision, RC4 40 and
-    128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user password, a
+  - What broken implementation still passes? The qpdf vectors cover each revision, RC4 40 bits
+    (revision 2) and 128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user password, a
     PDFDocEncoding password and a UTF-8 one, each with its user and owner password; the work
     counts pin which candidate and which check unlocked, so a wrong order or a skipped
-    candidate fails. Every row of item 3 has a rejected value and its accepted neighbour in
+    candidate fails. Two revision 3 vectors with a 5-byte key, computed by an independent
+    Python implementation (qpdf writes 40-bit keys with revision 2 only), tell Algorithm 2's
+    loop (over the first n bytes) from Algorithm 3's (over the whole digest): a loop cut or not
+    cut in the wrong place fails one of them. Every row of item 3 has a rejected value and its accepted neighbour in
     `dictionary_edits` or `version_4_crypt_filters`. Not seen: an RC4 key of 6 to 15 bytes
     other than through `/Length` 48 and 120 (valid dictionaries that don't open those files:
     no vector, since qpdf writes 40 or 128 bits only), and a revision 4 file written by
