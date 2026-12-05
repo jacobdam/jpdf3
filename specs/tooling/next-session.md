@@ -72,7 +72,10 @@ stage.
   worktree; its one write is the pick log, Persistence). Each
   has a file name; `--from DIR` reads that file from `DIR` instead and runs no command, so every
   pick can be tested offline:
-  1. `feed.jsonl`: the stdout of `ops/driver/owner-issues.sh` (JSON lines, the owner feed);
+  1. `feed.jsonl`: the stdout of `ops/driver/owner-issues.sh` (JSON lines, the owner feed).
+     Every line needs a `body`, a string or `null` (an empty body); a line whose body is tagged
+     (the term below) is dropped, since the script's jq `\s` keeps U+001C to U+001F while the
+     guard strips them, so such a line is agent text (#217);
   2. `floor.txt`: the feed's `FLOOR` timestamp. Live, it is the value of the line
      `FLOOR="…"` in `ops/driver/owner-issues.sh` (one source; the file is protected);
   3. `owner-open.json`: `gh issue list --state open --author jacobdam --limit 1000 --json number,labels,comments`;
@@ -177,7 +180,11 @@ stage.
   log (Persistence); `--from` writes nothing.
 - **Common terms.**
   - *Tagged:* text whose body starts, after leading whitespace, with `🤖 jpdf-agent` (agent
-    text; CONSTITUTION 1). An owner reply is a comment by `jacobdam` (the shared account).
+    text; CONSTITUTION 1). Leading whitespace is every character Python's `str.isspace()` is
+    true for (Unicode `White_Space` plus U+001C to U+001F), the set the guard's `str.lstrip()`
+    strips before its tag check (`xtask/src/tag.rs`, #217): a body the guard let the agent post
+    is tagged here, whatever it starts with. An owner reply is a comment by `jacobdam` (the
+    shared account).
   - *Skip labels:* `owner-todo` (the owner's turn), `blocked`, `deferred`. A `deferred`
     issue carries an `Undefer when:` condition in the comment that set the label, and the
     Planner lifts it when the condition holds (ops/TICK.md §5 and §9 step 1a, #461); the
@@ -1017,7 +1024,8 @@ never 2 (no command ran).
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
-  narrows it (floor, done: replies, in-flight PRs, parked items). A done: reply counts only from the owner
+  narrows it (floor, done: replies, in-flight PRs, parked items, and tagged bodies the script's
+  filter kept: #217, *Tagged*). A done: reply counts only from the owner
   account and only with the exact URL followed by whitespace or the end, so a reply for
   `…/issues/1234` never handles `…/issues/123`. A stranger can't hide an instruction: their
   comments are not owner replies, and a PR counts as in flight only when it is a tagged PR
@@ -1245,6 +1253,11 @@ days, two more for `ops/QUEUE.md`, and the feed script (which makes its own); a 
 of inputs where no step before 11 applies (→ `planner`):
 - one test per step and sub-case that selects it, with the expected first line, and its near
   misses that must not select it;
+- `step1_guard_space_before_the_tag` (#217): a body that starts with U+001C to U+001F and the
+  tag is agent text in a feed issue, comment and review comment line, a closed owner issue and
+  an `owner-work` route, while U+200B before it (and U+001B, in the feed lines) stays owner text; a feed `body` that
+  is a number, a list or missing is exit 1, and `null` is an owner item. `xtask/src/tag.rs`'s
+  unit tests pin the stripped set against Rust's `White_Space` over every code point;
 - precedence: all steps apply, then each is removed in turn and the next one is picked;
 - exit 1 for each malformed input and a missing `--from` file; exit 0 with a missing
   `judge-alarm-since` (and `nightly-jobs.json`, read as red);
