@@ -309,7 +309,7 @@ deciding only what the milestone must contain.
 |---|---|---|
 | 1 | #308 (kept): the `area:` and `origin:` labels on every open issue, the filing rule, per-area metrics | #246 (its own) |
 | 2 | ops/TICK.md and AUTOMATION.md for clauses 1 to 8: §0's filing rule (an `Ops` issue gets one tier or `ops-security` with one `ops-sev:*`; clause 7's track test); §2 rule d (the ops terms of clause 7); rule i (the override, the split read from `[capacity]`, the two queues, `exit-path` first, the fallback; the old below-budget order removed); §5 Discoveries and §9 step 2 (clause 6's terms; the Planner sets `exit-path` and gates `ready` for the Ops queue on every run; the overlap pull of §9 step 3 removed; step 4a's process deferral removed); §7 (the retro files stall issues in `Ops` with `ops-tier:1`, lists each open `ops-sev:high` issue with its age, and runs this ADR's success check); §6 (the audit reads `exit-path` labels, tiers and the open security issues' tracks); Status notes on ADRs 0009, 0011, 0012, 0018 and 0019. Creates the labels `ops-tier:1`, `ops-tier:2`, `ops-tier:3`, `ops-security`, `ops-sev:critical`, `ops-sev:high`, `ops-sev:medium`, `ops-sev:low` and `exit-path`. Strict lane (security severity and rule d's order, ADR 0012 §1). The rule i text says it takes effect with task 4 | #800 |
-| 3 | The one-time pass: regrade every open `security` issue, #745 and #747 by clause 7 (relabel, keep or split, a tagged comment on each saying which and why); move the process issues in the current milestone that clause 6 doesn't hold to `Ops` (the table's rows and any others found); give every open `Ops` issue its clause 4 label; lift every `deferred` whose condition is `work mix ≥ 70%` on a process issue (clause 8). No `exit-path` labels (the Planner's, clause 3). GitHub changes and one records PR; its journal lists every change | #308, task 2 |
+| 3 | The one-time pass: regrade every open `security` issue, #745 and #747 by clause 7 (relabel, keep or split, a tagged comment on each saying which and why); move the process issues in the current milestone that clause 6 doesn't hold to `Ops` (the table's rows and any others found), except this ADR's own tasks (Bootstrap); give every open `Ops` issue its clause 4 label; lift every `deferred` whose condition is `work mix ≥ 70%` on a process issue (clause 8). No `exit-path` labels (the Planner's, clause 3). GitHub changes and one records PR; its journal lists every change | #308, task 2 |
 | 4 | `cargo xtask next-session`: the `[capacity]` table in `ops/areas.toml` (`product = 3`, `ops = 1`, `window = 12`), closed issues' labels as an input, the window of clause 2, the override, the split and the two queues of step 10, rule d's ops terms, the work mix of clause 8, the `Rule:` line naming the queue and why, and the pick log's new fields (Enforcement 2); specs/tooling/next-session.md; the fixtures of Verification | #308, task 2, task 3 |
 | 5 | `cargo xtask issue-lint`: the label checks of Enforcement 2 and the `[capacity]` table's shape; specs/tooling/issue-lint.md; a fixture and a near miss per check | #308, task 2 |
 
@@ -320,13 +320,17 @@ today's rules gets them done: in `Ops` step 10 never picks them, and in M1 today
 the interactive session of 2026-12-05 to fix this, so they are worked in that session, in the
 order of the table (#308, 2, 3, 4, 5), each as its own PR with its own review, and the loop
 resumes after task 4 merges. The tasks are filed in the current milestone; while the loop is
-halted no Planner runs, so nothing moves them, and they need no milestone term. Clause 7's
-filing rule and clause 6's terms take effect with task 2's merge (it creates the labels);
-step 10's parts with task 4's; both land before the loop resumes, so no session runs under half
-of them. If the session ends before task 4 merges, the loop stays halted until another owner
-session finishes them, or the owner restarts it after posting one untagged comment on each task
-still open, naming M1 (an owner pick, ADR 0019 clause 3, so the Planner keeps it there; a
-tagged task body is data and is no pick).
+halted no Planner runs, and task 3's pass leaves this ADR's own tasks where they are (they are
+not among the process issues it moves), so they need no milestone term while the session
+lasts. Clause 7's filing rule and clause 6's terms take effect with task 2's merge (it creates
+the labels); step 10's parts with task 4's; both land before the loop resumes, so no session
+runs under half of them. If the session ends before task 4 merges, the loop stays halted until
+another owner session finishes them. If the owner restarts it anyway, sessions run under half
+of this ADR until task 4 merges (`Ops` gets no step 10 picks, and stall and wrong-pick issues
+already filed there wait), and the tasks still open get done only if the owner posts one
+untagged comment on each, naming M1 and asking for it to be worked: an owner pick (ADR 0019
+clause 3, so the Planner keeps it in M1) and an owner instruction (rule a, so it runs ahead of
+step 10). A tagged task body is data and is neither.
 
 ## What reviewers check against
 P16, added to `docs/PRINCIPLES.md` by this ADR, quoted in full:
@@ -398,7 +402,8 @@ issues filed in `Ops` with `ops-tier:1`), each with a note naming this ADR.
   queue, and no longer blocks M4. Its wait has no bound: it is picked once the window holds 2
   or fewer Ops records, and other Ops records (owner sessions on process issues, clause 5
   overrides, rule d picks of ops issues) can keep it at 3 or more for as long as they keep
-  coming. Those sessions are themselves process work that the owner, an audit or rule d chose.
+  coming. Those sessions are themselves process work that the owner, an audit, a retro, the
+  Planner (gate work, term 1) or rule d chose.
   The weekly retro lists each open `ops-sev:high` issue with its age (task 2's §7 text), and the
   owner can make one an instruction (rule a). Product follow-ups wait
   behind the exit path, so M1's backlog holds them until the path is done, and its close still
