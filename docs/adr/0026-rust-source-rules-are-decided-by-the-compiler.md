@@ -148,9 +148,10 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
    gains the `-F` flags, printed by the judge copy's `judge/ops/judge/policy.py` from
    `REQUIRED_CLIPPY` so one list feeds both the manifest check and the flags, and sets
    `CLIPPY_CONF_DIR` to the judge copy's directory holding `clippy.toml`. `policy.py` reports a
-   first-party package with a build script (a `build` key other than `false`, or a `build.rs` at
-   the package root) or a proc-macro target, as a gate, since the flags and the variable bind no
-   such code; and, as early messages, a clippy configuration file other than the root
+   first-party package with a target of kind `custom-build` (a build script) or `proc-macro`
+   (any target, examples included), read from what cargo resolves
+   (`cargo metadata --no-deps`), not from manifest spellings, as a gate, since the flags and
+   the variable bind no such code; and, as early messages, a clippy configuration file other than the root
    `clippy.toml` and the `clippy` cfg in first-party code. The workflow and `policy.py` are
    protected (CONSTITUTION 12), so task 1 is an `ops/proposals/` file the owner applies. The
    workflow itself runs from the PR's merge commit (`pull_request`), so a PR could edit the
@@ -179,10 +180,13 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
   which the policy check reports; and a member whose package-root `build.rs` prints
   `cargo::rustc-env=CLIPPY_ARGS=`, and one whose `build.rs` points `CLIPPY_CONF_DIR` at its
   `OUT_DIR` (item 5), each reported by the build-script check (each passes the clippy step
-  itself, which is why the check is needed); and a proc-macro target in each spelling cargo
-  accepts (`[lib] proc-macro = true`, `proc_macro = true` in editions up to 2021, and
-  `crate-type = ["proc-macro"]`; the round 3 reviewer built a proc-macro crate from the last
-  two), each reported. Near misses pass: a package with `build = false`, a `src/build.rs` module
+  itself, which is why the check is needed); and a proc-macro target in each spelling the
+  reviewers of this PR found cargo 1.100.1 to accept (`[lib] proc-macro = true`; in editions up
+  to 2021 `proc_macro = true` and `crate_type = ["proc-macro"]`; `crate-type = ["proc-macro"]`),
+  each reported. The check reads target kinds, so a spelling missing from this list is caught
+  too: `cargo metadata --no-deps` gives a package-root `build.rs` the kind `custom-build` and
+  `crate_type = ["proc-macro"]` the kind `proc-macro` (checked here). Near misses pass: a
+  package with `build = false`, a `src/build.rs` module
   (as `tools/corpus` has), an allow of a lint that isn't denied, an allow of a group holding no
   denied lint (`clippy::all`, item 2), and each fixture without its variant. Main passes with
   the flags (item 3 above, rerun on the PR's base). **What broken implementation still passes:**
@@ -220,7 +224,7 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `ops/proposals/forbid-denied-lints.md` and its diffs: the `clippy` step of `.github/workflows/ci.yml` passes `-F clippy::<lint>` for each lint of `REQUIRED_CLIPPY`, printed by `ops/judge/policy.py` from that list, and sets `CLIPPY_CONF_DIR` to the judge copy; `policy.py` reports a first-party build script or proc-macro target, clippy configuration files other than the root `clippy.toml` and the `clippy` cfg in first-party code; a test of the protected files (ADR 0014) with Verification's fixture crates and near misses, and a run on main. Closes #745 and #747. Strict lane (the judge). About 600 lines (an estimate) | #793 |
+| 1 | `ops/proposals/forbid-denied-lints.md` and its diffs: the `clippy` step of `.github/workflows/ci.yml` passes `-F clippy::<lint>` for each lint of `REQUIRED_CLIPPY`, printed by `ops/judge/policy.py` from that list, and sets `CLIPPY_CONF_DIR` to the judge copy; `policy.py` reports a first-party target of kind `custom-build` or `proc-macro` (from `cargo metadata`), clippy configuration files other than the root `clippy.toml` and the `clippy` cfg in first-party code; a test of the protected files (ADR 0014) with Verification's fixture crates and near misses, and a run on main. Closes #745 and #747. Strict lane (the judge). About 600 lines (an estimate) | #793 |
 | 2 | `ops/protected-tests/rust-lexer-oracle/`: the differential harness of Verification, as a manifest entry for both `strip_rust` targets (`ops/judge/policy.py`, `.claude/hooks/guard.py`) on Linux and macOS, with `rustc` as a listed tool. An under-read it finds on main is filed as its own issue (graded by ADR 0009) with a fix proposal, not fixed in this PR. Strict lane (`ops/protected-tests/`). About 500 lines (an estimate) | #793 |
 
 Each task issue carries `Designed in: #793` and `Depends on: #793` (ops/TICK.md §8 step 5).
