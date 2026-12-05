@@ -53,3 +53,10 @@ path = "fuzz_targets/backend_flate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "backend_crypto"
+path = "fuzz_targets/backend_crypto.rs"
+test = false
+doc = false
+bench = false

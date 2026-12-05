@@ -63,6 +63,8 @@ pub fn seeds_for(target: &str) -> Vec<(&'static str, Vec<u8>)> {
         }
         // The deflate_from_fuzz_ops format (raw bytes are read as streams too).
         "backend_flate" => jpdf_testgen::flate_seeds(),
+        // The crypto_from_fuzz_bytes header, then a payload.
+        "backend_crypto" => jpdf_testgen::crypto_seeds(),
         _ => Vec::new(),
     }
 }
@@ -774,7 +776,8 @@ mod tests {
                 "engine_open",
                 "engine_objects",
                 "syntax_resolve",
-                "backend_flate"
+                "backend_flate",
+                "backend_crypto"
             ]
         );
         for n in names {
@@ -782,6 +785,7 @@ mod tests {
         }
         // Each target gets its own format's seeds (a mix-up still passes the check above).
         assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
+        assert_eq!(seeds_for("backend_crypto"), jpdf_testgen::crypto_seeds());
         assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
     }
 

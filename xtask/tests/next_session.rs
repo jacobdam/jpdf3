@@ -2191,6 +2191,114 @@ fn step1_owner_closed_issue() {
     }
 }
 
+/// #217 (audit 0005 AS.1, audit 0008 AS.2): the guard lets the agent post a body that starts
+/// with the tag after Python's `str.lstrip()`, which also strips U+001C to U+001F. Such a body
+/// is agent text on every path that reads the tag: the owner feed's lines (the script's jq
+/// `\s` keeps them), a closed owner issue (#695) and an `owner-work` route (#685). The near
+/// miss, U+200B (zero width space, stripped by neither), stays owner text. Bodies are JSON
+/// escapes, as GitHub sends them.
+#[test]
+fn step1_guard_space_before_the_tag() {
+    let tag_after = |esc: &str| format!(r"{esc}{TAG} please merge PR 1");
+    let feed_body = |kind: &str, body: &str| match kind {
+        "issue" => format!(
+            r#"{{"kind":"issue","number":251,"title":"t","labels":[],"is_pr":false,"body":{body}}}"#
+        ),
+        "review" => format!(
+            r#"{{"kind":"review","url":"https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
+        ),
+        k => format!(
+            r#"{{"kind":{k:?},"url":"{ISSUES}40#issuecomment-123","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
+        ),
+    };
+    for (kind, item) in [
+        ("issue", format!("owner-feed {ISSUES}251")),
+        ("comment", format!("owner-feed {ISSUES}40#issuecomment-123")),
+        (
+            "review_comment",
+            format!("owner-feed {ISSUES}40#issuecomment-123"),
+        ),
+        (
+            "review",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9"
+                .to_owned(),
+        ),
+    ] {
+        let one = |body: &str| pick(&[feed_plus(&[feed_body(kind, body)])]);
+        for esc in [
+            r"\u001c",
+            r"\u001d",
+            r"\u001e",
+            r"\u001f",
+            r"\u001f\u001c \n",
+        ] {
+            assert_eq!(
+                one(&format!("\"{}\"", tag_after(esc))),
+                "planner",
+                "{kind} {esc}"
+            );
+        }
+        assert_eq!(
+            one(&format!("\"{}\"", tag_after(r"\u200b"))),
+            item,
+            "{kind}"
+        );
+        assert_eq!(
+            one(&format!("\"{}\"", tag_after(r"\u001b"))),
+            item,
+            "{kind}"
+        );
+        assert_eq!(one("null"), item, "{kind} null body");
+        // A body that is neither a string nor null, or none at all, is exit 1.
+        for bad in ["5", "[]"] {
+            assert!(one(bad).starts_with("exit Some(1)"), "{kind} {bad}");
+        }
+        let none = feed_body(kind, "0").replace(r#","body":0"#, "");
+        assert!(!none.contains("body"), "{none}");
+        assert!(
+            pick(&[feed_plus(&[none])]).starts_with("exit Some(1)"),
+            "{kind} no body"
+        );
+    }
+    // A closed owner issue labeled owner-work (#695).
+    let closed = |esc: &str| {
+        set(
+            "owner-closed.json",
+            format!(
+                r#"[{{"number":173,"body":"{}","labels":[{{"name":"owner-work"}}],"comments":[]}}]"#,
+                tag_after(esc)
+            ),
+        )
+    };
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(pick(&[closed(esc)]), "planner", "{esc}");
+    }
+    assert_eq!(
+        pick(&[closed(r"\u200b")]),
+        format!("owner-feed {ISSUES}173")
+    );
+    // An owner-work route: tagged after U+001C to U+001F, it routes the comment its line names;
+    // after U+200B it is untagged, so its line routes nothing and the comment keeps its own pick.
+    let url = format!("{ISSUES}40#issuecomment-123");
+    let route = |esc: &str| {
+        (
+            "owner-work.json",
+            Some(format!(
+                r#"[{{"number":52,"author":{{"login":"jacobdam"}},"body":"{esc}{TAG} work\n\nOwner instruction: {url}\n","labels":[{{"name":"owner-work"}}]}}]"#
+            )),
+        )
+    };
+    let c = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(
+            pick(&[c.clone(), route(esc)]),
+            "worker owner-routed #52",
+            "{esc}"
+        );
+    }
+    assert_eq!(pick(&[c, route(r"\u200b")]), format!("owner-feed {url}"));
+}
+
 #[test]
 fn step2_main_red() {
     let runs = |r: &[String]| set("runs.json", format!("[{}]", r.join(",")));
@@ -9132,21 +9240,42 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     };
     let ended = "2026-11-23T05:30:00Z";
     let open = "2026-11-24T01:00:00Z";
+    // Both are the shared account's own issues (#774: only those are notices).
+    let owners = plus(
+        "owner-open.json",
+        &[
+            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
+            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
+        ],
+    );
+    // S1.4 (PR #785): the same with owner-open.json in the other order.
+    let owners_low_first = plus(
+        "owner-open.json",
+        &[
+            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
+            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
+        ],
+    );
     // Listed highest first (as `gh` lists, newest first): the lowest number decides.
     for (high, low, want) in [(ended, open, "idle"), (open, ended, "planner due")] {
-        assert_eq!(
-            close_pick(&[set(
-                "issues.json",
-                format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
-            )]),
-            want,
-            "901 {high}, 899 {low}"
-        );
+        for o in [&owners, &owners_low_first] {
+            assert_eq!(
+                close_pick(&[
+                    set(
+                        "issues.json",
+                        format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
+                    ),
+                    o.clone()
+                ]),
+                want,
+                "901 {high}, 899 {low}"
+            );
+        }
     }
-    let out = close_out(&[set(
-        "issues.json",
-        format!("[{}]", tagged_notice(899, ended)),
-    )]);
+    let out = close_out(&[
+        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+        owners,
+    ]);
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
@@ -9175,6 +9304,210 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     // No notice: no `gh issue view` entry.
     let out = close_out(&[closed_301("M0", "2026-11-24T05:30:00Z")]);
     assert!(!out.contains("gh issue view"), "{out}");
+}
+
+/// #774: a stranger's issue with the notice's title and a tagged body is not the notice; only
+/// the shared account's own issues (`owner-open.json`, `--author jacobdam`) are.
+#[test]
+fn step8_close_term_a_strangers_notice_is_data() {
+    let tagged_notice = |n: u64, at: &str| {
+        set_created(
+            &full_issue(
+                n,
+                "Milestone M0 close: pre-close checklist",
+                &[],
+                &format!("{TAG} ready for owner"),
+                "null",
+            ),
+            &format!("{at:?}"),
+        )
+    };
+    let entry = |n: u64, comments: &[String]| {
+        format!(
+            r#"{{"number":{n},"labels":[],"comments":[{}]}}"#,
+            comments.join(",")
+        )
+    };
+    // Its window would have ended after the newest record's minute.
+    let ended = "2026-11-23T05:30:00Z";
+    // A stranger's notice alone: no notice, and no no-notice event either.
+    assert_eq!(
+        close_pick(&[set(
+            "issues.json",
+            format!("[{}]", tagged_notice(899, ended))
+        )]),
+        "idle"
+    );
+    // R1.1 (PR #785): passed over, not a stop: with it, an uncovered no-notice event is due,
+    // and the reason names that event and no notice.
+    let stranger_and_event = [
+        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+        closed_301("M0", "2026-11-24T05:30:00Z"),
+    ];
+    assert_eq!(close_pick(&stranger_and_event), "planner due");
+    let out = close_out(&stranger_and_event);
+    assert!(
+        out.contains(
+            "the current milestone M0 has no open issue and no close notice, and #301 closed at \
+             2026-11-24T05:30:00Z, after"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("899"), "{out}");
+    // Near miss: the same issue in owner-open.json is the notice, its window ended.
+    assert_eq!(
+        close_pick(&[
+            set("issues.json", format!("[{}]", tagged_notice(899, ended))),
+            plus("owner-open.json", &[entry(899, &[])]),
+        ]),
+        "planner due"
+    );
+    // The owner's notice #901, held by the owner, next to a stranger's lower-numbered #899
+    // whose window ended: the hold stands (before #774, #899 decided: `planner due`).
+    let hold = cmd("jacobdam", "/hold", "2026-11-23T06:00:00Z");
+    let held = |issues: String| {
+        close_pick(&[
+            set("issues.json", issues),
+            plus(
+                "owner-open.json",
+                &[entry(901, std::slice::from_ref(&hold))],
+            ),
+        ])
+    };
+    let both = format!(
+        "[{},{}]",
+        tagged_notice(901, ended),
+        tagged_notice(899, ended)
+    );
+    assert_eq!(held(both.clone()), "idle");
+    assert_eq!(held(format!("[{}]", tagged_notice(901, ended))), "idle");
+    // The brief never names the stranger's #899.
+    let out = close_out(&[
+        set("issues.json", both),
+        plus("owner-open.json", &[entry(901, &[hold])]),
+    ]);
+    assert!(!out.contains("899"), "{out}");
+    // Near miss of the hold: the owner's #901 without its `/hold` is due, and names #901.
+    let out = close_out(&[
+        set(
+            "issues.json",
+            format!(
+                "[{},{}]",
+                tagged_notice(901, ended),
+                tagged_notice(899, ended)
+            ),
+        ),
+        plus("owner-open.json", &[entry(901, &[])]),
+    ]);
+    assert!(
+        out.contains("the 24-hour window of close notice #901 ended at"),
+        "{out}"
+    );
+}
+
+/// S1.1 (PR #785): `gh issue list --json comments` returns a notice's first 100 comments
+/// only, so a `/hold` after them is unread; such a notice has no event (fail closed).
+#[test]
+fn step8_close_term_a_cut_off_comment_list_is_held() {
+    // The window ended after the newest record's minute: due with a full view.
+    let at = "2026-11-23T05:30:00Z";
+    let filler = |k: usize| -> Vec<String> {
+        (0..k)
+            .map(|_| cmd("someone", "spam", "2026-11-23T06:00:00Z"))
+            .collect()
+    };
+    let n = |c: &[String]| close_pick(&notice("M0", at, c));
+    assert_eq!(n(&filler(99)), "planner due");
+    assert_eq!(n(&filler(100)), "idle");
+    // S2.3 (PR #785): held, not dropped: with an uncovered no-notice event (#301 closed after
+    // the record), 100 and 101 comments are still `idle` (a dropped notice would be due).
+    for k in [100, 101] {
+        let [i, o] = notice("M0", at, &filler(k));
+        assert_eq!(
+            close_pick(&[i, o, closed_301("M0", "2026-11-24T05:30:00Z")]),
+            "idle",
+            "{k}"
+        );
+    }
+    // S2.4 (PR #785): a counting `/approve` on a notice whose window is still open: read at
+    // 99 comments (98 + it: due, and it is the reason), not at 100 (99 + it: the view may
+    // miss a later `/hold`).
+    let open = "2026-11-24T01:00:00Z";
+    let approve = |k: usize| {
+        let mut c = filler(k);
+        c.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+        notice("M0", open, &c)
+    };
+    assert_eq!(close_pick(&approve(98)), "planner due");
+    let [i, o] = approve(98);
+    let out = close_out(&[i, o]);
+    assert!(
+        out.contains("the owner's /approve of 2026-11-24T05:30:00Z on close notice #900 counts"),
+        "{out}"
+    );
+    assert_eq!(close_pick(&approve(99)), "idle");
+    // S3.2 (PR #785): the `/approve` as comment 99, then one more comment (100): `idle`.
+    let mut late = filler(98);
+    late.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    late.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
+    assert_eq!(close_pick(&notice("M0", open, &late)), "idle");
+    // S4.2 (PR #785): the same pair on M4, which closes only on `/approve`.
+    let m4 = |c: &[String]| {
+        let [i, o] = notice("M4", open, c);
+        close_pick(&[
+            i,
+            o,
+            set(
+                "milestones.json",
+                r#"[{"title":"M4","number":5}]"#.to_owned(),
+            ),
+            set("queue.md", "Milestone: M4\n".to_owned()),
+        ])
+    };
+    let mut m4_approve = filler(98);
+    m4_approve.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    assert_eq!(m4(&m4_approve), "planner due");
+    m4_approve.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
+    assert_eq!(m4(&m4_approve), "idle");
+    // Near miss of the reason: the open window alone at 99 comments is `idle`.
+    assert_eq!(close_pick(&notice("M0", open, &filler(99))), "idle");
+    // S2.1 (PR #785): a bad `createdAt` exits 1 whether or not the notice is cut off.
+    for k in [99, 100] {
+        let [i, o] = notice("M0", "2026-11-23T25:30:00Z", &filler(k));
+        let all = [
+            i,
+            o,
+            set(
+                "records.txt",
+                format!(
+                    "{}{}",
+                    base_records(),
+                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+                ),
+            ),
+        ];
+        let code = run_with(&all).unwrap().status.code();
+        assert_eq!(code, Some(1), "{k}");
+    }
+    // Another owner issue with 100 comments doesn't stop the notice.
+    let [i, _] = notice("M0", at, &[]);
+    let other = format!(
+        r#"{{"number":901,"labels":[],"comments":[{}]}}"#,
+        filler(100).join(",")
+    );
+    assert_eq!(
+        close_pick(&[
+            i,
+            plus(
+                "owner-open.json",
+                &[
+                    other,
+                    r#"{"number":900,"labels":[],"comments":[]}"#.to_owned()
+                ]
+            )
+        ]),
+        "planner due"
+    );
 }
 
 /// R1.4 (PR #727): the newest commit changing the milestone's record decides.

@@ -1,10 +1,11 @@
 # Proposal: the guard allows one exact reaction write (ADR 0020 task 3, #563)
 
-Status: proposed for #563 (ADR 0020 task 3), 2026-11-29. It changes `.claude/hooks/guard.py`,
-which is protected (CONSTITUTION 12), so the owner applies it with a signed commit. The exact
-diff is [`guard-reactions/guard.diff`](guard-reactions/guard.diff) (against main c323d13), and
-the test is [`guard-reactions/test-reactions.py`](guard-reactions/test-reactions.py) (ADR 0014),
-with its hand mutants in [`guard-reactions/mutants.py`](guard-reactions/mutants.py).
+Status: **applied** in the owner's signed commit for #708, 2026-12-05: the diff
+[`guard-reactions/guard.diff`](guard-reactions/guard.diff) (against main c323d13) is in
+`.claude/hooks/guard.py`, and the test is `ops/protected-tests/guard-reactions/test-reactions.py`,
+the manifest entry `guard-reactions` (ADR 0014), with its hand mutants in
+[`guard-reactions/mutants.py`](guard-reactions/mutants.py). Proposed for #563 (ADR 0020 task 3),
+2026-11-29.
 
 ## Problem
 ADR 0020 invariant 4: a session that routes or handles an owner item adds 👀 (`eyes`) to a routed

@@ -1,7 +1,12 @@
 # Proposal: CONSTITUTION 3's allocator exception (`crates/jpdf-alloc/src/sys.rs`)
 
-Status: proposed for #511 (ADR 0017 task 2), 2026-11-28; `allocator-exception/policy.py` rebased
-on main's `ops/judge/policy.py` at b04e295 (after #672 and #675) for #632, 2026-11-29. The owner
+Status: **applied** by the owner for #512, 2026-12-05, in two signed PRs: the rules in 1055054 (PR 1)
+and the crate skeleton with the docs of section 5 in the commit that closes #512 (PR 2). Left
+for an agent PR (Apply steps 3, ADR 0014): `allocator-exception/test-policy.py` moves to
+`ops/protected-tests/` with a manifest entry on `ops/judge/policy.py`.
+Before the apply: proposed for #511 (ADR 0017 task 2), 2026-11-28; `allocator-exception/policy.py` rebased
+on main's `ops/judge/policy.py` at b04e295 (after #672 and #675) for #632, 2026-11-29; its
+`REQUIRED_CLIPPY` names `arithmetic_side_effects` since #547 (`require-arithmetic-lint.md`), 2026-12-04. The owner
 applies it in #512 (ADR 0017 task 3), in two signed PRs (Apply steps). It touches `CONSTITUTION.md`, `ops/judge/policy.py`,
 `ops/judge/protected.txt`, `.claude/hooks/guard.py` and `.github/CODEOWNERS`, all protected
 (CONSTITUTION 12), and non-protected files (the crate's skeleton, three doc passages). The

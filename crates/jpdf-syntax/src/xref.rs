@@ -1,12 +1,13 @@
 //! Classic cross-reference tables and trailers. ISO 32000-2 §7.5.4–§7.5.6.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token};
+use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
@@ -58,10 +59,12 @@ impl<'a> XrefDocument<'a> {
         let mut entries: Vec<Entry> = Vec::new();
         let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
         let mut trailer = TrailerParts::default();
-        let mut visited = HashSet::new();
+        // Offsets of the sections read so far (a map with unit values: `jpdf-mem` charges map
+        // inserts, specs/core/syntax-memory.md).
+        let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
         loop {
-            if !visited.insert(offset) {
+            if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
             if visited.len() > limits.max_xref_sections {
@@ -83,7 +86,7 @@ impl<'a> XrefDocument<'a> {
             if overlaps(&spans, offset, Some(end)) {
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            spans.insert(offset, end);
+            mem::btree_insert(&mut spans, offset, end)?;
             // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
             // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
             // stream resolve to null. Merge its entries here once streams are read (#78).
@@ -99,16 +102,24 @@ impl<'a> XrefDocument<'a> {
                 ),
                 Some(_) => return Err(malformed("/Prev is not an integer", offset)),
             };
-            trailer.fill_from(section_trailer);
+            trailer.fill_from(section_trailer)?;
             match prev {
                 None => break,
                 Some(p) => offset = p,
             }
         }
-        let trailer = trailer.into_dict();
+        let trailer = trailer.into_dict()?;
         // ISO 32000-2 §7.5.6: sections were read newest first; the stable sort keeps that order
-        // among equal numbers and `dedup` keeps the first, so the newest entry wins.
+        // among equal numbers and `dedup` keeps the first, so the newest entry wins. The stable
+        // sort allocates its own scratch buffer of at most `len` entries, so that bound is
+        // admitted for the length of the sort (specs/core/syntax-memory.md item 4).
+        let scratch = entries
+            .len()
+            .checked_mul(size_of::<Entry>())
+            .ok_or(mem::MEMORY)?;
+        let held = mem::admit(scratch)?;
         entries.sort_by_key(|e| e.num);
+        drop(held);
         entries.dedup_by_key(|e| e.num);
         Ok(Self {
             data,
@@ -161,10 +172,10 @@ impl<'a> XrefDocument<'a> {
             ..
         }) = entry
         else {
-            return Ok(Arc::new(Object::Null));
+            return mem::arc(Object::Null);
         };
         if generation != r.generation {
-            return Ok(Arc::new(Object::Null));
+            return mem::arc(Object::Null);
         }
         let offset = usize::try_from(offset).unwrap_or(usize::MAX);
         self.check_no_overlap(offset, None)?;
@@ -183,20 +194,30 @@ impl<'a> XrefDocument<'a> {
         let value = p.parse_object()?;
         let end = p.lexer.pos();
         self.check_no_overlap(offset, Some(end))?;
-        self.spans.borrow_mut().insert(offset, end);
-        let value = Arc::new(value);
-        self.remember(r, &value);
+        // A refused charge leaves the document as it was (specs/core/syntax-memory.md item 5):
+        // the `Arc` comes before the span, and a span this resolve added is taken back if the
+        // cache entry is refused, so a failed resolve makes no other object overlap.
+        let value = mem::arc(value)?;
+        let added = mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?.is_none();
+        if let Err(e) = self.remember(r, &value) {
+            if added {
+                self.spans.borrow_mut().remove(&offset);
+            }
+            return Err(e);
+        }
         Ok(value)
     }
 
     /// Caches `value` if it fits in what is left of the retained-bytes budget; otherwise leaves
-    /// the cache as it is (no eviction), so the object is re-parsed when resolved again.
-    fn remember(&self, r: ObjRef, value: &Arc<Object>) {
+    /// the cache as it is (no eviction), so the object is re-parsed when resolved again. A
+    /// refused charge for the cache entry is the memory limit, and nothing is cached.
+    fn remember(&self, r: ObjRef, value: &Arc<Object>) -> Result<(), SyntaxError> {
         let total = self.retained.get().saturating_add(retained_cost(value));
         if total <= self.limits.max_retained_bytes_per_document {
-            self.cache.borrow_mut().insert(r, Arc::clone(value));
+            mem::btree_insert(&mut self.cache.borrow_mut(), r, Arc::clone(value))?;
             self.retained.set(total);
         }
+        Ok(())
     }
 
     /// Fails if an object starting at `start` (and ending at `end`, once known) overlaps an
@@ -283,7 +304,7 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
 /// The trailer entries the engine reads (ISO 32000-2 §7.5.5, Table 15), so a hostile trailer full
 /// of junk does not stay in memory while the rest of the document is parsed.
 #[derive(Default)]
-struct TrailerParts {
+pub(crate) struct TrailerParts {
     root: Option<(Vec<u8>, Object)>,
     size: Option<(Vec<u8>, Object)>,
 }
@@ -294,28 +315,34 @@ impl TrailerParts {
     /// trailer should repeat the earlier entries, and real writers leave `/Root` out (#78).
     /// Keys are unique in a well-formed dictionary (§7.3.7); with duplicates, the first usable
     /// `/Root` (a reference) and the first usable `/Size` (an integer) win, so at most 2 entries
-    /// are kept, each key in an exact buffer (specs/core/memory-budget.md).
-    fn fill_from(&mut self, trailer: Dict) {
-        for (mut k, v) in trailer.0 {
+    /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
+    /// its bytes, and the parsed key is dropped.
+    pub(crate) fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
+        for (k, v) in trailer.0 {
+            // An input loop that allocates (P8), though it copies at most two keys.
+            mem::checkpoint()?;
             let slot = match (k.as_slice(), &v) {
                 (b"Root", Object::Ref(_)) => &mut self.root,
                 (b"Size", Object::Integer(_)) => &mut self.size,
                 _ => continue,
             };
             if slot.is_none() {
-                k.shrink_to_fit();
-                *slot = Some((k, v));
+                let mut exact = mem::with_capacity(k.len())?;
+                mem::extend_from_slice(&mut exact, &k)?;
+                *slot = Some((exact, v));
             }
         }
+        Ok(())
     }
 
     /// `/Root` then `/Size`, in an exact buffer.
-    fn into_dict(self) -> Dict {
-        let mut kept: Vec<(Vec<u8>, Object)> = Vec::new();
+    fn into_dict(self) -> Result<Dict, SyntaxError> {
         let n = usize::from(self.root.is_some()).saturating_add(usize::from(self.size.is_some()));
-        kept.reserve_exact(n);
-        kept.extend(self.root.into_iter().chain(self.size));
-        Dict(kept)
+        let mut kept: Vec<(Vec<u8>, Object)> = mem::with_capacity(n)?;
+        for entry in self.root.into_iter().chain(self.size) {
+            mem::push(&mut kept, entry)?;
+        }
+        Ok(Dict(kept))
     }
 }
 
@@ -445,7 +472,7 @@ fn parse_section(
             let Some(parsed) = parsed else {
                 return Err(malformed("invalid xref entry", at));
             };
-            entries.push(parsed);
+            mem::push(entries, parsed)?;
             if i.saturating_add(1) < count {
                 num = num
                     .checked_add(1)
