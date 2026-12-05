@@ -5,6 +5,8 @@ Status: proposed (design issue #568; queued by the Planner on 2026-11-29, ops/TI
 its last `ai-review` success, the owner's last `/release`, unless the owner comments `/hold`
 (ADR 0011 §7; ops/TICK.md §8 step 5). The owner's `/approve` ends the window early.
 Corrected 2026-12-05 (#846): signature verification is M9, as PLAN §8 says; the text said M8.
+Amended 2026-12-05 (#861, the owner's ruling on #842, option 1): point 5, an update trailer's
+`/Encrypt null` makes the document unencrypted from that revision.
 
 ## The problem class
 PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our own `Hasher` and
@@ -121,13 +123,20 @@ scheme), and the one place where the decryption rule is applied.
    computed value with a stored one is a plain equality of two fixed-length arrays. This
    doesn't extend to signing: private keys never reach this code (PLAN §6.4).
 5. **Which `/Encrypt` and `/ID`.** A document's encryption is read from its view's trailers
-   (ADR 0021's chain or scan view): `/Encrypt` from the newest trailer of the view that has a
-   non-`null` `/Encrypt` (an update trailer without it takes the older one, as `/Root` does
-   today; `null` is absent, #558), and the first element of `/ID` from that same trailer if it
-   has one, else from the newest trailer with an `/ID`; a missing `/ID` is read as an empty
+   (ADR 0021's chain or scan view): `/Encrypt` from the newest trailer of the view that has an
+   `/Encrypt` key (an update trailer without it takes the older one, as `/Root` does today).
+   A lone `null` value there (§7.3.7: no entry, #558) makes the document unencrypted from that
+   revision on, and no older trailer's `/Encrypt` is read (#861, the owner's ruling on #842,
+   option 1): qpdf, mutool and pdfinfo read `/Encrypt` from the newest trailer only, and
+   CONSTITUTION 17 follows them. The objects of older revisions are then read as they are
+   written, undecrypted, as those engines read them: one that its producer did encrypt reads
+   as ciphertext, never as plaintext under a guessed key. The first element of `/ID` comes
+   from the trailer `/Encrypt` was taken from if it has one, else from the newest trailer
+   with an `/ID`; a missing `/ID` is read as an empty
    string, so a file whose producer used another value fails the password check rather than
    decrypting wrongly. Both are tolerance kinds of jpdf-crypt (an `/Encrypt` taken from an
-   older trailer than the newest; a missing `/ID`), listed with point 9's. A first `/ID`
+   older trailer when every newer one lacks the key, #869; a missing `/ID`), listed with
+   point 9's. A first `/ID`
    element longer than 1024 bytes is `Malformed` for revisions 2 to 4, which hash it (file
    identifiers are usually 16-byte digests, §14.4; the bound keeps point 11's work fixed); 5
    and 6 don't read it. This answers item 6 of ADR 0021's "Requirements on future callers": a

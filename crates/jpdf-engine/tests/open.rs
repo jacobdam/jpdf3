@@ -238,14 +238,27 @@ fn null_values_in_update_trailers() {
             offset: None,
         })
     );
-    // A newer /Encrypt null doesn't clear an older non-null /Encrypt: every trailer in the
-    // chain is checked (S1.3; ADR 0022 point 5 reads the newest non-null one).
+    // #861 (owner ruling on #842, option 1; ADR 0022 point 5): a newer /Encrypt null makes
+    // the document unencrypted from that revision, as qpdf, mutool and pdfinfo read it; the
+    // older section is still read, so its page counts. This was exit 3 before #861 (S1.3 of
+    // PR #740 pinned the refusal).
     assert_eq!(
         open(&update_of(
             &encrypted,
             &format!("/Encrypt null /Prev {enc_xref}")
         )),
-        Err(EngineError::Unsupported("encrypted documents"))
+        Ok(2)
+    );
+    // Near misses: an update without /Encrypt takes the older one, and a newer /Encrypt over an
+    // older null is still refused.
+    let enc = Err(EngineError::Unsupported("encrypted documents"));
+    assert_eq!(
+        open(&update_of(&encrypted, &format!("/Prev {enc_xref}"))),
+        enc
+    );
+    assert_eq!(
+        open(&update(&format!("/Encrypt 9 0 R /Prev {first_xref}"))),
+        enc
     );
 }
 

@@ -38,16 +38,20 @@ After validation every command except `info` exits **3** (not implemented) witho
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
-- an unencrypted document: each trailer of the `/Prev` chain is checked once its section has
-  parsed and passed the overlap check, and an `/Encrypt` entry in any of them, not only the
-  newest, is `not implemented: encrypted documents` (exit 3). An error met first (a limit, a
-  malformed section, a section that overlaps an earlier one) is reported instead. An update's trailer without `/Encrypt` can't show
-  that the older revisions' objects are not encrypted, so it doesn't make the file
-  unencrypted (#559 item 15; docs/adr/0022-standard-security-handler-boundary.md point 5 reads
-  it the same way: an update trailer without it takes the older one). `/Encrypt null` is no
-  entry (§7.3.7, #558), as ADR 0021 and ADR 0022 read it: in a file with one trailer it is an
-  unencrypted document, but an update's `/Encrypt null` doesn't clear an older trailer's
-  non-null `/Encrypt` (A null value is no entry, below);
+- an unencrypted document: the trailers of the `/Prev` chain are checked newest first, each
+  once its section has parsed and passed the overlap check, and the newest one with an
+  `/Encrypt` key decides (#861, the owner's ruling on #842, option 1;
+  docs/adr/0022-standard-security-handler-boundary.md point 5). A non-null value there is
+  `not implemented: encrypted documents` (exit 3). A lone `/Encrypt null` there (§7.3.7: no
+  entry, #558) makes the document unencrypted from that revision on: older trailers'
+  `/Encrypt` are not read, and the older revisions' objects are read as they are written,
+  undecrypted, as qpdf, mutool and pdfinfo read such a file (A null value is no entry,
+  below). A trailer without the key leaves the answer to the older trailers: an update's
+  trailer without `/Encrypt` can't show that the older revisions' objects are not encrypted,
+  so it doesn't make the file unencrypted (#559 item 15; ADR 0022 point 5 reads it the same
+  way). An error met first (a limit, a malformed section, a section that overlaps an earlier
+  one) is reported instead, and the sections older than a deciding `/Encrypt null` are still
+  read and checked the same way;
 - a catalog `/Pages` node whose `/Kids` are all distinct `/Page` leaves (§7.7.3). A
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
   kids found wins; a missing or non-integer `/Count` is ignored the same way.
@@ -103,15 +107,17 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   is not an array`, and `/Encrypt null /Encrypt null` still `encrypted documents`). qpdf, mutool and pdfinfo keep the last value instead (#739).
   Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
   which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
-  null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`. In a file with one
+  null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`; the `/Encrypt` check also
+  looks for the key itself, to tell a trailer without it from one whose value is a lone null. In a file with one
   trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2), as is `/Prev null /Prev null`. Every trailer in the `/Prev` chain is checked, so an update's
-  `/Encrypt null` doesn't clear an older trailer's non-null `/Encrypt`: that file is still
-  exit 3, though the three engines open it as unencrypted (ADR 0022 point 5 reads the newest
-  non-null `/Encrypt` once encryption is read). An indirect `/Encrypt` is not resolved: any
+  integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` over an
+  older trailer's non-null `/Encrypt` is an unencrypted document (#861; exit 3 before it),
+  as the three engines open it; an update's `/Encrypt 9 0 R` over an older `/Encrypt null`
+  is still exit 3, and so is an update with a duplicate `/Encrypt` key over any older
+  trailer (the first entry wins, #739). An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
   open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). They are built so
@@ -381,6 +387,20 @@ Self-check (#77):
   first entry still wins; `null_first_duplicate_reads_as_before` has one null-first row per
   caller, and the `/Prev`-offset classification has one in
   `only_an_xref_stream_object_at_prev_is_unsupported`.
+  #861: what an update's `/Encrypt null` lets through is what the three reference engines
+  read too: the older revisions' objects as they are written, so an older revision that a
+  producer did encrypt reads as ciphertext, never as decrypted text, and no password is asked.
+  Nothing is decrypted and no key is derived, so no secret is involved (ADR 0022 point 3).
+  These fail a test (checked by hand mutants before review): never setting the decision (the
+  code before #861), checking every trailer again after it, matching any key that starts with
+  `Encrypt`, and treating any trailer as having the key (`newest_trailer_with_encrypt_decides`).
+  The check adds no allocation and one linear scan over each trailer's keys; the older
+  sections are still parsed, so every limit and the overlap check apply to them as before.
+  Engines checked by hand on 2026-12-05 (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0): all
+  three read `/Encrypt` from the newest trailer only, so each opens an update's
+  `/Encrypt null` over an older `/Encrypt` unencrypted, and an update's `/Encrypt` over an
+  older null as encrypted. They also open an update without `/Encrypt` over an older one
+  unencrypted, which this spec still refuses (#559 item 15; #869).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
@@ -528,8 +548,10 @@ holds at most one uncached parsed object.
   is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
   `true`, `false` and a reference, plus a negative `/Prev`; `/Prev null` is no entry since #558),
-  `encrypt_in_an_older_trailer_is_unsupported` (`/Encrypt` in the older and in the newer of two
-  trailers, in each position of three alone, and the same chains without it; an older
+  `newest_trailer_with_encrypt_decides` (`/Encrypt` in the older and in the newer of two
+  trailers, a newer `/Encrypt` over an older null and a newer null over an older `/Encrypt`;
+  three-trailer chains with each trailer absent, a lone null, a reference, a duplicate key or
+  another key's null; an older trailer's malformed `/Prev` after a newer null; an older
   `/Encrypt` trailer whose string encloses the newer section is the overlap error);
   `tools/jpdf-cli/tests/cli.rs` `engine_errors_map_to_their_exit_codes` (`/Encrypt`, a nested
   page tree and a cross-reference stream (a complete one-page file whose only section is a
