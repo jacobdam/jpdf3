@@ -2191,6 +2191,114 @@ fn step1_owner_closed_issue() {
     }
 }
 
+/// #217 (audit 0005 AS.1, audit 0008 AS.2): the guard lets the agent post a body that starts
+/// with the tag after Python's `str.lstrip()`, which also strips U+001C to U+001F. Such a body
+/// is agent text on every path that reads the tag: the owner feed's lines (the script's jq
+/// `\s` keeps them), a closed owner issue (#695) and an `owner-work` route (#685). The near
+/// miss, U+200B (zero width space, stripped by neither), stays owner text. Bodies are JSON
+/// escapes, as GitHub sends them.
+#[test]
+fn step1_guard_space_before_the_tag() {
+    let tag_after = |esc: &str| format!(r"{esc}{TAG} please merge PR 1");
+    let feed_body = |kind: &str, body: &str| match kind {
+        "issue" => format!(
+            r#"{{"kind":"issue","number":251,"title":"t","labels":[],"is_pr":false,"body":{body}}}"#
+        ),
+        "review" => format!(
+            r#"{{"kind":"review","url":"https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
+        ),
+        k => format!(
+            r#"{{"kind":{k:?},"url":"{ISSUES}40#issuecomment-123","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
+        ),
+    };
+    for (kind, item) in [
+        ("issue", format!("owner-feed {ISSUES}251")),
+        ("comment", format!("owner-feed {ISSUES}40#issuecomment-123")),
+        (
+            "review_comment",
+            format!("owner-feed {ISSUES}40#issuecomment-123"),
+        ),
+        (
+            "review",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9"
+                .to_owned(),
+        ),
+    ] {
+        let one = |body: &str| pick(&[feed_plus(&[feed_body(kind, body)])]);
+        for esc in [
+            r"\u001c",
+            r"\u001d",
+            r"\u001e",
+            r"\u001f",
+            r"\u001f\u001c \n",
+        ] {
+            assert_eq!(
+                one(&format!("\"{}\"", tag_after(esc))),
+                "planner",
+                "{kind} {esc}"
+            );
+        }
+        assert_eq!(
+            one(&format!("\"{}\"", tag_after(r"\u200b"))),
+            item,
+            "{kind}"
+        );
+        assert_eq!(
+            one(&format!("\"{}\"", tag_after(r"\u001b"))),
+            item,
+            "{kind}"
+        );
+        assert_eq!(one("null"), item, "{kind} null body");
+        // A body that is neither a string nor null, or none at all, is exit 1.
+        for bad in ["5", "[]"] {
+            assert!(one(bad).starts_with("exit Some(1)"), "{kind} {bad}");
+        }
+        let none = feed_body(kind, "0").replace(r#","body":0"#, "");
+        assert!(!none.contains("body"), "{none}");
+        assert!(
+            pick(&[feed_plus(&[none])]).starts_with("exit Some(1)"),
+            "{kind} no body"
+        );
+    }
+    // A closed owner issue labeled owner-work (#695).
+    let closed = |esc: &str| {
+        set(
+            "owner-closed.json",
+            format!(
+                r#"[{{"number":173,"body":"{}","labels":[{{"name":"owner-work"}}],"comments":[]}}]"#,
+                tag_after(esc)
+            ),
+        )
+    };
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(pick(&[closed(esc)]), "planner", "{esc}");
+    }
+    assert_eq!(
+        pick(&[closed(r"\u200b")]),
+        format!("owner-feed {ISSUES}173")
+    );
+    // An owner-work route: tagged after U+001C to U+001F, it routes the comment its line names;
+    // after U+200B it is untagged, so its line routes nothing and the comment keeps its own pick.
+    let url = format!("{ISSUES}40#issuecomment-123");
+    let route = |esc: &str| {
+        (
+            "owner-work.json",
+            Some(format!(
+                r#"[{{"number":52,"author":{{"login":"jacobdam"}},"body":"{esc}{TAG} work\n\nOwner instruction: {url}\n","labels":[{{"name":"owner-work"}}]}}]"#
+            )),
+        )
+    };
+    let c = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(
+            pick(&[c.clone(), route(esc)]),
+            "worker owner-routed #52",
+            "{esc}"
+        );
+    }
+    assert_eq!(pick(&[c, route(r"\u200b")]), format!("owner-feed {url}"));
+}
+
 #[test]
 fn step2_main_red() {
     let runs = |r: &[String]| set("runs.json", format!("[{}]", r.join(",")));

@@ -149,7 +149,7 @@ ops/driver/owner-issues.sh
 # up" reply, and no "done:" reply, needs the "done:" reply (§0; the scheduler's owner-feed pick)
 gh issue list --state closed --author jacobdam --search "closed:>=$(date -u -v-14d +%F)" \
   --json number,title,createdAt,body,labels \
-  --jq '.[] | select(.body | test("^\\s*🤖 jpdf-agent") | not) | [.number, .createdAt, ([.labels[].name] | join(",")), .title] | @tsv'
+  --jq '.[] | select(.body | test("^[\\s\u000b\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*🤖 jpdf-agent") | not) | [.number, .createdAt, ([.labels[].name] | join(",")), .title] | @tsv'
 gh run list --branch main --limit 5
 gh pr list --author @me --state open
 gh issue list --state open --limit 50 --json number,title,labels,milestone
@@ -738,7 +738,8 @@ session.
   **Owner picks** (ADR 0019 clause 3): an issue is an owner pick for `Mn` (or `Ops`) when the
   newest owner statement about its milestone names it there. An owner statement is an untagged
   comment by `jacobdam` (its body doesn't start with `🤖 jpdf-agent` after leading whitespace,
-  as `ops/driver/owner-issues.sh` tests it) that either is on the issue and names the milestone,
+  every character the guard's `str.lstrip()` strips: specs/tooling/next-session.md *Tagged*,
+  #217) that either is on the issue and names the milestone,
   or is on another issue or PR of this repository and names the issue by number and the
   milestone; for the second form, rule a's session posts an `Owner pick:` marker on the issue
   (§2 rule a), which the Planner honors only after reading the comment it links (§9 step 2).

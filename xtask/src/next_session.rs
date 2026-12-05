@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use jpdf_testgen::json::{self, Value};
 
+use crate::tag::{TAG, tagged};
+
 mod close;
 mod outcome;
 mod parked;
@@ -17,7 +19,6 @@ mod routes;
 mod status;
 
 const OWNER: &str = "jacobdam";
-const TAG: &str = "🤖 jpdf-agent";
 const ISSUE_URL: &str = "https://github.com/jacobdam/jpdf3/issues/";
 const FEED_SCRIPT: &str = "ops/driver/owner-issues.sh";
 const ALARM_FILE: &str = "ops/state/judge-alarm-since";
@@ -683,10 +684,6 @@ fn reply(replies: &[String], word: &str, url: &str) -> bool {
     })
 }
 
-fn tagged(body: &str) -> bool {
-    body.trim_start().starts_with(TAG)
-}
-
 /// The number in the first `Closes #N` of a PR body.
 /// `Closes #` without digits after it (a quoted `Closes #<issue>`) is skipped.
 fn linked_issue(body: &str) -> Option<u64> {
@@ -1334,7 +1331,7 @@ fn parse_feed(text_: &str) -> Result<Vec<Feed>, String> {
     let mut out = Vec::new();
     for line in text_.lines().filter(|l| !l.trim().is_empty()) {
         let v = json::parse(line).map_err(|e| format!("{what}: {e}"))?;
-        out.push(match text(&v, "kind", what)? {
+        let item = match text(&v, "kind", what)? {
             "issue" => match field(&v, "is_pr", what)? {
                 // An owner PR is the owner's own work, not an instruction; owner comments on
                 // it still come as comment lines.
@@ -1347,7 +1344,20 @@ fn parse_feed(text_: &str) -> Result<Vec<Feed>, String> {
                 created_at: text(&v, "created_at", what)?.to_owned(),
             },
             k => return Err(format!("{what}: unknown kind {k:?}")),
-        });
+        };
+        // The script's filter strips only what jq's `\s` matches, while the guard lets the
+        // agent post a body that starts with the tag after U+001C to U+001F too: such a body
+        // is agent text, never an owner item (#217). `null` is an empty body (untagged).
+        let agent = match field(&v, "body", what)? {
+            Value::Null => false,
+            b => tagged(
+                b.as_str()
+                    .ok_or_else(|| format!("{what}: field \"body\" is not a string"))?,
+            ),
+        };
+        if !agent {
+            out.push(item);
+        }
     }
     Ok(out)
 }

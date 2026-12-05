@@ -1,0 +1,34 @@
+diff --git a/.claude/hooks/guard.py b/.claude/hooks/guard.py
+index 55d7e9e..20d4e2a 100644
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -720,7 +720,10 @@ def check_gh_posts(cmd):
+         if verb in ("create", "comment") and not bodies:
+             raise Block("gh %s %s needs --body \"%s ...\" (CONSTITUTION 1: agent text is tagged)" % (group, verb, TAG))
+         for b in bodies:
+-            if not b.lstrip().startswith(TAG):
++            # Only ASCII space, tab, CR and LF before the tag (#217): str.lstrip() also strips
++            # U+001C to U+001F, which jq's \s and Rust's trim_start keep, so such a body read
++            # as owner text there. Every reader strips at least these four.
++            if not b.lstrip(" \t\r\n").startswith(TAG):
+                 raise Block("agent text on GitHub must start with \"%s\" (owner-issues.sh relies on it)" % TAG)
+         texts.extend(bodies)
+     return texts
+@@ -1009,6 +1012,17 @@ def selftest():
+         ("Bash", {"command": "gh issue create -t x -l human"}, True),
+         ("Bash", {"command": "gh pr create --draft --fill"}, True),
+         ("Bash", {"command": "gh pr create --draft -t x -B main -b \"%s body\"" % TAG}, False),
++        # #217: only ASCII space, tab, CR and LF may come before the tag.
++        ("Bash", {"command": "gh issue comment 5 --body ' \t%s x'" % TAG}, False),
++        ("Bash", {"command": "gh issue comment 5 --body '\n%s x'" % TAG}, False),
++        ("Bash", {"command": "gh issue comment 5 --body '\r\n%s x'" % TAG}, False),
++        ("Bash", {"command": "gh issue comment 5 --body '\x1d%s x'" % TAG}, True),
++        ("Bash", {"command": "gh issue comment 5 --body '\x1c%s x'" % TAG}, True),
++        ("Bash", {"command": "gh issue comment 5 --body ' \x1f%s x'" % TAG}, True),
++        ("Bash", {"command": "gh issue create -t x --body '\x1e%s x'" % TAG}, True),
++        ("Bash", {"command": "gh issue create -t x --body '\x0b%s x'" % TAG}, True),
++        ("Bash", {"command": "gh pr comment 5 --body='\u2028%s x'" % TAG}, True),
++        ("Bash", {"command": "gh issue comment 5 --body '\xa0%s x'" % TAG}, True),
+         ("Bash", {"command": "gh pr create --draft -t x -B main -b \"$(cat /tmp/b)\""}, True),
+         ("Bash", {"command": "gh issue close 5 -c 'fixed'"}, True),
+         ("Bash", {"command": "gh issue close 5"}, False),
