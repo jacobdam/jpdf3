@@ -39,7 +39,7 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
   comment, an existing ruling and its final check, an existing design issue and ADR PR); it never
   rules twice on one PR.
 - **Design PR merge** (ADR 0011 §7): after `ai-review` success, `owner-todo`; a later session's
-  §1 (the `worker design-window #N` pick) files the ADR's tasks and then enables auto-merge
+  `worker design-window #N` pick (ops/TICK.md §2 rule c) files the ADR's tasks and then enables auto-merge
   (#478; when the owner merges with GitHub's buttons instead, the Planner files them, and a
   `design` PR closed unmerged gets its filed tasks closed, ops/tick/design-technical.md step 5, ops/tick/planner.md step 1b)
   once 24 hours have passed since the
