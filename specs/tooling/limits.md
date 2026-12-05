@@ -88,12 +88,13 @@ Status: implemented
     "macos": {…}}
    ```
    The top-level members are `schema` (1) and the platforms `linux` and `macos`; a platform's
-   members are `--mib` values in ASCII digits without a leading zero; every member under one is a case with exactly
-   `{"counted": N}`, `N` a plain `u64`. Anything else anywhere in the file (another schema, a
-   missing one, another platform key, a `--mib` key that isn't digits or has a leading zero (`00`, `064`), a string or negative
-   number, another member) is a tool failure, and so is a missing file. The host's platform is `linux` or
-   `macos` (another OS reads no entry). A case whose verdict is `pass` then gets the first of
-   these that applies, in this order, or stays `pass`:
+   members are `--mib` values in ASCII digits without a leading zero; every member under one is a
+   case with exactly `{"counted": N}`, `N` a plain `u64`. Anything else anywhere in the file
+   (another schema, a missing one, another platform key, a `--mib` key that isn't digits or has a
+   leading zero (`00`, `064`), a string or negative number, another member) is a tool failure,
+   and so is a missing file. The host's platform is `linux` or `macos` (another OS reads no
+   entry). A case whose verdict is `pass` then gets the first of these that applies, in this
+   order, or stays `pass`:
    - `no_report`: no report line, or on Linux one without a `VmPeak` number;
    - `wrong_cap`: the reported cap is not the one the case runs at (129 MiB for `memory-cap`,
      `H` = 1536 MiB for the others), so neither a wrong variable nor a raised default `H`
