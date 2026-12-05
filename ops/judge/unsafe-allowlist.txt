@@ -1,5 +1,5 @@
 # PROTECTED. Dependencies allowed to contain `unsafe` (CONSTITUTION 8).
-# Only RustCrypto cryptographic primitives; each must ALSO have an imported cargo-vet audit
+# RustCrypto crates and subtle (CONSTITUTION 8); each must ALSO have an imported cargo-vet audit
 # and its crates.io `repository` must start with the given prefix (default github.com/RustCrypto/).
 # format: <crate-name> [repository-prefix]
 # Writing our own crypto is less safe than using these audited implementations.
