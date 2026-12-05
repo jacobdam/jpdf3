@@ -1,0 +1,18 @@
+## 07:26 UTC #806 ADR 0027 task 3: the one-time pass (security tracks, Ops tiers, moves out of M1)
+- Session: none (the owner's interactive session; ADR 0027 task 3, #806, worked with the loop halted)
+- Picked: ADR 0027's Bootstrap order, after #805 (task 2) merged.
+- Did: a read-only agent drafted the tables from ADR 0027 clauses 4, 6 and 7; checked here before applying. Every change has a tagged comment on its issue.
+  - **Security, ops track (13, `security` and `sev:*` removed, `ops-security` added, moved from M10 to `Ops`):** `ops-sev:high` #182, #252, #263, #320, #630, #631; `ops-sev:medium` #193, #223, #400, #633, #634, #780; `ops-sev:low` #779.
+  - **Security, product track kept (20, comment only):** #83, #114, #116, #117, #122, #132, #134, #136, #137, #141, #146, #163, #164, #166, #203, #560, #635, #777, #781, #784.
+  - **Graded product `security` `sev:medium`, moved to M10:** #745 (from M1; `ready` removed; ADR 0009's placement outranks audit 0008's pull), #747 (from `Ops`).
+  - **Split by track (the original keeps the product part as `security`):** #218 → #815 (`ops-sev:low`), #262 → #816 (item 1, `ops-sev:medium`), #778 → #817 (CX.1 and CX.14, `ops-sev:medium`).
+  - **Tiers on the 35 other open `Ops` issues:** `ops-tier:1` #247, #328, #482, #483, #484, #539, #640, #663, #668, #689, #753, #754, #803, #809, #810; `ops-tier:2` #371, #377, #394, #427, #527, #534, #708, #733, #748, #786; `ops-tier:3` #195, #248, #397, #645, #648, #693, #719, #775, #783, #793. #754 stays tier 1 as #800 ask 2 lists it (the draft had tier 3).
+  - **Moved from M1 to `Ops`:** #508 (`ops-tier:2`; an umbrella whose last part is in `Ops`, and the owner's untagged comment on it names no milestone), the stall issues #700, #701, #702, #703, #705 (`ops-tier:1`).
+  - **Kept in M1:** #759 and #782 (term 1, the M1 gate's decrypt probe), ADR 0027's own tasks #806, #807, #808 (Bootstrap).
+  - **Deferrals:** no open issue carried `Undefer when: work mix ≥ 70%`; none lifted.
+  - Checked after: every open `Ops` issue has exactly one of the four `Ops` labels, every `ops-security` issue exactly one `ops-sev:*`, no issue both `security` and `ops-security` or both `sev:*` and `ops-sev:*`; `Ops` holds 58 open issues, M1 57. No `exit-path` labels set (the Planner's, ADR 0027 clause 3).
+- Result: records PR; the regrade decisions get one independent review on it before `ai-review`.
+- Cost: about 8% of context; review rounds see the PR; regraded 0, overturned 0; deferred: none
+- Codex: skipped (no crates/ or tools/ path)
+- Lesson: none new
+- Ignored: none
