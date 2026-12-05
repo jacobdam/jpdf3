@@ -206,8 +206,8 @@ beside M10 (number, not text, order) and `M00000000000000000001` current beside 
 (next-session's reading); the missing `[capacity]` table reported and a malformed one exit 2;
 a missing `lessons` key and a name whose file is missing or only under another directory
 reported (`lessons_names_must_match_tracked_files`), `[]` passing, the parser's rejected
-`lessons` fixtures (repeated key, uppercase and `/` names, a repeated name, an unclosed or
-missing array) and the repository's own keys checked against its files;
+`lessons` fixtures (repeated key, uppercase and `/` names, a repeated name, an unclosed array
+or a value that isn't one) and the repository's own keys checked against its files;
 malformed `milestone` fields and milestone lists, a full page of 100 milestones (and 99
 passing), and a missing `milestones.json`, exit 2. What still passes broken: a wrong
 `area:` or tier that is one well-formed label (only the audit's reading catches it, ADR 0027

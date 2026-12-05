@@ -67,7 +67,8 @@ Inputs are the repository's own files; nothing runs, nothing is written. Self-ch
   giving exactly its one problem; the base itself clean): the TICK prefix in a spec and in a
   template, a bare run in a type file, in a lesson file across a line break and in the core
   after the table; a `Next:` and a `Lessons:` target that is missing; each table row's first
-  line missing, wrong, not first or repeated; a missing literal file and directory; a missing
+  line not first (two forms), wrong or repeated (and every line missing in the `ci linux`
+  fixture test, `xtask/tests/check_specs.rs`); a missing literal file and directory; a missing
   `lessons` name; an orphan type file and lesson file, and all.md mentioned only outside §1.
   Near misses: records (a numbered ADR, a journal, pending lessons, proposals, audits) and a
   bare run outside the instruction files report nothing, nor does the former-section table.
