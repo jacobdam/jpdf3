@@ -17,15 +17,18 @@ const INDEX: &str = "README.md";
 /// The two principles files (ADR 0029 clause 2).
 const PRINCIPLES: [&str; 2] = ["docs/PRINCIPLES.md", "ops/PRINCIPLES.md"];
 /// The process ADRs ADR 0029 moved out of `docs/adr/`: docs/adr/README.md lists each by its
-/// `ops/adr/` path, so a record's old path resolves there. A later process ADR is listed only
-/// in ops/adr/README.md, so its PR changes no product-area file.
+/// `ops/adr/` path, so a record's old path resolves there. A later process ADR that
+/// constrains only the process is listed only in ops/adr/README.md, so its PR changes no
+/// product-area file (one that also constrains the product gets a cross-kind row there too,
+/// which this check doesn't require: the kind is reviewer vigilance).
 const MOVED: [&str; 12] = [
     "0001", "0009", "0010", "0011", "0012", "0014", "0015", "0018", "0019", "0020", "0027", "0028",
 ];
 
 /// The folder and number of a numbered ADR path: a name of four digits, a hyphen and at least
-/// one more character, ending `.md` (`0030-.md` counts), directly under one of the two folders. `instructions::record` uses it, so both checks agree on
-/// which files are ADR records.
+/// one more character, ending `.md` (`0030-.md` counts), directly under one of the two
+/// folders. `instructions::record` uses it, so both checks agree on which files are ADR
+/// records.
 pub fn numbered_adr(path: &str) -> Option<(&'static str, &str)> {
     let folder = FOLDERS.into_iter().find(|f| path.starts_with(f))?;
     let name = path.get(folder.len()..)?;
@@ -437,7 +440,7 @@ mod tests {
     #[test]
     fn a_later_process_adr_needs_only_its_own_index() {
         // R1.1 of PR #832: only the ADRs ADR 0029 moved (MOVED) are listed in the product
-        // index; a new process ADR changes no product-area file.
+        // index; a new process ADR that constrains only the process changes no product-area file.
         let mut f = base();
         f.insert(s("@o/0030-c.md"), "# 30".to_owned());
         f.insert(s("@o/README.md"), "0001-b.md\n0030-c.md\n".to_owned());

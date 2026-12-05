@@ -26,7 +26,7 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 | 0020 | process | [0020-owner-feed-session.md](0020-owner-feed-session.md): One session routes every pending owner item; handled and routed stay text |
 | 0027 | process | [0027-product-and-ops-capacity-split.md](0027-product-and-ops-capacity-split.md): Step 10 splits worker capacity 3 product : 1 Ops, takes the exit path first, and ops security has its own track |
 | 0028 | process | [0028-a-session-loads-only-its-own-instructions.md](0028-a-session-loads-only-its-own-instructions.md): A session loads the instructions for its own session type, not every session's |
-| 0029 | process | [0029-decisions-are-filed-by-kind.md](0029-decisions-are-filed-by-kind.md): Decisions are filed by the kind of what they constrain: product or process |
+| 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [0029-decisions-are-filed-by-kind.md](0029-decisions-are-filed-by-kind.md): Decisions are filed by the kind of what they constrain: product or process |
 
 ## Product ADRs that also constrain the process
 

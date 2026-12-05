@@ -49,11 +49,12 @@ only when they also constrain the product.
 | 0027 | process | [ops/adr/0027-product-and-ops-capacity-split.md](../../ops/adr/0027-product-and-ops-capacity-split.md) |
 | 0028 | process | [ops/adr/0028-a-session-loads-only-its-own-instructions.md](../../ops/adr/0028-a-session-loads-only-its-own-instructions.md) |
 
-## Later process ADRs that also constrain the product
+## Other process ADRs that also constrain the product
 
-A process ADR filed after ADR 0029 that also constrains the product gets a row here, so both
+A process ADR not moved by ADR 0029 that also constrains the product gets a row here, so both
 sides see it (ADR 0029 clause 1); one that constrains only the process is listed only in
-ops/adr/README.md. None yet.
+ops/adr/README.md.
 
 | ADR | Kind | Path |
 |---|---|---|
+| 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [ops/adr/0029-decisions-are-filed-by-kind.md](../../ops/adr/0029-decisions-are-filed-by-kind.md) |

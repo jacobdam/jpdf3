@@ -4,7 +4,8 @@ Status: proposed (design issue #829; written in the owner's interactive session 
 at the owner's request, which asked for one PR holding this ADR and its implementation and for
 the owner to run its review, not ops/tick/design-technical.md's tasks and window). A process
 decision: it constrains where the design records live and what a Design: technical session
-loads. Amends ADR 0001 (where an ADR is recorded), ADR 0011 §6 (one principles file) and ADR
+loads; it also constrains the product, since its lint (`xtask/src/decisions.rs`) is `tooling`
+code and it sets what `docs/adr/` holds, so docs/adr/README.md lists it (PR #832 R3.1). Amends ADR 0001 (where an ADR is recorded), ADR 0011 §6 (one principles file) and ADR
 0028's P17 (`Paths:`), and supersedes the ADR carve-outs of ops/areas.toml. Touches no
 protected path: no file under `ops/judge/`, `ops/driver/` or `.github/` names `docs/adr/` or
 `PRINCIPLES` (measured on origin/main at 25e3099).
@@ -64,7 +65,7 @@ path already knows the kind of every record under it.
    also lists each process ADR this ADR moved out of it (0001–0028) by its `ops/adr/` path, so
    a record's old `docs/adr/` path resolves there. A later process ADR that constrains only the
    process is listed only in ops/adr/README.md, so its PR changes no product-area file (PR #832
-   R1.1); one that also constrains the product gets a row in docs/adr/README.md's "Later
+   R1.1); one that also constrains the product gets a row in docs/adr/README.md's "Other
    process ADRs that also constrain the product" table too (clause 1), and a product ADR that
    also constrains the process one in ops/adr/README.md's "Product ADRs that also constrain the
    process" table. Live files name the current path;
@@ -100,7 +101,7 @@ Every ADR and principle on origin/main at 25e3099, by what it constrains:
 | P1–P4, P8, P11–P14 | product | docs/PRINCIPLES.md |
 | P5–P7, P9, P10, P16, P17 | process | ops/PRINCIPLES.md |
 | P15 | process (held by open PR #795) | as ADR 0026 |
-| P18 | process | this ADR |
+| P18 | process | this ADR (process; also product, as ADR 0029: its lint and `docs/adr/`) |
 
 ## Enforcement
 1. **Types:** none: the records are text, and a path can't carry a kind the compiler sees.
