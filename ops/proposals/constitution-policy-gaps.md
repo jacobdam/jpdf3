@@ -188,8 +188,8 @@ removing the attribute from `sys.rs` makes the crate fail to compile (each `unsa
  CONSTITUTION.md, rule 3
 -   lowers it to `deny` so that its file `src/sys.rs` can hold the global allocator's counter
 +   sets it to `allow` in its `Cargo.toml`, with no `unsafe_code` attribute in `src/lib.rs`
-+   and `#![forbid(unsafe_code)]` in every other file, so that its file `src/sys.rs` can hold
-+   the global allocator's counter
++   and `#![forbid(unsafe_code)]` in every other file but `src/sys.rs`, so that `src/sys.rs`
++   can hold the global allocator's counter
  ops/judge/policy.py
 -ALLOC_DENY = "#![deny(unsafe_code)]"
 -ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
@@ -212,9 +212,9 @@ plus wording only in the same file: the message after `uc != "allow"` says `"all
 comments that say the crate "only denies" or lowers `unsafe_code` to `"deny"` (lines 59, 306
 and 428) say it allows it. lib.rs must skip the root-attribute check, not take `forbid`:
 a crate-root `forbid` can't be lifted by the Cargo `allow` or by `sys.rs`, so every `unsafe`
-there would be a hard error. Not protected, in the same PR: the `Cargo.toml` and `lib.rs`
-blocks of `ops/proposals/allocator-exception.md` (the fixtures `test-policy.py` builds) take
-PR 2's forms, and its cases that assume `deny` flip (for example "allow(unsafe_code) in sys.rs
+there would be a hard error. Not protected, in the same PR: the `Cargo.toml`, `lib.rs` and
+`sys.rs` blocks of `ops/proposals/allocator-exception.md` (the fixtures `test-policy.py`
+builds) take PR 2's forms (the `sys.rs` block loses its `#![allow(unsafe_code)]`), and its cases that assume `deny` flip (for example "allow(unsafe_code) in sys.rs
 (near miss)" now fails). PR 2, signed (`sys.rs` is protected), after PR 1 merges:
 ```
  crates/jpdf-alloc/Cargo.toml
