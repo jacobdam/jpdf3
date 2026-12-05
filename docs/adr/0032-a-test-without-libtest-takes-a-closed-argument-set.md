@@ -119,7 +119,9 @@ case.
   states both counts (made and caught). It also runs `cargo mutants` on jpdf-alloc with
   `count.rs` as the only test and states both counts of that run: `cap.rs` catches many of the
   same mutants on its own, so only the run without it shows a `main` that returns success after
-  a failed check (its mutants come out missed). Because no agent can write a hand mutant of `sys.rs`, the structure is
+  a failed check, as a drop in its caught count (a mutant that makes the allocator refuse aborts the
+  process and counts as caught whatever `main` returns), against the count it states with a
+  correct `main`. Because no agent can write a hand mutant of `sys.rs`, the structure is
   what holds the rest: every step goes through the one helper, which reads both values right
   after its call and checks them against values computed from the reads before it; a reviewer
   checks that no allocator call in the checks is made outside it (P21).
