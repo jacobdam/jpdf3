@@ -1,17 +1,18 @@
 # 0027. Step 10 splits worker capacity 3 product : 1 Ops, takes the exit path first, and ops security has its own track
 
-Status: proposed (design issue #800; filed in the owner's interactive session of 2026-12-05,
-which asked for this design and chose three of its points there: the exit path first in the
-product share, owner sessions on process issues counted toward the Ops share, the ratio 3:1).
+Status: proposed (design issue #800; decided in the owner's interactive session of 2026-12-05,
+as ADR 0009 was in the session of 2026-11-22. The loop was halted for that session, whose
+purpose was to fix it. The owner asked for this design there (#800's five asks) and chose three
+of its points after seeing the measured numbers: the exit path first in the product share,
+owner sessions on process issues counted toward the Ops share, the ratio 3:1).
 Amends ADR 0009 (clause 7 below: the `sev:high` row for a CONSTITUTION 1 bypass and the guard
 example of the `sev:medium` row leave it), ADR 0011 §3 (the work-mix budget and step 10's
 below-budget order), ADR 0012 §2 and ADR 0019 clauses 1 and 4 (the milestone terms and the
 pulls), and ADR 0018 clauses 3 and 4 (where `stall` issues are filed). Clause 7 reverses part of
-an owner decision (ADR 0009's CONSTITUTION 1 row, #402 part 2): #800 ask 3 is the owner's
-request for it, and it stands only with the owner's untagged comment on #800 (ADR 0011 §7). A
-design ADR merges 24 hours after the latest of: its PR marked ready, its last `ai-review`
-success, the owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7;
-ops/TICK.md §8 step 5).
+an owner decision (ADR 0009's CONSTITUTION 1 row, #402 part 2) at the owner's request (#800 ask
+3, confirmed in the session). With the loop halted no design window runs: this PR merges on the
+owner's go in that session, after its review, and its tasks are worked in the same session
+before the loop resumes (Tasks, Bootstrap).
 
 ## The problem class
 M1 is not closing fast enough, and the sessions show why. #800 counts it from the issue side;
@@ -122,8 +123,8 @@ deciding only what the milestone must contain.
    the exit path of milestone `Mn` when closing it delivers part of PLAN.md §8's `Mn` row (its
    scope or exit columns) or moves a criterion of `ops/judge/gates.toml` `[Mn]`, or when such an
    issue names it on its `Depends on:` line, directly or through other such issues. A
-   process-area issue that a gate needs (#759) is held by term 1 and picked by clause 5 instead,
-   and never carries `exit-path`. Only the Planner sets or removes `exit-path`, on every run (as
+   process-area issue that a gate needs (#782, the decrypt-probe proposal) is held by term 1 and
+   picked by clause 5 instead (when it carries no skip label), and never carries `exit-path`. Only the Planner sets or removes `exit-path`, on every run (as
    it alone gates `ready`, P6), and only on issues in the current milestone.
 4. **The Ops queue takes shipping work first; new guardrails are parked.** Every open issue in
    milestone `Ops` (exact title) carries exactly one of `ops-tier:1`, `ops-tier:2`,
@@ -160,22 +161,25 @@ deciding only what the milestone must contain.
    or a retro's ask (ADR 0019 clause 4's third and fourth pulls, unchanged in form and bound: one
    issue per audit record). Term 2 (the fix of a wrong pick or a scheduler failure) is gone: such
    an issue is in `Ops` with `ops-tier:1`. Term 5 (`stall`) is gone: a retro files a stall issue
-   in `Ops` with `ops-tier:1` (amends ADR 0018 clause 3's "the current milestone" and clause 4;
-   the Planner still gates it the same day). ADR 0019 clause 4's first pull reduces to term 1,
+   in `Ops` with `ops-tier:1` (amends ADR 0018 clause 3's "the current milestone" and clause 4).
+   The Planner gates it on its next run: ADR 0015's same-day rerun counts only new issues in the
+   current milestone, so a stall filed after the day's runs waits for the next UTC day. ADR 0019 clause 4's first pull reduces to term 1,
    and its second, the overlap pull when a milestone is planned, is gone. Every other
    process-area issue is in `Ops`. ADR 0009's placement still wins over a pull (ADR 0019).
 7. **Ops security is its own track.** Which track an issue is on follows what the failing check
    protects:
    - **Product `security`** (ADR 0009's table and gates, unchanged for these): a hostile input
      harms the shipped product or its user's data, or a check that enforces a CONSTITUTION rule
-     about what ships (3, 5, 6, 7, 8, 10, 11, 16, 18) lets a violation of that rule through
-     (ADR 0009's policy-check rows, kept for such checks: #554 and #629, the judge's `unsafe`
-     scans; a license-check bypass; a lint-policy gap such as #745's once reproduced).
+     about what ships (3, 4, 5, 6, 7, 8, 10, 11, 16, 18) lets a violation of that rule through,
+     wherever the check runs, the judge included (ADR 0009's policy-check rows, kept for such
+     checks: #554 and #629, the judge's `unsafe` scans in `ops/judge/policy.py`; a
+     license-check bypass; a lint-policy gap such as #745's once reproduced).
    - **`ops-security`**: a check that decides who instructs the agent, what it may do or send,
-     or what may reach a protected path or the grade (CONSTITUTION 1, 2, 12, 13, 14: the tag,
-     the owner feed, the guard's command rules, the judge's verdict and protected-path checks,
-     CI's isolation of PR code) can be got past. An issue that is both is split into one of
-     each.
+     or whether the grade is honest (CONSTITUTION 1, 2, 12, 13, 14, 15, 19: the tag, the owner
+     feed, the guard's command rules, the protected-path and signature checks, the judge's own
+     integrity, such as how its verdict is assembled and what PR code can write into it, the
+     journey check, CI's isolation of PR code) can be got past. An issue whose fix touches both
+     kinds of check is split into one of each.
 
    An `ops-security` issue carries exactly one `ops-sev:*` label, never `security` or `sev:*`:
 
@@ -216,7 +220,8 @@ deciding only what the milestone must contain.
    terms mechanically (task 4), from labels, milestones and records, with one new input: the
    labels of closed issues (clause 2). It writes the numbers each step 10 pick used into the pick
    log (`ops/state/picks.tsv`, ADR 0018): n, o, the queue chosen, each queue's candidate count
-   and the count of ready `exit-path` issues. `cargo xtask issue-lint` (task 5) reports an open
+   and the count of `exit-path` candidates (after step 10's filters, so a ready issue with an open
+  dependency is not one); a clause 5 pick logs the queue `override`. `cargo xtask issue-lint` (task 5) reports an open
    `Ops` issue whose labels break clause 4's set rule; an issue carrying both `security` and
    `ops-security`, or both an `ops-sev:*` and a `sev:*` label; `exit-path` outside the current
    milestone or on a process-area issue; and a `[capacity]` table that is missing, has a value of
@@ -254,9 +259,10 @@ deciding only what the milestone must contain.
   only the Planner does).
 - **Success check** (the first weekly retro whose period ends 7 or more UTC days after task 4's
   merge day, ADR 0018 clause 6):
-  1. Every step 10 pick in the period's pick log follows clause 1 on its logged n and o, falls
-     back only when the logged count of the chosen queue was 0, and, when it took a product
-     issue without `exit-path`, logged 0 ready `exit-path` issues: 0 mismatches.
+  1. Every step 10 pick in the period's pick log that is not an `override` follows clause 1 on
+     its logged n and o, falls back only when the logged candidate count of the chosen queue was
+     0, and, when it took a product issue without `exit-path`, logged 0 `exit-path` candidates;
+     every `override` pick took a process-area issue in the current milestone: 0 mismatches.
   2. After each Planner run in the period, no open `Ops` issue with `ops-tier:1`, `ops-tier:2`
      or `ops-sev:high`, no skip label and its dependencies closed is left without `ready`
      unless that run's record says why: 0 unexplained.
@@ -285,7 +291,7 @@ deciding only what the milestone must contain.
 |---|---|---|
 | #800 | closed by this ADR's PR | the design issue |
 | #308 | kept; task 1; in M1 by the bootstrap (Tasks) | #800 ask 5: the split, the work mix and issue-lint all read `area:` labels |
-| #745 | kept; task 3 grades it by clause 7 | its body reproduces a lint-policy gap (an `allow(clippy::restriction)` silences denied lints), a check of CONSTITUTION 5: product `security`, `sev:medium` by ADR 0009's policy-check row, M10 (term 3, which outranks audit 0008's pull). If task 3 finds the reproduction doesn't hold, it is `ops-tier:3`: in `Ops` when the owner's untagged comment on #800 exists (#800 ask 4 names it), else it stays in M1 by audit 0008's ask and task 3 asks the owner in a tagged comment |
+| #745 | kept; task 3 grades it by clause 7 | its body reproduces a lint-policy gap (an `allow(clippy::restriction)` silences denied lints), a check of CONSTITUTION 5: product `security`, `sev:medium` by ADR 0009's policy-check row, M10 (term 3, which outranks audit 0008's pull). If task 3 finds the reproduction doesn't hold, it is `ops-tier:3` in `Ops`: #800 ask 4 names it, and the owner's decision in the session outranks audit 0008's ask |
 | #793 and its tasks; #747, #645 | kept; graded by clause 7 when filed or by task 3 | judge and guard scan variants: product `security` when a reproduced gap in a check of what ships, else `ops-tier:3` (#800 ask 2's examples) |
 | #783, #195, #648, #775, #719, #693, #397 | kept, `ops-tier:3` (task 3) | #800 ask 2's tier 3 examples; task 3 confirms each against clauses 4 and 7 |
 | #668, #539, #753, #754, #689, #663, #482 | kept, `ops-tier:1` (task 3) | #800 ask 2's tier 1 examples (#668 finishes the repeat-pick fix); task 3 confirms each |
@@ -294,8 +300,8 @@ deciding only what the milestone must contain.
 | #217 | closed already | a CONSTITUTION 1 bypass graded `sev:high`: under clause 7, `ops-sev:high`, not rule d's |
 | #554, #629 | closed already | gaps in the judge's `unsafe` scans (CONSTITUTION 3, 8): product `security` under clause 7 too |
 | #510, #667, #706 | closed already; evidence | the repeat picks and the record rule that hides no-change sessions; no change by this ADR |
-| #566, #759 | kept | the M1 gate's measurement (term 1); #759 is the owner's part (`owner-todo`) |
-| #572 to #583 | kept | M1's exit path: the Planner labels them `exit-path` (clause 3) |
+| #566, #759, #782 | kept | the M1 gate's measurement (term 1); #759 is the owner's part (`owner-todo`, so no pick takes it); #782 is the proposal's follow-up, clause 5's example |
+| #572 to #581, #583 | kept | M1's exit path: the Planner labels them `exit-path` (clause 3). #582 is a merged PR, not an issue |
 | #26, #61, #64, #229, #424, #425, #426, #446, #480, #513, #526, #531, #543, #545, #547, #552, #555 to #559, #569, #570 | evidence only | the week's `worker ready` picks counted in the table; this ADR changes none of them |
 
 ## Tasks
@@ -308,15 +314,17 @@ deciding only what the milestone must contain.
 | 5 | `cargo xtask issue-lint`: the label checks of Enforcement 2 and the `[capacity]` table's shape; specs/tooling/issue-lint.md; a fixture and a near miss per check | #308, task 2 |
 
 Each task issue carries `Designed in: #800` and `Depends on:` lines (ops/TICK.md §8 step 5).
-**Bootstrap.** #308 and tasks 2 to 5 are process issues that change the scheduler, so until task
-4 lands, nothing in today's rules gets them done: in `Ops` step 10 never picks them, and in M1
-no ADR 0019 term holds them (§9 step 2 would move them out) while today's rule i, once #308's
-labels exist, puts every ready product issue ahead of them. So they go in the current milestone,
-and the session that files the tasks asks the owner, in its `tasks filed:` comment, to post one
-untagged comment on each of the five naming M1 and asking for it to be worked: that is an owner
-pick (ADR 0019 clause 3, which keeps it in M1) and an owner instruction (rule a, which picks it
-ahead of step 10). Without those comments they wait in M1 behind product work, or the Planner
-moves them to `Ops`, and this ADR doesn't take effect.
+**Bootstrap.** #308 and tasks 2 to 5 change the scheduler, so until task 4 lands nothing in
+today's rules gets them done: in `Ops` step 10 never picks them, and in M1 today's rule i, once
+#308's labels exist, puts every ready product issue ahead of them. The owner halted the loop for
+the interactive session of 2026-12-05 to fix this, so they are worked in that session, in the
+order of the table (#308, 2, 3, 4, 5), each as its own PR with its own review, and the loop
+resumes after task 4 merges. The tasks are filed in the current milestone as owner picks (the
+owner's decision in that session, recorded in each task's body). Clause 7's filing rule and
+clause 6's terms take effect with task 2's merge (it creates the labels); step 10's parts with
+task 4's; both land before the loop resumes, so no session runs under half of them. If the
+session ends before task 4 merges, the loop stays halted until it does, or the owner restarts
+it knowing that `Ops` gets no picks until then.
 
 ## What reviewers check against
 P16, added to `docs/PRINCIPLES.md` by this ADR, quoted in full:
@@ -382,8 +390,9 @@ issues filed in `Ops` with `ops-tier:1`), each with a note naming this ADR.
   gate counts only product security.
 - **Harder:** new guardrails (tier 3, `ops-sev:medium` and `ops-sev:low`) wait until the owner,
   an audit or a retro asks for one; the audit's list of them keeps them visible. An agent-only
-  CONSTITUTION 1 bypass (`ops-sev:high`) waits for the next Ops slot, up to about 3 product
-  sessions, instead of jumping the queue, and no longer blocks M4. Product follow-ups wait
+  CONSTITUTION 1 bypass (`ops-sev:high`) waits for the next Ops slot instead of jumping the
+  queue, and no longer blocks M4: up to 3 product sessions when the window holds 2 Ops records,
+  and up to `window` − 2 (10 today) when owner sessions on process issues filled it. Product follow-ups wait
   behind the exit path, so M1's backlog holds them until the path is done, and its close still
   needs them done or moved (ADR 0019 clause 1).
 - **Not covered:** the 54% of sessions spent on owner instructions, which stay the owner's

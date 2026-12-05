@@ -164,8 +164,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   any issue or PR but its own `retro` issue and PR and the issues it files, a retro adds or
   removes no label and moves no milestone; it never edits `ops/QUEUE.md` or reorders a PLAN.md
   task. Each stall it finds is one `discovery` + `stall` issue in milestone `Ops` with
-  `ops-tier:1` (ADR 0027 clause 6; before it, the current milestone), without `ready`, one open
-  per cause. At most 3 action items are under measurement at a time, each on a
+  `ops-tier:1` (ADR 0027 clause 6, from its task 2's merge; before it, the current milestone),
+  without `ready`, one open per cause. At most 3 action items are under measurement at a time, each on a
   distinct number, each judged on the 7 UTC days after its merge day, extended at most once.
 - **Decided in:** ADR 0018 (amending ADR 0011 §1's Retro row, §2's read-only bullet, §5's
   area cycle, §6's "two retros in a row" and its Success check, and ADR 0012 §2 and its
@@ -243,8 +243,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   the Planner has read the linked comment and found it so, and statements are ordered by the
   owner comment's `created_at`, never the marker's. No §9 step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
-  numbered milestone only by term 1 starting to hold or by an audit's or a retro's request (ADR
-  0027 removed the overlap pull and the term 2 pull), recorded in a tagged
+  numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
+  request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
 - **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
   ADR 0027 clause 6.
