@@ -283,9 +283,9 @@ profile-guided optimization for release builds, no memory-mapped files.
 - peak memory bounded by `Limits`; never proportional to file size for linearized reading
 
 **CI:** `tools/bench` runs on a fixed benchmark corpus. A regression of more than 5% on any
-metric fails the build. No human approves an exception: a slowdown a security check justifies
-closes its perf issue with an ADR, and the absolute targets are still checked at the M2 and M10
-gates (AUTOMATION.md §7).
+metric fails the build unless an ADR justifies the slowdown by a security check, which closes
+its perf issue (AUTOMATION.md §7); no human approves an exception, and the absolute targets are
+still checked at the M2 and M10 gates.
 
 ---
 
@@ -309,8 +309,8 @@ gates (AUTOMATION.md §7).
   external test programs (never linked, never shipped, code never read).
 - Expected image = the consensus where ≥2 engines agree within tolerance. Pages where the
   engines disagree go on a "disputed" list, excluded from the ratchet; if ours matches none of
-  them, a bug is filed. An agent triages them against the spec by AUTOMATION.md §7's fixed
-  order (ISO text, errata, consensus, the safer behavior), with no human escalation.
+  them, a bug is filed. An agent triages them against the spec (AUTOMATION.md §7), with no
+  human escalation.
 - Metric: per-page perceptual diff. Goals: ≥ 97% of consensus pages pass in `regress`
   at v1.0, and the pass rate never goes down.
 

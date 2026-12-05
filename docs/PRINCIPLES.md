@@ -108,12 +108,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Decided in:** ADR 0017.
 - **Enforced by:** in part. Now: `jpdf-mem`'s fallible API (types, task 1;
   `crates/jpdf-mem/tests/`), which jpdf-syntax, jpdf-cos, jpdf-traits, jpdf-backends and
-  jpdf-cli allocate through, with boundary tests at the soft cap (tasks 4 and 5, e.g.
+  jpdf-cli allocate through, with boundary tests at the soft cap (task 4 and task 5 part 1, e.g.
   `tests/global_meter.rs` in jpdf-syntax and jpdf-cos); `CappedAlloc`'s count and refusal at
   `H` in `crates/jpdf-alloc` (task 7, under CONSTITUTION 3's allocator exception, which the
   judge's policy check holds it to; `crates/jpdf-alloc/tests/`), installed in jpdf-cli with
   `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`). Not yet:
-  `cargo xtask mem-lint` in `cargo xtask ci linux` (task 6); the limits harness in
+  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint` in `cargo xtask ci linux` (task 6); the limits harness in
   `cargo xtask ci linux` at `--mib 64` on every PR, in the nightly at 500 MiB, and on macOS in
   `cargo xtask ci macos` (pushes to main only), and the nightly fuzz replay (tasks 8 to 10).
   Checkpoints in input loops, reservations around backend calls, copies
