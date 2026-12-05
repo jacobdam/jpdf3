@@ -44,6 +44,9 @@ pub fn gh_args() -> Vec<String> {
     .collect()
 }
 
+/// The page size of the open-milestone list; a full page is exit 2 (`current_milestone`).
+const MILESTONE_PAGE: usize = 100;
+
 /// The live open-milestone list (ADR 0027 task 5: the current milestone for `exit-path`).
 pub fn milestone_args() -> Vec<String> {
     [
@@ -370,25 +373,29 @@ fn issue_problems(issue: &Issue, areas: &BTreeSet<&str>) -> Vec<String> {
     out
 }
 
-/// The current milestone: the open milestone titled `M<digits>` with the smallest number
-/// (as `cargo xtask next-session` reads it), `None` when there is none.
+/// The current milestone: the open milestone titled `M<digits>` with the smallest number,
+/// read by `next_session::milestone_number` as `cargo xtask next-session` reads it, `None`
+/// when there is none. A full page of `MILESTONE_PAGE` milestones is an error: the list may be
+/// cut off, so the current milestone may be missing from it.
 fn current_milestone(text: &str) -> Result<Option<String>, String> {
     let what = "gh api milestones";
     let v = json::parse(text).map_err(|e| format!("{what}: {e}"))?;
     let items = v
         .as_array()
         .ok_or_else(|| format!("{what}: not a JSON list"))?;
+    if items.len() >= MILESTONE_PAGE {
+        return Err(format!(
+            "{what}: {} open milestones, a full page (per_page={MILESTONE_PAGE}); the list may be cut off",
+            items.len()
+        ));
+    }
     let mut best: Option<(u64, String)> = None;
     for item in items {
         let title = item
             .get("title")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{what}: a milestone without a title"))?;
-        let n = title
-            .strip_prefix('M')
-            .filter(|d| !d.is_empty() && d.len() <= 19 && d.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|d| d.parse::<u64>().ok());
-        if let Some(n) = n
+        if let Some(n) = crate::next_session::milestone_number(title)
             && best.as_ref().is_none_or(|(b, _)| n < *b)
         {
             best = Some((n, title.to_owned()));

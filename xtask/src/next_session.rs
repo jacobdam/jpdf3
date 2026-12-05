@@ -1172,17 +1172,22 @@ fn dependencies(body: &str) -> Vec<u64> {
 }
 
 /// The lowest `M<n>` title among the open milestones (`n` digits only), as that title.
+/// `N` of a milestone titled `M<N>` (ASCII digits that fit in `u64`), else `None`. The one
+/// reading of a milestone number, shared with `cargo xtask issue-lint` (ADR 0027 task 5).
+pub(crate) fn milestone_number(title: &str) -> Option<u64> {
+    title
+        .strip_prefix('M')
+        .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+        .and_then(|d| d.parse::<u64>().ok())
+}
+
 fn current_milestone(text_: &str) -> Result<Option<String>, String> {
     let what = "milestones.json";
     let v = parse_list(text_, what)?;
     let mut best: Option<(u64, String)> = None;
     for m in list(&v, what)? {
         let title = text(m, "title", what)?;
-        let n = title
-            .strip_prefix('M')
-            .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
-            .and_then(|d| d.parse::<u64>().ok());
-        if let Some(n) = n
+        if let Some(n) = milestone_number(title)
             && best.as_ref().is_none_or(|(b, _)| n < *b)
         {
             best = Some((n, title.to_owned()));

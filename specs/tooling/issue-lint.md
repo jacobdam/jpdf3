@@ -63,8 +63,10 @@ number,labels,body,milestone` and `gh api repos/jacobdam/jpdf3/milestones?state=
 `DIR/areas.toml`, `DIR/tree.txt` (one tracked path per line; the live run reads `git ls-files
 -z`, so paths are not C-quoted, and a tracked path holding a line break is exit 2),
 `DIR/issues.json` and `DIR/milestones.json` instead, for tests. The *current milestone* is the
-open milestone titled `M<digits>` with the smallest number, as `cargo xtask next-session`
-reads it (none when no title has that form).
+open milestone titled `M<digits>` with the smallest number (none when no title has that form).
+The number is read by `next_session::milestone_number`, the function `cargo xtask
+next-session` reads it with, so the two agree on every title (`M00000000000000000001` is 1;
+digits past `u64` are not a number).
 
 For each open issue, in number order, it reports one stdout line per problem,
 `#<n>: <problem>`:
@@ -112,7 +114,8 @@ Exit codes:
   a failed `git` or `gh` command, JSON that isn't a list of objects with a number `number`, a
   `labels` list of objects with a string `name`, a string `body` and a `milestone` that is null
   or an object with a string `title`, a milestone list that isn't a list of objects with a
-  string `title`, a missing `milestones.json` under `--from`, an empty issue list or
+  string `title`, a milestone list of 100 or more (a full `per_page=100` page; the current
+  milestone may be on the next one), a missing `milestones.json` under `--from`, an empty issue list or
   tree (nothing would be checked), or a list of exactly 1000 issues (`--limit`; the list may
   be cut off).
 
@@ -129,6 +132,8 @@ Exit 2 with one `xtask: issue-lint: <reason>` line on stderr, as listed above. A
 ## Limits
 - `--limit 1000` on the issue list: 999 issues lint, exactly 1000 is exit 2 (tests
   `list_at_limit_fails`, `list_below_limit_runs`).
+- `per_page=100` on the milestone list: 99 milestones lint, 100 is exit 2 (test
+  `milestone_inputs_fail`).
 - Area names: 45 bytes pass, 46 fail (test `name_length_boundary`).
 - No loop runs on input-derived counts beyond one pass over the file's lines, the issues and
   their labels and body lines; the tree is read once into a set.
@@ -157,9 +162,11 @@ Self-check:
   against `git ls-files`, is what catches that case.
 - A run where nothing was checked fails: an empty issue list and an empty tree are exit 2.
 - The `gh` parser has one case per line shape the real tool prints: a list of objects with
-  `number`, `labels` (`[{"id", "name", "description", "color"}]`) and `body`, the shape
-  `gh issue list --json number,labels,body` returns; the live command's flags are pinned by
-  test `live_command_flags`.
+  `number`, `labels` (`[{"id", "name", "description", "color"}]`), `body` and `milestone`
+  (null or an object with `title`), the shape `gh issue list --json
+  number,labels,body,milestone` returns, and the milestone list `gh api .../milestones`
+  returns (objects with `title`); both live commands' flags are pinned by test
+  `live_command_flags`.
 - Not seen by the tests: the live `gh` and `git` calls themselves (checked by running the lint
   on the live repo before the PR is marked ready; part 2 runs it until it's clean).
 
@@ -170,18 +177,23 @@ Not applicable (command-line tool).
 macOS and Linux; it needs `git` and `gh` on `PATH` for a live run.
 
 ## Performance
-One `git ls-files` and one `gh` call; the check itself is linear in the input.
+One `git ls-files` and two `gh` calls (the issues and the open milestones); the check itself
+is linear in the input.
 
 ## Tests
 `xtask/tests/issue_lint.rs` (`--from` fixtures built in the test, near misses beside each
 case) and unit tests in `xtask/src/issue_lint.rs` for the area-file parser and the live
 commands' flags. ADR 0027's rules (#808): both tracks (and one track each, the near miss); an
 `ops-security` issue with 0 and 2 `ops-sev:` labels and an `ops-sev:` label without it (and
-exactly one, and a label that only looks like one); an `Ops` issue with 0, 2 and a wrong-case
-or wrong-number tier, each of the three tiers alone, and the same labels outside `Ops`;
-`exit-path` in M1 (passes), M2, no milestone, on a process issue, both at once, a lookalike
-label, no current milestone, and M9 current beside M10 (number, not text, order); the missing
-`[capacity]` table reported and a malformed one exit 2; malformed `milestone` fields and
-milestone lists, and a missing `milestones.json`, exit 2. What still passes broken: a wrong
+exactly one, and a label that only looks like one); `sev:*` on an `ops-security` issue without
+`security`, and `Security` (wrong case) beside `ops-security` (passes); an `Ops` issue with
+0, 2, wrong-case (`OPS-TIER:1`, `Ops-Tier:2`, `Ops-Security`) or wrong-number tiers, each of
+the three tiers alone, and the same labels outside `Ops` (`M1`, `ops`, `OPS`, none);
+`exit-path` in M1 (passes), M2, no milestone, on a process issue, both at once, lookalike and
+wrong-case labels (pass), no current milestone with the issue in M1 and in none, M9 current
+beside M10 (number, not text, order) and `M00000000000000000001` current beside `M2`
+(next-session's reading); the missing `[capacity]` table reported and a malformed one exit 2;
+malformed `milestone` fields and milestone lists, a full page of 100 milestones (and 99
+passing), and a missing `milestones.json`, exit 2. What still passes broken: a wrong
 `area:` or tier that is one well-formed label (only the audit's reading catches it, ADR 0027
 Verification).

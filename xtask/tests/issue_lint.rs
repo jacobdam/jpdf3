@@ -447,6 +447,21 @@ fn both_tracks_on_one_issue() -> io::Result<()> {
         labelled(2, &["security", "ops-security", "ops-sev:low"], Some("Ops")),
         &["#2: both security and ops-security"],
     )?;
+    // `sev:*` on an ops-track issue without `security`: reported on its own (ADR 0027 clause 7).
+    reports(
+        process_issue(
+            2,
+            &["ops-security", "ops-sev:high", "sev:high"],
+            Some("Ops"),
+        ),
+        &["#2: both sev: and ops-sev: labels"],
+    )?;
+    // Wrong case is another label (matched exactly): `Security` is not `security`.
+    passes(process_issue(
+        2,
+        &["Security", "ops-security", "ops-sev:high"],
+        Some("Ops"),
+    ))?;
     // Near misses: one track each.
     passes(labelled(2, &["security", "sev:medium"], Some("M10")))?;
     passes(process_issue(
@@ -514,11 +529,19 @@ fn ops_issue_has_one_ops_label() -> io::Result<()> {
     }
     passes(process_issue(2, &[], Some("M1")))?;
     passes(process_issue(2, &[], Some("ops")))?;
+    passes(process_issue(2, &[], Some("OPS")))?;
     passes(process_issue(2, &[], None))?;
     reports(
         process_issue(2, &["ops-tier:4"], Some("Ops")),
         &["#2: in Ops with 0 of ops-tier:1, ops-tier:2, ops-tier:3, ops-security"],
     )?;
+    // Wrong case is another label: `OPS-TIER:1` and `Ops-Security` are not Ops labels.
+    for wrong in ["OPS-TIER:1", "Ops-Tier:2", "Ops-Security"] {
+        reports(
+            process_issue(2, &[wrong], Some("Ops")),
+            &["#2: in Ops with 0 of ops-tier:1, ops-tier:2, ops-tier:3, ops-security"],
+        )?;
+    }
     Ok(())
 }
 
@@ -546,6 +569,8 @@ fn exit_path_in_the_current_milestone_on_product_issues() -> io::Result<()> {
     )?;
     // Near miss: a label that only starts like it.
     passes(labelled(2, &["exit-paths"], Some("M2")))?;
+    passes(labelled(2, &["Exit-Path"], Some("M2")))?;
+    passes(process_issue(2, &["EXIT-PATH", "ops-tier:1"], Some("Ops")))?;
     // No current milestone: an `exit-path` label anywhere is reported.
     let d = dir_with(
         AREAS,
@@ -568,6 +593,37 @@ fn exit_path_in_the_current_milestone_on_product_issues() -> io::Result<()> {
         stdout(&o)
     );
     assert_eq!(o.status.code(), Some(1));
+    // The same with the issue in no milestone (none is not the missing current one).
+    let d = dir_with(
+        AREAS,
+        TREE,
+        &format!("[{},{}]", clean(1), labelled(2, &["exit-path"], None)),
+    )?;
+    fs::write(d.join("milestones.json"), r#"[{"title":"Ops"}]"#)?;
+    let o = run_dir(&d)?;
+    assert_eq!(
+        stdout(&o),
+        "#2: exit-path with no current milestone\nissue-lint: 1 problem(s) in 1 of 2 open issues\n"
+    );
+    assert_eq!(o.status.code(), Some(1));
+    // Read as next-session reads it (`next_session::milestone_number`): a 20-digit title that
+    // fits in u64 is a number, so `M00000000000000000001` (1) is current, not `M2`.
+    let d = dir_with(
+        AREAS,
+        TREE,
+        &format!("[{},{}]", clean(1), labelled(2, &["exit-path"], Some("M2"))),
+    )?;
+    fs::write(
+        d.join("milestones.json"),
+        r#"[{"title":"M2"},{"title":"M00000000000000000001"}]"#,
+    )?;
+    let o = run_dir(&d)?;
+    assert!(
+        stdout(&o)
+            .starts_with("#2: exit-path outside the current milestone M00000000000000000001\n"),
+        "{}",
+        stdout(&o)
+    );
     // The current milestone is the smallest number, not the first listed or the smallest text.
     let d = dir_with(
         AREAS,
@@ -639,5 +695,17 @@ fn milestone_inputs_fail() -> io::Result<()> {
     let d = dir_with(AREAS, TREE, &one)?;
     fs::remove_file(d.join("milestones.json"))?;
     fails_to_run(&d, "milestones.json")?;
+    // A full page (per_page=100) may be cut off: 100 milestones is exit 2, 99 runs.
+    let page = |k: usize| {
+        let items: Vec<String> = (1..=k).map(|i| format!(r#"{{"title":"M{i}"}}"#)).collect();
+        format!("[{}]", items.join(","))
+    };
+    let d = dir_with(AREAS, TREE, &one)?;
+    fs::write(d.join("milestones.json"), page(100))?;
+    fails_to_run(&d, "the list may be cut off")?;
+    let d = dir_with(AREAS, TREE, &one)?;
+    fs::write(d.join("milestones.json"), page(99))?;
+    let o = run_dir(&d)?;
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
     Ok(())
 }
