@@ -5,7 +5,7 @@ ISO 32000-2 clauses: none (process tooling)
 Journeys: none
 Status: implemented
 
-Decided in ADR 0014 (task 2, #424; principle P5 in docs/PRINCIPLES.md). The runner is a
+Decided in ADR 0014 (task 2, #424; principle P5 in ops/PRINCIPLES.md). The runner is a
 multi-step tool (ADR 0013, P4): it runs every entry after an earlier one failed.
 
 ## Behavior

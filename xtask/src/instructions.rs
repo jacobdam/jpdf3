@@ -1,7 +1,8 @@
 //! `cargo xtask check-instructions` (specs/tooling/check-instructions.md; ADR 0028 Enforcement
-//! 2, docs/PRINCIPLES.md P17), also a step of `cargo xtask ci linux`: references to the moved
+//! 2, ops/PRINCIPLES.md P17), also a step of `cargo xtask ci linux`: references to the moved
 //! sections of ops/TICK.md, the paths that route a session to its instruction and lesson files,
-//! and the instruction files no session reaches. Read-only.
+//! and the instruction files no session reaches; the run adds the decision-record checks of
+//! `decisions` (ADR 0029). Read-only.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,23 +29,19 @@ const LESSONS_LINES: [(&str, &str); 6] = [
 /// Tracked files larger than this are not read (no instruction or source file comes close).
 const MAX_FILE: u64 = 8 << 20;
 
-/// A record keeps its references as written (ADR 0028, The invariant).
-fn record(p: &str) -> bool {
-    let adr = p.strip_prefix("docs/adr/").is_some_and(|n| {
-        n.get(..4)
-            .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()))
-            && n.get(4..)
-                .is_some_and(|r| r.len() > 1 && r.starts_with('-'))
-    });
-    adr || [
-        "ops/journal/",
-        PENDING_DIR,
-        "docs/retros/",
-        "docs/audits/",
-        "ops/proposals/",
-    ]
-    .iter()
-    .any(|d| p.starts_with(d))
+/// A record keeps its references as written (ADR 0028, The invariant; ADR 0029 clause 3): a
+/// numbered ADR (`NNNN-<rest>.md` directly under `docs/adr/` or `ops/adr/`) is one.
+pub fn record(p: &str) -> bool {
+    crate::decisions::numbered_adr(p).is_some()
+        || [
+            "ops/journal/",
+            PENDING_DIR,
+            "docs/retros/",
+            "docs/audits/",
+            "ops/proposals/",
+        ]
+        .iter()
+        .any(|d| p.starts_with(d))
 }
 
 /// The instruction files: the core, `ops/tick/`, `ops/lessons/` outside `pending/`.
@@ -348,7 +345,8 @@ pub fn check(files: &BTreeMap<String, String>) -> Vec<String> {
 pub fn run(root: &Path) -> ExitCode {
     match read_tree(root) {
         Ok(files) => {
-            let problems = check(&files);
+            let mut problems = check(&files);
+            problems.extend(crate::decisions::check(&files, record));
             for p in &problems {
                 eprintln!("check-instructions: {p}");
             }
@@ -539,7 +537,8 @@ mod tests {
                 types.join(";")
             ),
         );
-        add("docs/adr/0001-x.md", "TICK $4 and $5");
+        add("ops/adr/0001-x.md", "TICK $4 and $5");
+        add("docs/adr/0002-y.md", "TICK $4");
         add("ops/journal/a.md", "TICK $4");
         add("specs/x.md", "bare $4; PLAN.md $9");
         f
@@ -566,9 +565,9 @@ mod tests {
                 "specs/x.md:1: `§4` cites a moved section",
             ),
             (
-                "docs/adr/_TEMPLATE-design.md",
+                "ops/adr/_TEMPLATE-design.md",
                 "x\nTICK $2 rule h",
-                "docs/adr/_TEMPLATE-design.md:2: `§2 rule h` cites",
+                "ops/adr/_TEMPLATE-design.md:2: `§2 rule h` cites",
             ),
             (
                 "ops/tick/worker.md",

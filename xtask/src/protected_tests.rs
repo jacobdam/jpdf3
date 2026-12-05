@@ -1,5 +1,5 @@
 //! `cargo xtask protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]...`
-//! (specs/tooling/protected-tests.md, ADR 0014, docs/PRINCIPLES.md P5): runs every test of a
+//! (specs/tooling/protected-tests.md, ADR 0014, ops/PRINCIPLES.md P5): runs every test of a
 //! protected file listed in `ops/protected-tests/manifest.toml` for the host platform against
 //! its targets, and checks the manifest. Each step runs even when an earlier one failed, in the
 //! order [`drive`] fixes (ADR 0013, P4); the exit code is `steps::exit_code` of the log.

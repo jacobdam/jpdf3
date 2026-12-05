@@ -65,15 +65,36 @@ const RECORD_FILE: &str = "ops/tick/record.md";
 fn window_step() -> String {
     format!("{TECH} step 5")
 }
-/// What a Design: technical session loads besides the PR or issue (ops/tick/design-technical.md step 2).
-const DESIGN_LOAD: [&str; 6] = [
-    TECH,
-    "specs/tooling/design-technical.md",
-    "docs/PRINCIPLES.md",
-    "docs/adr/_TEMPLATE-design.md",
-    "docs/adr/0010-review-rounds-converge.md",
-    "docs/adr/0011-session-types-and-scheduler.md §5",
+/// What a Design: technical session loads before the principles, after the PR or issue
+/// (ops/tick/design-technical.md step 2).
+const DESIGN_LOAD: [&str; 2] = [TECH, "specs/tooling/design-technical.md"];
+/// What it loads after the principles.
+const DESIGN_LOAD_ADRS: [&str; 3] = [
+    "ops/adr/_TEMPLATE-design.md",
+    "ops/adr/0010-review-rounds-converge.md",
+    "ops/adr/0011-session-types-and-scheduler.md §5",
 ];
+/// The product's principles (ADR 0029 clause 2).
+const PRODUCT_PRINCIPLES: &str = "docs/PRINCIPLES.md";
+/// The process's principles (ADR 0029 clause 2).
+const PROCESS_PRINCIPLES: &str = "ops/PRINCIPLES.md";
+
+/// A Design: technical session's `Load:` lines after the PR or issue (ADR 0029 clause 4): the
+/// principles of its issue's area kind, or both files when that kind is unknown (no linked
+/// issue, or not exactly one listed `area:` label).
+fn design_load(side: Option<Side>) -> Vec<String> {
+    let principles: &[&str] = match side {
+        Some(Side::Product) => &[PRODUCT_PRINCIPLES],
+        Some(Side::Ops) => &[PROCESS_PRINCIPLES],
+        None => &[PRODUCT_PRINCIPLES, PROCESS_PRINCIPLES],
+    };
+    DESIGN_LOAD
+        .iter()
+        .chain(principles)
+        .chain(&DESIGN_LOAD_ADRS)
+        .map(|l| (*l).to_owned())
+        .collect()
+}
 
 pub struct Options {
     pub from: Option<PathBuf>,
@@ -197,7 +218,7 @@ const OPS_MILESTONE: &str = "Ops";
 const EXIT_PATH: &str = "exit-path";
 /// The labels of an open `Ops` issue, exactly one each (ADR 0027 clause 4).
 const OPS_LABELS: [&str; 4] = ["ops-tier:1", "ops-tier:2", "ops-tier:3", "ops-security"];
-const ADR_CAPACITY: &str = "docs/adr/0027-product-and-ops-capacity-split.md";
+const ADR_CAPACITY: &str = "ops/adr/0027-product-and-ops-capacity-split.md";
 
 /// The value of the script's `FLOOR="…"` line.
 fn floor_of(script: &str) -> Option<&str> {
@@ -2774,7 +2795,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                     "d (crash, security sev:critical/sev:high or without a sev:* label, or ops-security ops-sev:critical or not yet graded)",
                     vec![
                         view_issue(n),
-                        "docs/adr/0009-security-severity-and-release-gates.md".to_owned(),
+                        "ops/adr/0009-security-severity-and-release-gates.md".to_owned(),
                         ADR_CAPACITY.to_owned(),
                         WORKER_FILE.to_owned(),
                     ],
@@ -2898,7 +2919,8 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                         "gh pr list --state all --search '\"Closes #{n}\" in:body'"
                     ));
                 }
-                load.extend(DESIGN_LOAD.iter().map(|l| (*l).to_owned()));
+                let side = linked_issue(&p.body).and_then(|n| side_of(labels_of(n), &kinds));
+                load.extend(design_load(side));
                 // A Design: product PR's escalation hands it back to that file (step 6).
                 if linked_issue(&p.body).is_none_or(|n| has_label(labels_of(n), PRODUCT_LABEL)) {
                     load.push(PRODUCT_FILE.to_owned());
@@ -2917,7 +2939,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             .find(|i| has_label(&i.labels, "design") && has_label(&i.labels, "ready"))
             .map(|i| {
                 let mut load = vec![view_issue(i.number)];
-                load.extend(DESIGN_LOAD.iter().map(|l| (*l).to_owned()));
+                load.extend(design_load(side_of(&i.labels, &kinds)));
                 pick(
                     format!("design-technical design-issue #{}", i.number),
                     "step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)",

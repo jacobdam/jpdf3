@@ -18,7 +18,10 @@ specs/tooling/design-technical.md.
 2. **Load:** the issue; for a PR, every review and triage comment on it and on earlier PRs for the
    same issue (the ledger), its diff and spec; for a `design` issue, every issue it names (the
    group) and their PRs' ledgers. Then the code and ADRs of the paths involved,
-   `docs/PRINCIPLES.md`, `docs/adr/_TEMPLATE-design.md`, ADR 0010 and ADR 0011 §5. If that won't
+   the principles of the issue's area kind (docs/PRINCIPLES.md for a product area,
+   ops/PRINCIPLES.md for a process area; the brief's `Load:` list names it, both when the kind is
+   unknown), `ops/adr/_TEMPLATE-design.md`, ADR 0010 and ADR 0011 §5. When the decision also
+   constrains the other kind, load the other principles file too (ADR 0029 clause 4). If that won't
    fit in about 60% of the context, read only the finding and triage lines of each ledger.
 3. **Choose exactly one output.** A `design` issue takes output 2, or output 4 when what is
    missing is a scope, taste or money decision (ADR 0011 §7). A `needs-design` PR takes one of:
@@ -34,8 +37,12 @@ specs/tooling/design-technical.md.
       ones. If the split needs any new line, it is not a split: take output 2 or 4. When the
       original PR was a `design` PR, the split issue is the design issue from then on (step 5's
       tasks depend on it and its `owner-todo` goes on it).
-   2. **ADR or principle:** write `docs/adr/NNNN-<title>.md` from `docs/adr/_TEMPLATE-design.md`
-      (every section answered) and the `docs/PRINCIPLES.md` entries it adds, in one PR labeled
+   2. **ADR or principle:** write `NNNN-<title>.md` from `ops/adr/_TEMPLATE-design.md` (every
+      section answered), with its row in its folder's README.md (and in the other folder's when it
+      constrains both kinds), and the principle entries it
+      adds, each in the home of the kind of what it constrains (ops/PRINCIPLES.md P18:
+      `docs/adr/` and docs/PRINCIPLES.md for the product, `ops/adr/` and ops/PRINCIPLES.md for
+      the process; NNNN and a new ID the next across both homes and open PRs), in one PR labeled
       `design` that says `Closes #<design issue>`. The design issue is the picked `design` issue;
       for a `needs-design` PR, file a new one first (`Design: <problem class>`, label `design`,
       no `ready`, body line `Designed in: #<escalated issue>`) so the ADR PR's review rounds
@@ -75,7 +82,7 @@ specs/tooling/design-technical.md.
    ledger, the rubric and CONSTITUTION.md, and the reviewer confirms that every added line of
    the split is in that reviewed diff. Clean: post its triage and `ai-review` success, then step
    6. Anything it reports → output 4.
-4. **Allowed outputs:** the ADR, `docs/PRINCIPLES.md`, issues, comments and labels, and for
+4. **Allowed outputs:** the ADR and its index row, the principles files, issues, comments and labels, and for
    output 1 the split PR. **No new code, tests or spec text** in a design PR: a reviewer grades
    any as a blocker (ADR 0011 §1). Findings about code that doesn't exist yet go into the ADR's
    "Requirements on future callers", not into new issues.
