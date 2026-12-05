@@ -3,6 +3,15 @@
 # (ADR 0011 §3); their merges are not product merges. Paths may nest: the longest listed path
 # that is a prefix of a file owns it. `cargo xtask issue-lint` checks this file.
 
+# Worker capacity (ADR 0027 clause 1): step 10 picks from `Ops` while the Ops records among
+# the newest `window` work records are fewer than ops / (product + ops) of them, else from the
+# current milestone's product issues. `window` is a multiple of `product + ops`. Change these
+# only by a PR that cites the retro numbers behind it (ADR 0027, Requirements on future callers).
+[capacity]
+product = 3
+ops = 1
+window = 12
+
 [[area]]
 name = "syntax"
 kind = "product"

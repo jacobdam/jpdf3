@@ -37,7 +37,11 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
 (Persistence) for a session that changed nothing. #526 (part 2 of 3 of #508) adds step 8's
 close term: an empty current milestone makes the Planner due for each stage of its close
 (ops/TICK.md §9 step 4), even after the day's Planner runs, once per event that can move a
-stage.
+stage. ADR 0027 task 4 (#807) replaces step 10's order with the capacity split: the *work
+records* (owner sessions included) classed by their issue's `area:` kind, the split read from
+`[capacity]` in `ops/areas.toml`, the override, the product queue (`exit-path` first) and the Ops
+queue, rule d's ops terms (step 4), the work mix over work records, and the pick log's sixth
+field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json` (input 19).
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -122,13 +126,15 @@ stage.
       a missing file means no plan; a file that isn't UTF-8 is exit 1 (a broken fixture).
   17. `holds.json`: `gh pr list --author @me --state open --limit 200 --json number,comments`
       (the conversation comments of each open PR, for the owner's `/hold`, #295).
-  18. `pr-files.json`: `gh pr list --author @me --state all --limit 200 --json number,files`
-      (the changed files of each PR, for the work mix, #288; about 96 KB and 9 s on 2026-11-24);
-  19. `all-issues.json`: `gh issue list --state all --limit 1000 --json number,milestone,closedAt` (the
-      milestone of every issue, closed ones included, for the work mix; `closedAt`, `null` or
-      `YYYY-MM-DDTHH:MM:SSZ` and required in every entry, for step 8's close term, #526);
+  18. (retired by #807: `pr-files.json`, the changed files of each PR for the interim work mix;
+      a file of that name in a `--from` directory is ignored);
+  19. `all-issues.json`: `gh issue list --state all --limit 1000 --json
+      number,milestone,closedAt,labels` (every issue, closed ones included: the milestone and
+      labels for the work records and the work mix, ADR 0027 clauses 2 and 8; `closedAt`, `null`
+      or `YYYY-MM-DDTHH:MM:SSZ` and required in every entry, for step 8's close term, #526);
   20. `areas.toml`: live, `ops/areas.toml` in the current directory (the main checkout), as
-      `cargo xtask issue-lint` reads it: which `area:` labels are product (step 10).
+      `cargo xtask issue-lint` reads it: each `area:` label's kind (product or process) and the
+      `[capacity]` table (`product`, `ops`, `window`; ADR 0027 clause 1), which is required.
   21. `design-ready.json`: live, built from read commands: for each open agent PR in `prs.json`
       labeled `design`, the `ready_for_review` events of
       `gh api --paginate --slurp repos/jacobdam/jpdf3/issues/<n>/timeline?per_page=100` (every
@@ -197,38 +203,41 @@ stage.
   - *Needs design:* an open agent PR labeled `needs-design` (exact name): escalated to a
     design session (TICK §4 step 6). It is a draft with `ai-review` failure on purpose, so it is
     failing too; step 6 picks it, never step 3.
-  - *Work mix* (ADR 0011 §3, #288; the interim rule until task 4 adds `area:` labels): the
-    `records.txt` lines, ordered by path (a journal file's name starts with its UTC time; lines
-    of one file keep their order), each (path, text) pair once (the same file on two refs). The
-    words of the text after `- Session: ` (split on whitespace) classify each record:
-    - *left out:* a first word starting `design-`, or the first two words `design product`
-      (a Design session, technical or product, as step 6 and step 8 print them, #638; before
-      task 4 neither counted nor in the window), or `worker` with a second word starting `owner-` (an owner
-      instruction, rule a), or the first word `owner-feed` (the owner feed session, ADR 0020,
-      #694);
-    - *on an issue:* exactly three words, the first `worker` or `qc`, the last `#<digits>`; the
-      issue is that number, except for the steps `own-pr` and `design-window`, where it is
-      that PR;
-    - *other:* everything else (audit, retro, Planner, `main-red`, `leftover-worktree`, a
-      `fallback exit` line, any other text): in the window, never milestone work.
-
-    The *window* is the newest 20 records not left out. Fewer than 20 (in the 7 days that
-    `records.txt` covers), or no current milestone (step 10's): *not measured*, never below the
-    budget. Otherwise a record is *milestone work* when it is on issue N, N's milestone in
-    `all-issues.json` is the current milestone (exact title), and an agent PR in `prs.json` of
-    any state links N (*Linked issue*, its first `Closes #N` only) and changes a *product path* (a `pr-files.json` path
-    starting with one of step 7's prefixes, no unquoting: `gh` writes paths plain); for `own-pr
-    #N`, when PR N is an agent PR that changes a product path and links an issue in the current
-    milestone. A record names no PR, so on issue N it counts when *any* agent PR linking N
-    changes a product path, not only the one that session opened: a process-only follow-up
-    session on an issue whose earlier PR changed `crates/` counts (an approximation of ADR 0011
-    §3's "its PR"). The work mix is *below the budget* when fewer than 70% of the window
-    (`counted × 100 < 70 × 20`, so 13 or fewer of 20) is milestone work. The *reading* is a
-    `Notes:` line: `work mix: <c> of the last 20 sessions on milestone work (<c × 5>%; budget
-    70%)`, `work mix: not measured (<n> of the 20 session records it needs)` or `work mix: not
-    measured (no current milestone)`.
-  - *Product issue* (step 10): an issue with a label `area:<name>` (exact) where `<name>` is an
-    area of kind `product` in `areas.toml`.
+  - *Work record* (ADR 0027 clause 2, #807): a `records.txt` line whose text after
+    `- Session: `, split on whitespace, is exactly three words: the first `worker` or `qc`, the
+    second anything but `design-window` (a merge step), the last `#<digits>` or a URL that
+    starts `https://github.com/jacobdam/jpdf3/issues/` or `…/pull/` followed by one or more
+    digits and then the end or a `#` (an owner comment's URL, as `worker owner-comment` records
+    name it), at most 19 digits. The number is a PR when `prs.json` (any state) lists it, and the
+    record then names the issue that PR's first `Closes #N` links (*Linked issue*); else it
+    names that issue. Owner instructions (`worker owner-…`) are work records; Design, Planner,
+    audit, retro and owner-feed records, `worker main-red`, `worker leftover-worktree`, an
+    interactive session's `none (…)` and anything else are not. The record's *side* is the kind
+    in `areas.toml` of the named issue's one `area:<name>` label (exact; read from
+    `all-issues.json`, so an issue closed since counts): *product* or *Ops* (kind `process`).
+    A record whose issue isn't in `all-issues.json`, has no listed `area:` label or more than
+    one, or whose PR links no issue is left out. The lines are ordered by path (a journal file's
+    name starts with its UTC time; lines of one file keep their order), each (path, text) pair
+    once (the same file on two refs).
+  - *Split* (ADR 0027 clause 1): over the newest `window` work records (`n` of them, at most
+    `window`; `o` on the Ops side), `Ops` is due when `o × (product + ops) < n × ops`, with
+    `areas.toml`'s `[capacity]` values (today 3, 1 and 12: due at `o` ≤ 2 of 12, not at 3; at
+    `n` = 3, due at `o` = 0 and not at 1; never at `n` = 0).
+  - *Work mix* (ADR 0011 §3 as ADR 0027 clause 8 reads it): of the newest 20 work records,
+    those on the product side whose issue's milestone in `all-issues.json` is the current
+    milestone (exact title) are *milestone work*. Fewer than 20 work records (in the 7 days
+    that `records.txt` covers), or no current milestone (step 10's): *not measured*, never below
+    the budget. The work mix is *below the budget* when `counted × 100 < 70 × 20` (13 or fewer
+    of 20; 14 meets it). It makes step 8's Planner term due and orders nothing in step 10. The
+    *reading* is a `Notes:` line: `work mix: <c> of the last 20 work records on milestone work
+    (<c × 5>%; budget 70%)`, `work mix: not measured (<n> of the 20 work records it needs)` or
+    `work mix: not measured (no current milestone)`.
+  - *Product issue* and *process issue* (step 10): an issue with exactly one label
+    `area:<name>` (exact) of an area listed in `areas.toml`, of kind `product` or `process`.
+  - *Ops rank* (ADR 0027 clause 4): an issue with exactly one of `ops-tier:1`, `ops-tier:2`,
+    `ops-tier:3` and `ops-security` has rank 0 when it is `ops-security` with exactly the one
+    `ops-sev:*` label `ops-sev:high`, 1 for `ops-tier:1`, 2 for `ops-tier:2`, and no rank
+    otherwise (`ops-tier:3`, any other `ops-sev:*` set, or not exactly one of the four).
   - *Failing* open PR: a head check run whose conclusion is `FAILURE`, `TIMED_OUT`,
     `STARTUP_FAILURE`, `ACTION_REQUIRED` or `CANCELLED`, or a status context in state `FAILURE`
     or `ERROR`, or no `ai-review` status context in state `SUCCESS` on the head (unreviewed, as a
@@ -534,9 +543,13 @@ stage.
        owner already had the 24 hours, and a later session merges it as well. It outranks step
        4 because ADR 0011 §2 puts it in step 3.
   4. **Crash and security** (rule d): an open issue labeled `crash`, or `security` with
-     `sev:critical`, `sev:high` or no `sev:*` label (TICK: label it first), with no skip label
-     and not in flight. Order: `sev:critical` (on a `crash` or `security` issue), then
-     `security` with no `sev:*`, then the rest; lowest number first within each.
+     `sev:critical`, `sev:high` or no `sev:*` label (TICK: label it first), or (ADR 0027 clause
+     7) `ops-security` with exactly the one `ops-sev:*` label `ops-sev:critical`, or not yet
+     graded (`ops-security` with no or several `ops-sev:*` labels, or an `ops-sev:*` label
+     without `ops-security`), with no skip label and not in flight. Order: `sev:critical` (on a
+     `crash` or `security` issue) and `ops-sev:critical`, then `security` with no `sev:*` and
+     the ungraded ops issues, then the rest; lowest number first within each. The brief loads
+     ADR 0009 and ADR 0027.
 
      Not in this part: step 4's `design-pending` containment rule (task 4, #246/#247).
   5. **Flaky and leftovers** (rules e, f): an open issue labeled `flaky` (same filters, lowest
@@ -705,24 +718,45 @@ stage.
        won, as step 7's notes do. So the v1 PR, which waits for the owner's approval with no
        timeout (ADR 0011 §7), holds both terms until it merges or closes.
      QC and Design: UI (step 8) and 9. Gardener: not in this part (tasks 4, 5, 7, 8).
-  10. **A ready issue** (rule i): an open issue labeled `ready`, in the *current milestone* (the
-      open milestone whose title is `M<digits>` with the smallest number), with no skip label
-      and none of `in-progress` (claimed), `design`, `design-pending`, `design-product` (step 8's), not in flight, and with its
-      dependencies closed: every `#N` of the list right after `Depends on:` on a dependency line
-      of its body is not an open issue in `issues.json`. A dependency line is one whose text,
-      after leading whitespace and an optional `**` (no space after it), starts with `Depends on:`; the phrase
-      anywhere else in a line (``Its `Depends on: #14` is met by``, `**Refs:** … Depends on:
-      #14`) names nothing (#412: #303's body named #14 that way, and the loop idled for about
-      70 sessions). The list is `#N` items separated by commas, spaces or `and`,
-      each optionally followed by one `(…)` note without nested parentheses; it ends at the
-      first other text (a tab, a second or nested note included), so prose after the phrase
-      names nothing (bold markers around the words allowed; case matters). Lowest
-      number first; while the work mix is below the budget, the lowest-numbered *product issue*
-      among them first, and the lowest-numbered one when none is a product issue (the budget
-      orders, it never blocks: ADR 0011 §3). Below the budget the `Rule:` line says so: `i (the
-      work mix is below 70%: the lowest-numbered ready product issue in the current milestone
-      with its dependencies closed, this one)`, or `…, none, so the lowest-numbered ready
-      issue)`.
+  10. **A ready issue** (rule i, ADR 0027): a *candidate* is an open issue labeled `ready`,
+      with no skip label and none of `in-progress` (claimed), `design`, `design-pending`,
+      `design-product` (step 8's), not in flight, and with its dependencies closed: every `#N`
+      of the list right after `Depends on:` on a dependency line of its body is not an open
+      issue in `issues.json`. A dependency line is one whose text, after leading whitespace and
+      an optional `**` (no space after it), starts with `Depends on:`; the phrase anywhere else
+      in a line (``Its `Depends on: #14` is met by``, `**Refs:** … Depends on: #14`) names
+      nothing (#412: #303's body named #14 that way, and the loop idled for about 70 sessions).
+      The list is `#N` items separated by commas, spaces or `and`, each optionally followed by
+      one `(…)` note without nested parentheses; it ends at the first other text (a tab, a
+      second or nested note included), so prose after the phrase names nothing (bold markers
+      around the words allowed; case matters). The *current milestone* is the open milestone
+      whose title is `M<digits>` with the smallest number. In this order:
+      1. **Override** (clause 5): the lowest-numbered candidate in the current milestone that is
+         a *process issue*. `Rule:` `i (a ready process-area issue in the current milestone
+         comes before the capacity split, ADR 0027 clause 5; <share>)`.
+      2. **The split** (clause 1): the *product queue* is the candidates in the current
+         milestone that are *product issues*, those labeled `exit-path` (exact) first, lowest
+         number first within each; the *Ops queue* is the candidates whose milestone is `Ops`
+         (exact title) with an *Ops rank*, by rank, then lowest number. When the *split* says
+         `Ops` is due, the Ops queue's first, else the product queue's first; an empty queue
+         falls back to the other, and with both empty, step 11. `Rule:` `i (capacity split,
+         ADR 0027: <share>, <why>: <which>)`, where `<share>` is `<o> of the newest <n> work
+         records are Ops, against a share of <ops> in <product + ops>`, `<why>` is `so Ops is
+         due`, `so Ops is due, but the Ops queue is empty`, `so the product queue` or `so the
+         product queue, but it is empty`, and `<which>` names the class taken (`the
+         lowest-numbered exit-path issue`, `no exit-path issue is ready, so the lowest-numbered
+         product issue`, `the lowest-numbered ops-sev:high issue`, `no ops-sev:high issue is
+         ready, so the lowest-numbered ops-tier:1 issue`, `no ops-sev:high or ops-tier:1 issue
+         is ready, so the lowest-numbered ops-tier:2 issue`).
+
+      The pick is `worker ready #N`; its brief loads the issue, and ADR 0027 for an override or
+      an Ops pick. A candidate in neither place (in the current milestone without exactly one
+      listed `area:` label, or in `Ops` without exactly one of the four `Ops` labels) is listed
+      in a `Notes:` line, numbers only: `ready but in neither step 10 queue (no single `area:`
+      label, or not exactly one `Ops` label; ops/TICK.md §0): #A, #B`. The pick log's sixth
+      field (Persistence) records `queue=<override|product|ops> n=<n> o=<o> product=<product
+      queue length> ops=<Ops queue length> exit-path=<exit-path candidates in the product
+      queue>`.
   11. **Planner or idle** (rule j; ADR 0011 §1, the Planner's bound, as ADR 0015 amends it):
       nothing above applies. A *Planner file of today* is a path `ops/journal/<today>/<name>.md`
       (today: the UTC day of `now`; `<name>` without `/`) with a `records.txt` line whose text
@@ -799,11 +833,11 @@ stage.
   objects with strings `event` and `created_at` (`YYYY-MM-DDTHH:MM:SSZ`); a `labeled` event also
   needs `label: {name}`. `records.txt`: every non-empty line is `<path>\t<text>` with `<path>`
   `ops/journal/YYYY-MM-DD/<name>.md` (a real date, `<name>` without `/`) and `<text>` starting
-  with `- Session: `; anything else is an error. `pr-files.json`: objects with a number
-  `number` and an array `files` of objects with a string `path`. `all-issues.json`: objects with
-  a number `number` and `milestone` null or an object with a string `title`. `areas.toml`:
-  `cargo xtask issue-lint`'s parser and rules (specs/tooling/issue-lint.md; its `process` and
-  `records` areas included). `issues.json`: `body` a string, `milestone` null or an object with a
+  with `- Session: `; anything else is an error. `all-issues.json`: objects with a number
+  `number`, `milestone` null or an object with a string `title`, and `labels` (as in
+  `issues.json`). `areas.toml`: `cargo xtask issue-lint`'s parser and rules
+  (specs/tooling/issue-lint.md; its `process` and `records` areas included), and a `[capacity]`
+  table, which is required here. `issues.json`: `body` a string, `milestone` null or an object with a
   string `title`, `createdAt` a string in the form `YYYY-MM-DDTHH:MM:SSZ` (on every issue). Unix seconds (`now.txt`, the alarm file after trimming whitespace, the log,
   the tags) are digits only, within the years 1970–9999 (`cargo xtask metrics`' rule).
 
@@ -817,7 +851,7 @@ line to
 --path-format=absolute --git-common-dir` run in the current directory, so a run from a linked
 worktree (or a subdirectory) writes the same file as one from the main checkout. `ops/state/`
 is git-ignored local state, like `judge-alarm-since`, and is created when missing. The line
-is four tab-separated fields and a newline:
+is four, five or six tab-separated fields and a newline:
 1. the UTC time of the write, `YYYY-MM-DDTHH:MM:SSZ`;
 2. the exit code: `0`, `2` (unknown) or `1` (broken);
 3. on exit 0, the pick's first line, each control character (tab, newline, CR, DEL, …) turned
@@ -827,6 +861,10 @@ is four tab-separated fields and a newline:
 5. for a step 1 pick of an owner item (`owner-comment`, `owner-repeat`; `owner-issue` before
    #694; never `owner-feed`, which names no item), the item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
    Lines written before #680 have four fields.
+6. only for a step 10 pick (ADR 0027, #807): `queue=<override|product|ops> n=<n> o=<o>
+   product=<p> ops=<q> exit-path=<e>` (step 10), so ADR 0027's success check can test each pick
+   against the split and the exit-path order. Every other line has five fields, so the repeat
+   alarm's five-field read of an owner item's line is unchanged.
 
 Every scheduler run that gets past argument parsing logs its outcome, exit 1 and 2 included
 (an `--outcome` run writes its outcome line instead, below); a usage
@@ -937,14 +975,15 @@ never 2 (no command ran).
   implies `--diff-merges=first-parent`).
 - `queue.md`: one `git ls-tree` and at most one `git cat-file`, capped like any command. A record is found only in a file under its own day's directory, so an entry filed
   under the wrong day counts for the day its path says.
-- The work mix: `pr-files.json` lists the 200 newest PRs of the account and at most 100 files
-  of each (gh's GraphQL page): a product path after a PR's 100th file is missed, and a record
-  naming a PR older than the 200 doesn't count (the window's records are at most 7 days old, and
-  about 40 PRs open a week). `all-issues.json`: the 1000 newest issues (about 200 today). The
-  window covers only `records.txt`'s 7 days: with fewer than 20 records in them the budget is
-  not measured, so a slow week can't breach it. Since #308 (2026-12-05) open issues carry
-  `area:` labels, so below the budget step 10 takes ready product issues first (ADR 0027 task 4,
-  #807, replaces this order with the capacity split); step 8's term still applies.
+- The work records: `prs.json` lists the 200 newest PRs of the account, so a record naming an
+  older PR reads it as an issue number, which `all-issues.json` doesn't list as an issue, and
+  the record is left out (the window's records are at most 7 days old, and about 40 PRs open a
+  week). `all-issues.json`: the 1000 newest issues (issue and PR numbers together reached 813 on 2026-12-05). An issue with no `area:`
+  label (closed before #308 labelled open issues on 2026-12-05, unless that session labelled it)
+  leaves its records out, so right after #807 the window can hold fewer than `window` records
+  and the split reads them as they are (`n` smaller). The windows cover only `records.txt`'s 7
+  days: with fewer than 20 work records the work mix is not measured, so a slow week can't
+  breach it.
 - Step 11's rerun (ADR 0015): at most 3 Planner sessions a UTC day, counted over the files
   `records.txt` lists. A record that leaves that list (a Planner records PR closed unmerged, a
   blob that can't be read, a session that dies before it pushes) allows one run beyond the cap,
@@ -1224,18 +1263,19 @@ never 2 (no command ran).
     is not run by the tests either: on 2026-11-24 the `--paginate --slurp` timeline of PR #327
     printed one page, an array of event objects with its `ready_for_review` event and its
     `created_at`, and the scheduler ran live with exit 0 (no open design PR, so no call).
-  - The work mix: what broken implementation still passes? Each filter has a fixture whose
-    removal changes the pick: the window's order by path (records written newest first), the
-    newest 20 (older milestone records that would lift the share), the (path, text) dedupe
-    (each line twice), each left-out kind (newer left-out records that would push milestone
-    ones out) and its near misses, each milestone-work condition (another milestone, none, not
-    listed; no product path, paths that only start like one; an untagged PR, a PR closing
-    another issue; `own-pr` on an issue number and the reverse), the 14/13-of-20 boundary, 19
-    records, no current milestone, and step 10's product label (process areas, near-miss
-    names, areas.toml's kind). Hand mutants of the sort, the dedupe, the left-out filter, the
-    `<` and the Planner-only note each fail a test. What the tests can't see: the two live `gh`
-    command lines (checked by hand on 2026-11-24: `files` holds `path`, the scheduler ran live
-    with exit 0).
+  - The work records, the work mix and step 10 (ADR 0027, #807): what broken implementation
+    still passes? Each filter has a fixture whose removal changes the pick: the window's order
+    by path (records written newest first), the newest 20 and the newest 12 (older records that
+    would change the share), the (path, text) dedupe (each line twice), each kind that is no
+    work record and each work record off the milestone, the PR-to-issue step (a PR linking
+    another issue, none), the side (a process area, no label, two labels, an unknown one), a
+    closed issue's labels, the 14/13-of-20 boundary, the split's 2/3-of-12 boundary and its
+    small-`n` cases, each fallback, the `exit-path` order, the Ops rank and each set it refuses,
+    the override and its near misses, and rule d's ops terms. What the tests can't see: the live
+    `gh` command line of input 19 (checked by hand when #807 merged: the list holds `labels`);
+    whether a live step 10 pick writes the sixth pick-log field (`--from` writes no log, so only
+    `log_line`'s unit test covers the format, and a decision that dropped the field would pass);
+    and a record whose PR is older than `prs.json`'s 200 (read as an issue number, left out).
   - Step 11's rerun: what broken implementation still passes? Each is a hand mutant that fails
     a test: comparing the creation day instead of the minute (an issue at 00:04:59 after a
     record at 00:04), the oldest record's minute (two records bracketing the issue), counting
@@ -1261,7 +1301,7 @@ Not applicable (CLI).
 macOS and Linux (`gh`, `git`, bash for the feed script).
 
 ## Performance
-Ten `gh` calls (`pr-files.json` takes about 9 s), one more per blocked issue updated in the last 7 days and one (all pages) per open agent design PR, three `git` commands
+Nine `gh` calls (#807 retired `pr-files.json`, the slowest at about 9 s), one more per blocked issue updated in the last 7 days and one (all pages) per open agent design PR, three `git` commands
 plus one `git ls-tree` per open agent PR and one `git cat-file` per journal file of the last 7
 days, two more for `ops/QUEUE.md`, and the feed script (which makes its own); a few seconds.
 
@@ -1484,18 +1524,34 @@ of inputs where no step before 11 applies (→ `planner`):
   untagged, the label on the PR); `planner due` wins, and the note still shows; the
   precedence test's step 8 entry between `retro due` and step 10, and its second pass, where
   `planner due` wins over it;
-- the work mix (#288): 14 of 20 meets the budget, 13 of 20 is below it (`planner due`, its
-  reason and the note), 20/20, 0/20, 19 records (not measured), all three step 8 reasons
-  together, the note only on Planner picks, no current milestone, a Planner record dated today
-  (idle); the newest 20 by path whatever the line order; a duplicated line counted once and a
-  different line in the same file counted; each left-out kind and 13 near misses; each Worker
-  step and QC on an issue, `own-pr`, open and closed PRs, each milestone and file near miss,
-  each product prefix, an untagged PR, a PR closing another issue, a second PR for the issue,
-  the current milestone moving to M1; step 10 below the budget: the lowest product issue first,
-  the rule text with and without one, label near misses (`area:records`, `area:enginex`,
-  `area:Engine`, `engine`, `area: engine`, `area:`), a product issue each step 10 filter drops,
-  and areas.toml deciding the kind; malformed `pr-files.json`, `all-issues.json` and
-  `areas.toml` exit 1, also when step 1 picks;
+- the work mix (ADR 0027 clause 8, #807): 14 of 20 work records meets the budget, 13 of 20 is
+  below it (`planner due`, its reason and the note), 20/20, 0/20, 19 work records (not
+  measured), all three step 8 reasons together, the note only on Planner picks, no current
+  milestone, a Planner record dated today (idle); the newest 20 by path whatever the line
+  order; a duplicated line counted once and a different line in the same file counted; every
+  kind that is no work record (Design, Planner, audit, retro, owner feed, `design-window`,
+  `main-red`, a leftover worktree, an interactive `none (…)`, malformed words, an unlisted
+  number) and the work records off the milestone that push milestone records out (each owner
+  word, `crash-security`, `scheduler-bug`, QC, an Ops issue); each Worker step, QC and owner
+  instruction on the issue, a PR by `own-pr`, `owner-routed` and a PR URL in any state; the
+  issue in another milestone, in none, in a process area (in the window, not milestone work);
+  no, an unknown or two `area:` labels and an unlisted issue (left out, not measured); a closed
+  issue counted by its labels; a PR linking another issue or none; the current milestone
+  moving to M1; `work_target`'s unit test: each work word and URL form and its near misses
+  (another repository, a commit URL, trailing letters, no digits, `http`, 20 digits);
+- step 10 (ADR 0027, #807): the split's boundary (2 of 12 Ops picks `Ops`, 3 doesn't; only the
+  newest 12 count; `n` = 3 with `o` = 0 and 1; `n` = 0), owner instructions on a process issue
+  filling the Ops share, the rule text both ways, `[capacity]` deciding the share; each
+  fallback (Ops due but empty, product empty) and both empty (step 11); the product queue's
+  `exit-path` first; the Ops queue's order (`ops-sev:high`, tier 1, tier 2) and every label set
+  it never takes (tier 3, medium, low, a tier with `ops-security`, two tiers, none), the
+  stranded note, a product-area issue in `Ops` taken by its tier; the override before both
+  queues whatever the split, and its near misses (not ready, skipped, an open dependency);
+  rule d's ops terms (`ops-sev:critical`, ungraded both ways taken; high, medium, low, a tier
+  and a wrong case not); the pick log's sixth field on a step 10 pick and five fields
+  otherwise (`log_line`'s unit test); malformed `all-issues.json` (no `labels`, `labels` not a
+  list) and `areas.toml` (no `[capacity]`, a window that isn't a multiple of the share) exit
+  1, also when step 1 picks;
 - parked items (#679), `step1_leaves_out_a_parked_owner_item`: the #510 sequence of
   2026-11-29 (the comment at 02:02:56, its picked up reply at 03:08:32, `blocked` and
   `owner-todo` added at 03:22:58, PR #551 failing) gives `planner`, with the Notes line; the
