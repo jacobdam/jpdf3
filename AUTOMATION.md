@@ -80,13 +80,21 @@ GitHub (public repo jacobdam/jpdf3)
    c. own open PR failing CI or review → fix (max 3 attempts per PR, then §8)
    d. `crash` issues, `security` issues labeled `sev:critical` / `sev:high` (ADR 0009;
       medium/low wait in M10 for the release gate; a latent high, whose path doesn't exist
-      yet, waits `deferred` in the milestone where the path appears)
+      yet, waits `deferred` in the milestone where the path appears), and `ops-security` issues
+      labeled `ops-sev:critical` or not yet graded (ADR 0027 clause 7: threats to the loop's own
+      integrity have their own track, in `Ops`, counted by no release gate)
    e. ratchet or nightly regressions, `flaky` tests
    f. leftover branch from a dead session → resume or discard
    g. every 10th product merge or 7 days → AUDIT session instead (§10)
    h. retro due (no retro record dated today, UTC / gate passed / incident) → RETRO session instead (§11)
-   i. `ready` task in the current milestone (`Depends on:` issues closed, lowest number); j's
-      no-plan and 7-day terms come before it (the scheduler's step 8)
+   i. a `ready` task by the capacity split (ADR 0027, from #807): a process-area issue in the
+      current milestone first; then, over the newest worker and qc sessions on issues (owner
+      sessions included; how many, and the ratio, are `[capacity]` in `ops/areas.toml`), the
+      `Ops` queue while it has had less than its share (ops/TICK.md rule i's inequality), else
+      the current milestone's product issues (`exit-path` first), each falling back to the
+      other when empty; the `Ops` queue takes `ops-sev:high`, then tier 1 (ship faster), then
+      tier 2 (cleanup), never tier 3 (new guardrails); j's no-plan and 7-day terms come before
+      it (the scheduler's step 8)
    j. the milestone has no plan in `ops/QUEUE.md`, no Planner ran in 7 days, or nothing else
       applies → Planner (at most 3 times a UTC day, a rerun only for an issue filed after the
       day's last run, ADR 0015: ready the milestone's workable issues, or run the
@@ -112,9 +120,9 @@ GitHub (public repo jacobdam/jpdf3)
 ADR 0012 amends it: QC (task 5) and the `area:` labels (task 4 part 2) are M1 work, Design: UI
 (task 7) M3, the user advocate (task 8) M4, and the area threshold and Gardener (task 4 part 3)
 wait in `Ops` while the Planner names issue groups by judgement (ops/TICK.md §9 step 2a).
-`Ops` work enters a numbered milestone only by ADR 0019 clause 4's pulls: term 1 or 2 starts to
-hold, an overlap the Planner finds when it plans a milestone, an audit's request (at most one per
-audit) or a retro's (ops/TICK.md §9 steps 2 and 3).
+`Ops` work gets its own share of worker sessions (ADR 0027: 1 in 4 when both kinds are ready)
+and enters a numbered milestone only when that milestone's gate needs it, as an owner pick, or
+by an audit's request (at most one per audit) or a retro's (ops/TICK.md §9 step 2).
 The protocol above is the current one. ADR 0011 replaces step 2's self-selection with
 **session types** chosen by a scheduler, `cargo xtask next-session`, that reads only, apart from
 its local pick log (`ops/state/picks.tsv`, ADR 0018): Worker, Design
@@ -128,7 +136,7 @@ which decides precedence steps 1–5 (rules a–f) from the owner feed, GitHub l
 and the local worktrees, step 7 (rules g, h: audit, then retro, from main's first-parent history,
 tags, the judge alarm and `blocked` label events; the audit counts product merges, ADR 0011 §3)
 and step 10 (rule i: the lowest ready issue in the current milestone whose `Depends on:` issues
-are closed), and step 11 when none applies: `planner` (rule j) unless a `Session: planner`
+are closed; from #807, ADR 0027's capacity split and its two queues), and step 11 when none applies: `planner` (rule j) unless a `Session: planner`
 record dated today is on main or an open agent PR, then `planner new-issues` while fewer than
 3 journal files dated today hold one and a gateable issue (open, not `ready`, no skip label,
 not claimed or in flight) was filed in the current milestone after the newest record's minute
@@ -176,7 +184,11 @@ newest 20 `Session:` records of the last 7 days (owner-instruction and Design se
 at least 70% should be Worker or QC sessions on a current-milestone issue whose agent PR changes
 a product path. Below that, step 8 makes the Planner due (once a day) to add product issues, and
 step 10 takes the lowest-numbered product issue (a product `area:` label) first. The budget
-orders, it never blocks; with fewer than 20 records it isn't measured.
+orders, it never blocks; with fewer than 20 records it isn't measured. ADR 0027 (from #807)
+reads it over the newest 20 work records of the same 7 days (Worker and QC sessions on an issue or PR, owner
+sessions included; Planner, retro and audit records left out), counts a work record on a
+product-area issue in the current milestone, and lets it order nothing in step 10, where the
+capacity split picks.
 
 Task 4 part 1 (#246) adds the area list, `ops/areas.toml` (each area's name, `product` or
 `process` kind and the paths it owns), and `cargo xtask issue-lint` (specs/tooling/issue-lint.md),
@@ -424,7 +436,7 @@ The judge is the hard backstop.
 
 | Situation | Rule |
 |---|---|
-| Extra work needed | new `discovery` issue in the right milestone; process-area work goes in `Ops` unless it blocks a gate, is the fix of a live scheduler wrong pick, is `crash`/`security`, is an owner pick, or was pulled from `Ops` (ADR 0012 §2 as amended by ADR 0019); a strict-list subject sets the lane, not the milestone |
+| Extra work needed | new `discovery` issue in the right milestone, with its `area:` and `origin:` labels; process-area work goes in `Ops` with its tier or `ops-security` label unless it blocks a gate, is `crash`/product `security`, is an owner pick, or was pulled from `Ops` by an audit or retro (ADR 0012 §2 as amended by ADRs 0019 and 0027); a strict-list subject sets the lane, not the milestone |
 | Spec ambiguity | ① ISO 32000-2 text → ② errata / PDF Association notes → ③ reference-engine consensus → ④ the safer behavior. Record an ADR. |
 | Broken real-world files | **read leniently** (as the consensus engines do), **write strictly** (per spec) |
 | Reference engines disagree | page goes on the disputed list (excluded from ratchet); if ours matches neither, file a bug |
@@ -523,8 +535,8 @@ the items from throughput to quality trends are the weekly retro's):
 4. a verdict on each item whose window has ended: **keep** (it worked), **revert** (it didn't),
    or extend once
 5. one `discovery` issue labeled `stall` per stall found (idle hours with work waiting, a stale
-   skip label, an owner intervention that isn't exempt), in the current milestone, with the
-   diagnosis only
+   skip label, an owner intervention that isn't exempt), in `Ops` with `ops-tier:1` (ADR 0027
+   clause 6), with the diagnosis only
 
 **Allowed changes:** TICK.md, task-sizing rules, xtask tooling, spec templates, prompt
 wording for the worker and reviewer, test-infra improvements.

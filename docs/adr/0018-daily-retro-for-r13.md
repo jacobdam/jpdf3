@@ -8,6 +8,8 @@ area cycle, §6's "two retros in a row", its Success check: those read weekly re
 AUTOMATION.md §11. A design ADR merges
 24 hours after the latest of: its PR marked ready, its last `ai-review` success, the owner's
 last `/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5).
+Amended by ADR 0027 (#800): clauses 3 and 4 file `stall` issues in `Ops` with `ops-tier:1`, not
+in the current milestone.
 
 ## The problem class
 PLAN.md's goal is a product built by agents, with people "stepping in only at milestone
