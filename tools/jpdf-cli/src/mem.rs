@@ -2,10 +2,149 @@
 //! buffer go through these wrappers over `jpdf-mem` (ADR 0017 §2, task 5; docs/PRINCIPLES.md
 //! P8; specs/core/runtime-memory.md item 4). A refused charge, whatever its `MemError`
 //! variant, is the failure `limit exceeded: memory`, exit 2.
+//!
+//! It also sets up the global allocator from the environment before anything else runs
+//! (`JPDF_MEM_CAP_MIB`, `JPDF_MEM_REPORT`; ADR 0017 §1 and §4, task 7;
+//! specs/core/allocator.md) and writes the memory report at exit.
 
+use std::ffi::OsStr;
+use std::io::{self, Write};
+
+use jpdf_alloc::{CappedAlloc, HARD_CAP, MIB};
 use jpdf_mem::{MemError, Meter};
 
 use crate::Failure;
+
+/// Lowers the allocator's cap, in MiB (never raises it).
+pub(crate) const CAP_VAR: &str = "JPDF_MEM_CAP_MIB";
+/// `1` writes the memory report to stderr at exit.
+pub(crate) const REPORT_VAR: &str = "JPDF_MEM_REPORT";
+
+/// The lowest `JPDF_MEM_CAP_MIB`: 129 MiB keeps the soft cap `S = H − 128 MiB` at 1 MiB or
+/// more, so the 128 MiB between `S` and `H` (for what doesn't pass through `jpdf-mem`, such as
+/// std's own copies of the arguments) is never cut short (ADR 0017 §2).
+pub(crate) const MIN_CAP_MIB: usize = 129;
+
+/// What the environment asks of the allocator, read before any argument is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Settings {
+    /// The cap in bytes: `H`, or lower.
+    pub(crate) cap: usize,
+    /// Whether to write the memory report at exit.
+    pub(crate) report: bool,
+}
+
+fn bad_cap() -> Failure {
+    Failure::usage(format!(
+        "{CAP_VAR}: expected a whole number of MiB, at least {MIN_CAP_MIB}"
+    ))
+}
+
+/// `JPDF_MEM_CAP_MIB`: unset is `H`; ASCII digits only (no sign, space or unit) naming at
+/// least [`MIN_CAP_MIB`] MiB are that many MiB, and any value above `H`, however long, is `H`
+/// (a front end lowers the cap, never raises it, ADR 0017 §1). Anything else is a usage error.
+pub(crate) fn cap_bytes(value: Option<&OsStr>) -> Result<usize, Failure> {
+    let Some(value) = value else {
+        return Ok(HARD_CAP);
+    };
+    let digits = value.as_encoded_bytes();
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(bad_cap());
+    }
+    // Each byte is an ASCII digit, so `d - b'0'` doesn't wrap; the sum saturates, and a
+    // saturated value is above `H` anyway.
+    let mib = digits.iter().fold(0usize, |n, d| {
+        n.saturating_mul(10)
+            .saturating_add(usize::from(d.wrapping_sub(b'0')))
+    });
+    if mib < MIN_CAP_MIB {
+        return Err(bad_cap());
+    }
+    Ok(mib.saturating_mul(MIB).min(HARD_CAP))
+}
+
+/// `JPDF_MEM_REPORT`: unset is off, exactly `1` is on, anything else is a usage error.
+pub(crate) fn report_on(value: Option<&OsStr>) -> Result<bool, Failure> {
+    match value {
+        None => Ok(false),
+        Some(v) if v == "1" => Ok(true),
+        Some(_) => Err(Failure::usage(format!("{REPORT_VAR}: expected 1"))),
+    }
+}
+
+/// Both variables, the cap's first. The caller drops the values it read before
+/// [`install`] lowers the cap, so they never sit under it.
+pub(crate) fn settings(cap: Option<&OsStr>, report: Option<&OsStr>) -> Result<Settings, Failure> {
+    Ok(Settings {
+        cap: cap_bytes(cap)?,
+        report: report_on(report)?,
+    })
+}
+
+/// Lowers the allocator's cap and installs it as the process's gauge (`jpdf_mem::install`),
+/// before any argument is read and before any other thread exists, so no charge is in flight
+/// while the cap moves (#777).
+pub(crate) fn install(alloc: &'static CappedAlloc, settings: Settings) -> Result<(), Failure> {
+    alloc.lower_cap(settings.cap);
+    jpdf_mem::install(alloc).map_err(|e| Failure::usage(e.to_string()))
+}
+
+/// The memory report (`JPDF_MEM_REPORT=1`), one stderr line after everything else:
+/// `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, where `P` is the allocator's counted
+/// peak and `C` its cap, and on Linux `, VmPeak <K> kB` from `/proc/self/status` (`, VmPeak
+/// unknown` when it can't be read). Nothing here allocates, so the peak it prints is the run's.
+pub(crate) fn write_report(out: &mut impl Write, alloc: &CappedAlloc) -> io::Result<()> {
+    let (peak, cap) = (alloc.peak(), alloc.cap());
+    write!(out, "jpdf-cli: memory: peak {peak} bytes, cap {cap} bytes")?;
+    #[cfg(target_os = "linux")]
+    match vm_peak_kb() {
+        Some(kb) => write!(out, ", VmPeak {kb} kB")?,
+        None => write!(out, ", VmPeak unknown")?,
+    }
+    writeln!(out)
+}
+
+/// The first 16 KiB of `/proc/self/status`, read into a stack buffer, and its `VmPeak`.
+#[cfg(target_os = "linux")]
+fn vm_peak_kb() -> Option<u64> {
+    use std::io::Read;
+    let mut buf = [0u8; 16_384];
+    let mut file = std::fs::File::open("/proc/self/status").ok()?;
+    let mut len = 0usize;
+    while let Some(free) = buf.get_mut(len..).filter(|b| !b.is_empty()) {
+        match file.read(free) {
+            Ok(0) => break,
+            Ok(n) => len = len.checked_add(n)?,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    vm_peak_field(buf.get(..len)?)
+}
+
+/// The value of the `VmPeak:` line of a `/proc/<pid>/status` text, in kB: after the name,
+/// spaces or tabs, decimal digits, then exactly ` kB` to the line's end. A line cut short (the
+/// buffer's end), a missing line or any other shape is `None`.
+#[cfg(any(target_os = "linux", test))]
+fn vm_peak_field(status: &[u8]) -> Option<u64> {
+    let rest = status
+        .split(|&b| b == b'\n')
+        .find_map(|line| line.strip_prefix(b"VmPeak:"))?;
+    let start = rest.iter().position(|&b| b != b' ' && b != b'\t')?;
+    let rest = rest.get(start..)?;
+    let end = rest
+        .iter()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let (digits, unit) = rest.split_at_checked(end)?;
+    if digits.is_empty() || unit != b" kB" {
+        return None;
+    }
+    digits.iter().try_fold(0u64, |n, d| {
+        n.checked_mul(10)?
+            .checked_add(u64::from(d.wrapping_sub(b'0')))
+    })
+}
 
 /// The message of every refused charge (ADR 0017 §2): `jpdf-cli: limit exceeded: memory`.
 pub(crate) const MEMORY: &str = "limit exceeded: memory";
@@ -61,6 +200,146 @@ mod tests {
         ] {
             let f = refused(e);
             assert_eq!((f.code, f.message.as_str()), (2, MEMORY), "{e:?}");
+        }
+    }
+
+    fn cap(value: &str) -> Result<usize, String> {
+        cap_bytes(Some(OsStr::new(value))).map_err(|f| f.message)
+    }
+
+    #[test]
+    fn the_lowest_cap_leaves_s_at_one_mib() {
+        assert_eq!(
+            MIN_CAP_MIB.checked_mul(MIB),
+            jpdf_mem::SOFT_CAP_MARGIN.checked_add(MIB)
+        );
+    }
+
+    /// Exactly `H` is `H`, anything above it (however long) is clamped to `H`, the lowest value
+    /// passes and one below it fails (ADR 0017 Verification).
+    #[test]
+    fn cap_values_are_clamped_to_h_and_floored() {
+        let mib = |n: usize| n.checked_mul(MIB).unwrap();
+        assert_eq!(cap_bytes(None).ok(), Some(HARD_CAP));
+        let accepted = [
+            ("1536", HARD_CAP),
+            ("1537", HARD_CAP),
+            ("2048", HARD_CAP),
+            ("18446744073709551616", HARD_CAP),
+            ("99999999999999999999999999999999999999", HARD_CAP),
+            ("1535", mib(1535)),
+            ("0001536", HARD_CAP),
+            ("129", mib(129)),
+            ("0129", mib(129)),
+            ("130", mib(130)),
+        ];
+        for (value, want) in accepted {
+            assert_eq!(cap(value), Ok(want), "{value:?}");
+        }
+        let message = "JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129";
+        for value in "128 0 00 1 -1 +200 0x200 200M 200.5 1e3".split(' ').chain([
+            "",
+            " 200",
+            "200 ",
+            "2 00",
+            "200\n",
+            "\u{661}\u{662}\u{669}",
+        ]) {
+            assert_eq!(cap(value), Err(message.to_owned()), "{value:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cap_that_is_not_utf8_is_malformed() {
+        use std::os::unix::ffi::OsStrExt;
+        for value in [&b"200\xff"[..], b"\xff200", b"\xff"] {
+            let got = cap_bytes(Some(OsStr::from_bytes(value))).map_err(|f| f.code);
+            assert_eq!(got, Err(2), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn report_is_on_only_for_1() {
+        assert_eq!(report_on(None).ok(), Some(false));
+        assert_eq!(report_on(Some(OsStr::new("1"))).ok(), Some(true));
+        for value in ["", "0", "01", "1 ", " 1", "true", "yes", "2"] {
+            let got = report_on(Some(OsStr::new(value))).map_err(|f| (f.code, f.message));
+            assert_eq!(
+                got,
+                Err((2, "JPDF_MEM_REPORT: expected 1".to_owned())),
+                "{value:?}"
+            );
+        }
+    }
+
+    /// The cap is read first: with both malformed, the cap's message is the one shown.
+    #[test]
+    fn settings_read_the_cap_first() {
+        let got = settings(Some(OsStr::new("x")), Some(OsStr::new("x"))).map_err(|f| f.message);
+        assert_eq!(got, Err(bad_cap().message));
+        let got = settings(Some(OsStr::new("200")), Some(OsStr::new("1"))).ok();
+        assert_eq!(
+            got,
+            Some(Settings {
+                cap: 200 * MIB,
+                report: true
+            })
+        );
+    }
+
+    /// The report line of a fresh allocator (no global allocator here: a local one, so its
+    /// peak is 0).
+    #[test]
+    fn report_line_format() {
+        let alloc = CappedAlloc::new(7);
+        let mut out = Vec::new();
+        write_report(&mut out, &alloc).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let line = out.strip_suffix('\n').unwrap();
+        assert!(!line.contains('\n'));
+        let rest = line
+            .strip_prefix("jpdf-cli: memory: peak 0 bytes, cap 7 bytes")
+            .unwrap();
+        if cfg!(target_os = "linux") {
+            let kb = rest
+                .strip_prefix(", VmPeak ")
+                .and_then(|r| r.strip_suffix(" kB"))
+                .and_then(|k| k.parse::<u64>().ok());
+            assert!(kb.is_some_and(|k| k > 0), "{line:?}");
+        } else {
+            assert_eq!(rest, "");
+        }
+    }
+
+    /// `VmPeak` from a status text: each shape the kernel prints passes; a cut, missing or
+    /// misshapen line is `None`.
+    #[test]
+    fn vm_peak_field_shapes() {
+        let ok = [
+            ("Name:\tx\nVmPeak:\t  123456 kB\nVmSize:\t  1 kB\n", 123_456),
+            ("VmPeak:\t0 kB\n", 0),
+            ("VmPeak: 7 kB", 7),
+            ("VmPeak:  18446744073709551615 kB\n", u64::MAX),
+        ];
+        for (text, want) in ok {
+            assert_eq!(vm_peak_field(text.as_bytes()), Some(want), "{text:?}");
+        }
+        let bad = [
+            "",
+            "VmSize:\t1 kB\n",
+            "Name: VmPeak: 1 kB\n",
+            "VmPeak:\t123",
+            "VmPeak:\t123 k",
+            "VmPeak:\t kB\n",
+            "VmPeak:\t\n",
+            "VmPeak:\t12 MB\n",
+            "VmPeak:\t12 kB extra\n",
+            "VmPeak:\t-1 kB\n",
+            "VmPeak:  18446744073709551616 kB\n",
+        ];
+        for text in bad {
+            assert_eq!(vm_peak_field(text.as_bytes()), None, "{text:?}");
         }
     }
 }

@@ -29,3 +29,6 @@ cast_possible_truncation = "deny"
 cast_sign_loss = "deny"
 cast_possible_wrap = "deny"
 arithmetic_side_effects = "deny"
+
+[dependencies]
+jpdf-mem = { path = "../jpdf-mem" }

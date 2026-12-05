@@ -11,6 +11,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "jpdf-alloc"
 version = "0.0.0"
+dependencies = [
+ "jpdf-mem",
+]
 
 [[package]]
 name = "jpdf-annot"
@@ -44,6 +47,7 @@ dependencies = [
 name = "jpdf-cli"
 version = "0.0.0"
 dependencies = [
+ "jpdf-alloc",
  "jpdf-engine",
  "jpdf-fsio",
  "jpdf-mem",

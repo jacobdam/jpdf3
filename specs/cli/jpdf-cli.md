@@ -139,6 +139,17 @@ passes a regular file path.
 
 The engine never touches the file system; only the CLI does.
 
+**Environment** (memory; specs/core/allocator.md, ADR 0017 task 7, #516). jpdf-cli's global
+allocator is `jpdf_alloc::CappedAlloc` at the hard cap `H` = 1536 MiB. Before any argument is
+read:
+- `JPDF_MEM_CAP_MIB=<MiB>` lowers the cap: ASCII digits naming at least 129 MiB; a value above
+  1536 is 1536 (never raised). Anything else is a usage error (exit 2, below), before the
+  arguments or the file are read.
+- `JPDF_MEM_REPORT=1` writes one more stderr line after the run, whatever its result:
+  `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, plus `, VmPeak <K> kB` on Linux
+  (`, VmPeak unknown` if `/proc/self/status` has none). Unset is off; any other value is a
+  usage error. This is the one case where a failing run prints two stderr lines.
+
 ## Persistence
 No output files. Nothing to persist.
 
@@ -154,10 +165,13 @@ Not applicable (read-only).
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
 | malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
+| `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
+| `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |
 | unsupported structure (xref stream, `/Encrypt` in a trailer of the chain read without an earlier error, nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
 
-Every failure prints exactly one line (#557). A message shows user text (a path, an unknown
+Every failure prints exactly one line (#557), followed by the memory report only when
+`JPDF_MEM_REPORT=1` asks for it (Environment). A message shows user text (a path, an unknown
 command, flag or extra argument) quoted the way Rust's debug formatting (`{:?}`) shows it: `"`, `\`, line
 breaks, other control characters and bytes that are not UTF-8 come out escaped (`\n`, `\r`,
 `\u{2028}`, `\xFF`). The line writer then escapes, char by char, whatever `char::escape_debug`
@@ -401,6 +415,8 @@ Each is resolved after the handle to the dictionary holding it is dropped, so th
 holds at most one uncached parsed object.
 
 ## Tests
+- `tools/jpdf-cli/tests/memory.rs` and the `mem.rs` unit tests: the Environment variables
+  (specs/core/allocator.md, Tests).
 - `tools/jpdf-cli/tests/cli.rs`: every contract command with valid flags exits 3; argument errors
   exit 2 with empty stdout; `info` on generated minimal PDFs prints the right count; empty,
   garbage and truncated files exit 2 or 3; an oversized (sparse, write-only) file is refused

@@ -12,8 +12,8 @@ through which the engine's non-test code will allocate runtime-sized buffers. jp
 it (task 4, #513, specs/core/syntax-memory.md), and so do jpdf-traits' runtime modules,
 jpdf-cos and jpdf-cli's file read and argument list (task 5, #514, specs/core/runtime-memory.md;
 jpdf-engine has no runtime-sized allocation); task 6 adds the lint that makes it the only path, and task 7 adds the allocator (`jpdf-alloc`)
-whose counter feeds it. Until task 7 no binary installs a gauge, so only `try_reserve` can
-refuse (item 1).
+whose counter feeds it: jpdf-cli installs it (#516, specs/core/allocator.md). A binary that
+installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
 
 1. **`Gauge`** (`pub trait Gauge: Sync`): `counted() -> usize`, the bytes the global allocator
    has handed out and not taken back, and `hard_cap() -> usize`, the hard cap `H` in bytes.

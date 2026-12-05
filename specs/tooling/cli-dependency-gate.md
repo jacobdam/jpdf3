@@ -14,10 +14,12 @@ instruction, step 2). A second check (#235) reads where each allowed crate's tar
 as `cargo metadata` reports it, since `cargo tree` doesn't show that.
 
 - **Allowed set** (`ALLOWED`): `jpdf-cli` (`tools/jpdf-cli`), `jpdf-engine`, `jpdf-cos`,
-  `jpdf-syntax`, `jpdf-mem`, `jpdf-traits` (under `crates/`) and `jpdf-fsio` (`tools/fsio`). Each
-  entry is a package name and its workspace directory. `jpdf-mem` joined in #513 (ADR 0017 task
-  4, §Enforcement 2): it is the charging path jpdf-syntax allocates through, with no dependency
-  and no decode or raster code (specs/core/memory-charging.md).
+  `jpdf-syntax`, `jpdf-mem`, `jpdf-alloc`, `jpdf-traits` (under `crates/`) and `jpdf-fsio`
+  (`tools/fsio`). Each entry is a package name and its workspace directory. `jpdf-mem` joined in
+  #513 (ADR 0017 task 4, §Enforcement 2): it is the charging path jpdf-syntax allocates through,
+  with no dependency and no decode or raster code (specs/core/memory-charging.md). `jpdf-alloc`
+  joined in #516 (ADR 0017 task 7): jpdf-cli's global allocator, which depends only on
+  `jpdf-mem` and holds no decode or raster code (specs/core/allocator.md).
 - **Command:** `cargo tree --manifest-path <workspace>/Cargo.toml -p <root>… -e normal,build
   --all-features --target all --prefix none --no-dedupe --format {p} --charset ascii --color never
   --locked --offline`, with `$CARGO` (falling back to `cargo` on `PATH`). A non-zero exit is an
