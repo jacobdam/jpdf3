@@ -5,10 +5,11 @@ at the owner's request, which asked for one PR holding this ADR and its implemen
 the owner to run its review, not ops/tick/design-technical.md's tasks and window). A process
 decision: it constrains where the design records live and what a Design: technical session
 loads; it also constrains the product, since its lint (`xtask/src/decisions.rs`) is `tooling`
-code and it sets what `docs/adr/` holds, so docs/adr/README.md lists it (PR #832 R3.1). Amends ADR 0001 (where an ADR is recorded), ADR 0011 §6 (one principles file) and ADR
-0028's P17 (`Paths:`), and supersedes the ADR carve-outs of ops/areas.toml. Touches no
-protected path: no file under `ops/judge/`, `ops/driver/` or `.github/` names `docs/adr/` or
-`PRINCIPLES` (measured on origin/main at 25e3099).
+code and it sets what `docs/adr/` holds, so docs/adr/README.md lists it (PR #832 R3.1). Amends
+ADR 0001 (where an ADR is recorded), ADR 0011 §6 (one principles file) and ADR 0028's P17
+(`Paths:`), and supersedes the ADR carve-outs of ops/areas.toml. Touches no protected path: no
+file under `ops/judge/`, `ops/driver/` or `.github/` names `docs/adr/` or `PRINCIPLES`
+(measured on origin/main at 25e3099).
 
 ## The problem class
 The design records mix two kinds of decision: the PDF product (engine, apps, their tooling) and
@@ -140,8 +141,8 @@ Every ADR and principle on origin/main at 25e3099, by what it constrains:
 What broken implementation still passes: a decision filed under the wrong kind (a product ADR
 in `ops/adr/` with its index row) passes every check; so does a reference that names neither a
 number nor a `_`-file (`docs/adr/` alone), a principle cited as `P<n>` without its file, and a
-new number that an open PR already holds (the lint sees only the tree). A design session that reads the other
-principles file when its decision crosses the line is instruction, not code.
+new number that an open PR already holds (the lint sees only the tree). A design session that
+reads the other principles file when its decision crosses the line is instruction, not code.
 
 ## Issues in the group
 | Issue | Outcome | Why |
@@ -152,14 +153,16 @@ principles file when its decision crosses the line is instruction, not code.
 
 ## Tasks
 None filed: the owner asked for the decision and its implementation in one PR (#829, the
-owner's interactive session of 2026-12-05). This PR moves the 13 process ADRs (the 12 above and ADR 0026, which
-PR #795 merged meanwhile) and the template to `ops/adr/` (contents unchanged: they are records), splits docs/PRINCIPLES.md into its product
-entries and ops/PRINCIPLES.md, adds P18 and both indexes, drops the ADR carve-outs of
-ops/areas.toml, rewrites the live references (CLAUDE.md's Decisions convention, AUTOMATION.md,
-PLAN.md, ops/TICK.md, the `ops/tick/` design-technical, review, worker, planner and record
-files, the template, `ops/protected-tests/manifest.toml`, the specs of design-technical,
-next-session, check-instructions, issue-lint and protected-tests, and the `xtask` sources and
-tests), routes `DESIGN_LOAD` by kind and adds the lint.
+owner's interactive session of 2026-12-05). This PR moves the 13 process ADRs (0001, 0009,
+0010, 0011, 0012, 0014, 0015, 0018, 0019, 0020, 0026, 0027 and 0028; PR #795 merged ADR 0026
+into `docs/adr/` meanwhile) and the template to `ops/adr/` (contents unchanged: they are
+records), splits docs/PRINCIPLES.md into its product entries and ops/PRINCIPLES.md, adds P18
+and both indexes, drops the ADR carve-outs of ops/areas.toml, rewrites the live references
+(CLAUDE.md's Decisions convention, AUTOMATION.md, PLAN.md, ops/TICK.md, the `ops/tick/`
+design-technical, review, worker, planner and record files, the template,
+`ops/protected-tests/manifest.toml`, the specs of design-technical, next-session,
+check-instructions, issue-lint and protected-tests, and the `xtask` sources and tests), routes
+`DESIGN_LOAD` by kind and adds the lint.
 
 Named as later steps, not decided here:
 - the same split for `xtask/` and `specs/tooling/` (the scheduler, metrics, dashboard and
