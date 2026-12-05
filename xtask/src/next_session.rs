@@ -1171,7 +1171,6 @@ fn dependencies(body: &str) -> Vec<u64> {
     out
 }
 
-/// The lowest `M<n>` title among the open milestones (`n` digits only), as that title.
 /// `N` of a milestone titled `M<N>` (ASCII digits that fit in `u64`), else `None`. The one
 /// reading of a milestone number, shared with `cargo xtask issue-lint` (ADR 0027 task 5).
 pub(crate) fn milestone_number(title: &str) -> Option<u64> {
@@ -1181,6 +1180,7 @@ pub(crate) fn milestone_number(title: &str) -> Option<u64> {
         .and_then(|d| d.parse::<u64>().ok())
 }
 
+/// The lowest `M<n>` title among the open milestones (`n` digits only), as that title.
 fn current_milestone(text_: &str) -> Result<Option<String>, String> {
     let what = "milestones.json";
     let v = parse_list(text_, what)?;
