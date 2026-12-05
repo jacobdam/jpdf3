@@ -4,13 +4,11 @@ Lessons: ops/lessons/planner.md
 
 j. **Planner** → this file. Picked at step 8 (`planner due`: the current milestone has no plan in
    `ops/QUEUE.md` on main, no Planner record is dated in the last 7 UTC days, or the work mix is
-   below 70%: fewer than 14 of the newest 20 counted `Session:` records of the last 7 days are
-   milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured. From #807 on (ADR
-   0027 clause 8) the 20 are the newest of rule i's work records in the same 7 days (the records
-   the scheduler reads), Planner, retro and audit records left out,
-   and milestone work is a work record on a product-area issue in the current milestone; with
-   fewer than 20 work records it isn't measured; or, even after
-   the day's runs, the current milestone has no open issue and a close stage can move, ops/tick/planner.md
+   below 70%: fewer than 14 of the newest 20 of rule i's work records dated in the last 7 UTC
+   days (the records the scheduler reads; Planner, retro and audit records left out) are
+   milestone work, a work record on a product-area issue in the current milestone (ADR 0011 §3
+   as ADR 0027 clause 8 amends it); with fewer than 20 work records it isn't measured; or, even
+   after the day's runs, the current milestone has no open issue and a close stage can move,
    step 4, #526) or step 11
    (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015) except by the
    close term, which is bounded per close event instead (#526, owner #508): its record,
@@ -50,8 +48,8 @@ gate them.
      longer hold, post a new condition that names what replaced it, or list the issue under
      `## Deferred without a condition` (below);
    - `milestone Mn is current`: `Mn` is the lowest open `M<n>`;
-   - `work mix ≥ 70%`: this run's brief's `work mix:` note reads `<c> of the last 20 sessions
-     on milestone work (<p>%; budget 70%)` with `<p>` 70 or more; `not measured` doesn't hold;
+   - `work mix ≥ 70%`: this run's brief's `work mix:` note reads `<c> of the last 20 work
+     records on milestone work (<p>%; budget 70%)` with `<p>` 70 or more; `not measured` doesn't hold;
    - free text: your judgement from GitHub and main; when unsure, it doesn't hold. A
      condition that waits for the owner (an owner issue's "the owner decides") holds only
      once the owner says so in an untagged comment.
@@ -346,7 +344,8 @@ gate them.
    picks nothing, so a stage that can't move yet (a `/hold`, an open window) waits for its
    event, not for the next day.
 4a. **Work mix below 70%** (the brief's `work mix:` note; `planner due` names it, ADR 0011 §3):
-   the budget orders, it never blocks. Add product issues to the milestone from PLAN.md §8 (its
+   the budget adds product work; it never blocks and orders nothing in step 10 (ADR 0027
+   clause 8). Add product issues to the milestone from PLAN.md §8 (its
    row) and the journeys, each sized by §0 and given its product `area:` label from
    `ops/areas.toml` (§0),
    and ready the ones step 2 allows. Never defer, move or close a process issue for the budget
@@ -354,8 +353,7 @@ gate them.
    sessions on process issues too, so say in the record when those are what put it below).
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
    (the scheduler's step 8 reads it from main), a `Planned:` line with the date, the ready list
-   in step 10's order (lowest number first, dependencies closed; product issues first while the
-   work mix is below 70%; from #807 on, rule i's order: the override, then the product queue
+   in step 10's order (dependencies closed; rule i's order: the override, then the product queue
    with `exit-path` first, and the Ops queue listed apart), the issues waiting on a dependency, the ones not workable and why, step 2c's folds and orders, the
    critical path to the milestone's gate, the design-ahead list, the open `deferred` issues
    with their `Undefer when:` conditions (step 1a's `## Deferred without a condition` section

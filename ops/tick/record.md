@@ -14,8 +14,9 @@ Lessons: ops/lessons/record.md
   (ops/tick/review.md). Its `Result:` line says what was known then ("`ai-review` success posted
   on this commit, auto-merge on", "parked for the owner"). Only a session without a work PR (a
   Planner run with nothing to change in `ops/QUEUE.md`, a "done:" reply, an `owner-todo` update,
-  a discovery issue closed by a comment, ops/tick/planner.md step 6) opens a **records PR**
-  holding nothing but record files; it is never a product merge. An `idle` pick, an
+  a discovery issue closed by a comment, ops/tick/planner.md step 6), and a
+  `worker design-window #N` pick (§2 rule c, so the design PR keeps its reviewed head), opens a
+  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an
   `owner-repeat` pick (§2 rule a; its pick log line is its record) or a scheduler exit 2 writes
   no record at all.
 - **A session that changed nothing writes no record** (owner, #668; ADR 0020's journal rule, for
@@ -47,7 +48,7 @@ Lessons: ops/lessons/record.md
   - Picked: <priority rule a–k> because <why>
   - Did: <what changed, links>
   - Result: <merged / CI red / blocked …, with numbers>
-  - Cost: <rough share of the session's context used>; review rounds <N>/4 (or n/a); regraded <n>, overturned by the next reviewer <n>; deferred: <#issues>
+  - Cost: <rough share of the session's context used>; review rounds <N>/<cap: 4, or 2 in the light lane> (or n/a); regraded <n>, overturned by the next reviewer <n>; deferred: <#issues>
   - Codex: <ok|unavailable: reason|skipped>; B/M/m/n = x/x/x/x; unique confirmed: <fix + test links>; Opus-only: <…>; disputed: <n>
   - Lesson: <what surprised you or cost time, or "none">
   - Ignored: <non-owner requests seen, if any>
@@ -77,7 +78,7 @@ Lessons: ops/lessons/record.md
   or an ADR.
 - **Deferring an issue** (owner, #461): `deferred` is a skip label (the scheduler and
   ops/tick/planner.md step 2 pass over it), so whoever adds it says when it comes off. The tagged
-  comment that adds it (ops/tick/planner.md step 4a's, or any other session's) ends with exactly
+  comment that adds it (by whichever session) ends with exactly
   one line `Undefer when: <condition>`, in one of these forms:
   - `#A closed`, `#A and #B closed` or `#A or #B closed` (issue numbers; closed as completed,
     ops/tick/planner.md step 1a);
@@ -134,7 +135,8 @@ Lessons: ops/lessons/record.md
   in the current milestone with the body line `Move to: Ops (ADR 0012 §2)`, and the Planner moves
   it. Step 10 picks from `Ops` only through rule i's split.
   **Decisions** → `docs/adr/NNNN-*.md` (product) or `ops/adr/NNNN-*.md` (process), each with its
-  row in its folder's README.md (ops/PRINCIPLES.md P18) (spec ambiguity order: ISO 32000-2 →
+  row in its folder's README.md, and a row in the other folder's cross-kind table when it also
+  constrains the other kind (ops/PRINCIPLES.md P18) (spec ambiguity order: ISO 32000-2 →
   errata → reference-engine consensus → safer behavior; read leniently, write strictly).
 - ADRs and other non-record files go into the work PR before its review. **Exit**, with nothing
   left running (§0).

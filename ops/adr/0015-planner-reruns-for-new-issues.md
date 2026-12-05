@@ -8,6 +8,8 @@ its last `ai-review` success, the owner's last `/release`, unless the owner comm
 Amended by #526 (owner issue #508: the Planner "even after the day's Planner run" for an
 empty milestone): step 8's close term is outside the 3-a-day cap; it is bounded per event
 instead (specs/tooling/next-session.md, step 8).
+Amended by ADR 0027 clause 8: the work mix is read over work records only (Planner records are
+left out) and orders nothing in step 10.
 
 ## The problem class
 The Planner is the only agent gate into `ready` (ADR 0011 §1, ops/TICK.md §9), and the

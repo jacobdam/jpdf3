@@ -4,8 +4,8 @@ Lessons: ops/lessons/design.md
 Picked by §2: a PR labeled `needs-design` (escalated by ops/tick/review.md step 6), else a `ready` issue labeled
 `design` (queued by an audit root-cause group, the owner, or another session). Specs:
 specs/tooling/design-technical.md.
-1. **Claim** the issue (for a PR: the issue it closes) as ops/TICK.md §2, Claim, says, comment
-   `design session <time>`. **Resume first:** an earlier design session may have died midway.
+1. **Claim** the issue (for a PR: the issue it closes) as ops/TICK.md §2, Claim, says
+   (comment `claimed by session <time>`). **Resume first:** an earlier design session may have died midway.
    Post the issue's `escalated to design: PR #N` comment if it is missing. Then check, in this
    order: (1) the issue has a `Design question` from this design step and no owner comment
    after it → output 4 was chosen: finish it (`owner-todo`, remove `needs-design`) and stop,

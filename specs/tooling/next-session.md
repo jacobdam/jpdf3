@@ -594,10 +594,11 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      `ops/adr/0010-review-rounds-converge.md`, `ops/adr/0011-session-types-and-scheduler.md §5`.
      Not in this part: the third term of ADR 0011 §2 step 6 (an area over its threshold, task 4,
      #247).
-  7. **Audit, then retro** (rules g, h). From `main-log.txt` (newest first): a *record commit*
-     adds (status `A`) a file `docs/audits/NNNN.md` or `docs/advocate/NNNN.md` (an *audit slot*,
-     ADR 0011 §1), or `docs/retros/NNNN.md` (a retro), with exactly four digits and nothing else
-     in the name. A *product merge* is a first-parent commit that changes (any status) at least one
+  7. **Audit, then retro** (rules g, h). From `main-log.txt` (newest first): an *audit or retro
+     record* commit (not ops/tick/review.md's record commit, which holds only journal and pending
+     lesson files) adds (status `A`) a file `docs/audits/NNNN.md` or `docs/advocate/NNNN.md` (an
+     *audit slot*, ADR 0011 §1), or `docs/retros/NNNN.md` (a retro), with exactly four digits and
+     nothing else in the name. A *product merge* is a first-parent commit that changes (any status) at least one
      path starting with `crates/`, `bindings/`, `apps/`, `fuzz/`, `tools/jpdf-cli/` or
      `tools/fsio/` (ADR 0011 §3, until task 4 adds `area:` labels; git C-quotes unusual paths,
      and the opening `"` is ignored).
@@ -688,7 +689,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      → `planner due`. The reasons, in this order, on the `Rule:` line: `ops/QUEUE.md is missing
      on origin/main or unreadable` or `ops/QUEUE.md on origin/main doesn't plan the current
      milestone <M>`, `no Session: planner record is dated in the last 7 UTC days`, `the work mix
-     is below 70%: <c> of the last 20 sessions on milestone work` (these three only when no
+     is below 70%: <c> of the last 20 work records on milestone work` (these three only when no
      Planner record is dated today), and the close term's: `the current milestone <M> has no
      open issue and no close notice, and <event>, after the newest Planner record (ops/tick/planner.md step
      4)`, with `<event>` one of `#<N> closed at <time>`, `nightly run <id> finished at <time>`

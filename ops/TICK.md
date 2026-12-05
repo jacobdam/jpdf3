@@ -215,8 +215,8 @@ on their own issues): `gh issue edit N --add-label in-progress --add-assignee @m
 `claimed by session <time>` (for an owner issue, the §0 "picked up" reply). Re-read the issue to
 confirm nobody else claimed it.
 
-a. **Owner instructions:** owner issues/comments labeled `human`, and any owner instruction you
-   haven't handled (in the `owner-issues.sh` output with no "done:" reply linking it, §0). They
+a. **Owner instructions:** any untagged owner issue or comment you haven't handled (in the
+   `owner-issues.sh` output with no "done:" reply linking it, §0), with or without `human`. They
    override ADRs. Reply "picked up" and "done:" as §0 says.
    - **`owner-feed`** (ADR 0020): every unrouted owner issue and owner comment, and each closed
      owner issue that still owes its "done:", in one Owner feed session
@@ -276,7 +276,7 @@ c. **Your own open PR** failing CI or review, or in conflict with its base (merg
    write hypotheses and evidence on it, and close the PR, or park it for the owner (`owner-todo`
    on its issue, §0) only when the next step needs the owner (a decision, a protected change, an
    infra fix only the owner can make). Review rounds follow ops/tick/review.md's cap (4 rounds,
-   ADR 0010).
+   2 in the light lane; ADR 0010, ADR 0012).
    **`worker design-window #N`**: your own design PR past its 24-hour window or approved by the
    owner's `/approve` (ops/tick/design-technical.md step 5; the `Rule:` line says which). File
    the ADR's tasks (ops/tick/design-technical.md step 5; none for a `docs/PRODUCT.md` PR), then

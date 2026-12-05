@@ -1,6 +1,6 @@
 # <Feature name>
 
-Area: <syntax|render|text|annot|forms|edit|write|sign|engine|ui-web|ui-macos|tooling>
+Area: <an area name from ops/areas.toml>
 ISO 32000-2 clauses: §…
 Journeys: J-…
 Status: draft | ready | implemented

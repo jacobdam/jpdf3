@@ -24,7 +24,7 @@ while the owner can watch progress and step in at any time.
 
 ```
 Mac mini (always on)
- └─ tmux "jpdf": ops/driver.sh            plain shell loop, no AI, no context
+ └─ tmux "jpdf": ops/driver/driver.sh     plain shell loop, no AI, no context
       loop:
         stop if ops/HALT exists or an owner issue labeled `halt` is open
         check free disk space
@@ -359,13 +359,17 @@ owner-signed commits (6.1).
   behind the same trait.
 
 ### 6.5 Session guard hooks (`.claude/hooks`, a first layer only; CI is the real enforcement)
-Block:
+Block (a summary; ops/TICK.md §0 lists what sessions must do, and `.claude/hooks/` is the
+source):
 - edits to protected paths, and to `.claude/settings.local.json` or `~/.claude/**`
   (`disableAllHooks` would turn the guards off)
 - adding `unsafe`
 - `git push --force`, pushes to `main`, `gh pr merge --admin`
 - `gh auth token` and keychain reads
 - any GitHub write to repos other than `jacobdam/jpdf3`
+- an issue, PR or comment write without the `🤖 jpdf-agent` tag inline (no `--body-file`,
+  `--fill` or `gh api` for issues and comments), a GitHub CLI write it can't parse (heredocs,
+  chains), and remote branch deletes
 
 ### 6.6 Sandbox
 **Not enabled at bootstrap**: the sandbox makes `.git/worktrees` read-only and may break `gh`
@@ -436,8 +440,9 @@ The judge is the hard backstop.
   The gate decides whether the remaining debt is acceptable.
 - **Flaky test:** nextest retries once (protected config). A pass on retry is reported as
   flaky, files a `flaky` issue, and it must be fixed within 5 sessions.
-- **Thrash detector:** the same file churns in more than 5 PRs per day, or the same test flips
-  → next session is an audit focused on it.
+- **Thrash detector:** not built. The idea (the same file churns in more than 5 PRs per day, or
+  the same test flips → the next session is an audit focused on it) has no rule in ops/TICK.md
+  or `ops/tick/` and no term in `cargo xtask next-session`; audits come when rule g says.
 - **Infra failure** (network, GitHub outage, mirror down): rerun, back off, never "fix" code.
 - **Disk:** the driver refuses to start a session below 30 GB free. Old worktrees and
   `target/` dirs are cleaned automatically.
@@ -446,8 +451,8 @@ The judge is the hard backstop.
 
 Each milestone's exit criteria (PLAN §8) are encoded in `ops/judge/gates.toml`
 (protected, written in M0). It holds thresholds on judge metrics, exam-corpus scores
-and the milestone's journeys. The nightly judge writes the verdict to `gates/gates.json` in the `judge-report` artifact (TICK
-rule j reads it; there is no `cargo xtask gate` command yet). When the milestone's backlog is
+and the milestone's journeys. The nightly judge writes the verdict to `gates/gates.json` in the `judge-report` artifact (ops/tick/planner.md
+step 4 (a) reads it; there is no `cargo xtask gate` command yet). When the milestone's backlog is
 empty and the gate passes (ops/tick/planner.md step 4, #508):
 1. a pre-close checklist, recorded in `docs/milestones/mN.md` with evidence: the gate judged
    origin/main's head (or only record commits follow it), PLAN §8's deliverables and non-metric
@@ -515,7 +520,7 @@ the items from throughput to quality trends are the weekly retro's):
    skip label, an owner intervention that isn't exempt), in `Ops` with `ops-tier:1` (ADR 0027
    clause 6), with the diagnosis only
 
-**Allowed changes:** TICK.md, task-sizing rules, xtask tooling, spec templates, prompt
+**Allowed changes:** ops/TICK.md and `ops/tick/`, task-sizing rules, xtask tooling, spec templates, prompt
 wording for the worker and reviewer, test-infra improvements.
 **Not allowed:** anything protected. That goes into `ops/proposals/` and the digest. The retro
 never gates or orders work (ADR 0018 clause 3): on any issue or PR but its own and the issues it
@@ -545,7 +550,9 @@ PLAN.md's tasks; it asks the Planner instead.
 
 **`owner-todo`** means "the owner can act right now" (#172): a merged proposal to apply, a
 `/hold` waiting for `/release`, or a blocked review waiting for a decision. Sessions add it when
-the owner's turn starts and remove it when the owner's part is done (rules: ops/TICK.md §0).
+the owner's turn starts and remove it when the owner's part is done; the full list of cases
+(design windows, `PRODUCT.md` PRs, milestone close notices, repeated picks, a broken scheduler)
+is in ops/TICK.md §0, which this summary doesn't replace.
 
 **Replies to owner instructions** (#173): every owner issue, comment, review comment, review body
 and command gets `🤖 jpdf-agent picked up <link>` when a session starts on it and
@@ -562,14 +569,16 @@ it closes the next owner feed session posts the item's "done:" (or routes it aga
 work PR closed unmerged). A review body keeps its own session.
 
 **Jump in, lightest to heaviest**
-1. Issue or comment labeled `human` → top priority for the next session.
+1. Any issue or comment you write untagged → rule a, ahead of all other work: an issue at once,
+   a comment once the newest is 10 minutes old or the oldest 60 (ADR 0020). A `human` label adds no
+   priority, and on a tagged issue it is no instruction until you comment (ADR 0011 §7).
 2. `/hold` on a PR → it becomes a draft (unmergeable) until `/release`. `/approve` on a design
    ADR PR or a later `PRODUCT.md` PR → it merges without waiting out its 24-hour window (#372).
 3. Issue labeled `halt` (or `touch ops/HALT`) → stops after the current session.
 4. Take over: halt, then `claude` in the repo, or `claude --resume <session-id>` from the log.
 5. Revert a merge → the next session sees the reopened issue.
 
-## 13. Driver (`ops/driver.sh`)
+## 13. Driver (`ops/driver/driver.sh`)
 
 ```sh
 tmux new -d -s jpdf ops/driver/driver.sh   # start; also how to restart after a power cut
