@@ -106,8 +106,9 @@ who may run it over which issues, and what it may never touch.**
    audit's label re-check (ops/tick/audit.md), a deferred one's for step 1a, a design one's for
    its design session. A moot `exit-path` issue no longer qualifies for the label (its closing
    delivers nothing PLAN.md §8's row still lacks), so the Planner's step 2 removes the label
-   from it, and a later Prune pass closes it; any other `exit-path` question waits for the
-   owner.
+   from it, and a later Prune pass closes it when invariant 4 allows (no dependent that is an
+   exception, such as an `exit-path` issue that names it on its `Depends on:` line); otherwise
+   it gets only a question, like any other `exit-path` question, and waits for the owner.
 4. **Dependents first.** Prune never lets a close unblock a dependent by accident (today any
    close counts as met on a `Depends on:` line; #803 proposes that a not-planned close keeps
    blocking). An issue named on an open issue's `Depends on:` line, or as the fix a deferred
