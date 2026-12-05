@@ -71,9 +71,9 @@ which ADR 0011 §4 made mechanical (counts over issues), not a filing format.
    (a tagged comment naming the finding IDs), or the audit PR itself when it makes the whole
    change; a finding the audit PR fixes in part also goes into the issue of the rest, as audit
    0005's AC.2 and AC.3 did (#218). The audit record maps every finding ID to its issue or to
-   the audit PR. A finding the audit PR fixes whole needs no issue, a security one included. **The one exception:** a security finding (ADR 0009's table gives
-   it a `sev:*` grade) whose change is in an issue that is not a `security` issue with that
-   grade also gets its own `security` issue with its `sev:*` label, in the milestone ADR 0009
+   the audit PR. A finding the audit PR fixes whole needs no issue, a security one included.
+   **The one exception:** a security finding (ADR 0009's table gives it a `sev:*` grade)
+   whose change is in an issue that is not a `security` issue with that grade also gets its own `security` issue with its `sev:*` label, in the milestone ADR 0009
    gives it (M10 for medium and low, as ADR 0011 §1's "also keep their M10 issue" said), so the
    release gate sees it; the map names both, as audit 0008 did for CX.4 (#514, #784). The
    other labels, milestones and grades are those ADR 0009, ops/tick/record.md's Discoveries and
@@ -161,11 +161,11 @@ Paths: `docs/audits/`, `ops/tick/audit.md`, `AUTOMATION.md`.
 - Easier: an audit's point fixes reach Workers in one Planner step, as they do now; ADR 0011
   and the audit instructions say the same thing; one group test, applied by whoever sees the
   group first.
-- Harder: one thing changes for an audit: a security finding filed in a non-security issue
+- Harder: for an audit session, a security finding filed in a non-security issue
   now always gets its own `security` issue (audit 0008 left sev:low CX.9, CX.10, CX.11, CX.12,
   CX.13 and AS.6 without one, a gap its record names). The findings-to-issues map is already in
-  recent records (docs/audits/0005.md, 0008.md); task 1 makes audit.md ask for it there. The audit PR's reviewer gets one more check (the map and the group
-  test).
+  recent records (docs/audits/0005.md, 0008.md); task 1 makes audit.md ask for it there.
+  The audit PR's reviewer gets one more check (the map and the group test).
 - Not covered: a root-cause group that the counts never see (two issues with one deep cause
   and no follow-up chain) reaches design only through a reviewer, the owner or a later
   escalation, as before this ADR. ADR 0011 §1's Audit row meant to catch those; this ADR
