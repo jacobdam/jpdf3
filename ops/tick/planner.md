@@ -273,7 +273,8 @@ gate them.
      no close notice for `Mn`, open or closed, names: run the re-check, then file the notice
      (below). And (4) the owner closed a notice for `Mn` while `Mn` is still open: no tagged
      `jacobdam` comment on it says why (this step closes a notice only with one), and no PR
-     closed it (`gh issue view <N> --json closedByPullRequestsReferences` lists none; the REST
+     closed it (no PR that `gh issue view <N> --json closedByPullRequestsReferences` lists is
+     `MERGED` by `gh pr view <n> --json state`: the list also names open linked PRs; the REST
      timeline's `closed` event has no `closer`, ADR 0018): leave this step, run
      no checklist and file no notice for `Mn` until the owner asks for one in an untagged
      comment (an owner feed item, which routes it here).
