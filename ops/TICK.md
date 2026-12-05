@@ -155,7 +155,7 @@ ops/driver/owner-issues.sh
 # owner issues closed in the last 14 days that may owe a "done:" reply (§0; owner-feed)
 gh issue list --state closed --author jacobdam --search "closed:>=$(date -u -v-14d +%F)" \
   --json number,title,createdAt,body,labels \
-  --jq '.[] | select(.body | test("^[\\s\u000b\u001c-\u001f\u0085   -     　]*🤖 jpdf-agent") | not) | [.number, .createdAt, ([.labels[].name] | join(",")), .title] | @tsv'
+  --jq '.[] | select(.body | test("^[\\s\u000b\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*🤖 jpdf-agent") | not) | [.number, .createdAt, ([.labels[].name] | join(",")), .title] | @tsv'
 gh run list --branch main --limit 5
 gh pr list --author @me --state open
 gh issue list --state open --limit 50 --json number,title,labels,milestone
@@ -301,12 +301,12 @@ d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and
    Every `security` issue carries one `sev:*` label (rubric:
    `ops/adr/0009-security-severity-and-release-gates.md`), set when filed (an unlabeled one is
    labeled first; higher level when unsure); `sev:medium` / `sev:low` ones go in milestone M10,
-   waiting for the release gate. A **latent** `sev:critical` / `sev:high` issue (its failure
-   path doesn't exist on main yet) goes in the milestone where the path appears (never later
-   than M4), labeled `deferred` with its `Undefer when:` line (ops/tick/record.md). The comment
-   that files, regrades or defers it says why the path is missing and where it appears, and the
-   Planner checks it (ops/tick/planner.md step 1a); when unsure, the current milestone without
-   `deferred` (ADR 0009, Latent highs).
+   waiting for the release gate and not picked before then. A **latent** `sev:critical` /
+   `sev:high` issue (its failure path doesn't exist on main yet) goes in the milestone where the
+   path appears (never later than M4), labeled `deferred` with its `Undefer when:` line
+   (ops/tick/record.md). The comment that files, regrades or defers it says why the path is
+   missing and where it appears, and the Planner checks it (ops/tick/planner.md step 1a); when
+   unsure, the current milestone without `deferred` (ADR 0009, Latent highs).
 e. **Ratchet regressions, nightly findings, `flaky` tests** (fix flaky within 5 sessions).
 f. **A leftover branch/worktree from a dead session** → resume it if valuable, else delete it.
 g. **AUDIT session due** → ops/tick/audit.md (rule g: when it is due).
@@ -328,7 +328,7 @@ i. **A `ready` issue, by the capacity split** (ADR 0027, P16). A pick has `ready
       today, while 2 or fewer of the last 12 are Ops). Otherwise the product queue. An empty
       queue falls back to the other; with both empty, step 11 runs.
    - **Product queue:** the current milestone's ready product-area issues, `exit-path` first,
-     then lowest number first within each.
+     then the rest, lowest number first within each.
    - **Ops queue:** milestone `Ops`'s ready issues: `ops-security` with `ops-sev:high`, then
      `ops-tier:1`, then `ops-tier:2`, lowest number first within each. An `Ops` issue with
      `ops-tier:3`, `ops-sev:medium` or `ops-sev:low`, or without exactly one of the four `Ops`
