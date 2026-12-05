@@ -194,6 +194,8 @@ struct Counting {
     aes_len: usize,
     fail_aes: bool,
     sha_lens: Rc<RefCell<Vec<usize>>>,
+    /// The key and the data of the AES call `fail_aes` failed.
+    failed: RefCell<Option<(Vec<u8>, Vec<u8>)>>,
 }
 
 /// A SHA-2 state that records how many bytes it hashed.
@@ -282,11 +284,13 @@ impl Cipher for Counting {
         }
         let here = self.aes_len == 0 || self.aes_len == data.len();
         if self.fail_aes && here {
-            // A distinct text when only calls of one length fail, so a test sees which failed.
-            return Err(BackendError::Malformed(if self.aes_len == 0 {
-                "test backend"
-            } else {
-                "test backend, calls of one length"
+            *self.failed.borrow_mut() = Some((key.to_vec(), data.to_vec()));
+            // With `aes_len` set, the text names the length of the call that failed.
+            return Err(BackendError::Malformed(match (self.aes_len, data.len()) {
+                (0, _) => "test backend",
+                (_, 16) => "test backend, a 16-byte call",
+                (_, 32) => "test backend, a 32-byte call",
+                _ => "test backend, a longer call",
             }));
         }
         let mut out = OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)?;

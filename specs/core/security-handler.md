@@ -18,8 +18,9 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    reference left among them is `Unsupported("indirect value in the encryption
    dictionary")`). `first_id` is the first element of the `/ID` the caller selected (point 5),
    the empty string when the document has none: that choice and its tolerance kind are task
-   1's, not this crate's. Revisions 5 and 6 don't read it. `password` is text (`None`: no password from the caller, which is
-   tried as the empty password). `hasher` and `cipher` are the `jpdf-traits` backends (P2,
+   1's, not this crate's. Revisions 5 and 6 don't read it. `password` is text (`None`: no password
+   from the caller, which is tried as the empty password). `hasher` and `cipher` are the
+   `jpdf-traits` backends (P2,
    P3); jpdf-crypt names no backend crate except as a dev-dependency.
 2. **Order:** the password length, the dictionary (item 3), the `/ID` length (revisions 2 to
    4 only), then the checks (items 4 to 6, 8). The first failure in this order is the result,
@@ -34,11 +35,15 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    and one past it for each, and past it with an entry a lookup would also refuse, so the
    bound's error comes first). A key that a lookup reads and that appears twice with different
    values is `Malformed("a key read twice with different values")`; the same value twice, or
-   a key no lookup reads, changes nothing (`duplicate_keys`, for `/U`, `/O`, `/P`, `/UE`,
-   `/OE`, `/Perms`, `/StmF`, `/R`, a `/CF` key and a `/CF` entry's `/CFM`, and revision 3's
-   `/U`; item 7). Each lookup compares the values of its key only, so its work is linear in
-   the dictionary's size. The encryption dictionary defines 12 keys and real `/CF`
-   dictionaries a few, so no file is expected to reach the bound. Each key, in the order read:
+   a key no lookup reads, changes nothing, and a key whose every value is null is absent, as
+   one null is (`duplicate_keys`, for `/U`, `/O`, `/P`, `/UE`, `/OE`, `/Perms`, `/StmF`,
+   `/R`, a `/CF` key, a `/CF` entry's `/CFM` and `/EncryptMetadata`, and revision 3's `/U`;
+   item 7). A lookup compares only the entries after the first with its key, and only
+   scalars: a number, a boolean, null, a name of at most 127 bytes or a string of at most
+   1024 bytes; a repeated dictionary, array, reference or longer string is refused without
+   a comparison (`/U` of 1024 bytes twice opens, of 1025 doesn't; `/CF` twice is refused). The
+   encryption dictionary defines 12 keys and real `/CF` dictionaries a few, so no file is expected
+   to reach the bound. Each key, in the order read:
 
    | Key | Accepted | Otherwise |
    |---|---|---|
@@ -52,7 +57,7 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    | `/Perms` (`/R` 5 and 6) | a string of exactly 16 bytes (item 7) | `Malformed` |
    | `/EncryptMetadata` (`/V` 4 and 5) | a boolean; default `true` | `Malformed` |
    | `/StmF`, `/StrF`, `/EFF` (`/V` 4 and 5) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), or, for `/V 4`, `/V2` or `/AESV2`, for `/V 5`, `/AESV3` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
-   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, 32 or 256 for `/AESV3` (bytes, the standard handler's unit, or the same key in bits, item 7) | another integer: `Unsupported`; not an integer: `Malformed` |
+   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, 16, 32 or 256 for `/AESV3` (item 7) | another integer: `Unsupported`; not an integer: `Malformed` |
 
    The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2`, 16 for `/V 4` and 32 for `/V
    5`; the dictionary `/Length` of `/V` 4 and 5 is not read (Table 20 defines it for `/V` 2 and
@@ -62,8 +67,9 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    revisions 2 to 4. Revisions 2 and 3 use RC4 with the file key for strings, streams and
    embedded files.
 4. **Candidates** (ADR 0022 point 1): the password text, at most `MAX_PASSWORD_INPUT_BYTES`
-   (1024) bytes of UTF-8 for every revision. For revisions 2 to 4 it gives (a) its PDFDocEncoding when every character has a code there,
-   then (b) its UTF-8 bytes when they differ from (a). Each is cut to 32 bytes and the two are
+   (1024) bytes of UTF-8 for every revision. For revisions 2 to 4 it gives (a) its PDFDocEncoding
+   when every character has a code there, then (b) its UTF-8 bytes when they differ from (a). Each
+   is cut to 32 bytes and the two are
    compared after the cut, so the same bytes are never checked twice; whether (a) exists is
    decided by every character, those after the cut too. The encoding is qpdf 12.4.2's, checked
    for U+0001 to U+007F except U+000A (after an `é`, since qpdf passes an all-ASCII password
@@ -192,11 +198,11 @@ Decided in ADR 0022; P12 is the principle reviewers check.
        reading it as `/AESV3` ("illegal encryption method for revision 5/6, assuming AESV3")
        and qpdf as written, so no reading is chosen: `Malformed`. `/Length 256` with
        `/AESV3`: both open, neither warns, and 256 bits is the 32-byte key, so it is read as 32
-       bytes. `/Length 16`: both open, but mutool warns that the length is illegal and reads
-       256 bits instead: both engines set aside what the value says (a 16-byte key, which
-       AESV3 doesn't have), so jpdf reads no key length from it and refuses it as
-       `Unsupported`, like a `/V 4` filter's other lengths (#881; #889 asks whether to read
-       it).
+       bytes. `/Length 16`: both open and decrypt the same data as with 32 (mutool warns
+       that the length is illegal and reads 256 bits), so it is read too. The neighborhood
+       isn't uniform (mutool refuses 255 and 257 and opens names and reals, qpdf opens all),
+       so other values stay `Unsupported` until #889 sweeps it; the key is 32 bytes in every
+       case.
      - `/V 4` with `/R 6` and `/V 5` with `/R 4`: both refuse; `Malformed`.
      - A key twice: both engines read the last value (a wrong `/U` or `/O` after the right one:
        both refuse; the right one after a wrong one: both open), while `Dict::get` reads the
@@ -206,6 +212,9 @@ Decided in ADR 0022; P12 is the principle reviewers check.
        twice with different values, is `Malformed`, for every revision: reading the first
        would open files both engines refuse, and reading the last would be a tolerance with no
        `Recovery` kind. The other repeats are read as they are, as both engines read them.
+       Both engines also open a `/CF` repeated with its entries in another order, which jpdf
+       refuses (a repeated dictionary is never compared, to keep the work fixed; #889), and
+       `/EncryptMetadata null` twice, which jpdf reads as absent.
      - `r5f`, written by the script for revision 5, opens in both with either password.
    - Revision 5's hash is one SHA-256 run over the password and the salt, and for the
      owner's two hashes the 48 bytes of `/U` too (as for revision 6):
@@ -265,8 +274,9 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   in `aes_vectors_unlock_with_the_user_and_the_owner_password` and the probe: 127, 128 and 129
   bytes open,
   126 don't).
-- Work per call, revisions 2 to 4: at most two candidates; a user check is 52 MD5 runs (51 for Algorithm 2, one
-  for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 + 32 + 4 + 1024
+- Work per call, revisions 2 to 4: at most two candidates; a user check is 52 MD5 runs (51 for
+  Algorithm 2, one for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 +
+  32 + 4 + 1024
   + 4 bytes), 1 and 1 for revision 2; an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1)
   followed by a user check. So a failed revision 3 or 4 unlock with two candidates is 310 MD5
   runs and 120 RC4 passes, whatever the key length, pinned by
@@ -277,8 +287,9 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
 - Work per call, revisions 5 and 6: one candidate and at most three hashes (a failure is two,
   a user unlock two, an owner unlock three). Revision 5's hash is one SHA-256 run. Revision 6's
   is one SHA-256 run, then Algorithm 2.B's rounds, each one AES-128 call over K1
-  and one SHA-2 run over E, both at most 64 × (127 + 64 + 48) = 15 296 bytes (`MAX_K1_BYTES`). The stop test ends the loop
-  after at most 287 rounds (E's last byte is at most 255), and the loop has an explicit cap of
+  and one SHA-2 run over E, both at most 64 × (127 + 64 + 48) = 15 296 bytes (`MAX_K1_BYTES`). The
+  stop test ends the loop after at most 287 rounds (E's last byte is at most 255), and the loop has
+  an explicit cap of
   `MAX_ROUNDS` = 287 as well: `the_stop_test` drives the predicate on its own (a last byte of
   32 stops after 64 rounds and not 63, 33 after 65 and not 64, 100 after 132 and not 131, 255
   after 287 and not 286, nothing before 64), and `the_loop_cap` runs the loop with a predicate
@@ -291,21 +302,23 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   for `/Perms` (the tests' backend refuses any other).
 - Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes for revisions 2 to 4; for 5 and 6
   a 127-byte candidate, 64-byte SHA-2 outputs, K1 in one 15 296-byte buffer on the stack
-  reused across rounds, and each round's E in another) and two candidate slots held inline, so jpdf-crypt makes no heap
-  allocation of its own; the backends' returned `Vec`s (at most 32 bytes each for revisions 2
+  reused across rounds, and each round's E in another) and two candidate slots held inline, so
+  jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s (at most 32 bytes
+  each for revisions 2
   to 4, 15 296 for 5 and 6) are theirs to allocate (P8).
 - Dictionary lookups: at most 26 `Dict::get` calls (a `/V 5` dictionary whose `/StmF`, `/StrF`
   and `/EFF` all name a `/CF` entry with `/CFM` and `/Length`: 10 entries of its own, 5 lookups
   for each of `/StmF` and `/StrF`, 6 for `/EFF`, which is read once to see whether it is there;
   `lookups_are_bounded` pins the 26), each over at most 64 entries (item 3's
-  bound, checked first), comparing names of at most 127 bytes against them, with no
-  allocation (`dictionary_entry_bounds`).
+  bound, checked first), comparing names of at most 127 bytes against them and at most 63
+  repeated values of at most 1024 bytes each (item 3), with no allocation
+  (`dictionary_entry_bounds`, `duplicate_keys`).
 
 ## Security
 - **Secrets** (point 3, P12): the candidates, padded passwords, file key, RC4 keys, MD5
   outputs, SHA-2 outputs (K of Algorithm 2.B and the hashes of 2.A), K1, E and the decrypted
-  `/Perms` block are `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug` that
-  prints `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
+  `/Perms` block are `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug`
+  that prints `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
   on drop (best effort, not claimed). Each `Vec` a backend returns is copied into a `Secret` and
   overwritten in place at once, whatever its length (`secret_storage` reads the zeroed buffer
   back). The PDFDocEncoding candidate is built in a `Secret` byte by byte, so a character with
@@ -318,8 +331,9 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   `/Perms` call, made with the file key after the right password, and a `/Perms` length
   error, and with `Debug` the
   handler and the candidate of a marker password, and finds neither the marker, its candidate
-  nor `r6`'s file key, pinning every text. `nothing_formatted_holds_a_secret` formats, with `Display`
-  and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`, an
+  nor `r6`'s file key, pinning every text. `nothing_formatted_holds_a_secret` formats, with
+  `Display` and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`,
+  an
   `Unsupported` and two `Backend` errors (an output of the wrong length, and an error the
   backend returned; each produced by `unlock`), and with `Debug` the handler, both candidates
   of a marker password, both padded to 32 bytes, and a `Secret` holding the file key, and
@@ -357,9 +371,10 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
     hash choice in step c, a wrong K1, a swapped salt or a missing `/U` in the owner hash
     derives another hash and fails. `r6eq` tells "at most" from "less than" in step e, and
     `r6perm` and `r6utf8` the rounds-done reading from an off-by-one one (item 7). `r6cut`
-    pins the 127-byte cut, `r6long` a 127-byte owner candidate (`o` × 127, then `p`) hashed
-    with the 48 bytes of `/U`, the longest K1 a file reaches, `r6pmis`, `r6pnom` and `r6pf` each `/Perms` outcome, and the
-    edits of `/P` in `the_perms_check` the intersection in both directions. Every row of item
+    pins the 127-byte cut, `r6long` a 127-byte owner candidate (`o` × 127, then `p`)
+    hashed with the 48 bytes of `/U`, the longest K1 a file reaches, `r6pmis`, `r6pnom` and `r6pf`
+    each `/Perms` outcome, and the edits of `/P` in `the_perms_check` the intersection in both
+    directions. Every row of item
     3's `/V 5` terms has a rejected value and its accepted neighbour in `aes_dictionary_edits`
     or `aes_scheme`. A backend's wrong length is tested on each kind of AES call (rounds,
     `/UE`, `/Perms`) and on SHA-2. Not seen: a revision 5 or 6 file written by another
@@ -411,7 +426,7 @@ also counts SHA-2 runs and AES calls and checks each AES call's cap):
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
 - `the_perms_check` (19 rows): item 8.
-- `aes_dictionary_edits` (52 rows, and the owner password on a longer `/O` and `/U`),
+- `aes_dictionary_edits` (53 rows, and the owner password on a longer `/O` and `/U`),
   `lookups_are_bounded`, `duplicate_keys`, `aes_scheme`, `aes_id_and_order`,
   `aes_candidates`: item 3's `/V 5` terms, items 2 and 4. Each rejected row asserts that no
   hash or cipher call ran.

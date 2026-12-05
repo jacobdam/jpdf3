@@ -1,14 +1,15 @@
 //! Tests of revisions 5 and 6 (specs/core/security-handler.md, Tests). `r5`, `r6`, `r6empty`,
 //! `r6meta`, `r6perm` and `r6utf8` come from files qpdf 12.4.2 encrypted (`--bits=256`, with
-//! `--force-R5` for `r5`; fixtures we created, CONSTITUTION 18: only their dictionary values are
-//! committed), each key qpdf's `--show-encryption-key` output. The others an independent Python
-//! implementation (hashlib, LibreSSL's AES) wrote from chosen salts and keys, each opened with
-//! its passwords by qpdf 12.4.2 and mutool 1.28.6 (item 7): `r6cut` (user `x` × 127 + `yz`,
-//! owner `x` × 127 + `ow`: both cut to the same 127 bytes), `r6pmis` (`/Perms` encrypts -3392
-//! with the marker, `/P` is -4), `r6pnom` (`/Perms` without the marker), `r6pf` (`/P` -3904 in
-//! both), `r5f`, `r6long` (user `user`, owner `o` × 127 + `p`) and `r6eq`, whose `/U`
-//! validation hash stops at round 76 on a last byte of 44 (76 − 32). Passwords: `userN`/`ownerN` with the name's suffix (`r6empty`: the empty user
-//! password, owner `owner6e`; `r6utf8`: `日本` and `ö`), `user`/`owner` for the Python's.
+//! `--force-R5` for `r5`; fixtures we created, CONSTITUTION 18: only their dictionary values
+//! are committed), each key qpdf's `--show-encryption-key` output. The others an independent
+//! Python implementation (hashlib, LibreSSL's AES) wrote from chosen salts and keys, each
+//! opened with its passwords by qpdf 12.4.2 and mutool 1.28.6 (item 7): `r6cut` (user `x` ×
+//! 127 then `yz`, owner `x` × 127 then `ow`: both cut to the same 127 bytes), `r6pmis`
+//! (`/Perms` encrypts the permissions -3392 with the marker, `/P` is -4), `r6pnom` (`/Perms`
+//! without the marker), `r6pf` (`/P` is -3904 in both), `r5f`, `r6long` (user `user`, owner
+//! `o` × 127 then `p`) and `r6eq`, whose `/U` validation hash stops at round 76 on a last byte
+//! of 44 (76 − 32). Passwords: `userN`/`ownerN` with the name's suffix (`r6empty`: the empty
+//! user password, owner `owner6e`; `r6utf8`: `日本` and `ö`), `user`/`owner` for the Python's.
 //!
 //! The round counts of each Algorithm 2.B run come from the Python implementation, not from
 //! this crate.
@@ -158,7 +159,8 @@ fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
         r6meta user6m User 68,68; r6meta owner6m Owner 66,74,65;\
         r6perm user6p User 64,64; r6perm owner6p Owner 78,71,89; r6perm nope - 71,66;\
         r6utf8 日本 User 64,66; r6utf8 ö Owner 65,69,67;\
-        r6cut X127 User 66,77; r6cut X127y User 66,77; r6cut X127yz User 66,77; r6cut X127ow User 66,77;\
+        r6cut X127 User 66,77; r6cut X127y User 66,77; r6cut X127yz User 66,77;\
+        r6cut X127ow User 66,77;\
         r6cut X126 - 64,66;\
         r6pmis user User 74,98; r6pmis owner Owner 69,68,67; r6pnom user User 74,67;\
         r6pf user User 83,64; r6pf owner Owner 73,68,66;\
@@ -362,9 +364,10 @@ r6 | CF cf:CFM=/AESV3,Length=32 => ok
 r6 | CF cf:CFM=/None => ok
 r6 | CF cf: => ok
 r6 | CF cf:CFM=/AESV3,Length=256 => ok
-r6 | CF cf:CFM=/AESV3,Length=16 => U:crypt filter /Length other than 32 bytes or 256 bits
-r6 | CF cf:CFM=/AESV3,Length=33 => U:crypt filter /Length other than 32 bytes or 256 bits
-r6 | CF cf:CFM=/AESV3,Length=255 => U:crypt filter /Length other than 32 bytes or 256 bits
+r6 | CF cf:CFM=/AESV3,Length=16 => ok
+r6 | CF cf:CFM=/AESV3,Length=15 => U:crypt filter /Length other than 16, 32 or 256
+r6 | CF cf:CFM=/AESV3,Length=33 => U:crypt filter /Length other than 16, 32 or 256
+r6 | CF cf:CFM=/AESV3,Length=255 => U:crypt filter /Length other than 16, 32 or 256
 r6 | CF cf:CFM=/AESV3,Length=/32 => M:crypt filter /Length is not an integer
 r6 | CF cf:CFM=/AESV2,Length=16 => M:/CFM not /None or /AESV3 for /V 5
 r6 | CF cf:CFM=/V2 => M:/CFM not /None or /AESV3 for /V 5
@@ -398,7 +401,7 @@ fn aes_dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 52);
+    assert_eq!(n, 53);
     // The owner check hashes the leading 48 bytes of a longer `/U` (Algorithm 12), and reads
     // a longer `/O` by its leading 48 too.
     for edits in ["U +1", "U +16", "O +1", "O +16", "U +16; O +16"] {
@@ -438,16 +441,20 @@ fn aes_scheme() {
         ("StmF -; EFF /StdCF", [aes, id, aes]),
         ("EFF /Identity", [aes, aes, id]),
         ("CF cf:CFM=/None", [id, id, id]),
-        ("CF cf:CFM=/AESV3,Length=256", [aes, aes, aes]),
-        ("CF cf:CFM=/AESV3,Length=32", [aes, aes, aes]),
-        ("CF cf:CFM=/AESV3", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3,Length=256; EFF /StdCF", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3,Length=32; EFF /StdCF", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3,Length=16; EFF /StdCF", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3; EFF /StdCF", [aes, aes, aes]),
     ] {
         let d = edited("r6", edits);
         let got = unlock(&d, &[], Some("user6"), &OwnCrypto, &OwnCrypto).map(|h| {
             let s = h.scheme();
-            [s.strings, s.streams, s.embedded_files]
+            (
+                [s.strings, s.streams, s.embedded_files],
+                h.file_key().to_vec(),
+            )
         });
-        assert_eq!(got, Ok(want), "{edits}");
+        assert_eq!(got, Ok((want, vector("r6").1)), "{edits}");
     }
     let Ok(h) = unlock(
         &vector("r6meta").0,
@@ -621,7 +628,14 @@ fn nothing_formatted_holds_an_aes_secret() {
     needles.extend(encodings(aes_candidate(marker).as_slice()));
     let backend = |c: Counting| unlock(&d, &[], Some(marker), &c, &c).err();
     // A failure of the `/Perms` call, made with the file key after the right password.
-    let after_key = unlock(&d, &[], Some("user6"), &perms_fails(), &perms_fails()).err();
+    let c = perms_fails();
+    let after_key = unlock(&d, &[], Some("user6"), &c, &c).err();
+    // The failed call is the `/Perms` decryption, with the file key.
+    let perms = d.0.iter().find(|(k, _)| k.as_slice() == b"Perms");
+    let Some((_, Object::String(perms))) = perms else {
+        panic!("/Perms")
+    };
+    assert_eq!(*c.failed.borrow(), Some((file_key.clone(), perms.clone())));
     let errors = [
         run("r6", Some(marker)).0.err(),
         run("r6", None).0.err(),
@@ -654,8 +668,8 @@ fn nothing_formatted_holds_an_aes_secret() {
         "Backend(InvalidArgument(\"SHA-2 digest length\"))",
         "crypto backend: malformed input: test backend",
         "Backend(Malformed(\"test backend\"))",
-        "crypto backend: malformed input: test backend, calls of one length",
-        "Backend(Malformed(\"test backend, calls of one length\"))",
+        "crypto backend: malformed input: test backend, a 16-byte call",
+        "Backend(Malformed(\"test backend, a 16-byte call\"))",
         "malformed encryption dictionary: /Perms not 16 bytes",
         "Malformed(\"/Perms not 16 bytes\")",
         "malformed encryption dictionary: /UE not 32 bytes",
@@ -751,6 +765,64 @@ fn duplicate_keys() {
         let (r, _) = run_on(&d, &[], Some("user6"));
         assert_eq!(r.map(|r| r.0), Ok(Unlock::User), "{k}");
     }
+    // A repeated string is compared up to 1024 bytes: /U of 1024 bytes (read by its leading
+    // 48) twice opens, of 1025 bytes twice is refused without a comparison. A repeated
+    // dictionary is refused without one too.
+    for (len, want) in [(1024, Ok(Unlock::User)), (1025, dup.clone())] {
+        let (mut d, _) = vector("r6");
+        if let Some((_, Object::String(u))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"U") {
+            u.resize(len, 0);
+        }
+        let u =
+            d.0.iter()
+                .find(|(k, _)| k.as_slice() == b"U")
+                .map(|(_, v)| v.clone());
+        d.0.push((key("U"), u.unwrap_or(Object::Null)));
+        assert_eq!(
+            run_on(&d, &[], Some("user6")).0.map(|r| r.0),
+            want,
+            "/U {len}"
+        );
+    }
+    let (r, _) = run_on(&twice("r6", "CF", first("r6", "CF")), &[], Some("user6"));
+    assert_eq!(r.map(|r| r.0), dup.clone(), "/CF twice, same value");
+    // A value read once is never compared, so a NaN in /CF changes nothing.
+    let (mut d, _) = vector("r6");
+    if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF") {
+        cf.0.push((key("X"), Object::Real(f64::NAN)));
+    }
+    assert_eq!(
+        run_on(&d, &[], Some("user6")).0.map(|r| r.0),
+        Ok(Unlock::User)
+    );
+    // The 49-byte /U (an FF after the valid 48) with a wrong /U after it or before it, with
+    // either password: refused (both engines refuse the first order and open the second).
+    let mut u49 = match first("r6", "U") {
+        Object::String(u) => u,
+        _ => Vec::new(),
+    };
+    u49.push(0xFF);
+    let wrong = Object::Name(key("Wrong"));
+    for order in [
+        [Object::String(u49.clone()), wrong.clone()],
+        [wrong, Object::String(u49)],
+    ] {
+        let (mut d, _) = vector("r6");
+        d.0.retain(|(k, _)| k.as_slice() != b"U");
+        for v in order {
+            d.0.push((key("U"), v));
+        }
+        for pw in ["user6", "owner6"] {
+            let (r, work) = run_on(&d, &[], Some(pw));
+            assert_eq!((r.map(|r| r.0), work), (dup.clone(), (0, 0)), "{pw}");
+        }
+    }
+    // /EncryptMetadata null twice is absent, as one null is: the default `true`.
+    let mut d = twice("r6meta", "EncryptMetadata", Object::Null);
+    d.0.retain(|(k, v)| k.as_slice() != b"EncryptMetadata" || *v == Object::Null);
+    d.0.push((key("EncryptMetadata"), Object::Null));
+    let got = unlock(&d, &[], Some("user6m"), &OwnCrypto, &OwnCrypto);
+    assert_eq!(got.map(|h| h.scheme().encrypt_metadata), Ok(true));
     // Revision 3's /U.
     let (mut r3, id, _) = super::vector("r3");
     r3.0.push((key("U"), Object::Name(key("Wrong"))));

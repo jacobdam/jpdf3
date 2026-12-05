@@ -191,20 +191,51 @@ const MAX_NAME_BYTES: usize = 127;
 /// a valid one makes both refuse a file the first value would open), and reading the last
 /// would be a tolerance with no `Recovery` kind. A key repeated with the same value, and a key
 /// this crate doesn't read, change nothing: both engines open such files
-/// (specs/core/security-handler.md items 3 and 7). The comparison is of the values only, so
-/// one lookup is linear in the dictionary's size.
+/// (specs/core/security-handler.md items 3 and 7). Only the entries after the first with this
+/// key are compared with it, and only when both values are scalars (a number, a boolean, null,
+/// a name, or a string of at most [`MAX_COMPARED_BYTES`]); a repeated dictionary, array,
+/// reference or longer string is refused without a comparison. So a lookup is at most 64 key
+/// comparisons against a name of at most 127 bytes and 63 value comparisons of at most 1024
+/// bytes each, whatever the values hold.
 fn get<'a>(d: &'a Dict, key: &[u8]) -> Result<Option<&'a Object>, CryptError> {
     #[cfg(test)]
     LOOKUPS.with(|n| n.set(n.get().saturating_add(1)));
     let first = d.get(key);
-    if let Some(first) = first
-        && d.0.iter().any(|(k, v)| k.as_slice() == key && v != first)
-    {
-        return Err(CryptError::Malformed(
-            "a key read twice with different values",
-        ));
+    let mut same_key =
+        d.0.iter()
+            .filter(|(k, _)| k.as_slice() == key)
+            .map(|(_, v)| v);
+    let Some(head) = same_key.next() else {
+        return Ok(None);
+    };
+    let mut repeated = false;
+    for later in same_key {
+        if !(scalar(head) && scalar(later) && later == head) {
+            return Err(CryptError::Malformed(
+                "a key read twice with different values",
+            ));
+        }
+        repeated = true;
+    }
+    // Every value null, once or more: the key is absent, as one null is (`Dict::get`).
+    if repeated && matches!(head, Object::Null) {
+        return Ok(None);
     }
     Ok(first)
+}
+
+/// The longest string a repeated key's values are compared at (a revision 5 or 6 `/O` or `/U`
+/// is 48 bytes); a longer repeated string is refused.
+const MAX_COMPARED_BYTES: usize = 1024;
+
+/// A value that two entries of one key may share: compared at a fixed cost.
+fn scalar(v: &Object) -> bool {
+    match v {
+        Object::Integer(_) | Object::Real(_) | Object::Bool(_) | Object::Null => true,
+        Object::Name(n) => n.len() <= MAX_NAME_BYTES,
+        Object::String(s) => s.len() <= MAX_COMPARED_BYTES,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -288,7 +319,7 @@ fn widen(v: [u8; 32]) -> [u8; 48] {
 /// `/StmF`, `/StrF` or `/EFF` of a `/V` 4 or 5 dictionary: `/Identity` (the default), or the
 /// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
 /// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
-/// standard handler's unit, §7.6.5 Table 25) or 256 (bits) if present.
+/// standard handler's unit, §7.6.5 Table 25), 256 (bits) or 16 if present.
 fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, CryptError> {
     let name = match get(d, key)? {
         None => return Ok(CryptFilter::Identity),
@@ -329,12 +360,13 @@ fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, Cryp
         },
         Some(v) => return Err(not_a(v, "/CFM is not a name")),
     };
-    // `/AESV3`'s 32-byte key is also written as 256 (bits): qpdf 12.4.2 and mutool 1.28.6 both
-    // open that to the same key with no warning (specs/core/security-handler.md item 7).
+    // `/AESV3`'s 32-byte key is also written as 256 (bits); qpdf 12.4.2 and mutool 1.28.6 both
+    // decrypt the same data with `/Length` 16, 32 and 256 (mutool warns at 16 and reads 256
+    // bits), and only these three are read (specs/core/security-handler.md item 7; #889).
     let (lengths, wrong): (&[i64], _) = if version == 5 {
         (
-            &[32, 256],
-            "crypt filter /Length other than 32 bytes or 256 bits",
+            &[16, 32, 256],
+            "crypt filter /Length other than 16, 32 or 256",
         )
     } else {
         (&[16], "crypt filter /Length other than 16 bytes")

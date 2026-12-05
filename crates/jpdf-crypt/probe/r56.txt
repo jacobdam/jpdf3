@@ -79,6 +79,10 @@ udupsame  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 pdupsame  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 lengthdup user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 foodup    user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u49dupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing user password
+u49dupright user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+emnulldup user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+cfreorder user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 o49       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 o64       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
 u49       owner   | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens

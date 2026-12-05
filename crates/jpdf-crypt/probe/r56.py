@@ -207,6 +207,11 @@ def opens(path, pw):
     m = subprocess.run(["mutool", "info", "-p", pw, path], capture_output=True, text=True)
     err = m.stderr.strip().splitlines()
     bad = [l for l in err if "error" in l]
+    # The refusals this fixture set draws; any other error line is a tool failure.
+    known = ("cannot authenticate password", "encryption dictionary missing", "invalid encryption key length",
+             "invalid key length")
+    if m.returncode != 0 and bad and not any(k in bad[0] for k in known):
+        sys.exit("mutool exit %d, unknown error %r on %s" % (m.returncode, bad[0], path))
     if m.returncode < 0 or q.returncode < 0:
         sys.exit("an engine was killed by a signal on " + path)
     if m.returncode == 0 and not bad:
@@ -253,6 +258,11 @@ def probe(d):
         "pdupsame": dict(extra={"P": "-4 /P -4"}),
         "lengthdup": dict(extra={"Length": "256 /Length 40"}),
         "foodup": dict(extra={"Foo": "1 /Foo 2"}),
+        "u49dupwrong": dict(extra={"U": "<%sff> /U /Wrong" % b["U"].hex()}),
+        "u49dupright": dict(extra={"U": "/Wrong /U <%sff>" % b["U"].hex()}),
+        "emnulldup": dict(extra={"EncryptMetadata": "null /EncryptMetadata null"}),
+        "cfreorder": dict(extra={"CF": "<< /StdCF << /CFM /AESV3 /Length 32 >> >> /CF "
+                                       "<< /StdCF << /Length 32 /CFM /AESV3 >> >>"}),
     }
     runs = [("r6pmis", b, {}, "user"), ("v5r4", dict(b, R=4), {}, "user")]
     runs += [(n, b, kw, "user") for n, kw in edits.items()]
