@@ -4,12 +4,12 @@
 //!
 //! The allocator is this test binary's global allocator, so it counts every allocation of the
 //! process. The binary holds one test on purpose: a second test here would run beside it under
-//! `cargo test` and allocate between its reads. Another thread of the process (libtest's, which
-//! the test doesn't control) still can: on macOS with 32 to 48 runs at once, 5 runs in 19 000
-//! failed one step, with and without `--test-threads=1`, the count 160 to 956 bytes off (#883).
-//! So the steps run up to `ATTEMPTS` times and the test passes on the first attempt with every
-//! check right. Only another thread moves the counter between two reads of one attempt, so a
-//! counting bug, which gives the same wrong count each time, fails every attempt.
+//! `cargo test` and allocate between its reads. Another thread of the process (most likely
+//! libtest's, which the test doesn't control) still can: on macOS with 32 to 48 runs at once, 5
+//! runs in 19 000 failed one step, with and without `--test-threads=1`, the count 160 to 956
+//! bytes off (#883). So the steps run up to `ATTEMPTS` times and the test passes on the first
+//! attempt with every check right. Only another thread moves the counter between two reads of one
+//! attempt, so a counting bug, which gives the same wrong count each time, fails every attempt.
 #![forbid(unsafe_code)]
 
 use std::hint::black_box;
@@ -102,7 +102,10 @@ fn every_method_is_counted_exactly() {
 
         drop(black_box(w));
         check_eq!(ALLOC.used(), start, "every block was given back");
-        assert!(ALLOC.peak() >= ALLOC.used());
+        let (peak, used) = (ALLOC.peak(), ALLOC.used());
+        if peak < used {
+            return Err(format!("the peak {peak} is below the count {used}"));
+        }
         Ok(())
     }
 }
