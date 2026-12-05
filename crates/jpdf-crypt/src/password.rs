@@ -1,4 +1,5 @@
-//! Password candidates for revisions 2 to 4 (ADR 0022 point 1; ISO 32000-2 §7.6.4.3.2).
+//! Password candidates (ADR 0022 point 1): revisions 2 to 4 (ISO 32000-2 §7.6.4.3.2) and 5
+//! and 6 (§7.6.4.3.3).
 
 use crate::CryptError;
 use crate::secret::Secret;
@@ -10,15 +11,34 @@ pub const MAX_PASSWORD_INPUT_BYTES: usize = 1024;
 /// A password for revisions 2 to 4, cut to 32 bytes and not yet padded.
 pub(crate) type Candidate = Secret<32>;
 
+/// A password for revisions 5 and 6, cut to 127 bytes.
+pub(crate) type AesCandidate = Secret<127>;
+
+/// The length check every revision makes first: [`CryptError::PasswordInputTooLong`] past
+/// [`MAX_PASSWORD_INPUT_BYTES`]. No password from the caller is the empty password.
+pub(crate) fn text(password: Option<&str>) -> Result<&str, CryptError> {
+    let text = password.unwrap_or("");
+    if text.len() > MAX_PASSWORD_INPUT_BYTES {
+        return Err(CryptError::PasswordInputTooLong);
+    }
+    Ok(text)
+}
+
+/// The candidate of `text` for revisions 5 and 6: its UTF-8 bytes cut to 127 bytes (a cut may
+/// fall inside a character, as qpdf 12.4.2 and mutool 1.28.6 cut). ADR 0022 point 1 names two,
+/// (a) the text prepared with SASLprep and (b) its UTF-8 bytes when they differ; until the
+/// SASLprep task, (a) exists only for printable ASCII text, where SASLprep changes nothing, so
+/// it is (b) and one candidate is all there is.
+pub(crate) fn aes_candidate(text: &str) -> AesCandidate {
+    Secret::from_prefix(text.as_bytes())
+}
+
 /// The candidates of `text`, in the order they are tried: (a) the text in PDFDocEncoding
 /// when every character has a code there, (b) its UTF-8 bytes when they differ from (a).
 /// Each is cut to 32 bytes, and the two are compared after the cut, so the same bytes are
 /// never checked twice. No password from the caller is the empty password.
 pub(crate) fn candidates(text: Option<&str>) -> Result<Candidates, CryptError> {
-    let text = text.unwrap_or("");
-    if text.len() > MAX_PASSWORD_INPUT_BYTES {
-        return Err(CryptError::PasswordInputTooLong);
-    }
+    let text = self::text(text)?;
     let utf8 = Secret::from_prefix(text.as_bytes());
     Ok(
         match pdfdoc(text).filter(|d| d.as_slice() != utf8.as_slice()) {
