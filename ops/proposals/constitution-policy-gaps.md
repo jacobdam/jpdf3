@@ -94,9 +94,10 @@ project isn't checked by `deny.toml` at all (item 3).
 Breaks nothing today. A future crate licensed only under one of the two fails `cargo deny`
 (as rule 10 says it should); one with an `OR MIT` alternative still passes. Font crates then
 need a named exception, which is the owner's per-crate call that rule 10 implies. Follow-up
-for an agent PR (not protected): `specs/tooling/admit.md` and the doc comment on
-`xtask/src/admit.rs` `deny_result` say `deny.toml` allows OFL-1.1 for every crate; the
-by-hand note stays useful for candidates.
+for an agent PR (not protected): `specs/tooling/admit.md` line 146 says `deny.toml` allows
+OFL-1.1 for every crate since it can't tell a font from code, and the doc comment on
+`deny_result` in `xtask/src/admit.rs` says OFL-1.1 is "allowed for fonts only, which
+`deny.toml` can't tell"; both go stale under A. The by-hand note stays useful for candidates.
 
 **(B) Amend rule 10:**
 ```
@@ -105,12 +106,16 @@ by-hand note stays useful for candidates.
 +    Unicode-3.0; OFL-1.1 for fonts only, which `deny.toml` can't tell from code, so it is
 +    checked by hand when a crate is admitted.
 ```
-plus the same `WITH LLVM-exception` line in `licenses-lib.mjs` if the web tree is to match.
+If the web tree is to match, `apps/web/scripts/licenses-lib.mjs` needs more than a new
+`STRICT` entry: `licenseOk` (line 64) rejects any expression containing `WITH` before it looks
+in `STRICT`, so its parser has to accept that one `WITH` form too.
 
-**Recommendation: A.** Nothing uses either entry, the web check already follows the strict
-reading, and cargo-deny can express "fonts only" per crate, so the by-hand step in B isn't
-needed. If the owner wants LLVM-exception for a known future crate, take A for OFL-1.1 and
-B's first line only.
+**Recommendation: A.** Nothing uses either entry, and the web check already follows the strict
+reading. Both options keep a by-hand step per font crate; A moves it from a note at admission
+into a named `deny.toml` exception, which the owner writes with signed commits and the judge
+then enforces, where under B any crate's OFL-1.1 passes `cargo deny` and only a reader of the
+note stops it. If the owner wants LLVM-exception for a known future crate, take A for OFL-1.1
+and B's first line only.
 
 ## Item 3. CONSTITUTION 8 and 11 vs the fuzz project
 
@@ -128,9 +133,10 @@ is also wider than one crate: the judge's own `scan_dep`, run over `fuzz/Cargo.l
 third-party packages, finds `unsafe` in 9 (arbitrary, cc, find-msvc-tools, getrandom,
 jobserver, libc, libfuzzer-sys, r-efi, shlex).
 
-**Reach.** None shipped: no root workspace member depends on `fuzz/`, and its packages are
-not in `Cargo.lock`. The fuzz binaries run on the judge and on agent machines with hostile
-inputs, so the graph is in the trusted tool chain, as `cargo` and the toolchain are.
+**Reach.** None shipped: no root workspace member depends on `fuzz/`, and the 9 packages
+with `unsafe` (and cfg-if) are not in `Cargo.lock`; the two lockfiles share only adler2 2.0.1,
+miniz_oxide 0.8.9 and our own path crates. The fuzz binaries run on the judge and on agent
+machines with hostile inputs, so the graph is in the trusted tool chain, as `cargo` is.
 
 **(A) Narrow to the rules.** Drop cargo-fuzz: delete CONTRACT §3 and the nightly "Fuzz" step,
 and delete `fuzz/` (agent PR). Breaks the nightly fuzz gate and the per-PR fuzz run
@@ -176,26 +182,71 @@ not between a protected file and a rule. No change to protected files alone sati
 removing the attribute from `sys.rs` makes the crate fail to compile (each `unsafe` is a
 `deny(unsafe_code)` error) and takes `jpdf-cli`'s `CappedAlloc` (#516) with it.
 
-**(A) Move the lift out of source.** Set `unsafe_code = "allow"` in
-`crates/jpdf-alloc/Cargo.toml`, drop `#![deny(unsafe_code)]` from `lib.rs` and
-`#![allow(unsafe_code)]` from `sys.rs`; every other file keeps `#![forbid(unsafe_code)]`.
-Needs rule 3's "lowers it to `deny`" changed to "sets it to `allow`", and in `policy.py`:
-`uc != "deny"` becomes `uc != "allow"` (line 311), `ALLOC_DENY` leaves `ALLOC_LIB_CODE`
-(line 65) and the root-attribute check (line 331), and line 365's carve-out goes. It meets rule
-5's letter only (a Cargo `allow` is still an allow), and it is weaker: `lib.rs` would be
-guarded against `unsafe` by the judge's text check alone instead of by the compiler. Not
-recommended. (`#[expect(unsafe_code)]` instead of `allow` would game the wording; rejected.)
+**(A) Move the lift out of source** into the crate's `Cargo.toml`; every file but `lib.rs` and
+`sys.rs` keeps `#![forbid(unsafe_code)]`. PR 1, signed (rule 3 and the judge):
+```
+ CONSTITUTION.md, rule 3
+-   lowers it to `deny` so that its file `src/sys.rs` can hold the global allocator's counter
++   sets it to `allow` in its `Cargo.toml`, with no `unsafe_code` attribute in `src/lib.rs`
++   and `#![forbid(unsafe_code)]` in every other file, so that its file `src/sys.rs` can hold
++   the global allocator's counter
+ ops/judge/policy.py
+-ALLOC_DENY = "#![deny(unsafe_code)]"
+-ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
++ALLOC_LIB_CODE = ["mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
+ ...
+-            if uc != "deny" or got != want:
++            if uc != "allow" or got != want:
+ ...
+         for cr in roots:
+-            attr = ALLOC_DENY if cr.relative_to(root).as_posix() == ALLOC_LIB and in_alloc \
+-                else "#![forbid(unsafe_code)]"
++            if in_alloc and cr.relative_to(root).as_posix() == ALLOC_LIB:
++                continue  # no unsafe_code attribute (CONSTITUTION 3); check_alloc_crate pins it
++            attr = "#![forbid(unsafe_code)]"
+ ...
+-                           if n in DENIED and not (alloc and n == "unsafe_code")]
++                           if n in DENIED]
+```
+plus wording only in the same file: the message after `uc != "allow"` says `"allow"`, and the
+comments that say the crate "only denies" or lowers `unsafe_code` to `"deny"` (lines 59, 306
+and 428) say it allows it. lib.rs must skip the root-attribute check, not take `forbid`:
+a crate-root `forbid` can't be lifted by the Cargo `allow` or by `sys.rs`, so every `unsafe`
+there would be a hard error. Not protected, in the same PR: the `Cargo.toml` and `lib.rs`
+blocks of `ops/proposals/allocator-exception.md` (the fixtures `test-policy.py` builds) take
+PR 2's forms, and its cases that assume `deny` flip (for example "allow(unsafe_code) in sys.rs
+(near miss)" now fails). PR 2, signed (`sys.rs` is protected), after PR 1 merges:
+```
+ crates/jpdf-alloc/Cargo.toml
+-unsafe_code = "deny"
++unsafe_code = "allow"
+ crates/jpdf-alloc/src/lib.rs
+-#![deny(unsafe_code)]
+ crates/jpdf-alloc/src/sys.rs
+-#![allow(unsafe_code)]
+```
+with the comments above `unsafe_code` in `Cargo.toml` and at the top of `lib.rs` reworded to
+match. Two PRs because the judge grades a PR with the base commit's `policy.py` (Test plan):
+one PR would be red, since main's `policy.py` rejects `unsafe_code = "allow"` (line 311),
+wants `#![deny(unsafe_code)]` in `lib.rs` (line 331) and wants `lib.rs`'s code to start with
+`ALLOC_LIB_CODE` (line 439). Between the merges, main's own crate fails main's new
+`policy.py`, so every other PR's judge is red until PR 2 lands; PR 2 goes next.
+
+A meets rule 5's letter only (a Cargo `allow` is still an allow), and it is weaker: `lib.rs`
+would be guarded against `unsafe` by the judge's text check alone instead of by the compiler.
+Not recommended. (`#[expect(unsafe_code)]` instead of `allow` would game the wording; rejected.)
 
 **(B) Amend rule 5:**
 ```
 -   input-derived data. Never `allow(...)` a denied lint.
-+   input-derived data. Never `allow(...)` a denied lint; the one exception is
-+   `#![allow(unsafe_code)]` in `crates/jpdf-alloc/src/sys.rs` (rule 3).
++   input-derived data. Never `allow(...)` a denied lint, except as rule 3 allows.
 ```
-No other file changes.
+No other file changes. "As rule 3 allows" covers both of its exceptions: `sys.rs`'s
+`#![allow(unsafe_code)]`, and the `bindings/` crates, whose `Cargo.toml` may set
+`unsafe_code = "allow"` (`policy.py` lines 317-324 accept it).
 
-**Recommendation: B.** It records what rule 3 already decided, with the file named, and the
-judge already enforces exactly that scope.
+**Recommendation: B.** It records what rule 3 already decided, and the judge already enforces
+exactly that scope.
 
 ## Out of scope, noted
 Rule 3 lets `bindings/` crates emit UniFFI/wasm-bindgen glue, but those generators' runtime
@@ -203,20 +254,31 @@ crates contain `unsafe` and would ship, which rule 8 forbids. No `bindings/` dir
 yet; the owner may want rule 8's exception to name them when it does.
 
 ## Test plan
-Run from a checkout of the applied commit; each passes on main today (2026-12-05).
+The judge on the owner's PR does not test the applied protected files: it checks out the PR's
+base commit (`JUDGE_REF`, `.github/workflows/ci.yml` line 22), runs that copy's `policy.py`,
+which reads the allowlist next to itself, and copies `deny.toml` from it over the PR's
+("Pin protected config from the judge copy", lines 168-173). So a green judge on items 1 A and
+2 A proves nothing, and a change takes effect for the PRs after it merges. The steps below run
+locally on a checkout of the applied tree (item 4 A: step 4 after PR 1, the rest after PR 2,
+since step 1 fails between them); each passes on main today (2026-12-05).
 1. `python3 -I ops/judge/policy.py --root . --deps` prints `## Policy: PASS` (items 1, 4; with
    item 4 A it also proves the moved lift is accepted). Its `--deps` step is the judge's
    `unsafe` scan of the root graph against the allowlist.
 2. `python3 -I ops/judge/selftest.py` ends `judge selftest: PASS (0 failures)`.
 3. `cargo xtask protected-tests` passes (`dep-scan-every-file` uses its own test allowlist, so
-   item 1 A doesn't affect it; with item 4 A, `test-policy.py`'s alloc cases must be updated
-   first).
-4. Item 2 A: `cargo install cargo-deny --locked` if missing, then `cargo deny check` passes
-   with `licenses ok`. Negative check: `cargo xtask admit <crate>@<version> --work <scratch>`
-   for a candidate licensed only `Apache-2.0 WITH LLVM-exception` now reports a `deny`
-   rejection naming `licenses`.
-5. Item 4 A only: `cargo build -p jpdf-alloc -p jpdf-cli` and `cargo xtask ci linux` pass.
-6. The judge on the owner's PR is green (it runs steps 1 and 4 itself).
+   item 1 A doesn't affect it).
+4. `python3 -I ops/proposals/allocator-exception/test-policy.py --policy ops/judge/policy.py`
+   prints `test-policy: 192/192 passed` today; `cargo xtask protected-tests` doesn't run it
+   (no entry in `ops/protected-tests/manifest.toml`). Item 4 A: it must pass after its fixture
+   source (the `allocator-exception.md` blocks) and cases are updated in PR 1; the count may
+   change.
+5. Item 2 A: `cargo install cargo-deny --locked` if missing, then `cargo deny check` passes
+   with `licenses ok`. Two negative checks, each `cargo xtask admit <crate>@<version> --work
+   <scratch>` (it uses the working tree's `deny.toml`): a candidate licensed only
+   `Apache-2.0 WITH LLVM-exception`, and a non-font crate licensed only `OFL-1.1`; each now
+   reports a `deny` rejection naming `licenses`.
+6. Item 4 A only, after PR 2: `cargo build -p jpdf-alloc -p jpdf-cli` and
+   `cargo xtask ci linux` pass.
 
 ## Risk if not applied
 Low, as graded. Items 1 and 2: an admission could pass on an allowlisted `subtle` or an
@@ -226,4 +288,8 @@ the CONSTITUTION doesn't state, so a sweep or audit re-files the same contradict
 rule read literally (rule 5 by a reviewer, rule 8 by an audit) flags code the owner approved.
 
 ## Undo
-Revert the owner's commit; every item is independent and touches only the files named in it.
+Every item is independent and touches only the files named in it. Items 1 to 3, and 4 B:
+revert the owner's commit. Item 4 A: revert PR 1 first, then PR 2, for the same reason it lands
+in two (the judge grades each revert with the base's `policy.py`): reverting PR 2 first would
+be graded by PR 1's `policy.py`, which rejects the `deny` form it restores. Between the two
+reverts other PRs' judge is red again, so the second goes next.
