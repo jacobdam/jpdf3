@@ -47,9 +47,9 @@ fn pdfdoc(text: &str) -> Option<Candidate> {
 }
 
 /// The PDFDocEncoding code of `c` (ISO 32000-2 Annex D, Table D.2), as qpdf 12.4.2 writes a
-/// password (checked for every character listed here, U+0001 to U+00FF and the 40 below):
-/// U+0000 to U+007F are themselves, U+00A1 to U+00FF are themselves except U+00AD, and these
-/// 40 characters have the codes 0x18 to 0x1F and 0x80 to 0xA0.
+/// password (checked with qpdf for U+0001 to U+001F except U+000A, U+007F, U+0080 to U+00FF and the
+/// 40 below): U+0000 to U+007F are themselves, U+00A1 to U+00FF are themselves except U+00AD, and
+/// these 40 characters have the codes 0x18 to 0x1F and 0x80 to 0xA0.
 fn pdfdoc_byte(c: char) -> Option<u8> {
     let u = u32::from(c);
     if u < 0x80 || (0xA1..=0xFF).contains(&u) && u != 0xAD {

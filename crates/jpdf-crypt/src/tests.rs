@@ -204,10 +204,10 @@ fn run(file: &str, password: Option<&str>) -> Outcome {
     run_on(&d, &id, password)
 }
 
-/// Every vector unlocks with its user and its owner password to qpdf's key, and the work
-/// pins which candidate and which check unlocked it: a user check is 1 + 50 MD5 runs and 20
-/// RC4 passes for revisions 3 and 4 (1 and 1 for revision 2); an owner check is 51 MD5 runs
-/// and 20 RC4 passes (1 and 1) followed by a user check. Columns: file, password (`~` for none), who, MD5, RC4.
+/// Every vector unlocks with its user and its owner password to qpdf's key, and the work pins which
+/// candidate and which check unlocked it: a user check is 1 + 50 MD5 runs and 20 RC4 passes for
+/// revisions 3 and 4 (1 and 1 for revision 2); an owner check is 51 MD5 runs and 20 RC4 passes (1
+/// and 1) followed by a user check. Columns: file, password (`~` for none), who, MD5, RC4.
 #[test]
 fn qpdf_vectors_unlock_with_the_user_and_the_owner_password() {
     let cases = "\

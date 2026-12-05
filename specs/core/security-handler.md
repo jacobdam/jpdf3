@@ -40,16 +40,17 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    mutool 1.28.6 both open a `/V 4` file with `/Length 40` or none to the 16-byte key). Other
    keys (`/SubFilter`, `/OE`, `/UE`, `/Perms`, `/AuthEvent`) are not read for revisions 2 to 4.
    Revisions 2 and 3 use RC4 with the file key for strings, streams and embedded files.
-4. **Candidates** (ADR 0022 point 1): the password text, at most
-   `MAX_PASSWORD_INPUT_BYTES` (1024) bytes of UTF-8, gives (a) its PDFDocEncoding when every
-   character has a code there, then (b) its UTF-8 bytes when they differ from (a). Each is cut
-   to 32 bytes and the two are compared after the cut, so the same bytes are never checked
-   twice; whether (a) exists is decided by every character, those after the cut too. The
-   encoding is qpdf 12.4.2's, checked for U+0001 to U+00FF and the 40 characters of
-   `pdfdoc_specials` by encrypting a file with each as the password and reading the byte qpdf
-   wrote: U+0000 to U+007F are themselves, U+00A1 to U+00FF themselves except U+00AD, the 40
-   characters have the codes 0x18 to 0x1F and 0x80 to 0xA0, and nothing else has a code
-   (U+0080 to U+00A0 and U+00AD included).
+4. **Candidates** (ADR 0022 point 1): the password text, at most `MAX_PASSWORD_INPUT_BYTES`
+   (1024) bytes of UTF-8, gives (a) its PDFDocEncoding when every character has a code there,
+   then (b) its UTF-8 bytes when they differ from (a). Each is cut to 32 bytes and the two are
+   compared after the cut, so the same bytes are never checked twice; whether (a) exists is
+   decided by every character, those after the cut too. The encoding is qpdf 12.4.2's, checked
+   for U+0001 to U+001F except U+000A, U+007F, U+0080 to U+00FF and the 40 characters of
+   `pdfdoc_specials` by encrypting a file with each, after an `a`, as the password and reading
+   the bytes qpdf wrote (printable ASCII, U+0000 and U+000A were not probed): U+0000 to U+007F
+   are themselves, U+00A1 to U+00FF themselves except U+00AD, the 40 characters have the codes
+   0x18 to 0x1F and 0x80 to 0xA0, and nothing else has a code (U+0080 to U+00A0 and U+00AD
+   included).
 5. **Checks** (point 2): each candidate as user password, in order, then each as owner
    password; the first that unlocks ends the search, so one call runs at most four checks.
    - *User* (Algorithm 6): the candidate padded to 32 bytes (Algorithm 2 step a) gives the
@@ -71,16 +72,16 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    the typed permission set are task 3's; the object keys (Algorithm 1) and decryption #581's.
 7. **Where this differs from ADR 0022's text, and why:**
    - Point 11 reads an `/O` or `/U` longer than 32 bytes by its leading bytes, as a tolerance
-     kind. qpdf 12.4.2 and mutool 1.28.6 both refuse a revision 4 file whose `/O` or `/U` has
-     33 or 48 bytes (qpdf: "incorrect length for /O and/or /U"; mutool: "encryption dictionary
-     missing owner password"), so P14 (a tolerance accepts only what the engines agree on)
-     rules that tolerance out: both are `Malformed`, and jpdf-crypt has no tolerance kind
-     yet. ADR 0022 carries the correction. A `/U` of 31 bytes, which both engines open for
-     revision 4 (they compare 16 bytes), is `Malformed` here too: no newly accepted malformed
-     input without a P14 measurement (#881).
+     kind. qpdf 12.4.2 and mutool 1.28.6 both refuse a revision 4 file whose `/O` or `/U` has 33
+     or 48 bytes (qpdf: "incorrect length for /O and/or /U"; mutool: "encryption dictionary
+     missing owner password", or "user password" for `/U`), so P14 (a tolerance accepts only
+     what the engines agree on) rules that tolerance out: both are `Malformed`, and jpdf-crypt
+     has no tolerance kind yet. ADR 0022 carries the correction. A `/U` of 31 bytes, which both
+     engines open for revision 4 (they compare 16 bytes), is `Malformed` here too: no newly
+     accepted malformed input without a P14 measurement (#881).
    - A crypt filter `/Length` other than 16 is `Unsupported`, not read: the engines disagree
-     (mutool reads 5 as 5 bytes and 128 as 128 bits, qpdf ignores the entry), so no reading
-     is chosen here (#881).
+     (on a `/V2` filter of a qpdf-made file, mutool refuses `/Length 5` and opens `/Length
+     128`, qpdf opens both), so no reading is chosen here (#881).
 
 ## Persistence
 Nothing is written. Unlocking changes no file; the handler lives as long as its caller keeps
@@ -137,7 +138,8 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
 - **Self-check:**
   - Arithmetic on input-derived values: `/Length` / 8 and `% 8` (constant divisors, after the
     range check), the conversions of `/V`, `/R` and `/P` (`try_from`, failures typed), the
-    candidate position (`saturating_add`, bounded by 32). Nothing else.
+    candidate position (`saturating_add`, bounded by 32) and the padding index
+    (`saturating_sub`, below 32). Nothing else.
   - What broken implementation still passes? The qpdf vectors cover each revision, RC4 40 and
     128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user password, a
     PDFDocEncoding password and a UTF-8 one, each with its user and owner password; the work
@@ -150,10 +152,10 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
   - Filters, gates, parsers: item 3's table is the parser; each term has a should-reject case
     and a should-accept neighbour with every other entry as the vector has it. A dictionary
     with nothing to check (no `/Filter`) is `Malformed`, not unlocked.
-- **What the tests can't see:** timing (none claimed, point 4), whether the zeroing on drop
-  runs at all or survives optimisation (not claimed; `cargo mutants` reports the `Drop` body
-  as the one mutant no test catches, since safe Rust can't read dropped memory), and a leak through a variant added later (reviewer vigilance,
-  P12).
+- **What the tests can't see:** timing (none claimed, point 4), whether the zeroing on drop runs
+  at all or survives optimisation (not claimed; `cargo mutants` reports the `Drop` body as the
+  one mutant no test catches, since safe Rust can't read dropped memory), and a leak through a
+  variant added later (reviewer vigilance, P12).
 
 ## Accessibility
 Not applicable.
@@ -170,7 +172,8 @@ or 32 bytes; no budget is set, and nothing measures it.
 wrapper:
 - `qpdf_vectors_unlock_with_the_user_and_the_owner_password`: 8 qpdf-made files (CONSTITUTION
   18: only their dictionary values, `/ID` and qpdf's `--show-encryption-key` output are
-  committed), 17 password cases, each with the key and the work.
+  committed), 16 password cases and the empty password given as text, each with the key and
+  the work.
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
   `id_boundary`: the errors and bounds above.
 - `dictionary_edits` (65 rows) and `version_4_crypt_filters`: item 3's table.

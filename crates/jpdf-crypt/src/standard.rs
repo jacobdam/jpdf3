@@ -75,8 +75,9 @@ impl fmt::Debug for StandardHandler {
 /// caller selected (point 5): the empty string for a document without one.
 ///
 /// Work is bounded whatever the dictionary holds (point 11): at most two candidates, each
-/// checked as user password (51 or 1 MD5 runs for the key and at most 21 RC4 passes) and as
-/// owner password (51 or 1 more MD5 runs and at most 20 RC4 passes, then a user check).
+/// checked as user password (52 MD5 runs and 20 RC4 passes for revisions 3 and 4, 1 and 1 for
+/// revision 2) and as owner password (51 more MD5 runs and 20 RC4 passes, 1 and 1, then a user
+/// check).
 pub fn unlock(
     encrypt: &Dict,
     first_id: &[u8],
