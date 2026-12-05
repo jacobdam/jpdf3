@@ -9338,6 +9338,11 @@ fn step8_close_term_a_cut_off_comment_list_is_held() {
         "{out}"
     );
     assert_eq!(close_pick(&approve(99)), "idle");
+    // S3.2 (PR #785): the `/approve` as comment 99, then one more comment (100): `idle`.
+    let mut late = filler(98);
+    late.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
+    late.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
+    assert_eq!(close_pick(&notice("M0", open, &late)), "idle");
     // Near miss of the reason: the open window alone at 99 comments is `idle`.
     assert_eq!(close_pick(&notice("M0", open, &filler(99))), "idle");
     // S2.1 (PR #785): a bad `createdAt` exits 1 whether or not the notice is cut off.

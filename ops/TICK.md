@@ -1325,7 +1325,10 @@ gate them.
    reads its window or comments (#774). Read the notice's owner commands from all its
    comments (`gh api --paginate repos/jacobdam/jpdf3/issues/<N>/comments`): the scheduler's
    `gh issue list` reads the first 100 only, and anyone can comment to push a `/hold` past
-   them (PR #785).
+   them (PR #785). Pages are numbered, so a comment deleted during the read can shift one
+   past you: right before tagging, read them all again, and tag only when both reads list
+   the same comment ids in the same order; otherwise stop, and the next Planner run reads
+   again.
    - **Already closing:** don't run a second checklist when (1) an open close notice for `Mn`
      exists: go to the close when its window has ended or an `/approve` counts, else leave
      this step; (2) an open agent PR adds or changes `docs/milestones/mN.md`: rule c works it;
