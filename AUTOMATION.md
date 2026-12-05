@@ -189,9 +189,9 @@ Task 4 part 1 (#246) adds the area list, `ops/areas.toml` (each area's name, `pr
 `process` kind and the paths it owns), and `cargo xtask issue-lint` (specs/tooling/issue-lint.md),
 which reports open issues without exactly one `area:` and one `origin:` label, follow-ups
 without their `Follow-up of: #N` line, and listed paths that match no tracked file. Part 2
-(#308) creates the labels, labels every open issue, adds the filing rule to ops/TICK.md and the
-per-area metrics; part 3 (#247) adds the area threshold, the `design-pending` freeze and the
-Gardener.
+(#308, 2026-12-05) created the labels, labelled every open issue and added the filing rule to
+ops/TICK.md §0; its per-area metrics are #809. Part 3 (#247) adds the area threshold, the
+`design-pending` freeze and the Gardener.
 
 Task 6 part 1 (#249) adds the **Design: product** session (ops/TICK.md §10). The scheduler's
 step 8, after the Planner's terms, picks it when `docs/PRODUCT.md` is not on main

@@ -942,8 +942,9 @@ never 2 (no command ran).
   naming a PR older than the 200 doesn't count (the window's records are at most 7 days old, and
   about 40 PRs open a week). `all-issues.json`: the 1000 newest issues (about 200 today). The
   window covers only `records.txt`'s 7 days: with fewer than 20 records in them the budget is
-  not measured, so a slow week can't breach it. Until #308 gives issues `area:` labels, no
-  issue is a product issue, so step 10's order doesn't change; step 8's term still applies.
+  not measured, so a slow week can't breach it. Since #308 (2026-12-05) open issues carry
+  `area:` labels, so below the budget step 10 takes ready product issues first (ADR 0027 task 4,
+  #807, replaces this order with the capacity split); step 8's term still applies.
 - Step 11's rerun (ADR 0015): at most 3 Planner sessions a UTC day, counted over the files
   `records.txt` lists. A record that leaves that list (a Planner records PR closed unmerged, a
   blob that can't be read, a session that dies before it pushes) allows one run beyond the cap,
