@@ -1,0 +1,37 @@
+# Lessons: specs
+
+Read by a pick whose issue's `area:` lists `specs` in ops/areas.toml (the brief's `Load:` list). The index, format and cap are in ops/LESSONS.md;
+journal links are relative to `ops/`, as they were there.
+
+- Writing journeys (append-only gates) → give every step one checkable result and a test
+  mechanism Playwright/XCUITest can drive; never use browser-reserved keys (Ctrl+Tab/W/N/T/R,
+  F11, Alt+Left); keep timing/fps targets in the bench, not E2E; web file handles go behind a
+  test adapter; no "X or Y" outcomes; state the fixture and exact counts; every disabled UI
+  control also gets a direct binding call expecting the engine's typed error; a security
+  promise must hold for incremental saves (old revisions stay in the file); permission checks
+  cover every path that takes pages out of a file (copy, extract, merge/insert source); assert
+  a state only after the step that saves it; "remove what we added" needs a private marker
+  ([journal](journal/2026-11-20.md), PR #30, PR #32, [PR #39](journal/2026-11-20.md)).
+  Asserting with an external tool in a journey (qpdf, mutool, pdftotext, pdfimages, pyHanko) →
+  check that the tool really prints that field: `qpdf --show-encryption` has no V or key
+  length (use `qpdf --json --json-key=encrypt`); pyHanko decrypts but doesn't extract text
+  (pipe its output to `pdftotext`); `qpdf --json` lists AcroForm fields once per widget
+  ([journal](journal/2026-11-20.md), PR #43). Signature or network journeys → give approval signatures a default
+  change policy (shadow attacks are legal edits), keep certificate-derived URLs off loopback/private
+  addresses, check web limits (CORS, mixed content, CSP, `fetch` redirect modes) and macOS ATS
+  before promising a request, and draw the fixture PKI's expiry timeline before writing
+  clock steps ([journal](journal/2026-11-20.md), PR #46). PKCS#12 fixtures on macOS: `/usr/bin/openssl` is LibreSSL,
+  so pass `-keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256`; pyHanko `SimpleSigner.load_pkcs12(file,
+  passphrase=...)` takes the password by keyword (the 2nd positional argument is the CA chain) (bootstrap).
+- Writing text that restates another source → a spec that restates journeys (UI spec, feature spec) quotes the
+  journeys' exact UI strings (empty states, option names, page-field format, notice wording) instead of
+  paraphrasing, and checks new web keys against `specs/ui/shortcuts.md` rule 3 (the
+  browser-reserved list) ([journal](journal/2026-11-20.md), PR #40). A review fix that moves a journey check to new
+  UI elements → check that each element is on screen at that step (specs/ui/information-architecture.md), and on
+  macOS whether the system or the app draws it ([journal](journal/2026-11-27/1318-334-languages.md), R2.1, R3.1).
+  An overview doc (README, digest) written from PLAN.md → PLAN describes the target, so "runs in a worker", "is
+  published", "every limit is enforced" come out in the present tense; check each against the tree and open issues
+  first (PR #169 round 1: 2 majors, 2 minors) ([journal](journal/2026-11-22.md), PR #169). Same for a cleanup's
+  "one copy", "only", "every" claims: grep the whole tree for the duplicated shape before writing them (PR #212 spent
+  rounds 1 and 2 on such a sentence) ([journal](journal/2026-11-22.md), PR #212).
+- Writing a spec's near-miss or self-check table before the tests are final → re-check every row against a test that runs it, and state a directory-depth limit as the deepest file and the deepest directory separately; PR #662 round 1 found a row with no test (R1.2) and a depth stated one level off (R1.1) ([journal](journal/2026-11-29/1405-424-protected-tests.md)).
