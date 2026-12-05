@@ -49,7 +49,8 @@ path already knows the kind of every record under it.
 ## The invariant
 1. **The rule.** A decision's kind is the kind (ops/areas.toml) of what it constrains. A
    decision that constrains both kinds is filed by what it mainly constrains, and the other
-   folder's index names it (docs/adr/README.md, ops/adr/README.md, Kind column).
+   folder's index names it (its cross-kind table: docs/adr/README.md for a
+   process ADR, ops/adr/README.md for a product ADR; the moved ADRs carry it in their Kind column).
 2. **The layout.** Product ADRs are `docs/adr/NNNN-<title>.md` and product principles
    docs/PRINCIPLES.md; process ADRs are `ops/adr/NNNN-<title>.md` and process principles
    ops/PRINCIPLES.md. The design template is `ops/adr/_TEMPLATE-design.md`: it is the form of
@@ -61,8 +62,12 @@ path already knows the kind of every record under it.
    stale and make a PR of one kind edit the other kind's index). `ADR NNNN` and `P<n>` stay
    valid wherever the record is. Each folder's README.md lists its ADRs; docs/adr/README.md
    also lists each process ADR this ADR moved out of it (0001–0028) by its `ops/adr/` path, so
-   a record's old `docs/adr/` path resolves there. A later process ADR is listed only in
-   ops/adr/README.md, so its PR changes no product-area file (PR #832 R1.1). Live files name the current path;
+   a record's old `docs/adr/` path resolves there. A later process ADR that constrains only the
+   process is listed only in ops/adr/README.md, so its PR changes no product-area file (PR #832
+   R1.1); one that also constrains the product gets a row in docs/adr/README.md's "Later
+   process ADRs that also constrain the product" table too (clause 1), and a product ADR that
+   also constrains the process one in ops/adr/README.md's "Product ADRs that also constrain the
+   process" table. Live files name the current path;
    records (ops/PRINCIPLES.md P17's list: journals, pending lessons, retros, audits, numbered
    ADRs, `ops/proposals/`) keep the paths they were written with.
 4. **Loading by kind.** A Design: technical session loads the principles file of its issue's
@@ -121,12 +126,13 @@ Every ADR and principle on origin/main at 25e3099, by what it constrains:
   as `docs/adr/NNNN-title.md`).
 - The design pick tests: no `area:` label → both files; `area:engine` → docs/PRINCIPLES.md;
   `area:process` and `area:records` → ops/PRINCIPLES.md; two labels → both.
-- Load measured on this PR's tree (bytes): the fixed load of a design session is 63,215 for a
-  product issue and 65,043 for a process issue, against 81,679 for every issue before (−23%
-  and −20%). The other files grew to say the new rule: ops/tick/design-technical.md to 18,362,
-  its spec to 6,985, the template to 3,338, the two principles headers together to 2,840, and
-  P18 adds 2,283 to ops/PRINCIPLES.md. A session that loads both files (unknown kind, or a
-  decision that crosses the line) reads 86,801, 6% more than before.
+- Load measured on this PR's tree (bytes): the fixed load of a design session is 63,388 for a
+  product issue and 65,463 for a process issue, against 81,679 for every issue before (−22%
+  and −20%). The other files grew to say the new rule: ops/tick/design-technical.md to 18,426,
+  its spec to 6,985, the template to 3,406, the two principles headers together to 2,904, and
+  P18 adds 2,548 to ops/PRINCIPLES.md. A session that loads both files (unknown kind, or a
+  decision that crosses the line) reads 87,262, 7% more than before. (Measured at the commit
+  that answers round 2 of PR #832; any later edit to these files moves them.)
 
 What broken implementation still passes: a decision filed under the wrong kind (a product ADR
 in `ops/adr/` with its index row) passes every check; so does a reference that names neither a
@@ -189,8 +195,8 @@ Paths: `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md`,
   carve-out, says the kind.
 
 ## Consequences
-- A design session of one kind reads 20–23% fewer bytes before its issue (one that loads both
-  reads 6% more); a process ADR PR is laned by the
+- A design session of one kind reads 20–22% fewer bytes before its issue (one that loads both
+  reads 7% more); a process ADR PR that constrains only the process is laned by the
   process area that owns `ops/`, a product ADR PR by `product`.
 - A reader of an old record follows `docs/adr/<file>` to docs/adr/README.md for a moved ADR, a
   step more than before; GitHub relative links inside the moved ADRs to product ADRs (and

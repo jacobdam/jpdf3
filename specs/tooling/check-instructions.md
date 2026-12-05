@@ -140,6 +140,7 @@ One `git ls-files` and one read per tracked file (about 1,400 files, under a sec
 `runs_join_items_and_take_their_owner_across_lines`, `the_base_is_clean`,
 `each_problem_alone`, `read_size_boundary`; `xtask/src/decisions.rs` (item 6):
 `the_base_is_clean`, `each_problem_alone`, `a_number_in_both_folders`,
+`a_number_twice_in_one_folder`, `moved_is_the_twelve_adrs_and_the_spec_lists_them`,
 `a_missing_index_or_principles_file`, `a_later_process_adr_needs_only_its_own_index`,
 `only_numbered_adrs_directly_in_a_folder_are_records`, `references_and_ids`;
 `xtask/src/ci_linux.rs`'s order tests include the step.

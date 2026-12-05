@@ -10,7 +10,7 @@ session's output, whichever kind the ADR decides.
 **One number sequence** across both folders: a new ADR takes the number after the highest in
 either folder or in an open PR. The ADRs below up to 0028 were in `docs/adr/` until ADR 0029
 moved them; records keep that path, and docs/adr/README.md maps it here. A new process ADR
-gets its row here only.
+gets its row here, and one in docs/adr/README.md too only when it also constrains the product.
 
 | ADR | Kind | File and title |
 |---|---|---|
@@ -27,3 +27,11 @@ gets its row here only.
 | 0027 | process | [0027-product-and-ops-capacity-split.md](0027-product-and-ops-capacity-split.md): Step 10 splits worker capacity 3 product : 1 Ops, takes the exit path first, and ops security has its own track |
 | 0028 | process | [0028-a-session-loads-only-its-own-instructions.md](0028-a-session-loads-only-its-own-instructions.md): A session loads the instructions for its own session type, not every session's |
 | 0029 | process | [0029-decisions-are-filed-by-kind.md](0029-decisions-are-filed-by-kind.md): Decisions are filed by the kind of what they constrain: product or process |
+
+## Product ADRs that also constrain the process
+
+A product ADR (in docs/adr/) that also constrains the process gets a row here, so both sides
+see it (ADR 0029 clause 1). None yet.
+
+| ADR | Kind | Path |
+|---|---|---|

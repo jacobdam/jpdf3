@@ -266,7 +266,9 @@ the highest in either file or in an open PR (P18).
   an open PR (no file keeps a list of those: look at the open PRs). Each folder's `README.md`
   lists its ADRs, and `docs/adr/README.md` lists the process ADRs ADR 0029 moved out of it, by
   their `ops/adr/` path, so a record's old `docs/adr/` path resolves there; a later process ADR
-  is listed only in `ops/adr/README.md`, so its PR changes no product-area file. A live file names an ADR, a folder's `_`-file or index,
+  that constrains only the process is listed only in `ops/adr/README.md`, so its PR changes no
+  product-area file, and one that constrains both kinds also gets a row in the other folder's
+  cross-kind table. A live file names an ADR, a folder's `_`-file or index,
   or a principle (`<file> P<n>`) in the home that holds it; records (P17's list, numbered ADRs
   in both folders included) keep the paths they were written with.
 - **Decided in:** ADR 0029.

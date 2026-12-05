@@ -23,8 +23,8 @@ const MOVED: [&str; 12] = [
     "0001", "0009", "0010", "0011", "0012", "0014", "0015", "0018", "0019", "0020", "0027", "0028",
 ];
 
-/// The folder and number of a numbered ADR path: `NNNN-<rest>.md` directly under one of the
-/// two folders, `<rest>` not empty. `instructions::record` uses it, so both checks agree on
+/// The folder and number of a numbered ADR path: a name of four digits, a hyphen and at least
+/// one more character, ending `.md` (`0030-.md` counts), directly under one of the two folders. `instructions::record` uses it, so both checks agree on
 /// which files are ADR records.
 pub fn numbered_adr(path: &str) -> Option<(&'static str, &str)> {
     let folder = FOLDERS.into_iter().find(|f| path.starts_with(f))?;
@@ -347,6 +347,45 @@ mod tests {
                 "@o/0001-b.md: ADR 0001 is also in @d/ (one number sequence across both folders, ADR 0029 clause 3)"
             )]
         );
+    }
+
+    #[test]
+    fn a_number_twice_in_one_folder() {
+        // R2.2 of PR #832: the same number twice in one folder is reported, once (0030: not a
+        // moved number, so the product index needn't list it).
+        let mut f = base();
+        f.insert(s("@o/0030-c.md"), "# 30".to_owned());
+        f.insert(s("@o/0030-d.md"), "# dup".to_owned());
+        f.insert(
+            s("@o/README.md"),
+            "0001-b.md\n0030-c.md\n0030-d.md\n".to_owned(),
+        );
+        assert_eq!(
+            check(&f, record),
+            [s(
+                "@o/0030-d.md: ADR 0030 is also in @o/ (one number sequence across both folders, ADR 0029 clause 3)"
+            )]
+        );
+    }
+
+    #[test]
+    fn moved_is_the_twelve_adrs_and_the_spec_lists_them() {
+        // R2.4 of PR #832: MOVED is the twelve process ADRs ADR 0029 moved, kept in step with
+        // the spec's item 6 list.
+        assert_eq!(
+            MOVED.map(|n| n.parse::<u32>().unwrap_or(0)),
+            [1, 9, 10, 11, 12, 14, 15, 18, 19, 20, 27, 28]
+        );
+        let spec = include_str!("../../specs/tooling/check-instructions.md");
+        let list = MOVED.join(", ");
+        let at = spec.find("(0001, 0009,").unwrap_or(0);
+        let flat: String = spec
+            .get(at..)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(flat.starts_with(&format!("({list})")), "{flat:.120}");
     }
 
     #[test]

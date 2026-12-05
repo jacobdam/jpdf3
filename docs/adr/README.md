@@ -31,7 +31,8 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 
 A record written before ADR 0029 (a journal, a retro, an audit, an older ADR) may name one of
 these as `docs/adr/<file>`: the file is now at the path below, under the same name. Later
-process ADRs are listed only in [ops/adr/README.md](../../ops/adr/README.md).
+process ADRs are listed in [ops/adr/README.md](../../ops/adr/README.md), and here too (below)
+only when they also constrain the product.
 
 | ADR | Kind | Path |
 |---|---|---|
@@ -47,3 +48,12 @@ process ADRs are listed only in [ops/adr/README.md](../../ops/adr/README.md).
 | 0020 | process | [ops/adr/0020-owner-feed-session.md](../../ops/adr/0020-owner-feed-session.md) |
 | 0027 | process | [ops/adr/0027-product-and-ops-capacity-split.md](../../ops/adr/0027-product-and-ops-capacity-split.md) |
 | 0028 | process | [ops/adr/0028-a-session-loads-only-its-own-instructions.md](../../ops/adr/0028-a-session-loads-only-its-own-instructions.md) |
+
+## Later process ADRs that also constrain the product
+
+A process ADR filed after ADR 0029 that also constrains the product gets a row here, so both
+sides see it (ADR 0029 clause 1); one that constrains only the process is listed only in
+ops/adr/README.md. None yet.
+
+| ADR | Kind | Path |
+|---|---|---|
