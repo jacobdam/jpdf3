@@ -31,7 +31,8 @@ type with this table (ADR 0028, Verification, "Cost moves").
   arguments is the file or ends in `/<file>`. One tool_use counts once per file it reads; subagent
   tool_uses count. ops/TICK.md is also the session's prompt, so its column counts reads beyond the
   prompt. `grep`, `tail` and other programs are not counted.
-- **Percentiles:** median as usual; p90 by linear interpolation between the closest ranks.
+- **Percentiles:** median as usual; p90 by linear interpolation between the closest ranks. Token
+  medians and p90s are rounded to whole tokens, half to even; other medians keep their .5.
 - **Left out (86 of 285):**
   - 74 with no `picks.tsv` line in their run: 59 started before the pick log's first line
     (2026-11-28 09:57:03 UTC) and 15 later sessions logged no pick, so no type can be matched.
@@ -62,8 +63,8 @@ Reads, as "read by (share), median count":
 | worker | 27/104 (26%), 0 | 11/104 (11%), 0 | 5/104 (5%), 0 | 2/104 (2%), 0 | 85/104 (82%), 1 |
 | design-technical | 3/7 (43%), 0 | 0/7 (0%), 0 | 1/7 (14%), 0 | 1/7 (14%), 0 | 7/7 (100%), 2 |
 | design | – | – | – | – | – |
-| planner | 3/4 (75%), 2.5 | 0/4 (0%), 0 | 0/4 (0%), 0 | 1/4 (25%), 0 | 4/4 (100%), 1 |
-| audit | 2/2 (100%), 5.5 | 0/2 (0%), 0 | 0/2 (0%), 0 | 0/2 (0%), 0 | 2/2 (100%), 2 |
+| planner | 3/4 (75%), 1.5 | 0/4 (0%), 0 | 0/4 (0%), 0 | 1/4 (25%), 0 | 4/4 (100%), 1 |
+| audit | 2/2 (100%), 2 | 0/2 (0%), 0 | 0/2 (0%), 0 | 0/2 (0%), 0 | 2/2 (100%), 2 |
 | retro | 2/3 (67%), 1 | 0/3 (0%), 0 | 0/3 (0%), 0 | 0/3 (0%), 0 | 3/3 (100%), 1 |
 | owner-feed | 0/4 (0%), 0 | 0/4 (0%), 0 | 0/4 (0%), 0 | 0/4 (0%), 0 | 4/4 (100%), 1 |
 | idle | 0/59 (0%), 0 | 0/59 (0%), 0 | 0/59 (0%), 0 | 0/59 (0%), 0 | 0/59 (0%), 0 |
