@@ -404,3 +404,32 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   same PR; a sentence about what cargo or rustc does states only what the fixture or a command
   recorded in the PR reproduced.
 - **Paths:** `tools/arlington/tests/`, `specs/tooling/arlington.md`.
+
+## P14. A tolerance accepts a closed set, measured against the engines on all its neighbors
+- **Invariant:** every tolerance (P11) added or changed after ADR 0025 states its accepted
+  inputs as an exact pattern, and within its neighborhood (every input that differs from an
+  accepted shape in the places the rule reads, up to the rule's look-ahead plus one, over one
+  value of each class that either reference engine or the rule distinguishes, the classes
+  found by sweeping all 256 byte values, or ADR 0025's value list, at each place) the reader
+  accepts exactly the inputs on which the engines agree, with their reading, plus a split
+  input only where ADR 0025 point 3's framing exception picks one engine's reading, with that
+  engine's reading. The engines' readings come from a committed script and its committed
+  output, with the engine versions. Only the tolerances ADR 0025's Requirements on future
+  callers 1 exempts by name (those on main at its merge, ADR 0021 point 7's list, PR #756's
+  item 5 and PR #740's reading) keep their rows without one, until a change to their
+  pattern.
+- **Decided in:** ADR 0025.
+- **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
+  start). Then: per tolerance, a table-driven test that reads the committed engine output and
+  checks every neighborhood input (measurement). That a new tolerance has one is reviewer
+  vigilance.
+- **Reviewers check:** a lenient read states its pattern exactly, with no "any X" that the
+  table doesn't cover; its byte classes come from the 256-value sweep through both engines,
+  not from ISO 32000-2's tables; the neighborhood enumerates one value of each class at each
+  place up to the look-ahead plus one, with each terminator class and the unbounded parts
+  repeated; the table is the committed script's output (rerun it on a few inputs); the test
+  takes expected outcomes from the table, not from the pattern; a split input is accepted only
+  under ADR 0025 point 3's exception, naming the engine whose reading it takes.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
+  `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
