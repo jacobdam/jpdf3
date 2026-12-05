@@ -15,7 +15,7 @@ replaces the `legacy` exit, and reads the `Session:` records of ADR 0011 §3. Ta
 (#275) adds step 6 (Design: technical) and takes `needs-design` PRs out of step 3. Task 2 part 1 (#244) adds step 8's Planner triggers (a milestone with no plan, 7
 days without a Planner run) and widens `records.txt` to 7 days. Task 2 part 2 (#288) adds the
 work-mix budget of ADR 0011 §3: step 8's third term and step 10's product-first order. Task 6
-part 1 (#249) adds step 8's Design: product terms (ops/TICK.md §10) after the Planner's. Task 3
+part 1 (#249) adds step 8's Design: product terms (ops/tick/design-product.md) after the Planner's. Task 3
 part 3 (#314) adds step 3's third term: an own design PR past its 24-hour window (ADR 0011 §7),
 which TICK §1 checked by hand before. #373 counts that term's `ai-review` success from the
 triage comment it links, so a record-only update doesn't restart the window. #372 adds the
@@ -36,7 +36,7 @@ unrouted owner comment on the same PR. #711 (#668 ask 2) adds `cargo xtask next-
 --outcome noop`, which runs no scheduler and appends the pick log's outcome line
 (Persistence) for a session that changed nothing. #526 (part 2 of 3 of #508) adds step 8's
 close term: an empty current milestone makes the Planner due for each stage of its close
-(ops/TICK.md §9 step 4), even after the day's Planner runs, once per event that can move a
+(ops/tick/planner.md step 4), even after the day's Planner runs, once per event that can move a
 stage. ADR 0027 task 4 (#807) replaces step 10's order with the capacity split: the *work
 records* (owner sessions included) classed by their issue's `area:` kind, the split read from
 `[capacity]` in `ops/areas.toml`, the override, the product queue (`exit-path` first) and the Ops
@@ -47,7 +47,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
     `planner`, `planner new-issues` or `idle`.
     Its first word is the session type: `worker`, `design-technical`, `audit`, `retro`,
-    `planner`, `design` (Design: product, TICK §10), or `idle` (no session: exit at once).
+    `planner`, `design` (Design: product, ops/tick/design-product.md), or `idle` (no session: exit at once).
     Steps and references:
 
     | Step | TICK rule | First line |
@@ -57,7 +57,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
     | 4 | d | `worker crash-security #N` |
     | 5 | e, f | `worker flaky #N`, `worker nightly #N`, `worker leftover-worktree <branch>` |
-    | 6 | (§2 step 6, TICK §8) | `design-technical needs-design #N` (a PR), `design-technical design-issue #N` |
+    | 6 | (§2 step 6, ops/tick/design-technical.md) | `design-technical needs-design #N` (a PR), `design-technical design-issue #N` |
     | 7 | g, h | `audit due`, `retro due` (the reason is on the `Rule:` line) |
     | 8 | j, k | `planner due` (the reason is on the `Rule:` line), then `design product v1`, `design product v1 #N`, `design product #N` |
     | 10 | i | `worker ready #N` |
@@ -72,7 +72,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
     retro that step 7 didn't pick because its PR is open, and a due Design: product term that
     step 8 didn't pick for the same reason; on an `idle` pick, the issues *waiting* for a Planner
     run (step 11); on a `planner`, `planner due` or `planner new-issues`
-    pick, last, the work-mix reading, which the Planner copies into `ops/QUEUE.md`, TICK §9).
+    pick, last, the work-mix reading, which the Planner copies into `ops/QUEUE.md`, ops/tick/planner.md).
 - **Inputs.** It runs only read commands from the current directory (the main checkout or a
   worktree; its one write is the pick log, Persistence). Each
   has a file name; `--from DIR` reads that file from `DIR` instead and runs no command, so every
@@ -118,7 +118,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
       more Planner run that day, never a stopped scheduler. The refs are what the
       session's last `git fetch` brought (TICK §1); a ref that doesn't exist (a PR branch pushed
       after that fetch) is a failed command, exit 2.
-  16. `queue.md`: `ops/QUEUE.md` on origin/main (the Planner's plan, TICK §9). Live:
+  16. `queue.md`: `ops/QUEUE.md` on origin/main (the Planner's plan, ops/tick/planner.md). Live:
       `git ls-tree --full-tree refs/remotes/origin/main -- ops/QUEUE.md`; a failed command is
       exit 2. When it lists a regular file (`100644 blob <id>\tops/QUEUE.md`),
       `git cat-file blob <id>`. Optional, like `judge-alarm-since`: no such file on main, or a
@@ -194,15 +194,15 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
     shared account).
   - *Skip labels:* `owner-todo` (the owner's turn), `blocked`, `deferred`. A `deferred`
     issue carries an `Undefer when:` condition in the comment that set the label, and the
-    Planner lifts it when the condition holds (ops/TICK.md §5 and §9 step 1a, #461); the
+    Planner lifts it when the condition holds (ops/tick/record.md and ops/tick/planner.md step 1a, #461); the
     scheduler doesn't read the condition and keeps skipping the label until it is removed.
   - *Agent PRs:* the entries of `prs.json` whose body is tagged. `--author @me` is the shared
     account, so untagged PRs there are the owner's and are ignored everywhere below.
   - *Linked issue* of a PR: the first `Closes #N` in its body with digits after the `#` (a
-    quoted `Closes #<issue>` is skipped; TICK §3 step 4).
+    quoted `Closes #<issue>` is skipped; ops/tick/worker.md step 4).
   - *In flight:* an issue is in flight when an open agent PR links it.
   - *Needs design:* an open agent PR labeled `needs-design` (exact name): escalated to a
-    design session (TICK §4 step 6). It is a draft with `ai-review` failure on purpose, so it is
+    design session (ops/tick/review.md step 6). It is a draft with `ai-review` failure on purpose, so it is
     failing too; step 6 picks it, never step 3.
   - *Work record* (ADR 0027 clause 2, #807): a `records.txt` line whose text after
     `- Session: `, split on whitespace, is exactly three words: the first `worker` or `qc`, the
@@ -353,7 +353,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        an item whose session ended "waiting on owner" (TICK §0: it adds `owner-todo`, or
        `blocked`) waits for the owner instead of being picked by every session (#510's 25
        records-only PRs on 2026-11-29). A label already on the subject when the item was picked
-       up (a design PR's window `owner-todo`, TICK §8 step 5; an answered Design question's)
+       up (a design PR's window `owner-todo`, ops/tick/design-technical.md step 5; an answered Design question's)
        parks nothing until it is added again. Each parked comment at or after the floor, other
        than an approval step 3 takes, gets a `Notes:` line `owner item <url> left out of rule a:
        #<s> was labeled <label> at <time>, after the item and its picked up reply, with no owner
@@ -379,10 +379,10 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        item is 10 minutes old or the oldest 60 (ADR 0020 step 1.3)`, and beyond 25 one line
        `owner feed: <k> more unrouted owner items wait for the quiet period too`; an item on a route that is not picked anyway (a skip
        label, a linking PR, a green or parked PR route) waits so too. Rule: `a (the owner feed:
-       leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK
-       §11)`. Load: the unrouted owner issues' URLs (`https://github.com/jacobdam/jpdf3/issues/<n>`,
+       leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3;
+       ops/tick/owner-feed.md)`. Load: the unrouted owner issues' URLs (`https://github.com/jacobdam/jpdf3/issues/<n>`,
        lowest number first: no time, so none is newer), then the unrouted comments' URLs in
-       the order above, never a review body, at most 25 in all, then `ops/TICK.md §11 (the
+       the order above, never a review body, at most 25 in all, then `ops/tick/owner-feed.md (the
        owner feed session)`; beyond 25, the note `owner feed: <k> more unrouted owner items
        wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)`. The pick
        names no single item, so it has no state and the repeat-pick alarm never applies to it
@@ -487,7 +487,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        with `/hold` or `/release` and doesn't contain the tag, both ignoring case (Actions'
        `startsWith` and `contains` do; ASCII case here). The workflow then holds when the body
        starts with `/hold` exactly and releases otherwise, so `/Hold` or `/RELEASE` is a
-       release. TICK §5: nothing moves until
+       release. ops/tick/record.md: nothing moves until
        `/release`, so a session picked for it could do nothing, and every later session would
        get the same pick (#295). The brief notes each held open agent PR
        (`PR #N is on the owner's /hold (no /release after it): step 3 doesn't pick it`), lowest
@@ -504,8 +504,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        both notes;
      - an open issue labeled `bug` whose title starts with `next-session: `, with no skip
        label and not in flight;
-     - an open agent PR labeled `design` (exact name: a design ADR PR, TICK §8 step 5, or a
-       later `docs/PRODUCT.md` change, TICK §10 step 6; v1 never carries it) whose 24-hour
+     - an open agent PR labeled `design` (exact name: a design ADR PR, ops/tick/design-technical.md step 5, or a
+       later `docs/PRODUCT.md` change, ops/tick/design-product.md step 6; v1 never carries it) whose 24-hour
        window has passed (ADR 0011 §7, #314): not a draft (`isDraft` false), auto-merge off
        (`autoMergeRequest` null), not failing (so `ai-review` success is on its head and it has
        no conflict), not held, not on an `owner/` branch, and with no skip label on the PR. Its
@@ -536,7 +536,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        auto-merge, remove owner-todo from its issue)`, or for an approval that counts `c (own
        design PR approved by the owner's /approve, ADR 0011 §7: enable auto-merge, remove
        owner-todo from its issue)`; the brief loads `gh pr view N --comments`,
-       the linked issue (when there is a `Closes` link) and `ops/TICK.md §8 step 5`.
+       the linked issue (when there is a `Closes` link) and `ops/tick/design-technical.md step 5`, then `ops/tick/record.md`.
 
        The order follows ADR 0011 §2 step 3: a failing PR first (a design PR whose CI fails is
        fixed there when its issue has no skip label), then the scheduler's own bug (a broken
@@ -569,21 +569,21 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      number first → `worker nightly #N`; the brief loads the issue and
      `specs/tooling/nightly.md item 16`. Flaky comes first (it has the 5-session deadline); a
      `crash` finding is step 4's. A finding's milestone doesn't hold it back: to postpone one,
-     label it `deferred` with an `Undefer when:` line (TICK §5), not a later milestone. Ratchet regressions show up as a red judge on main (step 2).
-  6. **Design: technical** (ADR 0011 §2 step 6, TICK §8; #275), in this order:
+     label it `deferred` with an `Undefer when:` line (ops/tick/record.md), not a later milestone. Ratchet regressions show up as a red judge on main (step 2).
+  6. **Design: technical** (ADR 0011 §2 step 6, ops/tick/design-technical.md; #275), in this order:
      - a PR that needs design, where neither the PR nor its linked issue carries a skip label,
        not held and not on an `owner/` branch (as in step 3: nothing moves until `/release`,
-       TICK §5). Lowest number first → `design-technical needs-design #N`. The brief loads the
+       ops/tick/record.md). Lowest number first → `design-technical needs-design #N`. The brief loads the
        PR's comments (its ledger), its linked issue and the search for earlier PRs closing it
-       (their ledgers, TICK §8 step 2), then the design files below; a PR without a `Closes`
+       (their ledgers, ops/tick/design-technical.md step 2), then the design files below; a PR without a `Closes`
        link gets no issue lines;
      - an open issue labeled `design` and `ready` (exact names) with no skip label and not in
        flight. Any milestone, none included (design queue items are filed by audits, the owner or
-       other sessions, ADR 0011 §1), and `in-progress` doesn't stop it (TICK §8 step 1 resumes
+       other sessions, ADR 0011 §1), and `in-progress` doesn't stop it (ops/tick/design-technical.md step 1 resumes
        a design session that died). Lowest number first → `design-technical design-issue #N`.
        The brief loads the issue, then the design files.
 
-     The design files, in order: `ops/TICK.md §8`, `specs/tooling/design-technical.md`,
+     The design files, in order: `ops/tick/design-technical.md`, `specs/tooling/design-technical.md`,
      `docs/PRINCIPLES.md`, `docs/adr/_TEMPLATE-design.md`,
      `docs/adr/0010-review-rounds-converge.md`, `docs/adr/0011-session-types-and-scheduler.md §5`.
      Not in this part: the third term of ADR 0011 §2 step 6 (an area over its threshold, task 4,
@@ -624,7 +624,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        its term until it merges or closes, and each run's brief notes it
        (`audit due (<why>) but PR #N is open for it: not picked`, lowest PR number), and the
        scheduler goes on: a retro due after an audit in flight is picked. The label is the
-       signal, so the audit or retro issue must carry it (TICK §6, §7); one without it is not
+       signal, so the audit or retro issue must carry it (ops/tick/audit.md, ops/tick/retro.md); one without it is not
        seen, and the term is picked as before.
      Rule h's other incidents need no term of their own: main red for 3 sessions ends in a
      revert (rule b), and a gate that passes gets its milestone tag (rule j).
@@ -642,7 +642,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        `now`; a later day doesn't count).
      - *the work mix is below the budget* (#288).
 
-     - *the milestone is closing* (#526; TICK §9 step 4), the one term that holds even when
+     - *the milestone is closing* (#526; ops/tick/planner.md step 4), the one term that holds even when
        the Planner ran today: the current milestone `<M>` has no open issue (no `issues.json`
        entry whose milestone title is `<M>`), and an *event* that can move a stage of its close
        happened after the newest Planner record. An event is *covered* when a `records.txt`
@@ -659,7 +659,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        with that title and a tagged body is passed over, whatever its number. Without one, the events are: an
        `all-issues.json` entry in `<M>` closed (its `closedAt`), a finished nightly (a
        `runs.json` run with status `completed` and event `schedule` or `workflow_dispatch`, at
-       its `updatedAt`: the run the checklist may have started, TICK §9 step 4 (a)), and the
+       its `updatedAt`: the run the checklist may have started, ops/tick/planner.md step 4 (a)), and the
        newest `main-log.txt` commit with a file line whose path is exactly
        `docs/milestones/<m>.md` (`<m>` the title in ASCII lower case; at its commit time: the
        checklist's PR merged, so the notice is due, case 3). With the notice, the *owner
@@ -669,7 +669,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        keeps list order, the later newest). A `/hold` *stands* when it is the newest of the
        `/hold` and `/release` commands. The one event is then: the newest command, when it is
        an `/approve` and no `/hold` stands (at its `createdAt`); otherwise, with no standing
-       `/hold` and a milestone other than `M4` (TICK §9 step 4: M4 closes only on
+       `/hold` and a milestone other than `M4` (ops/tick/planner.md step 4: M4 closes only on
        `/approve`), the window's end, 24 hours after the later of the notice's `createdAt` and
        the newest `/release`, once `now` is at or past it. A standing `/hold`, or an `M4`
        notice without a counting `/approve`, has no event: nothing is picked until the owner
@@ -684,7 +684,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      milestone <M>`, `no Session: planner record is dated in the last 7 UTC days`, `the work mix
      is below 70%: <c> of the last 20 sessions on milestone work` (these three only when no
      Planner record is dated today), and the close term's: `the current milestone <M> has no
-     open issue and no close notice, and <event>, after the newest Planner record (TICK §9 step
+     open issue and no close notice, and <event>, after the newest Planner record (ops/tick/planner.md step
      4)`, with `<event>` one of `#<N> closed at <time>`, `nightly run <id> finished at <time>`
      or `docs/milestones/<m>.md changed on main at <time> (<sha7>)` (the newest; on a tie the
      first in that order), or `the owner's /approve of <time> on close notice #<N> counts, …`
@@ -692,12 +692,12 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      With the close term the `Load:` list adds `docs/milestones/_TEMPLATE.md` and, with a
      notice, `gh issue view <N> --comments`.
 
-     **Design: product** (rule k; ADR 0011 §1, TICK §10), when the Planner term didn't pick:
+     **Design: product** (rule k; ADR 0011 §1, ops/tick/design-product.md), when the Planner term didn't pick:
      - *v1:* `docs/PRODUCT.md` is not on origin/main. v1's issues are the open ones labeled
-       `design-product` and not `ready` (ready ones are gap issues for after v1, TICK §10 step
+       `design-product` and not `ready` (ready ones are gap issues for after v1, ops/tick/design-product.md step
        3). None → `design product v1` (the session files one). Else, when any of them has a
        skip label or an open dependency (step 10's `Depends on:` test; an escalated v1 waiting
-       on its design ADR, TICK §8 output 2) → nothing, and the brief notes `Design: product due
+       on its design ADR, ops/tick/design-technical.md output 2) → nothing, and the brief notes `Design: product due
        (<why>) but an open design-product issue without ready has a skip label or an open
        dependency: not picked` (unless a product PR is open: then the slot rule's note below);
        else `design product v1 #N`, the lowest. Whether the file is there comes from `main-log.txt`
@@ -708,7 +708,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
      - *a product issue:* the file is on origin/main, and an open issue is labeled
        `design-product` and `ready`, with no skip label and its dependencies closed (step 10's
        `Depends on:` test), in any milestone or none (product decisions aren't milestone work;
-       such issues are filed `ready`, TICK §9's opening, so no Planner run is needed) →
+       such issues are filed `ready`, ops/tick/planner.md's opening, so no Planner run is needed) →
        `design product #N`, lowest number first. An in-flight one needs no filter of its own:
        the PR linking it trips the slot rule below. While the file is missing, only v1 is
        picked;
@@ -764,7 +764,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
       after `- Session: ` has `planner` as its first whitespace-separated word (case matters;
       `planner due` and `planner new-issues` count, `planners` and `Planner` don't). Each path
       counts once, however many lines or refs list it. With none: `planner`, a Planner session
-      (TICK §9), whose record says `- Session: planner`. With one or more (the Planner ran
+      (ops/tick/planner.md), whose record says `- Session: planner`. With one or more (the Planner ran
       today):
       - **`planner new-issues`** when fewer than 3 such files exist and at least one issue is
         *new*: in `issues.json` (open), its milestone the current milestone (step 10's, exact
@@ -870,7 +870,7 @@ after the pick's other lines (no list reordered). ops/TICK.md, the prompt, is ne
 
 ## Persistence
 The session copies the first line into its journal entry as
-`- Session: <first line>` (TICK §5), which step 11 reads back on later runs.
+`- Session: <first line>` (ops/tick/record.md), which step 11 reads back on later runs.
 
 **Pick log** (ADR 0018 task 2, #481). Each live run (no `--from`, no `--outcome`) appends one
 line to
@@ -907,7 +907,7 @@ before the alarm. `--from` writes nothing. `cargo xtask status` writes nothing.
 whose time falls in its window.
 
 **Outcome line** (#711, the owner's #668 ask 2). A session that changed nothing writes no
-journal (ops/TICK.md §5), so its pick line alone looks like a session that died midway.
+journal (ops/tick/record.md), so its pick line alone looks like a session that died midway.
 Before it exits it runs `cargo xtask next-session --outcome noop` (from the main checkout or
 a worktree; exactly those two arguments, any other `--outcome` word or an extra argument is a
 usage error, exit 1, and `cargo xtask status` takes no `--outcome`). That runs no scheduler
@@ -964,7 +964,7 @@ never 2 (no command ran).
   then sees the reply and exits under rule a. No owner issue has 100 comments today. The same
   cap applies to `holds.json`: a `/hold` or `/release` after a PR's 100th comment is missed,
   and step 3 judges the PR by the earlier commands (a missed `/hold` picks it as before #295;
-  the session then sees the hold and does nothing, TICK §5). No open PR has 100 comments
+  the session then sees the hold and does nothing, ops/tick/record.md). No open PR has 100 comments
   today.
 - The design window (#314): `design-ready.json` reads every timeline page of each open agent
   design PR (one `gh api` call each; one or two such PRs at a time), so no ready event is
@@ -979,7 +979,7 @@ never 2 (no command ran).
   comment is missed (the window runs its 24 hours: the safe side), but a `/hold` or
   `/release` after the 100th that follows an earlier approval is missed too, so that approval
   still counts (#372); the owner's `/hold` itself still drafts the PR through the workflow, so
-  GitHub can't merge it, and the session sees the hold (TICK §5). No open PR has 100 comments
+  GitHub can't merge it, and the session sees the hold (ops/tick/record.md). No open PR has 100 comments
   today.
 - Blocked issues: only issues that still carry `blocked` when the scheduler runs are listed
   (`--label blocked`), so an issue labeled and unlabeled between two retros is missed; listing
@@ -1032,7 +1032,7 @@ never 2 (no command ran).
   move. Not events: an issue moved out of the milestone (no time in any input; the Planner's
   own moves happen in a run that reaches step 4 anyway, and step 11's daily run covers a move
   by another session), a milestone the owner asked to close only on `/approve` in a comment
-  (TICK §9 step 4; only `M4` is known here: its window's end picks one Planner run, which
+  (ops/tick/planner.md step 4; only `M4` is known here: its window's end picks one Planner run, which
   reads the ask and leaves the notice), and a nightly older than `runs.json`'s 20 newest runs.
   `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
   missed, which costs at most the wait for step 11's daily run.
@@ -1040,7 +1040,7 @@ never 2 (no command ran).
   100) never makes the term hold, whatever its window or commands: a notice spammed that far
   waits for the owner (it carries `owner-todo`), who closes it and asks for a new one; the
   Planner, before it tags, reads the notice's comments in one 100-per-page request and stops
-  when it returns 100 (TICK §9 step 4).
+  when it returns 100 (ops/tick/planner.md step 4).
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
   feed comment and in practice one or two a run (an owner item on an issue labeled
   `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
@@ -1179,7 +1179,7 @@ never 2 (no command ran).
 - **Design: product.** Its terms read the agent account's labels and main's history, so a
   session can hold them off (an open PR linking a `design-product` issue) or call one up (the
   label): the same exposure as step 7's slot rule. Nothing here is a mechanical merge gate:
-  under TICK §10 step 6, v1 merges only after an untagged owner comment approves it, and a
+  under ops/tick/design-product.md step 6, v1 merges only after an untagged owner comment approves it, and a
   later `docs/PRODUCT.md` change merges after a 24-hour window unless the owner `/hold`s it,
   so a forged `design product #N` pick can lead to a merged change the owner didn't stop in
   time, as a design ADR PR can (ADR 0011 §7).
@@ -1193,7 +1193,7 @@ never 2 (no command ran).
   start its own window early, as it could under TICK §1's by-hand check: the owner still gets
   24 hours from the PR marked ready and from any `/release`. Since #373 the success counts from
   the triage comment it links, so a session that re-posts a success after a non-record push
-  while linking the old triage comment (TICK §4 allows the old link only after a record-only
+  while linking the old triage comment (ops/tick/review.md allows the old link only after a record-only
   update) would keep the old start; the PR then merges content the owner's window didn't
   cover. Only the agent account can post the status or a tagged `jacobdam` comment, a stranger's
   comment never counts (author check), and a link that names no triage comment of this PR falls
@@ -1235,7 +1235,7 @@ never 2 (no command ran).
   it, so outsider text can delay a close but never start one (PR #785) (before #774 a stranger's tagged, lower-numbered issue
   became the notice: its window, never held, replaced the owner's). The shared account can write a notice or a command (as it can any
   record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
-  and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
+  and the window itself (ops/tick/planner.md step 4) before it tags or closes anything. Issue titles and
   bodies are compared, never printed; the reason prints numbers and times only.
 - **Session records are self-reported** (ADR 0011 §3). Any session (or anyone who can push a
   branch with a tagged open PR) can write a `- Session: planner` line dated today and turn the
@@ -1317,7 +1317,7 @@ never 2 (no command ran).
     fixture listed newer first), and `HH` = 24 accepted (it reads past the day's end, so no
     issue created by `now` is new, as for a name without a time). What the tests can't see:
     the live `createdAt` field (checked by hand on the live command, see the PR), and whether
-    the Planner readies the issue (TICK §9 step 2).
+    the Planner readies the issue (ops/tick/planner.md step 2).
   - Labels and `Depends on:` lines are written by the agent account, so a session can move work
     up or down the queue by editing them (ADR 0011 Consequences); the journal shows the pick.
 

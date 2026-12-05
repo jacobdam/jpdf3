@@ -1,4 +1,4 @@
-//! Step 8's close term (#526, part 2 of 3 of #508; ops/TICK.md §9 step 4;
+//! Step 8's close term (#526, part 2 of 3 of #508; ops/tick/planner.md step 4;
 //! specs/tooling/next-session.md, step 8). When the current milestone has no open issue, the
 //! milestone close runs in stages, each a Planner session: the pre-close checklist (which may
 //! start a nightly and stop until it finishes), the owner close notice once the checklist's PR
@@ -22,14 +22,14 @@ use super::{
 };
 use jpdf_testgen::json::Value;
 
-/// The notice's window (TICK §9 step 4), in seconds.
+/// The notice's window (ops/tick/planner.md step 4), in seconds.
 const NOTICE_WINDOW: i64 = 86_400;
-/// Milestones that close only on the owner's `/approve` (TICK §9 step 4: M4, the owner
+/// Milestones that close only on the owner's `/approve` (ops/tick/planner.md step 4: M4, the owner
 /// preview, PLAN §8). A milestone the owner adds by a comment is not read here: its window's
 /// end picks one Planner run, which reads the comment and leaves the notice (Limits).
 const APPROVAL_ONLY: [&str; 1] = ["M4"];
 
-/// The title of the owner close notice for milestone `m` (TICK §9 step 4).
+/// The title of the owner close notice for milestone `m` (ops/tick/planner.md step 4).
 fn notice_title(m: &str) -> String {
     format!("Milestone {m} close: pre-close checklist")
 }
@@ -82,7 +82,7 @@ pub(super) fn closes(text_: &str) -> Result<Vec<Closed>, String> {
 }
 
 /// The finished nightlies of `runs.json`: `(databaseId, updatedAt)` of each completed run with
-/// event `schedule` or `workflow_dispatch` (the runs TICK §9 step 4 (a) reads the gate from);
+/// event `schedule` or `workflow_dispatch` (the runs ops/tick/planner.md step 4 (a) reads the gate from);
 /// such a run needs a valid `updatedAt`, other runs none.
 pub(super) fn nightlies(text_: &str) -> Result<Vec<(u64, i64)>, String> {
     let what = "runs.json";
@@ -109,7 +109,7 @@ enum Cmd {
     Release,
 }
 
-/// An owner command (TICK §9 step 4): a body starting with `/approve`, `/hold` or `/release`
+/// An owner command (ops/tick/planner.md step 4): a body starting with `/approve`, `/hold` or `/release`
 /// in any ASCII case, then ASCII whitespace or the end. Such a body is never tagged.
 fn command(body: &str) -> Option<Cmd> {
     let lower = body.to_ascii_lowercase();
@@ -311,7 +311,7 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
         return Ok(None);
     }
     Ok(Some((
-        format!("{why}, after the newest Planner record (TICK §9 step 4)"),
+        format!("{why}, after the newest Planner record (ops/tick/planner.md step 4)"),
         notice.map(|n| n.number),
     )))
 }

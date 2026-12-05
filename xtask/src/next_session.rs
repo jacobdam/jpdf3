@@ -32,16 +32,16 @@ const MAX_LOG_PICK: usize = 512;
 const SKIP_LABELS: [&str; 3] = ["owner-todo", "blocked", "deferred"];
 /// The head-branch prefix of the owner's own protected changes (AUTOMATION.md §6.1, #298).
 const OWNER_BRANCH: &str = "owner/";
-/// The label of a PR escalated to a Design: technical session (ops/TICK.md §4 step 6, §8).
+/// The label of a PR escalated to a Design: technical session (ops/tick/review.md step 6, ops/tick/design-technical.md).
 const NEEDS_DESIGN: &str = "needs-design";
-/// The PR label of a design ADR PR and of a later `docs/PRODUCT.md` change (TICK §8 step 5,
+/// The PR label of a design ADR PR and of a later `docs/PRODUCT.md` change (ops/tick/design-technical.md step 5,
 /// §10 step 6): it merges after a 24-hour window unless the owner holds it (ADR 0011 §7).
 const DESIGN_LABEL: &str = "design";
 /// The 24-hour window (ADR 0011 §7), in seconds.
 const DESIGN_WINDOW: i64 = 86_400;
 /// The timeline event of a draft PR marked ready.
 const READY_EVENT: &str = "ready_for_review";
-/// How a review triage comment starts (ops/TICK.md §4 step 4). An `ai-review` success whose
+/// How a review triage comment starts (ops/tick/review.md step 4). An `ai-review` success whose
 /// `targetUrl` names such a comment on the same PR starts the design window at that comment's
 /// time, so a success re-posted after a record-only update keeps the window (#373).
 const TRIAGE_HEAD: &str = "🤖 jpdf-agent **AI review triage";
@@ -64,7 +64,7 @@ const RECORD_FILE: &str = "ops/tick/record.md";
 fn window_step() -> String {
     format!("{TECH} step 5")
 }
-/// What a Design: technical session loads besides the PR or issue (ops/TICK.md §8 step 2).
+/// What a Design: technical session loads besides the PR or issue (ops/tick/design-technical.md step 2).
 const DESIGN_LOAD: [&str; 6] = [
     TECH,
     "specs/tooling/design-technical.md",
@@ -171,7 +171,7 @@ const PRODUCT_PATHS: [&str; 6] = [
 /// Labels step 10 skips besides `SKIP_LABELS`. Since #275, `design` is defensive only: a
 /// `design` and `ready` issue step 10 could take (no skip label, not in flight) is step 6's first.
 const NOT_READY_LABELS: [&str; 4] = ["in-progress", "design", "design-pending", PRODUCT_LABEL];
-/// The label of a Design: product session's issues (step 8, ops/TICK.md §10).
+/// The label of a Design: product session's issues (step 8, ops/tick/design-product.md).
 const PRODUCT_LABEL: &str = "design-product";
 /// What a Design: product session writes first (ADR 0011 §1: its v1 trigger).
 const PRODUCT_DOC: &str = "docs/PRODUCT.md";
@@ -678,7 +678,7 @@ fn skipped(labels: &[String]) -> bool {
 
 /// The linked issue's labels stop an open design PR that isn't a draft: `blocked` or `deferred`
 /// do (a session or the owner parked the work), `owner-todo` doesn't, since the issue carries it
-/// while the PR's 24-hour window runs (TICK §8 step 5). Shared by step 3's failing-PR term (so a
+/// while the PR's 24-hour window runs (ops/tick/design-technical.md step 5). Shared by step 3's failing-PR term (so a
 /// design PR that conflicts in its window is picked, #372) and its window term (PR #333 R1.3).
 fn window_parked(labels: &[String]) -> bool {
     has_label(labels, "blocked") || has_label(labels, "deferred")
@@ -759,7 +759,7 @@ impl Pr {
         self.open && (self.held || self.owner_branch())
     }
 
-    /// Open and labeled `needs-design`: escalated to a design session (ops/TICK.md §4 step 6).
+    /// Open and labeled `needs-design`: escalated to a design session (ops/tick/review.md step 6).
     /// It is a draft with `ai-review` failure on purpose, so it reads as failing; step 6 picks
     /// it, never step 3, and step 1 counts its issue in flight (#275).
     fn needs_design(&self) -> bool {
@@ -1640,13 +1640,13 @@ fn feed_pick(pending: &[u64], comments: &[(&str, &str)], notes: &mut Vec<String>
     load.push(format!("{FEED} (the owner feed session)"));
     pick(
         "owner-feed".to_owned(),
-        "a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)",
+        "a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; ops/tick/owner-feed.md)",
         load,
     )
 }
 
 /// `approved`: the URLs of owner `/approve` comments that step 3's window term acts on (#372).
-/// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
+/// Step 1 leaves them to that term, whose session posts both replies (ops/tick/design-technical.md step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
 /// `parked`: the owner comments left out until new owner text (#679, `parked`).
 /// Also returns a note per routed item (ADR 0020, #685, `routes`; #686, PR routes).
@@ -2139,7 +2139,7 @@ fn planner_ran(records: &[(&str, i64, &str)], today: i64) -> (bool, bool) {
 /// The most Planner sessions a UTC day: the first run and at most two reruns (ADR 0015 §2).
 const PLANNER_RUNS: usize = 3;
 
-/// The minute of the day in a journal file name's `HHMM-` start (ops/TICK.md §5), `None`
+/// The minute of the day in a journal file name's `HHMM-` start (ops/tick/record.md), `None`
 /// unless it starts with four digits forming a valid time (`HH` < 24, `MM` < 60) and a `-`.
 fn record_minute(name: &str) -> Option<i64> {
     let [h1, h2, m1, m2, b'-', ..] = *name.as_bytes() else {
@@ -2823,10 +2823,10 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 )
             });
     }
-    // Step 6 (#275; ADR 0011 §2, ops/TICK.md §8): a Design: technical session on an open agent PR
+    // Step 6 (#275; ADR 0011 §2, ops/tick/design-technical.md): a Design: technical session on an open agent PR
     // labeled `needs-design`, then on an open issue labeled `design` and `ready`. Skip labels
     // count on the PR and its linked issue, as in step 3; a held or `owner/` PR waits for the
-    // owner (TICK §5).
+    // owner (ops/tick/record.md).
     if chosen.is_none() {
         chosen = prs
             .iter()
@@ -2847,7 +2847,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 }
                 pick(
                     format!("design-technical needs-design #{}", p.number),
-                    "step 6 (a PR escalated to design, ops/TICK.md §4 step 6: one design output, §8)",
+                    "step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, §8)",
                     load,
                 )
             });
@@ -2862,7 +2862,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 load.extend(DESIGN_LOAD.iter().map(|l| (*l).to_owned()));
                 pick(
                     format!("design-technical design-issue #{}", i.number),
-                    "step 6 (a ready design issue: an ADR or principle, or one owner question, ops/TICK.md §8)",
+                    "step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)",
                     load,
                 )
             });
@@ -2948,7 +2948,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             ));
         }
     }
-    // Step 8, after the Planner: Design: product (ADR 0011 §1, ops/TICK.md §10). Off while an
+    // Step 8, after the Planner: Design: product (ADR 0011 §1, ops/tick/design-product.md). Off while an
     // open agent PR links an open `design-product` issue (one product PR at a time, as #282
     // does for audits); `docs/PRODUCT.md` missing on origin/main → v1, else the lowest
     // `design-product` issue labeled `ready`, without a skip label, with its dependencies
@@ -3242,7 +3242,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             list.join(", ")
         ));
     }
-    // The Planner writes the reading into ops/QUEUE.md (ops/TICK.md §9).
+    // The Planner writes the reading into ops/QUEUE.md (ops/tick/planner.md).
     if p.first.starts_with("planner") {
         notes.push(mix.note());
     }

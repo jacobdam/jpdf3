@@ -1,4 +1,4 @@
-# QUEUE: the Planner's plan for the current milestone (ops/TICK.md §9, ADR 0011 §1)
+# QUEUE: the Planner's plan for the current milestone (ops/tick/planner.md, ADR 0011 §1)
 
 Milestone: M1
 Planned: 2026-12-05 (Planner run `planner due` at 02:11Z: the work mix is below 70%)

@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: none (project tooling)
-Journeys: none (development tool; AUTOMATION §11, ops/TICK.md §7 step 1)
+Journeys: none (development tool; AUTOMATION §11, ops/tick/retro.md step 1)
 Status: implemented
 
 ## Behavior
@@ -75,11 +75,11 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
        `xtask/src/tag.rs`, #217) with `🤖 jpdf-agent` count;
        the agent and the owner share one account, so the author can't tell them apart.
      - Headers are read from the first line only. Rounds: the highest K in a
-       `**AI review, round K` header on that PR. K counts across PRs for one issue (TICK §4),
+       `**AI review, round K` header on that PR. K counts across PRs for one issue (ops/tick/review.md),
        so a replacement PR can start above 1.
-     - Final check: a `**AI review, round 5 (final check)` header (round 5 only, TICK §4 step 6).
+     - Final check: a `**AI review, round 5 (final check)` header (round 5 only, ops/tick/review.md step 6).
      - Design final check: a `**AI review, round K (design final check)` header with K ≥ 5
-       (TICK §8 output 3; a design session runs only after round 4, §4 step 6), counted apart
+       (ops/tick/design-technical.md output 3; a design session runs only after round 4, §4 step 6), counted apart
        from the final check: a PR can have both (#277).
      - Findings: lines in review comments (`**AI review, round K` or
        `**AI review (second reviewer), round K` headers) that start with `R<K>.<n> [<severity>]`

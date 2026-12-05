@@ -80,7 +80,7 @@ get an independent AI review posted on them. Only the owner gives instructions; 
 | [CONSTITUTION.md](CONSTITUTION.md) | Non-negotiable rules (protected) |
 | [PLAN.md](PLAN.md) | Scope, architecture, milestones |
 | [AUTOMATION.md](AUTOMATION.md) | How the autonomous system works |
-| [ops/TICK.md](ops/TICK.md) | What one agent session does |
+| [ops/TICK.md](ops/TICK.md), `ops/tick/` | What one agent session does: the core every session reads, and one file per session type |
 | [ops/judge/CONTRACT.md](ops/judge/CONTRACT.md) | What the judge expects from `jpdf-cli` and `cargo xtask` |
 | [CLAUDE.md](CLAUDE.md) | Conventions for agents |
 

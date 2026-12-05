@@ -4139,7 +4139,7 @@ fn log_without_product() -> (&'static str, Option<String>) {
     ("main-log.txt", Some(log.replace(line, "")))
 }
 
-/// Step 8, after the Planner (#249, ops/TICK.md §10): Design: product. `docs/PRODUCT.md`
+/// Step 8, after the Planner (#249, ops/tick/design-product.md): Design: product. `docs/PRODUCT.md`
 /// missing on origin/main → `design product v1`; else the lowest workable `ready`
 /// `design-product` issue; neither while an open agent PR links an open `design-product` issue.
 #[test]
@@ -4620,7 +4620,7 @@ fn step6_needs_design_pr() {
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8(o.stdout).unwrap();
     let brief = "design-technical needs-design #320\n\n\
-        Rule: step 6 (a PR escalated to design, ops/TICK.md §4 step 6: one design output, §8)\n\
+        Rule: step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, §8)\n\
         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n\
         - gh pr list --state all --search '\"Closes #321\" in:body'\n\
         - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
@@ -4745,7 +4745,7 @@ fn step6_ready_design_issue() {
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8(o.stdout).unwrap();
     let brief = "design-technical design-issue #650\n\n\
-        Rule: step 6 (a ready design issue: an ADR or principle, or one owner question, ops/TICK.md §8)\n\
+        Rule: step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)\n\
         Load:\n- gh issue view 650 --comments\n\
         - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
         - docs/adr/_TEMPLATE-design.md\n- docs/adr/0010-review-rounds-converge.md\n\
@@ -5721,7 +5721,7 @@ fn with_pr(p: &str) -> (&'static str, Option<String>) {
 fn step3_design_window() {
     let base_pr = design_pr(320, EARLY, &reviewed(EARLY), &[]);
     let ready_none = design_ready(&[(320, &[])]);
-    // Its issue carries `owner-todo` while the window runs (TICK §8 step 5): that doesn't stop it.
+    // Its issue carries `owner-todo` while the window runs (ops/tick/design-technical.md step 5): that doesn't stop it.
     let issue_todo = plus(
         "issues.json",
         &[issue(321, "adr", &["design", "owner-todo"])],
@@ -6140,7 +6140,7 @@ fn step3_design_window_malformed_inputs_exit_1() {
 }
 
 // #373: an `ai-review` success counts from the triage comment its `targetUrl` names, when that
-// is a triage comment on the same PR, so a success re-posted on a record-only update (TICK §4
+// is a triage comment on the same PR, so a success re-posted on a record-only update (ops/tick/review.md
 // "after the last check") keeps the window's start.
 const TRIAGE_URL: &str = "https://github.com/jacobdam/jpdf3/pull/320#issuecomment-9";
 
@@ -6359,7 +6359,7 @@ fn step3_design_window_starts_at_the_linked_triage() {
 }
 
 // #372: a design PR that fails in its window (a conflict, a missing review) is the first term's,
-// though its issue carries `owner-todo`: that label is the window's own (TICK §8 step 5).
+// though its issue carries `owner-todo`: that label is the window's own (ops/tick/design-technical.md step 5).
 #[test]
 fn step3_design_pr_failing_in_its_window() {
     let ready_none = design_ready(&[(320, &[])]);
@@ -6401,7 +6401,7 @@ fn step3_design_pr_failing_in_its_window() {
             assert_eq!(on(p, &["design", "owner-todo", l]), "planner", "{l} {p}");
             assert_eq!(on(p, &["design", l]), "planner", "{l} alone {p}");
         }
-        // A draft (a design question, TICK §8 output 4, or an escalation): `owner-todo` is the
+        // A draft (a design question, ops/tick/design-technical.md output 4, or an escalation): `owner-todo` is the
         // owner's turn there, so it stops it.
         let draft = p.replace(r#""isDraft":false"#, r#""isDraft":true"#);
         assert_eq!(
@@ -6763,7 +6763,7 @@ fn step3_design_window_owner_approve() {
         ]),
         owner_pick
     );
-    // A failing PR (R2.1): its approval is rule a's (pending, ops/TICK.md §8 step 5), and once
+    // A failing PR (R2.1): its approval is rule a's (pending, ops/tick/design-technical.md step 5), and once
     // the same reviewed head is green again it counts, so step 3 picks the PR by it.
     let conflict = set_mergeable(&fresh, r#""CONFLICTING""#);
     let on_conflict = |more: Vec<(&'static str, Option<String>)>| {
@@ -8853,7 +8853,7 @@ fn step1_owner_feed_quiet_period_and_trickle_bound() {
     // The Rule line.
     assert_eq!(
         pick_and_rule(&[two(1800, 600)]).1,
-        "Rule: a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)"
+        "Rule: a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; ops/tick/owner-feed.md)"
     );
 }
 
@@ -9140,7 +9140,7 @@ fn step8_close_term_brief() {
         out.lines().take(7).collect::<Vec<_>>().join("\n"),
         "planner due\n\n\
          Rule: j (the Planner is due: the current milestone M0 has no open issue and no close notice, \
-         and #301 closed at 2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n\
+         and #301 closed at 2026-11-24T05:30:00Z, after the newest Planner record (ops/tick/planner.md step 4))\n\
          Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8"
     );
     assert!(out.contains("- docs/milestones/_TEMPLATE.md\n"), "{out}");
@@ -9176,7 +9176,7 @@ fn step8_close_term_a_nightly_finished_or_the_record_merged() {
         )])]),
         "idle"
     );
-    // The milestone's record on main (TICK §9 step 4, case 3: file the notice).
+    // The milestone's record on main (ops/tick/planner.md step 4, case 3: file the notice).
     let t = NOW - 30 * 60;
     let doc = |p: &str| log_with(&[commit(106, t, "Planner (#5)", &[("A", p)])]);
     assert_eq!(close_pick(&[doc("docs/milestones/m0.md")]), "planner due");
@@ -9573,7 +9573,7 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
-             2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n"
+             2026-11-24T05:30:00Z, after the newest Planner record (ops/tick/planner.md step 4))\n"
         ),
         "{out}"
     );
@@ -9590,7 +9590,7 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the owner's /approve of 2026-11-24T05:30:00Z on close \
-             notice #900 counts, after the newest Planner record (TICK §9 step 4))\n"
+             notice #900 counts, after the newest Planner record (ops/tick/planner.md step 4))\n"
         ),
         "{out}"
     );

@@ -1,5 +1,5 @@
 //! The pick log's outcome line (#711, the owner's #668 ask 2; specs/tooling/next-session.md,
-//! Persistence). A session that changed nothing writes no journal (ops/TICK.md §5), so its pick
+//! Persistence). A session that changed nothing writes no journal (ops/tick/record.md), so its pick
 //! line alone would look like a session that died midway. Before it exits it runs
 //! `cargo xtask next-session --outcome noop`, which appends one outcome line naming the pick it
 //! closes, by that pick's time. It never rewrites an earlier line, and it is evidence only: the
