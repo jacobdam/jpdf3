@@ -343,13 +343,16 @@ mod tests {
             _ => None,
         };
         // Two workers (one pick 5 s before its start), an idle, a fallback with no result,
-        // one with no pick, one with two types, and one on the day after the period.
+        // one with no pick, one with two types, one whose picks are 6 s outside its run (no
+        // pick), and one on the day after the period.
         let index = "19700102T000000Z\t0\ta\t60s\n19700102T010000Z\t0\tb\t60s\n19700102T020000Z\t0\tc\t60s\n\
                      19700102T030000Z\t1\td\t60s\n19700102T040000Z\t0\te\t60s\n19700102T050000Z\t0\tf\t60s\n\
+                     19700102T060000Z\t0\th\t60s\n\
                      19700103T000000Z\t0\tg\t60s\n";
         let picks = "1970-01-02T00:01:05Z\t0\tworker ready #1\t\t\n1970-01-02T00:59:55Z\t0\tworker own-pr #2\t\t\n\
                      1970-01-02T02:00:30Z\t0\tidle\t\t\n1970-01-02T03:00:10Z\t2\t\t\t\n\
                      1970-01-02T05:00:00Z\t0\tplanner\t\t\n1970-01-02T05:00:30Z\t0\tworker ready #3\t\t\n\
+                     1970-01-02T05:59:54Z\t0\tidle\t\t\n1970-01-02T06:01:06Z\t0\tidle\t\t\n\
                      1970-01-03T00:00:10Z\t0\tworker ready #4\t\t\n";
         let out = report(&read, Some(index), picks, &log, 1, 1);
         // worker and fallback: 10 + 5 + 25 (worker.md) + 56 (review.md) + 2 = 98; idle: 15.
@@ -359,7 +362,7 @@ mod tests {
         assert!(out.contains("| planner | 15 | 0 | – |\n"), "{out}");
         assert!(
             out.contains(
-                "Left out: 1 with no pick, 1 with picks of two types, 1 with no result line."
+                "Left out: 2 with no pick, 1 with picks of two types, 1 with no result line."
             ),
             "{out}"
         );

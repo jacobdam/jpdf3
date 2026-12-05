@@ -10380,7 +10380,7 @@ fn every_pick_loads_its_lesson_files() {
             "worker own-pr #341".into(),
             vec![],
         ),
-        // A review body on PR #551, which closes #510 (an issue URL's number, read as a PR).
+        // A review body on PR #551, which closes #510 (the URL's number is a PR in prs.json).
         (
             vec![
                 feed_plus(&[feed_comment("review", review, FLOOR)]),

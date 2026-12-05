@@ -24,7 +24,7 @@ Retro 0007 merged duplicates and dropped stale entries (108 → 60, with PR #768
 | [lessons/planner.md](lessons/planner.md) | the `Lessons:` line of ops/tick/planner.md |
 | [lessons/design.md](lessons/design.md) | the `Lessons:` line of ops/tick/design-technical.md and design-product.md |
 | [lessons/retro.md](lessons/retro.md) | the `Lessons:` line of ops/tick/retro.md |
-| [lessons/engine.md](lessons/engine.md), [apps.md](lessons/apps.md), [specs.md](lessons/specs.md), [judge-ci.md](lessons/judge-ci.md), [tooling.md](lessons/tooling.md) | the brief's `Load:` list: the `lessons` key of the picked issue's `area:` in ops/areas.toml, or a fixed set for a pick with no issue (specs/tooling/next-session.md, *Lesson files*) |
+| [lessons/engine.md](lessons/engine.md), [apps.md](lessons/apps.md), [specs.md](lessons/specs.md), [judge-ci.md](lessons/judge-ci.md), [tooling.md](lessons/tooling.md) | the brief's `Load:` list: the `lessons` key of the picked issue's `area:` in ops/areas.toml, and a fixed set by the pick's rule (b and e: judge-ci, tooling; f: tooling; specs/tooling/next-session.md, *Lesson files*) |
 
 Pending lessons (found after a PR's last review round) wait in `ops/lessons/pending/`; its
 README.md has the line format, which names the target file.

@@ -10,13 +10,16 @@ Status: implemented
 reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, one line each:
 1. **A TICK-prefixed run that cites a moved section**, in any live file. A *run* is a `§`
    item followed by more items joined by `,`, `and`, `or` (an item: `§`, digits, optional
-   `.digits` parts and `'s`; for `§2`, an optional `rule` or `rules` and one letter that ends
-   a word). It cites a moved section when an item's number is 3 to 11, or it is `§2` with rule
-   g, h, j or k: ADR 0028's clause 2 kept rules d and i in the core (PR #826), so only those
+   `.digits` parts and `'s`; for `§2`, an optional `rule` or `rules` and a list of letters a
+   to k, each ending a word, joined by `,`, `and`, `or`). It cites a moved section when an
+   item's number is 3 to 11, or it is `§2` with g, h, j or k anywhere in its list
+   (`§2 rules d and g` cites g): ADR 0028's clause 2 kept rules d and i in the core (PR #826), so only those
    four letters moved. The word before the run decides its owner, read across line breaks (a
    document name that ends one line owns a run that starts the next, the misread of PR #826's
    commit 87c14c7): `TICK`, `TICK.md` or a path ending `/TICK.md`, after stripping quotes,
-   backticks, brackets and `'s`, is the core. Live files are every file but the records: those
+   backticks, brackets, parentheses, `§` and `'s`, is the core; a word that is only such
+   punctuation is skipped, so a parenthesis or a doubled `§` between `TICK` and the run
+   doesn't hide it. Live files are every file but the records: those
    under `ops/journal/`, `ops/lessons/pending/`, `docs/retros/`, `docs/audits/`,
    `ops/proposals/`, and the numbered ADRs `docs/adr/NNNN-*.md`.
 2. **A bare run that cites a moved section**, in an instruction file (ops/TICK.md and the files
@@ -34,9 +37,11 @@ reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, on
    record.md, planner.md, retro.md → their own lesson file; design-technical.md and
    design-product.md → `ops/lessons/design.md`) whose first line isn't exactly `Lessons:
    ops/lessons/<file>.md`, or that has a second line starting `Lessons:`.
-5. **An orphan:** a `.md` file directly under `ops/tick/` or `ops/lessons/` that nothing
-   reaches: no literal of item 3, no `Next:` or `Lessons:` target, no `lessons` name, and, for
-   `ops/lessons/all.md`, no mention in ops/TICK.md's §1 (from its `## 1.` heading to `## 2.`).
+5. **An orphan:** a `.md` file directly under `ops/tick/` or `ops/lessons/` that no session
+   reaches. The roots are the literals of item 3, the `lessons` names and, for
+   `ops/lessons/all.md`, a mention in ops/TICK.md's §1 (from its `## 1.` heading to `## 2.`);
+   from them the `Next:` and `Lessons:` lines of `ops/tick/` files are followed, transitively,
+   so two files that only name each other are both orphans.
 
 It prints `check-instructions: <path>[:<line>]: <problem>` per problem on stderr, then
 `check-instructions: ok (<n> files)` or `check-instructions: <n> problem(s)`. Exit 0 clean, 1
@@ -55,7 +60,8 @@ A tracked file that is missing from the working tree, a symlink, larger than 8 M
 UTF-8 is listed with no text: it exists for items 3 and 5, and it can't hold a reference.
 
 ## Limits
-Files over 8 MiB are not read (`MAX_FILE`; no instruction or source file comes near it). Each
+Files over 8 MiB are not read (`MAX_FILE`; no instruction or source file comes near it;
+`read_size_boundary` tests 8 MiB read and one byte more not). Each
 file is scanned once from left to right; each `§` is read once.
 
 ## Security
@@ -72,8 +78,10 @@ Inputs are the repository's own files; nothing runs, nothing is written. Self-ch
   `lessons` name; an orphan type file and lesson file, and all.md mentioned only outside §1.
   Near misses: records (a numbered ADR, a journal, pending lessons, proposals, audits) and a
   bare run outside the instruction files report nothing, nor does the former-section table.
-  The owner rule has one case per document form, `TICKET` and `PLANS` beside them; the item
-  rule one per moved and kept number and rule letter (d and i kept, `gh` not a letter).
+  The owner rule has one case per document form, `TICKET` and `PLANS` beside them, and the
+  punctuation-only words skipped; the item rule one per moved and kept number and rule letter
+  (d and i kept, `gh` not a letter), and lists with a moved letter after a kept one. An
+  orphan type file that names itself and a lesson file is still an orphan.
 - Still passes broken, as ADR 0028 Verification says: a reference in words, a bare run in a
   live file outside the instruction files, a TICK section inside another document's run
   (`ADR 0011 §2 and §8` meaning TICK's), a `Load:` path assembled by `format!` (the routing
@@ -93,4 +101,4 @@ One `git ls-files` and one read per tracked file (about 1,400 files, under a sec
 ## Tests
 `xtask/src/instructions.rs`: `who_owns_a_run`, `moved_items`,
 `runs_join_items_and_take_their_owner_across_lines`, `the_base_is_clean`,
-`each_problem_alone`; `xtask/src/ci_linux.rs`'s order tests include the step.
+`each_problem_alone`, `read_size_boundary`; `xtask/src/ci_linux.rs`'s order tests include the step.

@@ -2545,7 +2545,6 @@ fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
     }
 }
 
-/// The pick and the brief's notes.
 /// [`choose_pick`]'s pick with its lesson files added at the end of its `Load:` list, each
 /// once (ADR 0028 clause 4, `lessons`), so no line the pick listed moves.
 fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
@@ -2562,6 +2561,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     Ok((p, notes))
 }
 
+/// The pick and the brief's notes.
 fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let mut prs = parse_prs(&inp.prs)?;
     let held = held_prs(&inp.holds)?;

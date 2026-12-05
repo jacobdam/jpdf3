@@ -64,10 +64,15 @@ enum Owner {
 
 fn owner(before: &str) -> Owner {
     let trim = |w: &str| {
-        w.trim_matches(|c: char| "(`*[\"',;:".contains(c))
+        w.trim_matches(|c: char| "()[]`*\"',;:§".contains(c))
             .to_owned()
     };
-    let mut words = before.split_whitespace().rev();
+    // The last word that is more than punctuation: an opening parenthesis or a doubled `§`
+    // between `TICK` and the run doesn't hide it.
+    let mut words = before
+        .split_whitespace()
+        .rev()
+        .skip_while(|w| trim(w).is_empty());
     let mut w = trim(words.next().unwrap_or_default());
     if let Some(s) = w.strip_suffix("'s") {
         w = trim(s);
@@ -107,17 +112,32 @@ fn item(s: &str) -> Option<(&str, bool)> {
     rest = rest.strip_prefix("'s").unwrap_or(rest);
     let mut moved = (3..=11).contains(&n);
     if n == 2 {
-        // `§2 rule g`, `§2 g`, `§2's rules g and h`: the item ends after the letter.
+        // `§2 rule g`, `§2 g`, `§2's rules d and g`, `§2 rules i, j`: every letter of the list
+        // counts, and the item ends after the last one.
         let t = rest.trim_start();
-        let t = ["rules ", "rule "]
+        let mut t = ["rules ", "rule "]
             .iter()
             .find_map(|w| t.strip_prefix(w))
             .map_or(t, str::trim_start);
-        let mut chars = t.chars();
-        let letter = chars.next().is_some_and(|c| "ghjk".contains(c));
-        if letter && !chars.clone().next().is_some_and(char::is_alphanumeric) {
+        loop {
+            let mut chars = t.chars();
+            let Some(c) = chars.next().filter(|c| ('a'..='k').contains(c)) else {
+                break;
+            };
+            if chars.clone().next().is_some_and(char::is_alphanumeric) {
+                break;
+            }
+            moved |= "ghjk".contains(c);
             rest = chars.as_str();
-            moved = true;
+            let sep = rest.trim_start();
+            let sep = sep.strip_prefix(',').unwrap_or(sep).trim_start();
+            t = ["and ", "or "]
+                .iter()
+                .find_map(|w| sep.strip_prefix(w))
+                .unwrap_or(sep);
+            if t.len() == rest.len() {
+                break;
+            }
         }
     }
     Some((rest, moved))
@@ -165,15 +185,23 @@ fn moved_runs(text: &str) -> Vec<(usize, &str, Owner)> {
     out
 }
 
-/// `text` with the former-section table blanked (same length, so offsets keep their lines).
+/// `text` with the former-section table blanked, its line breaks kept, so the problems' line
+/// numbers (counted in this text) stay those of the file.
 fn without_table(text: &str) -> String {
     match (text.find(TABLE_START), text.find(TABLE_END)) {
         (Some(a), Some(b)) if a < b => {
-            let blank: String = text[a..b]
+            let blank: String = text
+                .get(a..b)
+                .unwrap_or_default()
                 .chars()
                 .map(|c| if c == '\n' { c } else { ' ' })
                 .collect();
-            format!("{}{blank}{}", &text[..a], &text[b..])
+            let (head, tail) = (text.get(..a), text.get(b..));
+            format!(
+                "{}{blank}{}",
+                head.unwrap_or_default(),
+                tail.unwrap_or_default()
+            )
         }
         _ => text.to_owned(),
     }
@@ -205,7 +233,10 @@ pub fn check(files: &BTreeMap<String, String>) -> Vec<String> {
         let before = t.get(..i).unwrap_or_default();
         before.matches('\n').count().saturating_add(1)
     };
+    // The roots a session reads from (next-session literals, `lessons` names, §1's all.md),
+    // and each type file's `Next:` and `Lessons:` targets, followed from the roots only.
     let mut reached: BTreeSet<String> = BTreeSet::new();
+    let mut edges: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (path, raw) in files {
         if record(path) {
             continue;
@@ -242,7 +273,7 @@ pub fn check(files: &BTreeMap<String, String>) -> Vec<String> {
             for (n, l) in (1..).zip(raw.lines()) {
                 for key in ["Next: ", "Lessons: "] {
                     if let Some(target) = l.strip_prefix(key).map(str::trim) {
-                        reached.insert(target.to_owned());
+                        edges.entry(path).or_default().push(target.to_owned());
                         if !exists(target) {
                             out.push(format!("{path}:{n}: `{key}{target}` names no file"));
                         }
@@ -292,11 +323,19 @@ pub fn check(files: &BTreeMap<String, String>) -> Vec<String> {
     if orient.is_some_and(|s| s.contains(ALL)) {
         reached.insert(ALL.to_owned());
     }
+    let mut todo: Vec<String> = reached.iter().cloned().collect();
+    while let Some(f) = todo.pop() {
+        for t in edges.get(f.as_str()).into_iter().flatten() {
+            if reached.insert(t.clone()) {
+                todo.push(t.clone());
+            }
+        }
+    }
     for path in files.keys() {
         let dir = [TICK_DIR, LESSONS_DIR]
             .into_iter()
             .find(|d| path.starts_with(d));
-        let direct = dir.is_some_and(|d| !path[d.len()..].contains('/'));
+        let direct = dir.is_some_and(|d| path.get(d.len()..).is_some_and(|r| !r.contains('/')));
         if direct && path.ends_with(".md") && !reached.contains(path) {
             out.push(format!("{path}: no session reaches it (no next-session literal, Next:, Lessons:, lessons key, or §1 for all.md)"));
         }
@@ -328,6 +367,11 @@ pub fn run(root: &Path) -> ExitCode {
     }
 }
 
+/// A tracked file of this size is read (at most [`MAX_FILE`] bytes).
+fn read_size(len: u64) -> bool {
+    len <= MAX_FILE
+}
+
 fn read_tree(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let args = crate::issue_lint::git_args(&root.to_string_lossy());
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -338,7 +382,7 @@ fn read_tree(root: &Path) -> Result<BTreeMap<String, String>, String> {
     for p in tree.lines() {
         let full = root.join(p);
         let small =
-            std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+            std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file() && read_size(m.len()));
         // A file deleted in the working tree, a symlink or a large file is listed empty, so a
         // path to it still exists; a file that isn't UTF-8 likewise.
         let text = if small {
@@ -392,6 +436,9 @@ mod tests {
             ("rule 0011 ", Owner::Bare),
             ("ADR 011 ", Owner::Bare),
             ("TICKET ", Owner::Bare),
+            ("ops/TICK.md (", Owner::Tick),
+            ("TICK §", Owner::Tick),
+            ("PLAN.md [", Owner::Other),
             ("PLANS ", Owner::Bare),
         ] {
             assert_eq!(owner(before), want, "{before:?}");
@@ -411,12 +458,16 @@ mod tests {
             ("$4's x", 5, true),
             ("$2 rule g", 10, true),
             ("$2 h.", 5, true),
-            ("$2 rules j and k", 11, true),
+            ("$2 rules j and k", 17, true),
             ("$2's rule k", 12, true),
-            ("$2 rule d", 3, false),
-            ("$2 i", 3, false),
-            ("$2 a pick", 3, false),
+            ("$2 rule d", 10, false),
+            ("$2 i", 5, false),
+            ("$2 a pick", 5, false),
             ("$2 gh", 3, false),
+            ("$2 rules d and g", 17, true),
+            ("$2 rules i, j.", 14, true),
+            ("$2 rules d and i", 17, false),
+            ("$2 rules d, or k", 17, true),
         ] {
             let t = s(text);
             let got = item(&t).map(|(r, m)| (t.len().saturating_sub(r.len()), m));
@@ -495,6 +546,12 @@ mod tests {
     }
 
     #[test]
+    fn read_size_boundary() {
+        assert!(read_size(MAX_FILE));
+        assert!(!read_size(MAX_FILE.saturating_add(1)));
+    }
+
+    #[test]
     fn the_base_is_clean() {
         assert_eq!(check(&base()), Vec::<String>::new());
     }
@@ -502,7 +559,7 @@ mod tests {
     /// Each change to `base()` gives exactly the problem that starts with `want`.
     #[test]
     fn each_problem_alone() {
-        let cases: [(&str, &str, &str); 17] = [
+        let cases: [(&str, &str, &str); 18] = [
             (
                 "specs/x.md",
                 "TICK.md $4 x",
@@ -576,6 +633,11 @@ mod tests {
             (
                 "ops/tick/audit.md",
                 "x",
+                "ops/tick/audit.md: no session reaches it",
+            ),
+            (
+                "ops/tick/audit.md",
+                "Next: ops/tick/audit.md\nLessons: ops/lessons/review.md",
                 "ops/tick/audit.md: no session reaches it",
             ),
             (
