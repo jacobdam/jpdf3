@@ -11,6 +11,9 @@ mod boundary_tests;
 mod budget;
 mod error;
 mod lexer;
+mod mem;
+#[cfg(test)]
+mod mem_tests;
 mod object;
 mod xref;
 

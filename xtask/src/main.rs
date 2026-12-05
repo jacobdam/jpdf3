@@ -17,6 +17,7 @@ mod nightly;
 mod protected_tests;
 mod specs;
 mod steps;
+mod tag;
 mod web;
 
 use std::path::{Path, PathBuf};
