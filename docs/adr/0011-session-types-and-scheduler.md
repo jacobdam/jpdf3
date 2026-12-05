@@ -13,6 +13,9 @@ weekly retro records only. ADR 0020 (#529) amends §1 (a new session type, the *
 row of the table) and §2's precedence step 1 (owner routes and the `owner-feed` pick replace the
 per-item `worker owner-issue` and `worker owner-done` picks; `worker owner-comment` stays for
 review bodies only).
+Amended by ADR 0027 (#800): §3's work-mix budget is read over the newest 20 work records and
+orders nothing in step 10, where a 3 product : 1 Ops capacity split and the exit path order
+picks instead; the below-budget deferral of process issues is gone.
 
 ## Context
 The loop discovers and fixes, one issue per session, and each session picks its own work from

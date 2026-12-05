@@ -7,6 +7,9 @@ https://github.com/jacobdam/jpdf3/issues/493#issuecomment-7236958033). Amends AD
 that restate it (§4 step 4, §5 Discoveries, §6, §7 step 4, §9 steps 2 and 4). A design ADR
 merges 24 hours after the latest of: its PR marked ready, its last `ai-review` success, the
 owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5).
+Amended by ADR 0027 (#800): clause 1's term 2 and term 5 are gone (both go to `Ops` with `ops-
+tier:1`), term 6 is only an audit's or a retro's ask, and clause 4's overlap pull and term-2
+pull are gone.
 
 ## The problem class
 A milestone closes only when its backlog is empty (ops/TICK.md §9 step 4). M0's exit (PLAN.md

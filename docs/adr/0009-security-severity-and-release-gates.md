@@ -3,6 +3,12 @@
 Status: accepted (owner issue #143, decided in the owner's interactive session, 2026-11-22).
 Amended 2026-11-28 (owner decision on #402 part 2, audit 0003 AS.56): rows for policy-check bypasses.
 Amended 2026-11-28 (owner issue #466): where and when a latent high is worked (Latent highs, below).
+Amended 2026-12-05 by ADR 0027 clause 7 (owner issue #800, decided in the owner's interactive
+session): `security` and `sev:*` cover hostile input against what ships and checks of the
+CONSTITUTION rules about what ships; a threat to the loop's own integrity carries `ops-security`
+and an `ops-sev:*` label instead, and is counted by no gate. The `sev:high` row's CONSTITUTION 1
+bypass and the guard example of the `sev:medium` row moved there; the license-check example
+stays.
 
 ## Context
 The biggest product risk is never delivering. TICK rule d put every `security` issue ahead of the

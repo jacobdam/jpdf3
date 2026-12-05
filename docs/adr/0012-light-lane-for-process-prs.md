@@ -8,6 +8,8 @@ subject) is replaced by the owner pick, and `Ops` issues return by ADR 0019 clau
 §2 and the Success check amended by ADR 0018 (#480): a fifth Discoveries term keeps an issue
 labeled `stall` in the current milestone, and the Success check's "retro 0004" is the next
 weekly retro, whatever its number.
+Amended by ADR 0027 (#800): §2's terms are now ADR 0019's terms 1, 3, 4 and 6 (an audit's or a
+retro's ask only), and `Ops` has its own share of step 10.
 
 ## Context
 M0 started 2026-11-19. Its judge gate passes (nightly 45179218903, 2026-11-23), but its open
