@@ -149,7 +149,7 @@ Lessons: ops/lessons/record.md
   repos/jacobdam/jpdf3/milestones -f title=Ops -f description="Process work that no milestone
   gate needs (ADR 0012 §2)"`); if that fails, file in the current milestone with the body line `Move to: Ops (ADR 0012 §2)`, and
   the Planner moves it. Step 10 picks from `Ops` only through rule i's split. Decisions → `docs/adr/NNNN-*.md` (product) or
-  `ops/adr/NNNN-*.md` (process; ops/PRINCIPLES.md P18)
+  `ops/adr/NNNN-*.md` (process), each with its row in its folder's README.md (ops/PRINCIPLES.md P18)
   (spec ambiguity order: ISO 32000-2 → errata → reference-engine consensus → safer behavior;
   read leniently, write strictly).
 - ADRs and other non-record files go into the work PR before its review. **Exit**, with nothing

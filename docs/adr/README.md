@@ -6,7 +6,7 @@ the scheduler, reviews, retros, capacity, the judge) are in [ops/adr/](../../ops
 a decision is filed by the kind of what it mainly constrains (ADR 0029, ops/PRINCIPLES.md P18).
 
 **One number sequence.** ADR numbers run across both folders and are never reused or
-renumbered; a new ADR takes the number after the highest in either folder or reserved below.
+renumbered; a new ADR takes the number after the highest in either folder or in an open PR.
 `ADR NNNN` in any file means the one ADR with that number, wherever it is.
 
 | ADR | Kind | File and title |
@@ -27,15 +27,11 @@ renumbered; a new ADR takes the number after the highest in either folder or res
 | 0024 | product | [0024-compiled-read-gate-cells-and-coverage-fixtures.md](0024-compiled-read-gate-cells-and-coverage-fixtures.md): A compiled-read gate pins each configuration cell and each coverage clause with a fixture |
 | 0025 | product | [0025-tolerance-shapes-are-enumerated.md](0025-tolerance-shapes-are-enumerated.md): A tolerance accepts a closed set of shapes, measured against the engines on all its neighbors |
 
-**Reserved** (an open PR holds the number): 0026, PR #795 (Rust-source rules; it
-constrains the judge, a process area, so it is filed in `ops/adr/` when it merges, ADR 0029
-Requirements on future callers).
+## Process ADRs moved to ops/adr/ by ADR 0029
 
-## Process ADRs (ops/adr/)
-
-ADR 0029 moved those up to 0028 from this folder. A record written before it (a journal, a
-retro, an audit, an older ADR) may name one as `docs/adr/<file>`: the file is now at the path
-below, under the same name.
+A record written before ADR 0029 (a journal, a retro, an audit, an older ADR) may name one of
+these as `docs/adr/<file>`: the file is now at the path below, under the same name. Later
+process ADRs are listed only in [ops/adr/README.md](../../ops/adr/README.md).
 
 | ADR | Kind | Path |
 |---|---|---|
@@ -51,4 +47,3 @@ below, under the same name.
 | 0020 | process | [ops/adr/0020-owner-feed-session.md](../../ops/adr/0020-owner-feed-session.md) |
 | 0027 | process | [ops/adr/0027-product-and-ops-capacity-split.md](../../ops/adr/0027-product-and-ops-capacity-split.md) |
 | 0028 | process | [ops/adr/0028-a-session-loads-only-its-own-instructions.md](../../ops/adr/0028-a-session-loads-only-its-own-instructions.md) |
-| 0029 | process | [ops/adr/0029-decisions-are-filed-by-kind.md](../../ops/adr/0029-decisions-are-filed-by-kind.md) |

@@ -10,7 +10,8 @@ repeated here; the lesson files (`ops/lessons/`) are about how the agent works, 
 
 **Who reads it, and how `Paths:` match a change:** ops/PRINCIPLES.md, Who reads it; it covers
 both files. The two files share one ID sequence (ADR 0029 clause 3): an ID is never reused or
-renumbered, and a new entry takes the ID after the highest in either file.
+renumbered, and a new entry takes the ID after the highest in either file or in an open PR
+(ops/PRINCIPLES.md P18).
 
 **Concerns with no principle yet** (a spec that touches one files a `design` issue instead of
 improvising, ADR 0011 §6): isolation of the engine from the apps (#223).

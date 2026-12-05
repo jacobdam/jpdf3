@@ -30,25 +30,18 @@ const LESSONS_LINES: [(&str, &str); 6] = [
 const MAX_FILE: u64 = 8 << 20;
 
 /// A record keeps its references as written (ADR 0028, The invariant; ADR 0029 clause 3): a
-/// numbered ADR in either folder is one.
+/// numbered ADR (`NNNN-<rest>.md` directly under `docs/adr/` or `ops/adr/`) is one.
 pub fn record(p: &str) -> bool {
-    let adr = ["docs/adr/", "ops/adr/"].iter().any(|f| {
-        p.strip_prefix(f).is_some_and(|n| {
-            n.get(..4)
-                .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()))
-                && n.get(4..)
-                    .is_some_and(|r| r.len() > 1 && r.starts_with('-'))
-        })
-    });
-    adr || [
-        "ops/journal/",
-        PENDING_DIR,
-        "docs/retros/",
-        "docs/audits/",
-        "ops/proposals/",
-    ]
-    .iter()
-    .any(|d| p.starts_with(d))
+    crate::decisions::numbered_adr(p).is_some()
+        || [
+            "ops/journal/",
+            PENDING_DIR,
+            "docs/retros/",
+            "docs/audits/",
+            "ops/proposals/",
+        ]
+        .iter()
+        .any(|d| p.starts_with(d))
 }
 
 /// The instruction files: the core, `ops/tick/`, `ops/lessons/` outside `pending/`.
@@ -545,6 +538,7 @@ mod tests {
             ),
         );
         add("ops/adr/0001-x.md", "TICK $4 and $5");
+        add("docs/adr/0002-y.md", "TICK $4");
         add("ops/journal/a.md", "TICK $4");
         add("specs/x.md", "bare $4; PLAN.md $9");
         f

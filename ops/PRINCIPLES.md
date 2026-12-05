@@ -19,7 +19,7 @@ is a git `:(glob)` pathspec from the repository root (`**` crosses directories),
 ending in `/` covers everything under it. `git diff --name-only origin/main...HEAD --
 ':(glob)<path>'` lists the changed files an item matches. The two files share one ID sequence
 (ADR 0029 clause 3): an ID is never reused or renumbered, and a new entry takes the ID after
-the highest in either file.
+the highest in either file or in an open PR (P18).
 
 ## P5. A protected file's tests run against the file, on its platform, from one manifest
 - **Invariant:** every test of a protected file (CONSTITUTION 12) is an entry in
@@ -263,15 +263,16 @@ the highest in either file.
   folder's index (for a principle, the index of the ADR that decided it) names it. ADR numbers
   form one sequence across both folders and principle IDs one sequence across both files: none
   is reused or renumbered, and a new one takes the next after the highest in either home or in
-  an open PR (each index lists the reserved ones). Each folder's `README.md` lists its ADRs,
-  and `docs/adr/README.md` lists the process ADRs too, by their `ops/adr/` path, so a record's
-  old `docs/adr/` path resolves there. A live file names an ADR, a folder's `_`-file or index,
+  an open PR (no file keeps a list of those: look at the open PRs). Each folder's `README.md`
+  lists its ADRs, and `docs/adr/README.md` lists the process ADRs ADR 0029 moved out of it, by
+  their `ops/adr/` path, so a record's old `docs/adr/` path resolves there; a later process ADR
+  is listed only in `ops/adr/README.md`, so its PR changes no product-area file. A live file names an ADR, a folder's `_`-file or index,
   or a principle (`<file> P<n>`) in the home that holds it; records (P17's list, numbered ADRs
   in both folders included) keep the paths they were written with.
 - **Decided in:** ADR 0029.
 - **Enforced by:** `cargo xtask check-instructions`, a step of `cargo xtask ci linux`
   (`xtask/src/decisions.rs`): a number in both folders, an ID in both principles files, an
-  index that misses an ADR of its folder (or, for `docs/adr/README.md`, of `ops/adr/`), a live
+  index that misses an ADR of its folder (or, for `docs/adr/README.md`, a moved one), a live
   reference that names an ADR number or principle ID in the other home, or a `_`-file or index
   that doesn't exist. `cargo xtask next-session` gives a Design: technical session the
   principles file of its issue's area kind, both when the kind is unknown

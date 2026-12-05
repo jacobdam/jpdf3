@@ -38,7 +38,8 @@ specs/tooling/design-technical.md.
       original PR was a `design` PR, the split issue is the design issue from then on (step 5's
       tasks depend on it and its `owner-todo` goes on it).
    2. **ADR or principle:** write `NNNN-<title>.md` from `ops/adr/_TEMPLATE-design.md` (every
-      section answered), with its row in the folder's README.md, and the principle entries it
+      section answered), with its row in its folder's README.md (and in the other folder's when it
+      constrains both kinds), and the principle entries it
       adds, each in the home of the kind of what it constrains (ops/PRINCIPLES.md P18:
       `docs/adr/` and docs/PRINCIPLES.md for the product, `ops/adr/` and ops/PRINCIPLES.md for
       the process; NNNN and a new ID the next across both homes and open PRs), in one PR labeled

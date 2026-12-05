@@ -7,9 +7,10 @@ the kind of what it mainly constrains (ADR 0029, ops/PRINCIPLES.md P18). The des
 [_TEMPLATE-design.md](_TEMPLATE-design.md), is here: it is the form of a Design: technical
 session's output, whichever kind the ADR decides.
 
-**One number sequence** across both folders (docs/adr/README.md, which also lists the reserved
-numbers). The ADRs below up to 0028 were in `docs/adr/` until ADR 0029 moved them; records keep
-that path, and docs/adr/README.md maps it here.
+**One number sequence** across both folders: a new ADR takes the number after the highest in
+either folder or in an open PR. The ADRs below up to 0028 were in `docs/adr/` until ADR 0029
+moved them; records keep that path, and docs/adr/README.md maps it here. A new process ADR
+gets its row here only.
 
 | ADR | Kind | File and title |
 |---|---|---|

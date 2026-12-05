@@ -12,7 +12,8 @@ principle entries and nothing else: no code, tests or spec text (ADR 0011 §1). 
 kind of what it constrains (ADR 0029, ops/PRINCIPLES.md P18): a product decision as
 `docs/adr/NNNN-<title>.md` with entries in docs/PRINCIPLES.md, a process decision as
 `ops/adr/NNNN-<title>.md` with entries in ops/PRINCIPLES.md; NNNN and new IDs are the next
-across both homes, and the folder's README.md gets the ADR's row. Say in the Status line which
+across both homes and open PRs, and the folder's README.md gets the ADR's row (the other
+folder's too when it constrains both kinds). Say in the Status line which
 kind it constrains, and the other kind too if it also constrains that.
 -->
 

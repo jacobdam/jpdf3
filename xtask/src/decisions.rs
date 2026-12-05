@@ -1,10 +1,10 @@
 //! The decision-record checks of `cargo xtask check-instructions` (ADR 0029 Enforcement;
-//! ops/PRINCIPLES.md P18; specs/tooling/check-instructions.md, Decisions): product ADRs live in
-//! `docs/adr/` and process ADRs in `ops/adr/`, product principles in docs/PRINCIPLES.md and
-//! process principles in ops/PRINCIPLES.md. One ADR number sequence and one principle ID
+//! ops/PRINCIPLES.md P18; specs/tooling/check-instructions.md, Behavior item 6): product ADRs
+//! live in `docs/adr/` and process ADRs in `ops/adr/`, product principles in docs/PRINCIPLES.md
+//! and process principles in ops/PRINCIPLES.md. One ADR number sequence and one principle ID
 //! sequence span both folders, each folder's index lists its ADRs (and the product index the
-//! process ADRs that left it), and no live file names an ADR, template or principle where it is
-//! not. Read-only.
+//! process ADRs that ADR 0029 moved out of it), and no live file names an ADR, template or
+//! principle where it is not. Read-only.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +16,23 @@ const FOLDERS: [&str; 2] = [PRODUCT_ADR, PROCESS_ADR];
 const INDEX: &str = "README.md";
 /// The two principles files (ADR 0029 clause 2).
 const PRINCIPLES: [&str; 2] = ["docs/PRINCIPLES.md", "ops/PRINCIPLES.md"];
+/// The process ADRs ADR 0029 moved out of `docs/adr/`: docs/adr/README.md lists each by its
+/// `ops/adr/` path, so a record's old path resolves there. A later process ADR is listed only
+/// in ops/adr/README.md, so its PR changes no product-area file.
+const MOVED: [&str; 12] = [
+    "0001", "0009", "0010", "0011", "0012", "0014", "0015", "0018", "0019", "0020", "0027", "0028",
+];
+
+/// The folder and number of a numbered ADR path: `NNNN-<rest>.md` directly under one of the
+/// two folders, `<rest>` not empty. `instructions::record` uses it, so both checks agree on
+/// which files are ADR records.
+pub fn numbered_adr(path: &str) -> Option<(&'static str, &str)> {
+    let folder = FOLDERS.into_iter().find(|f| path.starts_with(f))?;
+    let name = path.get(folder.len()..)?;
+    (!name.contains('/') && name.ends_with(".md"))
+        .then(|| adr_number(name).map(|n| (folder, n)))
+        .flatten()
+}
 
 /// The number of a numbered ADR file name (`NNNN-<title>.md`).
 fn adr_number(name: &str) -> Option<&str> {
@@ -29,11 +46,8 @@ fn adrs(files: &BTreeMap<String, String>) -> Vec<(&'static str, &str, &str)> {
     files
         .keys()
         .filter_map(|p| {
-            let folder = FOLDERS.into_iter().find(|f| p.starts_with(f))?;
-            let name = p.get(folder.len()..)?;
-            (!name.contains('/') && name.ends_with(".md"))
-                .then(|| adr_number(name).map(|n| (folder, n, name)))
-                .flatten()
+            let (folder, n) = numbered_adr(p)?;
+            Some((folder, n, p.get(folder.len()..)?))
         })
         .collect()
 }
@@ -116,21 +130,23 @@ pub fn check(files: &BTreeMap<String, String>, record: impl Fn(&str) -> bool) ->
             ));
         }
     }
-    // Each folder's index lists its ADRs; the product index also lists the process ADRs, so a
-    // record's old `docs/adr/` path resolves there.
+    // Each folder's index lists its ADRs; the product index also lists the process ADRs that
+    // ADR 0029 moved, so a record's old `docs/adr/` path resolves there.
     for folder in FOLDERS {
         let index = format!("{folder}{INDEX}");
         let Some(text) = files.get(&index) else {
             out.push(format!("{index}: missing (ADR 0029 clause 3)"));
             continue;
         };
-        for (f, _, name) in &all {
-            let listed = if *f == folder {
+        for (f, n, name) in &all {
+            let own = *f == folder;
+            let moved = folder == PRODUCT_ADR && *f == PROCESS_ADR && MOVED.contains(n);
+            let listed = if own {
                 text.contains(name)
             } else {
                 text.contains(&format!("{f}{name}"))
             };
-            if (*f == folder || folder == PRODUCT_ADR) && !listed {
+            if (own || moved) && !listed {
                 let want = if *f == folder {
                     (*name).to_owned()
                 } else {
@@ -209,12 +225,9 @@ pub fn check(files: &BTreeMap<String, String>, record: impl Fn(&str) -> bool) ->
 mod tests {
     use super::*;
 
-    /// The tests' records: numbered ADRs and journals.
+    /// The predicate `instructions::run` passes, so the tests pin the real one.
     fn record(p: &str) -> bool {
-        p.starts_with("ops/journal/")
-            || FOLDERS
-                .iter()
-                .any(|f| p.strip_prefix(f).and_then(adr_number).is_some())
+        crate::instructions::record(p)
     }
 
     /// `@d/` and `@o/` stand for the two ADR folders and `@DP` and `@OP` for the two principles
@@ -261,7 +274,7 @@ mod tests {
     /// Each change to `base()` gives exactly this problem.
     #[test]
     fn each_problem_alone() {
-        let cases: [(&str, &str, &str); 10] = [
+        let cases: [(&str, &str, &str); 11] = [
             (
                 "@o/README.md",
                 "nothing",
@@ -273,6 +286,11 @@ mod tests {
                 "@d/README.md: does not list @o/0001-b.md",
             ),
             ("@OP", "## P2. b\n## P1. again\n", "@OP: P1 is also in @DP"),
+            (
+                "@OP",
+                "## P2. b\n## P2. again\n",
+                "@OP: P2 is also in @OP (one ID sequence",
+            ),
             (
                 "specs/y.md",
                 "x\nsee @d/0001-b.md",
@@ -333,15 +351,93 @@ mod tests {
 
     #[test]
     fn a_missing_index_or_principles_file() {
+        // Each removal gives exactly these lines: a missing principles file also leaves the
+        // live references to its IDs (specs/x.md's) pointing at no definition.
         for (path, want) in [
-            ("@o/README.md", "@o/README.md: missing"),
-            ("@OP", "@OP: missing"),
+            (
+                "@d/README.md",
+                vec!["@d/README.md: missing (ADR 0029 clause 3)"],
+            ),
+            (
+                "@o/README.md",
+                vec!["@o/README.md: missing (ADR 0029 clause 3)"],
+            ),
+            (
+                "@DP",
+                vec![
+                    "@DP: missing (ADR 0029 clause 2)",
+                    "specs/x.md:1: names @DP P3, which neither principles file defines (ADR 0029 clause 3)",
+                ],
+            ),
+            (
+                "@OP",
+                vec![
+                    "@OP: missing (ADR 0029 clause 2)",
+                    "specs/x.md:1: names @OP P2, which neither principles file defines (ADR 0029 clause 3)",
+                ],
+            ),
         ] {
             let mut f = base();
             f.remove(&s(path));
-            let got = check(&f, record);
-            assert!(got.iter().any(|g| g.starts_with(&s(want))), "{got:?}");
+            let want: Vec<String> = want.iter().map(|w| s(w)).collect();
+            assert_eq!(check(&f, record), want, "{path}");
         }
+        // A live reference to a missing index.
+        let mut f = base();
+        f.remove(&s("@o/README.md"));
+        f.insert("specs/y.md".to_owned(), s("see @o/README.md"));
+        assert_eq!(
+            check(&f, record),
+            [
+                s("@o/README.md: missing (ADR 0029 clause 3)"),
+                s("specs/y.md:1: names @o/README.md, which does not exist (ADR 0029 clause 3)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_later_process_adr_needs_only_its_own_index() {
+        // R1.1 of PR #832: only the ADRs ADR 0029 moved (MOVED) are listed in the product
+        // index; a new process ADR changes no product-area file.
+        let mut f = base();
+        f.insert(s("@o/0030-c.md"), "# 30".to_owned());
+        f.insert(s("@o/README.md"), "0001-b.md\n0030-c.md\n".to_owned());
+        assert_eq!(check(&f, record), Vec::<String>::new());
+        f.insert(s("@o/README.md"), "0001-b.md\n".to_owned());
+        assert_eq!(
+            check(&f, record),
+            [s(
+                "@o/README.md: does not list 0030-c.md (ADR 0029 clause 3)"
+            )]
+        );
+    }
+
+    #[test]
+    fn only_numbered_adrs_directly_in_a_folder_are_records() {
+        for (p, want) in [
+            ("@d/0002-a.md", true),
+            ("@o/0029-x.md", true),
+            ("@o/0030-x/notes.md", false),
+            ("@o/0030-x.txt", false),
+            ("@o/0030-.md", true),
+            ("@o/0030.md", false),
+            ("@o/README.md", false),
+            ("@o/_TEMPLATE-design.md", false),
+            ("x@d/0002-a.md", false),
+            ("ops/journal/a.md", true),
+        ] {
+            let p = s(p);
+            assert_eq!(record(&p), want, "{p}");
+        }
+        // A file under a numbered name's folder is live: its references are checked.
+        let mut f = base();
+        f.insert(s("@o/0030-x/notes.md"), s("see @d/0001-b.md"));
+        assert_eq!(
+            check(&f, record),
+            [s(
+                "@o/0030-x/notes.md:1: names ADR 0001 in @d/, but it is in @o/ (ADR 0029 clause 3)"
+            )]
+        );
     }
 
     #[test]
