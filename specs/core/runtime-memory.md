@@ -54,7 +54,7 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
 4. **jpdf-cli**. A refused charge is the failure `limit exceeded: memory`, exit 2, printed as
    `jpdf-cli: limit exceeded: memory` (ADR 0017 §2). It replaces the earlier text `cannot
    allocate memory for the file` of a failed reservation.
-   - The argument list: `main` collects `args_os` through `try_collect` (its exact size hint
+   - The argument list: `start` (which `main` runs) collects `args_os` through `try_collect` (its exact size hint
      is reserved up front, then one `try_push` per argument).
    - `parse_args` copies nothing argv-sized: the file path borrows its argument
      (`Invocation::file` is a `&Path`, no longer a `PathBuf`), and the flags given are a `u32`

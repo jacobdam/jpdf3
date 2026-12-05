@@ -138,7 +138,7 @@ fn flag_bit(i: usize) -> u32 {
 }
 
 fn main() -> ExitCode {
-    // The argument list is charged to the process's meter (specs/core/runtime-memory.md
+    // `start` charges the argument list to the process's meter (specs/core/runtime-memory.md
     // item 4); std copies each argument itself.
     match start(std::env::args_os().skip(1)) {
         Ok(()) => ExitCode::SUCCESS,
@@ -420,6 +420,7 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
         }
         mem::extend_from_slice(&mut bytes, got).map_err(Capped::Fail)?;
     }
+    // A backstop: the check in the loop already keeps `bytes` within `max`.
     if bytes.len() > max {
         return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
     }
