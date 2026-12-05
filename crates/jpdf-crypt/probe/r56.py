@@ -21,6 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(HERE, "..", "src", "tests", "aesv3.rs")
 X127 = "x" * 127
+O127 = "o" * 127
 
 
 def aes(mode, key, iv, data, decrypt=False):
@@ -105,6 +106,8 @@ FORGED = [
     ("r5f", 5, "user", "owner", {}),
     # The validation salt of /U whose Algorithm 2.B run stops at round 76 on a last byte of 44.
     ("r6eq", 6, "user", "owner", {"uv_salt": bytes.fromhex("a50ddbf8cbfa68d3")}),
+    # An owner password of 128 bytes, cut to 127 that differ from the user password.
+    ("r6long", 6, "user", O127 + "p", {}),
 ]
 
 
@@ -140,13 +143,15 @@ def check():
     vs = vectors()
     failed = []
     for f in cases():
-        pw = {"~": "", "X126": X127[1:]}.get(f[1], f[1].replace("X127", X127))
+        pw = {"~": "", "X126": X127[1:]}.get(f[1], f[1].replace("X127", X127).replace("O127", O127))
         v = vs[f[0]]
         who, key, rounds = unlock(v, pw)
         rounds = ",".join(map(str, rounds))
-        line = [f[0], f[1], who or "-", rounds]
-        # The tests' expectations: who ("-" and "?" are failures) and the rounds of each hash.
-        if (who or "-") != {"?": "-"}.get(f[2], f[2]) or rounds != f[3]:
+        # A failure is "?" (PasswordRequired) without a password, "-" (IncorrectPassword) with one.
+        token = who or ("?" if f[1] == "~" else "-")
+        line = [f[0], f[1], token, rounds]
+        # The tests' expectations: the exact result token and the rounds of each hash.
+        if token != f[2] or rounds != f[3]:
             line.append("DIFFERS-FROM-THE-TESTS")
             failed.append(f[0] + " " + f[1])
         if key is not None:
@@ -176,22 +181,23 @@ def pdf(path, v, extra=None, drop=(), cfm="AESV3", cflen=32, V=5):
     e.update(extra or {})
     for k in drop:
         e.pop(k)
-    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>",
-            "<< " + " ".join("/%s %s" % kv for kv in e.items()) + " >>"]
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            "<< " + " ".join("/%s %s" % kv for kv in e.items()) + " >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>"]
     out, offs = b"%PDF-1.7\n", []
     for i, o in enumerate(objs, 1):
         offs.append(len(out))
         out += b"%d 0 obj\n%s\nendobj\n" % (i, o.encode())
     x = len(out)
-    out += b"xref\n0 4\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offs)
-    out += (b"trailer << /Root 1 0 R /Size 4 /Encrypt 3 0 R /ID [<00112233445566778899aabbccddeeff>"
+    out += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offs)
+    out += (b"trailer << /Root 1 0 R /Size 5 /Encrypt 3 0 R /ID [<00112233445566778899aabbccddeeff>"
             b"<00112233445566778899aabbccddeeff>] >>\nstartxref\n%d\n%%%%EOF\n" % x)
     with open(path, "wb") as fh:
         fh.write(out)
 
 
 def opens(path, pw):
-    """qpdf's and mutool's answer. An empty page tree is opened (mutool: "malformed page tree")."""
+    """qpdf's and mutool's answer: opens (exit 0), refuses (an error line), or the probe stops."""
     q = subprocess.run(["qpdf", "--show-encryption-key", "--show-encryption", "--password=" + pw, path],
                        capture_output=True, text=True)
     qk = re.search(r"Encryption key = ([0-9a-f]*)", q.stdout)
@@ -200,12 +206,15 @@ def opens(path, pw):
         qtxt += " (warns: /Perms)"
     m = subprocess.run(["mutool", "info", "-p", pw, path], capture_output=True, text=True)
     err = m.stderr.strip().splitlines()
-    bad = [l for l in err if "error" in l and "malformed page tree" not in l]
-    mtxt = ("refuses: " + bad[0].split(": ", 1)[-1].replace(path, "<file>")) if bad else "opens"
+    bad = [l for l in err if "error" in l]
     if m.returncode < 0 or q.returncode < 0:
         sys.exit("an engine was killed by a signal on " + path)
-    if not bad and m.returncode != 0 and "malformed page tree" not in m.stderr:
-        mtxt = "failed with exit %d and no error line" % m.returncode
+    if m.returncode == 0 and not bad:
+        mtxt = "opens"
+    elif m.returncode != 0 and bad:
+        mtxt = "refuses: " + bad[0].split(": ", 1)[-1].replace(path, "<file>")
+    else:
+        sys.exit("mutool exit %d with error lines %r on %s" % (m.returncode, bad, path))
     if any("warning" in l for l in err):
         mtxt += " (warns)"
     return qtxt, mtxt
@@ -240,18 +249,23 @@ def probe(d):
         "udupright": dict(extra={"U": "/Wrong /U <%s>" % b["U"].hex()}),
         "odupwrong": dict(extra={"O": "<%s> /O /Wrong" % b["O"].hex()}),
         "pdupwrong": dict(extra={"P": "-4 /P /Wrong"}),
+        "udupsame": dict(extra={"U": "<%s> /U <%s>" % (b["U"].hex(), b["U"].hex())}),
+        "pdupsame": dict(extra={"P": "-4 /P -4"}),
+        "lengthdup": dict(extra={"Length": "256 /Length 40"}),
+        "foodup": dict(extra={"Foo": "1 /Foo 2"}),
     }
     runs = [("r6pmis", b, {}, "user"), ("v5r4", dict(b, R=4), {}, "user")]
     runs += [(n, b, kw, "user") for n, kw in edits.items()]
     runs += [(n, b, edits[n], "owner") for n in ("o49", "o64", "u49", "u64", "oe33", "nooe")]
     vs = {v["name"]: v for v in (make(n, r, u, o, **kw) for n, r, u, o, kw in FORGED)}
+    runs += [("r6long", vs["r6long"], {}, pw) for pw in ("user", O127, O127 + "p", O127[1:])]
     for n, pws in (("r6cut", (X127, X127 + "y", X127 + "yz", X127 + "ow", X127[1:])), ("r6eq", ("user", "owner", "usex")),
                    ("r5f", ("user", "owner")), ("r6pnom", ("user",)), ("r6pf", ("user",))):
         runs += [(n, vs[n], {}, pw) for pw in pws]
     for name, v, kw, pw in runs:
         path = os.path.join(d, name + ".pdf")
         pdf(path, v, **kw)
-        label = {X127: "X127", X127 + "y": "X127y", X127 + "yz": "X127yz", X127 + "ow": "X127ow", X127[1:]: "X126"}.get(pw, pw)
+        label = {O127: "O127", O127 + "p": "O127p", O127[1:]: "O126", X127: "X127", X127 + "y": "X127y", X127 + "yz": "X127yz", X127 + "ow": "X127ow", X127[1:]: "X126"}.get(pw, pw)
         q, m = opens(path, pw)
         print("%-9s %-7s | qpdf: %-36s | mutool: %s" % (name, label, q, m))
 

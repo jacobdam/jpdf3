@@ -129,5 +129,9 @@ mod tests {
         s.clear();
         assert_eq!(s.bytes, [0; 4]);
         assert_eq!(s.len, 0);
+        // Full storage too.
+        let mut s = Secret::<4>::from_prefix(&[1, 2, 3, 4]);
+        s.clear();
+        assert_eq!((s.bytes, s.len), ([0; 4], 0));
     }
 }

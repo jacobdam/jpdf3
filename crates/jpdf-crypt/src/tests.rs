@@ -282,7 +282,12 @@ impl Cipher for Counting {
         }
         let here = self.aes_len == 0 || self.aes_len == data.len();
         if self.fail_aes && here {
-            return Err(BackendError::Malformed("test backend"));
+            // A distinct text when only calls of one length fail, so a test sees which failed.
+            return Err(BackendError::Malformed(if self.aes_len == 0 {
+                "test backend"
+            } else {
+                "test backend, calls of one length"
+            }));
         }
         let mut out = OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)?;
         if self.long_aes && here {

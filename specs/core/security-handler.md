@@ -32,10 +32,12 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    looked up in `/CF` at most 127 bytes (ISO 32000-2 Annex C's name limit), each checked
    before any lookup in it: past either, `Malformed` (`dictionary_entry_bounds`, at the bound
    and one past it for each, and past it with an entry a lookup would also refuse, so the
-   bound's error comes first). Then no key may appear twice in any of them: `Malformed("a key
-   appears twice in a dictionary")`, before any lookup (`duplicate_keys_are_malformed`, for
-   `/U`, `/O`, `/P`, `/UE`, `/Perms`, a `/CF` key and a `/CF` entry's key, and revision 3's
-   `/U`; item 7). The encryption dictionary defines 12 keys and real `/CF`
+   bound's error comes first). A key that a lookup reads and that appears twice with different
+   values is `Malformed("a key read twice with different values")`; the same value twice, or
+   a key no lookup reads, changes nothing (`duplicate_keys`, for `/U`, `/O`, `/P`, `/UE`,
+   `/OE`, `/Perms`, `/StmF`, `/R`, a `/CF` key and a `/CF` entry's `/CFM`, and revision 3's
+   `/U`; item 7). Each lookup compares the values of its key only, so its work is linear in
+   the dictionary's size. The encryption dictionary defines 12 keys and real `/CF`
    dictionaries a few, so no file is expected to reach the bound. Each key, in the order read:
 
    | Key | Accepted | Otherwise |
@@ -198,11 +200,15 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      - `/V 4` with `/R 6` and `/V 5` with `/R 4`: both refuse; `Malformed`.
      - A key twice: both engines read the last value (a wrong `/U` or `/O` after the right one:
        both refuse; the right one after a wrong one: both open), while `Dict::get` reads the
-       first. A wrong `/P` after a valid one: qpdf refuses, mutool opens with a warning. So any
-       key twice is `Malformed`, for every revision: reading the first would open files both
-       engines refuse, and reading the last would be a tolerance with no `Recovery` kind.
+       first. A wrong `/P` after a valid one: qpdf refuses, mutool opens with a warning. The
+       same `/U` or `/P` twice, `/Length 256` then `/Length 40` (a key `/V 5` doesn't read)
+       and an unknown key twice with different values: both open. So a key a lookup reads,
+       twice with different values, is `Malformed`, for every revision: reading the first
+       would open files both engines refuse, and reading the last would be a tolerance with no
+       `Recovery` kind. The other repeats are read as they are, as both engines read them.
      - `r5f`, written by the script for revision 5, opens in both with either password.
-   - Revision 5's hash is one SHA-256 run over the password, the salt and the `/U` bytes:
+   - Revision 5's hash is one SHA-256 run over the password and the salt, and for the
+     owner's two hashes the 48 bytes of `/U` too (as for revision 6):
      ISO 32000-2 deprecates revision 5 and gives it no hash of its own (its Algorithm 2.A uses
      2.B); the single SHA-256 is Adobe's Extension Level 3 (Adobe Supplement to ISO 32000,
      BaseVersion 1.7). qpdf 12.4.2 writes it (`r5`, whose key both jpdf and the script derive)
@@ -345,13 +351,14 @@ No `Limits` field applies: the work doesn't depend on the document's size. The b
     `/Length` 120 (a valid dictionary that doesn't open that file: no vector), and a revision 4
     file written by another producer than qpdf.
     Revisions 5 and 6: 6 qpdf-made dictionaries (revision 5, revision 6 with a user password,
-    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords) and 6
-    the script forged, 31 password cases, each with its key and the round count of every
+    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords) and 7
+    the script forged, 34 password cases, each with its key and the round count of every
     Algorithm 2.B run as the independent script counted them, so a wrong stop test, a wrong
     hash choice in step c, a wrong K1, a swapped salt or a missing `/U` in the owner hash
     derives another hash and fails. `r6eq` tells "at most" from "less than" in step e, and
     `r6perm` and `r6utf8` the rounds-done reading from an off-by-one one (item 7). `r6cut`
-    pins the 127-byte cut, `r6pmis`, `r6pnom` and `r6pf` each `/Perms` outcome, and the
+    pins the 127-byte cut, `r6long` a 127-byte owner candidate (`o` × 127, then `p`) hashed
+    with the 48 bytes of `/U`, the longest K1 a file reaches, `r6pmis`, `r6pnom` and `r6pf` each `/Perms` outcome, and the
     edits of `/P` in `the_perms_check` the intersection in both directions. Every row of item
     3's `/V 5` terms has a rejected value and its accepted neighbour in `aes_dictionary_edits`
     or `aes_scheme`. A backend's wrong length is tested on each kind of AES call (rounds,
@@ -398,14 +405,14 @@ wrapper:
 also counts SHA-2 runs and AES calls and checks each AES call's cap):
 - `aes_vectors_unlock_with_the_user_and_the_owner_password`: 6 qpdf-made dictionaries
   (`--bits=256`, `--force-R5` for `r5`; only their values and qpdf's `--show-encryption-key`
-  output are committed) and 6 forged by `probe/r56.py`, 31 password cases with the key, the
+  output are committed) and 7 forged by `probe/r56.py`, 34 password cases with the key, the
   work and the rounds of each hash in order (read from the SHA-2 input lengths the counting
   wrapper records), which also asserts that no MD5 or RC4 call runs.
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
-- `the_perms_check` (18 rows): item 8.
+- `the_perms_check` (19 rows): item 8.
 - `aes_dictionary_edits` (52 rows, and the owner password on a longer `/O` and `/U`),
-  `lookups_are_bounded`, `duplicate_keys_are_malformed`, `aes_scheme`, `aes_id_and_order`,
+  `lookups_are_bounded`, `duplicate_keys`, `aes_scheme`, `aes_id_and_order`,
   `aes_candidates`: item 3's `/V 5` terms, items 2 and 4. Each rejected row asserts that no
   hash or cipher call ran.
 - `a_backend_returning_the_wrong_length_is_an_error` (its revision 5 and 6 cases),

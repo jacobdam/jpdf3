@@ -6,8 +6,8 @@
 //! its passwords by qpdf 12.4.2 and mutool 1.28.6 (item 7): `r6cut` (user `x` × 127 + `yz`,
 //! owner `x` × 127 + `ow`: both cut to the same 127 bytes), `r6pmis` (`/Perms` encrypts -3392
 //! with the marker, `/P` is -4), `r6pnom` (`/Perms` without the marker), `r6pf` (`/P` -3904 in
-//! both), `r5f`, and `r6eq`, whose `/U` validation hash stops at round 76 on a last byte of 44
-//! (76 − 32). Passwords: `userN`/`ownerN` with the name's suffix (`r6empty`: the empty user
+//! both), `r5f`, `r6long` (user `user`, owner `o` × 127 + `p`) and `r6eq`, whose `/U`
+//! validation hash stops at round 76 on a last byte of 44 (76 − 32). Passwords: `userN`/`ownerN` with the name's suffix (`r6empty`: the empty user
 //! password, owner `owner6e`; `r6utf8`: `日本` and `ö`), `user`/`owner` for the Python's.
 //!
 //! The round counts of each Algorithm 2.B run come from the Python implementation, not from
@@ -31,7 +31,8 @@ r6pmis 6 -4 true 668eeba2d7b14530d468c95af5bb17f026da7cf8c864787201edd7da7376caa
 r6pnom 6 -4 true b46d9536f4320074d3dfe1ee16923f4d5d925639067c3928920f3b632d456ad3ed2751da8c1de5feede8ea7bc5bceb6e 4246379f6a700b64ef58943bdd2297ce7269e6b20c13253f59069d9bcac47eccad5a050fbc7cd65aa87f338b1a75b7c3 2ac6c40e3df105ff6a0fa7613d38f3d3adbbb89175f9c5eea51ef1c2941cc348 fa461fdc9e1c69f43c98b736a6de8462c5434d1488cd87e05ab0a3f6ab3d6dbc f4a61dd732fa4887ca7a702be6b59830 2b5ea7998f5a35b8febe43f25a9773bf6730e8423acf03c23e56b367f6a30ea5
 r6pf 6 -3904 true 29d5fe2dfceffbbf50f39f86e40f40d383744df429ffde47484da13e3fa667df8598ed4345ac3a70c03fec6e3cb591fb 6956a3544a68605441e20de46078d35740b2511a6afde62c8f250697b0627e6387237b9aa9ba81d4fb4255d73dc5a1c6 6cdae1d78704365c27042a46ec5db342c3af2089c1b697466765fb07ca5ce2d5 8ed270c58a34b869af007445f8de6cd9e8c5ab72ad904f1f380a2cb52aee373d f34e5548cac45db10f943cf2b60536f5 e92dcfb123daecf9809130d06e10f0601bdfccd764aee5de3dc324faeeddaf33
 r5f 5 -4 true d03020f379bd7b6d11c2699a1b751b5643c1c4525d61d74ab34090fb455887efa3b96f28d8724ab32b569c6888cc5dd3 b49c8e9e4ac518196ae32dc434d4cd0b01828ea21a7526293eb7d49ffeb5602569072c8522f8a965bcbb48fd888bfd22 df5ddc62cf8af330bda3fae5ed27a2c4501180b2d40f65f2450b61719a24fb6a 044fa2ba8a682b518b8dcbea906a655c7d63c27386148e0c69eb194e4764791d 8f173c1954d561a298e332339b1f1db7 df348668c539895d4ee4ff708215731e5b4fc4f618ec265c284c571521c50808
-r6eq 6 -4 true d41e79d178c83f9550d76f815aaefa768f4c69d5ab574763cf66158f8e43ec54b0799dd83460206ca537e833f546b073 90cc9bedeceeffe84b80092e45e9476709d256706bc9e2ad0a0edf24d6d7d5f8a50ddbf8cbfa68d32c5926127f807d7d 449496e375b3eaf86ad3291480a0a1e2ea453cfc18c1f55a0d5ca2faddf2384a 464ea2fdb4c9fd92b43bec64f49b590378068f224c86e9a564765fee409ea349 c830f604fb952c61dd9c91a406deef6b e1f2bd9d7ee8428840f80c1edea723519b76e5b9911f2adf7cbe0c1290b85bda";
+r6eq 6 -4 true d41e79d178c83f9550d76f815aaefa768f4c69d5ab574763cf66158f8e43ec54b0799dd83460206ca537e833f546b073 90cc9bedeceeffe84b80092e45e9476709d256706bc9e2ad0a0edf24d6d7d5f8a50ddbf8cbfa68d32c5926127f807d7d 449496e375b3eaf86ad3291480a0a1e2ea453cfc18c1f55a0d5ca2faddf2384a 464ea2fdb4c9fd92b43bec64f49b590378068f224c86e9a564765fee409ea349 c830f604fb952c61dd9c91a406deef6b e1f2bd9d7ee8428840f80c1edea723519b76e5b9911f2adf7cbe0c1290b85bda
+r6long 6 -4 true 262a7e5918b62fa1085ee9ad5d821cfdc7b0a32c98fb94dbf08dea61c8abcb97bd9eceaa3fdf6ef24cde2004e5224f4f 9c8ccc78c67284fef01821767efd1424ac4ca03e7f47dcbf038052fc3f903b6fa5b74b8a01c6393dfb5f16b7cf714e15 0fb8b34a05530bbd9d272ef7c398e75bf74ac70f59f1ae8ea775c45e34b43a6e 7cb6671f5941fb7a36e63f5b127924b4a11d489774c0dc90244908002911df64 594651b1b147a34674da742d04dc48d1 a0eb9ea49ee9ea8c9eaaa64353a5156cb0c36d941f86d3c1ab53643a7dcc27d4";
 
 /// A vector's encryption dictionary (`/V 5`, `/Length 256`, one `/StdCF` filter with `/CFM
 /// /AESV3` and `/Length 32` for strings and streams, as qpdf writes it) and its file key.
@@ -161,14 +162,15 @@ fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
         r6cut X126 - 64,66;\
         r6pmis user User 74,98; r6pmis owner Owner 69,68,67; r6pnom user User 74,67;\
         r6pf user User 83,64; r6pf owner Owner 73,68,66;\
-        r6eq user User 76,76; r6eq owner Owner 73,71,70";
+        r6eq user User 76,76; r6eq owner Owner 73,71,70;\
+        r6long user User 73,68; r6long O127 Owner 72,69,67; r6long O127p Owner 72,69,67";
     let mut n = 0;
     for case in cases.split(';') {
         let f: Vec<&str> = case.split_whitespace().collect();
         let pw = match f[1] {
             "~" => None,
             "X126" => Some(X127.get(1..).unwrap_or("").to_string()),
-            p => Some(p.replace("X127", X127)),
+            p => Some(p.replace("X127", X127).replace("O127", &"o".repeat(127))),
         };
         let (_, file_key) = vector(f[0]);
         let revision = if f[0].starts_with("r5") { 5 } else { 6 };
@@ -185,7 +187,7 @@ fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
         assert_eq!(got, (want, work(f[3], unlocked, revision)), "{case}");
         n += 1;
     }
-    assert_eq!(n, 31);
+    assert_eq!(n, 34);
     // The empty password given as text is the missing one.
     assert_eq!(run("r6empty", Some("")), run("r6empty", None));
 }
@@ -258,6 +260,9 @@ fn the_loop_cap() {
         };
         assert_eq!(r.map(|_| ()), want, "{udata}");
         assert_eq!(c.aes.get(), want_aes, "{udata}");
+        // At the bound, the whole 15 296 bytes of K1 reach AES, and E's 15 296 bytes SHA-2.
+        let hashed: &[usize] = if udata == 48 { &[15_296] } else { &[] };
+        assert_eq!(c.sha_lens.borrow().as_slice(), hashed, "{udata}");
     }
 }
 
@@ -290,6 +295,7 @@ fn the_perms_check() {
         r6pmis | - | user | fffff2c0 Mismatch
         r6pmis | - | owner | fffff2c0 Mismatch
         r6pmis | P -3900 | user | fffff0c0 Mismatch
+        r6pmis | P -3900 | owner | fffff0c0 Mismatch
         r6 | P -3392 | user6 | fffff2c0 Mismatch
         r6 | P 0 | user6 | 00000000 Mismatch
         r6 | P 4294963904 | user6 | fffff2c0 Mismatch
@@ -410,11 +416,14 @@ fn aes_dictionary_edits() {
 /// (read once to see whether it is there).
 #[test]
 fn lookups_are_bounded() {
-    let d = edited("r6", "EFF /StdCF");
     let lookups = || crate::dict::LOOKUPS.with(|n| n.get());
-    let before = lookups();
-    assert!(crate::dict::parse(&d).is_ok());
-    assert_eq!(lookups().wrapping_sub(before), 26);
+    // `r6meta` has an explicit `/EncryptMetadata false`, `r6` none.
+    for file in ["r6", "r6meta"] {
+        let d = edited(file, "EFF /StdCF");
+        let before = lookups();
+        assert!(crate::dict::parse(&d).is_ok());
+        assert_eq!(lookups().wrapping_sub(before), 26, "{file}");
+    }
 }
 
 /// `/V 5`'s filters and their defaults; the scheme's other fields.
@@ -429,6 +438,9 @@ fn aes_scheme() {
         ("StmF -; EFF /StdCF", [aes, id, aes]),
         ("EFF /Identity", [aes, aes, id]),
         ("CF cf:CFM=/None", [id, id, id]),
+        ("CF cf:CFM=/AESV3,Length=256", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3,Length=32", [aes, aes, aes]),
+        ("CF cf:CFM=/AESV3", [aes, aes, aes]),
     ] {
         let d = edited("r6", edits);
         let got = unlock(&d, &[], Some("user6"), &OwnCrypto, &OwnCrypto).map(|h| {
@@ -624,6 +636,7 @@ fn nothing_formatted_holds_an_aes_secret() {
         }),
         after_key,
         run_on(&edited("r6", "Perms +1"), &[], Some(marker)).0.err(),
+        run_on(&edited("r6", "UE -1"), &[], Some(marker)).0.err(),
     ];
     let texts: Vec<String> = errors
         .iter()
@@ -641,10 +654,12 @@ fn nothing_formatted_holds_an_aes_secret() {
         "Backend(InvalidArgument(\"SHA-2 digest length\"))",
         "crypto backend: malformed input: test backend",
         "Backend(Malformed(\"test backend\"))",
-        "crypto backend: malformed input: test backend",
-        "Backend(Malformed(\"test backend\"))",
+        "crypto backend: malformed input: test backend, calls of one length",
+        "Backend(Malformed(\"test backend, calls of one length\"))",
         "malformed encryption dictionary: /Perms not 16 bytes",
         "Malformed(\"/Perms not 16 bytes\")",
+        "malformed encryption dictionary: /UE not 32 bytes",
+        "Malformed(\"/UE not 32 bytes\")",
     ];
     assert_eq!(texts, want);
     let Ok(h) = unlock(&d, &[], Some("user6"), &OwnCrypto, &OwnCrypto) else {
@@ -656,6 +671,14 @@ fn nothing_formatted_holds_an_aes_secret() {
     let tail = "unlocked_by: User, permissions: 4294967292, perms_check: Match, .. }";
     assert!(handler.ends_with(tail), "{handler}");
     assert_eq!(format!("{:?}", aes_candidate(marker)), "Secret");
+    assert_eq!(
+        format!("{:?}", Secret::<64>::from_prefix(&file_key)),
+        "Secret"
+    );
+    assert_eq!(
+        format!("{:?}", Secret::<15_296>::from_prefix(&file_key)),
+        "Secret"
+    );
     for t in texts.iter().chain([&handler]) {
         for n in needles.iter().filter(|n| n.len() >= 4) {
             assert!(!t.contains(n.as_str()), "{t:?} holds {n:?}");
@@ -687,38 +710,69 @@ fn perms_fails() -> Counting {
     }
 }
 
-/// A key twice in the encryption dictionary, `/CF` or a `/CF` entry is `Malformed` before any
-/// work, for every revision: qpdf 12.4.2 and mutool 1.28.6 read the last value, `Dict::get`
-/// the first (specs/core/security-handler.md item 3).
+/// A key the parser reads, twice with different values, in the encryption dictionary, `/CF`
+/// or a `/CF` entry is `Malformed` before any work, for every revision: qpdf 12.4.2 and mutool
+/// 1.28.6 read the last value, `Dict::get` the first. A key twice with the same value, or a
+/// key the parser doesn't read, opens, as in both engines (specs/core/security-handler.md
+/// items 3 and 7).
 #[test]
-fn duplicate_keys_are_malformed() {
-    let dup = Err(CryptError::Malformed("a key appears twice in a dictionary"));
-    let twice = |mut d: Dict, k: &str, v: Object| {
+fn duplicate_keys() {
+    let dup = Err(CryptError::Malformed(
+        "a key read twice with different values",
+    ));
+    let twice = |file: &str, k: &str, v: Object| {
+        let (mut d, _) = vector(file);
         d.0.push((key(k), v));
         d
     };
-    for k in ["U", "O", "P", "UE", "Perms"] {
-        let d = twice(vector("r6").0, k, Object::Name(key("Wrong")));
-        let (r, work) = run_on(&d, &[], Some("user6"));
+    let first = |file: &str, k: &str| {
+        let (d, _) = vector(file);
+        let v =
+            d.0.iter()
+                .find(|(dk, _)| dk.as_slice() == k.as_bytes())
+                .map(|(_, v)| v.clone());
+        v.unwrap_or(Object::Null)
+    };
+    for k in ["U", "O", "P", "UE", "OE", "Perms", "StmF", "R"] {
+        let (r, work) = run_on(
+            &twice("r6", k, Object::Name(key("Wrong"))),
+            &[],
+            Some("user6"),
+        );
         assert_eq!((r.map(|r| r.0), work), (dup.clone(), (0, 0)), "{k}");
+        // The same value twice opens.
+        let (r, _) = run_on(&twice("r6", k, first("r6", k)), &[], Some("user6"));
+        assert_eq!(r.map(|r| r.0), Ok(Unlock::User), "{k} twice, same value");
     }
-    let (r3, id, _) = super::vector("r3");
-    let d = twice(r3, "U", Object::Name(key("Wrong")));
-    let got = unlock(&d, &id, Some("user3"), &OwnCrypto, &OwnCrypto).map(|h| h.unlocked_by());
+    // Keys /V 5 doesn't read: /Length, and one no revision reads.
+    for (k, v) in [("Length", 40), ("Foo", 1)] {
+        let mut d = twice("r6", k, Object::Integer(v));
+        d.0.push((key(k), Object::Integer(2)));
+        let (r, _) = run_on(&d, &[], Some("user6"));
+        assert_eq!(r.map(|r| r.0), Ok(Unlock::User), "{k}");
+    }
+    // Revision 3's /U.
+    let (mut r3, id, _) = super::vector("r3");
+    r3.0.push((key("U"), Object::Name(key("Wrong"))));
+    let got = unlock(&r3, &id, Some("user3"), &OwnCrypto, &OwnCrypto).map(|h| h.unlocked_by());
     assert_eq!(got, dup.clone());
-    // In /CF and in its /StdCF entry.
+    // In /CF (the /StdCF key) and in the /StdCF entry (/CFM).
     let (mut d, _) = vector("r6");
     if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF") {
         cf.0.push((key("StdCF"), Object::Integer(1)));
     }
     assert_eq!(run_on(&d, &[], Some("user6")).0.map(|r| r.0), dup.clone());
-    let (mut d, _) = vector("r6");
-    if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF")
-        && let Some((_, Object::Dict(e))) = cf.0.first_mut()
-    {
-        e.0.push((key("CFM"), Object::Name(key("AESV3"))));
+    for (cfm, want) in [("None", dup), ("AESV3", Ok(Unlock::User))] {
+        let (mut d, _) = vector("r6");
+        if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF")
+            && let Some((_, Object::Dict(e))) = cf.0.first_mut()
+        {
+            e.0.push((key("CFM"), Object::Name(key(cfm))));
+        }
+        assert_eq!(
+            run_on(&d, &[], Some("user6")).0.map(|r| r.0),
+            want,
+            "/CFM {cfm}"
+        );
     }
-    assert_eq!(run_on(&d, &[], Some("user6")).0.map(|r| r.0), dup);
-    // The same keys once each: the vector opens.
-    assert!(run_on(&vector("r6").0, &[], Some("user6")).0.is_ok());
 }

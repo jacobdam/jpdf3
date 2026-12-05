@@ -73,7 +73,7 @@ impl Scheme {
 /// references first (ADR 0022 point 5, task 1), so one left here is `Unsupported`.
 pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     bounded(encrypt)?;
-    match get(encrypt, b"Filter") {
+    match get(encrypt, b"Filter")? {
         None => return Err(CryptError::Malformed("/Filter missing")),
         Some(Object::Name(n)) if n.as_slice() == b"Standard" => {}
         Some(Object::Name(_)) => {
@@ -144,14 +144,14 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         None
     };
     let (encrypt_metadata, strings, streams, embedded_files) = if version >= 4 {
-        let em = match get(encrypt, b"EncryptMetadata") {
+        let em = match get(encrypt, b"EncryptMetadata")? {
             None => true,
             Some(Object::Bool(b)) => *b,
             Some(v) => return Err(not_a(v, "/EncryptMetadata is not a boolean")),
         };
         let streams = filter(encrypt, b"StmF", version)?;
         let strings = filter(encrypt, b"StrF", version)?;
-        let eff = match get(encrypt, b"EFF") {
+        let eff = match get(encrypt, b"EFF")? {
             None => streams,
             Some(_) => filter(encrypt, b"EFF", version)?,
         };
@@ -185,10 +185,26 @@ const MAX_NAME_BYTES: usize = 127;
 
 /// Every lookup in the encryption dictionary, its `/CF` and a `/CF` entry; the tests count
 /// them to check that the entry bound comes first.
-fn get<'a>(d: &'a Dict, key: &[u8]) -> Option<&'a Object> {
+///
+/// A key read here that appears twice with different values is `Malformed`: `Dict::get` reads
+/// the first value, qpdf 12.4.2 and mutool 1.28.6 the last (a wrong second `/U` or `/O` after
+/// a valid one makes both refuse a file the first value would open), and reading the last
+/// would be a tolerance with no `Recovery` kind. A key repeated with the same value, and a key
+/// this crate doesn't read, change nothing: both engines open such files
+/// (specs/core/security-handler.md items 3 and 7). The comparison is of the values only, so
+/// one lookup is linear in the dictionary's size.
+fn get<'a>(d: &'a Dict, key: &[u8]) -> Result<Option<&'a Object>, CryptError> {
     #[cfg(test)]
     LOOKUPS.with(|n| n.set(n.get().saturating_add(1)));
-    d.get(key)
+    let first = d.get(key);
+    if let Some(first) = first
+        && d.0.iter().any(|(k, v)| k.as_slice() == key && v != first)
+    {
+        return Err(CryptError::Malformed(
+            "a key read twice with different values",
+        ));
+    }
+    Ok(first)
 }
 
 #[cfg(test)]
@@ -197,20 +213,11 @@ thread_local! {
     pub(crate) static LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// The entry bound, then no key twice: `Dict::get` reads a duplicate key's first value, qpdf
-/// 12.4.2 and mutool 1.28.6 its last (a wrong second `/U` or `/O` after a valid one makes both
-/// refuse a file jpdf would open; specs/core/security-handler.md item 7). At most 64 × 63 / 2
-/// key comparisons, before any lookup.
 fn bounded(d: &Dict) -> Result<(), CryptError> {
     if d.0.len() > MAX_DICT_ENTRIES {
         return Err(CryptError::Malformed(
             "dictionary with more than 64 entries",
         ));
-    }
-    for (i, (key, _)) in d.0.iter().enumerate() {
-        if d.0.iter().skip(i.saturating_add(1)).any(|(k, _)| k == key) {
-            return Err(CryptError::Malformed("a key appears twice in a dictionary"));
-        }
     }
     Ok(())
 }
@@ -226,7 +233,7 @@ fn not_a(v: &Object, what: &'static str) -> CryptError {
 
 /// An integer entry, or `None` when absent.
 fn int(d: &Dict, key: &'static [u8]) -> Result<Option<i64>, CryptError> {
-    match get(d, key) {
+    match get(d, key)? {
         None => Ok(None),
         Some(Object::Integer(i)) => Ok(Some(*i)),
         Some(v) => Err(not_a(v, "an integer entry is not an integer")),
@@ -240,7 +247,7 @@ fn field<const N: usize>(
     missing: &'static str,
     wrong: &'static str,
 ) -> Result<[u8; N], CryptError> {
-    match get(d, key) {
+    match get(d, key)? {
         None => Err(CryptError::Malformed(missing)),
         Some(Object::String(s)) => {
             <[u8; N]>::try_from(s.as_slice()).map_err(|_| CryptError::Malformed(wrong))
@@ -259,7 +266,7 @@ fn field48(
     missing: &'static str,
     short: &'static str,
 ) -> Result<[u8; 48], CryptError> {
-    match get(d, key) {
+    match get(d, key)? {
         None => Err(CryptError::Malformed(missing)),
         Some(Object::String(s)) => s
             .get(..48)
@@ -283,7 +290,7 @@ fn widen(v: [u8; 32]) -> [u8; 48] {
 /// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
 /// standard handler's unit, §7.6.5 Table 25) or 256 (bits) if present.
 fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, CryptError> {
-    let name = match get(d, key) {
+    let name = match get(d, key)? {
         None => return Ok(CryptFilter::Identity),
         Some(Object::Name(n)) => n.as_slice(),
         Some(v) => return Err(not_a(v, "/StmF, /StrF or /EFF is not a name")),
@@ -296,17 +303,17 @@ fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, Cryp
             "crypt filter name longer than 127 bytes",
         ));
     }
-    let cf = match get(d, b"CF") {
+    let cf = match get(d, b"CF")? {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
         Some(Object::Dict(cf)) => bounded(cf).map(|()| cf)?,
         Some(v) => return Err(not_a(v, "/CF is not a dictionary")),
     };
-    let entry = match get(cf, name) {
+    let entry = match get(cf, name)? {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
         Some(Object::Dict(e)) => bounded(e).map(|()| e)?,
         Some(v) => return Err(not_a(v, "a /CF entry is not a dictionary")),
     };
-    let filter = match get(entry, b"CFM") {
+    let filter = match get(entry, b"CFM")? {
         None => CryptFilter::Identity,
         Some(Object::Name(m)) => match (version, m.as_slice()) {
             (_, b"None") => CryptFilter::Identity,
@@ -333,7 +340,7 @@ fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, Cryp
         (&[16], "crypt filter /Length other than 16 bytes")
     };
     if filter != CryptFilter::Identity {
-        match get(entry, b"Length") {
+        match get(entry, b"Length")? {
             None => {}
             Some(Object::Integer(n)) if lengths.contains(n) => {}
             Some(Object::Integer(_)) => return Err(CryptError::Unsupported(wrong)),
