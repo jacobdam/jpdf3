@@ -687,3 +687,170 @@ fn resolves_that_lex_nothing_answer_after_a_budget_error() {
     );
     assert_eq!(doc.read_state().0, spent);
 }
+
+/// #559 item 1: ISO 32000-2 §7.3.7 leaves a later duplicate key undefined; `Dict::get` answers
+/// with the first one (so a kid `<< /Type /Page /Type /Pages >>` is a page).
+#[test]
+fn dict_get_returns_the_first_duplicate_key() {
+    let o = parse(b"<< /Type /Page /N 1 /Type /Pages /N 2 >>").expect("parses");
+    let d = o.as_dict().expect("a dictionary");
+    assert_eq!(d.get(b"Type"), Some(&Object::Name(b"Page".to_vec())));
+    assert_eq!(d.get(b"N"), Some(&Object::Integer(1)));
+    assert_eq!(d.get(b"Missing"), None);
+    // A first value of null is still the first: with duplicates `get` doesn't skip it (#558 kept
+    // that; #739 may change what duplicates mean, and this pins today's answer).
+    let o = parse(b"<< /K null /K 1 >>").expect("parses");
+    assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), Some(&Object::Null));
+    let o = parse(b"<< /K 1 /K null >>").expect("parses");
+    assert_eq!(
+        o.as_dict().and_then(|d| d.get(b"K")),
+        Some(&Object::Integer(1))
+    );
+}
+
+fn parse_with_room(src: &[u8], room: usize) -> Result<Object, SyntaxError> {
+    parse_with(
+        src,
+        &Limits {
+            max_string_bytes_per_parse: room,
+            ..Limits::default()
+        },
+    )
+}
+
+/// #559 item 2: dictionary keys are charged to `max_string_bytes_per_parse` like any name:
+/// two keys of 4 bytes in all fit a room of 4, one more key byte (in either key) does not.
+#[test]
+fn dictionary_keys_are_charged_to_the_string_room() {
+    let room_err = Err(SyntaxError::LimitExceeded("string bytes in one object"));
+    let fits = parse_with_room(b"<< /ab 1 /cd 2 >>", 4).expect("fits");
+    assert_eq!(fits.as_dict().map(|d| d.0.len()), Some(2));
+    assert_eq!(parse_with_room(b"<< /abc 1 /cd 2 >>", 4), room_err);
+    assert_eq!(parse_with_room(b"<< /ab 1 /cde 2 >>", 4), room_err);
+    // A nested dictionary's keys share the same room: two 1-byte keys fit a room of 2, a third
+    // key after the nested dictionary closes does not.
+    assert!(parse_with_room(b"<< /A << /B 1 >> >>", 2).is_ok());
+    assert_eq!(parse_with_room(b"<< /A << /B 1 >> /C 2 >>", 2), room_err);
+    // The same with the nested dictionary inside an array.
+    assert!(parse_with_room(b"<< /A [<< /B 1 >>] >>", 2).is_ok());
+    assert_eq!(parse_with_room(b"<< /A [<< /B 1 >>] /C 2 >>", 2), room_err);
+}
+
+/// A budget of exactly `max` lexed bytes, and the bytes `src` lexed before the parse answered.
+fn lexed_at(src: &[u8], max: usize) -> (Result<Object, SyntaxError>, usize) {
+    let limits = Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: max,
+        ..Limits::default()
+    };
+    let budget = LexBudget::new(src.len(), &limits);
+    let r = Parser::new(src, 0, &limits, &budget).parse_object();
+    (r, budget.used())
+}
+
+/// #559 item 3: the lexing budget stops a long whitespace run and a long comment while they
+/// are scanned (exactly one byte past the budget), not after the run: at budgets of 9 and 10
+/// a 1 000-byte run stops after 10 and 11 lexed bytes. A 10-byte input whose run comes before
+/// a name parses at a budget of 10 and fails at 9; the checks on the name set that boundary,
+/// and the stop counts are what pin the run's own checks.
+#[test]
+fn lexing_budget_stops_whitespace_and_comment_runs_mid_scan() {
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    for src in [&b"        /A"[..], b"%123456\n/A"] {
+        assert_eq!(src.len(), 10);
+        let (r, used) = lexed_at(src, 10);
+        assert_eq!((r, used), (Ok(Object::Name(b"A".to_vec())), 10), "{src:?}");
+        assert_eq!(lexed_at(src, 9).0, spent, "{src:?}");
+    }
+    let space = [&vec![b' '; 1000][..], b"1"].concat();
+    let comment = [&b"%"[..], &vec![b'c'; 1000], b"\n1"].concat();
+    for src in [space, comment] {
+        for max in [9, 10] {
+            let (r, used) = lexed_at(&src, max);
+            assert_eq!(r, spent, "{:?} at {max}", src.first());
+            // The check before each byte stops the scan once byte `max + 1` is charged.
+            assert_eq!(used, max + 1, "{:?} at {max}", src.first());
+        }
+    }
+}
+
+/// #559 item 4: every escape of ISO 32000-2 §7.3.4.2 Table 3 (an octal one included; their
+/// digit bounds are in `lexer::tests::octal_escape_bounds`), an unknown escape, and the
+/// backslash line continuation after LF, CR and CR LF.
+#[test]
+fn literal_string_escape_table() {
+    let string = |b: &[u8]| Ok(Object::String(b.to_vec()));
+    let cases: &[(&[u8], &[u8])] = &[
+        (b"(\\n\\r\\t\\b\\f)", b"\n\r\t\x08\x0C"),
+        (b"(\\(\\)\\\\)", b"()\\"),
+        (b"(\\q)", b"q"),
+        (b"(\\8)", b"8"),
+        (b"(\\101)", b"A"),
+        (b"(a\\\nb)", b"ab"),
+        (b"(a\\\rb)", b"ab"),
+        (b"(a\\\r\nb)", b"ab"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(parse(src), string(want), "{}", src.escape_ascii());
+    }
+}
+
+/// #559 item 5: the white-space characters of ISO 32000-2 §7.2.3 Table 1 separate tokens, a
+/// comment ends at CR as well as LF (§7.2.4), and `(` ends a regular run (Table 2).
+#[test]
+fn character_classes_separate_tokens() {
+    let ints = |n: i64| Ok(Object::Array((1..=n).map(Object::Integer).collect()));
+    assert_eq!(parse(b"[1\x002\t3\n4\x0C5\r6 7]"), ints(7));
+    assert_eq!(parse(b"[1 %c\r2]"), ints(2));
+    assert_eq!(parse(b"[1 %c\n2]"), ints(2));
+    // `%` is a delimiter too: it ends the integer before it.
+    assert_eq!(parse(b"[1%c\n2]"), ints(2));
+    assert_eq!(
+        parse(b"[/A%c\n2]"),
+        Ok(Object::Array(vec![
+            Object::Name(b"A".to_vec()),
+            Object::Integer(2)
+        ]))
+    );
+    assert_eq!(
+        parse(b"[1(x)]"),
+        Ok(Object::Array(vec![
+            Object::Integer(1),
+            Object::String(b"x".to_vec())
+        ]))
+    );
+}
+
+/// #559 item 6: this parser reads a reference's number as `u32` and its generation as `u16`
+/// (ISO 32000-2 §7.3.10 asks for a positive and a non-negative integer; §7.5.4 caps a
+/// generation at 65 535): both largest values make a reference, one past either end of the
+/// generation, or past the number's top, is invalid.
+#[test]
+fn reference_numbers_are_exact_at_their_type_edges() {
+    let at_edge = Object::Ref(ObjRef {
+        num: u32::MAX,
+        generation: u16::MAX,
+    });
+    assert_eq!(parse(b"4294967295 65535 R"), Ok(at_edge));
+    assert_eq!(
+        parse(b"0 0 R"),
+        Ok(Object::Ref(ObjRef {
+            num: 0,
+            generation: 0
+        }))
+    );
+    assert_eq!(
+        parse(b"1 -0 R"),
+        Ok(Object::Ref(ObjRef {
+            num: 1,
+            generation: 0
+        }))
+    );
+    for past in [&b"4294967296 0 R"[..], b"1 65536 R", b"1 -1 R"] {
+        assert_eq!(
+            parse(past),
+            Err(err("invalid object reference", 0)),
+            "{past:?}"
+        );
+    }
+}

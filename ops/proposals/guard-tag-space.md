@@ -1,8 +1,10 @@
 # Proposal: the guard accepts only ASCII space, tab, CR and LF before the tag (#217)
 
-Status: proposed for #217 (audit 0005 AS.1, audit 0008 AS.2; `security`, `sev:high`),
-2026-12-05. The diff is [`guard-tag-space/guard.diff`](guard-tag-space/guard.diff), against
-`.claude/hooks/guard.py` as of main 86937c5 (last changed in 1055054).
+Status: **applied** by the owner for #792 (#217 part 2), 2026-12-05, in the owner's signed commit
+that closes #792: the diff [`guard-tag-space/guard.diff`](guard-tag-space/guard.diff) (against
+`.claude/hooks/guard.py` as of main 86937c5) is in `.claude/hooks/guard.py`, which stays as a
+record. Proposed for #217 (audit 0005 AS.1, audit 0008 AS.2; `security`, `sev:high`),
+2026-12-05.
 
 ## Problem
 `check_gh_posts` lets the agent post a body when `b.lstrip().startswith(TAG)`
