@@ -35,7 +35,7 @@ and the CONSTITUTION stay the real enforcement. Hence `ops-sev:high` (#182's reg
 **guard.py, Bash.** The text rules move unchanged into `check_text_rules(c, cmd)`, and
 `check_bash` runs it twice: on the raw view (today's `c`) and on a **flat view**,
 `flat_view(cmd)`: the command with backslash-newlines, `'`, `"` and `\` removed, whitespace
-collapsed (the same text the Codex check's prefilter builds). A command is blocked if either
+collapsed (the same quote and backslash removal as the Codex check's prefilter). A command is blocked if either
 view matches, so nothing blocked today passes after the change. The cmux rule, the Codex
 check, the Rust-source rule and the per-segment rules stay where they are: the cmux and
 Rust-source rules read the inert view of a tagged post (stripping post text is their own
@@ -45,11 +45,20 @@ tokenizer, `shlex.split`).
 **guard.py, Grep and Glob.** A new `check_search(tool, ti, cwd)` takes the search root: the
 `path` input (default: the working directory), for Glob joined with the directories its
 `pattern` names before the first wildcard (`*`, `?`, `[`, `{`; an absolute or `~` pattern
-replaces the path), normalized and with symlinks resolved. It blocks:
+replaces the path; a non-string input is read through `str()`). Roots are compared in one
+form, `_canon`: symlinks resolved, a leading `/System/Volumes/Data` (the macOS data-volume
+firmlink) dropped, and lower-cased, since the home volume is case-insensitive (on a
+case-sensitive volume this only blocks more). It blocks:
 - a root that is a credential directory, lies inside one, or contains one (`~` and `/` too,
-  since a recursive search from there reaches them);
-- for Grep, a root that is `ops/judge/corpus` or the sealed manifest itself, or a `glob` input
-  that contains `exam` or matches the manifest's name or path (Python `fnmatch`).
+  since a recursive search from there reaches them); the credential directories go through
+  `_canon` too, so a symlinked `~/.ssh` is matched at its target;
+- for Grep, a root at or inside `ops/judge/corpus` (the directory, the sealed manifest, any
+  spelling of their case);
+- for Grep, a root that contains a corpus directory (the working tree's, found from the
+  session's directory up to its `.git`, or an `ops/judge/corpus` right under the root, as in
+  another clone) when the `glob` input contains `exam` or matches the manifest's name or path
+  (Python `fnmatch`). A Grep whose root holds no corpus (`crates/`, `tools/`) gets no `glob`
+  test, so `*.tsv` under `tools/arlington/` and `*example*.rs` under `crates/` pass.
 
 A Glob lists names only, so it gets the credential check and not the manifest one.
 
@@ -69,7 +78,12 @@ the matcher sends them).
   repo-wide Grep would stop ordinary work, so this case stays with the Read deny rule
   (`Read(./ops/judge/corpus/exam.tsv)`, applied to Grep on a best-effort basis). A `glob`
   written with brace or class tricks that avoids `exam` (`{e,x}xam.tsv` contains `xam`,
-  not `exam`) also passes. Owner test plan step 4 below checks what the deny rule does.
+  not `exam`) also passes. Owner test plan step 4 below checks what the deny rule does. The
+  other way round, a `glob` that can select the manifest blocks a Grep from an ancestor of the
+  corpus even when the session wanted other files: `*` or `*.tsv` from the repo root or
+  `ops/`. Narrow the `path` (`tools/arlington/`) or leave the `glob` out.
+- Credential and corpus roots are compared lower-cased: on a case-sensitive volume a directory
+  named `~/.SSH` or `OPS/JUDGE/CORPUS` that isn't the real one is blocked too.
 - Running time: the `-R`/`--repo` regex (`\bgh\s[^;&|]*?(?:\s-R|--repo)`) is quadratic on a
   long command with many `gh ` words and no separator: on main a 60 000-character
   `echo gh gh gh …` takes 13.7 s, and with the change 28.6 s, since the rule runs on two
@@ -78,8 +92,9 @@ the matcher sends them).
 
 ## Test plan
 The owner's signed commit applies both diffs, then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 277/277 passed`
-   (233 on main today plus 44 new cases: 20 Bash and 24 Grep and Glob).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 294/294 passed`
+   (233 on main today plus 61 new cases: 20 Bash and 41 Grep and Glob, 4 of those in a temp
+   tree with symlinks, where `HOME` points for those cases only).
 2. `cargo xtask protected-tests` passes (its `rust-lexer-strip-guard` and `guard-reactions`
    entries test the guard; the change touches neither the Rust lexer nor the reaction pattern).
 3. In a session started after the commit: a Grep with `path` `~/.ssh` and a Glob with pattern
@@ -91,17 +106,23 @@ The owner's signed commit applies both diffs, then:
 How it was checked before proposing: a scratch copy of the guard in its own `git init` tree
 under `target/scratch/`, with `ops/judge/protected.txt` copied and committed (the self-test
 resolves protected paths from the git root and refuses commits while a protected file is
-modified). Baseline 233/233; patched 277/277 under `/usr/bin/python3` (3.9.6) and
-python3.12. Nineteen hand mutants of the patch, each committed in the scratch tree before its
-self-test run, all fail it: the raw view alone; the flat view alone (the new case
-`echo a'gh repo delete x'` is matched by the raw view only); the flat view keeping
-backslashes, single quotes, double quotes or backslash-newlines (four mutants); no
-`check_search` call; `_overlaps` without its "contains" or its "inside" test, or either
-test without its `/` boundary (`~/.ss` and `~/.sshx` cases); Glob ignoring its pattern's
-directories or not expanding `~`; the manifest check on Glob instead of Grep; each half of the
-corpus-root suffix test; and each of the three `glob` tests (`exam` substring, `fnmatch` on
-the name, `fnmatch` on the path). A harness bug found on the way: without the commit, every
-mutant failed the self-test's three `git commit` cases (the modified guard is an uncommitted
+modified). Baseline 233/233; patched 294/294 under `/usr/bin/python3` (3.9.6) and
+python3.12. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` passes
+(no entry fails on purpose). Twenty-nine hand mutants of the patch, each committed in the
+scratch tree before its self-test run, all fail it: the raw view alone; the flat view alone
+(the new case `echo a'gh repo delete x'` is matched by the raw view only); the flat view
+keeping backslashes, single quotes, double quotes or backslash-newlines (four mutants); no
+`check_search` call; `_overlaps` without its "contains" or its "inside" test, or either test
+without its `/` boundary (`~/.ss` and `~/.sshx` cases); Glob ignoring its pattern's
+directories or not expanding `~`; no `str()` on `path` or on `pattern` (two mutants); the
+manifest checks on Glob instead of Grep; `_canon` without `realpath`, without the firmlink
+strip or without lower-casing; the root or the credential directory compared without
+`_canon` (the temp tree's link and symlinked `~/.ssh` cases); no in-corpus root test; the
+corpus-containment test without the working tree's corpus, without the corpus right under the
+root, or replaced by always-true (the `tools/` and `crates/` cases); the `glob` not
+lower-cased; and each of the three `glob` tests (`exam` substring, `fnmatch` on the name,
+`fnmatch` on the path). A harness bug found on the way: without the commit, every mutant
+failed the self-test's three `git commit` cases (the modified guard is an uncommitted
 protected file), so four survivors first looked killed; the cases for them were added after.
 
 ## Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
@@ -109,13 +130,16 @@ protected file), so four survivors first looked killed; the cases for them were 
   touched; the text rules that now also run on the flat view never allowed anything.
 - **Protected paths (CONSTITUTION 12).** Unchanged rules; they now also catch a quoted
   `"git" push --force`, a quoted `main`, and the other quoted forms above.
-- **Sealed corpus (CONSTITUTION 13).** Grep at the corpus directory or the manifest is blocked;
-  the repo-wide residual is named above.
+- **Sealed corpus (CONSTITUTION 13).** Grep at or inside the corpus directory is blocked, and
+  a manifest-selecting `glob` from a root that contains it; the repo-wide residual is named
+  above.
 - **Crash or hang.** `flat_view` is four `str.replace` calls and a split. `check_search` does
-  path joins, `realpath` and `fnmatch` on short inputs. A guard exception fails open as today
-  (exit 1). The only slower part is the pre-existing quadratic regex, run twice.
-- **What broken guard still passes the self-test:** one that blocks more (any extra view)
-  passes; one that dropped a view or a `check_search` test fails (the mutants above).
+  path joins, `realpath`, one walk up to `.git` and `fnmatch` on short inputs, with `str()` on
+  each input it reads. A guard exception fails open as today (exit 1). The only slower part is
+  the pre-existing quadratic regex, run twice.
+- **What broken guard still passes the self-test:** one that blocks more (any extra view, a
+  stricter path test) passes. Each of the 29 mutants above, which drop or weaken one test,
+  fails it; a weakening that none of them names may still pass.
 
 ## Risk if not applied
 A session can run any of the commands listed in Problem 1 (a push to main, a force push, a

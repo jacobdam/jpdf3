@@ -1,6 +1,6 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -11,6 +11,7 @@
+@@ -11,12 +11,15 @@
  Self-test: python3 -I .claude/hooks/guard.py --selftest
  Compatible with Python 3.9 (macOS system python).
  """
@@ -8,42 +8,74 @@
  import json
  import os
  import re
-@@ -316,6 +317,34 @@
+ import shlex
++import shutil
+ import subprocess
+ import sys
++import tempfile
+ import time
+ 
+ REPO = "jacobdam/jpdf3"
+@@ -314,6 +317,58 @@
+     if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
+         return False
      return p == base or p.startswith(base + os.sep)
- 
- 
++
++
 +def _overlaps(root, target):
 +    """True if root is target, lies inside it, or contains it."""
 +    root, target = root.rstrip("/") or "/", target.rstrip("/")
 +    return root == target or root.startswith(target + "/") or target.startswith(root.rstrip("/") + "/")
 +
 +
++def _canon(p):
++    """A path to compare: symlinks resolved, the macOS data-volume firmlink prefix dropped, and
++    lower-cased (the home volume is case-insensitive; on a case-sensitive one it only blocks more)."""
++    p = os.path.realpath(os.path.normpath(p))
++    if p.startswith("/System/Volumes/Data/"):
++        p = p[len("/System/Volumes/Data"):]
++    return p.lower()
++
++
++def _git_root(d):
++    """The nearest directory at or above d holding a .git entry (a worktree's file counts), or d."""
++    p = d
++    while not os.path.exists(os.path.join(p, ".git")):
++        if os.path.dirname(p) == p:
++            return d
++        p = os.path.dirname(p)
++    return p
++
++
 +def check_search(tool, ti, cwd):
 +    """Grep and Glob (#182). Their search root is the `path` input, for Glob joined with the
 +    directories its pattern names before the first wildcard (an absolute or ~ pattern replaces
 +    it). Block a root that is, lies inside or contains a credential directory (so ~ and / too),
-+    and a Grep of the sealed manifest: its directory, the file, or a `glob` that names it."""
-+    root = os.path.join(cwd, os.path.expanduser(ti.get("path") or "."))
++    and a Grep of the sealed corpus: a root at or inside ops/judge/corpus, or a root that
++    contains it (the working tree's, or one right under the root) with a `glob` that can select
++    the manifest."""
++    real = os.path.join(cwd, os.path.expanduser(str(ti.get("path") or ".")))
 +    if tool == "Glob":
-+        pat = os.path.expanduser(ti.get("pattern") or "")
++        pat = os.path.expanduser(str(ti.get("pattern") or ""))
 +        m = re.search(r"[*?\[{]", pat)
-+        root = os.path.join(root, os.path.dirname(pat[:m.start()] if m else pat))
-+    root = os.path.realpath(os.path.normpath(root))
++        real = os.path.join(real, os.path.dirname(pat[:m.start()] if m else pat))
++    real = os.path.normpath(real)
++    root = _canon(real)
 +    for s in SECRET_READ:
-+        if _overlaps(root, os.path.realpath(os.path.join(HOME, s.strip("/")))):
++        if _overlaps(root, _canon(os.path.join(HOME, s.strip("/")))):
 +            raise Block("reading credentials is not allowed")
 +    if tool == "Grep":
-+        g = (ti.get("glob") or "").lower()
-+        r = root.replace(os.sep, "/")
-+        if r.endswith(("/ops/judge/corpus", "/ops/judge/corpus/exam.tsv")) or "exam" in g or \
-+                fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
++        if "/ops/judge/corpus/" in root + "/":
 +            raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-+
-+
++        corpus = _canon(os.path.join(_git_root(cwd), "ops/judge/corpus"))
++        if _overlaps(root, corpus) or os.path.isdir(os.path.join(real, "ops/judge/corpus")):
++            g = str(ti.get("glob") or "").lower()
++            if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
++                raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+ 
+ 
  def check_write_path(path, cwd):
-     if is_home_claude(path, cwd):
-         raise Block("writing under ~/.claude is not allowed for agents (CONSTITUTION 12)")
-@@ -543,8 +572,17 @@
+@@ -543,8 +598,17 @@
      return out
  
  
@@ -63,7 +95,7 @@
      low = c.lower()
      if "exam.tsv" in low:
          raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -554,19 +592,6 @@
+@@ -554,19 +618,6 @@
          raise Block("credential commands are not allowed")
      if re.search(r"(api|uploads)\.github\.com", low):
          raise Block("call GitHub only through `gh` (no direct API URLs)")
@@ -83,7 +115,7 @@
      if re.search(r"\bosascript\b", low) and re.search(r"keystroke|key code|do script|system events", low):
          raise Block("scripting keystrokes into other apps is not allowed")
      if re.search(r"\bsecurity\s+(find-|dump-keychain|export)", c):
-@@ -609,6 +634,29 @@
+@@ -609,6 +660,29 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
@@ -113,7 +145,7 @@
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
      for seg in _SEGMENT_SPLIT.split(cmd):
-@@ -810,6 +858,8 @@
+@@ -810,6 +884,8 @@
          return
      if tool == "Bash":
          check_bash(ti.get("command", ""), cwd)
@@ -122,7 +154,7 @@
  
  
  def main():
-@@ -1035,6 +1085,52 @@
+@@ -1035,6 +1111,65 @@
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
@@ -172,6 +204,53 @@
 +        ("Glob", {"pattern": "**/*.rs"}, False),
 +        ("Glob", {"pattern": "*.py", "path": R("ops/judge")}, False),
 +        ("Glob", {"pattern": os.path.join(HOME, ".sshx/*")}, False),
++        ("Grep", {"pattern": "x", "path": "~/.SSH"}, True),
++        ("Glob", {"pattern": "~/.SSH/*"}, True),
++        ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.join(HOME, ".ssh")}, True),
++        ("Glob", {"pattern": "/System/Volumes/Data" + os.path.join(HOME, ".config/gh/*")}, True),
++        ("Grep", {"pattern": "x", "path": R("ops/judge/CORPUS")}, True),
++        ("Grep", {"pattern": "x", "glob": "EXAM.tsv"}, True),
++        ("Grep", {"pattern": "x", "glob": "*"}, True),  # from an ancestor of the corpus: may select it
++        ("Grep", {"pattern": "x", "path": R("tools/arlington/data/tsv"), "glob": "*.tsv"}, False),
++        ("Grep", {"pattern": "x", "path": R("tools"), "glob": "**/*.tsv"}, False),
++        ("Grep", {"pattern": "x", "path": R("crates"), "glob": "*example*.rs"}, False),
++        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
++        ("Grep", {"pattern": "x", "path": ["a"]}, False),
++        ("Glob", {"pattern": ["*"]}, False),
      ]
      failures = 0
      for tool, ti, should in cases:
+@@ -1046,6 +1181,33 @@
+         if blocked != should:
+             failures += 1
+             print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
++    # #182: symlinks on either side of the credential check, and a corpus directory right under
++    # a Grep root, in a temp tree with HOME pointed at it for these cases only.
++    tmp = tempfile.mkdtemp()
++    saved_home = HOME
++    try:
++        os.mkdir(os.path.join(tmp, "real"))
++        os.symlink(os.path.join(tmp, "real"), os.path.join(tmp, ".ssh"))
++        os.symlink(os.path.join(tmp, ".ssh"), os.path.join(tmp, "link"))
++        os.makedirs(os.path.join(tmp, "clone", "ops", "judge", "corpus"))
++        globals()["HOME"] = tmp
++        for tool, ti, should in [
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "real")}, True),
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "link")}, True),
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "clone"), "glob": "*.tsv"}, True),
++                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "clone", "ops", "x"), "glob": "*.tsv"}, False)]:
++            cases.append((tool, ti, should))
++            try:
++                check({"tool_name": tool, "tool_input": ti, "cwd": root})
++                blocked = False
++            except Block:
++                blocked = True
++            if blocked != should:
++                failures += 1
++                print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
++    finally:
++        globals()["HOME"] = saved_home
++        shutil.rmtree(tmp)
+     # inert_view keeps the full view unless the remainder is one plain gh post (each barrier alone).
+     views = [
+         ("gh pr comment 5 --body 'x y'", ["x y"], "gh pr comment 5 --body ''"),
