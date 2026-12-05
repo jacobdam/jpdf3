@@ -48,7 +48,7 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    for U+0001 to U+007F except U+000A (after an `é`, since qpdf passes an all-ASCII password
    through unchanged), U+0080 to U+00FF and the 40 characters of `pdfdoc_specials` (after an
    `a`), by encrypting a file with each as the password and reading the bytes qpdf wrote;
-   U+0000 and U+000A were not probed: U+0000 to U+0017 and U+0020 to U+007E are themselves,
+   U+0000 and U+000A were not probed. U+0000 to U+0017 and U+0020 to U+007E are themselves,
    U+00A1 to U+00FF themselves except U+00AD, the 40 characters have the codes 0x18 to 0x1F
    and 0x80 to 0xA0, and nothing else has a code (U+0018 to U+001F, U+007F, U+0080 to U+00A0
    and U+00AD included).
@@ -66,9 +66,10 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      candidate; for `/R` 3 and 4, 50 more MD5 runs over the whole digest; the first n bytes)
      decrypts `/O` (`/R 2`: once; `/R` 3 and 4: 20 passes with the key XOR 19 down to 0); the
      result is checked as a padded user password. For a key shorter than 16 bytes (revision 3
-     with `/Length` under 128), when that fails, the check runs once more with step c's 50 MD5
-     runs over the first n bytes of each digest, the reading of qpdf 12.4.2 and mutool 1.28.6
-     (item 7). So an owner check is at most two derivations, as ADR 0022 point 11 allows.
+     with `/V 1`, or `/V 2` with `/Length` under 128), when that fails, the check runs once more
+     with step c's 50 MD5 runs over the first n bytes of each digest, the reading of qpdf 12.4.2
+     and mutool 1.28.6 (item 7). So an owner check is at most two derivations, as ADR 0022 point
+     11 allows.
 6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length,
    `/P` as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded
    files: `Identity`, `Rc4` or `AesV2`), `unlocked_by()` (`User` or `Owner`) and the file key,
