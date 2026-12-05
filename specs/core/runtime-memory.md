@@ -1,0 +1,171 @@
+# jpdf-traits, jpdf-cos and jpdf-cli allocate through `jpdf-mem`
+
+Area: engine
+ISO 32000-2 clauses: none (process memory; the page walk it charges is §7.7.3.2)
+Journeys: none (no UI; protects every journey that opens an untrusted file)
+Status: implemented
+
+## Behavior
+Issue #514, ADR 0017 task 5 (docs/adr/0017-memory-architecture.md §2 and §3; principle P8).
+The same migration as jpdf-syntax's (specs/core/syntax-memory.md) for the runtime modules of
+jpdf-traits, for jpdf-cos and jpdf-engine, and for jpdf-cli's file read and argument list.
+With no gauge installed (every binary until ADR 0017 task 7) every check passes and only std's
+`try_reserve` can refuse, so a file that opened before opens the same way.
+
+1. **One module per crate** holds its charging path: `crates/jpdf-traits/src/mem.rs`,
+   `crates/jpdf-cos/src/mem.rs` and `tools/jpdf-cli/src/mem.rs`, thin wrappers over the
+   meter's helpers. The meter is `jpdf_mem::global()`. Each crate's own unit tests use one
+   `Meter` per test thread instead (as specs/core/syntax-memory.md item 7 describes), and a
+   test-only counter (`mem::charges`, in jpdf-traits and jpdf-cos) counts the calls of the
+   charging wrappers. Every charging wrapper is the same in both builds.
+   **jpdf-engine** has no runtime-sized allocation (`Document::open` copies `Limits`, whose
+   fields are all numbers), so it gets no module; it passes a `LimitExceeded` from jpdf-syntax
+   or jpdf-cos through unchanged (`EngineError::LimitExceeded("memory")`).
+2. **jpdf-cos** (`flat_page_count`). Each refused charge is `CosError::LimitExceeded("memory")`.
+
+   | Site | Charge |
+   |---|---|
+   | the kid list (`kid_refs`): exact capacity of the `/Kids` length, after the `max_pages` check | `with_capacity`, then one `push` per kid, each within that capacity |
+   | the seen set: a `HashMap<ObjRef, ()>` (in place of the `HashSet`) reserved for the kid count | `hash_reserve`, then one `hash_insert` per kid, each within that reservation |
+
+   Both loops over the kids (building the list, and the walk that resolves each kid) call
+   `checkpoint` once per kid, before the kid's own work. The walk's resolves charge
+   jpdf-syntax's path (specs/core/syntax-memory.md); a resolve answered from the cache charges
+   nothing.
+3. **jpdf-traits**. The `conformance` module and its toy backends are test support and are
+   compiled only for jpdf-traits' own tests and with the new `conformance` feature (no default
+   features), which `jpdf-backends` enables through a dev-dependency (ADR 0017 §3). The
+   runtime modules allocate at two sites:
+
+   | Site | Charge | A refused charge |
+   |---|---|---|
+   | `ImageInputBudget::charge_output`'s copy of a stage output into an exact-length buffer | `with_capacity(len)`, then `extend_from_slice` within that capacity | handled as a failed allocation: the buffer stays as it is with its whole capacity charged to the allowance, and the call returns `Ok` (the copy only gives memory back) |
+   | `check_scene`'s clip and layer stack | one `push` per `PushClip` and `PushLayer` | `BackendError::LimitExceeded("memory")` |
+
+   `check_scene` calls `checkpoint` once per command, before checking it. Its stack is also
+   bounded by `max_clip_depth` and `max_layer_depth`, which are checked before the push. No
+   other runtime module allocates a runtime-sized buffer: `codec.rs`, `crypto.rs`, `font.rs` and
+   `image.rs` declare trait signatures that return owned buffers (the backends allocate them,
+   behind their own admission, P8), and `StrokeStyle::default`'s empty `Vec` allocates nothing.
+4. **jpdf-cli**. A refused charge is the failure `limit exceeded: memory`, exit 2, printed as
+   `jpdf-cli: limit exceeded: memory` (ADR 0017 §2). It replaces the earlier text `cannot
+   allocate memory for the file` of a failed reservation.
+   - The argument list: `main` collects `args_os` through `try_collect` (its exact size hint
+     is reserved up front, then one `try_push` per argument).
+   - `read_capped`: the buffer is reserved at `min(expected, max) + 1` bytes (`expected` the
+     metadata size) through `with_capacity`; the reader (capped at `max + 1` bytes, as before)
+     is read in 64 KiB chunks into a stack buffer, and each chunk is appended through
+     `extend_from_slice`, so a file that keeps its size never grows the buffer. Each `read`
+     call is preceded by a `checkpoint`. `read_to_end` is no longer used (it is on ADR 0017
+     §3's list).
+   - The metadata checks (not a regular file, larger than `max_file_size`) still run before
+     the file is opened, so their errors keep their precedence over the memory limit.
+   - **Not migrated here:** the failure messages (`format!`, `to_string`) and `validate_flag`'s
+     two `collect` calls. They are sized by argv and OS error texts and run at most once, on
+     the way to exit 2 or 3; #802 (part 2 of #514) moves them before #515's lint denies them.
+5. **The per-call limits stay** (ADR 0017 §2): `max_pages`, the clip and layer depths, the
+   working-bytes limit, the image input allowance and every other `Limits` field are checked
+   as before; the memory charge is an extra check. No limit is raised or removed
+   (CONSTITUTION 4).
+
+## Persistence
+None: in-process accounting only.
+
+## Undo
+None.
+
+## Errors
+- `CosError::LimitExceeded("memory")` from `flat_page_count`, and so
+  `EngineError::LimitExceeded("memory")` from `Document::open`.
+- `BackendError::LimitExceeded("memory")` from `check_scene`.
+- jpdf-cli: `jpdf-cli: limit exceeded: memory`, exit 2, from the argument list or the file
+  read (and from the engine's errors above).
+- No new error variant anywhere, so every conversion between the crates' errors is unchanged.
+
+## Limits
+The soft cap `S` of the installed gauge (ADR 0017 §2) now bounds these sites: a charge passes
+when `counted + reserved + request ≤ S`. Exact-boundary tests, each with a fake gauge that
+gives one read exactly the bytes named (and every other read unlimited room), at that room and
+one byte less:
+- jpdf-cos, 3 kids, direct and indirect `/Kids`: the kid list needs 24 bytes (3 × 8) and the
+  seen set 72 (8 buckets × 9 bytes, `jpdf-mem`'s estimate); on the process meter with every
+  object cached, the indirect walk needs a soft cap of exactly 72 and fails at 71 (audit 0008
+  CX.4).
+- jpdf-traits: 9 nested clips grow the stack (16-byte entries) by 64, 64 and 128 bytes;
+  `charge_output`'s copy of 10 bytes needs 10 (9: the buffer is kept, capacity 100).
+- jpdf-cli: a 100-byte file whose metadata says 100 needs 101 bytes; a file that grew from
+  metadata 0 to 100 bytes needs 99 for the growth; 3 arguments need 72 bytes (3 × 24).
+
+The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 bytes,
+`(ObjRef, ())` 8, `(bool, u64)` 16, `OsString` 24).
+
+## Security
+- **Panics:** every refusal propagates as an error through `?`, except `charge_output`'s, which
+  is handled as a failed allocation (item 3); the refusal sweeps (Tests) refuse each gauge read
+  in turn and find no panic and no other answer. `read_capped` slices its chunk with `get`, not an
+  index. Its readers are std's `File` and, in tests, in-memory slices; a reader that reported
+  more bytes than its buffer would first meet `Read::take`'s own assertion, which is std's and
+  unchanged by this PR.
+- **Arithmetic:** `min(expected, max) + 1` saturates; the helpers compute their requests with
+  checked arithmetic (specs/core/memory-charging.md item 5).
+- **Bypassed limits:** the memory check is in addition to every per-call limit (item 5); the
+  `max_pages` check and jpdf-cli's metadata checks run before the first charge, so their
+  errors are unchanged for a file under `S`.
+- **What broken implementation still passes?**
+  - A new uncharged allocation next to the charged ones: the charge counts pin the sites, so a
+    site moved off the path fails `every_allocation_site_is_a_charge` (jpdf-traits, jpdf-cos),
+    and in jpdf-cli the boundary tests fail; an extra allocation beside them does not. ADR 0017
+    task 6's lint (#515) makes the std methods it lists fail; until then this is a P8 reviewer
+    check.
+  - A copy through `Clone`, `ToOwned`, `From`/`Into` or `Extend` (ADR 0017 §3): none in these
+    sites; new ones are a P8 reviewer check.
+  - A checkpoint or admission that ignores its answer on a path no sweep reaches: the sweeps
+    cover each read of a 3-kid walk (direct and indirect), of a scene with a fill, a clip, two
+    layers and their pops, and of a file read that keeps its size and one that grows.
+  - A checkpoint left out of a loop: `the_walk_checkpoints_each_kid_twice`,
+    `check_scene_checkpoints_every_command` and `reading_checkpoints_every_call` count reads per
+    iteration.
+  - `charge_output`'s handling of a refused fill: the fill asks for no room beyond the
+    capacity just reserved, so it can't be refused, and no test reaches that branch.
+- **Bound on the growing-file path:** a source longer than its metadata grows the buffer as
+  std's `reserve` does (to at least twice the capacity), as `read_to_end` did before, so the
+  buffer can reach about `2 × (expected + 1)` bytes before the read stops at `max + 1`; the
+  growth now passes the meter.
+- **What these tests can't see:** the bytes really handed out (no allocator counts them until
+  task 7), std's own copies (each argument `args_os` copies, the hash table's real size against
+  `jpdf-mem`'s estimate), and jpdf-cli's message texts (#802). ADR 0017 task 8's measurement
+  covers the first two.
+
+## Accessibility
+None (no UI).
+
+## Platforms
+The same on every platform; the boundary literals assume 64-bit layouts (above).
+
+## Performance
+One checkpoint per kid (twice), per scene command and per 64 KiB read: a gauge read and an
+atomic load when a gauge is installed, a `OnceLock` read otherwise. `read_capped` copies each
+chunk once more (from its stack buffer into the file buffer).
+
+## Tests
+- `crates/jpdf-cos/src/mem_tests.rs`: `the_walk_needs_its_two_charges_exactly`,
+  `a_refusal_at_any_read_of_the_walk_is_the_memory_limit`,
+  `the_walk_checkpoints_each_kid_twice` (100 more kids give 200 more reads),
+  `every_allocation_site_is_a_charge` (8 for 3 kids); `mem::tests::every_mem_error_is_the_memory_limit`.
+- `crates/jpdf-cos/tests/global_meter.rs`:
+  `the_process_gauge_bounds_the_page_walk_over_cached_objects` (the production meter; 72 and 71
+  bytes, every object cached).
+- `crates/jpdf-traits/src/mem_tests.rs`: `the_clip_stack_needs_each_growth_exactly`,
+  `a_refusal_at_any_read_of_a_scene_is_the_memory_limit`,
+  `check_scene_checkpoints_every_command` (2000 more fills give 2000 more reads),
+  `the_output_copy_needs_its_length_exactly`, `every_allocation_site_is_a_charge`;
+  `mem::tests::every_mem_error_is_the_memory_limit`.
+- `tools/jpdf-cli/src/mem_tests.rs`: `the_file_buffer_needs_its_size_exactly`,
+  `a_growing_file_needs_its_growth_exactly`,
+  `a_refusal_at_any_read_of_the_file_is_the_memory_limit`, `reading_checkpoints_every_call`
+  (2000 more one-byte reads give 2000 more checkpoints),
+  `the_argument_list_needs_its_size_exactly`, `the_memory_limit_is_exit_2`;
+  `mem::tests::every_mem_error_is_the_memory_failure`.
+- The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
+  with this change it lists 1021, the same 1002 plus the 19 above (none removed).
+- Every earlier test of these crates runs unchanged with no gauge installed.
