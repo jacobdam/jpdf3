@@ -179,18 +179,20 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
   which the policy check reports; and a member whose package-root `build.rs` prints
   `cargo::rustc-env=CLIPPY_ARGS=`, and one whose `build.rs` points `CLIPPY_CONF_DIR` at its
   `OUT_DIR` (item 5), each reported by the build-script check (each passes the clippy step
-  itself, which is why the check is needed). Near misses pass: a package with
-  `build = false` and a `src/build.rs` module (as `tools/corpus` has); an allow of a lint that isn't
-  denied, an allow of a group holding no denied lint (`clippy::all`, item 2), and each fixture
-  without its variant. Main passes with the flags (item 3 above, rerun on the PR's base). **What
-  broken implementation still passes:** a denied lint left out of `REQUIRED_CLIPPY` gets no flag
-  (the manifest check names the same list, so the two agree, but a lint denied only in the
-  manifest isn't covered); code under a `cfg` or feature the judged run doesn't enable isn't
-  linted, and the `clippy` cfg check is a text scan that a spelling it doesn't model passes;
-  `unwrap`, `expect` and `panic!` reached through a macro, of the same crate (item 5) or another
-  (rustc drops `unsafe_code` in another crate's expansion, #554), are not linted; third-party
-  build scripts and proc macros run in the same build, trusted only by their admission
-  (CONSTITUTION 8).
+  itself, which is why the check is needed); and a proc-macro target in each spelling cargo
+  accepts (`[lib] proc-macro = true`, `proc_macro = true` in editions up to 2021, and
+  `crate-type = ["proc-macro"]`; the round 3 reviewer built a proc-macro crate from the last
+  two), each reported. Near misses pass: a package with `build = false`, a `src/build.rs` module
+  (as `tools/corpus` has), an allow of a lint that isn't denied, an allow of a group holding no
+  denied lint (`clippy::all`, item 2), and each fixture without its variant. Main passes with
+  the flags (item 3 above, rerun on the PR's base). **What broken implementation still passes:**
+  a denied lint left out of `REQUIRED_CLIPPY` gets no flag (the manifest check names the same
+  list, so the two agree, but a lint denied only in the manifest isn't covered); code under a
+  `cfg` or feature the judged run doesn't enable isn't linted, and the `clippy` cfg check is a
+  text scan that a spelling it doesn't model passes; `unwrap`, `expect` and `panic!` reached
+  through a macro, of the same crate (item 5) or another (rustc drops `unsafe_code` in another
+  crate's expansion, #554), are not linted; third-party build scripts and proc macros run in the
+  same build, trusted only by their admission (CONSTITUTION 8 and 9).
 - **Task 2:** the harness runs over `test-strip.py`'s table, every first-party `.rs` file, and
   the one-edit neighbours (one character inserted, deleted or replaced, from an alphabet of the
   characters the lexer branches on) of each comment and literal form, in editions 2015, 2018,
@@ -271,7 +273,7 @@ Its "Reviewers check" line is in `docs/PRINCIPLES.md`.
   them accepts a relaxation that CI then fails (`cargo xtask ci linux` doesn't pass them; the
   failure arrives one CI run later). The harness costs CI time within its budget.
 - **Not covered:** third-party build scripts and proc macros, which run inside the judged build
-  and are trusted by admission (CONSTITUTION 8); code the judged run doesn't compile (another
+  and are trusted by admission (CONSTITUTION 8 and 9); code the judged run doesn't compile (another
   `cfg`; the `clippy` cfg is reported only by a text scan), and macro expansions where clippy
   skips a lint (item 5), for invariant 1; lexer texts more than one edit from the corpus, for
   invariant 2; and the guard, which stays best effort (invariant 3). Until task 1 is applied,

@@ -423,10 +423,11 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** nothing yet; ADR 0026's tasks add it. Task 1: the `-F` flags and
   `CLIPPY_CONF_DIR` in the `clippy` step of `.github/workflows/ci.yml`, the flags printed from
   `REQUIRED_CLIPPY` (a gate, through an `ops/proposals/` file, CONSTITUTION 12), a fixture crate
-  per variant, a policy gate on first-party build scripts and proc-macro targets, and policy
-  reports of extra clippy configuration files and the `clippy` cfg. Task 2: a differential
-  harness in `ops/protected-tests/` that compares each view with rustc's own report of the bytes
-  it lexes as code (a measurement). The rest is reviewer vigilance.
+  per variant, a policy gate on first-party build scripts and proc-macro targets (in each
+  spelling cargo accepts), and policy reports of extra clippy configuration files and the
+  `clippy` cfg. Task 2: a differential harness in `ops/protected-tests/` that compares each view
+  with rustc's own report of the bytes it lexes as code (a measurement). The rest is reviewer
+  vigilance.
 - **Reviewers check:** a new denied lint is in `REQUIRED_CLIPPY` (a rustc lint: `DENIED` and a
   `forbid`); a new scan of Rust source or manifests for a rule rustc can enforce asks rustc, and
   one that can't reads as code whatever it can't place, has a harness case, and says in its spec
