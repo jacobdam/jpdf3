@@ -18,15 +18,18 @@
  [M3]   # text
 --- a/ops/judge/reference.py
 +++ b/ops/judge/reference.py
-@@ -12,6 +12,7 @@
+@@ -10,8 +10,10 @@
+ from __future__ import annotations
+ 
  import argparse
++import hashlib
  import json
  import os
 +import random
  import re
  import subprocess
  import sys
-@@ -22,9 +23,14 @@
+@@ -22,9 +24,14 @@
  sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
  import common as C  # noqa: E402
  
@@ -42,7 +45,7 @@
  
  
  def tool_versions() -> dict:
-@@ -160,6 +166,82 @@
+@@ -160,6 +167,83 @@
      return True
  
  
@@ -79,7 +82,8 @@
 +
 +    Each input is a fixture made here with a page count drawn on this run, encrypted by qpdf
 +    with --object-streams=generate, so the page tree sits in an encrypted object stream; the
-+    counts go to OUT_DIR/unlock.json, which stays in the judge job. Every revision R2 to R6
++    counts go to OUT_DIR/unlock.json with each input's sha256 (verdict.py stops on a mismatch:
++    inputs and counts from two draws), and it stays in the judge job. Every revision R2 to R6
 +    gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf; one
 +    that fails stops the reference job as an infra failure, so no revision goes unscored.
 +    """
@@ -99,7 +103,7 @@
 +        why = unlock_problem(dst, name, n) if r.returncode in (0, 3) else f"qpdf exit {r.returncode}"
 +        if why:
 +            C.infra_fail(f"unlock input {dst.name}: {why}")
-+        want[dst.name] = n
++        want[dst.name] = {"pages": n, "sha256": hashlib.sha256(dst.read_bytes()).hexdigest()}
 +        for who, pw, expect in (("user", USER_PW, "open"), ("owner", OWNER_PW, "open"), ("wrong", WRONG_PW, "refuse")):
 +            plan.append({"id": f"unlock-{name}-{who}-{i}", "kind": "unlock", "input": f"probe:{dst.name}",
 +                         "password": pw, "expect": expect})
@@ -125,7 +129,7 @@
  def build_probes(ref: dict, corpus: Path, refout: Path, pdir: Path) -> dict:
      inputs = pdir / "inputs"
      inputs.mkdir(parents=True, exist_ok=True)
-@@ -191,6 +273,7 @@
+@@ -191,6 +275,7 @@
          if r.returncode in (0, 3):
              plan.append({"id": f"decrypt-{name}-{blob}", "kind": "decrypt", "input": f"probe:{dst.name}",
                           "password": USER_PW, "expect_like": blob})
@@ -155,25 +159,40 @@
  
 --- a/ops/judge/verdict.py
 +++ b/ops/judge/verdict.py
-@@ -94,9 +94,33 @@
+@@ -14,6 +14,7 @@
+ from __future__ import annotations
+ 
+ import argparse
++import hashlib
+ import json
+ import math
+ import re
+@@ -94,9 +95,40 @@
  def pdftotext_words(pdf: Path, page: int | None = None) -> dict:
      rng = ["-f", str(page), "-l", str(page)] if page else []
      return C.words(C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", *rng, str(pdf), "-"], 120).stdout.decode("utf-8", "replace"))
 +
 +
-+def check_unlock(pr: dict, r: dict, refdir: Path) -> tuple[bool, str]:
++def check_unlock(pr: dict, r: dict, refdir: Path, probes: Path) -> tuple[bool, str]:
 +    """`info FILE --password PW` on a fixture whose page tree is in an encrypted object stream.
 +
 +    The user and owner passwords must print the page count reference.py drew for that input
 +    (OUT_DIR/unlock.json, never handed to the untrusted job); a wrong password must be a clean
-+    typed error (exit 2), not "unsupported" (3) and not a success.
++    typed error (exit 2), not "unsupported" (3) and not a success. An input whose sha256 isn't
++    the one recorded with its count comes from another draw (a reference cache saved by a
++    concurrent run): that is the judge's fault, not the CLI's, so it stops as an infra failure.
 +    """
++    name = pr["input"].split(":", 1)[1]
++    rec = C.load(refdir / "unlock.json", {}).get(name)
++    f = probes / "inputs" / name
++    if isinstance(rec, dict) and f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() != rec.get("sha256"):
++        C.infra_fail(f"unlock input {name} is not the one its count was drawn for (reference cache from another run)")
 +    st = r.get("status", "missing")
 +    if pr["expect"] == "refuse":
 +        return st == "error", "" if st == "error" else f"wrong password gave {st}, expected exit 2"
 +    if st != "ok":
 +        return False, st
-+    want = C.load(refdir / "unlock.json", {}).get(pr["input"].split(":", 1)[1])
++    want = rec.get("pages") if isinstance(rec, dict) else None
 +    try:
 +        got = json.loads(r.get("stdout", ""))["pages"]
 +    except (ValueError, KeyError, TypeError):
@@ -185,7 +204,7 @@
  
  def check_probe(pr: dict, r: dict, ctx: dict) -> tuple[bool, str]:
 +    if pr["kind"] == "unlock":
-+        return check_unlock(pr, r, ctx["refdir"])
++        return check_unlock(pr, r, ctx["refdir"], ctx["probes"])
      if r.get("status") != "ok":
          return False, r.get("status", "missing")
      k = pr["kind"]

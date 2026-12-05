@@ -56,7 +56,7 @@ strings and streams, `jpdf-cli --password`). Once they merge, M1's own work is d
 
 | | What changes | M1 measures decryption | Cost |
 |---|---|---|---|
-| **A (recommended)** | A new probe kind `unlock` scores decryption through `info --password` on fixtures the judge makes; `smoke_probe_unlock >= 0.95` replaces `smoke_probe_decrypt` in `[M1]`, which moves to `[M2]` | yes: R2, R3, R4, R5 and R6, user and owner passwords, wrong-password refusal | 123 added lines in the judge, one test script |
+| **A (recommended)** | A new probe kind `unlock` scores decryption through `info --password` on fixtures the judge makes; `smoke_probe_unlock >= 0.95` replaces `smoke_probe_decrypt` in `[M1]`, which moves to `[M2]` | yes: R2, R3, R4, R5 and R6, user and owner passwords, wrong-password refusal | 133 added lines in the judge, one test script |
 | B | `smoke_probe_decrypt` moves to `[M2]`, and the security handler moves from M1 to M2 in PLAN.md §8 | no, and M1 ships no decryption | one line in the judge; a scope change in PLAN.md (the owner's) |
 | C | `smoke_probe_decrypt` moves to `[M2]`; nothing replaces it | no: M1's handler ships unjudged until M2 | one line in the judge |
 
@@ -83,21 +83,32 @@ revisions don't depend on it.
 - *What stays in plaintext:* with `--object-streams=generate` every non-stream object, the page
   tree included, goes into an object stream, which is encrypted. Dictionary integers in plain
   objects are not encrypted (ISO 32000-2 §7.6.2), and stream dictionaries can't go into object
-  streams (§7.5.7), so the object stream's `/N`, the xref stream's `/Size` and each stream's
+  streams (§7.5.7), so each object stream's `/N`, the xref stream's `/Size` and each stream's
   `/Length` stay readable. They give the number of objects, n + p plus a constant, never n
-  alone; the number of streams is the same for every input (the content stream, the object
-  stream, the xref stream). The best guess of n from n + p is right for about 3% of inputs.
+  alone. The number of streams follows n + p too: the content stream, the xref stream and one
+  object stream, or two once n + p reaches 98 (qpdf 12.4.2 splits there; the review of PR #831
+  measured it on 300 fixtures). The best guess of n from n + p is right for about 3% of inputs.
 - *Checked before use* (`unlock_problem`): no `/Count` in the bytes or in any stream that
   inflates (`common.raw_and_inflated`); `qpdf --show-encryption` reports `R = <rev>`; `qpdf
   --show-npages` gives n with the user and the owner password and fails with `jpdf-wrong`.
   Any failure, or qpdf failing to encrypt, stops the job with `JUDGE-INFRA-FAILURE` and exit 75
-  (CX.7: "or fail the reference setup when coverage is missing").
-- *Where the answers live:* `OUT_DIR/unlock.json` maps each input's file name to n. `OUT_DIR`
+  (CX.7: "or fail the reference setup when coverage is missing"). CI's "Reference renders +
+  probe plan" step runs `reference.py ... 2>/dev/null`, so its log shows only the exit code,
+  not the marker or which input and check failed; rerun the step without the redirect (or
+  run `reference.py` locally) to see the reason. This proposal leaves the redirect as it is.
+- *Where the answers live:* `OUT_DIR/unlock.json` maps each input's file name to n and the
+  sha256 of the encrypted input (`{"pages": n, "sha256": ...}`). `OUT_DIR`
   is the reference directory, which stays in the judge job (`reference.py`'s docstring; CI's
   `ref/smoke`). The probe plan and the encrypted inputs, which the untrusted job gets, hold no
   count. CI caches `ref/smoke` and `probes` together (the `ref-cache` step, keyed on the smoke
-  manifest, `reference.py` and `lib/common.py`), so a cached run reuses one draw's inputs and
-  answers together, and a new draw happens when the key changes.
+  manifest, `reference.py` and `lib/common.py`), and a new draw happens when the key changes.
+  The verdict job, though, restores `ref/smoke` from the cache and takes `probes` from this
+  run's `probe-plan` artifact; when two runs with different events (a push and the nightly)
+  both miss the cache, draw their own inputs and only one saves the cache, the other's
+  verdict would grade its inputs against the first draw's counts. So `check_unlock` hashes
+  each input and, on a sha256 that isn't the recorded one, stops the verdict with
+  `JUDGE-INFRA-FAILURE` (exit 75) instead of grading: the fault is the judge's, not the CLI's.
+  The next run that hits the cache gets inputs and answers from one draw.
 - *R3 and R5:* the `decrypt` probe's variants are R2, R4 and R6; `unlock` adds R3 and R5,
   which PLAN.md's "R2–R6" and #580 include. The `decrypt` probe is unchanged.
 
@@ -112,7 +123,8 @@ limit (20 s, CONTRACT.md), 75 in all:
 
 **Grading** (`verdict.py`, `check_unlock`). The expected count comes from
 `<ref>/unlock.json` (the `--ref` directory), keyed by the input's file name; an input missing
-from it, or a missing file, fails the probe. `"pages": "3"`, `3.0` or `true` fail (the corpus
+from it, or a missing file, fails the probe, and an input whose sha256 differs from the
+recorded one stops the verdict (above). `"pages": "3"`, `3.0` or `true` fail (the corpus
 `info` grading accepts anything `int()` takes; this probe is stricter). The metric is
 `probe_unlock`, the pass ratio over all three kinds, so a CLI that accepts every password
 scores 2/3, one that refuses every encrypted file 1/3, and one that checks passwords but
@@ -229,14 +241,17 @@ patched copy, and checks:
 - **gates** (6): M1 requires `smoke_probe_unlock = 0.95` and no longer `smoke_probe_decrypt`;
   M2 requires `smoke_probe_decrypt = 0.95`; the other M1 and M2 criteria are unchanged; only M1
   names the new metric.
-- **verdict** (28): the grading cases of the self-check above through `check_probe`, plus
+- **verdict** (31): the grading cases of the self-check above through `check_probe`, an
+  input whose sha256 differs from `unlock.json` stopping the verdict (exit 75) for an open and
+  a refuse probe and one that matches being graded, plus
   "another kind still fails on a non-ok status first" and `probe_metrics` reporting
   `probe_unlock`.
 - **run_untrusted** (5): the exact command (`info FILE --password PW`), the `info` time limit,
   stdout recorded only for an ok run, and the probe limit kept for other kinds.
-- **reference** (175, needs qpdf; skipped with a `SKIP` line without it): 25 inputs and 75
+- **reference** (178, needs qpdf; skipped with a `SKIP` line without it): 25 inputs and 75
   probes, five inputs per revision, three probes per input with the right passwords and
-  expectations, unique ids, no count in the plan, `unlock.json` in the reference directory
+  expectations, exact input names (`unl-<rev>-<i>.pdf`) and ids (`unlock-<rev>-<role>-<i>`),
+  no count in the plan, each input's sha256 in `unlock.json`, `unlock.json` in the reference directory
   only with an integer from 2 to 64 per input, counts that vary and change on a second run;
   per input, no plaintext `/Count`, the right revision, and qpdf opening it with the user and
   owner passwords at the count in `unlock.json` and refusing the wrong one; the 30 plaintext
@@ -247,16 +262,17 @@ Checked in this PR's session (macOS, Python 3.14, qpdf 12.4.2) on copies of main
 at 25e3099, and in an `ubuntu:24.04` container (Python 3.12, qpdf 11.9.0, mupdf-tools,
 poppler-utils, Pillow 13.0.0, numpy 2.5.5 and pyHanko 0.38.1, CI's versions):
 
-- `test-unlock.py`: 214/214 pass on the patched copies, on both machines; 34/51 on main's (17
+- `test-unlock.py`: 220/220 pass on the patched copies, on both machines; 35/57 on main's (22
   fail: the gates, the open and refuse grading, the command and time limit, and the plan; the
   rest of the reference cases need an R5 and an R6 input and report one failure for that), so
-  the script doesn't pass vacuously. Hand mutants of the patched copies, 20, each caught: no
+  the script doesn't pass vacuously. Hand mutants of the patched copies, 23, each caught: no
   `--object-streams=generate`; no padding (p = 0) and little padding (p up to 3); a fixed page
   count; no R6; inputs used though a check failed; no revision check; no wrong-password check;
   the count in the plan; `unlock.json` also written to the probe directory; a seeded
   generator; no padding objects in the fixture; a plan cut to 3 probes; the wrong-password
   probe accepting exit 3; no type check on the count; `<` instead of `!=`; a constant
-  expected count; the probe time limit for `unlock`; no stdout recorded; the gate at 0.9.
+  expected count; the probe time limit for `unlock`; no stdout recorded; the gate at 0.9; no sha256 check in
+  the verdict; an empty sha256 in `unlock.json`; the count in the probe ids.
 - `selftest.py --e2e` in the container on CI's sample (the smoke manifest's first 60 lines):
   the plan holds 75 `unlock` probes; good fake `probe_unlock` 1.0, leaky 0.6667, and every
   leaky failure is a wrong-password probe. The run reports two failures, "good fake: no

@@ -25,6 +25,7 @@ if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
     os.execv(_PY, [_PY, "-I", os.path.abspath(__file__), *sys.argv[1:]])
 
 import importlib.util
+import hashlib
 import json
 import re
 import shutil
@@ -82,8 +83,15 @@ def test_verdict(verdict) -> None:
     with tempfile.TemporaryDirectory() as td:
         refdir = Path(td) / "ref"
         refdir.mkdir()
-        (refdir / "unlock.json").write_text(json.dumps({"unl-r6-0.pdf": 3, "unl-r6-1.pdf": 1, "unl-r6-2.pdf": None}))
-        ctx = {"ref": {"files": {}}, "corpus": None, "probes": None, "resdir": None, "refdir": refdir, "tmp": None}
+        probes = Path(td) / "probes"
+        (probes / "inputs").mkdir(parents=True)
+        recs = {}
+        for name, n in (("unl-r6-0.pdf", 3), ("unl-r6-1.pdf", 1), ("unl-r6-2.pdf", None)):
+            data = f"input {name}".encode()
+            (probes / "inputs" / name).write_bytes(data)
+            recs[name] = {"pages": n, "sha256": hashlib.sha256(data).hexdigest()}
+        (refdir / "unlock.json").write_text(json.dumps(recs))
+        ctx = {"ref": {"files": {}}, "corpus": None, "probes": probes, "resdir": None, "refdir": refdir, "tmp": None}
 
         def grade(expect: str, status: str, stdout: str | None = None, inp: str = "unl-r6-0.pdf", c: dict = ctx) -> bool:
             pr = {"id": "unlock-r6-user-0", "kind": "unlock", "input": f"probe:{inp}", "password": "pw", "expect": expect}
@@ -113,6 +121,19 @@ def test_verdict(verdict) -> None:
         check(not grade("open", "ok", '{"pages": 3}', inp="unl-r6-9.pdf"), "open: an input missing from unlock.json fails")
         empty = {**ctx, "refdir": Path(td) / "nothing"}
         check(not grade("open", "ok", '{"pages": 3}', c=empty), "open: no unlock.json in the reference dir fails")
+        # an input from another draw than its count (R1.1 of PR #831): the verdict stops, exit 75
+        (probes / "inputs" / "unl-r6-1.pdf").write_bytes(b"another draw")
+        for expect in ("open", "refuse"):
+            pr = {"id": f"unlock-r6-x-1", "kind": "unlock", "input": "probe:unl-r6-1.pdf", "password": "pw", "expect": expect}
+            try:
+                verdict.check_probe(pr, {"status": "ok" if expect == "open" else "error", "stdout": '{"pages": 1}'}, ctx)
+                code = None
+            except SystemExit as e:
+                code = e.code
+            except Exception:
+                code = "error"
+            check(code == 75, f"{expect}: an input whose sha256 differs from unlock.json stops the verdict, exit 75 ({code})")
+        check(grade("open", "ok", '{"pages": 3}'), "open: an input whose sha256 matches is graded")
         for st in ("error", "unsupported", "crash", "timeout", "missing"):
             check(not grade("open", st, '{"pages": 3}'), f"open: status {st} fails")
         # the "refuse" case: only a clean typed error (exit 2) passes
@@ -207,12 +228,19 @@ def test_reference(ref_mod) -> None:
             plan = []
             check(False, f"build_probes runs (it exited {e.code})")
         un = [p for p in plan if p["kind"] == "unlock"]
-        want = C_load(refout / "unlock.json")
+        recs = C_load(refout / "unlock.json")
+        want = {k: v.get("pages") if isinstance(v, dict) else None for k, v in recs.items()}
         files = sorted({p["input"].split(":", 1)[1] for p in un})
         check(len(plan) == len(un) == 75 and len(files) == 25, f"25 inputs give 75 unlock probes ({len(un)}, {len(files)})")
         check(all(sum(1 for f in files if f.startswith(f"unl-{r}-")) == 5 for r in revs), "5 inputs per revision R2 to R6")
         check(all(sum(1 for p in un if p["input"] == f"probe:{f}") == 3 for f in files), "every input gets three probes")
         check(len({p["id"] for p in un}) == len(un), "probe ids are unique")
+        names = [f"unl-{revs[i % 5]}-{i}.pdf" for i in range(25)]
+        check(files == sorted(names), "the inputs are named exactly unl-<rev>-<i>.pdf (no count in a name)")
+        check(sorted(p["id"] for p in un) == sorted(f"unlock-{revs[i % 5]}-{who}-{i}" for i in range(25)
+                                                    for who in ("user", "owner", "wrong"))
+              and all(p["input"] == f"probe:unl-{p['id'].split('-')[1]}-{p['id'].split('-')[3]}.pdf" for p in un),
+              "the ids are exactly unlock-<rev>-<role>-<i>, each on its own input (no count in an id)")
         roles = {"user": ("jpdf-user", "open"), "owner": ("jpdf-owner", "open"), "wrong": ("jpdf-wrong", "refuse")}
         check(all((p["password"], p["expect"]) == roles[p["id"].split("-")[2]] for p in un),
               "user and owner passwords expect open, the wrong one refuse")
@@ -220,6 +248,9 @@ def test_reference(ref_mod) -> None:
               "the plan holds no expected count (it goes to the untrusted job)")
         check(sorted(want) == files and all(type(v) is int and 2 <= v <= 64 for v in want.values()),
               "unlock.json in the reference dir has each input's count, 2 to 64")
+        check(all(isinstance(v, dict) and (pdir / "inputs" / k).exists()
+                  and v.get("sha256") == hashlib.sha256((pdir / "inputs" / k).read_bytes()).hexdigest() for k, v in recs.items()),
+              "unlock.json records each input's sha256")
         check(not list(pdir.rglob("unlock.json")) and not list(refout.glob("*.pdf")),
               "no count file in the probe dir, no fixture left in the reference dir")
         check(len(set(want.values())) >= 5, f"the counts vary ({sorted(want.values())})")
@@ -243,7 +274,8 @@ def test_reference(ref_mod) -> None:
             check(n <= 5, f"a CLI printing {name} matches at most 5 of 25 inputs ({n})")
         # a second run draws new counts
         again = ref_mod.build_probes({}, corpus, Path(td) / "ref2", Path(td) / "probes2")["probes"]
-        want2 = C_load(Path(td) / "ref2" / "unlock.json")
+        want2 = {k: v.get("pages") if isinstance(v, dict) else None
+                 for k, v in C_load(Path(td) / "ref2" / "unlock.json").items()}
         check(again == plan and want2 != want, "a second run gives the same plan and new counts")
         if not all(any(f.startswith(f"unl-{r}-") for f in files) for r in ("r5", "r6")) or not hasattr(ref_mod, "unlock_problem"):
             check(False, "an R5 and an R6 input and unlock_problem exist (the remaining cases need them)")
