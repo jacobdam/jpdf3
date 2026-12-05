@@ -47,11 +47,11 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    other runtime module allocates a runtime-sized buffer: `codec.rs`, `crypto.rs`, `font.rs` and
    `image.rs` declare trait signatures that return owned buffers (the backends allocate them,
    behind their own admission, P8), and `StrokeStyle::default`'s empty `Vec` allocates nothing.
-   The derived `Clone` of every type that owns a buffer allocates when a caller clones a value
-   whose buffer is not empty, directly or through an enum variant: for example `DecodedImage`,
-   `Bitmap`, `Outline`, `StrokeStyle`, `Pixmap`, `ImageColor::Icc`'s profile and
-   `BuiltinEncoding::Custom`'s table and names (the list is not exhaustive). No code in
-   jpdf-traits clones one.
+   A derived `Clone` allocates when a field, or the active enum variant, copies owned storage
+   that is not empty (a `Vec` or a `String`): for example `DecodedImage`, `Bitmap`, `Outline`,
+   `StrokeStyle`, `Pixmap`, `ImageColor::Icc`'s profile and `BuiltinEncoding::Custom`'s table
+   and names (the list is not exhaustive). For a generic type such as `Decoded<T>` it depends
+   on `T`'s `Clone` (an `Arc` clone shares its buffer). No code in jpdf-traits clones one.
    That is a copy through a trait method ADR 0017 §3 can't list, so a caller that clones one
    is a P8 reviewer check, not a site of this module.
 4. **jpdf-cli**. A refused charge is the failure `limit exceeded: memory`, exit 2, printed as
@@ -157,9 +157,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
   in one read, capacity 1 to 100). A growth happens only for a length within `max` (the size
   check comes first), so the old capacity is below `max` and the buffer never passes
   `max(2 × max, 8)` bytes, whatever `expected` is (a 2-byte source, metadata 0, `max` 2,
-  ends at capacity 8). While std reallocates, the old buffer is alive too
-  (specs/core/memory-budget.md's known gap: up to 3 × `max_file_size` at the reallocation
-  peak). The growth passes the meter.
+  ends at capacity 8). While std reallocates, the old buffer is alive too, so the two together
+  hold at most `max + max(2 × max, 8)` bytes: 3 × `max` for any `max` of 4 or more, such as
+  `max_file_size` (specs/core/memory-budget.md's known gap). The growth passes the meter.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
   task 7), std's own copies (each argument `args_os` copies, the hash table's real size against
   `jpdf-mem`'s estimate), and jpdf-cli's message texts (#802). ADR 0017 task 8's measurement

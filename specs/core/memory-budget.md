@@ -436,7 +436,8 @@ budget they are re-parsed, with no error until the lexing budget runs out.
 - Known gap: `read_capped` in jpdf-cli reserves the size from `stat`. A file that grows
   during the read (below `max_file_size`) makes the buffer grow (`read_to_end` before #514,
   the charged `try_reserve` since, whose new capacity is the largest of the length needed,
-  twice the old one and 8 bytes: specs/core/runtime-memory.md, Security), up to 3 ×
+  twice the old one and 8 bytes: specs/core/runtime-memory.md, Security; 3 × holds for any
+  limit of 4 bytes or more), up to 3 ×
   `max_file_size` at the realloc peak. It needs a local attacker who can write to the file
   while we read it. Tracked in #141.
 
