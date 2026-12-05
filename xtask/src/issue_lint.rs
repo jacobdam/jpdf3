@@ -37,12 +37,32 @@ pub fn gh_args() -> Vec<String> {
         "--limit",
         &limit,
         "--json",
-        "number,labels,body",
+        "number,labels,body,milestone",
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect()
 }
+
+/// The page size of the open-milestone list; a full page is exit 2 (`current_milestone`).
+const MILESTONE_PAGE: usize = 100;
+
+/// The live open-milestone list (ADR 0027 task 5: the current milestone for `exit-path`).
+pub fn milestone_args() -> Vec<String> {
+    [
+        "api",
+        "repos/jacobdam/jpdf3/milestones?state=open&per_page=100",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect()
+}
+
+/// The milestone of process work (ADR 0012 §2) and the four labels exactly one of which each
+/// of its open issues carries (ADR 0027 clause 4).
+const OPS_MILESTONE: &str = "Ops";
+const OPS_LABELS: [&str; 4] = ["ops-tier:1", "ops-tier:2", "ops-tier:3", "ops-security"];
+const EXIT_PATH: &str = "exit-path";
 
 /// The live tracked-file command: `-z` prints paths unquoted (no `core.quotePath`
 /// C-quoting), NUL-separated (test `live_command_flags`).
@@ -109,11 +129,12 @@ pub struct Report {
 
 /// Lints the inputs: `Ok` with the report (exit 0 or 1), `Err` when it can't run (exit 2).
 pub fn run(root: &Path, opts: &Options) -> Result<Report, String> {
-    let (areas_text, tree, issues) = match &opts.from {
+    let (areas_text, tree, issues, milestones) = match &opts.from {
         Some(dir) => (
             read(&dir.join("areas.toml"))?,
             read(&dir.join("tree.txt"))?,
             read(&dir.join("issues.json"))?,
+            read(&dir.join("milestones.json"))?,
         ),
         None => {
             let areas = read(&root.join(AREAS_FILE))?;
@@ -127,19 +148,30 @@ pub fn run(root: &Path, opts: &Options) -> Result<Report, String> {
             let issues = crate::macos::capture("gh", &argv, None)
                 .map(|(out, _)| out)
                 .map_err(|e| format!("gh issue list: {e}"))?;
-            (areas, tree, issues)
+            let margs = milestone_args();
+            let margv: Vec<&str> = margs.iter().map(String::as_str).collect();
+            let milestones = crate::macos::capture("gh", &margv, None)
+                .map(|(out, _)| out)
+                .map_err(|e| format!("gh api milestones: {e}"))?;
+            (areas, tree, issues, milestones)
         }
     };
-    lint(&areas_text, &tree, &issues)
+    lint(&areas_text, &tree, &issues, &milestones)
 }
 
 fn read(p: &Path) -> Result<String, String> {
     fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))
 }
 
-/// The pure lint over the three input texts.
-pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String> {
-    let areas = parse_areas(areas_text).map_err(|e| format!("{AREAS_FILE}: {e}"))?;
+/// The pure lint over the four input texts.
+pub fn lint(
+    areas_text: &str,
+    tree: &str,
+    issues: &str,
+    milestones: &str,
+) -> Result<Report, String> {
+    let (areas, capacity) = parse_config(areas_text).map_err(|e| format!("{AREAS_FILE}: {e}"))?;
+    let current = current_milestone(milestones)?;
     let files: BTreeSet<&str> = tree.lines().filter(|l| !l.is_empty()).collect();
     if files.is_empty() {
         return Err("the tracked-file list is empty: nothing to check paths against".to_owned());
@@ -155,11 +187,17 @@ pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String
         ));
     }
     let names: BTreeSet<&str> = areas.iter().map(|a| a.name.as_str()).collect();
+    let process: BTreeSet<String> = areas
+        .iter()
+        .filter(|a| a.kind == Kind::Process)
+        .map(|a| format!("area:{}", a.name))
+        .collect();
     let mut text = String::new();
     let mut problems = 0usize;
     let mut bad_issues = 0usize;
     for issue in &list {
-        let found = issue_problems(issue, &names);
+        let mut found = issue_problems(issue, &names);
+        found.extend(ops_problems(issue, &process, current.as_deref()));
         if !found.is_empty() {
             bad_issues = bad_issues.saturating_add(1);
         }
@@ -167,6 +205,13 @@ pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String
             problems = problems.saturating_add(1);
             let _ = writeln!(text, "#{}: {p}", issue.number);
         }
+    }
+    if capacity.is_none() {
+        problems = problems.saturating_add(1);
+        let _ = writeln!(
+            text,
+            "{AREAS_FILE}: no [capacity] table (ADR 0027 clause 1; cargo xtask next-session needs it)"
+        );
     }
     for a in &areas {
         for p in &a.paths {
@@ -209,6 +254,8 @@ struct Issue {
     number: u64,
     labels: Vec<String>,
     body: String,
+    /// The milestone's title, `None` without one.
+    milestone: Option<String>,
 }
 
 fn parse_issues(text: &str) -> Result<Vec<Issue>, String> {
@@ -242,10 +289,21 @@ fn parse_issues(text: &str) -> Result<Vec<Issue>, String> {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{what}: #{number} has no body string"))?
             .to_owned();
+        let milestone = match item.get("milestone") {
+            Some(Value::Null) => None,
+            Some(m) => Some(
+                m.get("title")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("{what}: #{number} has a milestone without a title"))?
+                    .to_owned(),
+            ),
+            None => return Err(format!("{what}: #{number} has no milestone field")),
+        };
         out.push(Issue {
             number,
             labels,
             body,
+            milestone,
         });
     }
     out.sort_by_key(|i| i.number);
@@ -315,6 +373,78 @@ fn issue_problems(issue: &Issue, areas: &BTreeSet<&str>) -> Vec<String> {
     out
 }
 
+/// The current milestone: the open milestone titled `M<digits>` with the smallest number,
+/// read by `next_session::milestone_number` as `cargo xtask next-session` reads it, `None`
+/// when there is none. A full page of `MILESTONE_PAGE` milestones is an error: the list may be
+/// cut off, so the current milestone may be missing from it.
+fn current_milestone(text: &str) -> Result<Option<String>, String> {
+    let what = "gh api milestones";
+    let v = json::parse(text).map_err(|e| format!("{what}: {e}"))?;
+    let items = v
+        .as_array()
+        .ok_or_else(|| format!("{what}: not a JSON list"))?;
+    if items.len() >= MILESTONE_PAGE {
+        return Err(format!(
+            "{what}: {} open milestones, a full page (per_page={MILESTONE_PAGE}); the list may be cut off",
+            items.len()
+        ));
+    }
+    let mut best: Option<(u64, String)> = None;
+    for item in items {
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{what}: a milestone without a title"))?;
+        if let Some(n) = crate::next_session::milestone_number(title)
+            && best.as_ref().is_none_or(|(b, _)| n < *b)
+        {
+            best = Some((n, title.to_owned()));
+        }
+    }
+    Ok(best.map(|(_, t)| t))
+}
+
+/// ADR 0027's label rules for one issue (specs/tooling/issue-lint.md), in the spec's order.
+/// Label names are matched exactly, as `cargo xtask next-session` matches them.
+fn ops_problems(issue: &Issue, process: &BTreeSet<String>, current: Option<&str>) -> Vec<String> {
+    let has = |l: &str| issue.labels.iter().any(|x| x == l);
+    let count = |p: &str| issue.labels.iter().filter(|x| x.starts_with(p)).count();
+    let mut out = Vec::new();
+    if has("security") && has("ops-security") {
+        out.push("both security and ops-security".to_owned());
+    }
+    let (sev, ops_sev) = (count("sev:"), count("ops-sev:"));
+    if sev > 0 && ops_sev > 0 {
+        out.push("both sev: and ops-sev: labels".to_owned());
+    }
+    if has("ops-security") && ops_sev != 1 {
+        out.push(format!("ops-security with {ops_sev} ops-sev: labels"));
+    }
+    if !has("ops-security") && ops_sev > 0 {
+        out.push("ops-sev: label without ops-security".to_owned());
+    }
+    if issue.milestone.as_deref() == Some(OPS_MILESTONE) {
+        let k = OPS_LABELS.iter().filter(|l| has(l)).count();
+        if k != 1 {
+            out.push(format!(
+                "in Ops with {k} of ops-tier:1, ops-tier:2, ops-tier:3, ops-security"
+            ));
+        }
+    }
+    if has(EXIT_PATH) {
+        if current.is_none() || issue.milestone.as_deref() != current {
+            out.push(match current {
+                Some(c) => format!("exit-path outside the current milestone {c}"),
+                None => "exit-path with no current milestone".to_owned(),
+            });
+        }
+        if issue.labels.iter().any(|l| process.contains(l)) {
+            out.push("exit-path on a process-area issue".to_owned());
+        }
+    }
+    out
+}
+
 /// `N` of an exact `Follow-up of: #N` line (trailing whitespace allowed), else `None`.
 fn follow_up_parent(line: &str) -> Option<u64> {
     let digits = line.strip_prefix(FOLLOW_UP)?.trim_end();
@@ -335,7 +465,9 @@ struct Partial {
     paths: Option<Vec<String>>,
 }
 
-/// The areas of `ops/areas.toml` (its `[capacity]` table is checked and left out).
+/// The areas of `ops/areas.toml` (its `[capacity]` table is checked and left out); the unit
+/// tests' shorthand for `parse_config`.
+#[cfg(test)]
 pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
     parse_config(text).map(|(areas, _)| areas)
 }
@@ -561,7 +693,11 @@ mod tests {
     fn live_command_flags() {
         assert_eq!(
             gh_args().join(" "),
-            "issue list --state open --limit 1000 --json number,labels,body"
+            "issue list --state open --limit 1000 --json number,labels,body,milestone"
+        );
+        assert_eq!(
+            milestone_args().join(" "),
+            "api repos/jacobdam/jpdf3/milestones?state=open&per_page=100"
         );
         assert_eq!(git_args("r").join(" "), "-C r ls-files -z");
     }
