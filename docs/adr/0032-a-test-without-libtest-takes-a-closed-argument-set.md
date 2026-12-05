@@ -69,14 +69,17 @@ case.
    test, one per line and nothing else on stdout, and exits 0. Without `--list`, the binary runs
    the selected tests and exits 0 only if every check of every one passed; a run that selects no
    test exits 0. A behavior of libtest outside the set is not a requirement.
-2. **Every allocator call is checked by the next read.** In a test that compares exact values of
-   the process-wide counter (`count.rs`), between the test's first and last read of the counter,
+2. **Every allocator call is checked by the next read.** In `crates/jpdf-alloc/tests/count.rs`
+   (and in any test that later moves under this ADR, Requirements on future callers; not in
+   `cap.rs`, which keeps libtest and reads the peak only once, at the cap),
+   between the test's first and last read of the counter,
    every allocator call the test makes (setup calls included, such as a block allocated and
    freed to raise the peak) is followed, before the next allocator call, by a read of both
    `used()` and `peak()`. Each value read is compared exactly with the value the call must give:
-   the count changed by exactly the block's size or the realloc's difference, and the peak equal
-   to the larger of the peak read before the call and the count read after it. Each expected
-   value is computed from reads made before the call. Nothing between two reads allocates except
+   the count equal to the count read before the call plus the call's change (the block's size,
+   minus it for a free, or the realloc's difference), and the peak equal to the larger of the
+   peak read before the call and that expected count. Both expected values come only from the
+   reads before the call and the call's size. Nothing between two reads allocates except
    the one call, and the checks run on the process's only thread.
 
 ## Enforcement
@@ -104,16 +107,26 @@ case.
   table-driven: every argument of the set alone and combined (nextest's four argument lists
   exactly, filters with and without `--exact`, `--ignored` with `--list`), and refused
   arguments (`-Z unstable-options`, `--format json`, `--test-threads=1`, `--skip x`, `--`,
-  `--help`, `-q`), each refused before any check runs. The task also runs the binary under
-  `cargo nextest list` (one test listed), `cargo nextest run` and `cargo test`, and records it.
+  `--help`, `-q`), each refused. That table can't show what `main` does with the result, so
+  the binary also checks itself: after its last counter read, it runs its own executable
+  (`std::env::current_exe`) as a child twice, with `-Z unstable-options` (the child must exit
+  101 and print no line of a check) and with `--list --format terse` (exactly
+  `<name>: test` on stdout, exit 0), and fails if either differs. The task also runs the
+  binary under `cargo nextest list` (one test listed), `cargo nextest run` and `cargo test`,
+  and once with a check edited in a scratch copy to expect a wrong value (exit 1, the check
+  named on stderr), and records all four runs in its PR.
 - Invariant 2: `cargo mutants` on jpdf-alloc catches every mutant it makes, and the task's PR
-  states the count. Because no agent can write a hand mutant of `sys.rs`, the structure is
+  states both counts (made and caught); a `main` that returned success after a failed check
+  would show as every mutant missed. Because no agent can write a hand mutant of `sys.rs`, the structure is
   what holds the rest: every step goes through the one helper, which reads both values right
   after its call and checks them against values computed from the reads before it; a reviewer
   checks that no allocator call in the checks is made outside it (P21).
 - What broken code still passes: a miscount only at sizes the test never uses (the size list
   is finite); a miscount that depends on the process's history in a way neither `steps` nor
-  the fixed sizes reproduces; an allocator call made outside the helper, if review misses it.
+  the fixed sizes reproduces; an allocator call made outside the helper, if review misses it;
+  a `main` that runs the checks before reading its arguments only when the argument is one
+  neither the self-check nor the table uses; and a `main` that exits 0 after a failed check,
+  until the next mutation run (the seeded run shows it only once, when the task merges).
   A future Cargo or nextest that passes a new argument makes the binary fail with 101 (a loud
   failure, never a silent pass).
 
@@ -126,31 +139,46 @@ case.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `crates/jpdf-alloc/tests/count.rs` without libtest, under ADR 0032 (#883's flake): the binary from PR #885 (d002f3d: `harness = false`, the peak floors, the fixed sizes) with its argument reader reduced to invariant 1's set, in a module of `tests/` that a libtest table test of the crate also checks; every allocator call followed by a checked read of both values (invariant 2), setup calls included; specs/core/allocator.md's Tests updated; P21's "Enforced by" updated; the `cargo mutants` count on jpdf-alloc and the nextest and cargo test runs stated in the PR. About 650 lines. | #886 |
+| 1 | `crates/jpdf-alloc/tests/count.rs` without libtest, under ADR 0032 (#883's flake): the binary from PR #885 (d002f3d: `harness = false`, the peak floors, the fixed sizes) with its argument reader reduced to invariant 1's set, in a module of `tests/` that a libtest table test of the crate also checks; the binary's self-check of its own two child runs (Verification); every allocator call followed by a checked read of both values (invariant 2), setup calls included; specs/core/allocator.md's Tests updated; P21's "Enforced by" updated; the `cargo mutants` counts on jpdf-alloc and the four runs of Verification stated in the PR. About 750 lines. | #886 |
 
 ## What reviewers check against
 P21, added to docs/PRINCIPLES.md:
 
-> ## P21. A test binary without libtest takes a closed argument set; a counter test checks a read after every allocator call
+> ## P21. A test binary without libtest takes a closed argument set; the counter test checks a read after every allocator call
 > - **Invariant:** a test target declared with `harness = false` takes only filters, `--list`,
->   `--format terse`, `--ignored`, `--exact` and `--nocapture` (what `cargo test` and `cargo
->   nextest` pass on their own), refuses any other argument with exit 101 before any check
->   runs, and exits 0 only when every check of every selected test passed or no test was
->   selected. In a test that compares exact values of the process-wide allocation counter, every
->   allocator call between its first and last read is followed, before the next call, by a read
->   of the count and the peak, each compared exactly with the value the call must give.
+>   `--format terse` (or `--format=terse`), `--ignored`, `--exact` and `--nocapture` (what `cargo
+>   test` and `cargo nextest` pass on their own), refuses any other argument with exit 101 before
+>   any check runs, and exits 0 only when every check of every selected test passed or no test
+>   was selected. In `crates/jpdf-alloc/tests/count.rs` (and any test that later moves under ADR
+>   0032), every allocator call between the first and last read of the process-wide allocation
+>   counter is followed, before the next call, by a read of the count and the peak, each
+>   compared exactly with the count read before the call plus the call's change, and the larger
+>   of the peak read before the call and that count. `crates/jpdf-alloc/tests/cap.rs` is outside
+>   this second sentence: it keeps libtest and doesn't read both values after every call (it reads
+>   the peak once, at the cap), measured stable under load (ADR 0032, Requirements on future callers).
 > - **Decided in:** ADR 0032.
+> - **Enforced by:** nothing yet; ADR 0032 task 1 adds the argument reader's table test and the
+>   binary's self-check of its own child runs (a gate: both run in CI's nextest run), and the
+>   one helper every step of `count.rs` goes through (types, in part). `cargo mutants` on
+>   jpdf-alloc is the measurement. That no allocator call is made outside the helper, and that
+>   `main` reads its arguments before any check, is reviewer vigilance.
+> - **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
+>   101 before a check runs (`main` reads the arguments first); a difference from libtest outside
+>   the set is not a finding unless the binary exits 0 for it; a failed check exits non-zero;
+>   every allocator call in `count.rs`'s checks (setup calls included) is followed by a read of
+>   both values before the next call, each checked exactly against values from the reads before
+>   it; no retry of a counter check.
+> - **Paths:** `crates/jpdf-alloc/tests/`, `specs/core/allocator.md`, `**/Cargo.toml`.
 
-Paths: `crates/jpdf-alloc/tests/`, `crates/jpdf-alloc/Cargo.toml`, `specs/core/allocator.md`,
-and any `Cargo.toml` that declares a `harness = false` test.
+It governs the paths its `Paths:` line names.
 
 ## Requirements on future callers
 - A new `harness = false` test target (in any crate, `tools/` or `xtask/`) uses the same argument
   reader, or one with the same set and the same table test; it never grows toward libtest's
   command line. A runner that needs a new argument (a new Cargo or nextest version) adds it to
   the set in a PR that names the tool, its version and the probe that showed the argument.
-- A test that compares exact values of the process-wide counter runs without libtest, under
-  invariant 2. `crates/jpdf-alloc/tests/cap.rs` keeps libtest today: its exact reads come after
+- A new test that compares exact values of the process-wide counter runs without libtest, under
+  invariant 2. `crates/jpdf-alloc/tests/cap.rs` is the one exception and keeps libtest: its exact reads come after
   its child processes and none of 1 500 runs failed under the load that failed `count.rs`
   (PR #885). If it ever fails the same way, it moves under this ADR rather than getting a
   retry.
