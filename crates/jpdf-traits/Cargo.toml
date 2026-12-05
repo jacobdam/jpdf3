@@ -11,3 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jpdf-mem = { path = "../jpdf-mem" }
+
+[features]
+# The conformance suites and toy backends (`pub mod conformance`): test support the backends'
+# tests enable through a dev-dependency, never built into the engine (ADR 0017 §3, task 5).
+conformance = []

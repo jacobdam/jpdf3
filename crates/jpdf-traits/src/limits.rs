@@ -342,11 +342,12 @@ impl ImageInputBudget {
     /// what remains after the charge, the bytes move to a new buffer of that length
     /// (`try_reserve_exact`), the old buffer is dropped and its charge given back. The old and the
     /// new buffer are alive together only during the copy. The new one is charged at its
-    /// requested length before it is allocated, so the allowance holds then too, with one
+    /// requested length before it is allocated (to the allowance and to the process's meter,
+    /// ADR 0017 §2), so the allowance holds then too, with one
     /// exception: if the allocation comes out larger than requested, the extra is charged only
     /// after it exists, and when it doesn't fit the new buffer is dropped unused (std's
     /// `Vec<u8>` reports exactly the requested capacity, so this path isn't reached today).
-    /// When the length doesn't fit (or the allocation fails), `output` stays as it is with its
+    /// When the length doesn't fit (or the allocation or the meter refuses), `output` stays as it is with its
     /// whole capacity charged: the next stages get less room and may be refused, but nothing
     /// goes over the allowance. That is why a stage on the image path should grow its output in
     /// chunks, never reserve the cap speculatively, and never reserve a length the file only
@@ -358,19 +359,27 @@ impl ImageInputBudget {
         if len == held || self.charge(len).is_err() {
             return Ok(());
         }
-        let mut copy = Vec::new();
-        if copy.try_reserve_exact(len).is_err() {
+        // The copy is charged to the process's meter too (ADR 0017 §2): a refused charge is
+        // handled as a failed allocation, since the copy only gives memory back
+        // (specs/core/runtime-memory.md item 3).
+        let Ok(mut copy) = crate::mem::with_capacity(len) else {
             self.release(len);
             return Ok(());
-        }
-        // `try_reserve_exact` may give more than it was asked for: charge the rest too.
+        };
+        // The allocation may give more than it was asked for: charge the rest too.
         let extra = copy.capacity().saturating_sub(len);
         if self.charge(extra).is_err() {
             drop(copy);
             self.release(len);
             return Ok(());
         }
-        copy.extend_from_slice(output);
+        // The capacity is already `len`, so this admits nothing and can't fail; a failure would
+        // be handled as a refused copy.
+        if crate::mem::extend_from_slice(&mut copy, output).is_err() {
+            drop(copy);
+            self.release(len);
+            return Ok(());
+        }
         drop(core::mem::replace(output, copy));
         self.release(held);
         Ok(())

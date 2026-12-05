@@ -420,6 +420,8 @@ pub fn check_scene(
     let (mut stack_bytes, mut max_stack_bytes) = (0u64, 0u64);
     let mut max_image_pixels = 0u64;
     for command in commands {
+        // The loop pushes onto `stack` (ADR 0017 §2, P8; specs/core/runtime-memory.md item 3).
+        crate::mem::checkpoint()?;
         match command {
             DrawCommand::Fill {
                 path,
@@ -477,7 +479,7 @@ pub fn check_scene(
                     .filter(|d| *d <= limits.max_clip_depth)
                     .ok_or(LimitExceeded("clip depth"))?;
                 max_clips = max_clips.max(clips);
-                stack.push((true, 1));
+                crate::mem::push(&mut stack, (true, 1))?;
                 stack_bytes = stack_bytes.saturating_add(1);
                 max_stack_bytes = max_stack_bytes.max(stack_bytes);
             }
@@ -497,7 +499,7 @@ pub fn check_scene(
                 max_layers = max_layers.max(layers);
                 // An RGBA buffer, plus the adapter's copy of the mask.
                 let cost = if mask.is_some() { 5 } else { 4 };
-                stack.push((false, cost));
+                crate::mem::push(&mut stack, (false, cost))?;
                 stack_bytes = stack_bytes.saturating_add(cost);
                 max_stack_bytes = max_stack_bytes.max(stack_bytes);
             }

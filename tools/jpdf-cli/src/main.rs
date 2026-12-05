@@ -10,10 +10,14 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Write as _};
 use std::fs::{self, Metadata};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use jpdf_engine::{Document, EngineError, Limits};
+
+mod mem;
+#[cfg(test)]
+mod mem_tests;
 
 const EXIT_ERROR: u8 = 2;
 const EXIT_NOT_IMPLEMENTED: u8 = 3;
@@ -109,23 +113,54 @@ impl From<EngineError> for Failure {
     }
 }
 
-/// Parsed command line.
+/// Parsed command line. `file` borrows the argument, so parsing copies nothing argv-sized
+/// (specs/core/runtime-memory.md item 4).
 #[derive(Debug)]
-struct Invocation {
+struct Invocation<'a> {
     command: &'static str,
-    file: PathBuf,
+    file: &'a Path,
+}
+
+/// Most flags (required plus optional) of one command: `parse_args` records the flags given in
+/// a `u32` bit set, one bit per flag, instead of a growing list.
+const MAX_FLAGS: usize = 32;
+
+/// The bit of flag `i` (its position in `required` then `optional`); 0 past `MAX_FLAGS`, which
+/// no command reaches (`every_command_fits_the_flag_bit_set`).
+fn flag_bit(i: usize) -> u32 {
+    if i >= MAX_FLAGS {
+        return 0;
+    }
+    u32::try_from(i)
+        .ok()
+        .and_then(|i| 1u32.checked_shl(i))
+        .unwrap_or(0)
 }
 
 fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match run(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+    // `start` charges the argument list to the process's meter (specs/core/runtime-memory.md
+    // item 4); std copies each argument itself.
+    ExitCode::from(finish(
+        start(std::env::args_os().skip(1)),
+        &mut io::stderr(),
+    ))
+}
+
+/// The exit code of a run, after writing its failure line (if any) to `err`.
+fn finish(result: Result<(), Failure>, err: &mut impl Write) -> u8 {
+    match result {
+        Ok(()) => 0,
         Err(f) => {
             // Ignore stderr write errors: there is nowhere left to report them.
-            let _ = report(&mut io::stderr(), &f);
-            ExitCode::from(f.code)
+            let _ = report(err, &f);
+            f.code
         }
     }
+}
+
+/// Collects the arguments through the meter, then runs the command.
+fn start(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
+    mem::collect(args).and_then(|args| run(&args))
 }
 
 /// Writes a failure's one stderr line (specs/cli/jpdf-cli.md, Errors).
@@ -198,7 +233,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
     }
 }
 
-fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
+fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
     let (first, rest) = args.split_first().ok_or_else(|| Failure::usage(USAGE))?;
     let name = first.to_str().unwrap_or_default();
     let cmd = COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
@@ -211,8 +246,8 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
         Failure::usage(format!("unknown command {shown}; {USAGE}"))
     })?;
 
-    let mut file: Option<PathBuf> = None;
-    let mut seen: Vec<&'static str> = Vec::new();
+    let mut file: Option<&Path> = None;
+    let mut seen: u32 = 0;
     let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         let looks_like_flag = arg.as_encoded_bytes().starts_with(b"--");
@@ -224,30 +259,36 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
         }
         let text = arg.to_str().unwrap_or_default();
         if let Some(flag) = text.strip_prefix("--").filter(|_| looks_like_flag) {
-            let known = cmd
+            let (i, known) = cmd
                 .required
                 .iter()
                 .chain(cmd.optional)
-                .find(|f| **f == flag)
+                .enumerate()
+                .find(|(_, f)| **f == flag)
                 .ok_or_else(|| {
                     Failure::usage(format!("{}: unknown flag {}", cmd.name, flag_shown(arg)))
                 })?;
-            if seen.contains(known) {
+            if seen & flag_bit(i) != 0 {
                 return Err(Failure::usage(format!("--{known} given twice")));
             }
             let value = iter
                 .next()
                 .ok_or_else(|| Failure::usage(format!("--{known} needs a value")))?;
             validate_flag(known, value)?;
-            seen.push(known);
+            seen |= flag_bit(i);
         } else if file.is_some() {
             return Err(Failure::usage(format!("unexpected argument {arg:?}")));
         } else {
-            file = Some(PathBuf::from(arg));
+            file = Some(Path::new(arg));
         }
     }
     let file = file.ok_or_else(|| Failure::usage(format!("{}: missing FILE", cmd.name)))?;
-    if let Some(missing) = cmd.required.iter().find(|r| !seen.contains(r)) {
+    if let Some((_, missing)) = cmd
+        .required
+        .iter()
+        .enumerate()
+        .find(|(i, _)| seen & flag_bit(*i) == 0)
+    {
         return Err(Failure::usage(format!("{}: missing --{missing}", cmd.name)));
     }
     Ok(Invocation {
@@ -305,7 +346,7 @@ fn expect_word(
 /// `info FILE [--password PW]` → `{"pages": N}`. The password is unused until encryption lands.
 fn info(inv: &Invocation) -> Result<(), Failure> {
     let limits = Limits::default();
-    let bytes = read_limited(&inv.file, limits.max_file_size)?;
+    let bytes = read_limited(inv.file, limits.max_file_size)?;
     let doc = Document::open(&bytes, &limits)?;
     writeln!(io::stdout().lock(), "{{\"pages\": {}}}", doc.page_count())
         .map_err(|e| Failure::usage(format!("cannot write output: {e}")))
@@ -347,21 +388,47 @@ enum Capped {
     Fail(Failure),
 }
 
+/// Bytes read per `read` call by [`read_capped`], through a stack buffer.
+const READ_CHUNK: usize = 65_536;
+
 /// Reads `reader` to the end, but never more than `max + 1` bytes: a source longer than its
 /// metadata said (a growing file) fails with the size limit instead of growing memory.
-/// `expected` is the size from metadata, reserved exactly up front: `read_to_end` doubling
-/// would otherwise reserve up to twice the file size, which matters under the judge's 2 GiB
-/// address-space limit.
+/// `expected` is the size from metadata, reserved exactly up front, so a file that keeps its
+/// size never grows the buffer (doubling would otherwise reserve up to twice the file size,
+/// which matters under the judge's 2 GiB address-space limit). Every byte goes through
+/// `jpdf-mem`: the buffer is charged before it is allocated, each chunk is appended through
+/// it, and each read is a checkpoint, so a refused charge is `limit exceeded: memory`
+/// (specs/core/runtime-memory.md item 4).
 fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>, Capped> {
     let cap = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(expected.min(max).saturating_add(1))
-        .map_err(|_| Capped::Fail(Failure::usage("cannot allocate memory for the file")))?;
-    reader
-        .take(cap)
-        .read_to_end(&mut bytes)
-        .map_err(Capped::Io)?;
+    let mut bytes =
+        mem::with_capacity(expected.min(max).saturating_add(1)).map_err(Capped::Fail)?;
+    let mut reader = reader.take(cap);
+    let mut chunk = [0u8; READ_CHUNK];
+    loop {
+        mem::checkpoint().map_err(Capped::Fail)?;
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Capped::Io(e)),
+        };
+        // `Read` promises `n <= chunk.len()`; a reader that breaks it within the cap is an I/O
+        // error here (past the cap, `Take`'s own assertion sees it first).
+        let got = chunk.get(..n).ok_or_else(|| {
+            Capped::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "read returned more bytes than asked for",
+            ))
+        })?;
+        // Past `max` the size limit is the error, before any growth is charged for the bytes
+        // past it (specs/core/runtime-memory.md item 4).
+        if bytes.len().saturating_add(n) > max {
+            return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
+        }
+        mem::extend_from_slice(&mut bytes, got).map_err(Capped::Fail)?;
+    }
+    // A backstop: the check in the loop already keeps `bytes` within `max`.
     if bytes.len() > max {
         return Err(Capped::Fail(Failure::usage("limit exceeded: file size")));
     }
