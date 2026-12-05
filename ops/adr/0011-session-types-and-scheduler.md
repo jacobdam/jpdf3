@@ -311,11 +311,12 @@ records).
   names (an option by its number) is incorporated into those words by reference, as #841's own
   `Option 2` ruling was, so CONSTITUTION 1 needs no exception: the first session that reads the
   comment quotes the part in its "picked up" reply (or a tagged comment where it posts none),
-  and the quote, not a later re-read of the body, is what the comment adopts. One that adopts the body as a whole adopts nothing and gets
-  a question back (ops/TICK.md §2 rule a). The part is read once, after the owner feed's quiet
-  period (10 to 60 minutes, longer if no session runs), so an edit in that gap is caught only
-  by the owner reading the quote. Sessions still don't edit a tagged body after an owner
-  comment on it unless an owner instruction asks for it. `body_edited_after` is no longer read, so
+  and the quote, not a later re-read of the body, is what the comment adopts. One that adopts
+  the body as a whole adopts nothing and gets a question back (ops/TICK.md §2 rule a). The part
+  is read once, after the owner feed's quiet period (up to 60 minutes, longer if no session
+  runs), so an edit in that gap is caught only by the owner reading the quote. Sessions still
+  don't edit a tagged body after an owner comment on it unless an owner instruction asks for it.
+  `body_edited_after` is no longer read, so
   `ops/proposals/owner-feed-rules.md` loses its endorsed-body part (#867). Owner comments
   created before this amendment reached main (PR #868) keep the #263 reading: they endorse the
   body as it was when the comment was created (the owner's comments of 2026-12-05 on #840 to
