@@ -13,7 +13,7 @@ working in this repo are in [CLAUDE.md](CLAUDE.md).
 
 | # | Requirement | Decision |
 |---|---|---|
-| R1 | **Security first** | Core in Rust, `#![forbid(unsafe_code)]` in every first-party crate except the allocator counter (CONSTITUTION 3). Hard resource limits. No PDF JavaScript execution. Continuous fuzzing. |
+| R1 | **Security first** | Core in Rust, `#![forbid(unsafe_code)]` in every first-party crate except `bindings/` (generated FFI/WASM glue) and the allocator counter (CONSTITUTION 3). Hard resource limits. No PDF JavaScript execution. Continuous fuzzing. |
 | R2 | **Performance** | Important, but never at the cost of R1. No `unsafe`, no skipped checks for speed. Borrow *techniques* from PDFium / MuPDF / pdf.js / Poppler / qpdf, never their code. |
 | R3 | **Platforms** | macOS (SwiftUI) and Web (React + MUI) first; iOS and Android later. |
 | R4 | **Untrusted native layer** | The core validates every value that crosses the FFI/WASM boundary. Native code is a thin shell with as little logic as possible. |
@@ -116,6 +116,7 @@ crates/
   jpdf-engine      # facade: sessions, command protocol, validation, limits, undo/redo, jobs
   jpdf-backends    # default adapters wrapping vetted third-party crates (§3)
   jpdf-mem         # the one fallible charging path for runtime-sized allocations (ADR 0017 §2)
+  jpdf-alloc       # CappedAlloc: the global allocator that counts and caps the heap (ADR 0017 §1)
 bindings/
   jpdf-uniffi      # Swift bindings (macOS/iOS), later Kotlin (Android)
   jpdf-wasm        # wasm-bindgen + worker glue
@@ -282,7 +283,9 @@ profile-guided optimization for release builds, no memory-mapped files.
 - peak memory bounded by `Limits`; never proportional to file size for linearized reading
 
 **CI:** `tools/bench` runs on a fixed benchmark corpus. A regression of more than 5% on any
-metric fails the build unless the PR includes a justification that a human approves.
+metric fails the build. No human approves an exception: a slowdown a security check justifies
+closes its perf issue with an ADR, and the absolute targets are still checked at the M2 and M10
+gates (AUTOMATION.md §7).
 
 ---
 
@@ -293,7 +296,7 @@ metric fails the build unless the PR includes a justification that a human appro
 - **Standards suites:** PDF Association PDF 2.0 examples, veraPDF corpus, Isartor, Bavaria
 - **Security-focused:** OSS-Fuzz seed corpora (pdfium, poppler, qpdf, mupdf), known CVE samples
 - **Large real-world sets:** Digital Corpora GovDocs1, SafeDocs CommonCrawl (CC-MAIN-2021, ~8M);
-  sampled into tiers: `smoke` (~500, every PR), `regress` (~20k, nightly), `wide` (rotating ~50–100k shards weekly, millions over time)
+  sampled into tiers: `smoke` (~500, every PR), `regress` (~20k; the nightly runs a fixed subset, the whole tier weekly, ADR 0023 item 9), `wide` (rotating ~50–100k shards weekly, millions over time)
 - **Generated:**
   - printed from many producers: LaTeX (pdfTeX/XeTeX/LuaTeX), LibreOffice, Chrome, Ghostscript,
     Cairo, ReportLab, qpdf transforms (linearize, object streams, encrypt every R/V combo)
@@ -305,8 +308,9 @@ metric fails the build unless the PR includes a justification that a human appro
 - Render each corpus page at 72/150 dpi with **PDFium, MuPDF, Poppler, pdf.js**, used only as
   external test programs (never linked, never shipped, code never read).
 - Expected image = the consensus where ≥2 engines agree within tolerance. Pages where the
-  engines disagree go to a "disputed" list for spec-based triage (usually by an agent reading
-  the spec, escalated to a human only if still unclear).
+  engines disagree go on a "disputed" list, excluded from the ratchet; if ours matches none of
+  them, a bug is filed. An agent triages them against the spec by AUTOMATION.md §7's fixed
+  order (ISO text, errata, consensus, the safer behavior), with no human escalation.
 - Metric: per-page perceptual diff. Goals: ≥ 97% of consensus pages pass in `regress`
   at v1.0, and the pass rate never goes down.
 
@@ -378,6 +382,6 @@ Milestones M4+ can overlap once their dependencies are met.
 | Text editing in existing PDFs is hard (subset fonts, kerning) | font substitution with a visible warning; spec explicitly scopes "good enough" |
 | Pure-Rust codec gaps (JBIG2, JPX quality/perf) | trait boundary lets us switch or write our own without touching callers |
 | WASM performance / threads need cross-origin isolation | host with COOP/COEP headers (Cloudflare Pages / Netlify); fall back to multiple workers |
-| AI agents copying code from AGPL engines | rule in CLAUDE.md; reference engines are used only as external programs; similarity check in review |
+| AI agents copying code from AGPL engines | CONSTITUTION 16; reference engines are used only as external programs; similarity check in review |
 | Disagreement between reference engines | consensus + "disputed" list + spec-based triage |
 | Corpus licensing | never committed; manifest + fetch script only |

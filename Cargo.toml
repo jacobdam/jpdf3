@@ -44,7 +44,7 @@ unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
-# Hostile input must never cause a panic (CONSTITUTION §4).
+# Hostile input must never cause a panic (CONSTITUTION 5).
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

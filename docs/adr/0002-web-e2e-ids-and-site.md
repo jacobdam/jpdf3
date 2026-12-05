@@ -1,6 +1,8 @@
 # 2. Web E2E test IDs, site layout and build tooling
 
 Status: accepted (#12)
+Amended 2026-12-05 (#846): the dashboard lives under `site/dashboard/`
+(specs/tooling/dashboard.md), not `site/metrics/`.
 
 ## Context
 `cargo xtask ci linux --out DIR` must run real Playwright tests, write `DIR/e2e.json` with
