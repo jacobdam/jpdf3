@@ -86,7 +86,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   3. `owner-open.json`: `gh issue list --state open --author jacobdam --limit 1000 --json number,labels,comments`;
   4. `owner-closed.json`: `gh issue list --state closed --author jacobdam --search closed:>=<today − 14 days> --limit 1000 --json number,body,labels,comments` (`labels` since #695, ADR 0020 step 1.4; required, as on `owner-open.json`)
      (today is the UTC day from the system clock, as in `cargo xtask metrics`);
-  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable`;
+  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title`;
   6. `issues.json`: `gh issue list --state open --limit 1000 --json number,title,labels`;
   7. `runs.json`: `gh run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event,updatedAt`
      (`updatedAt` since #526, read only for a completed run with event `schedule` or
@@ -857,9 +857,10 @@ other lines; no other line moves. ops/TICK.md, the prompt, is never listed;
   one whose linked open issue isn't, `ops/tick/design-technical.md`; one with no linked open
   issue, both design files (the scheduler reads no PR's changed files). Any other PR: one
   linking an open issue labeled `audit` gets `ops/tick/audit.md`, `retro` `ops/tick/retro.md`;
-  one that closes nothing is a Planner PR (`Closes` nothing, ops/tick/planner.md step 6) and
-  gets `ops/tick/planner.md` (a records PR also closes nothing; it needs only the `Next:` files
-  planner.md leads to); else worker.md. A route issue (`owner-routed #N`) by its pick's first
+  a Planner PR, whose `title` starts `Planner YYYY-MM-DD:` (ops/tick/planner.md step 6), gets
+  `ops/tick/planner.md`; else worker.md (a records PR and a rule b fix or revert also close
+  nothing). A PR object without `title` (a `--from` input written before it) reads as an
+  empty title. A route issue (`owner-routed #N`) by its pick's first
   word: `design` design-product.md and `ops/tick/design-technical.md step 5`,
   `design-technical` design-technical.md, `worker` worker.md. `worker owner-repeat` keeps the
   repeated pick's list without its `ops/tick/` lines, then `ops/TICK.md §2 rule a`.

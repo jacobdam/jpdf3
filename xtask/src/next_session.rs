@@ -461,7 +461,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             .ok_or_else(|| Error::Broken("system clock out of range".to_owned()))?,
     );
     let prs = gh(
-        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable",
+        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title",
     )?;
     let issues = gh(
         "issue list --state open --limit 1000 --json number,title,labels,body,milestone,createdAt",
@@ -722,6 +722,8 @@ struct Pr {
     number: u64,
     open: bool,
     body: String,
+    /// `title`; a PR without the field (a `--from` fixture written before it) reads as "".
+    title: String,
     branch: String,
     labels: Vec<String>,
     failing: bool,
@@ -897,6 +899,10 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
             number: number(p, "number", what)?,
             open,
             body: body.to_owned(),
+            title: match p.get("title") {
+                None => String::new(),
+                Some(_) => text(p, "title", what)?.to_owned(),
+            },
             branch: text(p, "headRefName", what)?.to_owned(),
             labels,
             failing: open && (conflict || rollup_bad),
@@ -2487,13 +2493,28 @@ fn issue_type_files(labels: &[String]) -> Vec<String> {
     }
 }
 
+/// A Planner PR's title: `Planner YYYY-MM-DD:` (ops/tick/planner.md step 6).
+fn planner_title(title: &str) -> bool {
+    title.strip_prefix("Planner ").is_some_and(|t| {
+        let b = t.as_bytes();
+        b.len() > 10
+            && b.get(10) == Some(&b':')
+            && b.iter().take(10).enumerate().all(|(i, c)| {
+                if i == 4 || i == 7 {
+                    *c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+    })
+}
+
 /// The session type files of work on PR `p` (ADR 0028 clause 3), by its linked open issue. A
 /// PR labeled `design` is a Design: product PR when that issue is labeled `design-product`,
 /// else a design ADR PR; with no linked open issue it gets both design files (the scheduler
-/// reads no PR's changed files). Any other PR: an `audit` or `retro` issue's gets that file, one
-/// that closes nothing is a Planner PR (`Closes` nothing, ops/tick/planner.md step 6; a records
-/// PR also closes nothing and needs only the `Next:` files planner.md leads to), else a
-/// worker's.
+/// reads no PR's changed files). Any other PR: an `audit` or `retro` issue's gets that file, a
+/// Planner PR (titled `Planner YYYY-MM-DD: …`, ops/tick/planner.md step 6) planner.md, else a
+/// worker's: a records PR or a rule b fix or revert also closes nothing (R2.1 of PR #826).
 fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
     let linked = linked_issue(&p.body);
     let issue = linked.and_then(|n| issues.iter().find(|i| i.number == n));
@@ -2501,7 +2522,7 @@ fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
         let file = match issue {
             Some(i) if has_label(&i.labels, "audit") => AUDIT_FILE,
             Some(i) if has_label(&i.labels, "retro") => RETRO_FILE,
-            _ if linked.is_none() => PLANNER_FILE,
+            _ if planner_title(&p.title) => PLANNER_FILE,
             _ => WORKER_FILE,
         };
         return vec![file.to_owned()];

@@ -9922,11 +9922,31 @@ fn every_pick_loads_its_session_type_file() {
             "worker main-red run 20".into(),
             &[WORKER],
         ),
-        // A PR that closes nothing is a Planner PR (R1.1 of PR #826).
+        // A Planner PR, by its title (R1.1 and R2.1 of PR #826).
+        (
+            vec![prs(pr(341, "OPEN", "", "t/planner", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-11-24: ready M1's issues","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[PLANNER],
+        ),
+        // A PR that closes nothing and isn't a Planner PR (a rule b fix or revert, a records
+        // PR) is a worker's; so is one with a near-miss title.
         (
             vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]"))],
             "worker own-pr #341".into(),
-            &[PLANNER],
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner: revert #340","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
         ),
         (
             vec![
