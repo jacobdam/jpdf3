@@ -333,23 +333,26 @@ the highest in either file or in an open PR (P18).
   Prune (ops/tick/planner.md step 2c; the audit's housekeeping and the retro's over-40 close run
   the same test), only as moot, contradicted, off-goal or misframed, and only with the authority
   the kind requires named in a `🤖 jpdf-agent Pruned: <kind> (<authority>)` comment or a
-  `Reframed:` line; no authority, no prune, and age, size or tier is no authority. Prune never
+  `Reframed:` line; no authority, no prune, and age, size or tier is no authority. Against owner
+  text only a newer untagged owner comment or a CONSTITUTION rule is an authority. Prune never
   closes or edits an owner issue, a `human` issue, an issue with an untagged owner comment, an
   owner pick, an issue labeled `owner-todo`, `blocked`, `deferred`, `design`, `design-pending`,
-  `design-product`, `security`, `crash`, `sev:*`, `ops-security` or `ops-sev:*`, or one with an
-  open PR or a live claim: it asks there with a `🤖 jpdf-agent Prune question:` comment. It
-  closes an issue that an open issue's `Depends on:` line or a deferral names only as moot and
-  after re-pointing each dependent; a reopen after a prune stands against the same authority.
-  The Planner tests at most 15 issues a run and the audit at most 25, each from a cursor in its
-  record's `Prune:` line.
+  `design-product`, `security`, `crash`, `sev:*`, `ops-security`, `ops-sev:*`, `exit-path` or
+  `digest`, or one with an open PR or a live claim: it asks there with one
+  `🤖 jpdf-agent Prune question:` comment per kind and authority, and adds no label. It closes
+  an issue that an open issue's `Depends on:` line or a deferral names only as moot and only
+  after re-pointing each dependent, every one of which is open to its edits; a reopen after a
+  prune stands against the same authority. The retro's prunes are closes and questions only.
+  The Planner tests at most 15 issues a run, the audit and the retro at most 25 each, each from
+  a cursor in its record's `Prune:` line.
 - **Decided in:** ADR 0031.
-- **Enforced by:** reviewer vigilance in the Planner PR and the audit PR; the weekly retro's
+- **Enforced by:** reviewer vigilance in the Planner, audit and retro PRs; the weekly retro's
   false-prune count (a pruned issue reopened or its work filed again within 30 days: at most
   10% of the prunes, or 1 when fewer than 10), over which it files a `design` issue to reopen
   ADR 0031 (ADR 0031, Enforcement 3).
 - **Reviewers check:** each prune names an authority of its kind that holds on main or GitHub;
-  no exception was closed or edited; dependents were re-pointed first; the record's `Prune:`
-  line matches the comments posted; no text closes an issue as no longer wanted by age, size
-  or tier.
-- **Paths:** `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`, `ops/QUEUE.md`,
-  `docs/audits/`.
+  no exception was closed, edited or labeled; dependents were re-pointed first; the record's
+  `Prune:` line matches the comments posted; no text closes an issue as no longer wanted by
+  age, size or tier.
+- **Paths:** `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`,
+  `ops/tick/record.md`, `ops/QUEUE.md`, `docs/audits/`, `docs/retros/`, `AUTOMATION.md`.

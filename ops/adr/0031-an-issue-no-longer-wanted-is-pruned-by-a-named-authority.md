@@ -7,8 +7,10 @@ point "to accept, revise or reject", which #864 gives to a Design: technical ses
 decision: it constrains which session closes an open issue, by what test, and what that close
 says. It takes #856's starting point with the revisions below (a per-run cap and cursor, a
 reopen that stands, `ops-security` and the other skip labels among the exceptions, dependents
-re-pointed before a close), amends ADR 0011 §1's Planner row (its outputs gain prune closes) and
-ADR 0012's `Ops` consequence (the retro's over-40 close uses this test). Touches no protected
+re-pointed before a close), amends ADR 0011 §1's Planner and Audit rows (their outputs gain
+prune closes, reframes and questions) and its Retro row, ADR 0012's `Ops` consequence and ADR
+0018 clause 3 (the retro's over-40 close uses this test, and closes and comments only: it adds
+or removes no label and edits no body, as P7 keeps). Touches no protected
 path. Its exceptions restate which issues carry owner text (ADR 0011 §7, ops/TICK.md §2 rule
 a) and change none of it, so a review of it and of its task runs in the strict lane
 (ops/tick/review.md Lanes). A design ADR merges 24 hours after the latest of: its PR marked
@@ -84,27 +86,35 @@ who may run it over which issues, and what it may never touch.**
      wanted again;
    - misframed: edit the body (it has no owner comment, or it would be an exception): a first
      line `Reframed: <authority> (<date>)` under the tag, the asked change rewritten to the one
-     the authority calls for, done items struck; remove `ready`, so step 2 gates the new text
-     (in the same run, if it qualifies).
+     the authority calls for, done items struck; remove `ready`, so the next run's step 2 gates
+     the new text (Prune runs after step 2, so the same run doesn't).
 3. **Exceptions: asked, never closed or edited.** An untagged owner issue; a tagged issue
    labeled `human` or with any untagged owner comment on it; an owner pick (planner.md step 2);
    an issue labeled `owner-todo`, `security`, `crash`, any `sev:*`, `ops-security`, any
-   `ops-sev:*`, `design`, `design-pending`, `design-product`, `deferred` or `blocked`; one with
-   an open PR or a live claim (`in-progress` with a worktree or PR on its branch). Prune posts
-   a tagged comment whose first line is `🤖 jpdf-agent Prune question: <kind> (<authority>)`
-   with the options (close, reframe, keep) and changes nothing else. It adds `owner-todo`
-   (ops/TICK.md §0) only on an owner's issue whose kind is contradicted or misframed, since a
-   Worker would build the wrong change: then it is the owner's turn. A security or crash issue's
-   question is for the next audit's label re-check (ops/tick/audit.md), a deferred one's for
-   step 1a, a design one's for its design session; each reads the comment there.
+   `ops-sev:*`, `design`, `design-pending`, `design-product`, `deferred`, `blocked`,
+   `exit-path` (planner.md step 4 reads a not-planned close of one as work left) or `digest`
+   (a report, not work); one with an open PR or a live claim (`in-progress` with a worktree or
+   PR on its branch). Prune posts a tagged comment whose first line is
+   `🤖 jpdf-agent Prune question: <kind> (<authority>)` with the options (close, reframe, keep),
+   unless a `Prune question` with the same kind and authority is already on the issue, and
+   changes nothing else: no label, no edit. Against owner text (an owner issue, or the parts an
+   owner comment adopted), an ADR, principle or PRODUCT.md line is no authority, since owner
+   instructions override ADRs (ops/TICK.md §2 rule a): only a newer untagged owner comment or a
+   CONSTITUTION rule is. The owner reads the questions in `ops/QUEUE.md`'s list (invariant 7)
+   and the issue's notifications; a security or crash issue's question is also for the next
+   audit's label re-check (ops/tick/audit.md), a deferred one's for step 1a, a design one's for
+   its design session, an `exit-path` one's for the Planner's own step 2 label check, which
+   removes the label first if it no longer qualifies (the next run may then prune it).
 4. **Dependents first.** Prune never lets a close unblock a dependent by accident (today any
    close counts as met on a `Depends on:` line; #803 proposes that a not-planned close keeps
    blocking). An issue named on an open issue's `Depends on:` line, or as the fix a deferred
-   issue names (planner.md step 1a), is pruned only as moot and only after every such dependent
-   is agent-filed and re-pointed: its `Depends on:` entry removed with a tagged comment naming
-   the authority, since the work it waited for is on main. Contradicted, off-goal or misframed
-   with a dependent: a `Prune question` on the issue and a tagged comment on each dependent,
-   which Prune then tests too.
+   issue names (planner.md step 1a), is pruned only as moot and only when every such dependent
+   is itself open to Prune's edits (agent-filed and outside invariant 3's exceptions, so a
+   deferred dependent never is): then each dependent is re-pointed first, its `Depends on:`
+   entry removed with a tagged comment naming the authority, since the work it waited for is on
+   main. Any other case (another kind, or a dependent that is an exception): a `Prune question`
+   on the issue and a tagged comment on each dependent naming it, and nothing is edited or
+   closed; Prune tests an agent-filed dependent too, when the cursor reaches it.
 5. **Reopen stands.** An issue with a `reopened` event after its newest `Pruned:` comment is
    not pruned again by the same authority; only an authority merged or written after the reopen
    counts. Its reopen is a ruling, as a reopened task is (ops/tick/design-technical.md step 5).
@@ -113,22 +123,26 @@ who may run it over which issues, and what it may never touch.**
      gates (the current milestone's open issues and the `Ops` queue: `ops-tier:1`, `ops-tier:2`,
      `ops-sev:high`): at most **15** issues a run, in issue number order from the cursor its
      newest Planner journal record's `Prune:` line names, wrapping; a `planner new-issues` rerun
-     tests its new issues instead and leaves the cursor.
+     tests its new issues instead and leaves the cursor. While a Planner PR is held (planner.md
+     step 6: later Planners change labels only), Prune doesn't run.
    - The **audit**, in its housekeeping, over every other open issue (later milestones, no
      milestone, `Ops` issues the queue never picks): at most **25** an audit, with its cursor in
      the audit record (`docs/audits/NNNN.md`, a `Prune:` line). This replaces the "reconcile
      PLAN/issues/labels with reality" clause for issues; labels and PLAN stay as they are.
    - The **retro's** over-40 `Ops` close applies this test (no other close): over 40 open, it
-     runs Prune over `Ops`, at most 25, lowest number first, skipping the issues the newest
-     audit's `Prune:` line tested; it leaves the audit's cursor as it is.
+     tests at most 25 `Ops` issues, in issue number order from the cursor of the newest retro
+     record's `Prune:` line (`docs/retros/NNNN.md`), wrapping. Its actions are the closes of
+     invariant 2 and the questions of invariant 3 only: a misframed issue, or a moot one with a
+     dependent, gets a `Prune question`, since the retro adds or removes no label and edits no
+     body (ADR 0018 clause 3, P7).
    - No other session prunes. A Worker or reviewer that sees a candidate names it in a tagged
      comment on the issue, which the next run reads with the issue.
-7. **Record.** Each Planner run's journal record has one line
+7. **Record.** Each pruning session's record has one line
    `- Prune: #A–#B (n tested): pruned <k> (<#N kind>, …), reframed <r> (…), asked <q> (…); cursor #B`
-   (`- Prune: none tested` on a run with no candidates); the audit record has the same line.
-   `ops/QUEUE.md` lists the run's prunes, reframes and questions next to the folds.
-   `ops/QUEUE.md` changes only when this content changes (planner.md step 5), so a run that
-   prunes nothing writes no QUEUE.md change for it.
+   (`- Prune: none tested` when there were no candidates): the Planner's journal record, the
+   audit record, the retro record. The Planner also lists the run's prunes, reframes and
+   questions in `ops/QUEUE.md` next to the folds, so a run that prunes, reframes or asks is a
+   reviewed work PR (planner.md step 6), as the audit and retro PRs are.
 
 ## Enforcement
 1. **types:** none; a close is a GitHub action a session takes from text it reads.
@@ -149,56 +163,68 @@ who may run it over which issues, and what it may never touch.**
    `ops/QUEUE.md`), the audit PR (`docs/audits/`) and any PR changing the files it lists.
 
 ## Verification
-- Planner PR and audit PR reviewers check each listed prune: the issue is not an exception,
+- Planner, audit and retro PR reviewers check each listed prune: the issue is not an exception,
   the kind's test holds for the authority named (read on main or GitHub), its dependents were
   re-pointed or it has none, and the record's `Prune:` line matches the comments posted.
 - The retro's false-prune count is the measure of whether the test is right.
 
 What still passes: a prune whose authority is real but read wrongly (a merged PR that did only
-part of the item) is caught only by a reviewer or a reopen; a records-only Planner run (no
-QUEUE.md PR) gets no reviewer, so its prunes are seen only in the next retro's count and the
-issue's own notifications to the owner; off-goal by "fits no list" is a judgement and is the
-kind most likely to be a false prune, which the retro's per-kind count shows first; an issue
-that should have been pruned and was tested and kept is never counted (the measure counts false
-closes, not missed ones).
+part of the item) is caught only by a reviewer or a reopen; a reviewer who checks only the
+QUEUE.md list against the comments and not each authority passes a wrong prune; off-goal by
+"fits no list" is a judgement and is the kind most likely to be a false prune, which the
+retro's per-kind count shows first; an issue that should have been pruned and was tested and
+kept is never counted (the measure counts false closes, not missed ones).
 
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
 | #856 | superseded (closed by this ADR's PR, with a link) | its starting point is taken, revised as the invariant above says |
 | #864 | closed by this ADR's PR (the design issue) | the route of the owner's endorsement of #856 |
+| #645 | kept closed (evidence) | a close by a design's group table (ADR 0026), cited as a close that named its authority |
+| #231 | kept closed (evidence) | a close by a design's group table (ADR 0017), cited the same way |
+| #257 | kept closed (evidence) | a close by the owner's interactive session with its measured reason, cited the same way |
 | #803 | kept | its blocked-by links are not decided here; invariant 4 holds under either rule, and "Requirements on future callers" says what changes when #803 lands |
 
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Prune instruction text, strict lane (its exceptions restate which issues carry owner text, ops/tick/review.md Lanes), about 120 lines: ops/tick/planner.md step 1 (load `docs/PRODUCT.md` §2 and §3, PLAN.md §1's non-goals, both ADR indexes and the principle headings), step 2's "Close nothing" naming Prune as an exception, step 2c's **Prune** bullet before Fold (invariants 1 to 6, the Planner's set, cap and cursor), step 5 (QUEUE.md lists prunes, reframes and questions), step 6 (the record's `Prune:` line, invariant 7); ops/tick/audit.md's housekeeping (the audit's set, cap and cursor, citing planner.md's Prune, replacing "reconcile PLAN/issues/labels with reality" for issues); ops/tick/retro.md (the over-40 close runs Prune; the false-prune measure and its bound, Enforcement 3); ops/tick/record.md (the `Prune:` line in the Planner's and the audit's records); AUTOMATION.md (the Planner's and the audit's paragraphs); a Status note on ADR 0011 (§1's Planner row) and ADR 0012 (its `Ops` consequence) naming this ADR | #864 |
+| 1 | Prune instruction text, strict lane (its exceptions restate which issues carry owner text, ops/tick/review.md Lanes), about 120 lines: ops/tick/planner.md step 1 (load `docs/PRODUCT.md` §2 and §3, PLAN.md §1's non-goals, both ADR indexes and the principle headings), step 2's "Close nothing" naming Prune as an exception, step 2c's **Prune** bullet before Fold (invariants 1 to 6, the Planner's set, cap and cursor), step 5 (QUEUE.md lists prunes, reframes and questions), step 6 (the record's `Prune:` line, invariant 7; no Prune while a Planner PR is held); ops/tick/audit.md's housekeeping (the audit's set, cap and cursor, citing planner.md's Prune, replacing "reconcile PLAN/issues/labels with reality" for issues); ops/tick/retro.md (the over-40 close runs Prune's test with closes and questions only, its cap and cursor; the false-prune measure and its bound, Enforcement 3); ops/tick/record.md (the `Prune:` line in the Planner's, the audit's and the retro's records); AUTOMATION.md (the Planner's and the audit's paragraphs); a Status note on ADR 0011 (§1's Planner, Audit and Retro rows), ADR 0012 (its `Ops` consequence) and ADR 0018 (clause 3: the retro's prune closes and questions, no labels) naming this ADR | #864 |
 
 Each task issue carries `Designed in: #864` and `Depends on: #864` lines
 (ops/tick/design-technical.md step 5).
 
 ## What reviewers check against
-P20, added to ops/PRINCIPLES.md (its full entry there; invariant and reviewer line quoted):
+P20, added to ops/PRINCIPLES.md (its entry there, quoted whole):
 
-> **P20. An issue no longer wanted is pruned only by a named authority, never past owner text or
-> a dependent.** Invariant: an open issue is closed as no longer wanted, or its body reframed,
-> only by Prune (ops/tick/planner.md step 2c; the audit's housekeeping and the retro's over-40
-> close run the same test), only as moot, contradicted, off-goal or misframed, and only with the
-> authority the kind requires named in a `🤖 jpdf-agent Pruned: <kind> (<authority>)` comment or
-> a `Reframed:` line; no authority, no prune. Prune never closes or edits an owner issue, a
-> `human` issue, an issue with an untagged owner comment, an owner pick, an issue with a skip,
-> design or security label (`owner-todo`, `blocked`, `deferred`, `design`, `design-pending`,
-> `design-product`, `security`, `crash`, `sev:*`, `ops-security`, `ops-sev:*`), an open PR or a
-> live claim: it asks there with a `Prune question:` comment. It closes an issue that an open
-> issue's `Depends on:` line or a deferral names only as moot and after re-pointing each
-> dependent; a reopen after a prune stands against the same authority.
+> **P20. An issue no longer wanted is pruned only by a named authority, never past owner text or a dependent**
 >
-> Reviewers check: each prune names an authority of its kind that holds on main or GitHub; no
-> exception was closed or edited; dependents were re-pointed first; the record's `Prune:` line
-> matches the comments posted; no text closes an issue as no longer wanted by age, size or tier.
-
-Paths: `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`, `ops/QUEUE.md`,
-`docs/audits/`.
+> - **Invariant:** an open issue is closed as no longer wanted, or its body reframed, only by
+>   Prune (ops/tick/planner.md step 2c; the audit's housekeeping and the retro's over-40 close run
+>   the same test), only as moot, contradicted, off-goal or misframed, and only with the authority
+>   the kind requires named in a `🤖 jpdf-agent Pruned: <kind> (<authority>)` comment or a
+>   `Reframed:` line; no authority, no prune, and age, size or tier is no authority. Against owner
+>   text only a newer untagged owner comment or a CONSTITUTION rule is an authority. Prune never
+>   closes or edits an owner issue, a `human` issue, an issue with an untagged owner comment, an
+>   owner pick, an issue labeled `owner-todo`, `blocked`, `deferred`, `design`, `design-pending`,
+>   `design-product`, `security`, `crash`, `sev:*`, `ops-security`, `ops-sev:*`, `exit-path` or
+>   `digest`, or one with an open PR or a live claim: it asks there with one
+>   `🤖 jpdf-agent Prune question:` comment per kind and authority, and adds no label. It closes
+>   an issue that an open issue's `Depends on:` line or a deferral names only as moot and only
+>   after re-pointing each dependent, every one of which is open to its edits; a reopen after a
+>   prune stands against the same authority. The retro's prunes are closes and questions only.
+>   The Planner tests at most 15 issues a run, the audit and the retro at most 25 each, each from
+>   a cursor in its record's `Prune:` line.
+> - **Decided in:** ADR 0031.
+> - **Enforced by:** reviewer vigilance in the Planner, audit and retro PRs; the weekly retro's
+>   false-prune count (a pruned issue reopened or its work filed again within 30 days: at most
+>   10% of the prunes, or 1 when fewer than 10), over which it files a `design` issue to reopen
+>   ADR 0031 (ADR 0031, Enforcement 3).
+> - **Reviewers check:** each prune names an authority of its kind that holds on main or GitHub;
+>   no exception was closed, edited or labeled; dependents were re-pointed first; the record's
+>   `Prune:` line matches the comments posted; no text closes an issue as no longer wanted by
+>   age, size or tier.
+> - **Paths:** `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`,
+>   `ops/tick/record.md`, `ops/QUEUE.md`, `docs/audits/`, `docs/retros/`, `AUTOMATION.md`.
 
 ## Requirements on future callers
 - **#803's blocked-by links**, if they replace `Depends on:` lines: invariant 4 re-points the
@@ -216,7 +242,8 @@ Paths: `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`, `ops/QUE
   whose work is done or ruled out; `Ops` past 40 has a procedure; later milestones are read
   before they become current.
 - Harder: each Planner run reads up to 15 issues against the goal documents (bounded by the
-  cap), and its reviewer checks each prune; the audit reads up to 25 more.
+  cap), and its reviewer checks each prune; the audit and, over 40 `Ops` issues, the retro
+  read up to 25 more each.
 - Not covered: a whole later milestone that no longer fits the plan (that is a PLAN.md change,
   the owner's); contradictions between instruction files, ADRs and docs (#856's "Not in scope",
   as #845 and #846 did by hand); an issue tested and kept wrongly, which no count sees.
