@@ -1,7 +1,9 @@
 //! `cargo xtask limits [--out DIR] [--mib N]`: the adversarial resource-limit harness (#25).
-//! Seven generated attack files of about N MiB each go through `jpdf-cli info` under the
-//! judge's 2 GiB address-space limit and its 20 s `info` limit. Spec: specs/tooling/limits.md
-//! (specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1). `cargo xtask nightly` runs it.
+//! Ten generated attack files of about N MiB each go through `jpdf-cli info` under the
+//! judge's 2 GiB address-space limit and its 20 s `info` limit; each run's memory report is
+//! checked against the baseline `ops/metrics/limits-peaks.json` (ADR 0017 §4, #517). Spec:
+//! specs/tooling/limits.md (specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1).
+//! `cargo xtask nightly` and `cargo xtask ci linux` run it.
 
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -33,44 +35,75 @@ pub struct Case {
     pub id: &'static str,
     pub expect: Expect,
     generate: fn(&mut Out, u64) -> io::Result<()>,
+    /// `JPDF_MEM_CAP_MIB` for the run; `None` runs at the full cap `H` (spec item 5).
+    pub cap_mib: Option<u64>,
 }
 
-/// The seven classes, in run order.
-pub const CASES: [Case; 7] = [
+/// The lowered cap of `memory-cap`: `jpdf-cli`'s floor, where the soft cap `S` is 1 MiB
+/// (specs/core/allocator.md item 4).
+pub const MEMORY_CAP_MIB: u64 = 129;
+
+/// The ten classes, in run order.
+pub const CASES: [Case; 10] = [
     Case {
         id: "nested-strings",
         expect: Expect::Refused("malformed PDF: indirect objects overlap"),
         generate: nested_strings,
+        cap_mib: None,
     },
     Case {
         id: "shared-body",
         expect: Expect::Refused("malformed PDF: indirect objects overlap"),
         generate: shared_body,
+        cap_mib: None,
     },
     Case {
         id: "stacked-prev",
         expect: Expect::Refused("malformed PDF: cross-reference sections overlap"),
         generate: stacked_prev,
+        cap_mib: None,
     },
     Case {
         id: "xref-entries",
         expect: Expect::Refused("limit exceeded: cross-reference entries"),
         generate: xref_entries,
+        cap_mib: None,
     },
     Case {
         id: "max-per-object",
         expect: Expect::Opens,
         generate: max_per_object,
+        cap_mib: None,
     },
     Case {
         id: "dense-kids",
         expect: Expect::Opens,
         generate: dense_kids,
+        cap_mib: None,
     },
     Case {
         id: "long-comment",
         expect: Expect::Opens,
         generate: long_comment,
+        cap_mib: None,
+    },
+    Case {
+        id: "memory-cap",
+        expect: Expect::Refused("limit exceeded: memory"),
+        generate: long_comment,
+        cap_mib: Some(MEMORY_CAP_MIB),
+    },
+    Case {
+        id: "cache-history",
+        expect: Expect::Opens,
+        generate: cache_history,
+        cap_mib: None,
+    },
+    Case {
+        id: "many-small",
+        expect: Expect::Opens,
+        generate: many_small,
+        cap_mib: None,
     },
 ];
 
@@ -112,6 +145,19 @@ impl<'a> Out<'a> {
                     .get(..usize::try_from(k).unwrap_or(0))
                     .unwrap_or_default(),
             )?;
+            left = left.saturating_sub(k);
+        }
+        Ok(())
+    }
+
+    /// `n` copies of `pattern`, 4096 copies a write.
+    fn fill_pattern(&mut self, pattern: &[u8], n: u64) -> io::Result<()> {
+        let block = pattern.repeat(4096);
+        let mut left = n;
+        while left > 0 {
+            let k = left.min(4096);
+            let bytes = usize::try_from(k.saturating_mul(len(pattern))).unwrap_or(0);
+            self.put(block.get(..bytes).unwrap_or_default())?;
             left = left.saturating_sub(k);
         }
         Ok(())
@@ -457,6 +503,129 @@ fn long_comment(o: &mut Out, target: u64) -> io::Result<()> {
     o.xref(&[catalog, pages, page], "")
 }
 
+/// Items in one array of `cache-history` and `many-small`: 2048 under the 2^20
+/// objects-per-parse limit, which the page dictionary's own objects fit in.
+const MAX_ITEMS: u64 = (1 << 20) - 2048;
+/// `cache-history`'s array pages: ten that double from 1024 items to [`MAX_ITEMS`], then six
+/// at it, about 7.3 M objects, well under the 20 M objects-per-document limit.
+const ARRAY_PAGES: u64 = 16;
+/// `many-small`'s pages: 19 × [`MAX_ITEMS`] names, about 19.9 M objects, the most whole
+/// pages under the 20 M objects-per-document limit with the other objects of the run.
+const SMALL_PAGES: u64 = 19;
+
+/// The item count of `cache-history`'s array page `i`.
+fn array_items(i: u64) -> u64 {
+    1024u64
+        .checked_shl(u32::try_from(i).unwrap_or(u32::MAX))
+        .unwrap_or(MAX_ITEMS)
+        .min(MAX_ITEMS)
+}
+
+/// The string sizes of `cache-history`'s string pages for `target`: doubling from 1 MiB to
+/// [`MAX_STRING`], then at it, for as many as fit in what the array pages leave of the target.
+fn history_strings(target: u64) -> Vec<u64> {
+    let arrays: u64 = (0..ARRAY_PAGES)
+        .map(|i| array_items(i).saturating_mul(2))
+        .sum();
+    let room = target.saturating_sub(arrays.saturating_add(MIB));
+    let mut sizes = Vec::new();
+    let mut used: u64 = 0;
+    loop {
+        let shift = u32::try_from(sizes.len()).unwrap_or(u32::MAX);
+        let next = MIB.checked_shl(shift).unwrap_or(MAX_STRING).min(MAX_STRING);
+        if used.saturating_add(next) > room {
+            return sizes;
+        }
+        used = used.saturating_add(next);
+        sizes.push(next);
+    }
+}
+
+/// Writes a valid file of `pages` pages (objects 3..) whose page `i` carries the entry that
+/// `entry(o, i)` writes, after a header comment that pads the file to about `target` bytes
+/// when the pages are `body` bytes; pages are streamed, so offsets are taken as they go.
+fn padded_pages(
+    o: &mut Out,
+    target: u64,
+    body: u64,
+    pages: u64,
+    entry: &dyn Fn(&mut Out, u64) -> io::Result<()>,
+) -> io::Result<()> {
+    padded_header(o, target, body)?;
+    let mut offsets = vec![o.pos];
+    o.text("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")?;
+    offsets.push(o.pos);
+    let kids: Vec<String> = (0..pages)
+        .map(|i| format!("{} 0 R", i.saturating_add(3)))
+        .collect();
+    o.text(&format!(
+        "2 0 obj << /Type /Pages /Kids [{}] /Count {pages} >> endobj\n",
+        kids.join(" ")
+    ))?;
+    for i in 0..pages {
+        offsets.push(o.pos);
+        o.text(&format!(
+            "{} 0 obj << /Type /Page /Parent 2 0 R ",
+            i.saturating_add(3)
+        ))?;
+        entry(o, i)?;
+        o.text(" >> endobj\n")?;
+    }
+    o.xref(&offsets, "")
+}
+
+/// Class 9, #146's history (ADR 0017 §4): many growing containers kept in the resolve cache,
+/// then requests of growing sizes. Ten array pages double from 1024 integers to
+/// [`MAX_ITEMS`] and six more stay there (each array's vector grows by doubling while it is
+/// parsed); then string pages double from 1 MiB to [`MAX_STRING`] and stay there until the
+/// target. Under glibc the parse's small blocks can pin the heap while the large strings take
+/// new mappings, which the OS peak shows. A valid file: it must open.
+fn cache_history(o: &mut Out, target: u64) -> io::Result<()> {
+    let strings = history_strings(target);
+    let arrays = ARRAY_PAGES;
+    let pages = arrays.saturating_add(len_u64(strings.len()));
+    let body: u64 = (0..arrays)
+        .map(|i| array_items(i).saturating_mul(2))
+        .chain(strings.iter().copied())
+        .sum::<u64>()
+        .saturating_add(pages.saturating_mul(PAGE_OVERHEAD));
+    padded_pages(o, target, body, pages, &|o, i| {
+        if i < arrays {
+            o.text("/A [")?;
+            o.fill_pattern(b"0 ", array_items(i))?;
+            o.text("]")
+        } else {
+            let k = usize::try_from(i.saturating_sub(arrays)).unwrap_or(usize::MAX);
+            o.text("/S (")?;
+            o.fill(b's', strings.get(k).copied().unwrap_or(0))?;
+            o.text(")")
+        }
+    })
+}
+
+/// Class 10, `many-small` (ADR 0017 §4): the most tiny allocations the limits allow. Each of
+/// [`SMALL_PAGES`] pages holds one array of [`MAX_ITEMS`] one-byte names (`/a`, two file bytes
+/// each, one heap block each); the C allocator's per-block overhead, which the counter doesn't
+/// see, is largest per counted byte here. The header comment pads the file to the target. A
+/// valid file: it must open.
+fn many_small(o: &mut Out, target: u64) -> io::Result<()> {
+    let pages = SMALL_PAGES;
+    let body = pages.saturating_mul(MAX_ITEMS.saturating_mul(2).saturating_add(PAGE_OVERHEAD));
+    padded_pages(o, target, body, pages, &|o, _| {
+        o.text("/N [")?;
+        o.fill_pattern(b"/a", MAX_ITEMS)?;
+        o.text("]")
+    })
+}
+
+/// A page's bytes besides its entry's payload (object header, kid reference, xref entry),
+/// an upper bound used to size the padding.
+const PAGE_OVERHEAD: u64 = 128;
+
+fn len_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
 /// Smallest `--mib` (spec item 1): every class still reaches half its target.
 const MIN_MIB: u64 = 64;
 
@@ -489,16 +658,21 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     })
 }
 
-/// How one case ended (spec item 5).
+/// How one case ended (spec items 5 and 6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseResult {
     pub id: &'static str,
     pub bytes: u64,
-    /// `pass`, `crash`, `timeout`, `wrong_exit` or `wrong_error`.
+    /// `pass`, `crash`, `timeout`, `wrong_exit`, `wrong_error`, or one of the memory statuses
+    /// of [`memory_status`].
     pub status: &'static str,
     pub exit: Option<i32>,
     pub signal: Option<i32>,
     pub ms: Option<u128>,
+    /// The run's memory report, when its stderr has one.
+    pub report: Option<Report>,
+    /// The case's baseline counted peak, when the baseline has its platform and target.
+    pub baseline: Option<u64>,
     /// Kept for every status but `pass`.
     pub stderr: Option<String>,
 }
@@ -522,13 +696,197 @@ fn verdict(expect: Expect, o: Option<&Outcome>) -> &'static str {
     }
 }
 
-/// Builds each case's file at `file` (removed afterwards), checks its size, and runs
-/// `exec(file)` once (spec items 2–5). `Err`: a file could not be written or missed its size,
-/// a tool failure.
+/// `jpdf-cli`'s memory report (`JPDF_MEM_REPORT=1`, specs/core/allocator.md item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    /// The counted peak, in bytes.
+    pub peak: u64,
+    /// The allocator's cap, in bytes.
+    pub cap: u64,
+    /// `VmPeak` in bytes: `None` when the line has no `VmPeak` part (not Linux),
+    /// `Some(None)` for `VmPeak unknown`.
+    pub vm_peak: Option<Option<u64>>,
+}
+
+const REPORT_PREFIX: &str = "jpdf-cli: memory: peak ";
+
+/// The last line of `stderr` that starts with the report's prefix, parsed exactly:
+/// `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, then nothing, `, VmPeak <K> kB` or
+/// `, VmPeak unknown` (spec item 6). Numbers are ASCII digits; a line of any other shape, or
+/// none, is `None`.
+pub fn parse_report(stderr: &[u8]) -> Option<Report> {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().rev().find(|l| l.starts_with(REPORT_PREFIX))?;
+    let rest = line.strip_prefix(REPORT_PREFIX)?;
+    let (peak, rest) = rest.split_once(" bytes, cap ")?;
+    let (cap, rest) = rest.split_once(" bytes")?;
+    let vm_peak = match rest {
+        "" => None,
+        ", VmPeak unknown" => Some(None),
+        other => {
+            let kb = other.strip_prefix(", VmPeak ")?.strip_suffix(" kB")?;
+            Some(Some(digits(kb)?.checked_mul(1024)?))
+        }
+    };
+    Some(Report {
+        peak: digits(peak)?,
+        cap: digits(cap)?,
+        vm_peak,
+    })
+}
+
+/// A non-empty run of ASCII digits as a `u64` (no sign, no space; `None` on overflow).
+fn digits(s: &str) -> Option<u64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// The OS peak a case may reach on Linux: 2 GiB − 64 MiB, under the judge's 2 GiB
+/// `RLIMIT_AS` (ADR 0017 §4). Exactly this passes.
+pub const OS_CEILING: u64 = 2048 * MIB - 64 * MIB;
+
+/// The most a counted peak may reach over its baseline `b`: `b + b / 10 + 1 MiB`, the
+/// division rounding down (ADR 0017 §4). Exactly this passes.
+pub fn counted_limit(b: u64) -> u64 {
+    b.saturating_add(b / 10).saturating_add(MIB)
+}
+
+/// The baseline for one run: `None` when the baseline file has no entry for the platform and
+/// target, else the case's counted peak (`None` inside when the entry lacks the case).
+pub type Baselines = Option<std::collections::BTreeMap<String, u64>>;
+
+/// The memory status of a run whose verdict is `pass` (spec item 6), `None` when it passes.
+/// In this order: no report line (or, on Linux, `VmPeak unknown` or missing) is `no_report`;
+/// a counted peak of 0 is `no_allocator`; on Linux an OS peak over [`OS_CEILING`] is
+/// `over_ceiling`; with the platform's entry present, a case it lacks is `no_baseline` and a
+/// counted peak over [`counted_limit`] is `over_baseline`.
+pub fn memory_status(
+    report: Option<&Report>,
+    linux: bool,
+    entry_present: bool,
+    baseline: Option<u64>,
+) -> Option<&'static str> {
+    let Some(r) = report else {
+        return Some("no_report");
+    };
+    let os = match (linux, r.vm_peak) {
+        (true, Some(Some(bytes))) => Some(bytes),
+        (true, _) => return Some("no_report"),
+        (false, _) => None,
+    };
+    if r.peak == 0 {
+        return Some("no_allocator");
+    }
+    if os.is_some_and(|bytes| bytes > OS_CEILING) {
+        return Some("over_ceiling");
+    }
+    if entry_present {
+        match baseline {
+            None => return Some("no_baseline"),
+            Some(b) if r.peak > counted_limit(b) => return Some("over_baseline"),
+            Some(_) => {}
+        }
+    }
+    None
+}
+
+/// The baseline file, relative to the repository root (spec item 6).
+pub const BASELINE: &str = "ops/metrics/limits-peaks.json";
+/// Largest baseline file read.
+const MAX_BASELINE_BYTES: u64 = 1 << 20;
+
+/// The platform key of this build's host in the baseline: `linux`, `macos`, or `other`
+/// (which the file never holds).
+pub fn platform() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "other"
+    }
+}
+
+/// The counted peaks of `platform` at `mib` from the baseline file's text:
+/// `{"schema":1,"<platform>":{"<mib>":{"<case>":{"counted":N},…},…},…}` (spec item 6).
+/// `Ok(None)`: no entry for that platform and `mib`. `Err`: the text is not that shape (a
+/// number that is not a plain `u64`, a case without `counted`, an unknown member).
+pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, String> {
+    use jpdf_testgen::json::{self, Value};
+    let root = json::parse(text)?;
+    let Value::Object(members) = &root else {
+        return Err("not an object".into());
+    };
+    let mut found = None;
+    for (key, v) in members {
+        if key == "schema" {
+            if *v != Value::Number("1".into()) {
+                return Err("schema is not 1".into());
+            }
+            continue;
+        }
+        let Value::Object(targets) = v else {
+            return Err(format!("{key}: not an object"));
+        };
+        for (m, cases) in targets {
+            let Value::Object(cases) = cases else {
+                return Err(format!("{key}.{m}: not an object"));
+            };
+            let mut peaks = std::collections::BTreeMap::new();
+            for (id, c) in cases {
+                let n = match c {
+                    Value::Object(f) if f.len() == 1 => match f.first() {
+                        Some((k, Value::Number(n))) if k == "counted" => digits(n),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let n = n.ok_or_else(|| format!("{key}.{m}.{id}: expected {{\"counted\":N}}"))?;
+                peaks.insert(id.clone(), n);
+            }
+            if key == platform && digits(m) == Some(mib) {
+                found = Some(peaks);
+            }
+        }
+    }
+    if root.get("schema").is_none() {
+        return Err("no schema".into());
+    }
+    Ok(found)
+}
+
+/// Reads [`BASELINE`] under `root` and returns `platform`'s entry at `mib`; a missing file is
+/// no entry. `Err`: unreadable, over 1 MiB, or not the shape of [`baselines`].
+pub fn read_baselines(root: &Path, platform: &str, mib: u64) -> Result<Baselines, String> {
+    use std::io::Read as _;
+    let path = root.join(BASELINE);
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut text = String::new();
+    file.take(MAX_BASELINE_BYTES.saturating_add(1))
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if len(text.as_bytes()) > MAX_BASELINE_BYTES {
+        return Err(format!("{}: larger than 1 MiB", path.display()));
+    }
+    baselines(&text, platform, mib).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Builds each case's file at `file` (removed afterwards), checks its size, runs
+/// `exec(file, cap_mib)` once and checks the run's memory report against `base` (spec items
+/// 2–6; `linux`: the OS peak is required and checked). `Err`: a file could not be written or
+/// missed its size, a tool failure.
 pub fn run_cases(
     target: u64,
     file: &Path,
-    exec: &mut dyn FnMut(&Path) -> Option<Outcome>,
+    linux: bool,
+    base: &Baselines,
+    exec: &mut dyn FnMut(&Path, Option<u64>) -> Option<Outcome>,
 ) -> Result<Vec<CaseResult>, String> {
     let mut results = Vec::with_capacity(CASES.len());
     for case in CASES {
@@ -541,8 +899,15 @@ pub fn run_cases(
                     512 * MIB
                 ));
             }
-            let o = exec(file);
-            let status = verdict(case.expect, o.as_ref());
+            let o = exec(file, case.cap_mib);
+            let report = o.as_ref().and_then(|o| parse_report(&o.stderr));
+            let baseline = base.as_ref().and_then(|b| b.get(case.id).copied());
+            let mut status = verdict(case.expect, o.as_ref());
+            if status == "pass"
+                && let Some(m) = memory_status(report.as_ref(), linux, base.is_some(), baseline)
+            {
+                status = m;
+            }
             Ok(CaseResult {
                 id: case.id,
                 bytes,
@@ -550,6 +915,8 @@ pub fn run_cases(
                 exit: o.as_ref().and_then(|o| o.code),
                 signal: o.as_ref().and_then(|o| o.signal),
                 ms: o.as_ref().map(|o| o.took.as_millis()),
+                report,
+                baseline,
                 stderr: (status != "pass").then(|| {
                     o.as_ref().map_or("cannot start jpdf-cli".into(), |o| {
                         String::from_utf8_lossy(&o.stderr).into_owned()
@@ -586,11 +953,18 @@ fn generate(case: Case, target: u64, file: &Path) -> Result<u64, String> {
     Ok(size)
 }
 
-/// `limits.json` (spec item 6).
-pub fn results_json(results: &[CaseResult], target: u64, mem: bool) -> String {
+/// `limits.json` (spec item 7). `platform`: the baseline's key for this host; `based`:
+/// whether the baseline had its entry.
+pub fn results_json(
+    results: &[CaseResult],
+    target: u64,
+    mem: bool,
+    platform: &str,
+    based: bool,
+) -> String {
     let failed = results.iter().filter(|r| r.status != "pass").count();
     let mut s = format!(
-        "{{\"schema\":1,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"failed\":{failed},\"cases\":[",
+        "{{\"schema\":2,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"platform\":\"{platform}\",\"baseline\":{based},\"failed\":{failed},\"cases\":[",
         if mem {
             crate::nightly::MEM_KIB.to_string()
         } else {
@@ -603,14 +977,18 @@ pub fn results_json(results: &[CaseResult], target: u64, mem: bool) -> String {
             s.push(',');
         }
         let opt = |v: Option<String>| v.unwrap_or_else(|| "null".into());
+        let report = r.report.as_ref();
         s.push_str(&format!(
-            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{}",
+            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{},\"counted_peak\":{},\"os_peak\":{},\"baseline\":{}",
             r.id,
             r.bytes,
             r.status,
             opt(r.exit.map(|x| x.to_string())),
             opt(r.signal.map(|x| x.to_string())),
             opt(r.ms.map(|x| x.to_string())),
+            opt(report.map(|r| r.peak.to_string())),
+            opt(report.and_then(|r| r.vm_peak.flatten()).map(|x| x.to_string())),
+            opt(r.baseline.map(|x| x.to_string())),
         ));
         if let Some(e) = &r.stderr {
             s.push_str(",\"stderr\":");
@@ -622,37 +1000,56 @@ pub fn results_json(results: &[CaseResult], target: u64, mem: bool) -> String {
     s
 }
 
-/// Runs the cases with `cli` and writes `DIR/limits.json` (spec items 2–6). `Ok(true)`: every
-/// case passed. The caller has started the watchdog and decided `mem`.
-pub fn run_with(cli: &Path, mem: bool, out: &Path, target: u64) -> Result<bool, String> {
-    run_results(cli, mem, out, target).map(|r| r.iter().all(|c| c.status == "pass"))
+/// Runs the cases with `cli` and writes `DIR/limits.json` (spec items 2–7). `Ok(true)`: every
+/// case passed. The caller has started the watchdog and decided `mem`; the baseline is read
+/// from `root`.
+pub fn run_with(root: &Path, cli: &Path, mem: bool, out: &Path, mib: u64) -> Result<bool, String> {
+    run_results(root, cli, mem, out, mib).map(|r| r.iter().all(|c| c.status == "pass"))
 }
 
 /// [`run_with`], returning every case's result (the nightly files issues from them,
 /// specs/tooling/nightly.md item 16).
 pub fn run_results(
+    root: &Path,
     cli: &Path,
     mem: bool,
     out: &Path,
-    target: u64,
+    mib: u64,
 ) -> Result<Vec<CaseResult>, String> {
+    let target = mib.saturating_mul(MIB);
+    let platform = platform();
+    let base = read_baselines(root, platform, mib)?;
+    if base.is_none() {
+        eprintln!(
+            "xtask: limits: {BASELINE} has no entry for {platform} at --mib {mib}: counted peaks are recorded, not checked"
+        );
+    }
     let work = out.join("work");
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot write {}: {e}", work.display()))?;
     let file = std::path::absolute(work.join("limits.pdf")).map_err(|e| e.to_string())?;
-    let results = run_cases(target, &file, &mut |f| {
-        crate::nightly::exec(cli, mem, &["info".into(), f.into()], INFO_LIMIT)
+    let linux = cfg!(target_os = "linux");
+    let results = run_cases(target, &file, linux, &base, &mut |f, cap| {
+        let cap = cap.map(|c| c.to_string());
+        let env = [
+            ("JPDF_MEM_REPORT", Some("1")),
+            ("JPDF_MEM_CAP_MIB", cap.as_deref()),
+        ];
+        crate::nightly::exec_env(cli, mem, &["info".into(), f.into()], &env, INFO_LIMIT)
     })?;
     for r in &results {
         eprintln!(
-            "xtask: limits: {}: {} ({} bytes, {} ms)",
+            "xtask: limits: {}: {} ({} bytes, {} ms, counted peak {}, baseline {})",
             r.id,
             r.status,
             r.bytes,
-            r.ms.map_or("-".into(), |m| m.to_string())
+            r.ms.map_or("-".into(), |m| m.to_string()),
+            r.report.map_or("-".into(), |m| m.peak.to_string()),
+            r.baseline.map_or("-".into(), |m| m.to_string()),
         );
     }
     let path = out.join("limits.json");
-    crate::nightly::write(&path, &results_json(&results, target, mem))?;
+    let json = results_json(&results, target, mem, platform, base.is_some());
+    crate::nightly::write(&path, &json)?;
     let failed = results.iter().filter(|r| r.status != "pass").count();
     eprintln!(
         "xtask: limits: {failed} of {} cases failed; wrote {}",
@@ -662,9 +1059,25 @@ pub fn run_results(
     Ok(results)
 }
 
-/// `cargo xtask limits` (spec item 7): 0 when every case passed, 4 when one failed;
+/// `cargo xtask limits` (spec item 8): 0 when every case passed, 4 when one failed;
 /// `Err` is a tool failure (exit 1).
 pub fn run(root: &Path, opts: &Options) -> Result<u8, String> {
+    let passed = run_at(root, &opts.out, opts.mib)?;
+    Ok(if passed { 0 } else { 4 })
+}
+
+/// Builds `jpdf-cli`, decides the memory limit, starts the watchdog and runs the cases at
+/// `mib` into `out` (spec items 2–8; also `cargo xtask ci linux`'s `limits` step).
+/// `Ok(true)`: every case passed.
+pub fn run_at(root: &Path, out: &Path, mib: u64) -> Result<bool, String> {
+    // Before cargo, which would find an enclosing workspace from anywhere below it.
+    let manifest = root.join("tools/jpdf-cli/Cargo.toml");
+    if !manifest.is_file() {
+        return Err(format!(
+            "{} not found (run from the repository root)",
+            manifest.display()
+        ));
+    }
     let cli = std::path::absolute(crate::nightly::build_cli(root)?).map_err(|e| e.to_string())?;
     if !crate::nightly::is_executable_file(&cli) {
         return Err(format!("no executable jpdf-cli at {}", cli.display()));
@@ -674,8 +1087,7 @@ pub fn run(root: &Path, opts: &Options) -> Result<u8, String> {
         cfg!(target_os = "linux"),
     )?;
     jpdf_bench::engine::start_watchdog()?;
-    let passed = run_with(&cli, mem, &opts.out, opts.mib.saturating_mul(MIB))?;
-    Ok(if passed { 0 } else { 4 })
+    run_with(root, &cli, mem, out, mib)
 }
 
 #[cfg(test)]

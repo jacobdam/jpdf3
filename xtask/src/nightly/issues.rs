@@ -70,20 +70,31 @@ pub fn findings(
         } else {
             "bug"
         };
+        let mut detail = format!(
+            "- Limits case `{}` (specs/tooling/limits.md), a generated file of {} bytes: \
+             `{}`, exit {}, signal {}, {} ms\n",
+            r.id,
+            r.bytes,
+            r.status,
+            num(r.exit),
+            num(r.signal),
+            num(r.ms)
+        );
+        // The memory report's numbers, when the run had one (ADR 0017 §4).
+        if let Some(m) = &r.report {
+            detail.push_str(&format!(
+                "- Memory: counted peak {} bytes, OS peak {} bytes, baseline {} bytes\n",
+                m.peak,
+                num(m.vm_peak.flatten()),
+                num(r.baseline)
+            ));
+        }
+        detail.push_str("- Reproduce: `cargo xtask limits`\n");
         out.push(Finding {
             sig: format!("limits:{}", r.id),
             label,
             title: format!("nightly: limits case {} ended {}", r.id, r.status),
-            detail: format!(
-                "- Limits case `{}` (specs/tooling/limits.md), a generated file of {} bytes: \
-                 `{}`, exit {}, signal {}, {} ms\n- Reproduce: `cargo xtask limits`\n",
-                r.id,
-                r.bytes,
-                r.status,
-                num(r.exit),
-                num(r.signal),
-                num(r.ms)
-            ),
+            detail,
         });
     }
     let Some(files) = files else { return out };

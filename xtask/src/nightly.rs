@@ -284,12 +284,24 @@ pub(crate) fn memory_limit_applies() -> bool {
 
 /// Runs `cli args` once under `limit`, through the memory wrapper when `mem` (spec item 6).
 pub(crate) fn exec(cli: &Path, mem: bool, args: &[OsString], limit: Duration) -> Option<Outcome> {
+    exec_env(cli, mem, args, &[], limit)
+}
+
+/// [`exec`] with changes to the environment `cli` inherits (`engine::run_child_env`); the
+/// memory wrapper passes them on (`exec`).
+pub(crate) fn exec_env(
+    cli: &Path,
+    mem: bool,
+    args: &[OsString],
+    env: &[(&str, Option<&str>)],
+    limit: Duration,
+) -> Option<Outcome> {
     if mem {
         let mut a: Vec<OsString> = vec!["-c".into(), MEM_WRAPPER.into(), cli.into()];
         a.extend_from_slice(args);
-        engine::run_child(Path::new("/bin/sh"), &a, limit, STDERR_CAP, Keep::Tail)
+        engine::run_child_env(Path::new("/bin/sh"), &a, env, limit, STDERR_CAP, Keep::Tail)
     } else {
-        engine::run_child(cli, args, limit, STDERR_CAP, Keep::Tail)
+        engine::run_child_env(cli, args, env, limit, STDERR_CAP, Keep::Tail)
     }
 }
 
@@ -815,8 +827,8 @@ impl Steps for Real<'_> {
     }
 
     fn limits(&mut self, cli: &Path, mem: bool) -> (Step, Vec<CaseResult>) {
-        let target = crate::limits::DEFAULT_MIB.saturating_mul(1024 * 1024);
-        match crate::limits::run_results(cli, mem, &self.opts.out, target) {
+        let mib = crate::limits::DEFAULT_MIB;
+        match crate::limits::run_results(self.root, cli, mem, &self.opts.out, mib) {
             Ok(cases) if cases.iter().all(|c| c.status == "pass") => (Step::Ok, cases),
             Ok(cases) => (Step::Finding, cases),
             Err(e) => (Step::Failed(format!("limits: {e}")), Vec::new()),

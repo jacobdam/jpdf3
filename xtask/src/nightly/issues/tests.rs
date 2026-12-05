@@ -50,6 +50,8 @@ fn case(id: &'static str, status: &'static str) -> CaseResult {
         exit: Some(1),
         signal: None,
         ms: Some(3),
+        report: None,
+        baseline: None,
         stderr: Some("SECRET-STDERR".into()),
     }
 }
