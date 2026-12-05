@@ -404,3 +404,33 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   same PR; a sentence about what cargo or rustc does states only what the fixture or a command
   recorded in the PR reproduced.
 - **Paths:** `tools/arlington/tests/`, `specs/tooling/arlington.md`.
+
+## P15. Rust-source rules are rustc's where it can decide them; a Rust text scan only over-reads
+- **Invariant:** (1) once ADR 0026's task 1 is applied, the judge's clippy run passes
+  `-F clippy::<lint>` for every lint of `REQUIRED_CLIPPY` in `ops/judge/policy.py`, from the
+  protected workflow, so no attribute or manifest spelling lowers a denied lint in code that
+  run compiles; the judge's and the guard's text matching of lint attributes and manifest keys
+  are early messages, not the gate. (2) For every text rustc lexes without error in an
+  edition, `strip_rust`'s view for that edition (`ops/judge/policy.py`,
+  `.claude/hooks/guard.py`) blanks no byte rustc reads as code; reading as code what rustc
+  reads as a comment or literal is allowed, and a text rustc rejects is outside this. (3) The
+  guard is best effort: a text it passes and the judge fails is no bypass of the gate.
+- **Decided in:** ADR 0026.
+- **Enforced by:** nothing yet; ADR 0026's tasks add it. Task 1: the `-F` flags in the `clippy`
+  step of `.github/workflows/ci.yml`, printed from `REQUIRED_CLIPPY` (a gate, through an
+  `ops/proposals/` file, CONSTITUTION 12), with a fixture crate per variant. Task 2: a
+  differential harness in `ops/protected-tests/` that compares each view with rustc's own
+  report of the bytes it lexes as code (a measurement). The rest is reviewer vigilance.
+- **Reviewers check:** a new denied lint is in `REQUIRED_CLIPPY` (a rustc lint: `DENIED` and a
+  `forbid`); a new scan of Rust source or manifests for a rule rustc can enforce asks rustc,
+  and one that can't reads as code whatever it can't place, has a harness case, and says in
+  its spec why rustc can't decide it; a change to `strip_rust` or its views keeps task 2's
+  harness passing once it exists and adds a case for the form it changes; once task 1 is
+  applied, a finding that a text matcher of lint levels misses a spelling is a minor unless
+  the clippy run with the flags also accepts it, and a finding about the guard that the judge
+  catches is a minor; first-party code under a `cfg` or feature the judged run doesn't enable,
+  or a first-party macro another crate expands, meets ADR 0026's requirements on future callers.
+- **Paths:** `ops/judge/policy.py`, `ops/judge/selftest.py`, `.claude/hooks/guard.py`,
+  `.github/workflows/ci.yml`, `Cargo.toml`, `ops/protected-tests/rust-lexer-strip/`,
+  `ops/protected-tests/rust-lexer-oracle/`, `ops/proposals/forbid-denied-lints*`,
+  `ops/proposals/rust-lexer*`.
