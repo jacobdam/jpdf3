@@ -25,7 +25,7 @@ const NAME: &str = "every_method_is_counted_exactly";
 
 /// libtest's options without a value that this binary accepts. Cargo and nextest pass
 /// `--list`, `--ignored`, `--exact` and `--nocapture`; the others are accepted and change
-/// nothing here (`--include-ignored` changes what `--ignored` does).
+/// nothing here (`--include-ignored` adds ignored tests, and there are none).
 const FLAGS: &str = "--list --ignored --include-ignored --exact --nocapture --no-capture \
                      --show-output --quiet -q --test --bench";
 
@@ -33,9 +33,12 @@ const FLAGS: &str = "--list --ignored --include-ignored --exact --nocapture --no
 /// `-Zvalue`). Only `--skip`'s value is read; the output is plain text whatever `--format` says.
 const VALUE_OPTIONS: &str = "--format --test-threads --skip --color --logfile --shuffle-seed -Z";
 
-/// Bytes of one block allocated and freed before the steps, so that each of their blocks that
-/// sets a new peak is at least this large (`steps`).
-const PEAK_FLOOR: usize = 65_536;
+/// The steps run once per floor, in this order: before each run, a block of the floor's size is
+/// allocated and freed, so that each of the run's blocks that sets a new peak is at least that
+/// large (`steps`). Under libtest those blocks were about 6 KiB (its realloc down shrank 6 706
+/// bytes to 10, #885 S2.2); with no libtest and no floor they are a few hundred bytes. So the
+/// runs cover a few hundred bytes, 8 KiB and 64 KiB.
+const PEAK_FLOORS: [usize; 3] = [0, 8_192, 65_536];
 
 /// libtest's exit code for arguments it can't read.
 const BAD_ARGUMENTS: u8 = 101;
@@ -60,7 +63,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // Every read of the counter happens in `steps`; printing comes after it.
-    match steps() {
+    let outcome = PEAK_FLOORS
+        .into_iter()
+        .try_for_each(|floor| steps(floor).map_err(|failure| format!("floor {floor}: {failure}")));
+    match outcome {
         Ok(()) => {
             println!("test {NAME} ... ok");
             ExitCode::SUCCESS
@@ -75,10 +81,11 @@ fn main() -> ExitCode {
 /// Reads the arguments in one pass, as libtest's parser does: an option's value is the text after
 /// its `=`, or else the next argument whatever it looks like (`--skip --ignored` skips the
 /// pattern `--ignored`); every argument after `--`, and every other one not starting with `-`, is
-/// a filter; any other argument starting with `-` is an error. Returns whether to list, and
-/// whether libtest would run (or list) the test: not with `--ignored` (it isn't ignored) unless
-/// `--include-ignored` is there too, not when a `--skip` value matches it, and, when there are
-/// filters, only when one matches it. A filter or `--skip` value matches when the name holds it,
+/// a filter; any other argument starting with `-`, a value `check_value` refuses, and
+/// `--ignored` with `--include-ignored` are errors, as in libtest (`--help` too, where libtest
+/// prints its usage). Returns whether to list, and whether libtest would run (or list) the test:
+/// not with `--ignored` (it isn't ignored), not when a `--skip` value matches it, and, when there
+/// are filters, only when one matches it. A filter or `--skip` value matches when the name holds it,
 /// or equals it under `--exact`.
 fn parse(args: &[String]) -> Result<(bool, bool), String> {
     let mut flags = Vec::new();
@@ -107,12 +114,16 @@ fn parse(args: &[String]) -> Result<(bool, bool), String> {
                     .next()
                     .ok_or_else(|| format!("{option} needs a value"))?,
             };
+            check_value(option, value)?;
             if option == "--skip" {
                 skips.push(value);
             }
         }
     }
     let has = |flag: &str| flags.contains(&flag);
+    if has("--ignored") && has("--include-ignored") {
+        return Err("--ignored and --include-ignored are mutually exclusive".to_string());
+    }
     let exact = has("--exact");
     let matches = |pattern: &&str| {
         if exact {
@@ -121,10 +132,27 @@ fn parse(args: &[String]) -> Result<(bool, bool), String> {
             NAME.contains(*pattern)
         }
     };
-    let selected = !(has("--ignored") && !has("--include-ignored"))
+    let selected = !has("--ignored")
         && !skips.iter().any(matches)
         && (filters.is_empty() || filters.iter().any(matches));
     Ok((has("--list"), selected))
+}
+
+/// Refuses a value libtest refuses: a thread count that isn't a positive integer, a format other
+/// than libtest's four, a color other than its three, a shuffle seed that isn't an integer.
+fn check_value(option: &str, value: &str) -> Result<(), String> {
+    let ok = match option {
+        "--test-threads" => value.parse::<usize>().is_ok_and(|n| n > 0),
+        "--format" => ["pretty", "terse", "json", "junit"].contains(&value),
+        "--color" => ["auto", "always", "never"].contains(&value),
+        "--shuffle-seed" => value.parse::<u64>().is_ok(),
+        _ => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{option}: bad value {value}"))
+    }
 }
 
 /// Returns `Err` with the check's name and both values when they differ. The message is built
@@ -153,12 +181,8 @@ fn sub(a: usize, b: usize) -> Result<usize, String> {
 /// optimizer from removing an unused allocation). Every step that should set a new peak first
 /// asks for the room between the count and the old peak plus a few bytes, so the peak's exact
 /// value is pinned too, not only that it grew.
-fn steps() -> Result<(), String> {
-    // The blocks that set a new peak below are the room between the count and the peak plus a
-    // few bytes. Under libtest that room was about 6 KiB (its realloc down shrank 6 706 bytes to
-    // 10, #885 S2.2); with no libtest it is a few hundred bytes. A first block of `PEAK_FLOOR`
-    // raises the peak, so those blocks are at least 64 KiB, larger than they were under libtest.
-    drop(black_box(Vec::<u8>::with_capacity(PEAK_FLOOR)));
+fn steps(floor: usize) -> Result<(), String> {
+    drop(black_box(Vec::<u8>::with_capacity(floor)));
     let start = ALLOC.used();
 
     // alloc: a new peak, `room + 100` bytes above the count.
