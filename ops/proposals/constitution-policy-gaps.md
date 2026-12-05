@@ -214,8 +214,9 @@ and 428) say it allows it. lib.rs must skip the root-attribute check, not take `
 a crate-root `forbid` can't be lifted by the Cargo `allow` or by `sys.rs`, so every `unsafe`
 there would be a hard error. Not protected, in the same PR: the `Cargo.toml`, `lib.rs` and
 `sys.rs` blocks of `ops/proposals/allocator-exception.md` (the fixtures `test-policy.py`
-builds) take PR 2's forms (the `sys.rs` block loses its `#![allow(unsafe_code)]`), and its cases that assume `deny` flip (for example "allow(unsafe_code) in sys.rs
-(near miss)" now fails). PR 2, signed (`sys.rs` is protected), after PR 1 merges:
+builds) take PR 2's forms (the `sys.rs` block loses its `#![allow(unsafe_code)]`), and its
+cases that assume `deny` flip (for example "allow(unsafe_code) in sys.rs (near miss)" now
+fails). PR 2, signed (`sys.rs` is protected), after PR 1 merges:
 ```
  crates/jpdf-alloc/Cargo.toml
 -unsafe_code = "deny"
