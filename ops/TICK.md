@@ -142,7 +142,10 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   only a part whose `parent` is `null`, since an edit may move it from another parent.
 - **Every issue carries one `area:` and one `origin:` label** (ADR 0011 §4; #308 labelled every
   open issue on 2026-12-05). Set both when you file one (`--label` on `gh issue create`), and
-  add them to any open issue you see without them (a nightly filer's, an owner's own).
+  add them to any open issue you see without them (a nightly filer's, an owner's own). An
+  issue in milestone `Ops` also carries exactly one of `ops-tier:1`, `ops-tier:2`,
+  `ops-tier:3` and `ops-security` (§5 Discoveries), and an `ops-security` one exactly one
+  `ops-sev:*` (rule d's track test).
   **Area:** the `ops/areas.toml` area that owns the files its fix changes (the longest listed
   path that is a prefix of a file wins). When the fix spans areas, the area of its main change,
   and when it spans a product area and a process one, the product area (the part that ships).
@@ -306,13 +309,15 @@ d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and
    (3, 4, 5, 6, 7, 8, 10, 11, 16, 18), wherever the check runs, the judge's scans included;
    `ops-security` is for a check of who instructs the agent, what it may do or send, or whether
    the grade is honest (CONSTITUTION 1, 2, 12, 13, 14, 15, 19: the tag, the owner feed, the
-   guard, protected paths and signatures, the judge's own integrity, CI's isolation of PR code).
+   guard, protected paths and signatures, the judge's own integrity, the journey check, CI's
+   isolation of PR code).
    An `ops-security` issue goes in `Ops` with exactly one `ops-sev:*` label (`critical`: an
    active bypass a reproduction shows on main, triggered by input someone other than the owner
    controls or by a session's ordinary work; `high`: on main and reachable, but only agent-made
    text or code triggers it, or one link is argued, not reproduced; `medium`: an unusual setup,
    or a gap with no input shown to reach it; `low`: defence in depth), never `security` or
-   `sev:*`; when unsure, the higher level; an issue that is both is split. Every
+   `sev:*`; when unsure, the higher level, and say why on the issue; an issue that is both is
+   split. Every
    `security` issue carries one `sev:*` label (rubric: `docs/adr/0009-security-severity-and-release-gates.md`).
    When you file one, set it, and put `sev:medium` / `sev:low` issues in milestone M10: they
    wait for the release gate and are not picked before then. A **latent** `sev:critical` /
@@ -340,13 +345,15 @@ i. **A `ready` issue, by the capacity split** (ADR 0027, P16; this text takes ef
    #412, so write it on its own line), and none of `owner-todo`, `in-progress`, `design` or
    `design-pending`. In this order:
    1. **Override:** a ready process-area issue in the current milestone (the lowest open
-      `M<n>`), lowest number first. §5's terms 1, 4 and 6 are the only things that hold one
-      there.
+      `M<n>`), lowest number first. §5's terms 1, 3 (a product `security` or `crash` issue in a
+      process area), 4 and 6 are the only things that hold one there.
    2. **The split:** over the newest `window` *work records* (journal `Session:` records whose
-      first word is `worker` or `qc` and that name one issue or PR, owner sessions included;
+      first word is `worker` or `qc` and that name one issue or PR, by `#N` as the last word or
+      by an issue or PR comment URL of this repository, owner sessions included;
       `worker design-window` and records naming nothing left out; a PR counts as the issue its
-      first `Closes #N` links; Ops when that issue's `area:` label is of kind `process`, product
-      when it is of kind `product`, left out when it has none), `Ops` is due when
+      first `Closes #N` links; Ops when that issue's `area:` label, read whether it is open or
+      closed, is of kind `process`, product when it is of kind `product`, left out when it has
+      none), `Ops` is due when
       `o × (product + ops) < n × ops` (n records, o of them Ops; `product`, `ops` and `window`
       from the `[capacity]` table of `ops/areas.toml`: today `Ops` is due while 2 or fewer of the
       last 12 are Ops). Otherwise the product queue. An empty queue falls back to the other;
@@ -363,7 +370,10 @@ i. **A `ready` issue, by the capacity split** (ADR 0027, P16; this text takes ef
 j. **Planner** → §9. Picked at step 8 (`planner due`: the current milestone has no plan in
    `ops/QUEUE.md` on main, no Planner record is dated in the last 7 UTC days, or the work mix is
    below 70%: fewer than 14 of the newest 20 counted `Session:` records of the last 7 days are
-   milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured; or, even after
+   milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured. From #807 on (ADR
+   0027 clause 8) the 20 are rule i's work records, Planner, retro and audit records left out,
+   and milestone work is a work record on a product-area issue in the current milestone; with
+   fewer than 20 work records it isn't measured; or, even after
    the day's runs, the current milestone has no open issue and a close stage can move, §9
    step 4, #526) or step 11
    (`planner`: nothing else applies), at most 3 times a UTC day (ADR 0015) except by the
@@ -562,8 +572,10 @@ Each round K runs in this order:
      Discoveries term holds, and a strict-list subject alone is no term). In the
      light lane they get no issue: `dropped (light lane, ADR 0012)`. A deferred security finding gets its `sev:*` label from the ADR 0009
      table, not from the review grade, and only `sev:medium` / `sev:low` ones may be deferred
-     (to M10); one on the ops track (rule d's track test) gets `ops-security` and its
-     `ops-sev:*` instead, in `Ops`, and an `ops-sev:critical` one is never deferred. A finding that would be `sev:high` or above by that table (a hang on hostile
+     (to M10). One on the ops track (rule d's track test) gets `ops-security` and the
+     `ops-sev:*` it would have once merged, in `Ops`, and only `ops-sev:medium` / `ops-sev:low`
+     ones may be deferred: a reproduced finding that would be `ops-sev:critical` or
+     `ops-sev:high` on main (another login's text read as the owner's, say) is fixed in the PR. A finding that would be `sev:high` or above by that table (a hang on hostile
      input, say) is never deferred once it reproduces: it is fixed in the PR. If a reviewer
      accepts a dispute that it isn't real, it is dropped. If a reviewer accepts a regrade because
      it didn't reproduce, file it as a `sev:high` issue with the attempt, so rule d picks it up;
@@ -787,7 +799,7 @@ session.
   - `milestone Mn is current` (`Mn` is the lowest open `M<n>`, as rule i reads it);
   - `work mix ≥ 70%` (a budget deferral of the old §9 step 4a; ADR 0018). No session writes
     it since ADR 0027 clause 8: the split bounds process work, and deferring it would empty the
-    Ops queue; ADR 0027 task 3 (#806) lifted the open ones;
+    Ops queue; ADR 0027 task 3 (#806) lifts the open ones;
   - free text, which the Planner judges (`the PR that adds the image-decode caller`,
     `a retro finds an issue group the Planner missed`).
 
@@ -1345,9 +1357,13 @@ gate them.
    milestone), or a retro asked for it (ADR 0012 §2: an action item of a `docs/retros/NNNN.md`
    on main that names the issue and the current milestone). The overlap pull is gone. No pull takes an owner pick for `Ops` out of `Ops`, and an audit's or
    a retro's request older than the issue's newest owner statement (by `created_at`; for a
-   retro, its merge on main) doesn't count. Make the move and post a tagged comment on the
-   issue whose first line is `🤖 jpdf-agent Pulled from Ops: <Mn> (<the pull and its reason>)`;
-   that comment keeps it in `<Mn>` (term 6) until it closes or a newer owner statement moves it.
+   retro, its merge on main) doesn't count. For an audit's or a retro's ask, make the move and
+   post a tagged comment on the issue whose first line is
+   `🤖 jpdf-agent Pulled from Ops: <Mn> (<the ask and its reason>)`; that comment keeps it in
+   `<Mn>` (term 6) until it closes or a newer owner statement moves it. A term 1 move posts a
+   plain tagged comment saying which gate or step needs it, and term 1 alone holds it: once
+   nothing needs it, it moves back to `Ops`. A `Pulled from Ops:` comment from before ADR 0027
+   that names no audit or retro ask holds nothing.
    **Once, on the first run after ADR 0012
    merges:** create the `Ops` milestone if it is missing (`gh api
    repos/jacobdam/jpdf3/milestones -f title=Ops -f description="Process work that no milestone
@@ -1463,8 +1479,8 @@ gate them.
        P9) or closed it (no tagged `jacobdam` close comment), leave it, comment on it for the
        owner why the close waits for it, and add `owner-todo` (once: skip an issue already
        carrying that comment and label); otherwise reopen it if it is closed, or move it back
-       into `Mn` with a comment saying why (an `Ops` issue with the P9 marker
-       `🤖 jpdf-agent Pulled from Ops: Mn (exit path, §9 step 4)`). A folded issue (step 2c:
+       into `Mn` with a comment saying why (an `Ops` issue moved back this way is held by term
+       1, the close needing it, and gets no `Pulled from Ops:` marker). A folded issue (step 2c:
        closed as not planned with a `Folded into #A` comment) counts as done, not as left,
        when, for every issue its `Folded into` comment names, the last issue of that chain
        (#A, or the issue #A was folded into, and so on) is closed as completed by a merged PR; it is listed with those PRs. Otherwise
@@ -1527,7 +1543,8 @@ gate them.
 5. **Write `ops/QUEUE.md`** from what GitHub shows after steps 2–4a: the `Milestone: <Mn>` line
    (the scheduler's step 8 reads it from main), a `Planned:` line with the date, the ready list
    in step 10's order (lowest number first, dependencies closed; product issues first while the
-   work mix is below 70%), the issues waiting on a dependency, the ones not workable and why, step 2c's folds and orders, the
+   work mix is below 70%; from #807 on, rule i's order: the override, then the product queue
+   with `exit-path` first, and the Ops queue listed apart), the issues waiting on a dependency, the ones not workable and why, step 2c's folds and orders, the
    critical path to the milestone's gate, the design-ahead list, the open `deferred` issues
    with their `Undefer when:` conditions (step 1a's `## Deferred without a condition` section
    when it lists any), and the work mix (the brief's
