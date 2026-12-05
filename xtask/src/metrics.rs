@@ -18,7 +18,7 @@ pub const MAX_JOB_READS: usize = 100;
 /// asks for `comments(first: 100)` and doesn't paginate them).
 pub const COMMENT_LIMIT: usize = 100;
 /// The agent's tag (CONSTITUTION 1).
-const TAG: &str = "🤖 jpdf-agent";
+use crate::tag::after_tag;
 /// Default period when no retro record exists (TICK §2 h: a retro every 7 days).
 const DEFAULT_DAYS: i64 = 7;
 
@@ -450,7 +450,7 @@ enum Header {
 
 /// The review header on the first line of a tagged comment.
 fn header(body: &str) -> Option<Header> {
-    let first = body.trim_start().strip_prefix(TAG)?.lines().next()?;
+    let first = after_tag(body)?.lines().next()?;
     if first.contains("**AI review triage, round ") {
         return Some(Header::Triage);
     }
