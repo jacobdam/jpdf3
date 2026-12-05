@@ -151,8 +151,8 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
    first-party package with a target of kind `custom-build` (a build script) or `proc-macro`
    (any target, examples included), read from what cargo resolves
    (`cargo metadata --no-deps`), not from manifest spellings, as a gate, since the flags and
-   the variable bind no such code; and, as early messages, a clippy configuration file other than the root
-   `clippy.toml` and the `clippy` cfg in first-party code. The workflow and `policy.py` are
+   the variable bind no such code; and, as early messages, a clippy configuration file other
+   than the root `clippy.toml` and the `clippy` cfg in first-party code. The workflow and `policy.py` are
    protected (CONSTITUTION 12), so task 1 is an `ops/proposals/` file the owner applies. The
    workflow itself runs from the PR's merge commit (`pull_request`), so a PR could edit the
    step; what fails such a PR is `check_protected_signatures` in the policy job, since
