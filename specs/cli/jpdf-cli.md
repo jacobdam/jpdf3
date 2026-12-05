@@ -510,7 +510,7 @@ holds at most one uncached parsed object.
   of 3 parses, 2 is refused; chains of 3 to 6 one-entry sections: a limit of `n` parses, `n - 1`
   is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
-  `true`, `false`, null and a reference, plus a negative `/Prev`),
+  `true`, `false` and a reference, plus a negative `/Prev`; `/Prev null` is no entry since #558),
   `encrypt_in_an_older_trailer_is_unsupported` (`/Encrypt` in the older and in the newer of two
   trailers, in each position of three alone, and the same chains without it; an older
   `/Encrypt` trailer whose string encloses the newer section is the overlap error);

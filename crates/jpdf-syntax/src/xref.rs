@@ -1386,7 +1386,8 @@ mod tests {
     }
 
     /// #559 item 10: a `/Prev` that is not a non-negative integer is malformed at the section
-    /// that holds it (ISO 32000-2 §7.5.5), never read as the end of the chain.
+    /// that holds it (ISO 32000-2 §7.5.5), never read as the end of the chain. `/Prev null` is
+    /// not among the cases: §7.3.7 makes it no entry (#558), and #558's tests pin that it opens.
     #[test]
     fn prev_that_is_not_an_offset_is_malformed() {
         let with_prev = |prev: &str| {
@@ -1399,9 +1400,7 @@ mod tests {
             );
             (data, xref_at)
         };
-        for prev in [
-            "(9)", "9.0", "/N", "[9]", "<<>>", "true", "false", "null", "1 0 R",
-        ] {
+        for prev in ["(9)", "9.0", "/N", "[9]", "<<>>", "true", "false", "1 0 R"] {
             let (data, at) = with_prev(prev);
             assert_eq!(
                 XrefDocument::parse(&data, &Limits::default()).map(|_| ()),

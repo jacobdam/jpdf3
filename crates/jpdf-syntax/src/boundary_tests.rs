@@ -697,8 +697,8 @@ fn dict_get_returns_the_first_duplicate_key() {
     assert_eq!(d.get(b"Type"), Some(&Object::Name(b"Page".to_vec())));
     assert_eq!(d.get(b"N"), Some(&Object::Integer(1)));
     assert_eq!(d.get(b"Missing"), None);
-    // A first value of null is still the first: `get` doesn't skip it (#558 and #739 may change
-    // what null and duplicates mean; this pins today's answer).
+    // A first value of null is still the first: with duplicates `get` doesn't skip it (#558 kept
+    // that; #739 may change what duplicates mean, and this pins today's answer).
     let o = parse(b"<< /K null /K 1 >>").expect("parses");
     assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), Some(&Object::Null));
     let o = parse(b"<< /K 1 /K null >>").expect("parses");
