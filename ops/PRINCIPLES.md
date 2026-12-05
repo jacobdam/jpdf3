@@ -13,8 +13,8 @@ either file whose `Paths:` cover the files it changes. The reviewer brief (ops/t
 holds the entries of either file whose `Paths:` match a file in the diff. A Design: technical
 session (ops/tick/design-technical.md) loads the file of its issue's area kind, and the other
 file too when its ADR constrains both kinds (ADR 0029 clause 4); it adds or changes entries
-only through a design ADR (`ops/adr/_TEMPLATE-design.md`), never in a Worker PR. Until `area:`
-labels exist (ADR 0011 §4, #246), `Paths:` is how an entry is matched to a change: each item
+only through a design ADR (`ops/adr/_TEMPLATE-design.md`), never in a Worker PR. Workers and
+the reviewer brief match an entry to a change by `Paths:` (ADR 0029 clause 4): each item
 is a git `:(glob)` pathspec from the repository root (`**` crosses directories), and a path
 ending in `/` covers everything under it. `git diff --name-only origin/main...HEAD --
 ':(glob)<path>'` lists the changed files an item matches. The two files share one ID sequence
@@ -234,8 +234,9 @@ the highest in either file or in an open PR (P18).
   open `Ops` issue has exactly one of `ops-tier:1`, `ops-tier:2`, `ops-tier:3`,
   `ops-security` (with one `ops-sev:*`); the Ops queue takes `ops-sev:high`, then
   `ops-tier:1`, then `ops-tier:2`, and the Planner gates `ready` for them. A numbered
-  milestone holds a process-area issue only by its gate or last step (term 1), an owner pick
-  (term 4) or an audit's or retro's ask (term 6). `security` and `sev:*` cover hostile input
+  milestone holds a process-area issue only by its gate or last step (term 1), a `crash` or
+  product `security` issue as ADR 0009 places it (term 3), an owner pick (term 4) or an
+  audit's or retro's ask (term 6). `security` and `sev:*` cover hostile input
   against what ships and any check of a CONSTITUTION rule about what ships, wherever it runs
   (the judge's `unsafe` and lint scans included); a bypass of a check of who instructs the
   agent, what it may do or send, or whether the grade is honest (the tag, the owner feed, the
@@ -253,7 +254,7 @@ the highest in either file or in an open PR (P18).
   nowhere else, and classes every work record kind as clause 2 says; a filing or moving
   passage gives an `Ops` issue one clause 4 label and puts a threat on the track of the check
   it bypasses; no text adds a way for a process issue into a numbered milestone beyond terms
-  1, 4 and 6 without an ADR; no tier or severity text relaxes an existing check (it only
+  1, 3, 4 and 6 without an ADR; no tier or severity text relaxes an existing check (it only
   orders new work); a session other than the Planner never sets `exit-path`; no text defers
   process issues for the work mix.
 - **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,

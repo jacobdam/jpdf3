@@ -56,7 +56,7 @@ Every issue named in "The problem class" has a row.
 | 1 | … | #<design issue> |
 
 Each task issue carries `Designed in: #<escalated or design issue>` and `Depends on:` lines
-(ops/tick/design-technical.md step 3).
+(ops/tick/design-technical.md step 5).
 
 ## What reviewers check against
 The principle entries (docs/PRINCIPLES.md or ops/PRINCIPLES.md) this ADR adds or changes, quoted with their IDs, and the

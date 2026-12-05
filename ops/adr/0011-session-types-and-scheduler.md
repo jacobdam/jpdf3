@@ -15,7 +15,9 @@ per-item `worker owner-issue` and `worker owner-done` picks; `worker owner-comme
 review bodies only).
 Amended by ADR 0027 (#800): §3's work-mix budget is read over the newest 20 work records and
 orders nothing in step 10, where a 3 product : 1 Ops capacity split and the exit path order
-picks instead; the below-budget deferral of process issues is gone.
+picks instead; the below-budget deferral of process issues is gone. ADR 0028 amends §3 (a
+pending lesson moves into the `ops/lessons/` file it names, not ops/LESSONS.md), and ADR 0029
+amends §6 (principles live in two files by kind, docs/PRINCIPLES.md and ops/PRINCIPLES.md).
 
 ## Context
 The loop discovers and fixes, one issue per session, and each session picks its own work from

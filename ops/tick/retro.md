@@ -75,7 +75,7 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
    success number; a retro may land new items on any day within that. An item is extended at
    most once (a new 7-day window, the same slot); at its second verdict it is kept or reverted.
    The record lists every item under measurement with its window and number.
-   **Allowed changes:** this file (ops/TICK.md), task sizing, xtask tooling, templates,
+   **Allowed changes:** ops/TICK.md and `ops/tick/` (this file included), task sizing, xtask tooling, templates,
    reviewer/worker prompt wording, and the AUTOMATION.md lines that light-lane PRs since the
    last retro listed as `AUTOMATION.md now false:` (ADR 0012 §1); **rewrite every such line**.
    Protected files → `ops/proposals/` only.

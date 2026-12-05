@@ -1,6 +1,8 @@
 # 1. Record architecture decisions
 
 Status: accepted
+Amended by ADR 0029: a product decision is recorded in `docs/adr/`, a process decision in
+`ops/adr/`, with one number sequence across both.
 
 ## Context
 The project is built by autonomous agent sessions with no shared memory. Decisions must

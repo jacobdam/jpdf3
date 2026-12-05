@@ -23,7 +23,8 @@ journal links are relative to `ops/`, as they were there.
 - Scratch files (probe trees, throwaway scripts, downloads) → put them in the session scratchpad
   directory, never `/tmp` (owner instruction, #28). `$TMPDIR` is unset in the sandbox (so
   `$TMPDIR/x` is `/x`, read-only): use the git-ignored `target/scratch/` of your worktree
-  ([journal](journal/2026-11-21.md), PR #93). Running the Playwright probes by hand (or letting a reviewer run them)
+  ([journal](journal/2026-11-21.md), PR #93), except for `TMPDIR` under cargo mutants or the corpus tests, which must be
+  outside the repo (ops/lessons/review.md). Running the Playwright probes by hand (or letting a reviewer run them)
   → a relative `JPDF_PROBE_OUT`/`--output` resolves from the config's directory, so output lands under it or its
   parents (`apps/web/target/`, `apps/target/` in PR #204 R3.1), which the root-only `/target` ignore misses; biome
   fails only on paths under apps/web, and `git add -A` commits the rest. Pass absolute paths under the worktree's

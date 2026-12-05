@@ -3,7 +3,9 @@
 Status: accepted (owner issue #155, "Limit number of review round in PR: think systematically at
 process level", 2026-11-22). Supersedes `ops/proposals/review-round-cap.md` (owner request on PR
 #151), which proposed only the cap.
-Amended by ADR 0012 (light-lane PRs: a 2-round cap).
+Amended by ADR 0012 (light-lane PRs: a 2-round cap) and ADR 0011 §5 (after the cap, a PR
+whose final check reports anything, or whose post-cap diff is too large for one, goes to a
+Design: technical session; the owner decides only once the design step is spent).
 
 ## Context
 TICK §4 step 5 asked for a fresh re-review whenever a round found a blocker or major, with no

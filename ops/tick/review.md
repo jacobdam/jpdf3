@@ -216,7 +216,7 @@ Each round K runs in this order:
    | ops/tick/design-technical.md output 1 (split) or 3 (ruling): its final check clean and every ruling accepted | `ai-review` success, merge |
    | ops/tick/design-technical.md output 1 or 3: its final check reports anything or rejects a ruling | ops/tick/design-technical.md output 4 |
    | ops/tick/design-technical.md output 3: the diff since the last reviewed commit is over 100 lines or adds a file (output 1 has no size rule) | ops/tick/design-technical.md output 4, no check runs |
-   | ops/tick/design-technical.md output 2 (ADR or principle) | the PR is closed unmerged; tasks filed with `Designed in:` |
+   | ops/tick/design-technical.md output 2 (ADR or principle) | the PR is closed unmerged; the design issue and its ADR PR are opened; tasks are filed with `Designed in:` when the design is accepted (ops/tick/design-technical.md step 5) |
    | ops/tick/design-technical.md output 4 (owner question) | `owner-todo`; no review round until an owner comment |
    | after the last check, rule c picks the PR: every commit since the checked one is a record commit or a merge whose remerge-diff is empty or records only | `ai-review` success re-posted on the new head, merge |
    | after the last check, any other change (a conflict resolution in another file, a CI fix) | pushed, draft, `ai-review` failure, `blocked`, `owner-todo`, ledger → the owner |
