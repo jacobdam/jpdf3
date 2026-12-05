@@ -7,10 +7,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jpdf_testgen::minimal_pdf;
 
+/// The binary, with the memory variables (specs/core/allocator.md) removed, so a value in the
+/// caller's environment can't add a report line or a usage error to these tests.
+fn jpdf_cli() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"));
+    cmd.env_remove("JPDF_MEM_CAP_MIB")
+        .env_remove("JPDF_MEM_REPORT");
+    cmd
+}
+
 fn cli(args: &[&str]) -> io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
-        .args(args)
-        .output()
+    jpdf_cli().args(args).output()
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -349,7 +356,7 @@ fn fifo_and_devices_exit_2_without_blocking() -> io::Result<()> {
         "/dev/null",
         "/dev/zero",
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+        let mut child = jpdf_cli()
             .args(["info", path])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -485,11 +492,7 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         (OsStr::new(&owner), "encrypt", "--owner-password"),
         (OsStr::from_bytes(&bad_first), "info", "--password"),
     ] {
-        let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
-            .arg(first)
-            .arg(cmd)
-            .arg(&pdf)
-            .output()?;
+        let o = jpdf_cli().arg(first).arg(cmd).arg(&pdf).output()?;
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(code(&o), Some(2), "{err}");
         assert!(o.stdout.is_empty(), "{o:?}");
@@ -512,7 +515,7 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         "jpdf-cli: info: unknown flag \"--pass-word\"\n"
     );
     // A byte that is not UTF-8 before the `=` stays escaped in the name (S2.1 of PR #737).
-    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+    let o = jpdf_cli()
         .arg("info")
         .arg(&pdf)
         .arg(OsStr::from_bytes(b"--bad\xff=hunter2=marker"))
@@ -524,7 +527,7 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     let mut bad = b"--password=".to_vec();
     bad.extend_from_slice(marker.as_bytes());
     bad.push(0xff);
-    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+    let o = jpdf_cli()
         .arg("info")
         .arg(&pdf)
         .arg(OsStr::from_bytes(&bad))
@@ -547,7 +550,7 @@ fn a_path_that_is_not_utf8_is_shown_escaped() -> io::Result<()> {
     std::fs::remove_file(&base)?;
     let mut bytes = base.as_os_str().as_bytes().to_vec();
     bytes.extend_from_slice(b".a\xff\nb");
-    let o = Command::new(env!("CARGO_BIN_EXE_jpdf-cli"))
+    let o = jpdf_cli()
         .arg("info")
         .arg(OsStr::from_bytes(&bytes))
         .output()?;

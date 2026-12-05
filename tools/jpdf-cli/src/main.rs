@@ -137,13 +137,36 @@ fn flag_bit(i: usize) -> u32 {
         .unwrap_or(0)
 }
 
+/// The process's global allocator: it counts the heap bytes Rust allocates and refuses past
+/// its cap `H` (ADR 0017 §1, P8; specs/core/allocator.md). `main` lowers the cap from
+/// `JPDF_MEM_CAP_MIB` and installs it as `jpdf-mem`'s gauge before anything else.
+#[global_allocator]
+static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::HARD_CAP);
+
 fn main() -> ExitCode {
-    // `start` charges the argument list to the process's meter (specs/core/runtime-memory.md
-    // item 4); std copies each argument itself.
-    ExitCode::from(finish(
-        start(std::env::args_os().skip(1)),
-        &mut io::stderr(),
-    ))
+    let mut err = io::stderr();
+    // Each value is dropped once parsed, before the cap moves.
+    let settings = mem::settings(
+        || std::env::var_os(mem::CAP_VAR),
+        || std::env::var_os(mem::REPORT_VAR),
+    );
+    let code = match settings {
+        Err(f) => finish(Err(f), &mut err),
+        Ok(settings) => {
+            // `start` charges the argument list to the process's meter
+            // (specs/core/runtime-memory.md item 4); std copies each argument itself.
+            let code = finish(
+                mem::install(&ALLOC, settings).and_then(|()| start(std::env::args_os().skip(1))),
+                &mut err,
+            );
+            if settings.report {
+                // Ignore stderr write errors, as `finish` does.
+                let _ = mem::write_report(&mut err, &ALLOC);
+            }
+            code
+        }
+    };
+    ExitCode::from(code)
 }
 
 /// The exit code of a run, after writing its failure line (if any) to `err`.
