@@ -116,8 +116,10 @@ case.
   and once with a check edited in a scratch copy to expect a wrong value (exit 1, the check
   named on stderr), and records all four runs in its PR.
 - Invariant 2: `cargo mutants` on jpdf-alloc catches every mutant it makes, and the task's PR
-  states both counts (made and caught); a `main` that returned success after a failed check
-  would show as every mutant missed. Because no agent can write a hand mutant of `sys.rs`, the structure is
+  states both counts (made and caught). It also runs `cargo mutants` on jpdf-alloc with
+  `count.rs` as the only test and states both counts of that run: `cap.rs` catches many of the
+  same mutants on its own, so only the run without it shows a `main` that returns success after
+  a failed check (its mutants come out missed). Because no agent can write a hand mutant of `sys.rs`, the structure is
   what holds the rest: every step goes through the one helper, which reads both values right
   after its call and checks them against values computed from the reads before it; a reviewer
   checks that no allocator call in the checks is made outside it (P21).
@@ -125,8 +127,9 @@ case.
   is finite); a miscount that depends on the process's history in a way neither `steps` nor
   the fixed sizes reproduces; an allocator call made outside the helper, if review misses it;
   a `main` that runs the checks before reading its arguments only when the argument is one
-  neither the self-check nor the table uses; and a `main` that exits 0 after a failed check,
-  until the next mutation run (the seeded run shows it only once, when the task merges).
+  neither the self-check nor the table uses; and a `main` that exits 0 after a failed check, if
+  a later change makes it so: the seeded run and the `count.rs`-only mutation run show it only
+  when task 1 merges, and nothing on CI runs them again.
   A future Cargo or nextest that passes a new argument makes the binary fail with 101 (a loud
   failure, never a silent pass).
 
@@ -139,7 +142,7 @@ case.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `crates/jpdf-alloc/tests/count.rs` without libtest, under ADR 0032 (#883's flake): the binary from PR #885 (d002f3d: `harness = false`, the peak floors, the fixed sizes) with its argument reader reduced to invariant 1's set, in a module of `tests/` that a libtest table test of the crate also checks; the binary's self-check of its own two child runs (Verification); every allocator call followed by a checked read of both values (invariant 2), setup calls included; specs/core/allocator.md's Tests updated; P21's "Enforced by" updated; the `cargo mutants` counts on jpdf-alloc and the four runs of Verification stated in the PR. About 750 lines. | #886 |
+| 1 | `crates/jpdf-alloc/tests/count.rs` without libtest, under ADR 0032 (#883's flake): the binary from PR #885 (d002f3d: `harness = false`, the peak floors, the fixed sizes) with its argument reader reduced to invariant 1's set, in a module of `tests/` that a libtest table test of the crate also checks; the binary's self-check of its own two child runs (Verification); every allocator call followed by a checked read of both values (invariant 2), setup calls included; specs/core/allocator.md's Tests updated; P21's "Enforced by" updated; the counts of both `cargo mutants` runs on jpdf-alloc (all tests, and `count.rs` alone) and the four runs of Verification stated in the PR. About 750 lines. | #886 |
 
 ## What reviewers check against
 P21, added to docs/PRINCIPLES.md:
