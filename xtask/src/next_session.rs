@@ -20,6 +20,8 @@ mod status;
 
 const OWNER: &str = "jacobdam";
 const ISSUE_URL: &str = "https://github.com/jacobdam/jpdf3/issues/";
+/// The repository's URL, before `issues/<n>` or `pull/<n>` (ADR 0027 clause 2).
+const REPO_URL: &str = "https://github.com/jacobdam/jpdf3/";
 const FEED_SCRIPT: &str = "ops/driver/owner-issues.sh";
 const ALARM_FILE: &str = "ops/state/judge-alarm-since";
 /// The pick log (ADR 0018 task 2; specs/tooling/next-session.md, Persistence): one line per
@@ -125,11 +127,11 @@ struct Inputs {
     design_ready: String,
     /// `ops/QUEUE.md` on origin/main, if it is there and readable (step 8).
     queue: Option<String>,
-    /// The changed files of each agent-account PR (`number`, `files`), for the work mix (#288).
-    pr_files: String,
-    /// The milestone of every issue, open or closed (`number`, `milestone`), for the work mix.
+    /// Every issue, open or closed (`number`, `milestone`, `closedAt`, `labels`): the work
+    /// records' sides and the work mix (ADR 0027 clauses 2 and 8), the close stages (#526).
     all_issues: String,
-    /// `ops/areas.toml` in the current directory: which `area:` labels are product (step 10).
+    /// `ops/areas.toml` in the current directory: each `area:` label's kind and the
+    /// `[capacity]` table (ADR 0027).
     areas: String,
     /// `parked.json`: the trimmed timelines of step 1's park candidates (#679, `parked`).
     parked: String,
@@ -167,11 +169,18 @@ const MILESTONE_LINE: &str = "Milestone: ";
 /// Days of journal directories read for records: today and the 6 days before it (step 8's
 /// "7 days since the last plan").
 const RECORD_DAYS: i64 = 7;
-/// The work-mix window: the newest 20 counted session records (ADR 0011 §3, #288).
+/// The work-mix window: the newest 20 work records (ADR 0011 §3 as ADR 0027 clause 8 reads it).
 const MIX_WINDOW: usize = 20;
 /// The work-mix budget: at least 70% of the window on milestone work.
 const MIX_PERCENT: usize = 70;
 const AREAS: &str = "ops/areas.toml";
+/// The milestone of process work (ADR 0012 §2); step 10's Ops queue (ADR 0027).
+const OPS_MILESTONE: &str = "Ops";
+/// The Planner's label for the current milestone's exit path (ADR 0027 clause 3).
+const EXIT_PATH: &str = "exit-path";
+/// The labels of an open `Ops` issue, exactly one each (ADR 0027 clause 4).
+const OPS_LABELS: [&str; 4] = ["ops-tier:1", "ops-tier:2", "ops-tier:3", "ops-security"];
+const ADR_CAPACITY: &str = "docs/adr/0027-product-and-ops-capacity-split.md";
 
 /// The value of the script's `FLOOR="…"` line.
 fn floor_of(script: &str) -> Option<&str> {
@@ -406,7 +415,6 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             holds: read(dir, "holds.json")?,
             design_ready: read(dir, "design-ready.json")?,
             queue: optional(&dir.join("queue.md"))?,
-            pr_files: read(dir, "pr-files.json")?,
             all_issues: read(dir, "all-issues.json")?,
             areas: read(dir, "areas.toml")?,
             parked: read(dir, "parked.json")?,
@@ -494,8 +502,9 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
         holds: gh("pr list --author @me --state open --limit 200 --json number,comments")?,
         design_ready,
         queue: queue_live()?,
-        pr_files: gh("pr list --author @me --state all --limit 200 --json number,files")?,
-        all_issues: gh("issue list --state all --limit 1000 --json number,milestone,closedAt")?,
+        all_issues: gh(
+            "issue list --state all --limit 1000 --json number,milestone,closedAt,labels",
+        )?,
         areas: read(root, AREAS)?,
         parked,
         picks: picks_live(root),
@@ -1523,6 +1532,9 @@ struct Pick {
     /// For a step 1 pick that names an owner item, the item's state (`repeat::fingerprint`),
     /// logged as the pick log's fifth field (#680). `None` otherwise.
     state: Option<String>,
+    /// For a step 10 pick, the numbers it used (ADR 0027), logged as the pick log's sixth
+    /// field. `None` otherwise, and then the line keeps five fields.
+    split: Option<String>,
 }
 
 fn pick(first: String, rule: &str, load: Vec<String>) -> Pick {
@@ -1532,6 +1544,7 @@ fn pick(first: String, rule: &str, load: Vec<String>) -> Pick {
         load,
         waiting: Vec::new(),
         state: None,
+        split: None,
     }
 }
 
@@ -2135,106 +2148,192 @@ fn planner_today(records: &[(&str, i64, &str)], today: i64) -> (usize, Option<St
     (files.len(), from.map(iso))
 }
 
-/// What a session record says it worked on, for the work mix (ADR 0011 §3).
-#[derive(Debug, PartialEq, Eq)]
-enum Work {
-    /// Not in the window: an owner instruction (`worker owner-…`, rule a) or a Design session
-    /// (`design-…`, or `design product …`; left out until task 4 adds `area:` labels).
-    Excluded,
-    /// In the window and never milestone work: an audit, retro or Planner session, a Worker
-    /// session on no issue (main red, a leftover worktree), anything else.
-    Other,
-    /// A Worker or QC session on this issue.
-    Issue(u64),
-    /// A Worker session on this PR (`worker own-pr #N` or `worker design-window #N`, rule c).
-    Pr(u64),
-}
-
-/// The work of the text after `- Session: `, by its words: the session type, the step, and for
-/// a Worker or QC session a last word `#<digits>`.
-fn record_work(rest: &str) -> Work {
+/// The issue or PR a `- Session: ` record names when it is a *work record* (ADR 0027 clause
+/// 2): exactly three words, the first `worker` or `qc`, the second not `design-window` (a merge
+/// step), and the last `#<digits>` or an issue or PR URL of this repository
+/// (`https://github.com/jacobdam/jpdf3/issues/<digits>` or `…/pull/<digits>`, then anything
+/// after a `#`), as `worker owner-comment` records name an owner comment. Owner instructions
+/// (`worker owner-…`) count; Design, Planner, audit, retro, owner-feed routing and records that
+/// name nothing (`worker main-red`, a leftover worktree, an interactive `none (…)`) don't.
+fn work_target(rest: &str) -> Option<u64> {
     let words: Vec<&str> = rest.split_whitespace().collect();
-    let (kind, step) = (words.first().copied(), words.get(1).copied());
-    // A Design session: `design-technical …`, or `design product …` (Design: product, #638),
-    // or `design owner-routed #N` (a routed Design: product, ADR 0020, #685).
-    // An owner feed session (ADR 0020, #694): `owner-feed`.
-    if kind == Some("owner-feed")
-        || kind.is_some_and(|k| k.starts_with("design-"))
-        || (kind == Some("design") && matches!(step, Some("product" | "owner-routed")))
-        || (kind == Some("worker") && step.is_some_and(|s| s.starts_with("owner-")))
-    {
-        return Work::Excluded;
+    let [kind, step, last] = words.as_slice() else {
+        return None;
+    };
+    if !matches!(*kind, "worker" | "qc") || *step == "design-window" {
+        return None;
     }
-    let n = words
-        .last()
-        .and_then(|w| w.strip_prefix('#'))
-        .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
-        .and_then(|d| d.parse().ok());
-    match (kind, step, n) {
-        (Some("worker"), Some("own-pr" | "design-window"), Some(n)) if words.len() == 3 => {
-            Work::Pr(n)
+    let digits = match last.strip_prefix('#') {
+        Some(d) => d,
+        None => {
+            let path = last.strip_prefix(REPO_URL)?;
+            let path = path
+                .strip_prefix("issues/")
+                .or_else(|| path.strip_prefix("pull/"))?;
+            path.split('#').next().unwrap_or_default()
         }
-        (Some("worker" | "qc"), Some(_), Some(n)) if words.len() == 3 => Work::Issue(n),
-        _ => Work::Other,
+    };
+    if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Which share a work record fills (ADR 0027 clause 2), by the `area:` kind of its issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Product,
+    Ops,
+}
+
+/// The kind of every `area:<name>` label of `ops/areas.toml`.
+fn area_kinds(
+    areas: &[crate::issue_lint::Area],
+) -> std::collections::BTreeMap<String, crate::issue_lint::Kind> {
+    areas
+        .iter()
+        .map(|a| (format!("area:{}", a.name), a.kind))
+        .collect()
+}
+
+/// The side of an issue with these labels: the kind of its one listed `area:` label; `None`
+/// when it has none, or more than one (issue-lint reports both).
+fn side_of(
+    labels: &[String],
+    kinds: &std::collections::BTreeMap<String, crate::issue_lint::Kind>,
+) -> Option<Side> {
+    let mut found = labels.iter().filter_map(|l| kinds.get(l));
+    match (found.next(), found.next()) {
+        (Some(crate::issue_lint::Kind::Product), None) => Some(Side::Product),
+        (Some(crate::issue_lint::Kind::Process), None) => Some(Side::Ops),
+        _ => None,
     }
 }
 
-/// The numbers of the PRs in `pr-files.json` that change a path of the interim product-merge
-/// rule (ADR 0011 §3). Every entry is parsed, so a renamed field always fails.
-fn product_prs(text_: &str) -> Result<std::collections::BTreeSet<u64>, String> {
-    let what = "pr-files.json";
-    let v = parse_list(text_, what)?;
-    let mut out = std::collections::BTreeSet::new();
-    for p in list(&v, what)? {
-        let n = number(p, "number", what)?;
-        let mut product = false;
-        for f in list(field(p, "files", what)?, what)? {
-            let path = text(f, "path", what)?;
-            product |= PRODUCT_PATHS.iter().any(|d| path.starts_with(d));
-        }
-        if product {
-            out.insert(n);
-        }
-    }
-    Ok(out)
+/// How many of the four `Ops` labels an issue carries (ADR 0027 clause 4: exactly one).
+fn ops_label_count(labels: &[String]) -> usize {
+    OPS_LABELS.iter().filter(|l| has_label(labels, l)).count()
 }
 
-/// The milestone title of every issue in `all-issues.json` (`None` without one).
-fn issue_milestones(
-    text_: &str,
-) -> Result<std::collections::BTreeMap<u64, Option<String>>, String> {
+/// The `ops-sev:*` labels of an issue.
+fn ops_sevs(labels: &[String]) -> Vec<&str> {
+    labels
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with("ops-sev:"))
+        .collect()
+}
+
+/// The Ops queue's rank of an `Ops` issue (ADR 0027 clause 4): 0 for `ops-security` with
+/// exactly `ops-sev:high`, 1 for `ops-tier:1`, 2 for `ops-tier:2`; `None` (never step 10's) for
+/// `ops-tier:3`, any other `ops-sev:*`, or a set that isn't exactly one of the four labels.
+fn ops_rank(labels: &[String]) -> Option<u8> {
+    if ops_label_count(labels) != 1 {
+        return None;
+    }
+    if has_label(labels, "ops-security") {
+        return (ops_sevs(labels) == ["ops-sev:high"]).then_some(0);
+    }
+    if has_label(labels, "ops-tier:1") {
+        Some(1)
+    } else if has_label(labels, "ops-tier:2") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// An `all-issues.json` entry's milestone title (`None` without one) and labels.
+struct IssueMeta {
+    milestone: Option<String>,
+    labels: Vec<String>,
+}
+
+/// The milestone and labels of every issue in `all-issues.json`, open or closed (ADR 0027
+/// clause 2 classes a record by its issue's labels whether the issue is open or closed).
+fn issue_meta(text_: &str) -> Result<std::collections::BTreeMap<u64, IssueMeta>, String> {
     let what = "all-issues.json";
     let v = parse_list(text_, what)?;
     let mut out = std::collections::BTreeMap::new();
     for i in list(&v, what)? {
-        let m = match field(i, "milestone", what)? {
+        let milestone = match field(i, "milestone", what)? {
             Value::Null => None,
             m => Some(text(m, "title", what)?.to_owned()),
         };
-        out.insert(number(i, "number", what)?, m);
+        out.insert(
+            number(i, "number", what)?,
+            IssueMeta {
+                milestone,
+                labels: labels(i, what)?,
+            },
+        );
     }
     Ok(out)
 }
 
-/// The `area:<name>` labels of the product areas in `ops/areas.toml`.
-fn product_labels(areas: &str) -> Result<Vec<String>, String> {
-    Ok(crate::issue_lint::parse_areas(areas)
-        .map_err(|e| format!("{AREAS}: {e}"))?
+/// The work records of `records` as (side, issue), oldest first: ordered by path (a journal
+/// file's name starts with its UTC time; lines of one file keep their order), each (path,
+/// text) pair once. A record naming a PR in `prs` counts as the issue its first `Closes #N`
+/// links; one whose issue isn't in `meta`, has no single listed `area:` label, or whose PR links
+/// none is left out.
+fn work_records(
+    records: &[(&str, i64, &str)],
+    prs: &[Pr],
+    meta: &std::collections::BTreeMap<u64, IssueMeta>,
+    kinds: &std::collections::BTreeMap<String, crate::issue_lint::Kind>,
+) -> Vec<(Side, u64)> {
+    let mut sorted: Vec<(&str, &str)> = records.iter().map(|(p, _, r)| (*p, *r)).collect();
+    // Stable, so lines of one file keep their order.
+    sorted.sort_by_key(|(p, _)| *p);
+    let mut seen = std::collections::BTreeSet::new();
+    sorted
         .into_iter()
-        .filter(|a| a.kind == crate::issue_lint::Kind::Product)
-        .map(|a| format!("area:{}", a.name))
-        .collect())
+        .filter(|pair| seen.insert(*pair))
+        .filter_map(|(_, r)| {
+            let n = work_target(r)?;
+            let issue = match prs.iter().find(|p| p.number == n) {
+                Some(p) => linked_issue(&p.body)?,
+                None => n,
+            };
+            Some((side_of(&meta.get(&issue)?.labels, kinds)?, issue))
+        })
+        .collect()
 }
 
-/// The work-mix reading (ADR 0011 §3): how many of the newest `MIX_WINDOW` session records,
-/// not counting excluded ones, are milestone work.
+/// The split's reading (ADR 0027 clause 1): `n` work records in the window, `o` of them Ops,
+/// and whether `Ops` is due: `o × (product + ops) < n × ops`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Split {
+    n: usize,
+    o: usize,
+    ops_due: bool,
+}
+
+fn split(work: &[(Side, u64)], cap: crate::issue_lint::Capacity) -> Split {
+    let window = usize::try_from(cap.window).unwrap_or(usize::MAX);
+    let newest = work.iter().rev().take(window);
+    let n = newest.clone().count();
+    let o = newest.filter(|(s, _)| *s == Side::Ops).count();
+    // n and o are at most `window` (≤ 100) and the share at most 200: no overflow.
+    let wide = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+    let lhs = wide(o).saturating_mul(u64::from(cap.product.saturating_add(cap.ops)));
+    let rhs = wide(n).saturating_mul(u64::from(cap.ops));
+    Split {
+        n,
+        o,
+        ops_due: lhs < rhs,
+    }
+}
+
+/// The work-mix reading (ADR 0011 §3 as ADR 0027 clause 8 reads it): how many of the newest
+/// `MIX_WINDOW` work records are milestone work.
 #[derive(Debug, PartialEq, Eq)]
 enum Mix {
-    /// Fewer than `MIX_WINDOW` records in the window (this many).
+    /// Fewer than `MIX_WINDOW` work records (this many).
     Few(usize),
     /// No current milestone, so no milestone work.
     NoMilestone,
-    /// This many of the `MIX_WINDOW` records are milestone work.
+    /// This many of the `MIX_WINDOW` work records are milestone work.
     Measured(usize),
 }
 
@@ -2247,72 +2346,42 @@ impl Mix {
     fn note(&self) -> String {
         match self {
             Mix::Few(n) => {
-                format!("work mix: not measured ({n} of the {MIX_WINDOW} session records it needs)")
+                format!("work mix: not measured ({n} of the {MIX_WINDOW} work records it needs)")
             }
             Mix::NoMilestone => "work mix: not measured (no current milestone)".to_owned(),
             Mix::Measured(c) => format!(
-                "work mix: {c} of the last {MIX_WINDOW} sessions on milestone work ({}%; budget {MIX_PERCENT}%)",
+                "work mix: {c} of the last {MIX_WINDOW} work records on milestone work ({}%; budget {MIX_PERCENT}%)",
                 c.saturating_mul(100) / MIX_WINDOW
             ),
         }
     }
 }
 
-/// The work mix of `records` (ADR 0011 §3, interim rule until task 4): the records are ordered
-/// by path (a journal file's name starts with its UTC time), each (path, text) pair once; the
-/// window is the newest `MIX_WINDOW` that aren't `Work::Excluded`. A record is milestone work
-/// when its issue is in `current` and an agent PR (any state) that links it changes a product
-/// path; for `own-pr #N`, when PR N changes a product path and links an issue in `current`.
+/// The work mix (ADR 0027 clause 8): of the newest `MIX_WINDOW` work records, those on a
+/// product-area issue whose milestone is `current`.
 fn work_mix(
-    records: &[(&str, i64, &str)],
+    work: &[(Side, u64)],
     current: Option<&str>,
-    prs: &[Pr],
-    product: &std::collections::BTreeSet<u64>,
-    milestones: &std::collections::BTreeMap<u64, Option<String>>,
+    meta: &std::collections::BTreeMap<u64, IssueMeta>,
 ) -> Mix {
-    let mut sorted: Vec<(&str, &str)> = records.iter().map(|(p, _, r)| (*p, *r)).collect();
-    // Stable, so lines of one file keep their order.
-    sorted.sort_by_key(|(p, _)| *p);
-    let mut seen = std::collections::BTreeSet::new();
-    let mut window: Vec<Work> = sorted
-        .into_iter()
-        .filter(|pair| seen.insert(*pair))
-        .map(|(_, r)| record_work(r))
-        .filter(|w| *w != Work::Excluded)
-        .collect();
     let Some(current) = current else {
         return Mix::NoMilestone;
     };
-    if window.len() < MIX_WINDOW {
-        return Mix::Few(window.len());
+    if work.len() < MIX_WINDOW {
+        return Mix::Few(work.len());
     }
-    let window = window.split_off(window.len().saturating_sub(MIX_WINDOW));
-    let in_current = |n: u64| {
-        milestones
-            .get(&n)
-            .is_some_and(|m| m.as_deref() == Some(current))
-    };
-    let counted = window
-        .iter()
-        .filter(|w| match w {
-            Work::Issue(n) => {
-                in_current(*n)
-                    && prs
-                        .iter()
-                        .any(|p| linked_issue(&p.body) == Some(*n) && product.contains(&p.number))
-            }
-            Work::Pr(n) => {
-                product.contains(n)
-                    && prs
-                        .iter()
-                        .find(|p| p.number == *n)
-                        .and_then(|p| linked_issue(&p.body))
-                        .is_some_and(in_current)
-            }
-            Work::Excluded | Work::Other => false,
-        })
-        .count();
-    Mix::Measured(counted)
+    Mix::Measured(
+        work.iter()
+            .rev()
+            .take(MIX_WINDOW)
+            .filter(|(s, n)| {
+                *s == Side::Product
+                    && meta
+                        .get(n)
+                        .is_some_and(|m| m.milestone.as_deref() == Some(current))
+            })
+            .count(),
+    )
 }
 
 /// The milestone that `ops/QUEUE.md` plans: the text after `Milestone: ` on its first line
@@ -2388,15 +2457,17 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let milestone = current_milestone(&inp.milestones)?;
     let records = parse_records(&inp.records)?;
     let (planned, planned_week) = planner_ran(&records, now.div_euclid(86_400));
-    // The work mix (ADR 0011 §3, #288): parsed whatever is picked, so a broken input always fails.
-    let mix = work_mix(
-        &records,
-        milestone.as_deref(),
-        &prs,
-        &product_prs(&inp.pr_files)?,
-        &issue_milestones(&inp.all_issues)?,
-    );
-    let product_areas = product_labels(&inp.areas)?;
+    // ADR 0027: the areas' kinds, the `[capacity]` table, the work records, the work mix and the
+    // split; parsed whatever is picked, so a broken input always fails.
+    let (areas, capacity) =
+        crate::issue_lint::parse_config(&inp.areas).map_err(|e| format!("{AREAS}: {e}"))?;
+    let capacity =
+        capacity.ok_or_else(|| format!("{AREAS}: no [capacity] table (ADR 0027 clause 1)"))?;
+    let kinds = area_kinds(&areas);
+    let meta = issue_meta(&inp.all_issues)?;
+    let work = work_records(&records, &prs, &meta, &kinds);
+    let mix = work_mix(&work, milestone.as_deref(), &meta);
+    let reading = split(&work, capacity);
     let in_flight = |n: u64| {
         prs.iter()
             .any(|p| p.open && linked_issue(&p.body) == Some(n))
@@ -2540,9 +2611,17 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         let rank = |i: &Issue| {
             let security = has_label(&i.labels, "security");
             let sev = |s: &str| has_label(&i.labels, s);
-            if (security || has_label(&i.labels, "crash")) && sev("sev:critical") {
+            // The ops track (ADR 0027 clause 7): an active bypass, or an issue not yet graded
+            // (`ops-security` without exactly one `ops-sev:*`, or an `ops-sev:*` without it).
+            let ops = has_label(&i.labels, "ops-security");
+            let ops_sev = ops_sevs(&i.labels);
+            let ops_critical = ops && ops_sev == ["ops-sev:critical"];
+            let ops_ungraded = (ops && ops_sev.len() != 1) || (!ops && !ops_sev.is_empty());
+            if ((security || has_label(&i.labels, "crash")) && sev("sev:critical")) || ops_critical
+            {
                 Some(0)
-            } else if security && !i.labels.iter().any(|l| l.starts_with("sev:")) {
+            } else if (security && !i.labels.iter().any(|l| l.starts_with("sev:"))) || ops_ungraded
+            {
                 Some(1)
             } else if has_label(&i.labels, "crash") || (security && sev("sev:high")) {
                 Some(2)
@@ -2558,10 +2637,11 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             .map(|(_, n)| {
                 pick(
                     format!("worker crash-security #{n}"),
-                    "d (crash, or security sev:critical/sev:high or without a sev:* label)",
+                    "d (crash, security sev:critical/sev:high or without a sev:* label, or ops-security ops-sev:critical or not yet graded)",
                     vec![
                         view_issue(n),
                         "docs/adr/0009-security-severity-and-release-gates.md".to_owned(),
+                        ADR_CAPACITY.to_owned(),
                     ],
                 )
             });
@@ -2761,7 +2841,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             && mix.below()
         {
             why.push(format!(
-                "the work mix is below {MIX_PERCENT}%: {c} of the last {MIX_WINDOW} sessions on milestone work"
+                "the work mix is below {MIX_PERCENT}%: {c} of the last {MIX_WINDOW} work records on milestone work"
             ));
         }
         let mut load = vec![
@@ -2870,40 +2950,145 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         }
     }
     if chosen.is_none() {
+        // Step 10 (ADR 0027, P16): every candidate is workable, ready, not claimed or queued
+        // for design, with its dependencies closed.
         let ready: Vec<&Issue> = issues
             .iter()
             .filter(workable)
-            .filter(|i| milestone.is_some() && i.milestone == milestone)
             .filter(|i| has_label(&i.labels, "ready"))
             .filter(|i| !NOT_READY_LABELS.iter().any(|l| has_label(&i.labels, l)))
             .filter(|i| !dependencies(&i.body).into_iter().any(open))
             .collect();
-        // Below the work-mix budget, a product issue (a product `area:` label) comes first; the
-        // budget orders, it never blocks (ADR 0011 §3).
-        let is_product = |i: &&Issue| product_areas.iter().any(|a| has_label(&i.labels, a));
-        let product_first = mix
-            .below()
-            .then(|| ready.iter().copied().find(is_product))
-            .flatten();
-        chosen = product_first.or(ready.first().copied()).map(|i| {
-            let rule = if mix.below() {
-                format!(
-                    "i (the work mix is below {MIX_PERCENT}%: the lowest-numbered ready product issue in the current milestone with its dependencies closed, {})",
-                    if product_first.is_some() {
-                        "this one"
-                    } else {
-                        "none, so the lowest-numbered ready issue"
-                    }
-                )
+        let in_current = |i: &&Issue| milestone.is_some() && i.milestone == milestone;
+        let side = |i: &&Issue| side_of(&i.labels, &kinds);
+        // The product queue: the current milestone's product-area issues, `exit-path` first.
+        let mut product_q: Vec<&Issue> = ready
+            .iter()
+            .copied()
+            .filter(in_current)
+            .filter(|i| side(i) == Some(Side::Product))
+            .collect();
+        product_q.sort_by_key(|i| (!has_label(&i.labels, EXIT_PATH), i.number));
+        let exit_candidates = product_q
+            .iter()
+            .filter(|i| has_label(&i.labels, EXIT_PATH))
+            .count();
+        // The Ops queue: milestone `Ops`, `ops-sev:high`, then tier 1, then tier 2.
+        let mut ops_q: Vec<(u8, &Issue)> = ready
+            .iter()
+            .copied()
+            .filter(|i| i.milestone.as_deref() == Some(OPS_MILESTONE))
+            .filter_map(|i| ops_rank(&i.labels).map(|r| (r, i)))
+            .collect();
+        ops_q.sort_by_key(|(r, i)| (*r, i.number));
+        let numbers = format!(
+            "n={} o={} product={} ops={} exit-path={exit_candidates}",
+            reading.n,
+            reading.o,
+            product_q.len(),
+            ops_q.len()
+        );
+        let share = format!(
+            "{} of the newest {} work records are Ops, against a share of {} in {}",
+            reading.o,
+            reading.n,
+            capacity.ops,
+            capacity.product.saturating_add(capacity.ops)
+        );
+        let product_why = |i: &Issue| {
+            if has_label(&i.labels, EXIT_PATH) {
+                "the lowest-numbered exit-path issue"
             } else {
-                "i (the lowest-numbered ready issue in the current milestone with its dependencies closed)".to_owned()
-            };
-            pick(
-                format!("worker ready #{}", i.number),
-                &rule,
-                vec![view_issue(i.number)],
-            )
+                "no exit-path issue is ready, so the lowest-numbered product issue"
+            }
+        };
+        let ops_why = |r: u8| match r {
+            0 => "the lowest-numbered ops-sev:high issue",
+            1 => "no ops-sev:high issue is ready, so the lowest-numbered ops-tier:1 issue",
+            _ => {
+                "no ops-sev:high or ops-tier:1 issue is ready, so the lowest-numbered ops-tier:2 issue"
+            }
+        };
+        let overridden = ready
+            .iter()
+            .copied()
+            .filter(in_current)
+            .find(|i| side(i) == Some(Side::Ops));
+        let decided: Option<(&Issue, &str, String)> = if let Some(i) = overridden {
+            Some((
+                i,
+                "override",
+                format!(
+                    "i (a ready process-area issue in the current milestone comes before the capacity split, ADR 0027 clause 5; {share})"
+                ),
+            ))
+        } else {
+            let product = product_q.first().copied();
+            let ops = ops_q.first().copied();
+            match (reading.ops_due, product, ops) {
+                (true, _, Some((r, i))) => Some((
+                    i,
+                    "ops",
+                    format!(
+                        "i (capacity split, ADR 0027: {share}, so Ops is due: {})",
+                        ops_why(r)
+                    ),
+                )),
+                (true, Some(i), None) => Some((
+                    i,
+                    "product",
+                    format!(
+                        "i (capacity split, ADR 0027: {share}, so Ops is due, but the Ops queue is empty: {})",
+                        product_why(i)
+                    ),
+                )),
+                (false, Some(i), _) => Some((
+                    i,
+                    "product",
+                    format!(
+                        "i (capacity split, ADR 0027: {share}, so the product queue: {})",
+                        product_why(i)
+                    ),
+                )),
+                (false, None, Some((r, i))) => Some((
+                    i,
+                    "ops",
+                    format!(
+                        "i (capacity split, ADR 0027: {share}, so the product queue, but it is empty: {})",
+                        ops_why(r)
+                    ),
+                )),
+                (_, None, None) => None,
+            }
+        };
+        chosen = decided.map(|(i, queue, rule)| {
+            let mut load = vec![view_issue(i.number)];
+            if queue != "product" {
+                load.push(ADR_CAPACITY.to_owned());
+            }
+            Pick {
+                split: Some(format!("queue={queue} {numbers}")),
+                ..pick(format!("worker ready #{}", i.number), &rule, load)
+            }
         });
+        // A ready issue in neither queue: in the current milestone or `Ops` without a single
+        // listed `area:` label, or in `Ops` without exactly one of the four `Ops` labels. Numbers
+        // only (Security).
+        let stranded: Vec<String> = ready
+            .iter()
+            .filter(|i| {
+                (in_current(i) && side(i).is_none())
+                    || (i.milestone.as_deref() == Some(OPS_MILESTONE)
+                        && ops_label_count(&i.labels) != 1)
+            })
+            .map(|i| format!("#{}", i.number))
+            .collect();
+        if !stranded.is_empty() {
+            notes.push(format!(
+                "ready but in neither step 10 queue (no single `area:` label, or not exactly one `Ops` label; ops/TICK.md §0): {}",
+                stranded.join(", ")
+            ));
+        }
     }
     // Step 11 (ADR 0015): on a day with a Planner record, rerun it while fewer than 3 files
     // dated today hold one and an issue is new: one the newest run couldn't see, with every
@@ -3012,17 +3197,19 @@ fn exit_code(out: &Result<Decision, Error>) -> u8 {
 
 /// One pick log line: the UTC time, the exit code, the pick's first line (empty on an error)
 /// the waiting issues (`#N` comma-separated, empty when none) and a step 1 pick's item state
-/// (#680, 16 hex digits, empty otherwise), tab-separated. A control character in the first line
-/// becomes a space and it is cut to [`MAX_LOG_PICK`] bytes, so a line is always one line of
-/// five fields.
+/// (#680, 16 hex digits, empty otherwise), tab-separated, then for a step 10 pick its numbers
+/// as a sixth field (ADR 0027). A control character in the first line becomes a space and it is
+/// cut to [`MAX_LOG_PICK`] bytes, so a line is always one line of five fields, or six on a step
+/// 10 pick.
 fn log_line(now: i64, out: &Result<Decision, Error>) -> String {
-    let (first, waiting, state) = match out {
+    let (first, waiting, state, split) = match out {
         Ok(d) => (
             d.pick.first.as_str(),
             d.pick.waiting.as_slice(),
             d.pick.state.as_deref().unwrap_or(""),
+            d.pick.split.as_deref(),
         ),
-        Err(_) => ("", &[][..], ""),
+        Err(_) => ("", &[][..], "", None),
     };
     let mut pick: String = first
         .chars()
@@ -3036,8 +3223,11 @@ fn log_line(now: i64, out: &Result<Decision, Error>) -> String {
         pick.truncate(cut);
     }
     let waiting: Vec<String> = waiting.iter().map(|n| format!("#{n}")).collect();
+    // The sixth field only on a step 10 pick, so owner-item lines keep the five fields the
+    // repeat alarm reads (`repeat::entry`).
+    let split = split.map(|s| format!("\t{s}")).unwrap_or_default();
     format!(
-        "{}\t{}\t{pick}\t{}\t{state}\n",
+        "{}\t{}\t{pick}\t{}\t{state}{split}\n",
         iso(now),
         exit_code(out),
         waiting.join(",")
@@ -3303,41 +3493,46 @@ mod tests {
     }
 
     #[test]
-    fn record_work_words() {
-        assert_eq!(record_work("worker ready #801"), Work::Issue(801));
-        assert_eq!(record_work("worker  flaky\t#7 "), Work::Issue(7));
-        assert_eq!(record_work("qc any #8"), Work::Issue(8));
-        assert_eq!(record_work("worker own-pr #9"), Work::Pr(9));
-        // #314: a design-window session works a PR, as own-pr does.
-        assert_eq!(record_work("worker design-window #9"), Work::Pr(9));
-        assert_eq!(record_work("worker design-windows #9"), Work::Issue(9));
-        for excluded in [
-            // #694: the owner feed session.
-            "owner-feed",
-            "worker owner-issue #1",
-            "worker owner-comment https://x/1#issuecomment-2",
-            // Older records: the closed-owner-issue pick before #695.
-            "worker owner-done #1",
-            "worker owner-x",
-            "design-technical needs-design #3",
-            "design-product",
-            // #638: what step 8 prints for a Design: product session.
-            "design product v1",
-            "design product v1 #311",
-            "design product #334",
-            "design  product\t#334 ",
-            // #685: the three owner-routed picks (ADR 0020 invariant 3).
-            "worker owner-routed #5",
-            "design-technical owner-routed #5",
-            "design owner-routed #5",
+    fn work_target_words() {
+        // ADR 0027 clause 2: worker and qc records on one issue or PR, owner sessions included.
+        for (rest, n) in [
+            ("worker ready #801", 801),
+            ("worker  flaky\t#7 ", 7),
+            ("qc any #8", 8),
+            ("worker own-pr #9", 9),
+            ("worker crash-security #217", 217),
+            ("worker owner-routed #749", 749),
+            ("worker owner-issue #1", 1),
+            (
+                "worker owner-comment https://github.com/jacobdam/jpdf3/issues/510#issuecomment-7249177002",
+                510,
+            ),
+            (
+                "worker owner-comment https://github.com/jacobdam/jpdf3/pull/551#discussion_r1",
+                551,
+            ),
+            (
+                "worker owner-done https://github.com/jacobdam/jpdf3/issues/4",
+                4,
+            ),
+            // #314's near miss: only `design-window` is a merge step.
+            ("worker design-windows #9", 9),
         ] {
-            assert_eq!(record_work(excluded), Work::Excluded, "{excluded}");
+            assert_eq!(work_target(rest), Some(n), "{rest}");
         }
-        for other in [
+        for not_work in [
             "",
             "planner",
             "planner due",
             "audit due",
+            "retro due",
+            "owner-feed",
+            // A merge step, not work on the issue.
+            "worker design-window #9",
+            "design-technical needs-design #3",
+            "design product v1 #311",
+            "design owner-routed #5",
+            "none (the owner's interactive session; #800)",
             "worker main-red run 5",
             "worker leftover-worktree t/5-x",
             "worker ready #5 x",
@@ -3346,21 +3541,18 @@ mod tests {
             "worker ready #",
             "worker ready #5x",
             "worker ready #-5",
+            "worker ready #99999999999999999999",
             "worker #5",
             "qc #5",
             "Worker ready #5",
-            "design technical #5",
-            // #638's nearest misses: only `design product` is a Design: product record.
-            "design #5",
-            "design products #5",
-            "Design product #5",
-            "designproduct #5",
-            "design owner-route #5",
-            "design owner-routedx #5",
-            "worker owner",
-            "worker ready #99999999999999999999999",
+            // URLs of another repository or of no issue or PR.
+            "worker owner-comment https://github.com/other/jpdf3/issues/5",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/commit/5",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/issues/5x",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/issues/",
+            "worker owner-comment http://github.com/jacobdam/jpdf3/issues/5",
         ] {
-            assert_eq!(record_work(other), Work::Other, "{other}");
+            assert_eq!(work_target(not_work), None, "{not_work:?}");
         }
     }
 
@@ -3513,6 +3705,19 @@ mod tests {
         assert_eq!(
             log_line(t, &owner),
             "2026-11-24T06:00:00Z\t0\tworker owner-issue #5\t\t0123456789abcdef\n"
+        );
+        // A step 10 pick logs its numbers as a sixth field (ADR 0027); others keep five, so the
+        // repeat alarm's five-field match still reads an owner item's line.
+        let step10 = Ok(Decision {
+            brief: String::new(),
+            pick: Pick {
+                split: Some("queue=ops n=12 o=2 product=3 ops=1 exit-path=0".to_owned()),
+                ..pick("worker ready #820".to_owned(), "r", Vec::new())
+            },
+        });
+        assert_eq!(
+            log_line(t, &step10),
+            "2026-11-24T06:00:00Z\t0\tworker ready #820\t\t\tqueue=ops n=12 o=2 product=3 ops=1 exit-path=0\n"
         );
         // An error logs its exit code and no pick: the message stays on stderr only.
         assert_eq!(

@@ -21,6 +21,9 @@ pub const ORIGINS: [&str; 6] = ["owner", "review", "audit", "qc", "discovery", "
 /// Areas ADR 0011 §3 names; both must exist with `kind = "process"`.
 const REQUIRED_PROCESS: [&str; 2] = ["process", "records"];
 const AREAS_FILE: &str = "ops/areas.toml";
+/// Largest value of a `[capacity]` key (ADR 0027): the window counts work records of the last
+/// 7 days, about 40 a day at most, so 100 is far above any useful setting.
+pub const MAX_CAPACITY: u32 = 100;
 const FOLLOW_UP: &str = "Follow-up of: #";
 
 /// The live issue list command (test `live_command_flags` pins it).
@@ -87,6 +90,15 @@ pub struct Area {
 pub enum Kind {
     Product,
     Process,
+}
+
+/// The `[capacity]` table (ADR 0027 clause 1): step 10 gives `ops` of every `product + ops`
+/// picks to `Ops`, over the newest `window` work records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity {
+    pub product: u32,
+    pub ops: u32,
+    pub window: u32,
 }
 
 /// The report: stdout text and whether any problem was found.
@@ -323,8 +335,19 @@ struct Partial {
     paths: Option<Vec<String>>,
 }
 
+/// The areas of `ops/areas.toml` (its `[capacity]` table is checked and left out).
 pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
+    parse_config(text).map(|(areas, _)| areas)
+}
+
+/// The areas and the `[capacity]` table of `ops/areas.toml`; `None` when the file has no
+/// `[capacity]` table (the scheduler then fails, ADR 0027).
+pub fn parse_config(text: &str) -> Result<(Vec<Area>, Option<Capacity>), String> {
     let mut partials: Vec<Partial> = Vec::new();
+    // `Some(line)` once a `[capacity]` header is seen; `in_capacity` while its keys follow.
+    let mut capacity_at: Option<usize> = None;
+    let mut in_capacity = false;
+    let mut cap: [Option<u32>; 3] = [None; 3];
     let mut lines = (1usize..).zip(text.lines());
     while let Some((n, raw)) = lines.next() {
         let line = raw.trim();
@@ -332,6 +355,7 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             continue;
         }
         if line == "[[area]]" {
+            in_capacity = false;
             partials.push(Partial {
                 line: n,
                 ..Partial::default()
@@ -339,10 +363,34 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             continue;
         }
         let err = |m: &str| format!("line {n}: {m}");
+        if line == "[capacity]" {
+            if capacity_at.replace(n).is_some() {
+                return Err(err("[capacity] repeated"));
+            }
+            in_capacity = true;
+            continue;
+        }
         let (key, value) = line
             .split_once('=')
-            .ok_or_else(|| err("expected [[area]], a comment or key = value"))?;
+            .ok_or_else(|| err("expected [[area]], [capacity], a comment or key = value"))?;
         let (key, value) = (key.trim(), value.trim());
+        if in_capacity {
+            let slot = match key {
+                "product" => &mut cap[0],
+                "ops" => &mut cap[1],
+                "window" => &mut cap[2],
+                _ => return Err(err(&format!("unknown [capacity] key {key:?}"))),
+            };
+            let v = count(value).ok_or_else(|| {
+                err(&format!(
+                    "{key} must be a whole number from 1 to {MAX_CAPACITY}, without leading zeros"
+                ))
+            })?;
+            if slot.replace(v).is_some() {
+                return Err(err(&format!("{key} repeated")));
+            }
+            continue;
+        }
         let cur = partials
             .last_mut()
             .ok_or_else(|| err("a key before the first [[area]]"))?;
@@ -423,7 +471,37 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             return Err(format!("no area {req:?} with kind = \"process\""));
         }
     }
-    Ok(areas)
+    let capacity = match (capacity_at, cap) {
+        (None, _) => None,
+        (Some(_), [Some(product), Some(ops), Some(window)]) => {
+            // At most 2 × MAX_CAPACITY, so no overflow.
+            let share = product.saturating_add(ops);
+            if window.checked_rem(share) != Some(0) {
+                return Err(format!(
+                    "[capacity]: window {window} is not a multiple of product + ops ({share})"
+                ));
+            }
+            Some(Capacity {
+                product,
+                ops,
+                window,
+            })
+        }
+        (Some(at), _) => {
+            return Err(format!(
+                "[capacity] at line {at}: product, ops and window are all required"
+            ));
+        }
+    };
+    Ok((areas, capacity))
+}
+
+/// A `[capacity]` value: ASCII digits, no leading zero, from 1 to `MAX_CAPACITY`.
+fn count(s: &str) -> Option<u32> {
+    if s.is_empty() || s.len() > 3 || !s.bytes().all(|b| b.is_ascii_digit()) || s.starts_with('0') {
+        return None;
+    }
+    s.parse().ok().filter(|v| (1..=MAX_CAPACITY).contains(v))
 }
 
 /// The content of `"…"`: no `\`, `"` or control characters inside.
@@ -714,11 +792,82 @@ mod tests {
                     + &area("process", "product", r#"["ops/"]"#),
                 "no area \"process\"",
             ),
+            // The `[capacity]` table (ADR 0027): each key once, a whole number from 1 to 100
+            // without leading zeros, all three present, the window a multiple of the share.
+            (
+                cap("product = 3\nops = 1\nwindow = 12\n[capacity]\n"),
+                "[capacity] repeated",
+            ),
+            (cap("product = 3\nops = 1\n"), "all required"),
+            (
+                cap("product = 3\nops = 1\nwindow = 12\nwindow = 12\n"),
+                "window repeated",
+            ),
+            (
+                cap("product = 3\nops = 1\nwindow = 12\nlimit = 4\n"),
+                "unknown [capacity] key",
+            ),
+            (cap("product = 0\nops = 1\nwindow = 12\n"), "whole number"),
+            (cap("product = 03\nops = 1\nwindow = 12\n"), "whole number"),
+            (cap("product = 3\nops = 1\nwindow = 101\n"), "whole number"),
+            (cap("product = 3\nops = -1\nwindow = 12\n"), "whole number"),
+            (
+                cap("product = \"3\"\nops = 1\nwindow = 12\n"),
+                "whole number",
+            ),
+            (cap("product = 3\nops = 1\nwindow = 13\n"), "not a multiple"),
         ];
         for (text, want) in cases {
             let e = parse_areas(&text).expect_err(&text);
             assert!(e.contains(want), "{text:?}: {e:?} lacks {want:?}");
         }
+    }
+
+    /// `base()` with a `[capacity]` table holding `keys`, then one more area (so a key after
+    /// the table is read as the table's, and an `[[area]]` ends it).
+    fn cap(keys: &str) -> String {
+        format!(
+            "{}[capacity]\n{keys}{}",
+            base(),
+            area("x", "product", r#"["x/"]"#)
+        )
+    }
+
+    #[test]
+    fn capacity_table() {
+        // Read, and the areas around it unchanged.
+        let (areas, c) = parse_config(&cap("product = 3\nops = 1\nwindow = 12\n")).expect("parses");
+        assert_eq!(areas.len(), 3);
+        assert_eq!(
+            c,
+            Some(Capacity {
+                product: 3,
+                ops: 1,
+                window: 12
+            })
+        );
+        // The near misses of the bounds: 1 and 100 are accepted, and a window equal to the share.
+        let (_, c) = parse_config(&cap("product = 99\nops = 1\nwindow = 100\n")).expect("100");
+        assert_eq!(c.map(|c| c.window), Some(100));
+        let (_, c) = parse_config(&cap("ops = 1\nwindow = 2\nproduct = 1\n")).expect("any order");
+        assert_eq!(c.map(|c| (c.product, c.ops, c.window)), Some((1, 1, 2)));
+        // No table: `None`, which the scheduler refuses (specs/tooling/next-session.md).
+        let (_, c) = parse_config(&base()).expect("no table");
+        assert_eq!(c, None);
+        // The repository's own file has one.
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ops/areas.toml"),
+        )
+        .expect("ops/areas.toml");
+        let (_, c) = parse_config(&text).expect("ops/areas.toml parses");
+        assert_eq!(
+            c,
+            Some(Capacity {
+                product: 3,
+                ops: 1,
+                window: 12
+            })
+        );
     }
 
     #[test]

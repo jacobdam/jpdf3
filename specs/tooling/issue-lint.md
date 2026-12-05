@@ -47,6 +47,14 @@ paths = ["crates/jpdf-engine/", "tools/jpdf-cli/"]
   also no `,` or `]` (the parser splits arrays on them). Anything else (another table, an inline comment, an
   escape, a key outside a table, an unknown or repeated key, a missing key) is an error naming
   the line.
+- **`[capacity]`** (ADR 0027 clause 1, #807): at most one `[capacity]` header, after which
+  `key = <number>` lines up to the next `[[area]]` set its three keys, `product`, `ops` and
+  `window`, each exactly once, in any order. A value is ASCII digits without a leading zero,
+  from 1 to 100 (`MAX_CAPACITY`); a quoted, negative or zero value, an unknown or repeated key,
+  a second header or a missing key is an error, and so is a `window` that isn't a multiple of
+  `product + ops`. The table is optional to this parser (`parse_config` returns `None`
+  without it, and the lint itself doesn't need it); `cargo xtask next-session` requires it.
+  ADR 0027 task 5 (#808) adds the label checks.
 
 ### `cargo xtask issue-lint [--from DIR]`
 Read-only: it runs `git ls-files` and `gh issue list --state open --limit 1000 --json
