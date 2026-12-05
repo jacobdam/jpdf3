@@ -3,9 +3,10 @@
 Status: proposed (design issue #821; written in the owner's interactive session of 2026-12-05
 at the owner's request, which also asked for the issue and this PR). A design ADR merges 24
 hours after the latest of: its PR marked ready, its last `ai-review` success, the owner's last
-`/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5). Amends CLAUDE.md's read order,
-AUTOMATION.md §4, the layout of ops/TICK.md and ops/LESSONS.md, ADR 0011 §3 (where a pending
-lesson moves to) and the `Load:` lines of specs/tooling/next-session.md. Touches no protected
+`/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TICK.md §8 step 5). Amends
+CLAUDE.md's read order, AUTOMATION.md §4, the layout of ops/TICK.md and ops/LESSONS.md, ADR 0011
+§3 (where a pending lesson moves to) and the `Load:` lines of specs/tooling/next-session.md, and
+records an owner ruling on task size (Tasks). Touches no protected
 path: `ops/driver/driver.sh` keeps running `claude -p "$(cat ops/TICK.md)"`, and
 `ops/judge/records_only.py` matches only `ops/journal/` and `ops/lessons/pending/`, so new
 instruction files get the full CI that ops/TICK.md and ops/LESSONS.md get today.
@@ -59,7 +60,7 @@ Three more facts from the tree:
   obeys CLAUDE.md reads TICK a second time (it is already its prompt) plus 78 KB of reference
   (77,770 bytes). Retro 0003's 153 two-call idle sessions read none of them; whether the other
   118, or any working session, read AUTOMATION.md, PLAN.md or CONTRACT.md was not measured
-  (task 0).
+  (task 1's baseline).
 - **AUTOMATION §4 restates TICK §2.** Its opening block (3.7 KB) is a second copy of the pick
   order a–j, including its own wording of rule i's capacity split; two copies of one rule drift.
 - **TICK is a conflict point.** 67 commits; on 2026-12-05 the open worktrees under
@@ -91,12 +92,14 @@ the prompt, and would have skipped §1's `owner-todo` check (PR #538 R1.1, R1.2)
    file that mentions the rule points at it and does not restate it. (CLAUDE.md's rules for
    owner interactive sessions, such as filing an issue on the owner's behalf, are addressed to
    sessions that don't run TICK and are not in this invariant's scope.)
-3. **References name files, not section numbers.** A live reference to instruction text (the
-   core, `ops/tick/`, the lesson files) names the file (and a step inside it), e.g.
-   `ops/tick/review.md step 6`, never `TICK §4 step 6` or a bare `§4 step 6` standing for one.
-   A document's references to its own sections (AUTOMATION.md's `§6.1`, say) are not in scope. Steps inside a file are numbered append-only (a new step between 2 and 3
-   is 2a, as TICK already does), so a reference stays valid when the file grows. Rule letters
-   a–k stay as names; the core's index says which file holds each.
+3. **References to moved text name files, not section numbers.** The core keeps §0, §1 and §2
+   under those numbers, so references to them (`§2`, `TICK §0`, `ops/TICK.md §1`) stay valid as
+   they are, from any file. A live reference to a section that moves (§3 to §11) names the file
+   (and a step inside it), e.g. `ops/tick/review.md step 6`, never `TICK §4 step 6` or a bare
+   `§4 step 6` standing for one. Other documents' references to their own sections
+   (AUTOMATION.md's `§6.1`, say) are not in scope. Steps inside a file are numbered append-only
+   (a new step between 2 and 3 is 2a, as TICK already does), so a reference stays valid when
+   the file grows. Rule letters a–k stay as names; the core's index says which file holds each.
 
 Records written before the split keep their `TICK §N` references; ops/TICK.md carries a table
 mapping each former section to its new file, so they still resolve. Records are: `ops/journal/`,
@@ -141,7 +144,8 @@ command the judge calls (CONTRACT.md §2), the cases where it binds.
 ### Clause 2: stable references (brainstorm step 2)
 ops/TICK.md has 322 `§` signs on 279 lines. About 66 of them cite another document (ADR 0011
 §n, PLAN.md §8, AUTOMATION §n, a spec); the rest, about 250 (a rough count the pass makes
-exact), cite TICK's own sections. Before any text moves, one pass classifies each of those:
+exact), cite TICK's own sections. Those citing §0, §1 or §2 stay as they are (invariant 3).
+Before any text moves, one pass classifies each that cites §3 to §11:
 - **context:** the reader only needs to know the other rule exists ("the Planner readies it,
   §9"). It becomes a file reference in the new form and creates no reading duty.
 - **duty:** the reader's session must follow the referenced rule (the Planner filing a design
@@ -178,9 +182,12 @@ Who loads what:
   `§8 step 5` becomes `ops/tick/design-technical.md step 5`). Picks that name no section today
   get their session type's file added: `worker ready` and the other worker work picks
   `ops/tick/worker.md`; `worker own-pr` and `worker owner-routed` the file of the type of the PR
-  or issue they work (a design PR's `ops/tick/design-technical.md`, a worker issue's
-  `ops/tick/worker.md`). `worker design-window` keeps its design-technical file and `worker
-  owner-repeat` the core's rule a: a `worker` first line doesn't always mean a worker session.
+  or issue they work. A `design`-labeled PR is a Design: product PR when its linked issue is
+  labeled `design-product` or, with no linked issue, when it changes `docs/PRODUCT.md`
+  (`ops/tick/design-product.md`), else a design ADR PR (`ops/tick/design-technical.md`); a
+  worker issue's or PR's is `ops/tick/worker.md`. `worker design-window` keeps its
+  design-technical file and `worker owner-repeat` the core's rule a: a `worker` first line
+  doesn't always mean a worker session.
   The brief is the routing table; the core doesn't repeat it.
 - The one session with no brief, the broken-scheduler fallback (§2's "any other exit"), works
   rules a, b, c and f and fixes the scheduler "as a Worker". The core's fallback paragraph
@@ -212,9 +219,9 @@ needs them instead:
   skipped (retro 0003's lesson). The area files and fixed sets are read after the scheduler,
   from the brief's `Load:` list; the type files when the session opens the `ops/tick/` file
   whose first line is `Lessons: ops/lessons/<file>.md`, a line that counts like `Next:`.
-- **Between the two lesson tasks** nothing goes unread: task 4a, which re-sorts the entries,
-  has §1 read every `ops/lessons/*.md` file (the same entries as today's ops/LESSONS.md); task
-  4b narrows it to `all.md` plus what the brief and the `Lessons:` lines name.
+- Every type file whose session type has lessons of its own carries its `Lessons:` line:
+  review.md (`review`), record.md (`record`), planner.md (`planner`), retro.md (`retro`), and
+  both design files (`design`).
 - The area → lesson file mapping is a `lessons` key per `[[area]]` in ops/areas.toml (for
   example `syntax`: `["engine", "specs"]`; `ui-web`: `["apps"]`; `judge`: `["judge-ci",
   "tooling"]`), which `cargo xtask issue-lint` checks names existing files. `next-session` adds
@@ -235,20 +242,24 @@ needs them instead:
 ## Enforcement
 1. **types:** none; these are documents.
 2. **a lint or gate:** a check inside `cargo xtask ci` (xtask is not protected and CI already
-   runs it, so no `ops/proposals/` file), landing in task 3d once every live reference is
-   rewritten, failing on:
-   - a `TICK §N` or `TICK.md §N` reference in any tracked live file (every file that is not a
-     record as the invariant lists them; xtask sources and tests, specs, templates,
-     docs/PRINCIPLES.md, docs/PRODUCT.md and ops/QUEUE.md included);
+   runs it, so no `ops/proposals/` file), landing in task 2, after task 1 has rewritten every
+   live reference to a moved section, failing on:
+   - a `TICK §N` or `TICK.md §N` reference with N from 3 to 11 in any tracked live file (every
+     file that is not a record as the invariant lists them; xtask sources and tests, specs,
+     templates, docs/PRINCIPLES.md, docs/PRODUCT.md and ops/QUEUE.md included);
    - in an instruction file (ops/TICK.md, `ops/tick/`, `ops/lessons/` other than `pending/`), a
-     bare `§N`: one whose run (consecutive `§N` items joined by `,`, `and`, `or`, `'s`, as in
-     `PLAN.md §1 and §4` or `ADR 0012 §3's and §4's`) doesn't start with the name of another
-     document (ADR NNNN, PLAN, AUTOMATION, CONTRACT, CONSTITUTION or a file name). The
-     former-section table is exempt: it sits between `<!-- former-sections -->` and
-     `<!-- /former-sections -->` markers in the core;
+     bare `§N` with N from 3 to 11: one whose run (consecutive `§N` items joined by `,`, `and`,
+     `or`, `'s`, as in `PLAN.md §1 and §4` or `ADR 0012 §3's and §4's`) doesn't start with the
+     name of another document (ADR NNNN, PLAN, AUTOMATION, CONTRACT, CONSTITUTION or a file
+     name). A reference to another document that words break out of its run (`ADR 0011 §5's
+     area cycle, §6's`) is rewritten to name the document again (`…, ADR 0011 §6's`) by the task
+     that adds the lint. The former-section table is exempt: it sits between
+     `<!-- former-sections -->` and `<!-- /former-sections -->` markers in the core;
    - a string literal under `xtask/src/next_session.rs` or `xtask/src/next_session/` that starts
      with `ops/tick/` or `ops/lessons/`, a `Next:` or `Lessons:` path in `ops/tick/`, or a
      `lessons` name in ops/areas.toml, that names no file;
+   - a type file in the lint's table of `Lessons:` lines (the list in clause 4) without that
+     line, or with it anywhere but on its first line;
    - an `ops/tick/` or `ops/lessons/` file (other than `pending/`) that nothing reaches: no such
      literal, no `Next:` or `Lessons:` line, no `lessons` key and, for `all.md`, not §1 (an
      orphan no session reads).
@@ -259,16 +270,19 @@ needs them instead:
 4. **reviewer vigilance:** a new `docs/PRINCIPLES.md` entry, P17 (below), for PRs that touch the
    instruction files: a rule's placement is a review question. This PR also adds `ops/tick/` to
    the `Paths:` of P6, P7, P9, P10 and P16, the principles that list `ops/TICK.md`, so a PR on a
-   moved section keeps getting them in its brief from the first split onward.
+   moved section keeps getting them in its brief from the split onward.
 
 The lint can't tell a *duty* reference from a *context* one (clause 2), which is the
 classification that matters, so that one rests on review.
 
 ## Verification
-- **The move is a move.** For each split PR, the sorted non-blank lines of the new files plus
-  the remaining core equal those of ops/TICK.md before it, except for lines listed in the PR
-  body (the index, the former-section table, `Next:` lines, rewritten references). The PR body
-  shows the command and its empty diff.
+- **The move is a move.** For each task, the sorted non-blank lines of the files it creates
+  plus what remains of the file it splits (ops/TICK.md in task 1, ops/LESSONS.md in task 2)
+  equal those of the split file before the move, except for lines listed in the PR body (the
+  index, `Next:` and `Lessons:` lines, the fallback paragraph's file names, rewritten
+  references). Task 1 runs it on its split commit (d) against its reference-pass commit (c), so
+  the pass's own rewrites are not moves and count as non-move lines. The PR body shows the
+  command, its output and the non-move count (Tasks, owner ruling).
 - **The brief routes every pick.** `xtask/tests/next_session.rs` already pins the `Load:` list of
   each pick; its expectations change from `ops/TICK.md §N` to the files, and one new test holds
   a table from each pick fixture to the session type file its `Load:` list must contain (not
@@ -278,16 +292,16 @@ classification that matters, so that one rests on review.
   design-window` → design-technical.md, `worker owner-repeat` → the core's rule a, `worker
   own-pr` and `worker owner-routed` one row per type of PR or issue they can work, `planner …` →
   planner.md, `owner-feed` → owner-feed.md, and so on; `idle` → none.
-- **Cost moves.** The first retro after task 3c compares median tokens per session type with
-  task 0's baseline. Expected, as an estimate to be checked: an `idle` session's prompt drops
+- **Cost moves.** The first retro after task 1 compares median tokens per session type with
+  task 1's baseline. Expected, as an estimate to be checked: an `idle` session's prompt drops
   from about 142 KB to 26 KB, roughly half of its 169 k median; a worker's carries 35 KB instead
   of 142 KB until it reaches review.
 
 **What broken implementation still passes:**
 - a rule moved into a file that a session type needing it never loads (a *duty* misread as
   *context*). The move check, the lint and the tests all pass. It shows only as a session
-  breaking that rule. Two things narrow it: task 2 makes the classification a reviewed table
-  before anything moves, and the retro's log reading counts, per session type, sessions that
+  breaking that rule. Two things narrow it: task 1 makes the classification a reviewed table
+  in its PR body before anything moves, and the retro's log reading counts, per session type, sessions that
   posted an `ai-review` or a record without a Read of `review.md` or `record.md` (a skipped
   `Next:` line);
 - a reference to a TICK section written in words ("TICK's review section"), a bare `§N` in a
@@ -301,7 +315,8 @@ classification that matters, so that one rests on review.
   a pick kind with no row in the table;
 - a lesson entry in a file whose audience never meets it (a review lesson filed under
   planner.md): every file is reachable, so the orphan check passes; only the retro's curation
-  finds it.
+  finds it. Likewise a type file missing from the lint's `Lessons:` table (a new session type
+  with lessons but no row) passes.
 
 ## Issues in the group
 | Issue | Outcome | Why |
@@ -314,26 +329,29 @@ driver back-off after `idle`, the other half of the idle cost), ADR 0027 task 2 
 most recent large TICK edit).
 
 ## Tasks
-| # | Task (one issue, one PR, ≤ 1500 added lines) | Depends on |
-|---|---|---|
-| 0 | The baseline, by a session on the driver machine (`ops/logs/` is there, git-ignored, as retro 0003 read it): per session type, median tokens, API calls, and Reads of ops/TICK.md, AUTOMATION.md, PLAN.md, CONTRACT.md and ops/LESSONS.md over the last 7 days, committed as `ops/metrics/instruction-baseline.md` with the method and date range | #821 |
-| 1 | CLAUDE.md read order (clause 1); AUTOMATION.md §4's pick list replaced by a pointer, §4.1 checked under invariant 2; CONTRACT.md named in §3 and §4 for the cases it binds | #821 |
-| 2 | The reference pass (clause 2) inside ops/TICK.md: the classification table in the PR body; each *duty* rule moved to where all its readers will load it; each TICK-section reference rewritten to the target file name; the index of rule letters and the former-section table added | 0 |
-| 3a | Split out audit, retro, design-product and owner-feed (§6, §7, §10, §11, rules g, h, k): the files, their `Load:` strings and tests in `next-session` | 2 |
-| 3b | Split out design-technical and planner (§8, §9, rule j), with their `Load:` strings and tests | 3a |
-| 3c | Split out worker, review, record (§3, §4, §5, rules d, i, the M0 bootstrap block), the `Next:` chain and the fallback paragraph; the type files added to the picks that name none (clause 3); the routing test; the metrics report (Enforcement 3) | 3b |
-| 3d | Rewrite every live `TICK §N` reference outside ops/TICK.md and `ops/tick/` (xtask/src and xtask/tests, specs/, AUTOMATION.md, README.md, ops/LESSONS.md, ops/QUEUE.md and the Planner's text that writes its header, docs/PRINCIPLES.md text, docs/PRODUCT.md, the two templates), then the lint (Enforcement 2) without its lesson-file parts | 3c |
-| 4a | Re-sort ops/LESSONS.md into `ops/lessons/<audience>.md` (clause 4), LESSONS.md as the index; the pending-line format and its README; §1 reads every `ops/lessons/*.md` file for now | 3d |
-| 4b | `lessons` keys in ops/areas.toml, their issue-lint check, the lesson files in `next-session`'s `Load:` list (by area, and the fixed sets), the `Lessons:` lines of the `ops/tick/` files, §1 narrowed to `all.md`, ops/tick/retro.md's curation step, the lint's lesson-file parts (bare `§N`, `Lessons:` and `lessons` names, lesson orphans) | 4a |
+**Owner ruling on size** (the owner's interactive session of 2026-12-05): for this ADR's
+tasks, lines that a verified move adds don't count toward ops/TICK.md §0's 1500-added-line
+limit. A line is a verified move when the move check (Verification) shows it in the old text:
+the PR body gives the command and its output, and counts the added lines it leaves (the
+non-move lines), which must stay ≤ 1500. Everything else in §0's sizing rule is unchanged.
 
-The split is three PRs so each stays under the 1500-added-line limit (a move adds every line it
-moves) and each leaves a working tree: a session type whose text has moved loads its file; the
-rest still load ops/TICK.md sections, and references not yet rewritten resolve through the
-former-section table. The lint comes last (3d), after the references it forbids are gone, so
-no earlier task has to pass it. Task 0 comes first because of LESSONS' own rule: "a process
-change justified by a cost → measure the mechanism in the logs before writing the change." If
-task 0 shows working sessions already skip AUTOMATION and PLAN, task 1 still holds for
-correctness (CLAUDE.md shouldn't contradict TICK) but its savings line is dropped.
+| # | Task (one issue, one PR, ≤ 1500 non-move added lines) | Depends on |
+|---|---|---|
+| 1 | **The instruction split.** In this order, as separate commits: (a) the baseline, by a session on the driver machine (`ops/logs/` is there, git-ignored, as retro 0003 read it): per session type, median tokens, API calls, and Reads of ops/TICK.md, AUTOMATION.md, PLAN.md, CONTRACT.md and ops/LESSONS.md over the last 7 days, committed as `ops/metrics/instruction-baseline.md` with the method and date range; (b) CLAUDE.md's read order and AUTOMATION.md §4 (clause 1), CONTRACT.md named for the cases it binds; (c) the reference pass inside ops/TICK.md (clause 2), its classification table in the PR body, the index of rule letters and the former-section table; (d) the split (clause 3): the `ops/tick/` files, the `Next:` chain, the fallback paragraph, `next-session`'s `Load:` strings and the type files it adds, their tests and the routing test; (e) every remaining live reference to a moved section rewritten (xtask/src and xtask/tests, specs/, AUTOMATION.md, README.md, ops/LESSONS.md, ops/QUEUE.md and the Planner's text that writes its header, docs/PRINCIPLES.md text, docs/PRODUCT.md, the two templates). About 1,700 moved lines and 1,000 to 1,200 non-move lines | #821 |
+| 2 | **Lessons by audience and the checks.** Re-sort ops/LESSONS.md into `ops/lessons/<audience>.md` (clause 4), LESSONS.md as the index, bare runs in moved entries rewritten as they move; the pending-line format and its README; `lessons` keys in ops/areas.toml and their issue-lint check; the area files and fixed sets in `next-session`'s `Load:` list; the `Lessons:` lines; §1 reading `all.md`; ops/tick/retro.md's curation step; the lint (Enforcement 2), with the other-document references it misreads rewritten; the metrics report (Enforcement 3). About 470 moved lines and 1,100 to 1,300 non-move lines | 1 |
+
+Task 1 is one PR so no session ever runs on half a split: until it merges every session reads
+today's TICK, and after it every moved section is reached through a brief or a `Next:` line,
+with every live reference already rewritten. The baseline is its first commit because of
+LESSONS' own rule: "a process change justified by a cost → measure the mechanism in the logs
+before writing the change." If it shows working sessions already skip AUTOMATION and PLAN,
+clause 1 still holds for correctness (CLAUDE.md shouldn't contradict TICK) but its savings
+line is dropped. Task 2's lessons move and the narrowing of §1 land together, so no lesson
+file goes unread in between; the lint comes last, after the references it forbids are gone,
+so task 1 doesn't have to pass it. Both tasks run in the strict lane (CLAUDE.md,
+`ops/areas.toml`, the review rules and rule a are on its list). Their estimates are rough; a
+task whose non-move lines would pass 1500 splits by §0 as usual (task 1 at its commit
+boundaries).
 
 ## What reviewers check against
 New entry P17 in docs/PRINCIPLES.md, added by this PR and quoted in full:
@@ -345,30 +363,33 @@ New entry P17 in docs/PRINCIPLES.md, added by this PR and quoted in full:
 >   its pick, and a reference a required file names for the case at hand; everything else is
 >   reference. A rule a session type must follow is stated once, in a file that type loads (the
 >   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
->   files point at it and never restate it. A live reference to instruction text (the core,
->   `ops/tick/`, the lesson files) names the file and step, never a TICK section number or a
->   bare `§N` standing for one; a document's references to its own sections are out of scope.
->   Records (journals, pending lessons, retros, audits, numbered ADRs, `ops/proposals/`) keep
->   theirs and resolve through the core's table of former sections.
+>   files point at it and never restate it. The core keeps §0, §1 and §2 under those numbers;
+>   a live reference to a section that moved (TICK §3 to §11) names the file and step, never
+>   the TICK section number or a bare `§N` standing for one. Other documents' references to
+>   their own sections are out of scope. Records (journals, pending lessons, retros, audits,
+>   numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
+>   sections.
 > - **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
 > - **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
->   of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/`, the former-section
->   table aside; every `ops/tick/` and `ops/lessons/` literal in `next-session`, every `Next:`
->   and `Lessons:` path and every `lessons` name is an existing file; no `ops/tick/` or
->   `ops/lessons/` file is unreachable; ADR 0028 tasks 3d and 4b); `xtask/tests/next_session.rs`
+>   of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/` outside `pending/`,
+>   N from 3 to 11 in both, the former-section table aside; every `ops/tick/` and
+>   `ops/lessons/` literal in `next-session`, every `Next:` and `Lessons:` path and every
+>   `lessons` name is an existing file; each type file with lessons of its own has its
+>   `Lessons:` line first; no `ops/tick/` file, and no `ops/lessons/` file outside `pending/`,
+>   is unreachable; ADR 0028 task 2); `xtask/tests/next_session.rs`
 >   (each pick's `Load:` list contains its session type's file, by a table of pick fixtures);
 >   `cargo xtask metrics` reports instruction bytes and median tokens per session type for the
 >   retro. Whether a moved rule's readers load it is reviewer vigilance.
 > - **Reviewers check:** a new or moved rule is in a file every session type that must follow it
 >   loads (the PR names the types); no rule is restated in a second file; a new session type has
->   its own file, a `Load:` line and a row in the routing test's table; a new `area:` has a
->   `lessons` key.
+>   its own file, a `Load:` line, a row in the routing test's table and, with lessons of its
+>   own, a row in the lint's `Lessons:` table; a new `area:` has a `lessons` key.
 > - **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `ops/LESSONS.md`, `CLAUDE.md`,
 >   `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`, `xtask/src/next_session/`,
 >   `xtask/tests/next_session.rs`, `xtask/src/issue_lint.rs`, `xtask/src/metrics.rs`,
 >   `xtask/src/instructions.rs`, `docs/adr/_TEMPLATE-design.md`.
 
-`xtask/src/instructions.rs` is the lint's module, which task 3d creates.
+`xtask/src/instructions.rs` is the lint's module, which task 2 creates.
 
 ## Requirements on future callers
 - A retro or design ADR that adds a rule names the session types that must follow it and puts
