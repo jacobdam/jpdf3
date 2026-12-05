@@ -64,7 +64,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
     | 11 | j | `planner`, `planner new-issues` (ADR 0015), `idle` |
 
   - then a blank line and the brief: a `Rule:` line (the TICK letter, or `step 6`, which has
-    none, and why this item was picked), a `Load:` list (the commands and files to read, one per line, `- ` first), and a
+    none, and why this item was picked), a `Load:` list (the commands and files to read, one per line, `- ` first; with the session
+    type file that *Session type files* below names), and a
     `Notes:` list when there is something to note (each open agent PR on the owner's `/hold`
     and each one on an `owner/` branch, which step 3 doesn't pick; an active judge alarm;
     worktrees whose branch's PR is merged or closed, which can be removed; a due audit or
@@ -840,6 +841,32 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   table, which is required here. `issues.json`: `body` a string, `milestone` null or an object with a
   string `title`, `createdAt` a string in the form `YYYY-MM-DDTHH:MM:SSZ` (on every issue). Unix seconds (`now.txt`, the alarm file after trimming whitespace, the log,
   the tags) are digits only, within the years 1970–9999 (`cargo xtask metrics`' rule).
+
+## Session type files (ADR 0028 clause 3)
+Every pick but `idle` names the `ops/tick/` file of the session it starts in its `Load:` list,
+after the pick's other lines (no list reordered). ops/TICK.md, the prompt, is never listed;
+`owner-repeat` names its rule a there (`ops/TICK.md §2 rule a`).
+- `ops/tick/worker.md`: `worker ready`, `main-red`, `scheduler-bug`, `crash-security`, `flaky`,
+  `nightly`, `leftover-worktree`.
+- By the PR or issue worked: `worker own-pr`, `worker owner-routed` for a PR, and `worker
+  owner-comment` on a review of an open PR in `prs.json` (a review of any other PR: worker.md).
+  A PR labeled `design` whose linked open issue is labeled `design-product` gets
+  `ops/tick/design-product.md` and `ops/tick/design-technical.md step 5` (its merge window);
+  one whose linked open issue isn't, `ops/tick/design-technical.md`; one with no linked open
+  issue, both design files (the scheduler reads no PR's changed files). Any other PR,
+  worker.md. A route issue (`owner-routed #N`) by its pick's first word: `design`
+  design-product.md, `design-technical` design-technical.md, `worker` worker.md.
+- `ops/tick/design-technical.md`: both step 6 picks; a `needs-design` PR whose linked issue is
+  labeled `design-product`, or that links none, also gets design-product.md (its step 6 hands
+  the PR back there). `worker design-window` gets `ops/tick/design-technical.md step 5` and
+  `ops/tick/record.md`: it reads one step, not the file down to its `Next:` line.
+- `ops/tick/design-product.md`: `design product v1` and `design product #N`; `#N` (a later
+  change to `docs/PRODUCT.md`) also gets `ops/tick/design-technical.md step 5`.
+- `ops/tick/planner.md` and `ops/tick/design-technical.md step 5` (the Planner files and closes
+  a design ADR's tasks by it): `planner`, `planner due`, `planner new-issues`.
+- `ops/tick/audit.md` and `ops/tick/planner.md step 2` (the audit's issue rules apply it):
+  `audit due`. `ops/tick/retro.md`: `retro due`. `ops/tick/owner-feed.md (the owner feed
+  session)`: `owner-feed`.
 
 ## Persistence
 The session copies the first line into its journal entry as
