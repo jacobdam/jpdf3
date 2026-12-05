@@ -8,6 +8,7 @@ mod ci_linux;
 mod ci_macos;
 mod dashboard;
 mod fuzz;
+mod instructions;
 mod issue_lint;
 mod limits;
 mod macos;
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
-     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] \
+     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] | check-instructions \
      | fuzz [--short] [--seconds N] [--target NAME] \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
@@ -270,6 +271,8 @@ fn main() -> ExitCode {
             };
             ExitCode::from(protected_tests::run(Path::new("."), &opts))
         }
+        // specs/tooling/check-instructions.md (ADR 0028 Enforcement 2); also a `ci linux` step.
+        (Some("check-instructions"), None) => instructions::run(Path::new(".")),
         (Some("check-specs"), _) => {
             let known = match args.len() {
                 1 => true,

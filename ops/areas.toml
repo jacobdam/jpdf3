@@ -175,6 +175,7 @@ paths = [
   "xtask/src/metrics.rs",
   "xtask/src/dashboard.rs",
   "xtask/src/issue_lint.rs",
+  "xtask/src/instructions.rs",
   "xtask/tests/next_session.rs",
   "xtask/tests/metrics.rs",
   "xtask/tests/issue_lint.rs",
@@ -185,6 +186,7 @@ paths = [
   "specs/tooling/dashboard.md",
   "specs/tooling/design-technical.md",
   "specs/tooling/issue-lint.md",
+  "specs/tooling/check-instructions.md",
 ]
 
 # Session records: journal entries and pending lesson files (ADR 0011 §3). The pending
