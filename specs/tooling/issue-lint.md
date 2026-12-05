@@ -53,14 +53,18 @@ paths = ["crates/jpdf-engine/", "tools/jpdf-cli/"]
   from 1 to 100 (`MAX_CAPACITY`); a quoted, negative or zero value, an unknown or repeated key,
   a second header or a missing key is an error, and so is a `window` that isn't a multiple of
   `product + ops`. The table is optional to this parser (`parse_config` returns `None`
-  without it, and the lint itself doesn't need it); `cargo xtask next-session` requires it.
-  ADR 0027 task 5 (#808) adds the label checks.
+  without it); `cargo xtask next-session` requires it, so the lint reports a missing table as
+  a problem (below).
 
 ### `cargo xtask issue-lint [--from DIR]`
-Read-only: it runs `git ls-files` and `gh issue list --state open --limit 1000 --json
-number,labels,body` and writes nothing. `--from DIR` reads `DIR/areas.toml`, `DIR/tree.txt`
-(one tracked path per line; the live run reads `git ls-files -z`, so paths are not C-quoted,
-and a tracked path holding a line break is exit 2) and `DIR/issues.json` instead, for tests.
+Read-only: it runs `git ls-files`, `gh issue list --state open --limit 1000 --json
+number,labels,body,milestone` and `gh api repos/jacobdam/jpdf3/milestones?state=open&per_page=100`
+(the open milestones, ADR 0027 task 5, #808) and writes nothing. `--from DIR` reads
+`DIR/areas.toml`, `DIR/tree.txt` (one tracked path per line; the live run reads `git ls-files
+-z`, so paths are not C-quoted, and a tracked path holding a line break is exit 2),
+`DIR/issues.json` and `DIR/milestones.json` instead, for tests. The *current milestone* is the
+open milestone titled `M<digits>` with the smallest number, as `cargo xtask next-session`
+reads it (none when no title has that form).
 
 For each open issue, in number order, it reports one stdout line per problem,
 `#<n>: <problem>`:
@@ -82,8 +86,22 @@ For each open issue, in number order, it reports one stdout line per problem,
   one parent; malformed lines are reported on their own and not counted here);
 - `Follow-up of: itself` when `N` is the issue's own number.
 
-Then one area-file line per listed path that covers no tracked file, `ops/areas.toml: path
-<p> of area <a> matches no tracked file`, and a summary line on stdout:
+Then ADR 0027's label rules (task 5, #808), label names matched exactly, in this order:
+- `both security and ops-security`;
+- `both sev: and ops-sev: labels` (any label starting `sev:` and any starting `ops-sev:`);
+- `ops-security with <k> ops-sev: labels` when `<k>` isn't 1;
+- `ops-sev: label without ops-security`;
+- for an issue whose milestone is `Ops` (exact title): `in Ops with <k> of ops-tier:1,
+  ops-tier:2, ops-tier:3, ops-security` when `<k>` isn't 1;
+- for an issue labeled `exit-path`: `exit-path outside the current milestone <M>` when its
+  milestone isn't the current one (none included), `exit-path with no current milestone` when
+  there is none, and `exit-path on a process-area issue` when it has an `area:` label of a
+  `process` area. Only the Planner sets the label (ADR 0027 clause 3); the lint reports a
+  misplaced one for the Planner or the audit to remove.
+
+Then `ops/areas.toml: no [capacity] table (ADR 0027 clause 1; cargo xtask next-session needs
+it)` when the table is missing, one area-file line per listed path that covers no tracked file,
+`ops/areas.toml: path <p> of area <a> matches no tracked file`, and a summary line on stdout:
 `issue-lint: <p> problem(s) in <k> of <t> open issues` (area-file problems add to `<p>`; `<k>`
 counts issues only) or `issue-lint: <t> open issues, no problems`.
 
@@ -92,7 +110,9 @@ Exit codes:
 - 1: at least one problem (listed above);
 - 2: the lint could not run: an unknown argument, an unreadable or invalid `ops/areas.toml`,
   a failed `git` or `gh` command, JSON that isn't a list of objects with a number `number`, a
-  `labels` list of objects with a string `name` and a string `body`, an empty issue list or
+  `labels` list of objects with a string `name`, a string `body` and a `milestone` that is null
+  or an object with a string `title`, a milestone list that isn't a list of objects with a
+  string `title`, a missing `milestones.json` under `--from`, an empty issue list or
   tree (nothing would be checked), or a list of exactly 1000 issues (`--limit`; the list may
   be cut off).
 
@@ -155,4 +175,13 @@ One `git ls-files` and one `gh` call; the check itself is linear in the input.
 ## Tests
 `xtask/tests/issue_lint.rs` (`--from` fixtures built in the test, near misses beside each
 case) and unit tests in `xtask/src/issue_lint.rs` for the area-file parser and the live
-command's flags.
+commands' flags. ADR 0027's rules (#808): both tracks (and one track each, the near miss); an
+`ops-security` issue with 0 and 2 `ops-sev:` labels and an `ops-sev:` label without it (and
+exactly one, and a label that only looks like one); an `Ops` issue with 0, 2 and a wrong-case
+or wrong-number tier, each of the three tiers alone, and the same labels outside `Ops`;
+`exit-path` in M1 (passes), M2, no milestone, on a process issue, both at once, a lookalike
+label, no current milestone, and M9 current beside M10 (number, not text, order); the missing
+`[capacity]` table reported and a malformed one exit 2; malformed `milestone` fields and
+milestone lists, and a missing `milestones.json`, exit 2. What still passes broken: a wrong
+`area:` or tier that is one well-formed label (only the audit's reading catches it, ADR 0027
+Verification).
