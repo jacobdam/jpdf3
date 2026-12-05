@@ -92,15 +92,19 @@ impl<'a> XrefDocument<'a> {
             // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
             // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
             // stream resolve to null. Merge its entries here once streams are read (#78).
-            // ISO 32000-2 §7.5.6, §7.3.7 (#861, ADR 0022 point 5): the newest trailer with an
-            // `/Encrypt` key decides. A lone `null` there is an unencrypted document from that
-            // revision on, so older trailers' `/Encrypt` are not read, as qpdf, mutool and
-            // pdfinfo read it; a trailer without the key leaves it to the older ones.
+            // A lenient read (CONSTITUTION 17; #861, ADR 0022 point 5): the newest trailer with
+            // an `/Encrypt` key decides. A lone `null` there, in a trailer whose own `/Root` is
+            // a reference, is an unencrypted document from that revision on, so older
+            // trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
+            // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null
+            // is no entry and so leaves the answer to the older trailers, as a trailer without
+            // the key does here. Without its own `/Root` the engines split, so it decides
+            // nothing.
             if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
                 if section_trailer.get(b"Encrypt").is_some() {
                     return Err(SyntaxError::Unsupported("encrypted documents"));
                 }
-                encrypt_decided = true;
+                encrypt_decided = matches!(section_trailer.get(b"Root"), Some(Object::Ref(_)));
             }
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it.
@@ -1427,8 +1431,9 @@ mod tests {
     /// #559 item 15, #861: the newest trailer of the `/Prev` chain with an `/Encrypt` key
     /// decides. A non-null value there is unsupported; a trailer without the key leaves it to
     /// the older trailers, since an update can't show that the older revisions' objects are not
-    /// encrypted; a lone `/Encrypt null` makes the document unencrypted, and older trailers'
-    /// `/Encrypt` are not read (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
+    /// encrypted; a lone `/Encrypt null` in a trailer whose own `/Root` is a reference makes the
+    /// document unencrypted, and older trailers' `/Encrypt` are not read; without that `/Root`
+    /// it decides nothing (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
     /// once its section has parsed and passed the overlap check, so an error met first (a limit,
     /// a malformed or overlapping section) is the answer instead.
     #[test]
@@ -1453,18 +1458,31 @@ mod tests {
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
         let data = updated(
             "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
-            "/Size 2 /Encrypt null",
+            "/Size 2 /Root 1 0 R /Encrypt null",
         );
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        // A null in a trailer whose own /Root is absent, null or not a reference decides
+        // nothing (the engines split), so the older /Encrypt is refused.
+        for root in ["", "/Root null", "/Root (x)", "/Root 1"] {
+            let data = updated(
+                "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
+                &format!("/Size 2 {root} /Encrypt null"),
+            );
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                encrypted,
+                "{root}"
+            );
+        }
         // Three-section chains, oldest first, one row per shape of each trailer's /Encrypt:
         // absent (`-`), a lone null (`N`), a reference (`E`), a duplicate key (`NN`: null twice,
         // `EN`: a reference, then null), another key's null (`X`: `/EncryptX null`, `Y`:
         // `/X null`). `ok` or `enc` is the answer.
         let shape = |s: &str| match s {
             "-" => "/Size 1",
-            "N" => "/Size 1 /Encrypt null",
+            "N" => "/Size 1 /Root 1 0 R /Encrypt null",
             "E" => "/Size 1 /Encrypt 9 0 R",
-            "NN" => "/Size 1 /Encrypt null /Encrypt null",
+            "NN" => "/Size 1 /Root 1 0 R /Encrypt null /Encrypt null",
             "EN" => "/Size 1 /Encrypt 9 0 R /Encrypt null",
             "X" => "/Size 1 /EncryptX null",
             _ => "/Size 1 /X null",
@@ -1486,10 +1504,36 @@ mod tests {
         }
         // After a newer /Encrypt null, an older trailer with /Encrypt is still parsed and
         // checked: its malformed /Prev is the answer.
-        let data = chain(&["/Size 1 /Encrypt 9 0 R /Prev (x)", "/Size 1 /Encrypt null"]);
+        let data = chain(&[
+            "/Size 1 /Encrypt 9 0 R /Prev (x)",
+            "/Size 1 /Root 1 0 R /Encrypt null",
+        ]);
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
             Err(malformed("/Prev is not an integer", 9))
+        );
+        // And the chain limits still count it (S1.4): two one-entry sections parse at a limit
+        // of 2 sections and 2 entries, and each limit at 1 is refused.
+        let data = chain(&[
+            "/Size 1 /Encrypt 9 0 R",
+            "/Size 1 /Root 1 0 R /Encrypt null",
+        ]);
+        let with = |sections, entries| {
+            let limits = Limits {
+                max_xref_sections: sections,
+                max_xref_entries: entries,
+                ..Limits::default()
+            };
+            XrefDocument::parse(&data, &limits).map(|_| ())
+        };
+        assert_eq!(with(2, 2), Ok(()));
+        assert_eq!(
+            with(1, 2),
+            Err(SyntaxError::LimitExceeded("cross-reference sections"))
+        );
+        assert_eq!(
+            with(2, 1),
+            Err(SyntaxError::LimitExceeded("cross-reference entries"))
         );
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());

@@ -127,8 +127,9 @@ majority, which also keeps the view of a readable cross-reference that serves th
    non-`null` `/Encrypt` in any trailer the chain or the scan finds is
    `Unsupported("encrypted documents")` (#559 item 15). Reading `/Encrypt null` as absent is a
    change from main, where it is refused today (#558 item 1). Amended 2026-12-05 (#861): ADR
-   0022 point 5 now decides which trailer counts, the newest with an `/Encrypt` key, so a newer
-   trailer's `/Encrypt null` makes an older one's `/Encrypt` unread.
+   0022 point 5 now decides which trailer counts, the newest with an `/Encrypt` key (in the
+   scan, the last in file order first), so a newer trailer's lone `/Encrypt null`, in a
+   trailer whose own `/Root` is a reference, leaves an older one's `/Encrypt` unread.
 4. **The scan.** At most once per open: a repair of a repair never runs.
    - It finds `N G obj` headers, parses each object it finds once and continues after the
      object's end (stream data skipped by #571's rule), so a header inside an object that
