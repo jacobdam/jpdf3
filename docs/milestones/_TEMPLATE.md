@@ -1,6 +1,6 @@
 # Milestone Mn: pre-close checklist
 
-<!-- Written by the Planner session that runs ops/TICK.md §9 step 4's checklist, in its
+<!-- Written by the Planner session that runs ops/tick/planner.md step 4's checklist, in its
 Planner PR. Every item links its evidence (a run, a file or directory at the judged commit, a
 command, an issue or PR). Write only what is true when the PR merges: the tag is pushed later,
 by the close stage, so say where it goes, not that it exists. -->

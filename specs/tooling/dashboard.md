@@ -14,7 +14,7 @@ history (a shallow checkout without credentials):
 1. **Snapshot** (run by a session, with `gh` and `git`):
    `cargo xtask dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE]`
    writes one JSON file, default `ops/metrics/dashboard.json`, which is committed. The retro
-   refreshes it in its weekly part (ops/TICK.md §7 step 5), so it is at most about a week old; its `generated`
+   refreshes it in its weekly part (ops/tick/retro.md step 5), so it is at most about a week old; its `generated`
    field says when it was taken.
 2. **Page** (built by `cargo xtask ci linux`): the web app's Vite build has a second entry,
    `apps/web/dashboard/index.html` (React + MUI, `apps/web/src/dashboard/`), so the page gets
@@ -79,7 +79,7 @@ every file but the index must exist. Live runs don't save their inputs.
 - `sessions`: `"index"` or `"missing"`.
 - `journal_entries`: sessions per task. The index has no task column, so this counts, per
   merged PR, the session journal files its squash commit added (`ops/journal/YYYY-MM-DD/*.md`,
-  one per session since retro 0002, ops/TICK.md §5: each session records into its work PR).
+  one per session since retro 0002, ops/tick/record.md: each session records into its work PR).
   Commits whose subject doesn't end in `(#N)` and the older per-day `ops/journal/YYYY-MM-DD.md`
   files don't count. Only commits on or before `--until` count, from the earliest twelve-week
   Monday on: `prs` (commits with at least one entry), `median`, `max` (`null` with none) and
@@ -90,7 +90,7 @@ every file but the index must exist. Live runs don't save their inputs.
   order `M<n>` by number, then the others by title: `title`, `open`, `closed`, `closed_28d`
   (closed issues whose `closedAt` day is in the 28 days ending at `--until`) and `forecast`: with
   `open` > 0 and `closed_28d` > 0, `--until` plus ⌈open × 28 / closed_28d⌉ days (the trailing
-  4-week rate, ops/TICK.md §7 step 5); else `null` (nothing open, or no closures in 28 days:
+  4-week rate, ops/tick/retro.md step 5); else `null` (nothing open, or no closures in 28 days:
   `open` and `closed_28d` tell which; the page shows `done` for `open` = 0,
   `no closures in 4 weeks` for `closed_28d` = 0, and `missing` for a `null` forecast with
   both above 0, the past-9999-12-31 case). Issues without a milestone are left out.

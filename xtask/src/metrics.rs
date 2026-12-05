@@ -19,7 +19,7 @@ pub const MAX_JOB_READS: usize = 100;
 /// The conversation comments `gh pr list --json comments` returns per PR (its GraphQL query
 /// asks for `comments(first: 100)` and doesn't paginate them).
 pub const COMMENT_LIMIT: usize = 100;
-/// Default period when no retro record exists (TICK §2 h: a retro every 7 days).
+/// Default period when no retro record exists (rule h (ops/tick/retro.md): a retro every 7 days).
 const DEFAULT_DAYS: i64 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -421,7 +421,7 @@ pub(crate) fn parse_list(text: &str, what: &str) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Reviews (TICK §4, ADR 0010)
+// Reviews (ops/tick/review.md, ADR 0010)
 
 const SEVERITIES: [&str; 4] = ["blocker", "major", "minor", "nit"];
 
@@ -430,7 +430,7 @@ pub(crate) struct Review {
     pr: u64,
     pub(crate) rounds: u64,
     final_check: bool,
-    /// A design final check ran (ops/TICK.md §8 output 3), counted apart from `final_check`.
+    /// A design final check ran (ops/tick/design-technical.md output 3), counted apart from `final_check`.
     design_final_check: bool,
     /// Findings by severity (index into SEVERITIES) for the subagent (R) and second reviewer (S).
     r: [u64; 4],
@@ -461,10 +461,10 @@ fn header(body: &str) -> Option<Header> {
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let k = digits.parse().ok()?;
     let after = rest.get(digits.len()..).unwrap_or_default();
-    // TICK §4 step 6: the final check is round 5.
+    // ops/tick/review.md step 6: the final check is round 5.
     let final_check = k == 5 && after.starts_with(" (final check)");
-    // TICK §8 output 3: `round K (design final check)`, K as §4 counts. A design session runs
-    // only after round 4 (§4 step 6), so its check is round 5 or later.
+    // ops/tick/design-technical.md output 3: `round K (design final check)`, K as ops/tick/review.md counts. A design
+    // session runs only after round 4 (ops/tick/review.md step 6), so its check is round 5 or later.
     let design_final_check = k >= 5 && after.starts_with(" (design final check)");
     Some(Header::Review {
         k,
@@ -2251,7 +2251,7 @@ mod tests {
     #[test]
     fn design_final_checks_count_apart_from_final_checks() {
         let one = |body: &str| review_of(1, &[comment(body)]).unwrap();
-        // TICK §8 output 3's header, at round 5 (escalated without a final check) and later.
+        // ops/tick/design-technical.md output 3's header, at round 5 (escalated without a final check) and later.
         for k in [5, 6, 12] {
             let r = one(&format!(
                 "🤖 jpdf-agent **AI review, round {k} (design final check)** of x\nR{k}.1 [nit] n"

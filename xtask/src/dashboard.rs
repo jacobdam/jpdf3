@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 /// Weeks on the page (about one quarter).
 pub const WEEKS: i64 = 12;
-/// The forecast's trailing window (ops/TICK.md §7 step 5: the trailing 4-week rate).
+/// The forecast's trailing window (ops/tick/retro.md step 5: the trailing 4-week rate).
 pub const RATE_DAYS: i64 = 28;
 /// Nightly runs listed (about 28 weeks of daily nightlies, newest first).
 pub const NIGHTLY_LIMIT: usize = 200;
@@ -275,7 +275,7 @@ fn judge_history(inp: &Inputs, weeks: &[(i64, i64)]) -> Result<Option<Vec<JudgeW
     Ok(Some(out))
 }
 
-/// `ops/journal/YYYY-MM-DD/<name>.md`: one session's entry (ops/TICK.md §5).
+/// `ops/journal/YYYY-MM-DD/<name>.md`: one session's entry (ops/tick/record.md).
 fn is_session_entry(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("ops/journal/") else {
         return false;

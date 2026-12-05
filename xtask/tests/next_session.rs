@@ -816,7 +816,7 @@ fn base_is_planner_with_notes() {
     assert_eq!(
         out,
         "planner\n\nRule: j (nothing applies and no Session: planner record is dated today): the Planner\n\
-         Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8\n\
+         Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8\n- ops/tick/design-technical.md step 5\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n\
          - work mix: not measured (0 of the 20 work records it needs)\n"
     );
@@ -1005,7 +1005,7 @@ fn step11_reruns_the_planner_for_an_issue_filed_after_its_run() {
         out,
         "planner new-issues\n\nRule: j (nothing applies, the Planner ran 1 of at most 3 times today, \
          and these issues are new since its newest run: #702, #703): the Planner again, ADR 0015\n\
-         Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8\n\
+         Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8\n- ops/tick/design-technical.md step 5\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n\
          - work mix: not measured (0 of the 20 work records it needs)\n"
     );
@@ -4011,7 +4011,7 @@ fn step8_planner_due_on_an_unplanned_milestone() {
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
         "planner due\n\nRule: j (the Planner is due: ops/QUEUE.md on origin/main doesn't plan the current milestone M0)\n\
-         Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8\n\
+         Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8\n- ops/tick/design-technical.md step 5\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n\
          - work mix: not measured (0 of the 20 work records it needs)\n"
     );
@@ -4139,7 +4139,7 @@ fn log_without_product() -> (&'static str, Option<String>) {
     ("main-log.txt", Some(log.replace(line, "")))
 }
 
-/// Step 8, after the Planner (#249, ops/TICK.md §10): Design: product. `docs/PRODUCT.md`
+/// Step 8, after the Planner (#249, ops/tick/design-product.md): Design: product. `docs/PRODUCT.md`
 /// missing on origin/main → `design product v1`; else the lowest workable `ready`
 /// `design-product` issue; neither while an open agent PR links an open `design-product` issue.
 #[test]
@@ -4150,7 +4150,7 @@ fn step8_design_product() {
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
         "design product v1\n\nRule: k (Design: product is due: docs/PRODUCT.md is not on origin/main)\n\
-         Load:\n- ops/TICK.md §10\n- PLAN.md §1, §4\n- specs/journeys/\n\
+         Load:\n- ops/tick/design-product.md\n- PLAN.md §1, §4\n- specs/journeys/\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n"
     );
     // The newest commit touching the path decides: deleted → missing, re-added or changed →
@@ -4231,7 +4231,7 @@ fn step8_design_product() {
     assert!(
         out.starts_with(
             "design product #901\n\nRule: k (Design: product is due: a ready design-product issue)\n\
-             Load:\n- gh issue view 901 --comments\n- ops/TICK.md §10\n- docs/PRODUCT.md\n- PLAN.md §1, §4\n- specs/journeys/\n"
+             Load:\n- gh issue view 901 --comments\n- ops/tick/design-product.md\n- docs/PRODUCT.md\n- PLAN.md §1, §4\n- specs/journeys/\n"
         ),
         "{out}"
     );
@@ -4310,7 +4310,7 @@ fn step8_design_product() {
     assert!(
         out.starts_with(
             "design product v1 #921\n\nRule: k (Design: product is due: docs/PRODUCT.md is not on origin/main)\n\
-             Load:\n- gh issue view 921 --comments\n- ops/TICK.md §10\n- PLAN.md §1, §4\n- specs/journeys/\n"
+             Load:\n- gh issue view 921 --comments\n- ops/tick/design-product.md\n- PLAN.md §1, §4\n- specs/journeys/\n"
         ),
         "{out}"
     );
@@ -4620,10 +4620,10 @@ fn step6_needs_design_pr() {
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8(o.stdout).unwrap();
     let brief = "design-technical needs-design #320\n\n\
-        Rule: step 6 (a PR escalated to design, ops/TICK.md §4 step 6: one design output, §8)\n\
+        Rule: step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, ops/tick/design-technical.md)\n\
         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n\
         - gh pr list --state all --search '\"Closes #321\" in:body'\n\
-        - ops/TICK.md §8\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
+        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
         - docs/adr/_TEMPLATE-design.md\n- docs/adr/0010-review-rounds-converge.md\n\
         - docs/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
     assert!(out.starts_with(brief), "{out}");
@@ -4745,9 +4745,9 @@ fn step6_ready_design_issue() {
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8(o.stdout).unwrap();
     let brief = "design-technical design-issue #650\n\n\
-        Rule: step 6 (a ready design issue: an ADR or principle, or one owner question, ops/TICK.md §8)\n\
+        Rule: step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)\n\
         Load:\n- gh issue view 650 --comments\n\
-        - ops/TICK.md §8\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
+        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
         - docs/adr/_TEMPLATE-design.md\n- docs/adr/0010-review-rounds-converge.md\n\
         - docs/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
     assert!(out.starts_with(brief), "{out}");
@@ -4924,7 +4924,7 @@ fn work_mix_70_percent_of_the_last_20() {
         out,
         format!(
             "planner due\n\nRule: j (the Planner is due: the work mix is below 70%: 13 of the last 20 work records on milestone work)\n\
-             Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8\n\
+             Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8\n- ops/tick/design-technical.md step 5\n\
              Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n{BREACH_NOTE}"
         )
     );
@@ -5721,7 +5721,7 @@ fn with_pr(p: &str) -> (&'static str, Option<String>) {
 fn step3_design_window() {
     let base_pr = design_pr(320, EARLY, &reviewed(EARLY), &[]);
     let ready_none = design_ready(&[(320, &[])]);
-    // Its issue carries `owner-todo` while the window runs (TICK §8 step 5): that doesn't stop it.
+    // Its issue carries `owner-todo` while the window runs (ops/tick/design-technical.md step 5): that doesn't stop it.
     let issue_todo = plus(
         "issues.json",
         &[issue(321, "adr", &["design", "owner-todo"])],
@@ -5772,16 +5772,16 @@ fn step3_design_window() {
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
         "worker design-window #320\n\nRule: c (own design PR past its 24-hour window, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)\n\
-         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/TICK.md §8 step 5\n\
+         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/tick/design-technical.md step 5\n- ops/tick/record.md\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n"
     );
     // Without a `Closes` link the brief has no issue line.
     let unlinked = base_pr.replace("Closes #321", "ADR");
     let o = run_with(&[with_pr(&unlinked), ready_none.clone()]).unwrap();
     assert!(
-        String::from_utf8(o.stdout)
-            .unwrap()
-            .contains("Load:\n- gh pr view 320 --comments\n- ops/TICK.md §8 step 5\n")
+        String::from_utf8(o.stdout).unwrap().contains(
+            "Load:\n- gh pr view 320 --comments\n- ops/tick/design-technical.md step 5\n- ops/tick/record.md\n"
+        )
     );
 
     // Each start time, the latest, at exactly 24 hours (picked) and one second less (not).
@@ -6140,7 +6140,7 @@ fn step3_design_window_malformed_inputs_exit_1() {
 }
 
 // #373: an `ai-review` success counts from the triage comment its `targetUrl` names, when that
-// is a triage comment on the same PR, so a success re-posted on a record-only update (TICK §4
+// is a triage comment on the same PR, so a success re-posted on a record-only update (ops/tick/review.md
 // "after the last check") keeps the window's start.
 const TRIAGE_URL: &str = "https://github.com/jacobdam/jpdf3/pull/320#issuecomment-9";
 
@@ -6359,7 +6359,7 @@ fn step3_design_window_starts_at_the_linked_triage() {
 }
 
 // #372: a design PR that fails in its window (a conflict, a missing review) is the first term's,
-// though its issue carries `owner-todo`: that label is the window's own (TICK §8 step 5).
+// though its issue carries `owner-todo`: that label is the window's own (ops/tick/design-technical.md step 5).
 #[test]
 fn step3_design_pr_failing_in_its_window() {
     let ready_none = design_ready(&[(320, &[])]);
@@ -6401,7 +6401,7 @@ fn step3_design_pr_failing_in_its_window() {
             assert_eq!(on(p, &["design", "owner-todo", l]), "planner", "{l} {p}");
             assert_eq!(on(p, &["design", l]), "planner", "{l} alone {p}");
         }
-        // A draft (a design question, TICK §8 output 4, or an escalation): `owner-todo` is the
+        // A draft (a design question, ops/tick/design-technical.md output 4, or an escalation): `owner-todo` is the
         // owner's turn there, so it stops it.
         let draft = p.replace(r#""isDraft":false"#, r#""isDraft":true"#);
         assert_eq!(
@@ -6503,7 +6503,7 @@ fn step3_design_window_owner_approve() {
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
         "worker design-window #320\n\nRule: c (own design PR approved by the owner's /approve, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)\n\
-         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/TICK.md §8 step 5\n\
+         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/tick/design-technical.md step 5\n- ops/tick/record.md\n\
          Notes:\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n"
     );
     // Forms that count: any ASCII case, text after whitespace, a second line.
@@ -6763,7 +6763,7 @@ fn step3_design_window_owner_approve() {
         ]),
         owner_pick
     );
-    // A failing PR (R2.1): its approval is rule a's (pending, ops/TICK.md §8 step 5), and once
+    // A failing PR (R2.1): its approval is rule a's (pending, ops/tick/design-technical.md step 5), and once
     // the same reviewed head is green again it counts, so step 3 picks the PR by it.
     let conflict = set_mergeable(&fresh, r#""CONFLICTING""#);
     let on_conflict = |more: Vec<(&'static str, Option<String>)>| {
@@ -8815,7 +8815,7 @@ fn step1_owner_feed_quiet_period_and_trickle_bound() {
     );
     assert!(
         out.contains(&format!(
-            "Load:\n- {a}\n- {b}\n- ops/TICK.md §11 (the owner feed session)\n"
+            "Load:\n- {a}\n- {b}\n- ops/tick/owner-feed.md (the owner feed session)\n"
         )),
         "{out}"
     );
@@ -8853,7 +8853,7 @@ fn step1_owner_feed_quiet_period_and_trickle_bound() {
     // The Rule line.
     assert_eq!(
         pick_and_rule(&[two(1800, 600)]).1,
-        "Rule: a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)"
+        "Rule: a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; ops/tick/owner-feed.md)"
     );
 }
 
@@ -9140,8 +9140,8 @@ fn step8_close_term_brief() {
         out.lines().take(7).collect::<Vec<_>>().join("\n"),
         "planner due\n\n\
          Rule: j (the Planner is due: the current milestone M0 has no open issue and no close notice, \
-         and #301 closed at 2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n\
-         Load:\n- ops/TICK.md §9\n- ops/QUEUE.md\n- PLAN.md §8"
+         and #301 closed at 2026-11-24T05:30:00Z, after the newest Planner record (ops/tick/planner.md step 4))\n\
+         Load:\n- ops/tick/planner.md\n- ops/QUEUE.md\n- PLAN.md §8"
     );
     assert!(out.contains("- docs/milestones/_TEMPLATE.md\n"), "{out}");
 }
@@ -9176,7 +9176,7 @@ fn step8_close_term_a_nightly_finished_or_the_record_merged() {
         )])]),
         "idle"
     );
-    // The milestone's record on main (TICK §9 step 4, case 3: file the notice).
+    // The milestone's record on main (ops/tick/planner.md step 4, case 3: file the notice).
     let t = NOW - 30 * 60;
     let doc = |p: &str| log_with(&[commit(106, t, "Planner (#5)", &[("A", p)])]);
     assert_eq!(close_pick(&[doc("docs/milestones/m0.md")]), "planner due");
@@ -9573,7 +9573,7 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
-             2026-11-24T05:30:00Z, after the newest Planner record (TICK §9 step 4))\n"
+             2026-11-24T05:30:00Z, after the newest Planner record (ops/tick/planner.md step 4))\n"
         ),
         "{out}"
     );
@@ -9590,7 +9590,7 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
     assert!(
         out.contains(
             "Rule: j (the Planner is due: the owner's /approve of 2026-11-24T05:30:00Z on close \
-             notice #900 counts, after the newest Planner record (TICK §9 step 4))\n"
+             notice #900 counts, after the newest Planner record (ops/tick/planner.md step 4))\n"
         ),
         "{out}"
     );
@@ -9826,4 +9826,440 @@ fn step8_close_term_newest_record_commit() {
     let (covered, after) = (NOW - 2 * HOUR, NOW - 30 * 60);
     assert_eq!(close_pick(&[doc(after, covered)]), "planner due");
     assert_eq!(close_pick(&[doc(covered, covered - 60)]), "idle");
+}
+
+/// The brief's `Load:` entries: the lines after `Load:` up to `Notes:` or the end, without
+/// their `- ` prefix.
+fn load_lines(out: &str) -> Vec<&str> {
+    out.lines()
+        .skip_while(|l| *l != "Load:")
+        .skip(1)
+        .take_while(|l| !l.is_empty() && *l != "Notes:")
+        .filter_map(|l| l.strip_prefix("- "))
+        .collect()
+}
+
+/// ADR 0028 Verification, *the brief routes every pick*: each pick's `Load:` list names its
+/// session type file (with the suffix the scheduler adds, where it adds one); `idle` names
+/// none.
+#[test]
+fn every_pick_loads_its_session_type_file() {
+    const WORKER: &str = "ops/tick/worker.md";
+    const TECH: &str = "ops/tick/design-technical.md";
+    const PRODUCT: &str = "ops/tick/design-product.md";
+    const PLANNER: &str = "ops/tick/planner.md";
+    let merged = pr(299, "MERGED", "Closes #298", "t/298-x", &[], "[]");
+    let prs = |p: String| set("prs.json", format!("[{p}]"));
+    let issues = |i: String| plus("issues.json", &[i]);
+    // A failing `design` PR #341 linking `body`'s issue, if any.
+    let design341 = |body: &str| pr(341, "OPEN", body, "t/342-a", &["design"], "[]");
+    let review = |n: u64| format!("https://github.com/jacobdam/jpdf3/pull/{n}#pullrequestreview-9");
+    let review_feed = |n: u64| feed_plus(&[feed_comment("review", &review(n), FLOOR)]);
+    let routed_feed = feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]);
+    let route = |l: &[&str]| {
+        works(&[work(
+            52,
+            Some("jacobdam"),
+            &format!("{TAG} work\n\nOwner instruction: {ROUTED}\n"),
+            l,
+        )])
+    };
+    let routed_pr = |l: &[&str], body: &str| {
+        set(
+            "prs.json",
+            format!(
+                "[{},{merged}]",
+                route_line(&pr(340, "OPEN", body, "t/301-y", l, "[]"), ROUTED)
+            ),
+        )
+    };
+    let today = set(
+        "records.txt",
+        records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")]),
+    );
+    // The repeated pick (#680): a review body on PR #551, logged twice with its state.
+    let x = "https://github.com/jacobdam/jpdf3/pull/551#pullrequestreview-7249177002";
+    let repeat: Changes = vec![
+        feed_plus(&[feed_comment("review", x, "2026-11-29T02:02:56Z")]),
+        issues(issue(510, "memory", &["bug"])),
+        plus(
+            "prs.json",
+            &[pr(
+                551,
+                "OPEN",
+                &format!("Closes #510\n\nOwner comment: {x}"),
+                "t/510-mem",
+                &[],
+                "[]",
+            )],
+        ),
+    ];
+    let first = String::from_utf8(run_with(&repeat).unwrap().stdout).unwrap();
+    let s = item_state(&first).expect("a state note");
+    let line = format!("worker owner-comment {x}");
+    let mut repeat = repeat;
+    repeat.push(set(
+        "picks.tsv",
+        format!(
+            "{}{}",
+            log_pick("2026-11-29T03:28:00Z", &line, &s),
+            log_pick("2026-11-29T03:38:00Z", &line, &s)
+        ),
+    ));
+
+    // (fixture, first line, the type files its Load list holds)
+    let rows: Vec<(Changes, String, &[&str])> = vec![
+        (
+            vec![issues(ready(700, "M0", &[], ""))],
+            "worker ready #700".into(),
+            &[WORKER],
+        ),
+        (
+            vec![set(
+                "runs.json",
+                format!("[{}]", run_entry(20, "completed", "failure", "push")),
+            )],
+            "worker main-red run 20".into(),
+            &[WORKER],
+        ),
+        // A Planner PR, by its title (R1.1 and R2.1 of PR #826).
+        (
+            vec![prs(pr(341, "OPEN", "", "t/planner", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-11-24: ready M1's issues","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[PLANNER],
+        ),
+        // A PR that closes nothing and isn't a Planner PR (a rule b fix or revert, a records
+        // PR) is a worker's; so is one with a near-miss title.
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]"))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner: revert #340","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-1x-05: plan","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-12-05 retry","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026/12/05: plan","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]").replacen(
+                "{",
+                r#"{"title":"Planner 2026-12-05","#,
+                1,
+            ))],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "x", &[])),
+            ],
+            "worker own-pr #341".into(),
+            &[WORKER],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "Audit 0009: x", &["audit"])),
+            ],
+            "worker own-pr #341".into(),
+            &["ops/tick/audit.md"],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "Retro 0009: x", &["retro"])),
+            ],
+            "worker own-pr #341".into(),
+            &["ops/tick/retro.md"],
+        ),
+        (
+            vec![
+                prs(design341("Closes #342")),
+                issues(issue(342, "x", &["design-product"])),
+            ],
+            "worker own-pr #341".into(),
+            &[PRODUCT, "ops/tick/design-technical.md step 5"],
+        ),
+        (
+            vec![
+                prs(design341("Closes #342")),
+                issues(issue(342, "x", &["design"])),
+            ],
+            "worker own-pr #341".into(),
+            &[TECH],
+        ),
+        (
+            vec![prs(design341(""))],
+            "worker own-pr #341".into(),
+            &[TECH, PRODUCT],
+        ),
+        (
+            vec![issues(issue(600, "f", &["flaky"]))],
+            "worker flaky #600".into(),
+            &[WORKER],
+        ),
+        (
+            vec![issues(full_issue(
+                610,
+                "nightly: x",
+                &["bug"],
+                NIGHTLY_BODY,
+                "null",
+            ))],
+            "worker nightly #610".into(),
+            &[WORKER],
+        ),
+        (
+            vec![issues(issue(500, "x", &["crash"]))],
+            "worker crash-security #500".into(),
+            &[WORKER],
+        ),
+        (
+            vec![set(
+                "worktrees.txt",
+                "worktree /w/e\nHEAD f\nbranch refs/heads/t/9-z\n".to_owned(),
+            )],
+            "worker leftover-worktree t/9-z".into(),
+            &[WORKER],
+        ),
+        (
+            vec![issues(issue(400, "next-session: x", &["bug"]))],
+            "worker scheduler-bug #400".into(),
+            &[WORKER],
+        ),
+        (
+            vec![set(
+                "main-log.txt",
+                [
+                    commit(103, RETRO_T, "Retro", &[("A", "docs/retros/0001.md")]),
+                    commit(
+                        101,
+                        ROOT_T,
+                        "Add plan",
+                        &[("A", "PLAN.md"), ("A", "docs/PRODUCT.md")],
+                    ),
+                ]
+                .concat(),
+            )],
+            "audit due".into(),
+            &["ops/tick/audit.md", "ops/tick/planner.md step 2"],
+        ),
+        (
+            vec![set("tags.txt", format!("m1 {}\n", RETRO_T + 1))],
+            "retro due".into(),
+            &["ops/tick/retro.md"],
+        ),
+        (
+            vec![
+                plus(
+                    "prs.json",
+                    &[pr(
+                        320,
+                        "OPEN",
+                        "Closes #321",
+                        "t/321-a",
+                        &["needs-design"],
+                        "[]",
+                    )],
+                ),
+                issues(issue(321, "x", &[])),
+            ],
+            "design-technical needs-design #320".into(),
+            &[TECH],
+        ),
+        (
+            vec![
+                plus(
+                    "prs.json",
+                    &[pr(
+                        320,
+                        "OPEN",
+                        "Closes #321",
+                        "t/321-a",
+                        &["needs-design"],
+                        "[]",
+                    )],
+                ),
+                issues(issue(321, "x", &["design-product"])),
+            ],
+            "design-technical needs-design #320".into(),
+            &[TECH, PRODUCT],
+        ),
+        (
+            vec![plus(
+                "prs.json",
+                &[pr(320, "OPEN", "", "t/321-a", &["needs-design"], "[]")],
+            )],
+            "design-technical needs-design #320".into(),
+            &[TECH, PRODUCT],
+        ),
+        (
+            vec![issues(issue(650, "d", &["design", "ready"]))],
+            "design-technical design-issue #650".into(),
+            &[TECH],
+        ),
+        (
+            vec![issues(ready(800, "M3", &["design-product"], ""))],
+            "design product #800".into(),
+            &[PRODUCT, "ops/tick/design-technical.md step 5"],
+        ),
+        (
+            vec![
+                with_pr(&design_pr(320, EARLY, &reviewed(EARLY), &[])),
+                design_ready(&[(320, &[])]),
+                issues(issue(321, "adr", &["design", "owner-todo"])),
+            ],
+            "worker design-window #320".into(),
+            &["ops/tick/design-technical.md step 5", "ops/tick/record.md"],
+        ),
+        (
+            vec![feed_plus(&[feed_issue(250)])],
+            "owner-feed".into(),
+            &["ops/tick/owner-feed.md (the owner feed session)"],
+        ),
+        // A review body on a PR not in the list, on a plain PR, and on design PRs.
+        (
+            vec![review_feed(41)],
+            format!("worker owner-comment {}", review(41)),
+            &[WORKER],
+        ),
+        (
+            vec![review_feed(300)],
+            format!("worker owner-comment {}", review(300)),
+            &[WORKER],
+        ),
+        (
+            vec![
+                review_feed(341),
+                prs(design341("Closes #342")),
+                issues(issue(342, "x", &["design-product"])),
+            ],
+            format!("worker owner-comment {}", review(341)),
+            &[PRODUCT],
+        ),
+        (
+            vec![
+                review_feed(341),
+                prs(design341("Closes #342")),
+                issues(issue(342, "x", &["design"])),
+            ],
+            format!("worker owner-comment {}", review(341)),
+            &[TECH],
+        ),
+        // Route issues by their labels (routes::kind), and routed PRs by their type.
+        (
+            vec![routed_feed.clone(), route(&["owner-work"])],
+            "worker owner-routed #52".into(),
+            &[WORKER],
+        ),
+        (
+            vec![routed_feed.clone(), route(&["owner-work", "design"])],
+            "design-technical owner-routed #52".into(),
+            &[TECH],
+        ),
+        (
+            vec![
+                routed_feed.clone(),
+                route(&["owner-work", "design-product", "design"]),
+            ],
+            "design owner-routed #52".into(),
+            &[PRODUCT, "ops/tick/design-technical.md step 5"],
+        ),
+        (
+            vec![routed_feed.clone(), routed_pr(&[], "Closes #301")],
+            "worker owner-routed #340".into(),
+            &[WORKER],
+        ),
+        (
+            vec![
+                routed_feed.clone(),
+                routed_pr(&["design"], "Closes #342"),
+                issues(issue(342, "x", &["design"])),
+            ],
+            "worker owner-routed #340".into(),
+            &[TECH],
+        ),
+        (
+            repeat,
+            format!("worker owner-repeat {x}"),
+            &["ops/TICK.md §2 rule a (a repeated pick)"],
+        ),
+        (
+            vec![],
+            "planner".into(),
+            &[PLANNER, "ops/tick/design-technical.md step 5"],
+        ),
+        (
+            vec![("queue.md", None)],
+            "planner due".into(),
+            &[PLANNER, "ops/tick/design-technical.md step 5"],
+        ),
+        (
+            vec![
+                today.clone(),
+                issues(filed(702, &[], M0, "2026-11-24T05:01:00Z")),
+            ],
+            "planner new-issues".into(),
+            &[PLANNER, "ops/tick/design-technical.md step 5"],
+        ),
+        (vec![today], "idle".into(), &[]),
+    ];
+    for (changes, want, files) in rows {
+        let o = run_with(&changes).unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{want}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert_eq!(out.lines().next(), Some(want.as_str()), "{out}");
+        let load = load_lines(&out);
+        for f in files {
+            assert!(load.contains(f), "{want}: no `- {f}` in Load:\n{out}");
+        }
+        // idle, and owner-repeat (the core's rule a alone, R1.7 of PR #826): no type file.
+        if !files.iter().any(|f| f.starts_with("ops/tick/")) {
+            assert!(
+                !load.iter().any(|l| l.starts_with("ops/tick/")),
+                "{want}: a type file in Load:\n{out}"
+            );
+        }
+    }
 }

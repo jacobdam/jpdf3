@@ -1,4 +1,4 @@
-# QUEUE: the Planner's plan for the current milestone (ops/TICK.md §9, ADR 0011 §1)
+# QUEUE: the Planner's plan for the current milestone (ops/tick/planner.md, ADR 0011 §1)
 
 Milestone: M1
 Planned: 2026-12-05 (owner-requested Planner run at 09:20Z, the first after ADR 0027)
@@ -106,7 +106,7 @@ ones filed before 02:11Z. #427 (`ops-tier:2`) was already ready.
   error enums. CLAUDE.md is the owner's to change: this run added `owner-todo` with the
   question (reword the convention, or adopt `thiserror` after its admission).
 - #700 to #703 and #705 (`stall`, `Ops`, `ops-tier:1`): retro 0004's diagnoses, no fix scope
-  (TICK §7 step 2). Each needs a fix decided before it can be worked. TICK §7 step 2 files
+  (ops/tick/retro.md step 2). Each needs a fix decided before it can be worked. ops/tick/retro.md step 2 files
   them without `ready` and with no skip label, so ADR 0027's success check 2 (an unready
   tiered issue with its dependencies closed) counts each one; that clash predates this run.
 - `owner-todo` in `Ops`, the owner's turn: #263 (`ops-sev:high`, edited review bodies in the

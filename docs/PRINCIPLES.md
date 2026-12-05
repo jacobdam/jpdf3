@@ -6,8 +6,8 @@ CONSTITUTION's rules apply everywhere and are not repeated here; `ops/LESSONS.md
 the agent works, not the product.
 
 **Who reads it.** A Worker loads the entries whose `Paths:` cover the files it changes. The
-reviewer brief (ops/TICK.md §4) holds the entries whose `Paths:` match a file in the diff. A
-Design: technical session (ops/TICK.md §8) loads all of them, and adds or changes entries only
+reviewer brief (ops/tick/review.md) holds the entries whose `Paths:` match a file in the diff. A
+Design: technical session (ops/tick/design-technical.md) loads all of them, and adds or changes entries only
 through a design ADR (`docs/adr/_TEMPLATE-design.md`), never in a Worker PR. Until `area:`
 labels exist (ADR 0011 §4, #246), `Paths:` is how an entry is matched to a change: each item
 is a git `:(glob)` pathspec from the repository root (`**` crosses directories), and a path
@@ -124,7 +124,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 
 ## P6. The Planner gates `ready`, at most three times a UTC day (the close term aside), and reruns only for a new issue
 - **Invariant:** agent sessions add `ready` only in a Planner session, except for the design
-  and product queues (`design` plus `ready`, `design-product` plus `ready`, ops/TICK.md §9's
+  and product queues (`design` plus `ready`, `design-product` plus `ready`, ops/tick/planner.md's
   opening). `cargo xtask next-session` picks the Planner only while fewer than 3 distinct
   journal files dated today (UTC) hold a `- Session: planner…` record, and on a day that
   already has one, only at step 11 (nothing before it applies) and only when an issue is
@@ -134,7 +134,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   end of the minute in the newest such record's file name (`HHMM-`; a name without a valid
   time reads as the end of its day). One exception, outside the cap: step 8's close term
   (#526, owner issue #508), while the current milestone has no open issue, picks the Planner
-  once for each close event (TICK §9 step 4) that no Planner record's minute start follows,
+  once for each close event (ops/tick/planner.md step 4) that no Planner record's minute start follows,
   however many Planner runs the day already had.
 - **Decided in:** ADR 0015 (amending ADR 0011 §1's once-a-day bound); the dependency term by
   owner issue #478; the close term's exception by #526 (owner issue #508).
@@ -241,15 +241,15 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   elsewhere naming the issue and the milestone, which a tagged `jacobdam` marker
   `🤖 jpdf-agent Owner pick: <Mn> (<URL>)` on the issue points to; the marker counts only once
   the Planner has read the linked comment and found it so, and statements are ordered by the
-  owner comment's `created_at`, never the marker's. No §9 step 2 move takes a pick out; ADR
+  owner comment's `created_at`, never the marker's. No ops/tick/planner.md step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
   numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
   request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
 - **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
   ADR 0027 clause 6.
-- **Enforced by:** the Planner's ops/TICK.md §9 step 2 on every run (ADR 0019 task 1); the
-  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
+- **Enforced by:** the Planner's ops/tick/planner.md step 2 on every run (ADR 0019 task 1); the
+  audit's list of strict-list `Ops` issues (ops/tick/audit.md) and the weekly retro's `Ops` count (ops/tick/retro.md step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
 - **Reviewers check:** a TICK passage that files issues or moves them between milestones keeps
   clause 1's terms and adds none without an ADR; it doesn't file a strict-list follow-up in a
@@ -462,7 +462,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** `cargo xtask next-session` (the split, the queues, rule d, the work mix,
   the pick log's numbers; ADR 0027 task 4) and `cargo xtask issue-lint` (the label sets, task
   5); the weekly retro's check of the pick log; the tier, the track and level, and the exit
-  path are reviewer vigilance and the audit's (§6).
+  path are reviewer vigilance and the audit's (ops/tick/audit.md).
 - **Reviewers check:** a scheduler change keeps the split's numbers in `[capacity]` and
   nowhere else, and classes every work record kind as clause 2 says; a filing or moving
   passage gives an `Ops` issue one clause 4 label and puts a threat on the track of the check
@@ -482,9 +482,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   reference. A rule a session type must follow is stated once, in a file that type loads (the
   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
   files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
-  b, c, e and f under those numbers; a live reference to a section that moved (TICK §3 to
-  §11) or to a moved §2 rule (d, g, h, i, j, k) names the file and step, never the TICK
-  section number or a bare `§N` standing for one. Other documents' references to
+  b, c, d, e, f and i under those numbers (ADR 0028 clause 2 kept rules d and i there: other
+  session types apply them); a live reference to a section that moved (the former §3 to §11,
+  now in `ops/tick/`) or to a moved §2 rule (g, h, j, k) names the file and step, never the
+  TICK section number or a bare `§N` standing for one. Other documents' references to
   their own sections are out of scope. Records (journals, pending lessons, retros, audits,
   numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
   sections.

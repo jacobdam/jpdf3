@@ -1,11 +1,18 @@
 # CLAUDE.md — jpdf
 
-Read, in order:
-1. [CONSTITUTION.md](CONSTITUTION.md): the non-negotiable rules (protected).
-2. [ops/TICK.md](ops/TICK.md): what to do in this session (one task per session).
-3. [AUTOMATION.md](AUTOMATION.md): how the autonomous system works.
-4. [PLAN.md](PLAN.md): scope, architecture, milestones.
-5. [ops/judge/CONTRACT.md](ops/judge/CONTRACT.md): what the judge expects from `jpdf-cli` and `cargo xtask`.
+Always read [CONSTITUTION.md](CONSTITUTION.md): the non-negotiable rules (protected).
+
+**Autonomous session** (started by ops/driver/driver.sh): your prompt is
+[ops/TICK.md](ops/TICK.md); don't read it again. It and the brief of `cargo xtask next-session`
+say what else to read. Read nothing else up front.
+
+**Owner interactive session:** read what the task needs. Reference, not required reading:
+- [ops/TICK.md](ops/TICK.md) and `ops/tick/`: what an autonomous session does, by session type.
+- [AUTOMATION.md](AUTOMATION.md): how the autonomous system works.
+- [PLAN.md](PLAN.md): scope, architecture, milestones.
+- [ops/judge/CONTRACT.md](ops/judge/CONTRACT.md): what the judge expects from `jpdf-cli` and
+  `cargo xtask`.
+- [ops/LESSONS.md](ops/LESSONS.md): lessons earlier sessions learned; read the entries for what you touch.
 
 ## Conventions
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml` to an exact stable version.

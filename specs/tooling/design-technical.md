@@ -12,13 +12,13 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
 
 - **Labels.** `design`: an issue queued for a design session (or a design ADR PR). `needs-design`:
   an agent PR over ADR 0010's review cap, escalated to design.
-- **Escalation** (ops/TICK.md §4 step 6, ADR 0011 §5). Where step 6 sent a PR to the owner (the
+- **Escalation** (ops/tick/review.md step 6, ADR 0011 §5). Where step 6 sent a PR to the owner (the
   final check reported anything, or the post-cap diff was over 100 lines or added a file), the
   PR goes to draft with `ai-review` failure and gets `needs-design`, then its issue gets a
   `🤖 jpdf-agent escalated to design: PR #N` comment with the ledger (that order, so a session
   that dies midway leaves a PR the next design session resumes). If the issue already has such a
   comment naming another PR, or a `Designed in: #<n>` line, the owner gets it as before
-  (`blocked`, `owner-todo`, both ledgers). TICK §4 step 6 carries the state table.
+  (`blocked`, `owner-todo`, both ledgers). ops/tick/review.md step 6 carries the state table.
 - **Picking** (ops/TICK.md §2): the scheduler's step 6, after steps 1–5 (so rules d and e come
   first) and ahead of 7, 8, 10 and 11, prints `design-technical needs-design #N` for the
   lowest-numbered open agent PR labeled `needs-design` where neither it nor its issue carries
@@ -26,7 +26,7 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
   `design-technical design-issue #N` for the lowest-numbered open issue labeled `design` and
   `ready` without those labels and not linked by an open agent PR. Step 3 no longer picks a
   `needs-design` PR (its `ai-review` failure is on purpose).
-- **The session** (ops/TICK.md §8): loads the issue group, ledgers, area code and ADRs,
+- **The session** (ops/tick/design-technical.md): loads the issue group, ledgers, area code and ADRs,
   `docs/PRINCIPLES.md` and the template; picks exactly one output: 1 split (only lines already
   reviewed), 2 ADR or principle (a design PR closing a design issue, tasks with `Designed in:` and
   `Depends on:`), 3 ruling (never on a blocker, CONSTITUTION, `sev:high`+ security, or an already
@@ -40,7 +40,7 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
 - **Design PR merge** (ADR 0011 §7): after `ai-review` success, `owner-todo`; a later session's
   §1 (the `worker design-window #N` pick) files the ADR's tasks and then enables auto-merge
   (#478; when the owner merges with GitHub's buttons instead, the Planner files them, and a
-  `design` PR closed unmerged gets its filed tasks closed, ops/TICK.md §8 step 5, §9 step 1b)
+  `design` PR closed unmerged gets its filed tasks closed, ops/tick/design-technical.md step 5, ops/tick/planner.md step 1b)
   once 24 hours have passed since the
   latest of: marked ready, last `ai-review` success, the owner's last `/release`; and no `/hold`
   after the last `/release`. A push to a `design` PR turns auto-merge off first and restarts the
@@ -52,7 +52,7 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
   check against, requirements on future callers, consequences.
 - **Principles:** `docs/PRINCIPLES.md`, first entries P1–P3 from ADR 0008, ADR 0004 and
   CONSTITUTION 11 / ADR 0005, each with its invariant, ADR, enforcement, reviewer checks and
-  `Paths:` (git glob pathspecs). The reviewer brief (ops/TICK.md §4) holds the entries whose
+  `Paths:` (git glob pathspecs). The reviewer brief (ops/tick/review.md) holds the entries whose
   paths match the diff. It also lists the concerns with no principle yet (#236, #223).
 
 ## Persistence
@@ -71,7 +71,7 @@ bound counts the comment, so deleting it gives the issue its design step back (o
 ## Limits
 Bounds (ADR 0011 §1 "every loop has a counter and a final state"):
 - One design escalation per escalated issue: the `escalated to design:` comment and the
-  `Designed in:` line. A chain has at most two design PRs (ops/TICK.md §8 step 6).
+  `Designed in:` line. A chain has at most two design PRs (ops/tick/design-technical.md step 6).
 - Outputs 1 and 3: exactly one final check; its size limit is the post-cap rule's (≤ 100 added
   lines, no new file), the same boundary as ADR 0010.
 - Output 4 ends the loop at the owner; no review runs until an owner comment.
@@ -101,5 +101,5 @@ Not applicable.
 
 ## Tests
 Process text: no automated test in this part. Part 2 (#275) adds `--from` fixtures for step 6 and
-its near misses (xtask/tests/next_session.rs, `step6_*`). The first escalation is checked by hand against the state table in ops/TICK.md
-§4 step 6.
+its near misses (xtask/tests/next_session.rs, `step6_*`). The first escalation is checked by hand against the state table in ops/tick/review.md
+step 6.

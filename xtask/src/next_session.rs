@@ -32,25 +32,41 @@ const MAX_LOG_PICK: usize = 512;
 const SKIP_LABELS: [&str; 3] = ["owner-todo", "blocked", "deferred"];
 /// The head-branch prefix of the owner's own protected changes (AUTOMATION.md §6.1, #298).
 const OWNER_BRANCH: &str = "owner/";
-/// The label of a PR escalated to a Design: technical session (ops/TICK.md §4 step 6, §8).
+/// The label of a PR escalated to a Design: technical session (ops/tick/review.md step 6, ops/tick/design-technical.md).
 const NEEDS_DESIGN: &str = "needs-design";
-/// The PR label of a design ADR PR and of a later `docs/PRODUCT.md` change (TICK §8 step 5,
-/// §10 step 6): it merges after a 24-hour window unless the owner holds it (ADR 0011 §7).
+/// The PR label of a design ADR PR and of a later `docs/PRODUCT.md` change (ops/tick/design-technical.md step 5,
+/// ops/tick/design-product.md step 6): it merges after a 24-hour window unless the owner holds it (ADR 0011 §7).
 const DESIGN_LABEL: &str = "design";
 /// The 24-hour window (ADR 0011 §7), in seconds.
 const DESIGN_WINDOW: i64 = 86_400;
 /// The timeline event of a draft PR marked ready.
 const READY_EVENT: &str = "ready_for_review";
-/// How a review triage comment starts (ops/TICK.md §4 step 4). An `ai-review` success whose
+/// How a review triage comment starts (ops/tick/review.md step 4). An `ai-review` success whose
 /// `targetUrl` names such a comment on the same PR starts the design window at that comment's
 /// time, so a success re-posted after a record-only update keeps the window (#373).
 const TRIAGE_HEAD: &str = "🤖 jpdf-agent **AI review triage";
 /// The owner's command that ends a design PR's 24-hour window early (#372, ADR 0011 §7). The
 /// owner-commands workflow ignores it (it acts on `/hold` and `/release` only).
 const APPROVE: &str = "/approve";
-/// What a Design: technical session loads besides the PR or issue (ops/TICK.md §8 step 2).
+/// The session type files (ADR 0028 clause 3): each pick's `Load:` list names the one for the
+/// session it starts; the core, ops/TICK.md, is the prompt and is never listed.
+const WORKER_FILE: &str = "ops/tick/worker.md";
+const TECH: &str = "ops/tick/design-technical.md";
+const PRODUCT_FILE: &str = "ops/tick/design-product.md";
+const PLANNER_FILE: &str = "ops/tick/planner.md";
+const AUDIT_FILE: &str = "ops/tick/audit.md";
+const RETRO_FILE: &str = "ops/tick/retro.md";
+const FEED: &str = "ops/tick/owner-feed.md";
+/// Read late through `Next:` lines, but listed for a pick that loads only one step of a file.
+const RECORD_FILE: &str = "ops/tick/record.md";
+/// The design window's step: the Planner files and closes a design ADR's tasks by it, and a
+/// later `docs/PRODUCT.md` change follows it (ADR 0028 clause 2's duty cases).
+fn window_step() -> String {
+    format!("{TECH} step 5")
+}
+/// What a Design: technical session loads besides the PR or issue (ops/tick/design-technical.md step 2).
 const DESIGN_LOAD: [&str; 6] = [
-    "ops/TICK.md §8",
+    TECH,
     "specs/tooling/design-technical.md",
     "docs/PRINCIPLES.md",
     "docs/adr/_TEMPLATE-design.md",
@@ -155,7 +171,7 @@ const PRODUCT_PATHS: [&str; 6] = [
 /// Labels step 10 skips besides `SKIP_LABELS`. Since #275, `design` is defensive only: a
 /// `design` and `ready` issue step 10 could take (no skip label, not in flight) is step 6's first.
 const NOT_READY_LABELS: [&str; 4] = ["in-progress", "design", "design-pending", PRODUCT_LABEL];
-/// The label of a Design: product session's issues (step 8, ops/TICK.md §10).
+/// The label of a Design: product session's issues (step 8, ops/tick/design-product.md).
 const PRODUCT_LABEL: &str = "design-product";
 /// What a Design: product session writes first (ADR 0011 §1: its v1 trigger).
 const PRODUCT_DOC: &str = "docs/PRODUCT.md";
@@ -445,7 +461,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             .ok_or_else(|| Error::Broken("system clock out of range".to_owned()))?,
     );
     let prs = gh(
-        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable",
+        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title",
     )?;
     let issues = gh(
         "issue list --state open --limit 1000 --json number,title,labels,body,milestone,createdAt",
@@ -662,7 +678,7 @@ fn skipped(labels: &[String]) -> bool {
 
 /// The linked issue's labels stop an open design PR that isn't a draft: `blocked` or `deferred`
 /// do (a session or the owner parked the work), `owner-todo` doesn't, since the issue carries it
-/// while the PR's 24-hour window runs (TICK §8 step 5). Shared by step 3's failing-PR term (so a
+/// while the PR's 24-hour window runs (ops/tick/design-technical.md step 5). Shared by step 3's failing-PR term (so a
 /// design PR that conflicts in its window is picked, #372) and its window term (PR #333 R1.3).
 fn window_parked(labels: &[String]) -> bool {
     has_label(labels, "blocked") || has_label(labels, "deferred")
@@ -706,6 +722,8 @@ struct Pr {
     number: u64,
     open: bool,
     body: String,
+    /// `title`; a PR without the field (a `--from` fixture written before it) reads as "".
+    title: String,
     branch: String,
     labels: Vec<String>,
     failing: bool,
@@ -743,7 +761,7 @@ impl Pr {
         self.open && (self.held || self.owner_branch())
     }
 
-    /// Open and labeled `needs-design`: escalated to a design session (ops/TICK.md §4 step 6).
+    /// Open and labeled `needs-design`: escalated to a design session (ops/tick/review.md step 6).
     /// It is a draft with `ai-review` failure on purpose, so it reads as failing; step 6 picks
     /// it, never step 3, and step 1 counts its issue in flight (#275).
     fn needs_design(&self) -> bool {
@@ -881,6 +899,10 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
             number: number(p, "number", what)?,
             open,
             body: body.to_owned(),
+            title: match p.get("title") {
+                None => String::new(),
+                Some(_) => text(p, "title", what)?.to_owned(),
+            },
             branch: text(p, "headRefName", what)?.to_owned(),
             labels,
             failing: open && (conflict || rollup_bad),
@@ -1621,16 +1643,16 @@ fn feed_pick(pending: &[u64], comments: &[(&str, &str)], notes: &mut Vec<String>
         ));
     }
     let mut load: Vec<String> = items.into_iter().take(FEED_ITEMS).collect();
-    load.push("ops/TICK.md §11 (the owner feed session)".to_owned());
+    load.push(format!("{FEED} (the owner feed session)"));
     pick(
         "owner-feed".to_owned(),
-        "a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; TICK §11)",
+        "a (the owner feed: leave every listed owner item handled or routed, oldest first: ADR 0020 step 1.3; ops/tick/owner-feed.md)",
         load,
     )
 }
 
 /// `approved`: the URLs of owner `/approve` comments that step 3's window term acts on (#372).
-/// Step 1 leaves them to that term, whose session posts both replies (TICK §8 step 5); an
+/// Step 1 leaves them to that term, whose session posts both replies (ops/tick/design-technical.md step 5); an
 /// approval that doesn't count stays rule a's, so its session replies why.
 /// `parked`: the owner comments left out until new owner text (#679, `parked`).
 /// Also returns a note per routed item (ADR 0020, #685, `routes`; #686, PR routes).
@@ -1780,14 +1802,25 @@ fn step1(
     comments.sort_unstable();
     let comment_pick = |url: &str, rule: &str| {
         let id = url.rsplit(['-', 'r']).next().unwrap_or(url);
-        pick(
-            format!("worker owner-comment {url}"),
-            rule,
-            vec![
+        pick(format!("worker owner-comment {url}"), rule, {
+            let mut load = vec![
                 url.to_owned(),
                 format!("gh pr list --state all --search \"{id} in:body\""),
-            ],
-        )
+            ];
+            // The reviewed PR's type file (ADR 0028 clause 3), a worker's when the PR
+            // isn't open in the list.
+            let on = url
+                .split("/pull/")
+                .nth(1)
+                .and_then(|t| t.split(['#', '/']).next())
+                .and_then(|n| n.parse::<u64>().ok())
+                .and_then(|n| prs.iter().find(|p| p.number == n));
+            load.extend(on.map_or_else(
+                || vec![WORKER_FILE.to_owned()],
+                |p| pr_type_files(p, issues),
+            ));
+            load
+        })
     };
     // Review bodies first (ADR 0020 invariant 5, step 1.1; #687), oldest first, unless an
     // older pending comment sits on the same PR `<n>` (its URL's number is `<n>` or the issue
@@ -1849,6 +1882,7 @@ fn step1(
                 "gh pr list --state all --search '\"Closes #{}\" in:body'",
                 r.number
             ));
+            load.extend(issue_type_files(&r.labels));
             (
                 r.number,
                 pick(
@@ -1872,6 +1906,7 @@ fn step1(
             for r in routes.iter().filter(|r| route_issue(p) == Some(r.number)) {
                 load.extend(r.items.iter().filter(|u| !load.contains(u)).cloned().collect::<Vec<_>>());
             }
+            load.extend(pr_type_files(p, issues));
             (
                 p.number,
                 pick(
@@ -2016,7 +2051,12 @@ fn step7(
         let p = pick(
             "audit due".to_owned(),
             &format!("g (audit due: {why})"),
-            vec!["ops/TICK.md §6".to_owned(), range],
+            // The audit's issue rules apply the Planner's step 2 (owner picks, pulls, exit-path).
+            vec![
+                AUDIT_FILE.to_owned(),
+                range,
+                format!("{PLANNER_FILE} step 2"),
+            ],
         );
         return Ok((Some(p), notes));
     }
@@ -2055,7 +2095,7 @@ fn step7(
             "retro due".to_owned(),
             &format!("h (retro due: {why})"),
             vec![
-                "ops/TICK.md §7".to_owned(),
+                RETRO_FILE.to_owned(),
                 "cargo xtask metrics --index <main checkout>/ops/logs/index.tsv".to_owned(),
             ],
         )
@@ -2105,7 +2145,7 @@ fn planner_ran(records: &[(&str, i64, &str)], today: i64) -> (bool, bool) {
 /// The most Planner sessions a UTC day: the first run and at most two reruns (ADR 0015 §2).
 const PLANNER_RUNS: usize = 3;
 
-/// The minute of the day in a journal file name's `HHMM-` start (ops/TICK.md §5), `None`
+/// The minute of the day in a journal file name's `HHMM-` start (ops/tick/record.md), `None`
 /// unless it starts with four digits forming a valid time (`HH` < 24, `MM` < 60) and a `-`.
 fn record_minute(name: &str) -> Option<i64> {
     let [h1, h2, m1, m2, b'-', ..] = *name.as_bytes() else {
@@ -2430,7 +2470,8 @@ fn own_pr_due(p: &Pr, issues: &[Issue]) -> bool {
 }
 
 /// The brief's `Load:` list for a session on own PR `p` (step 3's `own-pr`, step 1's
-/// `owner-routed #<PR>`).
+/// `owner-routed #<PR>`): the PR, its checks and its linked issue. Each caller ends the list
+/// with `pr_type_files`.
 fn own_pr_load(p: &Pr) -> Vec<String> {
     let mut load = vec![
         format!("gh pr view {} --comments", p.number),
@@ -2438,6 +2479,62 @@ fn own_pr_load(p: &Pr) -> Vec<String> {
     ];
     load.extend(linked_issue(&p.body).map(view_issue));
     load
+}
+
+/// The session type files of an issue's work (ADR 0028 clause 3), by the label that
+/// `routes::kind` reads: Design: product (with the design window step its later
+/// `docs/PRODUCT.md` PR merges by, as `design product #N` has), Design: technical, else a
+/// worker's.
+fn issue_type_files(labels: &[String]) -> Vec<String> {
+    match routes::kind(labels) {
+        "design" => vec![PRODUCT_FILE.to_owned(), window_step()],
+        "design-technical" => vec![TECH.to_owned()],
+        _ => vec![WORKER_FILE.to_owned()],
+    }
+}
+
+/// A Planner PR's title: `Planner YYYY-MM-DD:` (ops/tick/planner.md step 6).
+fn planner_title(title: &str) -> bool {
+    title.strip_prefix("Planner ").is_some_and(|t| {
+        let b = t.as_bytes();
+        b.len() > 10
+            && b.get(10) == Some(&b':')
+            && b.iter().take(10).enumerate().all(|(i, c)| {
+                if i == 4 || i == 7 {
+                    *c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+    })
+}
+
+/// The session type files of work on PR `p` (ADR 0028 clause 3), by its linked open issue. A
+/// PR labeled `design` is a Design: product PR when that issue is labeled `design-product`,
+/// else a design ADR PR; with no linked open issue it gets both design files (the scheduler
+/// reads no PR's changed files). Any other PR: an `audit` or `retro` issue's gets that file, a
+/// Planner PR (titled `Planner YYYY-MM-DD: …`, ops/tick/planner.md step 6) planner.md, else a
+/// worker's: a records PR or a rule b fix or revert also closes nothing (R2.1 of PR #826).
+fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
+    let linked = linked_issue(&p.body);
+    let issue = linked.and_then(|n| issues.iter().find(|i| i.number == n));
+    if !has_label(&p.labels, DESIGN_LABEL) {
+        let file = match issue {
+            Some(i) if has_label(&i.labels, "audit") => AUDIT_FILE,
+            Some(i) if has_label(&i.labels, "retro") => RETRO_FILE,
+            _ if planner_title(&p.title) => PLANNER_FILE,
+            _ => WORKER_FILE,
+        };
+        return vec![file.to_owned()];
+    }
+    match issue {
+        // A later `docs/PRODUCT.md` PR merges by the design window.
+        Some(i) if has_label(&i.labels, PRODUCT_LABEL) => {
+            vec![PRODUCT_FILE.to_owned(), window_step()]
+        }
+        Some(_) => vec![TECH.to_owned()],
+        None => vec![TECH.to_owned(), PRODUCT_FILE.to_owned()],
+    }
 }
 
 /// The pick and the brief's notes.
@@ -2563,6 +2660,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 vec![
                     format!("gh run view {id} --log-failed"),
                     format!("gh run download {id} -n judge-report"),
+                    WORKER_FILE.to_owned(),
                 ],
             )
         });
@@ -2572,7 +2670,11 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             pick(
                 format!("worker own-pr #{}", p.number),
                 "c (own open PR failing CI, in conflict with its base, or without ai-review success on its head)",
-                own_pr_load(p),
+                {
+                    let mut load = own_pr_load(p);
+                    load.extend(pr_type_files(p, &issues));
+                    load
+                },
             )
         });
     }
@@ -2589,6 +2691,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                         view_issue(i.number),
                         "specs/tooling/next-session.md".to_owned(),
                         "xtask/src/next_session.rs".to_owned(),
+                        WORKER_FILE.to_owned(),
                     ],
                 )
             });
@@ -2600,7 +2703,9 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             .map(|(p, approved)| {
                 let mut load = vec![format!("gh pr view {} --comments", p.number)];
                 load.extend(linked_issue(&p.body).map(view_issue));
-                load.push("ops/TICK.md §8 step 5".to_owned());
+                load.push(window_step());
+                // This pick reads one step, not the file to its `Next:` line, and records.
+                load.push(RECORD_FILE.to_owned());
                 pick(
                     format!("worker design-window #{}", p.number),
                     if approved {
@@ -2647,6 +2752,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                         view_issue(n),
                         "docs/adr/0009-security-severity-and-release-gates.md".to_owned(),
                         ADR_CAPACITY.to_owned(),
+                        WORKER_FILE.to_owned(),
                     ],
                 )
             });
@@ -2660,7 +2766,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 pick(
                     format!("worker flaky #{}", i.number),
                     "e (flaky test; fix within 5 sessions)",
-                    vec![view_issue(i.number)],
+                    vec![view_issue(i.number), WORKER_FILE.to_owned()],
                 )
             });
     }
@@ -2676,6 +2782,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                     vec![
                         view_issue(i.number),
                         "specs/tooling/nightly.md item 16".to_owned(),
+                        WORKER_FILE.to_owned(),
                     ],
                 )
             });
@@ -2745,14 +2852,15 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                     vec![
                         format!("git log --oneline origin/main..{b}"),
                         "git worktree list".to_owned(),
+                        WORKER_FILE.to_owned(),
                     ],
                 )
             });
     }
-    // Step 6 (#275; ADR 0011 §2, ops/TICK.md §8): a Design: technical session on an open agent PR
+    // Step 6 (#275; ADR 0011 §2, ops/tick/design-technical.md): a Design: technical session on an open agent PR
     // labeled `needs-design`, then on an open issue labeled `design` and `ready`. Skip labels
     // count on the PR and its linked issue, as in step 3; a held or `owner/` PR waits for the
-    // owner (TICK §5).
+    // owner (ops/tick/record.md).
     if chosen.is_none() {
         chosen = prs
             .iter()
@@ -2767,9 +2875,13 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                     ));
                 }
                 load.extend(DESIGN_LOAD.iter().map(|l| (*l).to_owned()));
+                // A Design: product PR's escalation hands it back to that file (step 6).
+                if linked_issue(&p.body).is_none_or(|n| has_label(labels_of(n), PRODUCT_LABEL)) {
+                    load.push(PRODUCT_FILE.to_owned());
+                }
                 pick(
                     format!("design-technical needs-design #{}", p.number),
-                    "step 6 (a PR escalated to design, ops/TICK.md §4 step 6: one design output, §8)",
+                    "step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, ops/tick/design-technical.md)",
                     load,
                 )
             });
@@ -2784,7 +2896,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 load.extend(DESIGN_LOAD.iter().map(|l| (*l).to_owned()));
                 pick(
                     format!("design-technical design-issue #{}", i.number),
-                    "step 6 (a ready design issue: an ADR or principle, or one owner question, ops/TICK.md §8)",
+                    "step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)",
                     load,
                 )
             });
@@ -2850,9 +2962,10 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             ));
         }
         let mut load = vec![
-            "ops/TICK.md §9".to_owned(),
+            PLANNER_FILE.to_owned(),
             QUEUE.to_owned(),
             "PLAN.md §8".to_owned(),
+            window_step(),
         ];
         if let Some((reason, notice)) = &closing {
             why.push(reason.clone());
@@ -2869,7 +2982,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             ));
         }
     }
-    // Step 8, after the Planner: Design: product (ADR 0011 §1, ops/TICK.md §10). Off while an
+    // Step 8, after the Planner: Design: product (ADR 0011 §1, ops/tick/design-product.md). Off while an
     // open agent PR links an open `design-product` issue (one product PR at a time, as #282
     // does for audits); `docs/PRODUCT.md` missing on origin/main → v1, else the lowest
     // `design-product` issue labeled `ready`, without a skip label, with its dependencies
@@ -2886,11 +2999,15 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let workable_product =
         |i: &&&Issue| !skipped(&i.labels) && !dependencies(&i.body).into_iter().any(open);
     let issue_load = |n: u64, doc: bool| {
-        let mut l = vec![view_issue(n), "ops/TICK.md §10".to_owned()];
+        let mut l = vec![view_issue(n), PRODUCT_FILE.to_owned()];
         if doc {
             l.push(PRODUCT_DOC.to_owned());
         }
         l.extend(["PLAN.md §1, §4".to_owned(), "specs/journeys/".to_owned()]);
+        // A later change to the file gets the design window (not v1, which the owner approves).
+        if doc {
+            l.push(window_step());
+        }
         l
     };
     let product = if has_doc {
@@ -2926,7 +3043,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 "v1".to_owned(),
                 why,
                 vec![
-                    "ops/TICK.md §10".to_owned(),
+                    PRODUCT_FILE.to_owned(),
                     "PLAN.md §1, §4".to_owned(),
                     "specs/journeys/".to_owned(),
                 ],
@@ -3071,6 +3188,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             if queue != "product" {
                 load.push(ADR_CAPACITY.to_owned());
             }
+            load.push(WORKER_FILE.to_owned());
             Pick {
                 split: Some(format!("queue={queue} {numbers}")),
                 ..pick(format!("worker ready #{}", i.number), &rule, load)
@@ -3122,9 +3240,10 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                     list.join(", ")
                 ),
                 vec![
-                    "ops/TICK.md §9".to_owned(),
+                    PLANNER_FILE.to_owned(),
                     QUEUE.to_owned(),
                     "PLAN.md §8".to_owned(),
+                    window_step(),
                 ],
             )
         } else if planned {
@@ -3141,9 +3260,10 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 "planner".to_owned(),
                 "j (nothing applies and no Session: planner record is dated today): the Planner",
                 vec![
-                    "ops/TICK.md §9".to_owned(),
+                    PLANNER_FILE.to_owned(),
                     QUEUE.to_owned(),
                     "PLAN.md §8".to_owned(),
+                    window_step(),
                 ],
             )
         }
@@ -3156,7 +3276,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             list.join(", ")
         ));
     }
-    // The Planner writes the reading into ops/QUEUE.md (ops/TICK.md §9).
+    // The Planner writes the reading into ops/QUEUE.md (ops/tick/planner.md).
     if p.first.starts_with("planner") {
         notes.push(mix.note());
     }
