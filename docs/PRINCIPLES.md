@@ -147,7 +147,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   the *new* test has a near-miss fixture; no title or body of a new issue is printed (numbers
   only); a session's TICK text that files Worker issues doesn't add `ready`.
 - **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`,
-  `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `ops/TICK.md`.
+  `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `ops/TICK.md`, `ops/tick/`.
 
 ## P7. The retro measures R13 daily and never gates or orders work
 - **Invariant:** every daily or weekly retro record (`docs/retros/NNNN.md`, second line
@@ -184,7 +184,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `docs/retros/`, `xtask/src/metrics.rs`, `xtask/src/metrics/`,
   `xtask/tests/metrics.rs`, `xtask/tests/fixtures/metrics/`, `specs/tooling/metrics.md`,
   `xtask/src/next_session.rs`, `xtask/src/next_session/`, `xtask/tests/next_session.rs`,
-  `specs/tooling/next-session.md`, `ops/TICK.md`.
+  `specs/tooling/next-session.md`, `ops/TICK.md`, `ops/tick/`.
 
 ## P8. One memory cap at the allocator, one charging path, measured
 - **Invariant:** in a process that holds the engine, the bytes Rust's global allocator has
@@ -257,7 +257,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `jacobdam` comments, untagged as the owner feed tests it, or from the `Owner pick:` marker
   after reading its link, ordered by the owner comment's `created_at`; no Planner text moves an
   owner pick or pulls an `Ops` issue into a milestone by overlap.
-- **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/QUEUE.md`.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/QUEUE.md`.
 
 ## P10. Owner items move through text states; one session routes them; reactions are display
 - **Invariant:** an owner item (a line of `ops/driver/owner-issues.sh` that precedence step 1
@@ -292,7 +292,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   a TICK passage for the owner feed session adds no output beyond ADR 0020's allowed actions;
   a session type that stops writing its journal shows that no scheduler term or metrics join
   reads its records.
-- **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`, `ops/TICK.md`,
+- **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`, `ops/TICK.md`, `ops/tick/`,
   `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `AUTOMATION.md`,
   `ops/proposals/`.
 
@@ -470,6 +470,40 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   1, 4 and 6 without an ADR; no tier or severity text relaxes an existing check (it only
   orders new work); a session other than the Planner never sets `exit-path`; no text defers
   process issues for the work mix.
-- **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
   `xtask/src/next_session/`, `xtask/src/issue_lint.rs`, `specs/tooling/next-session.md`,
   `specs/tooling/issue-lint.md`, `docs/adr/0009-security-severity-and-release-gates.md`.
+
+## P17. A session loads its own instructions; each rule lives in one file its readers load
+- **Invariant:** an autonomous session's required reading is the core (`ops/TICK.md`, the
+  driver's prompt), CONSTITUTION.md, its brief's `Load:` list (with no brief, the files the
+  core's fallback names), the files those name as `Next:` or `Lessons:`, the lesson files for
+  its pick, and a reference a required file names for the case at hand; everything else is
+  reference. A rule a session type must follow is stated once, in a file that type loads (the
+  core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
+  files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
+  b, c, e and f under those numbers; a live reference to a section that moved (TICK §3 to
+  §11) or to a moved §2 rule (d, g, h, i, j, k) names the file and step, never the TICK
+  section number or a bare `§N` standing for one. Other documents' references to
+  their own sections are out of scope. Records (journals, pending lessons, retros, audits,
+  numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
+  sections.
+- **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
+- **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
+  of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/` outside `pending/`,
+  N from 3 to 11 or `§2` with a moved rule in both, the former-section table aside; every `ops/tick/` and
+  `ops/lessons/` literal in `next-session`, every `Next:` and `Lessons:` path and every
+  `lessons` name is an existing file; each type file with lessons of its own has its
+  `Lessons:` line first; no `ops/tick/` file, and no `ops/lessons/` file outside `pending/`,
+  is unreachable; ADR 0028 task 2); `xtask/tests/next_session.rs`
+  (each pick's `Load:` list contains its session type's file, by a table of pick fixtures);
+  `cargo xtask metrics` reports instruction bytes and median tokens per session type for the
+  retro. Whether a moved rule's readers load it is reviewer vigilance.
+- **Reviewers check:** a new or moved rule is in a file every session type that must follow it
+  loads (the PR names the types); no rule is restated in a second file; a new session type has
+  its own file, a `Load:` line, a row in the routing test's table and, with lessons of its
+  own, a row in the lint's `Lessons:` table; a new `area:` has a `lessons` key.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `ops/LESSONS.md`, `CLAUDE.md`,
+  `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`, `xtask/src/next_session/`,
+  `xtask/tests/next_session.rs`, `xtask/src/issue_lint.rs`, `xtask/src/metrics.rs`,
+  `xtask/src/instructions.rs`, `docs/adr/_TEMPLATE-design.md`.
