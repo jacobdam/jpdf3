@@ -1,12 +1,11 @@
 # Proposal: the judge requires `clippy::arithmetic_side_effects` (#547)
 
-Status: proposed for #547, 2026-12-04. It changes `ops/judge/policy.py` and
-`ops/judge/selftest.py`, which are protected (CONSTITUTION 12), so the owner applies it with a
-signed commit. The exact diffs are `ops/proposals/require-arithmetic-lint/policy.diff` and
-`selftest.diff`, against main's files at 6c0cb7c (main e23b56c). The test is
-`ops/proposals/require-arithmetic-lint/test-arith-lint.py`. The same one-line change is
-already made in this PR to the allocator proposal's copy,
-`ops/proposals/allocator-exception/policy.py` (not protected).
+Status: **applied** by the owner for #751 (#547), 2026-12-05, by Apply step 3: `policy.diff`'s line
+was already in `ops/judge/policy.py` through the allocator-exception apply (1055054, PR #764),
+so only `selftest.diff` went in, in the owner's signed commit that closes #751; the test is
+`ops/protected-tests/require-arithmetic-lint/test-arith-lint.py`, the manifest entry
+`require-arithmetic-lint` (ADR 0014). `policy.diff` and `selftest.diff` stay as records.
+Proposed for #547, 2026-12-04.
 
 ## Problem
 

@@ -189,13 +189,15 @@ def policy_unit(tmp: Path) -> None:
     (root / "crates/x/Cargo.toml").write_text('[package]\nname="x"\nversion="0.0.0"\n[lints.clippy]\nunwrap_used="allow"\n')
     (root / "crates/x/src/lib.rs").write_text('// no forbid here\npub fn f(){ unsafe { } }\n#[allow(clippy::unwrap_used)]\nfn g(){}\n#[ignore]\nfn t(){}\n'
                                               'fn ok(){ let s = "unsafe"; } // unsafe in comment\n'
-                                              'fn h(){ let u = "https://x"; unsafe { } let v = ""; }\n')
+                                              'fn h(){ let u = "https://x"; unsafe { } let v = ""; }\n'
+                                              '#[cfg_attr(test, allow(clippy::arithmetic_side_effects))]\nfn a(){}\n')
     p = subprocess.run([sys.executable, str(HERE / "policy.py"), "--root", str(root)], capture_output=True, text=True)
     out = p.stdout
     expect(p.returncode == 1, "policy fails a bad tree")
     for needle in ("exact stable version", "unsafe_code must be", "exactly `[lints] workspace = true`",
                    "missing #![forbid(unsafe_code)]", "lib.rs:2: `unsafe`", "lib.rs:8: `unsafe`", "relaxing denied lint",
-                   "#[ignore] needs"):
+                   "#[ignore] needs", "workspace.lints.clippy.arithmetic_side_effects must be deny/forbid, got None",
+                   "lib.rs:9: relaxing denied lint(s) ['arithmetic_side_effects']"):
         expect(needle in out, f"policy detects: {needle}")
     expect("lib.rs:7" not in out, "policy ignores `unsafe` in strings/comments")
     signed_unit(tmp)
