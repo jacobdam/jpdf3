@@ -314,7 +314,18 @@ pub fn load_verified(
     }
 
     let batch = git_out(git_dir, &["cat-file", "--batch"], Some(ids.into_bytes()))?;
-    let mut rest = batch.as_slice();
+    parse_batch(&batch, entries)
+}
+
+/// Splits `git cat-file --batch` output into `entries`' blobs (spec item 5): each header names
+/// the expected id, its size is re-checked against [`MAX_FILE_BYTES`] (the `--batch-check`
+/// pass already did, so only a git that reports two sizes for one blob reaches it), and the
+/// framing byte and leftover output are checked. Sorted by name.
+fn parse_batch(
+    batch: &[u8],
+    entries: Vec<(String, String)>,
+) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let mut rest = batch;
     let mut files = Vec::with_capacity(entries.len());
     for (name, id) in entries {
         // Each object: "<id> blob <size>\n<content>\n".
@@ -816,5 +827,71 @@ mod tests {
                 assert!(set.is_some(), "{k:?} is inherited");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    //! `parse_batch`'s size re-check at its exact boundary (#730): `load_verified`'s
+    //! `--batch-check` pass refuses an oversized blob first, so only these tests reach it.
+    use super::*;
+
+    const ID: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn entry() -> Vec<(String, String)> {
+        vec![("a.tsv".to_string(), ID.to_string())]
+    }
+
+    /// One `--batch` object: its header claims `size`, followed by `content` and the framing byte.
+    fn object(size: usize, content: &[u8]) -> Vec<u8> {
+        let mut out = format!("{ID} blob {size}\n").into_bytes();
+        out.extend_from_slice(content);
+        out.push(b'\n');
+        out
+    }
+
+    #[test]
+    fn a_blob_at_the_cap_is_read() {
+        let content = vec![b'x'; MAX_FILE_BYTES];
+        let files = parse_batch(&object(MAX_FILE_BYTES, &content), entry()).unwrap();
+        assert_eq!(files, vec![("a.tsv".to_string(), content)]);
+    }
+
+    #[test]
+    fn a_blob_one_past_the_cap_is_refused() {
+        // Every byte is there and framed, so without the check (or with `>` as `==`) the blob
+        // would be read: only the re-check refuses it.
+        let past = MAX_FILE_BYTES.checked_add(1).unwrap();
+        let err = parse_batch(&object(past, &vec![b'x'; past]), entry()).unwrap_err();
+        assert!(
+            matches!(&err, Error::Limit(m) if *m == format!("a.tsv is {past} bytes")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_second_blob_one_past_the_cap_is_refused() {
+        // The re-check runs for every object, not only the first (R1.1): the first blob is at
+        // the cap and read, the second is framed one byte past and refused by name.
+        const ID2: &str = "89abcdef0123456789abcdef0123456789abcdef";
+        let past = MAX_FILE_BYTES.checked_add(1).unwrap();
+        let mut batch = object(MAX_FILE_BYTES, &vec![b'x'; MAX_FILE_BYTES]);
+        batch.extend(format!("{ID2} blob {past}\n").into_bytes());
+        batch.extend(vec![b'y'; past]);
+        batch.push(b'\n');
+        let mut entries = entry();
+        entries.push(("b.tsv".to_string(), ID2.to_string()));
+        let err = parse_batch(&batch, entries).unwrap_err();
+        assert!(
+            matches!(&err, Error::Limit(m) if *m == format!("b.tsv is {past} bytes")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_header_far_past_the_cap_is_a_limit_not_an_overflow() {
+        // Without the check, `checked_add` would refuse usize::MAX as a Fetch error instead.
+        let err = parse_batch(&object(usize::MAX, b""), entry()).unwrap_err();
+        assert!(matches!(err, Error::Limit(_)), "{err:?}");
     }
 }
