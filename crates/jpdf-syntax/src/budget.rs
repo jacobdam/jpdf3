@@ -37,9 +37,10 @@ pub const RESERVE_BYTES: u64 = RESERVE_BINARY_BYTES
 pub const SPAN_ENTRY_BYTES: u64 = 64;
 
 /// Bytes per page that `jpdf_cos::flat_page_count` holds while it resolves the kids: the kid
-/// references (an 8-byte `ObjRef` each, collected by doubling, so up to 24) and the duplicate
-/// check (a `HashSet<ObjRef>` with capacity for every kid: at most 16/7 buckets per kid, 9 bytes
-/// each, about 21).
+/// references (an 8-byte `ObjRef` each, in a list of exact capacity since #514, so 8; up to 24
+/// when it was collected by doubling) and the duplicate check (a `HashMap<ObjRef, ()>`
+/// reserved for every kid: at most 16/7 buckets per kid, 9 bytes each, about 21). The bound
+/// is kept at 48 until ADR 0017 task 11 removes this model.
 pub const PAGE_WALK_BYTES: u64 = 48;
 
 /// Worst-case bytes one parsed object holds, string bytes aside. The parser builds every array

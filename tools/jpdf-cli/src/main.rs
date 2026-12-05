@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Write as _};
 use std::fs::{self, Metadata};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use jpdf_engine::{Document, EngineError, Limits};
@@ -113,11 +113,28 @@ impl From<EngineError> for Failure {
     }
 }
 
-/// Parsed command line.
+/// Parsed command line. `file` borrows the argument, so parsing copies nothing argv-sized
+/// (specs/core/runtime-memory.md item 4).
 #[derive(Debug)]
-struct Invocation {
+struct Invocation<'a> {
     command: &'static str,
-    file: PathBuf,
+    file: &'a Path,
+}
+
+/// Most flags (required plus optional) of one command: `parse_args` records the flags given in
+/// a `u32` bit set, one bit per flag, instead of a growing list.
+const MAX_FLAGS: usize = 32;
+
+/// The bit of flag `i` (its position in `required` then `optional`); 0 past `MAX_FLAGS`, which
+/// no command reaches (`every_command_fits_the_flag_bit_set`).
+fn flag_bit(i: usize) -> u32 {
+    if i >= MAX_FLAGS {
+        return 0;
+    }
+    u32::try_from(i)
+        .ok()
+        .and_then(|i| 1u32.checked_shl(i))
+        .unwrap_or(0)
 }
 
 fn main() -> ExitCode {
@@ -203,7 +220,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
     }
 }
 
-fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
+fn parse_args(args: &[OsString]) -> Result<Invocation<'_>, Failure> {
     let (first, rest) = args.split_first().ok_or_else(|| Failure::usage(USAGE))?;
     let name = first.to_str().unwrap_or_default();
     let cmd = COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
@@ -216,8 +233,8 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
         Failure::usage(format!("unknown command {shown}; {USAGE}"))
     })?;
 
-    let mut file: Option<PathBuf> = None;
-    let mut seen: Vec<&'static str> = Vec::new();
+    let mut file: Option<&Path> = None;
+    let mut seen: u32 = 0;
     let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         let looks_like_flag = arg.as_encoded_bytes().starts_with(b"--");
@@ -229,30 +246,36 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, Failure> {
         }
         let text = arg.to_str().unwrap_or_default();
         if let Some(flag) = text.strip_prefix("--").filter(|_| looks_like_flag) {
-            let known = cmd
+            let (i, known) = cmd
                 .required
                 .iter()
                 .chain(cmd.optional)
-                .find(|f| **f == flag)
+                .enumerate()
+                .find(|(_, f)| **f == flag)
                 .ok_or_else(|| {
                     Failure::usage(format!("{}: unknown flag {}", cmd.name, flag_shown(arg)))
                 })?;
-            if seen.contains(known) {
+            if seen & flag_bit(i) != 0 {
                 return Err(Failure::usage(format!("--{known} given twice")));
             }
             let value = iter
                 .next()
                 .ok_or_else(|| Failure::usage(format!("--{known} needs a value")))?;
             validate_flag(known, value)?;
-            seen.push(known);
+            seen |= flag_bit(i);
         } else if file.is_some() {
             return Err(Failure::usage(format!("unexpected argument {arg:?}")));
         } else {
-            file = Some(PathBuf::from(arg));
+            file = Some(Path::new(arg));
         }
     }
     let file = file.ok_or_else(|| Failure::usage(format!("{}: missing FILE", cmd.name)))?;
-    if let Some(missing) = cmd.required.iter().find(|r| !seen.contains(r)) {
+    if let Some((_, missing)) = cmd
+        .required
+        .iter()
+        .enumerate()
+        .find(|(i, _)| seen & flag_bit(*i) == 0)
+    {
         return Err(Failure::usage(format!("{}: missing --{missing}", cmd.name)));
     }
     Ok(Invocation {
@@ -310,7 +333,7 @@ fn expect_word(
 /// `info FILE [--password PW]` → `{"pages": N}`. The password is unused until encryption lands.
 fn info(inv: &Invocation) -> Result<(), Failure> {
     let limits = Limits::default();
-    let bytes = read_limited(&inv.file, limits.max_file_size)?;
+    let bytes = read_limited(inv.file, limits.max_file_size)?;
     let doc = Document::open(&bytes, &limits)?;
     writeln!(io::stdout().lock(), "{{\"pages\": {}}}", doc.page_count())
         .map_err(|e| Failure::usage(format!("cannot write output: {e}")))
@@ -377,8 +400,8 @@ fn read_capped(reader: impl Read, expected: usize, max: usize) -> Result<Vec<u8>
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(Capped::Io(e)),
         };
-        // `Read` promises `n <= chunk.len()`; a reader that breaks it is an I/O error, not a
-        // panic.
+        // `Read` promises `n <= chunk.len()`; a reader that breaks it within the cap is an I/O
+        // error here (past the cap, `Take`'s own assertion sees it first).
         let got = chunk.get(..n).ok_or_else(|| {
             Capped::Io(io::Error::new(
                 io::ErrorKind::InvalidData,

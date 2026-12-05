@@ -202,3 +202,44 @@ fn the_memory_limit_is_exit_2() {
         );
     }
 }
+
+/// `parse_args` records flags in a `u32` bit set (no allocation): every command fits it, each
+/// flag has its own bit, and a flag given twice or a missing required one is still caught.
+#[test]
+fn every_command_fits_the_flag_bit_set() {
+    for cmd in crate::COMMANDS {
+        let n = cmd.required.len() + cmd.optional.len();
+        assert!(n <= crate::MAX_FLAGS, "{}", cmd.name);
+        let bits: u32 = (0..n).map(crate::flag_bit).fold(0, |a, b| a | b);
+        assert_eq!(bits.count_ones() as usize, n, "{}", cmd.name);
+    }
+    assert_eq!(crate::flag_bit(31), 1 << 31);
+    assert_eq!(crate::flag_bit(32), 0);
+    let parse = |args: &[&str]| {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        crate::parse_args(&args)
+            .map(|i| (i.command, i.file.to_path_buf()))
+            .map_err(|f| f.message)
+    };
+    assert_eq!(
+        parse(&["text", "a.pdf", "--page", "1"]),
+        Ok(("text", std::path::PathBuf::from("a.pdf")))
+    );
+    assert_eq!(
+        parse(&["info", "a.pdf", "--password", "x", "--password", "y"]),
+        Err("--password given twice".to_owned())
+    );
+    assert_eq!(
+        parse(&[
+            "render",
+            "a.pdf",
+            "--page",
+            "1",
+            "--out",
+            "o",
+            "--password",
+            "p"
+        ]),
+        Err("render: missing --dpi".to_owned())
+    );
+}

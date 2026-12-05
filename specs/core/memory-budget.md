@@ -78,8 +78,9 @@ the 2 GiB unused.
   5 whatever the insertion order. Internal nodes add a geometric sum of about 58 bytes per
   leaf. That makes about 50 bytes per span, about 54 with glibc chunk headers; 64 leaves room
   above that.
-- **Page walk.** `jpdf_cos::flat_page_count` keeps the kid references (8 bytes each, collected
-  by doubling: up to 24) and a duplicate-check `HashSet` with capacity for every kid (at most
+- **Page walk.** `jpdf_cos::flat_page_count` keeps the kid references (8 bytes each, in a list
+  of exact capacity since #514; the term still allows the 24 of the earlier doubling) and a
+  duplicate-check `HashMap<ObjRef, ()>` reserved for every kid (at most
   16/7 buckets per kid at 9 bytes each, about 21) while it resolves each kid. That overlaps
   the parse phase, so it is persistent. The walk drops its handle to the `/Pages` node once
   the kid references are extracted; a `/Pages` node that fits the resolve cache stays alive
@@ -433,7 +434,8 @@ budget they are re-parsed, with no error until the lexing budget runs out.
 - `max_string_bytes_per_parse` is exact for every token kind since #113 (merged into this
   branch), which the parse term's `× 3` assumes.
 - Known gap: `read_capped` in jpdf-cli reserves the size from `stat`. A file that grows
-  during the read (below `max_file_size`) makes `read_to_end` double the buffer, up to 3 ×
+  during the read (below `max_file_size`) makes the buffer double (`read_to_end` before #514,
+  the charged `try_reserve` since: specs/core/runtime-memory.md item 4), up to 3 ×
   `max_file_size` at the realloc peak. It needs a local attacker who can write to the file
   while we read it. Tracked in #141.
 

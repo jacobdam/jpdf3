@@ -420,7 +420,7 @@ pub fn check_scene(
     let (mut stack_bytes, mut max_stack_bytes) = (0u64, 0u64);
     let mut max_image_pixels = 0u64;
     for command in commands {
-        // The loop pushes onto `stack` (ADR 0017 §2, P8; specs/core/runtime-memory.md item 4).
+        // The loop pushes onto `stack` (ADR 0017 §2, P8; specs/core/runtime-memory.md item 3).
         crate::mem::checkpoint()?;
         match command {
             DrawCommand::Fill {

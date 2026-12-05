@@ -52,6 +52,10 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    allocate memory for the file` of a failed reservation.
    - The argument list: `main` collects `args_os` through `try_collect` (its exact size hint
      is reserved up front, then one `try_push` per argument).
+   - `parse_args` copies nothing argv-sized: the file path borrows its argument
+     (`Invocation::file` is a `&Path`, no longer a `PathBuf`), and the flags given are a `u32`
+     bit set, one bit per flag of the command (at most 32, a test checks every command),
+     instead of a growing list.
    - `read_capped`: the buffer is reserved at `min(expected, max) + 1` bytes (`expected` the
      metadata size) through `with_capacity`; the reader (capped at `max + 1` bytes, as before)
      is read in 64 KiB chunks into a stack buffer, and each chunk is appended through
@@ -91,7 +95,8 @@ one byte less:
   seen set 72 (8 buckets × 9 bytes, `jpdf-mem`'s estimate); on the process meter with every
   object cached, the indirect walk needs a soft cap of exactly 72 and fails at 71 (audit 0008
   CX.4).
-- jpdf-traits: 9 nested clips grow the stack (16-byte entries) by 64, 64 and 128 bytes;
+- jpdf-traits: 9 nested clips, and 9 nested layers, grow the stack (16-byte entries) by 64,
+  64 and 128 bytes;
   `charge_output`'s copy of 10 bytes needs 10 (9: the buffer is kept, capacity 100).
 - jpdf-cli: a 100-byte file whose metadata says 100 needs 101 bytes; a file that grew from
   metadata 0 to 100 bytes needs 99 for the growth; 3 arguments need 72 bytes (3 × 24).
@@ -103,9 +108,11 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
 - **Panics:** every refusal propagates as an error through `?`, except `charge_output`'s, which
   is handled as a failed allocation (item 3); the refusal sweeps (Tests) refuse each gauge read
   in turn and find no panic and no other answer. `read_capped` slices its chunk with `get`, not an
-  index. Its readers are std's `File` and, in tests, in-memory slices; a reader that reported
-  more bytes than its buffer would first meet `Read::take`'s own assertion, which is std's and
-  unchanged by this PR.
+  index. Its readers are std's `File` and, in tests, in-memory slices. A reader that reported
+  more bytes than the 64 KiB chunk, while more than that is left under the `max + 1` cap, gets
+  the I/O error `read returned more bytes than asked for`; one that reported more than is left
+  under the cap would meet `Read::take`'s own assertion first, which is std's and unchanged by
+  this PR.
 - **Arithmetic:** `min(expected, max) + 1` saturates; the helpers compute their requests with
   checked arithmetic (specs/core/memory-charging.md item 5).
 - **Bypassed limits:** the memory check is in addition to every per-call limit (item 5); the
@@ -129,8 +136,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
     capacity just reserved, so it can't be refused, and no test reaches that branch.
 - **Bound on the growing-file path:** a source longer than its metadata grows the buffer as
   std's `reserve` does (to at least twice the capacity), as `read_to_end` did before, so the
-  buffer can reach about `2 × (expected + 1)` bytes before the read stops at `max + 1`; the
-  growth now passes the meter.
+  buffer can reach about `2 × (max + 1)` bytes, whatever `expected` is, before the read stops
+  at `max + 1` (specs/core/memory-budget.md's known gap: up to 3 × `max_file_size` at the
+  reallocation peak); the growth now passes the meter.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
   task 7), std's own copies (each argument `args_os` copies, the hash table's real size against
   `jpdf-mem`'s estimate), and jpdf-cli's message texts (#802). ADR 0017 task 8's measurement
@@ -156,6 +164,7 @@ chunk once more (from its stack buffer into the file buffer).
   `the_process_gauge_bounds_the_page_walk_over_cached_objects` (the production meter; 72 and 71
   bytes, every object cached).
 - `crates/jpdf-traits/src/mem_tests.rs`: `the_clip_stack_needs_each_growth_exactly`,
+  `the_layer_stack_needs_each_growth_exactly`,
   `a_refusal_at_any_read_of_a_scene_is_the_memory_limit`,
   `check_scene_checkpoints_every_command` (2000 more fills give 2000 more reads),
   `the_output_copy_needs_its_length_exactly`, `every_allocation_site_is_a_charge`;
@@ -164,8 +173,9 @@ chunk once more (from its stack buffer into the file buffer).
   `a_growing_file_needs_its_growth_exactly`,
   `a_refusal_at_any_read_of_the_file_is_the_memory_limit`, `reading_checkpoints_every_call`
   (2000 more one-byte reads give 2000 more checkpoints),
-  `the_argument_list_needs_its_size_exactly`, `the_memory_limit_is_exit_2`;
+  `the_argument_list_needs_its_size_exactly`, `the_memory_limit_is_exit_2`,
+  `every_command_fits_the_flag_bit_set` (the flag bit set that replaced `parse_args`' list);
   `mem::tests::every_mem_error_is_the_memory_failure`.
 - The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
-  with this change it lists 1021, the same 1002 plus the 19 above (none removed).
+  with this change it lists 1023, the same 1002 plus the 21 above (none removed).
 - Every earlier test of these crates runs unchanged with no gauge installed.

@@ -156,6 +156,37 @@ fn the_clip_stack_needs_each_growth_exactly() {
     }
 }
 
+/// The same growths for the layer stack: 9 nested layers (masked and unmasked alike push one
+/// 16-byte entry) need 64, 64 and 128 bytes at reads 1, 6 and 11, and one byte less is the
+/// memory limit.
+#[test]
+fn the_layer_stack_needs_each_growth_exactly() {
+    assert!(RasterLimits::default().max_layer_depth >= 9);
+    let gauge = fake();
+    let layer = DrawCommand::PushLayer {
+        opacity: 1.0,
+        blend: crate::BlendMode::Normal,
+        mask: None,
+    };
+    let mut commands = vec![layer; 9];
+    commands.extend(std::iter::repeat_n(DrawCommand::PopLayer, 9));
+    gauge.unlimited();
+    assert_eq!(scene(&commands), Ok(()));
+    assert_eq!(gauge.reads(), CLIP_READS);
+    for (read, bytes) in [(1, 64), (6, 64), (11, 128)] {
+        gauge.limit(read, bytes);
+        assert_eq!(scene(&commands), Ok(()), "read {read} with {bytes} bytes");
+        gauge.limit(read, bytes - 1);
+        assert_eq!(
+            scene(&commands),
+            Err(MEMORY),
+            "read {read} with {} bytes",
+            bytes - 1
+        );
+        assert_eq!(gauge.reads(), read + 1, "the refusal ends the check");
+    }
+}
+
 /// Every read of a scene that reaches each site (a clip, a layer, a fill, their pops) refused
 /// in turn, alone: the memory limit, ending at that read.
 #[test]
