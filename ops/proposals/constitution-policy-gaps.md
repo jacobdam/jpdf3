@@ -2,7 +2,7 @@
 
 Status: proposed for #844 (the 2026-12-05 contradiction sweep; `security`, `sev:low`),
 2026-12-05, checked against main at 6b37830. Every change below touches a protected path
-(CONSTITUTION 12), so the owner applies what he chooses with signed commits. Each item has two
+(CONSTITUTION 12), so the owner applies the chosen options with signed commits. Each item has two
 ways out: (A) narrow the protected file to the rule as written, or (B) amend the rule with an
 explicit exception. Which one, per item, is the owner's choice; this file only recommends.
 
