@@ -163,12 +163,13 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `cargo xtask next-session` makes the retro due when no retro record is dated today (UTC). On
   any issue or PR but its own `retro` issue and PR and the issues it files, a retro adds or
   removes no label and moves no milestone; it never edits `ops/QUEUE.md` or reorders a PLAN.md
-  task. Each stall it finds is one `discovery` + `stall` issue in the current milestone, without
-  `ready`, one open per cause. At most 3 action items are under measurement at a time, each on a
+  task. Each stall it finds is one `discovery` + `stall` issue in milestone `Ops` with
+  `ops-tier:1` (ADR 0027 clause 6, from its task 2's merge; before it, the current milestone),
+  without `ready`, one open per cause. At most 3 action items are under measurement at a time, each on a
   distinct number, each judged on the 7 UTC days after its merge day, extended at most once.
 - **Decided in:** ADR 0018 (amending ADR 0011 §1's Retro row, §2's read-only bullet, §5's
   area cycle, §6's "two retros in a row" and its Success check, and ADR 0012 §2 and its
-  Success check).
+  Success check); where stall issues are filed amended by ADR 0027 clause 6.
 - **Enforced by:** the scheduler's daily term and its fixtures (ADR 0018 task 1),
   `cargo xtask metrics` (tasks 3–5); the rest is reviewer vigilance.
 - **Reviewers check:** a retro session ran no label or milestone write on another issue and no
@@ -231,10 +232,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 ## P9. A milestone holds its exit path; a subject's sensitivity sets its lane, not its milestone
 - **Invariant:** an open process-area issue (ADR 0012 §2's scope) is in a numbered milestone
   only by one of the terms of ADR 0019 clause 1: its gate, last step or the next milestone's
-  first issues need it (1); it fixes a wrong pick or a `cargo xtask next-session` failure seen
-  live, not work that measures or reports one (2); `crash` or `security` as ADR 0009 places it
-  (3); an owner pick (4); a `stall` issue (5, ADR 0018); a pull from `Ops` (6). Otherwise it is
-  in `Ops`. A strict-list subject chooses no milestone; its PR is strict wherever the issue
+  first issues need it (1); `crash` or product `security` as ADR 0009 places it (3); an owner
+  pick (4); an audit's or a retro's ask (6). Otherwise it is in `Ops`. (ADR 0027 removed term 2,
+  the fix of a wrong pick or a scheduler failure, and term 5, `stall` issues: both are in `Ops`
+  with `ops-tier:1`.) A strict-list subject chooses no milestone; its PR is strict wherever the issue
   sits. An owner pick is the newest owner statement about the issue's milestone: an untagged
   `jacobdam` comment on the issue naming the milestone, or an untagged `jacobdam` comment
   elsewhere naming the issue and the milestone, which a tagged `jacobdam` marker
@@ -242,10 +243,11 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   the Planner has read the linked comment and found it so, and statements are ordered by the
   owner comment's `created_at`, never the marker's. No §9 step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
-  numbered milestone only by one of clause 4's pulls (term 1 or 2 holds, an overlap found when
-  the milestone is planned, an audit's request, a retro's request), recorded in a tagged
+  numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
+  request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
-- **Decided in:** ADR 0019 (amending ADR 0012 §2).
+- **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
+  ADR 0027 clause 6.
 - **Enforced by:** the Planner's ops/TICK.md §9 step 2 on every run (ADR 0019 task 1); the
   audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
@@ -254,8 +256,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   numbered milestone on its subject alone; a rule that reads an owner pick reads it only from
   `jacobdam` comments, untagged as the owner feed tests it, or from the `Owner pick:` marker
   after reading its link, ordered by the owner comment's `created_at`; no Planner text moves an
-  owner pick or pulls an `Ops` issue into a milestone by overlap except when the milestone is
-  planned.
+  owner pick or pulls an `Ops` issue into a milestone by overlap.
 - **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/QUEUE.md`.
 
 ## P10. Owner items move through text states; one session routes them; reactions are display
@@ -433,3 +434,42 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
+
+## P16. Worker capacity is split by configured shares; the exit path and shipping work go first; ops security is its own track
+- **Invariant:** step 10 picks from `Ops` exactly when `o × (product + ops) < n × ops` over
+  the newest `window` work records (n of them, o Ops; the numbers are the `[capacity]` table
+  of `ops/areas.toml`, the only place they live), else from the product queue, and from the
+  other queue when the chosen one is empty. A work record is a `worker` or `qc` record naming
+  an issue or PR (owner sessions included; `design-window` and interactive `none (…)` records
+  left out), classed by its issue's `area:` kind, open or closed, a PR by its first `Closes`.
+  A ready process-area issue in the current milestone is picked before the split and counts
+  as Ops. The product queue takes `exit-path` issues first; only the Planner sets `exit-path`,
+  on the current milestone's product-area issues, by PLAN.md §8's row and `gates.toml`. Every
+  open `Ops` issue has exactly one of `ops-tier:1`, `ops-tier:2`, `ops-tier:3`,
+  `ops-security` (with one `ops-sev:*`); the Ops queue takes `ops-sev:high`, then
+  `ops-tier:1`, then `ops-tier:2`, and the Planner gates `ready` for them. A numbered
+  milestone holds a process-area issue only by its gate or last step (term 1), an owner pick
+  (term 4) or an audit's or retro's ask (term 6). `security` and `sev:*` cover hostile input
+  against what ships and any check of a CONSTITUTION rule about what ships, wherever it runs
+  (the judge's `unsafe` and lint scans included); a bypass of a check of who instructs the
+  agent, what it may do or send, or whether the grade is honest (the tag, the owner feed, the
+  guard, protected paths, the judge's own integrity) carries `ops-security` and one
+  `ops-sev:*`, never both kinds; rule d takes
+  `ops-sev:critical` and ungraded ops issues only. The work mix is read over the newest 20
+  work records and orders nothing in step 10.
+- **Decided in:** ADR 0027 (amending ADRs 0009, 0011 §3, 0012 §2, 0018 clauses 3 and 4, and
+  0019).
+- **Enforced by:** `cargo xtask next-session` (the split, the queues, rule d, the work mix,
+  the pick log's numbers; ADR 0027 task 4) and `cargo xtask issue-lint` (the label sets, task
+  5); the weekly retro's check of the pick log; the tier, the track and level, and the exit
+  path are reviewer vigilance and the audit's (§6).
+- **Reviewers check:** a scheduler change keeps the split's numbers in `[capacity]` and
+  nowhere else, and classes every work record kind as clause 2 says; a filing or moving
+  passage gives an `Ops` issue one clause 4 label and puts a threat on the track of the check
+  it bypasses; no text adds a way for a process issue into a numbered milestone beyond terms
+  1, 4 and 6 without an ADR; no tier or severity text relaxes an existing check (it only
+  orders new work); a session other than the Planner never sets `exit-path`; no text defers
+  process issues for the work mix.
+- **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
+  `xtask/src/next_session/`, `xtask/src/issue_lint.rs`, `specs/tooling/next-session.md`,
+  `specs/tooling/issue-lint.md`, `docs/adr/0009-security-severity-and-release-gates.md`.
