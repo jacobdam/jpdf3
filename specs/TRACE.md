@@ -36,7 +36,7 @@ that builds each feature (PLAN §8).
 
 | Req | Feature group | Journeys | Specs | Other tests |
 |---|---|---|---|---|
-| F-RD-1 | Reader: open (incl. password), fast first page, progressive loading | J-RD-01, J-RD-02, J-RD-03, J-RD-04, J-RD-05, J-RD-23, J-RD-24, J-RD-26, J-RD-27, J-RD-29, J-RD-30, J-PC-02, J-PC-05 | [specs/cli/jpdf-cli.md](cli/jpdf-cli.md) | judge `info` |
+| F-RD-1 | Reader: open (incl. password), fast first page, progressive loading | J-RD-01, J-RD-02, J-RD-03, J-RD-04, J-RD-05, J-RD-23, J-RD-24, J-RD-26, J-RD-27, J-RD-29, J-RD-30, J-PC-02, J-PC-05 | [specs/cli/jpdf-cli.md](cli/jpdf-cli.md), [specs/core/security-handler.md](core/security-handler.md) | judge `info`; `jpdf-crypt` unit tests (qpdf-made vectors for revisions 2 to 4, crates/jpdf-crypt/src/tests.rs) |
 | F-RD-2 | Reader: views (single, continuous, two-page, cover), fit, zoom, rotate view | J-RD-06, J-RD-07, J-RD-08, J-RD-09, J-RD-25 | | |
 | F-RD-3 | Reader: sidebar (thumbnails, outline, annotations, attachments, layers) | J-RD-10, J-RD-11, J-RD-12, J-RD-13, J-RD-14 | | |
 | F-RD-4 | Reader: search, text select + copy, links | J-RD-15, J-RD-16, J-RD-17, J-RD-18, J-RD-28, J-RD-31 | | judge `text` |
@@ -53,7 +53,7 @@ that builds each feature (PLAN §8).
 | F-PG-1 | Pages: insert, delete, extract, reorder, rotate, duplicate | J-PG-01, J-PG-02, J-PG-03, J-PG-04, J-PG-05, J-PG-06, J-PG-07, J-PG-08, J-PG-13, J-PG-15, J-PG-16 | | |
 | F-PG-2 | Pages: merge, split, page labels, bookmark editing | J-PG-09, J-PG-10, J-PG-11, J-PG-12, J-PG-14 | | |
 | F-FM-1 | Forms: fill, safe calculations, create/edit fields, flatten | J-FM-01, J-FM-02, J-FM-03, J-FM-04, J-FM-05, J-FM-06, J-FM-07, J-FM-08, J-FM-09, J-FM-10, J-FM-11, J-FM-12 | | judge `fill` |
-| F-SC-1 | Security: encrypt AES-256 R6, decrypt, permissions/passwords | J-SC-01, J-SC-02, J-SC-03, J-SC-04, J-SC-05 | | judge `encrypt` |
+| F-SC-1 | Security: encrypt AES-256 R6, decrypt, permissions/passwords | J-SC-01, J-SC-02, J-SC-03, J-SC-04, J-SC-05 | [specs/core/security-handler.md](core/security-handler.md) | judge `encrypt` |
 | F-SC-2 | Signatures: verify (integrity, chain, trust, timestamp, MDP, changes) | J-SG-01, J-SG-02, J-SG-03, J-SG-04, J-SG-09, J-SG-11 | | judge `verify-signatures` |
 | F-SC-3 | Signatures: sign PAdES B-B…B-LTA, certification, visible appearance | J-SG-05, J-SG-06, J-SG-07, J-SG-08, J-SG-09, J-SG-11 | | judge `sign` |
 | F-SC-4 | Timestamps and OCSP/CRL (opt-in, parsed as untrusted) | J-SG-09, J-SG-10 | | |
