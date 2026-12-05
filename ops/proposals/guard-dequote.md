@@ -100,7 +100,7 @@ the matcher sends them).
 ## Test plan
 The owner's signed commit applies both diffs, then:
 1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 310/310 passed`
-   (233 on main today plus 77 new cases: 20 Bash and 57 Grep and Glob, 10 of those in a temp
+   (233 on main today plus 77 new cases: 20 Bash and 57 Grep and Glob, 11 of those in a temp
    tree with symlinks, a clone, a tree with a `.git` and no corpus, and a directory with no
    `.git` above it, where `HOME` points for those cases only). The result doesn't depend on
    whether the checkout has its corpus directory.
@@ -119,7 +119,9 @@ modified). Baseline 233/233; patched 310/310 under `/usr/bin/python3` (3.9.6) an
 python3.12. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` passes
 (no entry fails on purpose). Thirty-six hand mutants of the patch, each committed in the
 scratch tree before its self-test run, all fail it, in two scratch trees: one without and
-one with an `ops/judge/corpus` directory, as the real checkout has. The mutants: the raw
+one with an `ops/judge/corpus` directory, as the real checkout has (the runner's
+`guard-reactions` entry also runs the self-test from its own copy of the guard, which caught
+one case that depended on the guard's location; it now lives in the temp tree). The mutants: the raw
 view alone; the flat view alone
 (the new case `echo a'gh repo delete x'` is matched by the raw view only); the flat view
 keeping backslashes, single quotes, double quotes or backslash-newlines (four mutants); no
@@ -129,7 +131,7 @@ directories or not expanding `~`; no `str()` on `path` or on `pattern` (two muta
 manifest checks on Glob instead of Grep; `_canon` without `realpath` or without
 lower-casing; no data-volume comparison in `_reaches` (the `/System`, `/System/Volumes`,
 `/System/Volumes/Data` and lower-case prefix cases), or plain `_overlaps` for the working
-tree's corpus (a firmlink path above the checkout with a manifest glob); the root or the credential directory compared without
+tree's corpus (the temp tree's root through the firmlink with a manifest glob); the root or the credential directory compared without
 `_canon` (the temp tree's link and symlinked `~/.ssh` cases); no in-corpus root test, or one
 that matches only the directory itself (a root below it); the corpus-containment test
 without the working tree's corpus, without the corpus under the root, or replaced by

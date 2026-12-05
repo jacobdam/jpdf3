@@ -165,7 +165,7 @@
  
  
  def main():
-@@ -1035,6 +1120,76 @@
+@@ -1035,6 +1120,74 @@
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
          ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
@@ -227,8 +227,6 @@
 +        ("Grep", {"pattern": "x", "path": "/System"}, True),
 +        ("Glob", {"pattern": "/System/Volumes/Data/**/id_*"}, True),
 +        ("Grep", {"pattern": "x", "path": "/System/Library"}, False),
-+        # the working tree's corpus through the firmlink, from above the checkout
-+        ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.dirname(root), "glob": "e*"}, True),
 +        ("Grep", {"pattern": "x", "path": R("ops/judge/CORPUS")}, True),
 +        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus/sub")}, True),
 +        ("Grep", {"pattern": "x", "glob": "EXAM.tsv"}, True),
@@ -242,7 +240,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1046,6 +1201,47 @@
+@@ -1046,6 +1199,50 @@
          if blocked != should:
              failures += 1
              print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
@@ -273,6 +271,9 @@
 +                # tree up to its .git, so the result doesn't depend on the checkout's corpus
 +                ("Grep", {"pattern": "x", "path": "../..", "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
 +                ("Grep", {"pattern": "x", "path": "../..", "glob": "*.rs"}, False, os.path.join(tmp, "repo", "a", "b")),
++                # the same tree's root through the data-volume firmlink
++                ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
++                          "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
 +                # no git tree above the session's directory: no working-tree corpus to protect
 +                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub"))]:
 +            cases.append((tool, ti, should))
