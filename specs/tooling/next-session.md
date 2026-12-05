@@ -640,7 +640,9 @@ stage.
        rerun reads the end of the minute instead, to file no rerun for issues it filed
        itself). The term holds when the newest event is not covered. The *close notice* is the lowest-numbered
        `issues.json` entry titled exactly `Milestone <M> close: pre-close checklist` whose body
-       is tagged (any milestone, any labels). Without one, the events are: an
+       is tagged and whose number `owner-open.json` lists (the shared account's own open
+       issues, `--author jacobdam`; #774), any milestone, any labels. Another author's issue
+       with that title and a tagged body is passed over, whatever its number. Without one, the events are: an
        `all-issues.json` entry in `<M>` closed (its `closedAt`), a finished nightly (a
        `runs.json` run with status `completed` and event `schedule` or `workflow_dispatch`, at
        its `updatedAt`: the run the checklist may have started, TICK §9 step 4 (a)), and the
@@ -657,7 +659,10 @@ stage.
        `/approve`), the window's end, 24 hours after the later of the notice's `createdAt` and
        the newest `/release`, once `now` is at or past it. A standing `/hold`, or an `M4`
        notice without a counting `/approve`, has no event: nothing is picked until the owner
-       writes. The notice's milestone may also be open with an open issue: then the term
+       writes. A notice whose `owner-open.json` entry lists 100 comments or more has no event
+       either (fail closed, PR #785): `gh issue list` returns an issue's first 100 comments
+       only, so a later `/hold` may be unread, and anyone can comment on a public issue to push
+       it there (Limits). The notice's milestone may also be open with an open issue: then the term
        doesn't hold (the Planner closes that notice on its next ordinary run).
 
      → `planner due`. The reasons, in this order, on the `Rule:` line: `ops/QUEUE.md is missing
@@ -964,6 +969,11 @@ never 2 (no command ran).
   reads the ask and leaves the notice), and a nightly older than `runs.json`'s 20 newest runs.
   `all-issues.json`'s 1000 newest issues: an issue of the milestone closed beyond them is
   missed, which costs at most the wait for step 11's daily run.
+  A close notice with 100 comments or more (`gh issue list --json comments` returns the first
+  100) never makes the term hold, whatever its window or commands: a notice spammed that far
+  waits for the owner (it carries `owner-todo`), who closes it and asks for a new one; the
+  Planner, before it tags, reads the notice's comments in one 100-per-page request and stops
+  when it returns 100 (TICK §9 step 4).
 - Parked items (#679): one timeline call (all pages) per park candidate, at most two per
   feed comment and in practice one or two a run (an owner item on an issue labeled
   `owner-todo`); none when no subject carries a park label. Only `labeled` events of the park
@@ -1148,9 +1158,14 @@ never 2 (no command ran).
   by the command (the pick time is checked to be `YYYY-MM-DDTHH:MM:SSZ`), so no log text and
   no argument reaches it. A forged or missing `noop` line moves a retro count by one session
   (a no-change session counted as died midway, or the reverse) and changes no pick.
-- **The close term** (#526) reads a notice only when its body is tagged, and owner commands
-  only from `jacobdam`; an outsider's issue with the notice's title and an outsider's
-  `/approve` change nothing. The shared account can write a notice or a command (as it can any
+- **The close term** (#526) reads a notice only when its body is tagged and `owner-open.json`
+  lists it (the shared account wrote it, #774), and owner commands only from `jacobdam`; an
+  outsider's issue with the notice's title, tagged or not and of any number, is never a
+  notice, and an outsider's comment is never an owner command. Every comment counts toward a
+  notice's first 100, an outsider's `/approve` included: comments that reach 100 (which could
+  push an owner `/hold` out of `gh issue list`'s view) stop its close term instead of opening
+  it, so outsider text can delay a close but never start one (PR #785) (before #774 a stranger's tagged, lower-numbered issue
+  became the notice: its window, never held, replaced the owner's). The shared account can write a notice or a command (as it can any
   record); the worst effect is a Planner run at the wrong time, which re-checks the milestone
   and the window itself (TICK §9 step 4) before it tags or closes anything. Issue titles and
   bodies are compared, never printed; the reason prints numbers and times only.
@@ -1426,8 +1441,11 @@ of inputs where no step before 11 applies (→ `planner`):
   newest of two events decides in either input order (one covered, one not: due; both
   covered: `idle`), and the reason names it (a tie names the issue); of two commits changing
   `m0.md`, the newer decides; with three Planner records today (the cap) an event is still
-  `planner due`. Of two tagged notices listed highest first, the lowest number decides (its
-  window open: `idle`; ended: due); the notice reasons and the `gh issue view <N> --comments`
+  `planner due`. Of two tagged owner-account notices listed highest first, the lowest number decides (its
+  window open: `idle`; ended: due); a stranger's tagged notice (not in `owner-open.json`)
+  alone is no notice (its window ended after the record: `idle`), the same issue listed there
+  is due, and a stranger's lower-numbered tagged notice with an ended window next to the
+  owner's held notice leaves the hold standing (`idle`; the owner's notice alone: `idle`) (#774); the notice reasons and the `gh issue view <N> --comments`
   Load entry are pinned (and absent without a notice). The
   notice: its window ended exactly at `now` (due), one second later (`idle`), before the
   record's minute (`idle`), after it (due), and the same as an untagged notice or one for
@@ -1436,7 +1454,13 @@ of inputs where no step before 11 applies (→ `planner`):
   followed by `/hold`, one under a standing `/hold`, a stranger's, `/approved`, one followed
   by `/release`; M4 past its window is `idle` and due on `/approve`, M5 past its window due;
   exit 1 for `closedAt` missing, a date only or a number, a nightly without or with a bad
-  `updatedAt`, an owner command without or with a bad `createdAt`, and exit 0 for a `push`
+  `updatedAt`, an owner command without or with a bad `createdAt`; (PR #785) a stranger's notice next to an uncovered issue close (due, the reason names the
+  close and not the stranger's issue), a notice with 99 comments
+  past its window (due) and with 100 (`idle`), 100 and 101 next to an uncovered issue close (`idle`), on an open window 98 comments
+  plus an owner `/approve` (due, the approval is the reason) and 99 plus it (`idle`), the open
+  window at 99 alone (`idle`), 98 plus the `/approve` plus one more comment (`idle`), and that
+  pair on M4 (due, then `idle`), a bad notice `createdAt` with 99 and with 100 comments (exit 1), another owner issue with 100 comments next to the
+  notice (due), the two-notice fixture with `owner-open.json` in both orders; and exit 0 for a `push`
   run or a running nightly without one and a stranger's command without a time; unit tests of
   the time parse (each field's bound), the command words and a record's start (a name
   without a valid time is its day's start);
