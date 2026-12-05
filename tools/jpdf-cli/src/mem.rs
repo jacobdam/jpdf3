@@ -392,9 +392,9 @@ mod tests {
         #[cfg(not(target_os = "linux"))]
         assert_eq!(rest, "\n");
 
-        // The same path with a status file that can't be read: `VmPeak unknown` on Linux.
+        // An empty status path can't be opened: `VmPeak unknown` on Linux.
         let mut out = Vec::new();
-        write_report_from(&mut out, &CappedAlloc::new(7), "/nonexistent-jpdf/status").unwrap();
+        write_report_from(&mut out, &CappedAlloc::new(7), "").unwrap();
         let unknown = if cfg!(target_os = "linux") {
             ", VmPeak unknown"
         } else {
