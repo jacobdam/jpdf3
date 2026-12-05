@@ -371,7 +371,8 @@ j. **Planner** → §9. Picked at step 8 (`planner due`: the current milestone h
    `ops/QUEUE.md` on main, no Planner record is dated in the last 7 UTC days, or the work mix is
    below 70%: fewer than 14 of the newest 20 counted `Session:` records of the last 7 days are
    milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured. From #807 on (ADR
-   0027 clause 8) the 20 are rule i's work records, Planner, retro and audit records left out,
+   0027 clause 8) the 20 are the newest of rule i's work records in the same 7 days (the records
+   the scheduler reads), Planner, retro and audit records left out,
    and milestone work is a work record on a product-area issue in the current milestone; with
    fewer than 20 work records it isn't measured; or, even after
    the day's runs, the current milestone has no open issue and a close stage can move, §9
@@ -579,7 +580,9 @@ Each round K runs in this order:
      input, say) is never deferred once it reproduces: it is fixed in the PR. If a reviewer
      accepts a dispute that it isn't real, it is dropped. If a reviewer accepts a regrade because
      it didn't reproduce, file it as a `sev:high` issue with the attempt, so rule d picks it up;
-     its triage line reads `filed: #N (sev:high, not reproduced)`.
+     its triage line reads `filed: #N (sev:high, not reproduced)`. On the ops track (rule d's
+     track test) file it as `ops-security` with `ops-sev:high` in `Ops`, first in the Ops queue;
+     its triage line reads `filed: #N (ops-sev:high, not reproduced)`.
    - **Fix only what was found.** Answer "not proven" by stating the limitation in the text.
      Never build new enforcement tooling (scanners, tripwires, extra checkers) in answer to a
      finding: file an issue for it.

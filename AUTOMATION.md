@@ -185,7 +185,7 @@ at least 70% should be Worker or QC sessions on a current-milestone issue whose 
 a product path. Below that, step 8 makes the Planner due (once a day) to add product issues, and
 step 10 takes the lowest-numbered product issue (a product `area:` label) first. The budget
 orders, it never blocks; with fewer than 20 records it isn't measured. ADR 0027 (from #807)
-reads it over the newest 20 work records (Worker and QC sessions on an issue or PR, owner
+reads it over the newest 20 work records of the same 7 days (Worker and QC sessions on an issue or PR, owner
 sessions included; Planner, retro and audit records left out), counts a work record on a
 product-area issue in the current milestone, and lets it order nothing in step 10, where the
 capacity split picks.
