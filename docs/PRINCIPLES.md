@@ -450,9 +450,11 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `ops-tier:1`, then `ops-tier:2`, and the Planner gates `ready` for them. A numbered
   milestone holds a process-area issue only by its gate or last step (term 1), an owner pick
   (term 4) or an audit's or retro's ask (term 6). `security` and `sev:*` cover hostile input
-  against what ships and checks of the CONSTITUTION rules about what ships; a bypass of a
-  check of who instructs the agent, what it may do, or what reaches a protected path or the
-  grade carries `ops-security` and one `ops-sev:*`, never both kinds; rule d takes
+  against what ships and any check of a CONSTITUTION rule about what ships, wherever it runs
+  (the judge's `unsafe` and lint scans included); a bypass of a check of who instructs the
+  agent, what it may do or send, or whether the grade is honest (the tag, the owner feed, the
+  guard, protected paths, the judge's own integrity) carries `ops-security` and one
+  `ops-sev:*`, never both kinds; rule d takes
   `ops-sev:critical` and ungraded ops issues only. The work mix is read over the newest 20
   work records and orders nothing in step 10.
 - **Decided in:** ADR 0027 (amending ADRs 0009, 0011 §3, 0012 §2, 0018 clauses 3 and 4, and
