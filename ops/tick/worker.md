@@ -35,7 +35,7 @@
    limit or parser over a set of cases (match arms, exit paths, tokenizer levels, block types,
    argument positions) gets, before round 1, the list of every member read from the code and
    one boundary test per member; otherwise each round finds one more (retro 0007, promoted from
-   ops/LESSONS.md, now ops/lessons/engine.md's examples entry: PRs #142, #186, #232, #362, #540, #551, #593, #724, #729, #736, #737 and
+   ops/LESSONS.md: PRs #142, #186, #232, #362, #540, #551, #593, #724, #729, #736, #737 and
    #755). In the light lane, the light-lane tests above replace this list.
 3. **Local checks:**
    - `cargo fmt --all`

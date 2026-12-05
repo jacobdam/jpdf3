@@ -90,7 +90,7 @@ its row here (ops/tick/retro.md step 5).
 
 | Type | Bytes |
 |---|---:|
-| worker | 89,348 |
+| worker | 89,304 |
 | design-technical | 104,297 |
 | design | 92,347 |
 | planner | 120,698 |
@@ -98,7 +98,7 @@ its row here (ops/tick/retro.md step 5).
 | retro | 95,429 |
 | owner-feed | 59,453 |
 | idle | 41,414 |
-| fallback | 109,668 |
+| fallback | 109,624 |
 
 Area lesson files, added by a brief for its issue's area: engine 15,559, apps 3,861, specs
 3,704, judge-ci 8,252, tooling 12,068. The same command with `--since 2026-11-28 --until
