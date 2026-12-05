@@ -148,16 +148,16 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
    gains the `-F` flags, printed by the judge copy's `judge/ops/judge/policy.py` from
    `REQUIRED_CLIPPY` so one list feeds both the manifest check and the flags, and sets
    `CLIPPY_CONF_DIR` to the judge copy's directory holding `clippy.toml`. `policy.py` reports a
-   first-party package with a target of kind `custom-build` (a build script) or `proc-macro`
-   (any target, examples included), read from what cargo resolves
-   (`cargo metadata --no-deps`), not from manifest spellings, as a gate, since the flags and
-   the variable bind no such code; and, as early messages, a clippy configuration file other
-   than the root `clippy.toml` and the `clippy` cfg in first-party code. The workflow and `policy.py` are
-   protected (CONSTITUTION 12), so task 1 is an `ops/proposals/` file the owner applies. The
-   workflow itself runs from the PR's merge commit (`pull_request`), so a PR could edit the
-   step; what fails such a PR is `check_protected_signatures` in the policy job, since
-   `.github/` is protected and needs the owner's signed commits. The job already pins `.cargo/`
-   and the root `clippy.toml` from the judge copy.
+   first-party package with a target of kind `custom-build` (a build script) or `proc-macro`,
+   read from what cargo resolves (`cargo metadata --no-deps`), not from manifest spellings, as a
+   gate, since the flags and the variable bind no such code; and, as early messages, a clippy
+   configuration file other than the root `clippy.toml` and the `clippy` cfg in first-party
+   code. The workflow and `policy.py` are protected (CONSTITUTION 12), so task 1 is an
+   `ops/proposals/` file the owner applies. The workflow itself runs from the PR's merge commit
+   (`pull_request`), so a PR could edit the step; what fails such a PR is
+   `check_protected_signatures` in the policy job, since `.github/` is protected and needs the
+   owner's signed commits. The job already pins `.cargo/` and the root `clippy.toml` from the
+   judge copy.
 3. **A measurement:** used for invariant 2. A differential harness (task 2) runs each
    `strip_rust` target against the pinned rustc with backtick probes (item 4 above) in both
    edition views, and fails on any byte the view blanks that rustc reads as code. It lives in
@@ -186,17 +186,17 @@ where rustc's backtick report and the view disagree in the unsafe direction (inv
   each reported. The check reads target kinds, so a spelling missing from this list is caught
   too: `cargo metadata --no-deps` gives a package-root `build.rs` the kind `custom-build` and
   `crate_type = ["proc-macro"]` the kind `proc-macro` (checked here). Near misses pass: a
-  package with `build = false`, a `src/build.rs` module
-  (as `tools/corpus` has), an allow of a lint that isn't denied, an allow of a group holding no
-  denied lint (`clippy::all`, item 2), and each fixture without its variant. Main passes with
-  the flags (item 3 above, rerun on the PR's base). **What broken implementation still passes:**
-  a denied lint left out of `REQUIRED_CLIPPY` gets no flag (the manifest check names the same
-  list, so the two agree, but a lint denied only in the manifest isn't covered); code under a
-  `cfg` or feature the judged run doesn't enable isn't linted, and the `clippy` cfg check is a
-  text scan that a spelling it doesn't model passes; `unwrap`, `expect` and `panic!` reached
-  through a macro, of the same crate (item 5) or another (rustc drops `unsafe_code` in another
-  crate's expansion, #554), are not linted; third-party build scripts and proc macros run in the
-  same build, trusted only by their admission (CONSTITUTION 8 and 9).
+  package with `build = false`, a `src/build.rs` module (as `tools/corpus` has), an allow of a
+  lint that isn't denied, an allow of a group holding no denied lint (`clippy::all`, item 2),
+  and each fixture without its variant. Main passes with the flags (item 3 above, rerun on the
+  PR's base). **What broken implementation still passes:** a denied lint left out of
+  `REQUIRED_CLIPPY` gets no flag (the manifest check names the same list, so the two agree, but
+  a lint denied only in the manifest isn't covered); code under a `cfg` or feature the judged
+  run doesn't enable isn't linted, and the `clippy` cfg check is a text scan that a spelling it
+  doesn't model passes; `unwrap`, `expect` and `panic!` reached through a macro, of the same
+  crate (item 5) or another (rustc drops `unsafe_code` in another crate's expansion, #554), are
+  not linted; third-party build scripts and proc macros run in the same build, trusted only by
+  their admission (CONSTITUTION 8 and 9).
 - **Task 2:** the harness runs over `test-strip.py`'s table, every first-party `.rs` file, and
   the one-edit neighbours (one character inserted, deleted or replaced, from an alphabet of the
   characters the lexer branches on) of each comment and literal form, in editions 2015, 2018,
