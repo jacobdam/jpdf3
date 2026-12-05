@@ -477,21 +477,24 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 ## P17. A session loads its own instructions; each rule lives in one file its readers load
 - **Invariant:** an autonomous session's required reading is the core (`ops/TICK.md`, the
   driver's prompt), CONSTITUTION.md, its brief's `Load:` list (with no brief, the files the
-  core's fallback names), the `Next:` files those name, the lesson files for its pick, and a
-  reference a required file names for the case at hand; everything else is reference. A rule
-  a session type must follow is stated once, in a file that type loads (the core, its
-  `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other files point
-  at it and never restate it. A live reference names the file and step, never a TICK section
-  number or a bare `§N`; records (journals, pending lessons, retros, audits, numbered ADRs,
-  `ops/proposals/`) keep theirs and resolve through the core's table of former sections.
+  core's fallback names), the files those name as `Next:` or `Lessons:`, the lesson files for
+  its pick, and a reference a required file names for the case at hand; everything else is
+  reference. A rule a session type must follow is stated once, in a file that type loads (the
+  core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
+  files point at it and never restate it. A live reference to instruction text (the core,
+  `ops/tick/`, the lesson files) names the file and step, never a TICK section number or a
+  bare `§N` standing for one; a document's references to its own sections are out of scope.
+  Records (journals, pending lessons, retros, audits, numbered ADRs, `ops/proposals/`) keep
+  theirs and resolve through the core's table of former sections.
 - **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
-- **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file and no
-  bare `§N` in an instruction file; every `ops/tick/` and `ops/lessons/` literal in
-  `next-session`, every `Next:` path and every `lessons` name is an existing file; no
-  `ops/tick/` file is unreachable; ADR 0028 tasks 3d and 4b); `xtask/tests/next_session.rs`
-  (each pick's `Load:` list starts with its session type's file, by a table of first-line
-  kinds); `cargo xtask metrics` reports instruction bytes and median tokens per session type
-  for the retro. Whether a moved rule's readers load it is reviewer vigilance.
+- **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
+  of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/`, the former-section
+  table aside; every `ops/tick/` and `ops/lessons/` literal in `next-session`, every `Next:`
+  and `Lessons:` path and every `lessons` name is an existing file; no `ops/tick/` or
+  `ops/lessons/` file is unreachable; ADR 0028 tasks 3d and 4b); `xtask/tests/next_session.rs`
+  (each pick's `Load:` list contains its session type's file, by a table of pick fixtures);
+  `cargo xtask metrics` reports instruction bytes and median tokens per session type for the
+  retro. Whether a moved rule's readers load it is reviewer vigilance.
 - **Reviewers check:** a new or moved rule is in a file every session type that must follow it
   loads (the PR names the types); no rule is restated in a second file; a new session type has
   its own file, a `Load:` line and a row in the routing test's table; a new `area:` has a

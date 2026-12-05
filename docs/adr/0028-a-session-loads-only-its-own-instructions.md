@@ -81,19 +81,20 @@ the prompt, and would have skipped §1's `owner-todo` check (PR #538 R1.1, R1.2)
 ## The invariant
 1. **Required reading is closed.** An autonomous session reads: its prompt (ops/TICK.md, the
    core), CONSTITUTION.md, the files its brief's `Load:` list names (with no brief, the files
-   the core's fallback names), the file each of those names as `Next:`, the lesson files for its
-   pick, and a reference a required file names for the case at hand (ops/judge/CONTRACT.md when
-   a change touches what the judge calls). Nothing else is required; everything else is
-   reference.
+   the core's fallback names), the files each of those names as `Next:` or `Lessons:`, the lesson
+   files for its pick, and a reference a required file names for the case at hand
+   (ops/judge/CONTRACT.md when a change touches what the judge calls). Nothing else is required;
+   everything else is reference.
 2. **A rule lives in one file, one that its readers load.** Each rule an autonomous session must
    follow is stated in exactly one instruction file (the core, an `ops/tick/` file, or a lesson
    file), and every session type that must follow it loads that file under clause 1. Any other
    file that mentions the rule points at it and does not restate it. (CLAUDE.md's rules for
    owner interactive sessions, such as filing an issue on the owner's behalf, are addressed to
    sessions that don't run TICK and are not in this invariant's scope.)
-3. **References name files, not section numbers.** A live reference to instruction text names
-   the file (and a step inside it), e.g. `ops/tick/review.md step 6`, never `TICK §4 step 6` or
-   a bare `§4 step 6`. Steps inside a file are numbered append-only (a new step between 2 and 3
+3. **References name files, not section numbers.** A live reference to instruction text (the
+   core, `ops/tick/`, the lesson files) names the file (and a step inside it), e.g.
+   `ops/tick/review.md step 6`, never `TICK §4 step 6` or a bare `§4 step 6` standing for one.
+   A document's references to its own sections (AUTOMATION.md's `§6.1`, say) are not in scope. Steps inside a file are numbered append-only (a new step between 2 and 3
    is 2a, as TICK already does), so a reference stays valid when the file grows. Rule letters
    a–k stay as names; the core's index says which file holds each.
 
@@ -173,9 +174,14 @@ apply.
 Who loads what:
 - `cargo xtask next-session` already names the section to read in each brief (`ops/TICK.md §8`,
   `§9`, `§10`, `§11`, `§6`, `§7`, `§8 step 5`, `§2 rule a`). Those strings become the file
-  names (`§2 rule a` becomes `ops/TICK.md rule a`, the core), and the worker picks, which mostly
-  name no section today, get `ops/tick/worker.md` as their first `Load:` line. The brief is the
-  routing table; the core doesn't repeat it.
+  names in place, with no list reordered (`§2 rule a` becomes `ops/TICK.md rule a`, the core;
+  `§8 step 5` becomes `ops/tick/design-technical.md step 5`). Picks that name no section today
+  get their session type's file added: `worker ready` and the other worker work picks
+  `ops/tick/worker.md`; `worker own-pr` and `worker owner-routed` the file of the type of the PR
+  or issue they work (a design PR's `ops/tick/design-technical.md`, a worker issue's
+  `ops/tick/worker.md`). `worker design-window` keeps its design-technical file and `worker
+  owner-repeat` the core's rule a: a `worker` first line doesn't always mean a worker session.
+  The brief is the routing table; the core doesn't repeat it.
 - The one session with no brief, the broken-scheduler fallback (§2's "any other exit"), works
   rules a, b, c and f and fixes the scheduler "as a Worker". The core's fallback paragraph
   names `ops/tick/worker.md` (whose `Next:` chain reaches `review.md` and `record.md`) and the
@@ -197,14 +203,18 @@ needs them instead:
 | File | Who loads it |
 |---|---|
 | ops/lessons/all.md | every session, in §1 (guard, tags, worktrees, CI basics) |
-| ops/lessons/review.md, record.md | with ops/tick/review.md, record.md (most of Process today: rounds, final checks, triage, records) |
-| ops/lessons/planner.md, design.md, retro.md | with that session type's file |
+| ops/lessons/review.md, record.md | named by the `Lessons:` line of ops/tick/review.md, record.md (most of Process today: rounds, final checks, triage, records) |
+| ops/lessons/planner.md, design.md, retro.md | named by the `Lessons:` line of that session type's file (design.md by both design files) |
 | ops/lessons/engine.md, apps.md, specs.md, judge-ci.md, tooling.md | by the pick: the picked issue's `area:` label, or for a pick with no issue the fixed set below |
 
 - **Order.** §1 keeps its order: it reads `ops/lessons/all.md` and the pending files where it
   reads ops/LESSONS.md today, before the scheduler runs, so §1's `owner-todo` check is not
-  skipped (retro 0003's lesson). The type and area files are read after the scheduler, from the
-  brief's `Load:` list.
+  skipped (retro 0003's lesson). The area files and fixed sets are read after the scheduler,
+  from the brief's `Load:` list; the type files when the session opens the `ops/tick/` file
+  whose first line is `Lessons: ops/lessons/<file>.md`, a line that counts like `Next:`.
+- **Between the two lesson tasks** nothing goes unread: task 4a, which re-sorts the entries,
+  has §1 read every `ops/lessons/*.md` file (the same entries as today's ops/LESSONS.md); task
+  4b narrows it to `all.md` plus what the brief and the `Lessons:` lines name.
 - The area → lesson file mapping is a `lessons` key per `[[area]]` in ops/areas.toml (for
   example `syntax`: `["engine", "specs"]`; `ui-web`: `["apps"]`; `judge`: `["judge-ci",
   "tooling"]`), which `cargo xtask issue-lint` checks names existing files. `next-session` adds
@@ -230,13 +240,18 @@ needs them instead:
    - a `TICK §N` or `TICK.md §N` reference in any tracked live file (every file that is not a
      record as the invariant lists them; xtask sources and tests, specs, templates,
      docs/PRINCIPLES.md, docs/PRODUCT.md and ops/QUEUE.md included);
-   - in ops/TICK.md and `ops/tick/`, a bare `§N` (a `§` not preceded by the name of another
-     document: ADR NNNN, PLAN, AUTOMATION, CONTRACT, CONSTITUTION or a file name);
+   - in an instruction file (ops/TICK.md, `ops/tick/`, `ops/lessons/` other than `pending/`), a
+     bare `§N`: one whose run (consecutive `§N` items joined by `,`, `and`, `or`, `'s`, as in
+     `PLAN.md §1 and §4` or `ADR 0012 §3's and §4's`) doesn't start with the name of another
+     document (ADR NNNN, PLAN, AUTOMATION, CONTRACT, CONSTITUTION or a file name). The
+     former-section table is exempt: it sits between `<!-- former-sections -->` and
+     `<!-- /former-sections -->` markers in the core;
    - a string literal under `xtask/src/next_session.rs` or `xtask/src/next_session/` that starts
-     with `ops/tick/` or `ops/lessons/`, a `Next:` path in `ops/tick/`, or a `lessons` name in
-     ops/areas.toml, that names no file;
-   - an `ops/tick/` file that no such literal or `Next:` line reaches (an orphan no session
-     reads).
+     with `ops/tick/` or `ops/lessons/`, a `Next:` or `Lessons:` path in `ops/tick/`, or a
+     `lessons` name in ops/areas.toml, that names no file;
+   - an `ops/tick/` or `ops/lessons/` file (other than `pending/`) that nothing reaches: no such
+     literal, no `Next:` or `Lessons:` line, no `lessons` key and, for `all.md`, not §1 (an
+     orphan no session reads).
 3. **a measurement:** `cargo xtask metrics` reports instruction bytes per session type (the core
    plus what its brief loads) and, from the logs as retro 0003 did, median tokens per session
    type. The retro reads both; a type whose bytes grow past its post-split size by more than 25%
@@ -256,9 +271,13 @@ classification that matters, so that one rests on review.
   shows the command and its empty diff.
 - **The brief routes every pick.** `xtask/tests/next_session.rs` already pins the `Load:` list of
   each pick; its expectations change from `ops/TICK.md §N` to the files, and one new test holds
-  a table from each first-line kind to its session type's file (`worker …` → worker.md,
-  `planner …` → planner.md, `owner-feed` → owner-feed.md, and so on; `idle` → none) and checks
-  that each pick's `Load:` list starts with that file.
+  a table from each pick fixture to the session type file its `Load:` list must contain (not
+  start with: today's lists open with `gh pr view` lines, an issue view or the owner items, and
+  stay in that order). The table is keyed by the first line's kind and, where the kind doesn't
+  decide the type, by the fixture's PR or issue: `worker ready` → worker.md, `worker
+  design-window` → design-technical.md, `worker owner-repeat` → the core's rule a, `worker
+  own-pr` and `worker owner-routed` one row per type of PR or issue they can work, `planner …` →
+  planner.md, `owner-feed` → owner-feed.md, and so on; `idle` → none.
 - **Cost moves.** The first retro after task 3c compares median tokens per session type with
   task 0's baseline. Expected, as an estimate to be checked: an `idle` session's prompt drops
   from about 142 KB to 26 KB, roughly half of its 169 k median; a worker's carries 35 KB instead
@@ -271,13 +290,18 @@ classification that matters, so that one rests on review.
   before anything moves, and the retro's log reading counts, per session type, sessions that
   posted an `ai-review` or a record without a Read of `review.md` or `record.md` (a skipped
   `Next:` line);
-- a reference to a TICK section written in words ("TICK's review section"), or a bare `§N` in a
-  live file other than the instruction files: the lint matches only `TICK §N`, `TICK.md §N` and,
-  in the instruction files, bare `§N`;
+- a reference to a TICK section written in words ("TICK's review section"), a bare `§N` in a
+  live file other than the instruction files, or a TICK section joined into another document's
+  run (`ADR 0011 §2 and §8` meaning TICK §8): the lint matches only `TICK §N`, `TICK.md §N` and,
+  in the instruction files, runs that start bare;
 - a `Load:` path assembled at run time from pieces (`format!`), which the literal scan doesn't
   see; the routing test catches it only for the picks its table covers;
-- a file in the wrong place that exists: the routing test checks the first `Load:` line only,
-  so a wrong second line (a lesson file for the wrong area) passes.
+- a wrong extra file that exists: the routing test checks that the type's file is in the list,
+  so an extra line (a lesson file for the wrong area, a second type's file) passes, and so does
+  a pick kind with no row in the table;
+- a lesson entry in a file whose audience never meets it (a review lesson filed under
+  planner.md): every file is reachable, so the orphan check passes; only the retro's curation
+  finds it.
 
 ## Issues in the group
 | Issue | Outcome | Why |
@@ -297,10 +321,10 @@ most recent large TICK edit).
 | 2 | The reference pass (clause 2) inside ops/TICK.md: the classification table in the PR body; each *duty* rule moved to where all its readers will load it; each TICK-section reference rewritten to the target file name; the index of rule letters and the former-section table added | 0 |
 | 3a | Split out audit, retro, design-product and owner-feed (§6, §7, §10, §11, rules g, h, k): the files, their `Load:` strings and tests in `next-session` | 2 |
 | 3b | Split out design-technical and planner (§8, §9, rule j), with their `Load:` strings and tests | 3a |
-| 3c | Split out worker, review, record (§3, §4, §5, rules d, i, the M0 bootstrap block), the `Next:` chain and the fallback paragraph; the worker picks' first `Load:` line; the routing test; the metrics report (Enforcement 3) | 3b |
-| 3d | Rewrite every live `TICK §N` reference outside the instruction files (xtask/src and xtask/tests, specs/, AUTOMATION.md, README.md, ops/QUEUE.md and the Planner's text that writes its header, docs/PRINCIPLES.md text, docs/PRODUCT.md, the two templates), then the lint (Enforcement 2) | 3c |
-| 4a | Re-sort ops/LESSONS.md into `ops/lessons/<audience>.md` (clause 4), LESSONS.md as the index; the pending-line format and its README; §1 reads `all.md` | 3d |
-| 4b | `lessons` keys in ops/areas.toml, their issue-lint check, the lesson files in `next-session`'s `Load:` list (by area, and the fixed sets), ops/tick/retro.md's curation step, the lint's `lessons` check | 4a |
+| 3c | Split out worker, review, record (§3, §4, §5, rules d, i, the M0 bootstrap block), the `Next:` chain and the fallback paragraph; the type files added to the picks that name none (clause 3); the routing test; the metrics report (Enforcement 3) | 3b |
+| 3d | Rewrite every live `TICK §N` reference outside ops/TICK.md and `ops/tick/` (xtask/src and xtask/tests, specs/, AUTOMATION.md, README.md, ops/LESSONS.md, ops/QUEUE.md and the Planner's text that writes its header, docs/PRINCIPLES.md text, docs/PRODUCT.md, the two templates), then the lint (Enforcement 2) without its lesson-file parts | 3c |
+| 4a | Re-sort ops/LESSONS.md into `ops/lessons/<audience>.md` (clause 4), LESSONS.md as the index; the pending-line format and its README; §1 reads every `ops/lessons/*.md` file for now | 3d |
+| 4b | `lessons` keys in ops/areas.toml, their issue-lint check, the lesson files in `next-session`'s `Load:` list (by area, and the fixed sets), the `Lessons:` lines of the `ops/tick/` files, §1 narrowed to `all.md`, ops/tick/retro.md's curation step, the lint's lesson-file parts (bare `§N`, `Lessons:` and `lessons` names, lesson orphans) | 4a |
 
 The split is three PRs so each stays under the 1500-added-line limit (a move adds every line it
 moves) and each leaves a working tree: a session type whose text has moved loads its file; the
@@ -317,21 +341,24 @@ New entry P17 in docs/PRINCIPLES.md, added by this PR and quoted in full:
 > ## P17. A session loads its own instructions; each rule lives in one file its readers load
 > - **Invariant:** an autonomous session's required reading is the core (`ops/TICK.md`, the
 >   driver's prompt), CONSTITUTION.md, its brief's `Load:` list (with no brief, the files the
->   core's fallback names), the `Next:` files those name, the lesson files for its pick, and a
->   reference a required file names for the case at hand; everything else is reference. A rule
->   a session type must follow is stated once, in a file that type loads (the core, its
->   `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other files point
->   at it and never restate it. A live reference names the file and step, never a TICK section
->   number or a bare `§N`; records (journals, pending lessons, retros, audits, numbered ADRs,
->   `ops/proposals/`) keep theirs and resolve through the core's table of former sections.
+>   core's fallback names), the files those name as `Next:` or `Lessons:`, the lesson files for
+>   its pick, and a reference a required file names for the case at hand; everything else is
+>   reference. A rule a session type must follow is stated once, in a file that type loads (the
+>   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
+>   files point at it and never restate it. A live reference to instruction text (the core,
+>   `ops/tick/`, the lesson files) names the file and step, never a TICK section number or a
+>   bare `§N` standing for one; a document's references to its own sections are out of scope.
+>   Records (journals, pending lessons, retros, audits, numbered ADRs, `ops/proposals/`) keep
+>   theirs and resolve through the core's table of former sections.
 > - **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
-> - **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file and no
->   bare `§N` in an instruction file; every `ops/tick/` and `ops/lessons/` literal in
->   `next-session`, every `Next:` path and every `lessons` name is an existing file; no
->   `ops/tick/` file is unreachable; ADR 0028 tasks 3d and 4b); `xtask/tests/next_session.rs`
->   (each pick's `Load:` list starts with its session type's file, by a table of first-line
->   kinds); `cargo xtask metrics` reports instruction bytes and median tokens per session type
->   for the retro. Whether a moved rule's readers load it is reviewer vigilance.
+> - **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
+>   of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/`, the former-section
+>   table aside; every `ops/tick/` and `ops/lessons/` literal in `next-session`, every `Next:`
+>   and `Lessons:` path and every `lessons` name is an existing file; no `ops/tick/` or
+>   `ops/lessons/` file is unreachable; ADR 0028 tasks 3d and 4b); `xtask/tests/next_session.rs`
+>   (each pick's `Load:` list contains its session type's file, by a table of pick fixtures);
+>   `cargo xtask metrics` reports instruction bytes and median tokens per session type for the
+>   retro. Whether a moved rule's readers load it is reviewer vigilance.
 > - **Reviewers check:** a new or moved rule is in a file every session type that must follow it
 >   loads (the PR names the types); no rule is restated in a second file; a new session type has
 >   its own file, a `Load:` line and a row in the routing test's table; a new `area:` has a
@@ -347,7 +374,8 @@ New entry P17 in docs/PRINCIPLES.md, added by this PR and quoted in full:
 - A retro or design ADR that adds a rule names the session types that must follow it and puts
   it in their file (or the core, if all of them).
 - A new session type adds `ops/tick/<type>.md`, its `Load:` line in `next-session`, its row in
-  the routing test, and, if it reviews or records, its `Next:` line.
+  the routing test, if it reviews or records its `Next:` line, and if it has lessons of its own
+  a `Lessons:` line.
 - A new `area:` adds a `lessons` key.
 - A new pick kind with no issue gets a fixed lesson set in `next-session`.
 
