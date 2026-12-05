@@ -67,3 +67,9 @@ overflow-checks = true   # security over speed: arithmetic overflow panics are c
 
 [profile.dev]
 overflow-checks = true
+
+# Our own SHA-2 and AES (jpdf-backends) run Algorithm 2.B's 64 to 287 rounds per hash in the
+# jpdf-crypt tests; unoptimized, the revision 6 vector test took 93 s, optimized 4 s (#580).
+# Overflow checks stay on (profile.dev).
+[profile.dev.package.jpdf-backends]
+opt-level = 3

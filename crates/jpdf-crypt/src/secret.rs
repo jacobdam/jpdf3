@@ -55,6 +55,27 @@ impl<const N: usize> Secret<N> {
         }
     }
 
+    /// Appends all of `src`; `false` (and nothing appended) when it doesn't fit.
+    pub(crate) fn extend(&mut self, src: &[u8]) -> bool {
+        let end = self.len.saturating_add(src.len());
+        match self.bytes.get_mut(self.len..end) {
+            Some(dst) => {
+                dst.copy_from_slice(src);
+                self.len = end;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Empties it, overwriting the bytes in use with zeros.
+    pub(crate) fn clear(&mut self) {
+        if let Some(used) = self.bytes.get_mut(..self.len) {
+            used.fill(0);
+        }
+        self.len = 0;
+    }
+
     pub(crate) fn as_slice(&self) -> &[u8] {
         self.bytes.get(..self.len).unwrap_or(&[])
     }

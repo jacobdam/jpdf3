@@ -1,5 +1,5 @@
-//! The standard handler's encryption dictionary, revisions 2 to 4 (ISO 32000-2 §7.6.2
-//! Table 20, §7.6.4.2 Table 21, §7.6.5 Table 25; ADR 0022 point 6).
+//! The standard handler's encryption dictionary, revisions 2 to 6 (ISO 32000-2 §7.6.2
+//! Table 20, §7.6.4.2 Table 21, §7.6.5 Table 25; ADR 0022 points 6 and 11).
 
 use jpdf_syntax::{Dict, Object};
 
@@ -14,29 +14,59 @@ pub enum CryptFilter {
     Rc4,
     /// AES-128 in CBC mode (`/CFM /AESV2`).
     AesV2,
+    /// AES-256 in CBC mode (`/CFM /AESV3`, `/V 5`).
+    AesV3,
 }
 
 /// What the encryption dictionary says, once validated. Public file data only: no key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scheme {
-    /// `/V`: 1, 2 or 4.
+    /// `/V`: 1, 2, 4 or 5.
     pub version: u8,
-    /// `/R`: 2, 3 or 4.
+    /// `/R`: 2 to 6.
     pub revision: u8,
-    /// The file key's length in bytes: 5 to 16.
+    /// The file key's length in bytes: 5 to 16, or 32 for `/V 5`.
     pub key_len: usize,
     /// `/P` as 32 bits (Table 22).
     pub permissions: u32,
-    /// `/EncryptMetadata`; read for revision 4 only, `true` otherwise.
+    /// `/EncryptMetadata`; read for `/V` 4 and 5 only, `true` otherwise.
     pub encrypt_metadata: bool,
-    /// The filter for strings (`/StrF` for `/V 4`).
+    /// The filter for strings (`/StrF` for `/V` 4 and 5).
     pub strings: CryptFilter,
-    /// The filter for streams (`/StmF` for `/V 4`).
+    /// The filter for streams (`/StmF` for `/V` 4 and 5).
     pub streams: CryptFilter,
-    /// The filter for embedded file streams (`/EFF` for `/V 4`, else as `streams`).
+    /// The filter for embedded file streams (`/EFF` for `/V` 4 and 5, else as `streams`).
     pub embedded_files: CryptFilter,
-    pub(crate) owner: [u8; 32],
-    pub(crate) user: [u8; 32],
+    /// `/O` and `/U`: 32 bytes for revisions 2 to 4, whose last 16 are zero here; the
+    /// leading 48 bytes for revisions 5 and 6.
+    pub(crate) owner: [u8; 48],
+    pub(crate) user: [u8; 48],
+    /// `/OE`, `/UE` and `/Perms` of revisions 5 and 6.
+    pub(crate) aes: Option<AesFields>,
+}
+
+/// The values only revisions 5 and 6 read (Table 21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AesFields {
+    pub(crate) owner_key: [u8; 32],
+    pub(crate) user_key: [u8; 32],
+    pub(crate) perms: [u8; 16],
+}
+
+impl Scheme {
+    /// `/O` as the revision reads it: 32 bytes, or 48 for revisions 5 and 6.
+    pub(crate) fn o(&self) -> &[u8] {
+        self.owner.get(..self.field_len()).unwrap_or(&self.owner)
+    }
+
+    /// `/U` as the revision reads it: 32 bytes, or 48 for revisions 5 and 6.
+    pub(crate) fn u(&self) -> &[u8] {
+        self.user.get(..self.field_len()).unwrap_or(&self.user)
+    }
+
+    fn field_len(&self) -> usize {
+        if self.revision >= 5 { 48 } else { 32 }
+    }
 }
 
 /// Reads and validates `encrypt`. Every value it reads must be direct: the caller resolves
@@ -60,12 +90,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
             return Err(CryptError::Unsupported("security handler revision above 6"));
         }
         (3, _) => return Err(CryptError::Unsupported("/V 3 (unpublished algorithm)")),
-        (5, 5 | 6) => {
-            return Err(CryptError::Unsupported(
-                "security handler revisions 5 and 6",
-            ));
-        }
-        (1, 2 | 3) | (2, 3) | (4, 4) => (version, revision),
+        (1, 2 | 3) | (2, 3) | (4, 4) | (5, 5 | 6) => (version, revision),
         _ => {
             return Err(CryptError::Malformed(
                 "/V and /R are not a pair ISO 32000-2 defines",
@@ -88,6 +113,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
             usize::try_from(bits / 8).map_err(|_| CryptError::Malformed("/Length"))?
         }
         4 => 16,
+        5 => 32,
         _ => 5,
     };
     // Any integer, read by its low 32 bits (two's complement): -4, 4294967292 and 8589934588
@@ -97,19 +123,37 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         None => return Err(CryptError::Malformed("/P missing")),
         Some(p) => u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
     };
-    let owner = field32(encrypt, b"O", "/O missing", "/O not 32 bytes")?;
-    let user = field32(encrypt, b"U", "/U missing", "/U not 32 bytes")?;
-    let (encrypt_metadata, strings, streams, embedded_files) = if version == 4 {
+    let (owner, user) = if revision >= 5 {
+        (
+            field48(encrypt, b"O", "/O missing", "/O shorter than 48 bytes")?,
+            field48(encrypt, b"U", "/U missing", "/U shorter than 48 bytes")?,
+        )
+    } else {
+        (
+            widen(field::<32>(encrypt, b"O", "/O missing", "/O not 32 bytes")?),
+            widen(field::<32>(encrypt, b"U", "/U missing", "/U not 32 bytes")?),
+        )
+    };
+    let aes = if revision >= 5 {
+        Some(AesFields {
+            owner_key: field(encrypt, b"OE", "/OE missing", "/OE not 32 bytes")?,
+            user_key: field(encrypt, b"UE", "/UE missing", "/UE not 32 bytes")?,
+            perms: field(encrypt, b"Perms", "/Perms missing", "/Perms not 16 bytes")?,
+        })
+    } else {
+        None
+    };
+    let (encrypt_metadata, strings, streams, embedded_files) = if version >= 4 {
         let em = match get(encrypt, b"EncryptMetadata") {
             None => true,
             Some(Object::Bool(b)) => *b,
             Some(v) => return Err(not_a(v, "/EncryptMetadata is not a boolean")),
         };
-        let streams = filter(encrypt, b"StmF")?;
-        let strings = filter(encrypt, b"StrF")?;
+        let streams = filter(encrypt, b"StmF", version)?;
+        let strings = filter(encrypt, b"StrF", version)?;
         let eff = match get(encrypt, b"EFF") {
             None => streams,
-            Some(_) => filter(encrypt, b"EFF")?,
+            Some(_) => filter(encrypt, b"EFF", version)?,
         };
         (em, strings, streams, eff)
     } else {
@@ -126,6 +170,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         embedded_files,
         owner,
         user,
+        aes,
     })
 }
 
@@ -179,25 +224,55 @@ fn int(d: &Dict, key: &'static [u8]) -> Result<Option<i64>, CryptError> {
     }
 }
 
-fn field32(
+/// A string entry of exactly `N` bytes.
+fn field<const N: usize>(
     d: &Dict,
     key: &'static [u8],
     missing: &'static str,
     wrong: &'static str,
-) -> Result<[u8; 32], CryptError> {
+) -> Result<[u8; N], CryptError> {
     match get(d, key) {
         None => Err(CryptError::Malformed(missing)),
         Some(Object::String(s)) => {
-            <[u8; 32]>::try_from(s.as_slice()).map_err(|_| CryptError::Malformed(wrong))
+            <[u8; N]>::try_from(s.as_slice()).map_err(|_| CryptError::Malformed(wrong))
         }
         Some(v) => Err(not_a(v, wrong)),
     }
 }
 
-/// `/StmF`, `/StrF` or `/EFF` of a `/V 4` dictionary: `/Identity` (the default), or the name
-/// of an entry of `/CF` whose `/CFM` is `/None`, `/V2` or `/AESV2` and whose `/Length`, if
-/// present, is 16 (bytes, the standard handler's unit, §7.6.5 Table 25).
-fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
+/// `/O` or `/U` of revisions 5 and 6: at least 48 bytes, read by the leading 48 (ADR 0022
+/// point 11's tolerance; qpdf 12.4.2 and mutool 1.28.6 both open 49 and 64 bytes and both
+/// refuse 47, specs/core/security-handler.md item 7).
+fn field48(
+    d: &Dict,
+    key: &'static [u8],
+    missing: &'static str,
+    short: &'static str,
+) -> Result<[u8; 48], CryptError> {
+    match get(d, key) {
+        None => Err(CryptError::Malformed(missing)),
+        Some(Object::String(s)) => s
+            .get(..48)
+            .and_then(|lead| <[u8; 48]>::try_from(lead).ok())
+            .ok_or(CryptError::Malformed(short)),
+        Some(v) => Err(not_a(v, short)),
+    }
+}
+
+/// A 32-byte `/O` or `/U` in the 48-byte field, its last 16 bytes zero.
+fn widen(v: [u8; 32]) -> [u8; 48] {
+    let mut out = [0u8; 48];
+    for (o, b) in out.iter_mut().zip(v) {
+        *o = b;
+    }
+    out
+}
+
+/// `/StmF`, `/StrF` or `/EFF` of a `/V` 4 or 5 dictionary: `/Identity` (the default), or the
+/// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
+/// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 if present (bytes,
+/// the standard handler's unit, §7.6.5 Table 25).
+fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, CryptError> {
     let name = match get(d, key) {
         None => return Ok(CryptFilter::Identity),
         Some(Object::Name(n)) => n.as_slice(),
@@ -223,26 +298,30 @@ fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
     };
     let filter = match get(entry, b"CFM") {
         None => CryptFilter::Identity,
-        Some(Object::Name(m)) => match m.as_slice() {
-            b"None" => CryptFilter::Identity,
-            b"V2" => CryptFilter::Rc4,
-            b"AESV2" => CryptFilter::AesV2,
-            _ => {
+        Some(Object::Name(m)) => match (version, m.as_slice()) {
+            (_, b"None") => CryptFilter::Identity,
+            (4, b"V2") => CryptFilter::Rc4,
+            (4, b"AESV2") => CryptFilter::AesV2,
+            (5, b"AESV3") => CryptFilter::AesV3,
+            (4, _) => {
                 return Err(CryptError::Malformed(
                     "/CFM not /None, /V2 or /AESV2 for /V 4",
                 ));
             }
+            _ => return Err(CryptError::Malformed("/CFM not /None or /AESV3 for /V 5")),
         },
         Some(v) => return Err(not_a(v, "/CFM is not a name")),
     };
+    let (len, wrong) = if version == 5 {
+        (32, "crypt filter /Length other than 32 bytes")
+    } else {
+        (16, "crypt filter /Length other than 16 bytes")
+    };
     if filter != CryptFilter::Identity {
         match get(entry, b"Length") {
-            None | Some(Object::Integer(16)) => {}
-            Some(Object::Integer(_)) => {
-                return Err(CryptError::Unsupported(
-                    "crypt filter /Length other than 16 bytes",
-                ));
-            }
+            None => {}
+            Some(Object::Integer(n)) if *n == len => {}
+            Some(Object::Integer(_)) => return Err(CryptError::Unsupported(wrong)),
             Some(v) => return Err(not_a(v, "crypt filter /Length is not an integer")),
         }
     }
