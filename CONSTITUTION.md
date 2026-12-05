@@ -31,13 +31,17 @@ is wrong, it writes `ops/proposals/<topic>.md` and keeps following the rule.
    or weaken the trust boundary for speed.
 5. **All input is hostile:** PDF bytes and every value from Swift/JS/native code. Validate in
    `jpdf-engine`; return typed errors; never panic. No `unwrap`/`expect`/panicking index on
-   input-derived data. Never `allow(...)` a denied lint.
+   input-derived data. Never `allow(...)` a denied lint, except as rule 3 allows.
 6. **Native layers stay thin.** No PDF parsing, layout, hit-testing or tool logic in Swift/TS.
 7. **Never execute PDF JavaScript** or Launch actions; never open embedded files.
 
 ## 3. Dependencies
-8. **No `unsafe` anywhere in the dependency tree.** Sole exception: RustCrypto cryptographic
-   primitives listed in `ops/judge/unsafe-allowlist.txt`.
+8. **No `unsafe` anywhere in the dependency tree.** Exceptions: the crates listed in
+   `ops/judge/unsafe-allowlist.txt`: RustCrypto cryptographic primitives and the RustCrypto
+   trait, encoding and utility crates they depend on, plus `subtle` (dalek-cryptography), each
+   pinned to its repository; and the dependency tree of the cargo-fuzz project `fuzz/`, which
+   is outside the root workspace, has its own lockfile and never ends up in a shipped artifact
+   (ADR 0005). Its own source has no `unsafe` (rule 3).
 9. **Audits are imported only** (`cargo vet` imports from Google, Mozilla, Bytecode Alliance,
    Zcash). Agents never record their own audits or exemptions.
 10. **Licenses:** MIT, Apache-2.0, BSD-2/3-Clause, Zlib, ISC, Unicode-3.0; OFL-1.1 for fonts only.
@@ -47,7 +51,8 @@ is wrong, it writes `ops/proposals/<topic>.md` and keeps following the rule.
     also allowed; `apps/web` checks its production dependency tree against the strict list
     and the full tree against the strict list plus these.
 11. Third-party crates are used only through `jpdf-traits` adapters in `jpdf-backends`. If a
-    crate fails admission, write our own implementation behind the trait.
+    crate fails admission, write our own implementation behind the trait. Exception: `fuzz/`
+    uses `libfuzzer-sys` directly (rule 8's exception).
 
 ## 4. Honesty of grading
 12. **Never edit protected paths:**

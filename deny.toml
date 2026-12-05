@@ -8,9 +8,13 @@ yanked = "deny"
 
 [licenses]
 version = 2
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
-         "Zlib", "ISC", "Unicode-3.0", "OFL-1.1"]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "ISC", "Unicode-3.0"]
 confidence-threshold = 0.9
+
+# OFL-1.1 is for fonts only (CONSTITUTION 10): one entry per font crate the owner admits, e.g.
+# [[licenses.exceptions]]
+# crate = "<font crate>"
+# allow = ["OFL-1.1"]
 
 [licenses.private]
 ignore = true
