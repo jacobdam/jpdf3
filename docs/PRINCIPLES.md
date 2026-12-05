@@ -2,12 +2,12 @@
 
 Each entry is an invariant of the product's code or its `cargo xtask` tooling, with the ADR
 that decided it, how it is enforced and what a reviewer checks (ADR 0011 §6). The
-CONSTITUTION's rules apply everywhere and are not repeated here; `ops/LESSONS.md` is about how
+CONSTITUTION's rules apply everywhere and are not repeated here; the lesson files (`ops/lessons/`) are about how
 the agent works, not the product.
 
 **Who reads it.** A Worker loads the entries whose `Paths:` cover the files it changes. The
-reviewer brief (ops/TICK.md §4) holds the entries whose `Paths:` match a file in the diff. A
-Design: technical session (ops/TICK.md §8) loads all of them, and adds or changes entries only
+reviewer brief (ops/tick/review.md) holds the entries whose `Paths:` match a file in the diff. A
+Design: technical session (ops/tick/design-technical.md) loads all of them, and adds or changes entries only
 through a design ADR (`docs/adr/_TEMPLATE-design.md`), never in a Worker PR. Until `area:`
 labels exist (ADR 0011 §4, #246), `Paths:` is how an entry is matched to a change: each item
 is a git `:(glob)` pathspec from the repository root (`**` crosses directories), and a path
@@ -124,7 +124,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 
 ## P6. The Planner gates `ready`, at most three times a UTC day (the close term aside), and reruns only for a new issue
 - **Invariant:** agent sessions add `ready` only in a Planner session, except for the design
-  and product queues (`design` plus `ready`, `design-product` plus `ready`, ops/TICK.md §9's
+  and product queues (`design` plus `ready`, `design-product` plus `ready`, ops/tick/planner.md's
   opening). `cargo xtask next-session` picks the Planner only while fewer than 3 distinct
   journal files dated today (UTC) hold a `- Session: planner…` record, and on a day that
   already has one, only at step 11 (nothing before it applies) and only when an issue is
@@ -134,7 +134,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   end of the minute in the newest such record's file name (`HHMM-`; a name without a valid
   time reads as the end of its day). One exception, outside the cap: step 8's close term
   (#526, owner issue #508), while the current milestone has no open issue, picks the Planner
-  once for each close event (TICK §9 step 4) that no Planner record's minute start follows,
+  once for each close event (ops/tick/planner.md step 4) that no Planner record's minute start follows,
   however many Planner runs the day already had.
 - **Decided in:** ADR 0015 (amending ADR 0011 §1's once-a-day bound); the dependency term by
   owner issue #478; the close term's exception by #526 (owner issue #508).
@@ -147,7 +147,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   the *new* test has a near-miss fixture; no title or body of a new issue is printed (numbers
   only); a session's TICK text that files Worker issues doesn't add `ready`.
 - **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`,
-  `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `ops/TICK.md`.
+  `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `ops/TICK.md`, `ops/tick/`.
 
 ## P7. The retro measures R13 daily and never gates or orders work
 - **Invariant:** every daily or weekly retro record (`docs/retros/NNNN.md`, second line
@@ -163,12 +163,13 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `cargo xtask next-session` makes the retro due when no retro record is dated today (UTC). On
   any issue or PR but its own `retro` issue and PR and the issues it files, a retro adds or
   removes no label and moves no milestone; it never edits `ops/QUEUE.md` or reorders a PLAN.md
-  task. Each stall it finds is one `discovery` + `stall` issue in the current milestone, without
-  `ready`, one open per cause. At most 3 action items are under measurement at a time, each on a
+  task. Each stall it finds is one `discovery` + `stall` issue in milestone `Ops` with
+  `ops-tier:1` (ADR 0027 clause 6, from its task 2's merge; before it, the current milestone),
+  without `ready`, one open per cause. At most 3 action items are under measurement at a time, each on a
   distinct number, each judged on the 7 UTC days after its merge day, extended at most once.
 - **Decided in:** ADR 0018 (amending ADR 0011 §1's Retro row, §2's read-only bullet, §5's
   area cycle, §6's "two retros in a row" and its Success check, and ADR 0012 §2 and its
-  Success check).
+  Success check); where stall issues are filed amended by ADR 0027 clause 6.
 - **Enforced by:** the scheduler's daily term and its fixtures (ADR 0018 task 1),
   `cargo xtask metrics` (tasks 3–5); the rest is reviewer vigilance.
 - **Reviewers check:** a retro session ran no label or milestone write on another issue and no
@@ -183,7 +184,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `docs/retros/`, `xtask/src/metrics.rs`, `xtask/src/metrics/`,
   `xtask/tests/metrics.rs`, `xtask/tests/fixtures/metrics/`, `specs/tooling/metrics.md`,
   `xtask/src/next_session.rs`, `xtask/src/next_session/`, `xtask/tests/next_session.rs`,
-  `specs/tooling/next-session.md`, `ops/TICK.md`.
+  `specs/tooling/next-session.md`, `ops/TICK.md`, `ops/tick/`.
 
 ## P8. One memory cap at the allocator, one charging path, measured
 - **Invariant:** in a process that holds the engine, the bytes Rust's global allocator has
@@ -231,32 +232,32 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 ## P9. A milestone holds its exit path; a subject's sensitivity sets its lane, not its milestone
 - **Invariant:** an open process-area issue (ADR 0012 §2's scope) is in a numbered milestone
   only by one of the terms of ADR 0019 clause 1: its gate, last step or the next milestone's
-  first issues need it (1); it fixes a wrong pick or a `cargo xtask next-session` failure seen
-  live, not work that measures or reports one (2); `crash` or `security` as ADR 0009 places it
-  (3); an owner pick (4); a `stall` issue (5, ADR 0018); a pull from `Ops` (6). Otherwise it is
-  in `Ops`. A strict-list subject chooses no milestone; its PR is strict wherever the issue
+  first issues need it (1); `crash` or product `security` as ADR 0009 places it (3); an owner
+  pick (4); an audit's or a retro's ask (6). Otherwise it is in `Ops`. (ADR 0027 removed term 2,
+  the fix of a wrong pick or a scheduler failure, and term 5, `stall` issues: both are in `Ops`
+  with `ops-tier:1`.) A strict-list subject chooses no milestone; its PR is strict wherever the issue
   sits. An owner pick is the newest owner statement about the issue's milestone: an untagged
   `jacobdam` comment on the issue naming the milestone, or an untagged `jacobdam` comment
   elsewhere naming the issue and the milestone, which a tagged `jacobdam` marker
   `🤖 jpdf-agent Owner pick: <Mn> (<URL>)` on the issue points to; the marker counts only once
   the Planner has read the linked comment and found it so, and statements are ordered by the
-  owner comment's `created_at`, never the marker's. No §9 step 2 move takes a pick out; ADR
+  owner comment's `created_at`, never the marker's. No ops/tick/planner.md step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
-  numbered milestone only by one of clause 4's pulls (term 1 or 2 holds, an overlap found when
-  the milestone is planned, an audit's request, a retro's request), recorded in a tagged
+  numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
+  request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
   `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
-- **Decided in:** ADR 0019 (amending ADR 0012 §2).
-- **Enforced by:** the Planner's ops/TICK.md §9 step 2 on every run (ADR 0019 task 1); the
-  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
+- **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
+  ADR 0027 clause 6.
+- **Enforced by:** the Planner's ops/tick/planner.md step 2 on every run (ADR 0019 task 1); the
+  audit's list of strict-list `Ops` issues (ops/tick/audit.md) and the weekly retro's `Ops` count (ops/tick/retro.md step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
 - **Reviewers check:** a TICK passage that files issues or moves them between milestones keeps
   clause 1's terms and adds none without an ADR; it doesn't file a strict-list follow-up in a
   numbered milestone on its subject alone; a rule that reads an owner pick reads it only from
   `jacobdam` comments, untagged as the owner feed tests it, or from the `Owner pick:` marker
   after reading its link, ordered by the owner comment's `created_at`; no Planner text moves an
-  owner pick or pulls an `Ops` issue into a milestone by overlap except when the milestone is
-  planned.
-- **Paths:** `ops/TICK.md`, `AUTOMATION.md`, `ops/QUEUE.md`.
+  owner pick or pulls an `Ops` issue into a milestone by overlap.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/QUEUE.md`.
 
 ## P10. Owner items move through text states; one session routes them; reactions are display
 - **Invariant:** an owner item (a line of `ops/driver/owner-issues.sh` that precedence step 1
@@ -291,7 +292,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   a TICK passage for the owner feed session adds no output beyond ADR 0020's allowed actions;
   a session type that stops writing its journal shows that no scheduler term or metrics join
   reads its records.
-- **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`, `ops/TICK.md`,
+- **Paths:** `xtask/src/next_session.rs`, `xtask/src/next_session/`, `ops/TICK.md`, `ops/tick/`,
   `xtask/tests/next_session.rs`, `specs/tooling/next-session.md`, `AUTOMATION.md`,
   `ops/proposals/`.
 
@@ -473,3 +474,77 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `**/.clippy.toml`, `**/clippy.toml`, `ops/protected-tests/rust-lexer-strip/`,
   `ops/protected-tests/rust-lexer-oracle/`, `ops/proposals/forbid-denied-lints*`,
   `ops/proposals/rust-lexer*`.
+
+## P16. Worker capacity is split by configured shares; the exit path and shipping work go first; ops security is its own track
+- **Invariant:** step 10 picks from `Ops` exactly when `o × (product + ops) < n × ops` over
+  the newest `window` work records (n of them, o Ops; the numbers are the `[capacity]` table
+  of `ops/areas.toml`, the only place they live), else from the product queue, and from the
+  other queue when the chosen one is empty. A work record is a `worker` or `qc` record naming
+  an issue or PR (owner sessions included; `design-window` and interactive `none (…)` records
+  left out), classed by its issue's `area:` kind, open or closed, a PR by its first `Closes`.
+  A ready process-area issue in the current milestone is picked before the split and counts
+  as Ops. The product queue takes `exit-path` issues first; only the Planner sets `exit-path`,
+  on the current milestone's product-area issues, by PLAN.md §8's row and `gates.toml`. Every
+  open `Ops` issue has exactly one of `ops-tier:1`, `ops-tier:2`, `ops-tier:3`,
+  `ops-security` (with one `ops-sev:*`); the Ops queue takes `ops-sev:high`, then
+  `ops-tier:1`, then `ops-tier:2`, and the Planner gates `ready` for them. A numbered
+  milestone holds a process-area issue only by its gate or last step (term 1), an owner pick
+  (term 4) or an audit's or retro's ask (term 6). `security` and `sev:*` cover hostile input
+  against what ships and any check of a CONSTITUTION rule about what ships, wherever it runs
+  (the judge's `unsafe` and lint scans included); a bypass of a check of who instructs the
+  agent, what it may do or send, or whether the grade is honest (the tag, the owner feed, the
+  guard, protected paths, the judge's own integrity) carries `ops-security` and one
+  `ops-sev:*`, never both kinds; rule d takes
+  `ops-sev:critical` and ungraded ops issues only. The work mix is read over the newest 20
+  work records and orders nothing in step 10.
+- **Decided in:** ADR 0027 (amending ADRs 0009, 0011 §3, 0012 §2, 0018 clauses 3 and 4, and
+  0019).
+- **Enforced by:** `cargo xtask next-session` (the split, the queues, rule d, the work mix,
+  the pick log's numbers; ADR 0027 task 4) and `cargo xtask issue-lint` (the label sets, task
+  5); the weekly retro's check of the pick log; the tier, the track and level, and the exit
+  path are reviewer vigilance and the audit's (ops/tick/audit.md).
+- **Reviewers check:** a scheduler change keeps the split's numbers in `[capacity]` and
+  nowhere else, and classes every work record kind as clause 2 says; a filing or moving
+  passage gives an `Ops` issue one clause 4 label and puts a threat on the track of the check
+  it bypasses; no text adds a way for a process issue into a numbered milestone beyond terms
+  1, 4 and 6 without an ADR; no tier or severity text relaxes an existing check (it only
+  orders new work); a session other than the Planner never sets `exit-path`; no text defers
+  process issues for the work mix.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`,
+  `xtask/src/next_session/`, `xtask/src/issue_lint.rs`, `specs/tooling/next-session.md`,
+  `specs/tooling/issue-lint.md`, `docs/adr/0009-security-severity-and-release-gates.md`.
+
+## P17. A session loads its own instructions; each rule lives in one file its readers load
+- **Invariant:** an autonomous session's required reading is the core (`ops/TICK.md`, the
+  driver's prompt), CONSTITUTION.md, its brief's `Load:` list (with no brief, the files the
+  core's fallback names), the files those name as `Next:` or `Lessons:`, the lesson files for
+  its pick, and a reference a required file names for the case at hand; everything else is
+  reference. A rule a session type must follow is stated once, in a file that type loads (the
+  core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
+  files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
+  b, c, d, e, f and i under those numbers (ADR 0028 clause 2 kept rules d and i there: other
+  session types apply them); a live reference to a section that moved (the former §3 to §11,
+  now in `ops/tick/`) or to a moved §2 rule (g, h, j, k) names the file and step, never the
+  TICK section number or a bare `§N` standing for one. Other documents' references to
+  their own sections are out of scope. Records (journals, pending lessons, retros, audits,
+  numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
+  sections.
+- **Decided in:** ADR 0028 (amending ADR 0011 §3 for where a pending lesson moves).
+- **Enforced by:** a check in `cargo xtask ci` (no `TICK §N` reference in a live file; no run
+  of `§N` that starts bare in ops/TICK.md, `ops/tick/` or `ops/lessons/` outside `pending/`,
+  N from 3 to 11 or `§2` with a moved rule in both, the former-section table aside; every `ops/tick/` and
+  `ops/lessons/` literal in `next-session`, every `Next:` and `Lessons:` path and every
+  `lessons` name is an existing file; each type file with lessons of its own has its
+  `Lessons:` line first; no `ops/tick/` file, and no `ops/lessons/` file outside `pending/`,
+  is unreachable; ADR 0028 task 2); `xtask/tests/next_session.rs`
+  (each pick's `Load:` list contains its session type's file, by a table of pick fixtures);
+  `cargo xtask metrics` reports instruction bytes and median tokens per session type for the
+  retro. Whether a moved rule's readers load it is reviewer vigilance.
+- **Reviewers check:** a new or moved rule is in a file every session type that must follow it
+  loads (the PR names the types); no rule is restated in a second file; a new session type has
+  its own file, a `Load:` line, a row in the routing test's table and, with lessons of its
+  own, a row in the lint's `Lessons:` table; a new `area:` has a `lessons` key.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `ops/LESSONS.md`, `CLAUDE.md`,
+  `AUTOMATION.md`, `ops/areas.toml`, `xtask/src/next_session.rs`, `xtask/src/next_session/`,
+  `xtask/tests/next_session.rs`, `xtask/src/issue_lint.rs`, `xtask/src/metrics.rs`,
+  `xtask/src/instructions.rs`, `docs/adr/_TEMPLATE-design.md`.

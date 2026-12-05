@@ -16,7 +16,8 @@ Text shaping: #66. ICC: #70. Signatures: #55.
 ## Behavior
 `jpdf-traits` defines the replaceable-backend boundary of PLAN §3. Third-party crates are
 used only through these traits (CONSTITUTION 11), via adapters in `jpdf-backends`. The crate
-has no implementations and no dependencies. ADR 0004 records where `Limits` lives and why
+has no implementations; its one dependency is `jpdf-mem`, through which its runtime modules
+allocate (ADR 0017 §2, specs/core/runtime-memory.md). ADR 0004 records where `Limits` lives and why
 the error type is hand-written.
 
 **Rules for every trait** (later parts must follow them too):
@@ -39,7 +40,9 @@ the error type is hand-written.
    `BlackIs1`, the image dictionary's colour space, Adobe CMYK inversion) happens in
    `jpdf-filters`, so swapping a backend can't change how a page looks.
 6. Every trait has a suite in `jpdf_traits::conformance`. Each adapter calls it from a
-   test and asserts `report.passed()`. A suite catches panics and reports them as failures.
+   test and asserts `report.passed()`. The module is test support: it is compiled for
+   jpdf-traits' own tests and with the `conformance` feature, which `jpdf-backends` enables
+   through a dev-dependency, and never in a default build (ADR 0017 §3). A suite catches panics and reports them as failures.
 
 **Limits.** `Limits` (PLAN §2.2) moved from `jpdf-syntax` into `jpdf-traits`;
 `jpdf-syntax` and `jpdf-engine` re-export it, so callers are unchanged. New fields and their

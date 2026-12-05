@@ -180,7 +180,13 @@ pub(super) fn check(
     let note = format!(
         "owner item {it} was picked at {t1} and at {t2} with the same state {state} (its subjects' labels, its PRs, the owner's text on it): a third session would find nothing new, so this one posts one note and adds owner-todo (#680)"
     );
-    let mut load = p.load;
+    // The repeated pick's own list without its session type file (ADR 0028): this session posts
+    // one note and exits, by the core's rule a alone.
+    let mut load: Vec<String> = p
+        .load
+        .into_iter()
+        .filter(|l| !l.starts_with("ops/tick/"))
+        .collect();
     load.push("ops/TICK.md §2 rule a (a repeated pick)".to_owned());
     (
         Pick {

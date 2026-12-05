@@ -6,7 +6,7 @@ Journeys: none (it runs the journeys' web E2E tests; ops/judge/CONTRACT.md §2)
 Status: implemented
 
 ## Behavior
-`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs six checks, each one even
+`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs seven checks, each one even
 when an earlier one failed, so one run shows every problem. Since #369 the order is decided by
 one driver, `ci_linux::drive` in `xtask/src/ci_linux.rs`, which records each check's result as
 a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that log
@@ -19,6 +19,9 @@ a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that l
    (specs/tooling/dashboard.md, item 2). It comes after `web`: run before, its copy would be
    removed with the earlier `DIR/site/`, or find no `site/dashboard/` to copy into.
 3. `check-specs`: specs/tooling/check-specs.md, after `web` has written `e2e.json`.
+3a. `check-instructions`: the instruction lint (specs/tooling/check-instructions.md, ADR 0028
+   Enforcement 2). It needs nothing the other checks write; it sits after `check-specs`, the
+   other check of repository text.
 4. `fuzz`: the short fuzz run and the `fuzz/` format check (specs/tooling/fuzz.md).
 5. `arlington`: the vendored model's pins, parse and compile check (specs/tooling/arlington.md).
 6. `protected-tests`: the tests of protected files (specs/tooling/protected-tests.md; ADR 0014
@@ -31,7 +34,7 @@ a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that l
    the earlier checks write, so it comes last.
 
 Each check prints what it printed before #369 (`xtask: web: ok`, `xtask: dashboard: no page,
-nothing copied`, `check-specs: ok`, `xtask: fuzz: no crash`, `xtask: arlington: …`, or its
+nothing copied`, `check-specs: ok`, `check-instructions: ok (<n> files)`, `xtask: fuzz: no crash`, `xtask: arlington: …`, or its
 error), and the log itself prints nothing. `protected-tests` prints the runner's lines
 (`xtask: protected-tests: <entry>: ok`, `… not run (not listed for linux)`, or the failure) and
 the scripts' own output; the step adds no line of its own.
@@ -53,7 +56,7 @@ own results (specs/tooling/dashboard.md, Errors): a missing snapshot or a missin
 ## Limits
 No new limit. Each check keeps its own (specs/tooling/dashboard.md: the 1 MiB snapshot copy,
 boundary-tested in `xtask/src/ci_linux.rs`, where the copy lives, #433). The driver runs a
-fixed six steps, no loop (the protected-tests runner loops over the manifest's entries,
+fixed seven steps, no loop (the protected-tests runner loops over the manifest's entries,
 within its own limits, specs/tooling/protected-tests.md).
 
 ## Security
@@ -64,12 +67,12 @@ protected path (CONSTITUTION 12; the runner opens no target for writing). Self-c
 - Arithmetic: none in the driver.
 - What broken implementation still passes? A driver that skips a step after a failure, or
   swaps two steps, fails the recording-fake tests (the full order with every step `Ok`, and
-  with each step failing alone, six runs). A protected-tests adapter that runs the host's
+  with each step failing alone, seven runs). A protected-tests adapter that runs the host's
   entries instead of the Linux ones fails its adapter test on a macOS host (checked by a hand
   mutant); on a Linux host the two are the same run. One that maps a runner failure to `Ok`
   fails the same test's second half and the exit-code mapping test. A dashboard adapter that copies into `DIR` instead
   of `DIR/site/`, or maps an error to `Ok`, fails the adapter test. A `main` that bypasses the
-  driver, or a real adapter for `web`, `check-specs`, `fuzz` or `arlington` that maps a failure
+  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `fuzz` or `arlington` that maps a failure
   to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by").
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order"; it has the
   should-run cases above (each failing step alone, with every other step `Ok`). A run where

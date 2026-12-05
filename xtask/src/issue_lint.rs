@@ -21,6 +21,9 @@ pub const ORIGINS: [&str; 6] = ["owner", "review", "audit", "qc", "discovery", "
 /// Areas ADR 0011 §3 names; both must exist with `kind = "process"`.
 const REQUIRED_PROCESS: [&str; 2] = ["process", "records"];
 const AREAS_FILE: &str = "ops/areas.toml";
+/// Largest value of a `[capacity]` key (ADR 0027): the window counts work records of the last
+/// 7 days, about 40 a day at most, so 100 is far above any useful setting.
+pub const MAX_CAPACITY: u32 = 100;
 const FOLLOW_UP: &str = "Follow-up of: #";
 
 /// The live issue list command (test `live_command_flags` pins it).
@@ -34,12 +37,32 @@ pub fn gh_args() -> Vec<String> {
         "--limit",
         &limit,
         "--json",
-        "number,labels,body",
+        "number,labels,body,milestone",
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect()
 }
+
+/// The page size of the open-milestone list; a full page is exit 2 (`current_milestone`).
+const MILESTONE_PAGE: usize = 100;
+
+/// The live open-milestone list (ADR 0027 task 5: the current milestone for `exit-path`).
+pub fn milestone_args() -> Vec<String> {
+    [
+        "api",
+        "repos/jacobdam/jpdf3/milestones?state=open&per_page=100",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect()
+}
+
+/// The milestone of process work (ADR 0012 §2) and the four labels exactly one of which each
+/// of its open issues carries (ADR 0027 clause 4).
+const OPS_MILESTONE: &str = "Ops";
+const OPS_LABELS: [&str; 4] = ["ops-tier:1", "ops-tier:2", "ops-tier:3", "ops-security"];
+const EXIT_PATH: &str = "exit-path";
 
 /// The live tracked-file command: `-z` prints paths unquoted (no `core.quotePath`
 /// C-quoting), NUL-separated (test `live_command_flags`).
@@ -81,12 +104,29 @@ pub struct Area {
     pub name: String,
     pub kind: Kind,
     pub paths: Vec<String>,
+    /// The `lessons` key (ADR 0028 clause 4): the `ops/lessons/<name>.md` files a pick of an
+    /// issue in this area loads. `None` when the key is missing, which the lint reports.
+    pub lessons: Option<Vec<String>>,
+}
+
+/// The lesson file a `lessons` name stands for (ADR 0028 clause 4).
+pub fn lesson_file(name: &str) -> String {
+    format!("ops/lessons/{name}.md")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Product,
     Process,
+}
+
+/// The `[capacity]` table (ADR 0027 clause 1): step 10 gives `ops` of every `product + ops`
+/// picks to `Ops`, over the newest `window` work records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity {
+    pub product: u32,
+    pub ops: u32,
+    pub window: u32,
 }
 
 /// The report: stdout text and whether any problem was found.
@@ -97,11 +137,12 @@ pub struct Report {
 
 /// Lints the inputs: `Ok` with the report (exit 0 or 1), `Err` when it can't run (exit 2).
 pub fn run(root: &Path, opts: &Options) -> Result<Report, String> {
-    let (areas_text, tree, issues) = match &opts.from {
+    let (areas_text, tree, issues, milestones) = match &opts.from {
         Some(dir) => (
             read(&dir.join("areas.toml"))?,
             read(&dir.join("tree.txt"))?,
             read(&dir.join("issues.json"))?,
+            read(&dir.join("milestones.json"))?,
         ),
         None => {
             let areas = read(&root.join(AREAS_FILE))?;
@@ -115,19 +156,30 @@ pub fn run(root: &Path, opts: &Options) -> Result<Report, String> {
             let issues = crate::macos::capture("gh", &argv, None)
                 .map(|(out, _)| out)
                 .map_err(|e| format!("gh issue list: {e}"))?;
-            (areas, tree, issues)
+            let margs = milestone_args();
+            let margv: Vec<&str> = margs.iter().map(String::as_str).collect();
+            let milestones = crate::macos::capture("gh", &margv, None)
+                .map(|(out, _)| out)
+                .map_err(|e| format!("gh api milestones: {e}"))?;
+            (areas, tree, issues, milestones)
         }
     };
-    lint(&areas_text, &tree, &issues)
+    lint(&areas_text, &tree, &issues, &milestones)
 }
 
 fn read(p: &Path) -> Result<String, String> {
     fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))
 }
 
-/// The pure lint over the three input texts.
-pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String> {
-    let areas = parse_areas(areas_text).map_err(|e| format!("{AREAS_FILE}: {e}"))?;
+/// The pure lint over the four input texts.
+pub fn lint(
+    areas_text: &str,
+    tree: &str,
+    issues: &str,
+    milestones: &str,
+) -> Result<Report, String> {
+    let (areas, capacity) = parse_config(areas_text).map_err(|e| format!("{AREAS_FILE}: {e}"))?;
+    let current = current_milestone(milestones)?;
     let files: BTreeSet<&str> = tree.lines().filter(|l| !l.is_empty()).collect();
     if files.is_empty() {
         return Err("the tracked-file list is empty: nothing to check paths against".to_owned());
@@ -143,11 +195,17 @@ pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String
         ));
     }
     let names: BTreeSet<&str> = areas.iter().map(|a| a.name.as_str()).collect();
+    let process: BTreeSet<String> = areas
+        .iter()
+        .filter(|a| a.kind == Kind::Process)
+        .map(|a| format!("area:{}", a.name))
+        .collect();
     let mut text = String::new();
     let mut problems = 0usize;
     let mut bad_issues = 0usize;
     for issue in &list {
-        let found = issue_problems(issue, &names);
+        let mut found = issue_problems(issue, &names);
+        found.extend(ops_problems(issue, &process, current.as_deref()));
         if !found.is_empty() {
             bad_issues = bad_issues.saturating_add(1);
         }
@@ -156,7 +214,37 @@ pub fn lint(areas_text: &str, tree: &str, issues: &str) -> Result<Report, String
             let _ = writeln!(text, "#{}: {p}", issue.number);
         }
     }
+    if capacity.is_none() {
+        problems = problems.saturating_add(1);
+        let _ = writeln!(
+            text,
+            "{AREAS_FILE}: no [capacity] table (ADR 0027 clause 1; cargo xtask next-session needs it)"
+        );
+    }
     for a in &areas {
+        match &a.lessons {
+            None => {
+                problems = problems.saturating_add(1);
+                let _ = writeln!(
+                    text,
+                    "{AREAS_FILE}: area {} has no lessons key (ADR 0028 clause 4)",
+                    a.name
+                );
+            }
+            Some(names) => {
+                for l in names {
+                    let file = lesson_file(l);
+                    if !files.contains(file.as_str()) {
+                        problems = problems.saturating_add(1);
+                        let _ = writeln!(
+                            text,
+                            "{AREAS_FILE}: lessons name {l} of area {} names no tracked file {file}",
+                            a.name
+                        );
+                    }
+                }
+            }
+        }
         for p in &a.paths {
             if !covers(p, &files) {
                 problems = problems.saturating_add(1);
@@ -197,6 +285,8 @@ struct Issue {
     number: u64,
     labels: Vec<String>,
     body: String,
+    /// The milestone's title, `None` without one.
+    milestone: Option<String>,
 }
 
 fn parse_issues(text: &str) -> Result<Vec<Issue>, String> {
@@ -230,10 +320,21 @@ fn parse_issues(text: &str) -> Result<Vec<Issue>, String> {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{what}: #{number} has no body string"))?
             .to_owned();
+        let milestone = match item.get("milestone") {
+            Some(Value::Null) => None,
+            Some(m) => Some(
+                m.get("title")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("{what}: #{number} has a milestone without a title"))?
+                    .to_owned(),
+            ),
+            None => return Err(format!("{what}: #{number} has no milestone field")),
+        };
         out.push(Issue {
             number,
             labels,
             body,
+            milestone,
         });
     }
     out.sort_by_key(|i| i.number);
@@ -303,6 +404,78 @@ fn issue_problems(issue: &Issue, areas: &BTreeSet<&str>) -> Vec<String> {
     out
 }
 
+/// The current milestone: the open milestone titled `M<digits>` with the smallest number,
+/// read by `next_session::milestone_number` as `cargo xtask next-session` reads it, `None`
+/// when there is none. A full page of `MILESTONE_PAGE` milestones is an error: the list may be
+/// cut off, so the current milestone may be missing from it.
+fn current_milestone(text: &str) -> Result<Option<String>, String> {
+    let what = "gh api milestones";
+    let v = json::parse(text).map_err(|e| format!("{what}: {e}"))?;
+    let items = v
+        .as_array()
+        .ok_or_else(|| format!("{what}: not a JSON list"))?;
+    if items.len() >= MILESTONE_PAGE {
+        return Err(format!(
+            "{what}: {} open milestones, a full page (per_page={MILESTONE_PAGE}); the list may be cut off",
+            items.len()
+        ));
+    }
+    let mut best: Option<(u64, String)> = None;
+    for item in items {
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{what}: a milestone without a title"))?;
+        if let Some(n) = crate::next_session::milestone_number(title)
+            && best.as_ref().is_none_or(|(b, _)| n < *b)
+        {
+            best = Some((n, title.to_owned()));
+        }
+    }
+    Ok(best.map(|(_, t)| t))
+}
+
+/// ADR 0027's label rules for one issue (specs/tooling/issue-lint.md), in the spec's order.
+/// Label names are matched exactly, as `cargo xtask next-session` matches them.
+fn ops_problems(issue: &Issue, process: &BTreeSet<String>, current: Option<&str>) -> Vec<String> {
+    let has = |l: &str| issue.labels.iter().any(|x| x == l);
+    let count = |p: &str| issue.labels.iter().filter(|x| x.starts_with(p)).count();
+    let mut out = Vec::new();
+    if has("security") && has("ops-security") {
+        out.push("both security and ops-security".to_owned());
+    }
+    let (sev, ops_sev) = (count("sev:"), count("ops-sev:"));
+    if sev > 0 && ops_sev > 0 {
+        out.push("both sev: and ops-sev: labels".to_owned());
+    }
+    if has("ops-security") && ops_sev != 1 {
+        out.push(format!("ops-security with {ops_sev} ops-sev: labels"));
+    }
+    if !has("ops-security") && ops_sev > 0 {
+        out.push("ops-sev: label without ops-security".to_owned());
+    }
+    if issue.milestone.as_deref() == Some(OPS_MILESTONE) {
+        let k = OPS_LABELS.iter().filter(|l| has(l)).count();
+        if k != 1 {
+            out.push(format!(
+                "in Ops with {k} of ops-tier:1, ops-tier:2, ops-tier:3, ops-security"
+            ));
+        }
+    }
+    if has(EXIT_PATH) {
+        if current.is_none() || issue.milestone.as_deref() != current {
+            out.push(match current {
+                Some(c) => format!("exit-path outside the current milestone {c}"),
+                None => "exit-path with no current milestone".to_owned(),
+            });
+        }
+        if issue.labels.iter().any(|l| process.contains(l)) {
+            out.push("exit-path on a process-area issue".to_owned());
+        }
+    }
+    out
+}
+
 /// `N` of an exact `Follow-up of: #N` line (trailing whitespace allowed), else `None`.
 fn follow_up_parent(line: &str) -> Option<u64> {
     let digits = line.strip_prefix(FOLLOW_UP)?.trim_end();
@@ -321,10 +494,24 @@ struct Partial {
     name: Option<String>,
     kind: Option<String>,
     paths: Option<Vec<String>>,
+    lessons: Option<Vec<String>>,
 }
 
+/// The areas of `ops/areas.toml` (its `[capacity]` table is checked and left out); the unit
+/// tests' shorthand for `parse_config`.
+#[cfg(test)]
 pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
+    parse_config(text).map(|(areas, _)| areas)
+}
+
+/// The areas and the `[capacity]` table of `ops/areas.toml`; `None` when the file has no
+/// `[capacity]` table (the scheduler then fails, ADR 0027).
+pub fn parse_config(text: &str) -> Result<(Vec<Area>, Option<Capacity>), String> {
     let mut partials: Vec<Partial> = Vec::new();
+    // `Some(line)` once a `[capacity]` header is seen; `in_capacity` while its keys follow.
+    let mut capacity_at: Option<usize> = None;
+    let mut in_capacity = false;
+    let mut cap: [Option<u32>; 3] = [None; 3];
     let mut lines = (1usize..).zip(text.lines());
     while let Some((n, raw)) = lines.next() {
         let line = raw.trim();
@@ -332,6 +519,7 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             continue;
         }
         if line == "[[area]]" {
+            in_capacity = false;
             partials.push(Partial {
                 line: n,
                 ..Partial::default()
@@ -339,10 +527,34 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             continue;
         }
         let err = |m: &str| format!("line {n}: {m}");
+        if line == "[capacity]" {
+            if capacity_at.replace(n).is_some() {
+                return Err(err("[capacity] repeated"));
+            }
+            in_capacity = true;
+            continue;
+        }
         let (key, value) = line
             .split_once('=')
-            .ok_or_else(|| err("expected [[area]], a comment or key = value"))?;
+            .ok_or_else(|| err("expected [[area]], [capacity], a comment or key = value"))?;
         let (key, value) = (key.trim(), value.trim());
+        if in_capacity {
+            let slot = match key {
+                "product" => &mut cap[0],
+                "ops" => &mut cap[1],
+                "window" => &mut cap[2],
+                _ => return Err(err(&format!("unknown [capacity] key {key:?}"))),
+            };
+            let v = count(value).ok_or_else(|| {
+                err(&format!(
+                    "{key} must be a whole number from 1 to {MAX_CAPACITY}, without leading zeros"
+                ))
+            })?;
+            if slot.replace(v).is_some() {
+                return Err(err(&format!("{key} repeated")));
+            }
+            continue;
+        }
         let cur = partials
             .last_mut()
             .ok_or_else(|| err("a key before the first [[area]]"))?;
@@ -358,7 +570,7 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
                     return Err(err(&format!("{key} repeated")));
                 }
             }
-            "paths" => {
+            "paths" | "lessons" => {
                 // An array may span lines: gather text up to its closing `]`.
                 let mut acc = value.to_owned();
                 while !acc.contains(']') {
@@ -367,12 +579,17 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
                             acc.push(' ');
                             acc.push_str(more.trim());
                         }
-                        None => return Err(err("paths array not closed")),
+                        None => return Err(err(&format!("{key} array not closed"))),
                     }
                 }
-                let items = array(&acc).ok_or_else(|| err("expected [\"path\", …]"))?;
-                if cur.paths.replace(items).is_some() {
-                    return Err(err("paths repeated"));
+                let items = array(&acc).ok_or_else(|| err("expected [\"…\", …]"))?;
+                let slot = if key == "paths" {
+                    &mut cur.paths
+                } else {
+                    &mut cur.lessons
+                };
+                if slot.replace(items).is_some() {
+                    return Err(err(&format!("{key} repeated")));
                 }
             }
             _ => return Err(err(&format!("unknown key {key:?}"))),
@@ -413,7 +630,23 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
                 return Err(at(format!("path {path:?} listed twice")));
             }
         }
-        areas.push(Area { name, kind, paths });
+        let mut seen_lessons = BTreeSet::new();
+        for l in p.lessons.iter().flatten() {
+            if !valid_name(l) {
+                return Err(at(format!(
+                    "lessons name {l:?} is not [a-z][a-z0-9-]* of at most {MAX_NAME} bytes"
+                )));
+            }
+            if !seen_lessons.insert(l.clone()) {
+                return Err(at(format!("lessons name {l:?} listed twice")));
+            }
+        }
+        areas.push(Area {
+            name,
+            kind,
+            paths,
+            lessons: p.lessons,
+        });
     }
     for req in REQUIRED_PROCESS {
         if !areas
@@ -423,7 +656,37 @@ pub fn parse_areas(text: &str) -> Result<Vec<Area>, String> {
             return Err(format!("no area {req:?} with kind = \"process\""));
         }
     }
-    Ok(areas)
+    let capacity = match (capacity_at, cap) {
+        (None, _) => None,
+        (Some(_), [Some(product), Some(ops), Some(window)]) => {
+            // At most 2 × MAX_CAPACITY, so no overflow.
+            let share = product.saturating_add(ops);
+            if window.checked_rem(share) != Some(0) {
+                return Err(format!(
+                    "[capacity]: window {window} is not a multiple of product + ops ({share})"
+                ));
+            }
+            Some(Capacity {
+                product,
+                ops,
+                window,
+            })
+        }
+        (Some(at), _) => {
+            return Err(format!(
+                "[capacity] at line {at}: product, ops and window are all required"
+            ));
+        }
+    };
+    Ok((areas, capacity))
+}
+
+/// A `[capacity]` value: ASCII digits, no leading zero, from 1 to `MAX_CAPACITY`.
+fn count(s: &str) -> Option<u32> {
+    if s.is_empty() || s.len() > 3 || !s.bytes().all(|b| b.is_ascii_digit()) || s.starts_with('0') {
+        return None;
+    }
+    s.parse().ok().filter(|v| (1..=MAX_CAPACITY).contains(v))
 }
 
 /// The content of `"…"`: no `\`, `"` or control characters inside.
@@ -483,7 +746,11 @@ mod tests {
     fn live_command_flags() {
         assert_eq!(
             gh_args().join(" "),
-            "issue list --state open --limit 1000 --json number,labels,body"
+            "issue list --state open --limit 1000 --json number,labels,body,milestone"
+        );
+        assert_eq!(
+            milestone_args().join(" "),
+            "api repos/jacobdam/jpdf3/milestones?state=open&per_page=100"
         );
         assert_eq!(git_args("r").join(" "), "-C r ls-files -z");
     }
@@ -513,6 +780,15 @@ mod tests {
                     full.is_file()
                 };
                 assert!(ok, "{p} of {} names no file", a.name);
+            }
+            // ADR 0028 clause 4: every area has the key, and each name is a lesson file.
+            let names = a.lessons.as_ref().expect("every area has a lessons key");
+            for l in names {
+                assert!(
+                    root.join(lesson_file(l)).is_file(),
+                    "lessons {l} of {}",
+                    a.name
+                );
             }
         }
     }
@@ -557,6 +833,24 @@ mod tests {
         assert_eq!(a[2].name, "x-1");
         assert_eq!(a[2].kind, Kind::Product);
         assert_eq!(a[2].paths, vec!["a/".to_owned(), "b.md".to_owned()]);
+    }
+
+    #[test]
+    fn lessons_key_parses_or_is_absent() {
+        // ADR 0028 clause 4: a multi-line array like `paths`, an empty one, or no key (`None`,
+        // which the lint reports, not the parser).
+        let text = format!(
+            "{}[[area]]\nname = \"x\"\nkind = \"product\"\nlessons = [\n  \"engine\",\n  \"judge-ci\",\n]\npaths = [\"x/\"]\n[[area]]\nname = \"y\"\nkind = \"product\"\nlessons = []\npaths = [\"y/\"]\n",
+            base()
+        );
+        let a = parse_areas(&text).expect("parses");
+        assert_eq!(a[0].lessons, None);
+        assert_eq!(
+            a[2].lessons,
+            Some(vec!["engine".to_owned(), "judge-ci".to_owned()])
+        );
+        assert_eq!(a[3].lessons, Some(Vec::new()));
+        assert_eq!(lesson_file("judge-ci"), "ops/lessons/judge-ci.md");
     }
 
     #[test]
@@ -616,15 +910,15 @@ mod tests {
             (b.clone() + &area("x", "product", "[\"x/\""), "not closed"),
             (
                 b.clone() + &area("x", "product", r#"["x/"] # c"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", r#"["x/" "y/"]"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", "[\n  # c\n  \"x/\",\n]"),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x\ty", "product", r#"["x/"]"#),
@@ -632,7 +926,7 @@ mod tests {
             ),
             (
                 b.clone() + &area("x", "product", "[\"a\tb\"]"),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (b.clone() + "[[area]]\nname = \"x\" # c\n", "expected one"),
             (b.clone() + "[[area]]\nname = 'x'\n", "expected one"),
@@ -682,7 +976,7 @@ mod tests {
             ),
             (
                 b.clone() + &area("x", "product", r#"["a\b"]"#),
-                "expected [\"path\"",
+                "expected [\"…\"",
             ),
             (
                 b.clone() + &area("x", "product", r#"["a b"]"#),
@@ -704,6 +998,32 @@ mod tests {
                 area("process", "process", r#"["ops/"]"#),
                 "no area \"records\"",
             ),
+            // The `lessons` key (ADR 0028 clause 4): once, names like area names, each once,
+            // an array that closes.
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = []\nlessons = []\n",
+                "lessons repeated",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"Engine\"]\n",
+                "lessons name \"Engine\" is not",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a/b\"]\n",
+                "lessons name \"a/b\" is not",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a\", \"a\"]\n",
+                "lessons name \"a\" listed twice",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = [\"a\",\n",
+                "lessons array not closed",
+            ),
+            (
+                b.clone() + &area("x", "product", r#"["x/"]"#) + "lessons = \"a\"]\n",
+                "expected [\"…\"",
+            ),
             (
                 area("process", "process", r#"["ops/"]"#)
                     + &area("records", "product", r#"["r/"]"#),
@@ -714,11 +1034,82 @@ mod tests {
                     + &area("process", "product", r#"["ops/"]"#),
                 "no area \"process\"",
             ),
+            // The `[capacity]` table (ADR 0027): each key once, a whole number from 1 to 100
+            // without leading zeros, all three present, the window a multiple of the share.
+            (
+                cap("product = 3\nops = 1\nwindow = 12\n[capacity]\n"),
+                "[capacity] repeated",
+            ),
+            (cap("product = 3\nops = 1\n"), "all required"),
+            (
+                cap("product = 3\nops = 1\nwindow = 12\nwindow = 12\n"),
+                "window repeated",
+            ),
+            (
+                cap("product = 3\nops = 1\nwindow = 12\nlimit = 4\n"),
+                "unknown [capacity] key",
+            ),
+            (cap("product = 0\nops = 1\nwindow = 12\n"), "whole number"),
+            (cap("product = 03\nops = 1\nwindow = 12\n"), "whole number"),
+            (cap("product = 3\nops = 1\nwindow = 101\n"), "whole number"),
+            (cap("product = 3\nops = -1\nwindow = 12\n"), "whole number"),
+            (
+                cap("product = \"3\"\nops = 1\nwindow = 12\n"),
+                "whole number",
+            ),
+            (cap("product = 3\nops = 1\nwindow = 13\n"), "not a multiple"),
         ];
         for (text, want) in cases {
             let e = parse_areas(&text).expect_err(&text);
             assert!(e.contains(want), "{text:?}: {e:?} lacks {want:?}");
         }
+    }
+
+    /// `base()` with a `[capacity]` table holding `keys`, then one more area (so a key after
+    /// the table is read as the table's, and an `[[area]]` ends it).
+    fn cap(keys: &str) -> String {
+        format!(
+            "{}[capacity]\n{keys}{}",
+            base(),
+            area("x", "product", r#"["x/"]"#)
+        )
+    }
+
+    #[test]
+    fn capacity_table() {
+        // Read, and the areas around it unchanged.
+        let (areas, c) = parse_config(&cap("product = 3\nops = 1\nwindow = 12\n")).expect("parses");
+        assert_eq!(areas.len(), 3);
+        assert_eq!(
+            c,
+            Some(Capacity {
+                product: 3,
+                ops: 1,
+                window: 12
+            })
+        );
+        // The near misses of the bounds: 1 and 100 are accepted, and a window equal to the share.
+        let (_, c) = parse_config(&cap("product = 99\nops = 1\nwindow = 100\n")).expect("100");
+        assert_eq!(c.map(|c| c.window), Some(100));
+        let (_, c) = parse_config(&cap("ops = 1\nwindow = 2\nproduct = 1\n")).expect("any order");
+        assert_eq!(c.map(|c| (c.product, c.ops, c.window)), Some((1, 1, 2)));
+        // No table: `None`, which the scheduler refuses (specs/tooling/next-session.md).
+        let (_, c) = parse_config(&base()).expect("no table");
+        assert_eq!(c, None);
+        // The repository's own file has one.
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ops/areas.toml"),
+        )
+        .expect("ops/areas.toml");
+        let (_, c) = parse_config(&text).expect("ops/areas.toml parses");
+        assert_eq!(
+            c,
+            Some(Capacity {
+                product: 3,
+                ops: 1,
+                window: 12
+            })
+        );
     }
 
     #[test]

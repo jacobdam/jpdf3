@@ -46,6 +46,7 @@ version = "0.0.0"
 dependencies = [
  "jpdf-engine",
  "jpdf-fsio",
+ "jpdf-mem",
  "jpdf-testgen",
 ]
 
@@ -69,6 +70,7 @@ dependencies = [
 name = "jpdf-cos"
 version = "0.0.0"
 dependencies = [
+ "jpdf-mem",
  "jpdf-syntax",
 ]
 
@@ -139,6 +141,9 @@ version = "0.0.0"
 [[package]]
 name = "jpdf-traits"
 version = "0.0.0"
+dependencies = [
+ "jpdf-mem",
+]
 
 [[package]]
 name = "jpdf-write"

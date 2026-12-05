@@ -156,8 +156,8 @@ them then.
 
 ## 6. How this file changes
 
-A Design: product session (ops/TICK.md §10) changes it, from an audit or user-advocate finding
+A Design: product session (ops/tick/design-product.md) changes it, from an audit or user-advocate finding
 or an owner comment. It invents no scope: a feature that PLAN.md and the journeys don't have is
 a question for the owner, and a missing journey is a `design-product` issue. This v1 merged on
 the owner's explicit approval; a later change merges after a 24-hour window unless the owner
-`/hold`s it (ADR 0011 §7, ops/TICK.md §10 step 6).
+`/hold`s it (ADR 0011 §7, ops/tick/design-product.md step 6).

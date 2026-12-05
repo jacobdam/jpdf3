@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! six checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! seven checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -22,6 +22,8 @@ pub trait Steps {
     fn dashboard(&mut self) -> Outcome;
     /// specs/tooling/check-specs.md.
     fn check_specs(&mut self) -> Outcome;
+    /// specs/tooling/check-instructions.md.
+    fn instructions(&mut self) -> Outcome;
     /// specs/tooling/fuzz.md: the short fuzz run and the `fuzz/` format check.
     fn fuzz(&mut self) -> Outcome;
     /// specs/tooling/arlington.md.
@@ -37,6 +39,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     log.push("web", s.web());
     log.push("dashboard", s.dashboard());
     log.push("check-specs", s.check_specs());
+    log.push("check-instructions", s.instructions());
     log.push("fuzz", s.fuzz());
     log.push("arlington", s.arlington());
     log.push("protected-tests", s.protected_tests());
@@ -149,6 +152,14 @@ impl Steps for Real {
         failed_unless_success(crate::check_specs(&self.repo), "check-specs failed")
     }
 
+    fn instructions(&mut self) -> Outcome {
+        // `instructions::run` prints its own problems.
+        failed_unless_success(
+            crate::instructions::run(&self.repo),
+            "check-instructions failed",
+        )
+    }
+
     fn fuzz(&mut self) -> Outcome {
         let o = match crate::fuzz::ci(&self.repo) {
             Ok(()) => {
@@ -199,10 +210,11 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const STEPS: [&str; 6] = [
+    const STEPS: [&str; 7] = [
         "web",
         "dashboard",
         "check-specs",
+        "check-instructions",
         "fuzz",
         "arlington",
         "protected-tests",
@@ -234,6 +246,9 @@ mod tests {
         }
         fn check_specs(&mut self) -> Outcome {
             self.step("check-specs")
+        }
+        fn instructions(&mut self) -> Outcome {
+            self.step("check-instructions")
         }
         fn fuzz(&mut self) -> Outcome {
             self.step("fuzz")

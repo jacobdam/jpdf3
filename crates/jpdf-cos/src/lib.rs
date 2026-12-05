@@ -5,10 +5,14 @@
 // Input-derived arithmetic is checked; overflow panics in every profile (#77).
 #![deny(clippy::arithmetic_side_effects)]
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 
 use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
+
+mod mem;
+#[cfg(test)]
+mod mem_tests;
 
 /// Typed errors from the object-model layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,13 +83,18 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
     let kids = root_kids(doc, pages_ref, limits)?;
     // `kids` and `seen` stay alive while every kid is resolved. The memory budget counts them
     // as `jpdf_syntax::PAGE_WALK_BYTES` per page, assuming this exact-capacity set (no resize
-    // peak); change both together (specs/core/memory-budget.md).
-    let mut seen = HashSet::with_capacity(kids.len());
+    // peak); change both together (specs/core/memory-budget.md). Both are charged to the
+    // process's meter, and the walk checkpoints once per kid (ADR 0017 §2, P8;
+    // specs/core/runtime-memory.md item 2). `seen` is a map to `()` because `jpdf-mem` charges
+    // map growth; reserved once, it never grows in the loop.
+    let mut seen: HashMap<ObjRef, ()> = HashMap::new();
+    mem::hash_reserve(&mut seen, kids.len())?;
     for &r in &kids {
+        mem::checkpoint()?;
         if r == root {
             return Err(CosError::Malformed("page tree kid is the catalog"));
         }
-        if r == pages_ref || !seen.insert(r) {
+        if r == pages_ref || mem::hash_insert(&mut seen, r, ())?.is_some() {
             return Err(CosError::Malformed("page tree node appears twice"));
         }
         let (type_entry, kids_entry) = {
@@ -150,12 +159,17 @@ fn kid_refs(kids: Option<&Object>, limits: &Limits) -> Result<Vec<ObjRef>, CosEr
     if kids.len() > limits.max_pages {
         return Err(CosError::LimitExceeded("pages"));
     }
-    kids.iter()
-        .map(|k| {
-            k.as_ref()
-                .ok_or(CosError::Malformed("page tree kid is not a reference"))
-        })
-        .collect()
+    // Exact capacity, charged to the process's meter, with a checkpoint per kid (ADR 0017 §2,
+    // P8; specs/core/runtime-memory.md item 2).
+    let mut refs = mem::with_capacity(kids.len())?;
+    for k in kids {
+        mem::checkpoint()?;
+        let r = k
+            .as_ref()
+            .ok_or(CosError::Malformed("page tree kid is not a reference"))?;
+        mem::push(&mut refs, r)?;
+    }
+    Ok(refs)
 }
 
 /// A page tree node's `/Type` name. ISO 32000-2 §7.7.3.2–§7.7.3.3.

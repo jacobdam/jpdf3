@@ -3,10 +3,10 @@
 Status: proposed (design issue #<n>; escalated from #<issue> / PR #<pr>, or queued by <audit,
 owner, session>). A design ADR merges 24 hours after the latest of: its PR marked ready, its
 last `ai-review` success, the owner's last `/release`, unless the owner comments `/hold`
-(ADR 0011 §7; ops/TICK.md §8 step 5).
+(ADR 0011 §7; ops/tick/design-technical.md step 5).
 
 <!--
-Template for the Design: technical session (ADR 0011 §6, ops/TICK.md §8). Answer every
+Template for the Design: technical session (ADR 0011 §6, ops/tick/design-technical.md). Answer every
 section; write "none" with a reason rather than deleting one. A design PR holds this ADR,
 docs/PRINCIPLES.md entries and nothing else: no code, tests or spec text (ADR 0011 §1).
 -->
@@ -50,11 +50,11 @@ Every issue named in "The problem class" has a row.
 | 1 | … | #<design issue> |
 
 Each task issue carries `Designed in: #<escalated or design issue>` and `Depends on:` lines
-(ops/TICK.md §8 step 3).
+(ops/tick/design-technical.md step 3).
 
 ## What reviewers check against
 The `docs/PRINCIPLES.md` entries this ADR adds or changes, quoted with their IDs, and the
-paths they govern. Reviewers of later PRs on those paths get them in their brief (ops/TICK.md §4).
+paths they govern. Reviewers of later PRs on those paths get them in their brief (ops/tick/review.md).
 
 ## Requirements on future callers
 What code that doesn't exist yet must do to keep the invariant. Findings about future code go

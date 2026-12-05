@@ -12,10 +12,10 @@ Part 1 of 3 (#390) is the command that prints those three sections. Part 2 (#391
 fourth, pending lessons, into one file per session (`ops/lessons/pending/`); part 3 (#392)
 deleted `ops/STATUS.md` and the rules that wrote it: sessions read this command's output at
 ops/TICK.md §1, and a session's record commit adds only files new in that session (a journal
-entry, a pending lesson file; ADR 0011 §3; by convention, TICK §5), so two PRs' records merge in
+entry, a pending lesson file; ADR 0011 §3; by convention, ops/tick/record.md), so two PRs' records merge in
 either order without a conflict
 (the drill in PR #401's description). A note GitHub and the scheduler don't show goes on the
-issue it is about (ops/TICK.md §5).
+issue it is about (ops/tick/record.md).
 
 `cargo xtask status [--from DIR]` loads exactly the inputs of `cargo xtask next-session`
 (specs/tooling/next-session.md: the same live commands, or the same fixture files with

@@ -1,11 +1,23 @@
 # Areas (ADR 0011 §4; specs/tooling/issue-lint.md). Every issue carries exactly one
 # `area:<name>` label from this file. `kind = "process"` areas are the autonomy system itself
 # (ADR 0011 §3); their merges are not product merges. Paths may nest: the longest listed path
-# that is a prefix of a file owns it. `cargo xtask issue-lint` checks this file.
+# that is a prefix of a file owns it. `lessons` names the `ops/lessons/<name>.md` files that
+# `cargo xtask next-session` loads for a pick of an issue in the area (ADR 0028 clause 4); every
+# area has the key. `cargo xtask issue-lint` checks this file.
+
+# Worker capacity (ADR 0027 clause 1): step 10 picks from `Ops` while the Ops records among
+# the newest `window` work records are fewer than ops / (product + ops) of them, else from the
+# current milestone's product issues. `window` is a multiple of `product + ops`. Change these
+# only by a PR that cites the retro numbers behind it (ADR 0027, Requirements on future callers).
+[capacity]
+product = 3
+ops = 1
+window = 12
 
 [[area]]
 name = "syntax"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = [
   "crates/jpdf-syntax/",
   "crates/jpdf-cos/",
@@ -16,6 +28,7 @@ paths = [
 [[area]]
 name = "render"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = [
   "crates/jpdf-render/",
   "crates/jpdf-content/",
@@ -26,37 +39,44 @@ paths = [
 [[area]]
 name = "text"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-text/"]
 
 [[area]]
 name = "annot"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-annot/"]
 
 [[area]]
 name = "forms"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-forms/"]
 
 [[area]]
 name = "edit"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-edit/"]
 
 [[area]]
 name = "write"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-write/"]
 
 [[area]]
 name = "sign"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = ["crates/jpdf-sign/"]
 
 # The engine API, its limits and backends, and the CLI built on them.
 [[area]]
 name = "engine"
 kind = "product"
+lessons = ["engine", "specs"]
 paths = [
   "crates/jpdf-engine/",
   "crates/jpdf-traits/",
@@ -72,11 +92,13 @@ paths = [
 [[area]]
 name = "ui-web"
 kind = "product"
+lessons = ["apps", "specs"]
 paths = ["apps/web/", "specs/ui-web/"]
 
 [[area]]
 name = "ui-macos"
 kind = "product"
+lessons = ["apps", "specs"]
 paths = ["apps/macos/", "specs/ui-macos/"]
 
 # What the product is: scope, journeys, the shared UI architecture and the product ADRs (the
@@ -84,6 +106,7 @@ paths = ["apps/macos/", "specs/ui-macos/"]
 [[area]]
 name = "product"
 kind = "product"
+lessons = ["specs"]
 paths = [
   "PLAN.md",
   "README.md",
@@ -97,6 +120,7 @@ paths = [
 [[area]]
 name = "tooling"
 kind = "product"
+lessons = ["tooling", "judge-ci"]
 paths = [
   "xtask/",
   "fuzz/",
@@ -117,6 +141,7 @@ paths = [
 [[area]]
 name = "judge"
 kind = "process"
+lessons = ["judge-ci", "tooling"]
 paths = [
   "ops/judge/",
   ".github/",
@@ -131,6 +156,7 @@ paths = [
 [[area]]
 name = "process"
 kind = "process"
+lessons = ["tooling", "judge-ci"]
 paths = [
   "ops/",
   "ops/lessons/pending/README.md",
@@ -147,8 +173,10 @@ paths = [
   "xtask/src/next_session.rs",
   "xtask/src/next_session/",
   "xtask/src/metrics.rs",
+  "xtask/src/metrics/",
   "xtask/src/dashboard.rs",
   "xtask/src/issue_lint.rs",
+  "xtask/src/instructions.rs",
   "xtask/tests/next_session.rs",
   "xtask/tests/metrics.rs",
   "xtask/tests/issue_lint.rs",
@@ -159,6 +187,7 @@ paths = [
   "specs/tooling/dashboard.md",
   "specs/tooling/design-technical.md",
   "specs/tooling/issue-lint.md",
+  "specs/tooling/check-instructions.md",
 ]
 
 # Session records: journal entries and pending lesson files (ADR 0011 §3). The pending
@@ -167,4 +196,5 @@ paths = [
 [[area]]
 name = "records"
 kind = "process"
+lessons = ["tooling"]
 paths = ["ops/journal/", "ops/lessons/pending/"]
