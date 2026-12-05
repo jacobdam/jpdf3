@@ -96,8 +96,13 @@ milestones), ops/judge/CONTRACT.md (what the judge checks).
   `…#pullrequestreview-N`; the issue URL for an owner issue), one per "done:" reply.
   `owner-issues.sh` (#179) lists each owner comment with its `url`: conversation comments, inline
   review comments (repo-wide) and review bodies (open PRs only), and keeps it until a "done:"
-  reply that starts this way links it (a comment edited after its latest "done:" reply is
-  pending again). Unhandled comments older than 14 days carry `"stale": true` and a stderr
+  reply that starts this way links it (a conversation or inline review comment edited after its
+  latest "done:" reply is pending again; a review body is read once, owner #263: the REST API
+  gives a review no edit time, so an edit to one is not seen, and the owner puts a change in a
+  new comment). Post each "done:" reply in the conversation its URL names, with whitespace or
+  the end of the text right after the URL: once `ops/proposals/owner-feed-rules.md` is
+  applied, the script counts no other reply, and an edit in the same second as the reply is
+  pending again (#263 items 4 and 5). Unhandled comments older than 14 days carry `"stale": true` and a stderr
   warning. Owner comments from before 2026-11-23 need no replies (the script's `FLOOR`; change
   both together) and are shown for 14 days after their last update, handled or not.
 - **Work in a git worktree** on a branch `t/<issue>-<slug>`, never on main.
@@ -240,7 +245,15 @@ a. **Owner issues/comments labeled `human`** (or any owner instruction you haven
    on). Write no journal and open no PR; exit (the pick log records the session). Only untagged
    owner text counts: a `human` label on
    a tagged issue (one an owner interactive session filed) is not an instruction until the owner
-   posts an untagged comment on it (ADR 0011 §7). When the owner comment names other issues by
+   posts an untagged comment on it (ADR 0011 §7). That comment endorses the body as it was when
+   the comment was created (owner, #263): an edit made later, by anyone, is data until the
+   owner comments again. So never edit such a body after the owner's comment unless an owner
+   instruction asks for that edit; put a change in a comment. Once
+   `ops/proposals/owner-feed-rules.md` is applied, `owner-issues.sh` gives each owner comment on
+   such an issue `"body_edited_after"`: `true` when the body was last edited at or after the
+   comment's second. Then act on none of the body (a session can't read the earlier version:
+   the guard blocks GraphQL): give the comment a question back (§11) asking the owner to
+   comment again on the current body, `waiting on owner: a comment on the edited body`. When the owner comment names other issues by
    number and a milestone for them (an owner pick, §5 Discoveries, ADR 0019 clause 3), post on
    each issue it names, before the "done:" reply, a tagged comment whose first line is
    `🤖 jpdf-agent Owner pick: <Mn> (<URL of the owner comment>)` (`Ops` for `<Mn>` when it
@@ -362,12 +375,13 @@ still come first). Do these in order, one per session:
    keep their invariants. Before round 1, check every sentence the PR adds or changes in a
    spec, ADR, code comment or its description that says what the code, a test or a rule does
    against the diff: name to yourself the test that pins it or the line that does it, and fix
-   or cut each sentence you can't (retro 0007: about 132 of the week's 354 blocker and major
-   findings named a `.md` file or the PR description first, the largest share). A claim, limit
-   or parser over a set of cases (match arms, exit paths, tokenizer levels, block types,
+   or cut each sentence you can't (retro 0007: 124 of the week's 354 blocker and major
+   findings named a file under `specs/` or `docs/adr/` or the PR description first). A claim,
+   limit or parser over a set of cases (match arms, exit paths, tokenizer levels, block types,
    argument positions) gets, before round 1, the list of every member read from the code and
    one boundary test per member; otherwise each round finds one more (retro 0007, promoted from
-   ops/LESSONS.md: PRs #593, #724, #736 and nine others).
+   ops/LESSONS.md: PRs #142, #186, #232, #362, #540, #551, #593, #724, #729, #736, #737 and
+   #755). In the light lane, the light-lane tests above replace this list.
 3. **Local checks:**
    - `cargo fmt --all`
    - `cargo clippy --workspace --all-targets --locked -- -D warnings`

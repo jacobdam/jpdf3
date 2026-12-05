@@ -1023,7 +1023,8 @@ never 2 (no command ran).
   session that dies, or leaves an item unrouted, gets the same `owner-feed` pick next run, as
   a per-item pick did before #680; ADR 0020's journal rule makes such a session write a journal
   entry, so the retro sees it. Its quiet period reads the feed's `created_at`, which the
-  owner's edits don't change: an edited comment is pending again (TICK §0) with its old time,
+  owner's edits don't change: an edited conversation or inline review comment is pending again
+  (TICK §0; a review body is read once, #263) with its old time,
   so it is past the quiet period at once.
 - The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
   picks (no `owner-issue` pick is made since #694), so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
