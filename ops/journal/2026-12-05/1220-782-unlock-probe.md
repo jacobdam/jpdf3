@@ -1,0 +1,9 @@
+## 12:20 UTC #782 m1-decrypt-probe proposal: judge-made unlock fixtures, every revision scored
+- Session: worker ready #782
+- Picked: i because a ready process-area issue in the current milestone (M1) comes before the capacity split (ADR 0027 clause 5); #782 holds audit 0008's CX.7 and AS.7 on the unapplied ops/proposals/m1-decrypt-probe/ (#759 waits on the owner's apply)
+- Did: PR #831. The `unlock` probe's inputs are now 25 fixtures reference.py writes, five per revision R2 to R6, each with a drawn page count (2 to 64), one shared content stream and drawn page-shaped padding (0 to 64), encrypted by qpdf into object streams and confirmed by qpdf; any failure stops the reference job (exit 75), so no revision goes unscored (CX.7). The plaintext gives pages + padding only (AS.7); the counts and each input's sha256 go to OUT_DIR/unlock.json, and the verdict stops (infra) on an input from another draw (R1.1). Diff rebased on 25e3099; test-unlock.py rewritten; the .md's Option A, self-check, test plan and Apply revised. Moved the pending design lesson of #824 into ops/lessons/design.md.
+- Result: test-unlock.py 220/220 on patched copies (macOS qpdf 12.4.2; ubuntu:24.04 with qpdf 11.9.0), 35/57 on main's; 23 hand mutants caught; selftest --e2e in the container: good fake probe_unlock 1.0 on 75 probes, leaky 0.6667 (2 render timeouts on base and patched alike, container speed). Round 1: 2 major, 2 minor, all fixed; round 2: clean. `ai-review` success posted on this commit, auto-merge on.
+- Cost: about 45% of context; review rounds 2/4; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no crates/ or tools/ path)
+- Lesson: none new; R1.1 (a random draw split across a cache and an artifact) is the judge-ci lesson "read the writer for every value each field can take" applied to CI's cache keys: randomness in the judge needs a check that both halves come from one draw.
+- Ignored: none
