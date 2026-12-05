@@ -65,8 +65,9 @@ impl<'a> XrefDocument<'a> {
         let mut total_entries: usize = 0;
         // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
         let mut encrypt_decided = false;
-        // Whether the section being read is the first, the newest.
-        let mut newest = true;
+        // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
+        // first section is read.
+        let mut newest_root_is_one_ref: Option<bool> = None;
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
@@ -96,26 +97,26 @@ impl<'a> XrefDocument<'a> {
             // stream resolve to null. Merge its entries here once streams are read (#78).
             // The newest trailer with an `/Encrypt` key decides; a non-null value there (or a
             // duplicate key, #739) is unsupported. A lenient read (CONSTITUTION 17; #861, ADR
-            // 0022 point 5): a lone `null` in the newest trailer of the chain, when that trailer
-            // has exactly one `/Root` key and its value is a reference, is an unencrypted
-            // document, so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo
-            // read it (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a
-            // null is no entry. Anywhere else a lone null is no entry and decides nothing: in an
-            // older trailer the newer ones have no `/Encrypt`, which leaves the answer to the
-            // older trailers (#869); without that `/Root` the engines split, or, for a
-            // duplicate `/Root`, keep the last entry where this reader keeps the first (#739).
+            // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
+            // exactly one `/Root` key and its value is a reference, is an unencrypted document,
+            // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
+            // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null is
+            // no entry. Without that `/Root` a lone null is no entry and decides nothing: the
+            // engines split, or, for a duplicate `/Root`, keep the last entry where this reader
+            // keeps the first (#739).
+            let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
+                let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
+                matches!(
+                    (roots.next(), roots.next()),
+                    (Some((_, Object::Ref(_))), None)
+                )
+            });
             if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
                 if section_trailer.get(b"Encrypt").is_some() {
                     return Err(SyntaxError::Unsupported("encrypted documents"));
                 }
-                let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
-                encrypt_decided = newest
-                    && matches!(
-                        (roots.next(), roots.next()),
-                        (Some((_, Object::Ref(_))), None)
-                    );
+                encrypt_decided = root_ok;
             }
-            newest = false;
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it.
             let prev = match section_trailer.get(b"Prev") {
@@ -1441,10 +1442,10 @@ mod tests {
     /// #559 item 15, #861: the newest trailer of the `/Prev` chain with an `/Encrypt` key
     /// decides. A non-null value there is unsupported; a trailer without the key leaves it to
     /// the older trailers, since an update can't show that the older revisions' objects are not
-    /// encrypted; a lone `/Encrypt null` in the newest trailer, with exactly one `/Root` key whose
-    /// value is a reference, makes the document unencrypted, and older trailers' `/Encrypt` are
-    /// not read; in an older trailer or without that `/Root` it decides nothing
-    /// (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked
+    /// encrypted; a lone `/Encrypt null` there, when the newest trailer has exactly one `/Root`
+    /// key whose value is a reference, makes the document unencrypted, and older trailers'
+    /// `/Encrypt` are not read; without that `/Root` it decides nothing (specs/cli/jpdf-cli.md,
+    /// ADR 0022 point 5). The entry is checked
     /// once its section has parsed and passed the overlap check, so an error met first (a limit,
     /// a malformed or overlapping section) is the answer instead.
     #[test]
@@ -1498,7 +1499,7 @@ mod tests {
         // Three-section chains, oldest first, one row per shape of each trailer's /Encrypt:
         // absent (`-`), a lone null (`N`), a reference (`E`), a duplicate key (`NN`: null twice,
         // `EN`: a reference, then null), another key's null (`X`: `/EncryptX null`, `Y`:
-        // `/X null`). `ok` or `enc` is the answer.
+        // `/X null`), absent with `/Root 1 0 R` (`R`). `ok` or `enc` is the answer.
         let shape = |s: &str| match s {
             "-" => "/Size 1",
             "N" => "/Size 1 /Root 1 0 R /Encrypt null",
@@ -1506,11 +1507,12 @@ mod tests {
             "NN" => "/Size 1 /Root 1 0 R /Encrypt null /Encrypt null",
             "EN" => "/Size 1 /Encrypt 9 0 R /Encrypt null",
             "X" => "/Size 1 /EncryptX null",
+            "R" => "/Size 1 /Root 1 0 R",
             _ => "/Size 1 /X null",
         };
         let rows = "E,-,- enc  -,E,- enc  -,-,E enc  E,-,N ok  E,N,- enc  N,-,- ok  E,N,E enc \
                     N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN enc  E,-,EN enc \
-                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok";
+                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok  E,N,R ok  N,E,R enc";
         let mut rows = rows.split_whitespace();
         while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
             let trailers: Vec<&str> = trailers.split(',').map(shape).collect();

@@ -122,10 +122,11 @@ def qpdf(path):
 
 
 def mutool(path):
-    rc, out = run(["mutool", "info", path])
-    lines = out.splitlines()
-    # Its diagnostic line, on a failing exit; the file name heading can hold any text.
-    if rc != 0 and any(line.startswith("argument error: cannot authenticate password:") for line in lines):
+    p = subprocess.run(["mutool", "info", path], capture_output=True, text=True, errors="replace")
+    rc, lines = p.returncode, (p.stdout + p.stderr).splitlines()
+    # Its diagnostic line on stderr, exactly, on a failing exit: the file name heading, on both
+    # streams, can hold any text (S4.1).
+    if rc != 0 and f"argument error: cannot authenticate password: {path}" in p.stderr.splitlines():
         return "e"
     # mutool prints the trailer's /Encrypt value under this line whatever it is (`null`,
     # `true`); a dictionary with a /Filter is a document it opened encrypted, with the empty

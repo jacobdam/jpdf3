@@ -44,21 +44,22 @@ After validation every command except `info` exits **3** (not implemented) witho
   docs/adr/0022-standard-security-handler-boundary.md point 5). A non-null value there, or a
   duplicate `/Encrypt` key (the first entry wins, #739, so `/Encrypt null /Encrypt null` is
   not a lone null), is `not implemented: encrypted documents` (exit 3). A lone
-  `/Encrypt null` in the newest trailer of the chain, when that trailer has exactly one
-  `/Root` key and its value is a reference, makes the document unencrypted: older trailers'
+  `/Encrypt null` there, when the newest trailer of the chain has exactly one `/Root` key and
+  its value is a reference, makes the document unencrypted: older trailers'
   `/Encrypt` are not read, and the older revisions' objects are read as they are written,
   undecrypted. This is a lenient read that follows qpdf, mutool and pdfinfo (CONSTITUTION 17;
-  the engine table under Security): with the update's one `/Root` reference, all three read
-  `/Encrypt` from the newest trailer only. It departs from §7.3.7, by which a null is no
-  entry. Anywhere else a lone null is no entry, as §7.3.7 says, and decides nothing. In an
-  older trailer, the newer trailers have no `/Encrypt` key, so this is #869's case below: with
-  the newest trailer's own `/Root` reference the engines open the file unencrypted, and the
-  reader still reads the older trailers. In a newest trailer whose `/Root` is absent, null,
-  not a reference or `/Root 1 0 R /Root null`, the engines split (qpdf and mutool find no
-  `/Root`, and pdfinfo reads an older `/Encrypt`). In one with `/Root null /Root 1 0 R`, the
-  engines keep the last entry and read it as the `/Root 1 0 R` case, but the reader keeps the
-  first (#739), so the null decides nothing there either: a refusal on the safe side. A trailer without the key leaves the answer to the
-  older trailers: an update's trailer without `/Encrypt` can't show that the older revisions'
+  the engine table under Security): with the newest trailer's `/Root 1 0 R`, all three read
+  `/Encrypt` from the newest trailer only, so the lone null decides as well in a middle update
+  under newer trailers without the key. It departs from §7.3.7, by which a null is no entry.
+  Without that `/Root` a lone null is no entry, as §7.3.7 says, and decides nothing. For a
+  newest `/Root` that is absent, null, `/Root 1 0 R /Root null` or a value of another type
+  than a reference or a dictionary, the engines split (qpdf and mutool find no `/Root`, and
+  pdfinfo reads an older `/Encrypt`); for a direct catalog dictionary qpdf and mutool open
+  the file unencrypted and pdfinfo reads the older `/Encrypt`. For `/Root null /Root 1 0 R`
+  the engines keep the last entry and read it as `/Root 1 0 R`, but the null decides only
+  with exactly one `/Root` key, whichever reference the trailer lookup then keeps (the first,
+  #78): a refusal on the safe side. A trailer without the key leaves the answer to the older
+  trailers: an update's trailer without `/Encrypt` can't show that the older revisions'
   objects are not encrypted, so it doesn't make the file unencrypted (#559 item 15; ADR 0022
   point 5 reads it the same way), though with its own `/Root` reference the three engines
   open it unencrypted (#869). An error met first (a limit, a malformed section, a section
@@ -128,9 +129,8 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, it is still exit 3, and so is a middle update's lone null when no newer trailer
-  has the key and an older one has a non-null `/Encrypt` (#869's case; a newest lone null
-  decides first). A newest `/Encrypt 9 0 R` over an older
+  `/Root`, it is still exit 3. A middle update's lone null, under newer trailers without
+  `/Encrypt`, decides the same way. A newest `/Encrypt 9 0 R` over an older
   `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt` key in the trailer that
   decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
@@ -446,9 +446,10 @@ Self-check (#77):
   reader refuses (#739); the reader opens the files whose older trailer and update each have
   no `/Encrypt` key or a lone null, taking `/Root` from the first reference it finds (#78),
   and, with `/Root 2 0 R` (one reference), those whose update has a lone null. Three
-  revisions: every file the reader opens with the newest `/Root 1 0 R`, all three engines
-  open unencrypted. The counts of files opened are pinned (16 and 60 in two revisions,
-  114 in three).
+  revisions with the newest `/Root 1 0 R`: it opens exactly the files all three engines open
+  unencrypted, except the four listed (#869). The counts are pinned (16 and 60 in two
+  revisions, 116 in three). Here "opens" is the cross-reference read, `XrefDocument::parse`:
+  with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
@@ -599,7 +600,8 @@ holds at most one uncached parsed object.
   `newest_trailer_with_encrypt_decides` (`/Encrypt` in the older and in the newer of two
   trailers, a newer `/Encrypt` over an older null and a newer null over an older `/Encrypt`;
   three-trailer chains with each trailer absent, a lone null, a reference, a duplicate key or
-  another key's null; a middle null under a newest trailer without `/Encrypt`; a newer null
+  another key's null; a middle null under a newest trailer without `/Encrypt`, with and
+  without the newest trailer's `/Root 1 0 R`; a newer null
   whose trailer's `/Root` is absent, null, a string, an integer or a duplicate key in either
   order; an older trailer's malformed `/Prev` after a newer null; the section and entry
   limits at 2 and 1 after a newer null; an older `/Encrypt` trailer whose string encloses the

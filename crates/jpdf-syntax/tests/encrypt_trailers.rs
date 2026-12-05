@@ -6,7 +6,7 @@
 //! update, how qpdf, mutool and pdfinfo read it (`u`
 //! unencrypted, `e` encrypted, `x` an error). This test builds the same file from the same
 //! trailer texts (the `fnv` column, FNV-1a of the file, ties them) and checks the reader
-//! against the table, not against its own rule:
+//! (`XrefDocument::parse`, which "opens" means here) against the table, not its own rule:
 //! - no file the reader opens is read as encrypted by any engine;
 //! - every file it refuses is `Unsupported("encrypted documents")` (exit 3);
 //! - two revisions, the update's `/Root` `1 0 R`: the reader opens exactly the files all three
@@ -16,6 +16,7 @@
 //!   trailers each have no `/Encrypt` key or a lone null (taking `/Root` from the first
 //!   reference it finds, #78), and, with `/Root 2 0 R` (one reference), those whose update
 //!   has a lone null;
+//! - three revisions, the newest `/Root` `1 0 R`: as two revisions, with `REFUSED_THREE`;
 //! - the set of combinations and the counts of files opened are pinned.
 
 use std::collections::BTreeSet;
@@ -56,6 +57,10 @@ const REFUSED_BEFORE_ENCRYPTION_IS_READ: &str = "\
     missing-ref:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
     null-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
     ref-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref";
+
+/// The same for three revisions, `<older>,<middle>,<newest>`: a newest trailer without
+/// `/Encrypt` over an older non-null one that decides (#869).
+const REFUSED_THREE: &str = "absent,ref,absent null,ref,absent ref,absent,absent ref,ref,absent";
 
 fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
     REFUSED_BEFORE_ENCRYPTION_IS_READ
@@ -185,13 +190,18 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             assert_eq!(got, encrypted, "{at}");
         }
         if mid != "none" {
-            // Three revisions (S2.2): what the reader opens, all three engines open
-            // unencrypted when the newest /Root is one reference.
+            // Three revisions (S2.2, S4.2): with the newest /Root `1 0 R`, the reader opens
+            // exactly the files all three engines open unencrypted, except REFUSED_THREE.
             if got.is_ok() {
                 opened_three += 1;
-                if root_name == "ref" {
-                    assert_eq!(engines, ["u", "u", "u"], "{at}");
-                }
+            }
+            if root_name == "ref" {
+                let listed = REFUSED_THREE
+                    .split_whitespace()
+                    .any(|r| r == [old, mid, new].join(","));
+                let open = engines == ["u", "u", "u"] && !listed;
+                assert_eq!(got.is_ok(), open, "{at}");
+                assert!(!listed || engines == ["u", "u", "u"], "{at}");
             }
         } else if root_name == "ref" {
             if engines == ["u", "u", "u"] && !refused_before_encryption_is_read(old, new) {
@@ -236,12 +246,13 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
     // a lone null (2). With `2 0 R`, the same 16. With each of the 11 other /Root shapes, an
     // update without /Encrypt or with a lone null over an older trailer without it or with a
     // lone null (4). Three revisions, with one /Root reference (2 shapes): a newest lone null
-    // over any 9 older pairs, and a newest trailer without /Encrypt over older and middle ones
-    // without it or with a lone null (4); with the 11 others, a newest one without /Encrypt
-    // or a lone null over those 4.
+    // over any 9 older pairs, and a newest trailer without /Encrypt over a middle lone null,
+    // which decides (3), or over older and middle ones without /Encrypt or with a lone null
+    // otherwise (2); with the 11 others, a newest one without /Encrypt or a lone null over
+    // older and middle ones without it or with a lone null (4).
     assert_eq!(
         (opened, opened_without_root, opened_three),
-        (16, 16 + 11 * 4, 2 * (9 + 4) + 11 * 2 * 4)
+        (16, 16 + 11 * 4, 2 * (9 + 5) + 11 * 2 * 4)
     );
     // Each listed refusal is a file the engines open: a listed row that isn't would be a
     // refusal the list hides nothing for.
