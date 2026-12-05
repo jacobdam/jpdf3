@@ -26,6 +26,7 @@ if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -63,26 +64,6 @@ def load(name: str, path: Path):
     return mod
 
 
-def write_pdf(path: Path, n: int) -> None:
-    """A plain n-page PDF 1.4 with a classic xref table and no object streams."""
-    objs = ["<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Count %d /Kids [%s] >>" % (n, " ".join(f"{3 + i} 0 R" for i in range(n)))]
-    objs += [f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents {3 + n} 0 R >>"
-             for _ in range(n)]
-    body = "0 0 m 10 10 l S"
-    objs.append(f"<< /Length {len(body)} >>\nstream\n{body}\nendstream")
-    out = bytearray(b"%PDF-1.4\n")
-    offs = []
-    for k, o in enumerate(objs, 1):
-        offs.append(len(out))
-        out += f"{k} 0 obj\n{o}\nendobj\n".encode()
-    xref = len(out)
-    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
-    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
-    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    path.write_bytes(bytes(out))
-
-
 def test_gates(gates: Path) -> None:
     print("gates:")
     g = tomllib.loads(gates.read_text())
@@ -98,48 +79,53 @@ def test_gates(gates: Path) -> None:
 
 def test_verdict(verdict) -> None:
     print("verdict (check_probe, kind unlock):")
-    ctx = {"ref": {"files": {"b3": {"npages": 3}, "b1": {"npages": 1}, "bnone": {"npages": None}}},
-           "corpus": None, "probes": None, "resdir": None, "refdir": None, "tmp": None}
+    with tempfile.TemporaryDirectory() as td:
+        refdir = Path(td) / "ref"
+        refdir.mkdir()
+        (refdir / "unlock.json").write_text(json.dumps({"unl-r6-0.pdf": 3, "unl-r6-1.pdf": 1, "unl-r6-2.pdf": None}))
+        ctx = {"ref": {"files": {}}, "corpus": None, "probes": None, "resdir": None, "refdir": refdir, "tmp": None}
 
-    def grade(expect: str, status: str, stdout: str | None = None, like: str = "b3") -> bool:
-        pr = {"id": "unlock-r6-user-b3", "kind": "unlock", "input": "probe:unl-r6-b3.pdf", "password": "pw",
-              "expect": expect, "expect_like": like}
-        r = {"status": status, "code": {"ok": 0, "error": 2, "unsupported": 3}.get(status), "out": None}
-        if stdout is not None:
-            r["stdout"] = stdout
+        def grade(expect: str, status: str, stdout: str | None = None, inp: str = "unl-r6-0.pdf", c: dict = ctx) -> bool:
+            pr = {"id": "unlock-r6-user-0", "kind": "unlock", "input": f"probe:{inp}", "password": "pw", "expect": expect}
+            r = {"status": status, "code": {"ok": 0, "error": 2, "unsupported": 3}.get(status), "out": None}
+            if stdout is not None:
+                r["stdout"] = stdout
+            try:
+                ok, why = verdict.check_probe(pr, r, c)
+            except Exception:  # a grader error fails the item, as grade_probes does
+                return False
+            return ok is True
+
+        # each "open" case: the drawn page count passes; every near miss fails
+        check(grade("open", "ok", '{"pages": 3}'), "open: exit 0 with the input's page count passes")
+        check(grade("open", "ok", '{"pages": 3}\n'), "open: a trailing newline is fine")
+        check(grade("open", "ok", '{"pages": 1}', inp="unl-r6-1.pdf"), "open: the count is looked up per input")
+        check(not grade("open", "ok", '{"pages": 2}'), "open: one page short fails")
+        check(not grade("open", "ok", '{"pages": 4}'), "open: one page over fails")
+        check(not grade("open", "ok", '{"pages": "3"}'), "open: the count as a string fails")
+        check(not grade("open", "ok", '{"pages": 3.0}'), "open: the count as a float fails")
+        check(not grade("open", "ok", '{"pages": true}', inp="unl-r6-1.pdf"), "open: true for a 1-page input fails")
+        check(not grade("open", "ok", '{"page": 3}'), "open: a misspelled key fails")
+        check(not grade("open", "ok", '[3]'), "open: a JSON array fails")
+        check(not grade("open", "ok", 'pages: 3'), "open: non-JSON output fails")
+        check(not grade("open", "ok"), "open: no stdout recorded fails")
+        check(not grade("open", "ok", 'null', inp="unl-r6-2.pdf"), "open: null for a null reference count fails")
+        check(not grade("open", "ok", '{"pages": 3}', inp="unl-r6-9.pdf"), "open: an input missing from unlock.json fails")
+        empty = {**ctx, "refdir": Path(td) / "nothing"}
+        check(not grade("open", "ok", '{"pages": 3}', c=empty), "open: no unlock.json in the reference dir fails")
+        for st in ("error", "unsupported", "crash", "timeout", "missing"):
+            check(not grade("open", st, '{"pages": 3}'), f"open: status {st} fails")
+        # the "refuse" case: only a clean typed error (exit 2) passes
+        check(grade("refuse", "error"), "refuse: exit 2 passes")
+        for st in ("ok", "unsupported", "crash", "timeout", "missing"):
+            check(not grade("refuse", st, '{"pages": 3}'), f"refuse: status {st} fails")
+        # other kinds keep the old status gate
+        pr = {"id": "verify-good-b3", "kind": "verify", "input": "probe:x.pdf", "expect": "valid"}
         try:
-            ok, why = verdict.check_probe(pr, r, ctx)
-        except Exception:  # a grader error fails the item, as grade_probes does
-            return False
-        return ok is True
-
-    # each "open" case: the right page count passes; every near miss fails
-    check(grade("open", "ok", '{"pages": 3}'), "open: exit 0 with the original's page count passes")
-    check(grade("open", "ok", '{"pages": 3}\n'), "open: a trailing newline is fine")
-    check(not grade("open", "ok", '{"pages": 2}'), "open: one page short fails")
-    check(not grade("open", "ok", '{"pages": 4}'), "open: one page over fails")
-    check(not grade("open", "ok", '{"pages": "3"}'), "open: the count as a string fails")
-    check(not grade("open", "ok", '{"pages": 3.0}'), "open: the count as a float fails")
-    check(not grade("open", "ok", '{"pages": true}', like="b1"), "open: true for a 1-page file fails")
-    check(not grade("open", "ok", '{"page": 3}'), "open: a misspelled key fails")
-    check(not grade("open", "ok", '[3]'), "open: a JSON array fails")
-    check(not grade("open", "ok", 'pages: 3'), "open: non-JSON output fails")
-    check(not grade("open", "ok"), "open: no stdout recorded fails")
-    check(not grade("open", "ok", '{"pages": 3}', like="bnone"), "open: no reference page count fails")
-    check(not grade("open", "ok", '{"pages": 3}', like="absent"), "open: a blob missing from the reference fails")
-    for st in ("error", "unsupported", "crash", "timeout", "missing"):
-        check(not grade("open", st, '{"pages": 3}'), f"open: status {st} fails")
-    # the "refuse" case: only a clean typed error (exit 2) passes
-    check(grade("refuse", "error"), "refuse: exit 2 passes")
-    for st in ("ok", "unsupported", "crash", "timeout", "missing"):
-        check(not grade("refuse", st, '{"pages": 3}'), f"refuse: status {st} fails")
-    # other kinds keep the old status gate
-    pr = {"id": "verify-good-b3", "kind": "verify", "input": "probe:x.pdf", "expect": "valid"}
-    try:
-        ok, why = verdict.check_probe(pr, {"status": "error", "code": 2}, ctx)
-    except Exception as e:
-        ok, why = None, repr(e)
-    check(ok is False and why == "error", "other kinds: a non-ok status still fails before grading")
+            ok, why = verdict.check_probe(pr, {"status": "error", "code": 2}, ctx)
+        except Exception as e:
+            ok, why = None, repr(e)
+        check(ok is False and why == "error", "other kinds: a non-ok status still fails before grading")
     m = verdict.probe_metrics({"a": {"kind": "unlock", "ok": True, "why": ""}, "b": {"kind": "unlock", "ok": True, "why": ""},
                                "c": {"kind": "unlock", "ok": False, "why": "x"}})
     check(m.get("probe_unlock") == 0.6667, "probe_metrics reports probe_unlock as the pass ratio")
@@ -160,12 +146,12 @@ def test_run_untrusted(ru) -> None:
         with tempfile.TemporaryDirectory() as td:
             out, probes = Path(td) / "out", Path(td) / "probes"
             (out / "probe").mkdir(parents=True)
-            pr = {"id": "unlock-r2-wrong-b3", "kind": "unlock", "input": "probe:unl-r2-b3.pdf", "password": "jpdf-wrong",
-                  "expect": "refuse", "expect_like": "b3"}
+            pr = {"id": "unlock-r2-wrong-0", "kind": "unlock", "input": "probe:unl-r2-0.pdf", "password": "jpdf-wrong",
+                  "expect": "refuse"}
             ru.C.run_limited = fake("ok", b'{"pages": 3}')
             d = ru.run_probe("/bin/jpdf-cli", pr, Path(td) / "corpus", probes, out)
             cmd, t = seen[-1] if seen else (None, None)
-            check(cmd == ["/bin/jpdf-cli", "info", str(probes / "inputs" / "unl-r2-b3.pdf"), "--password", "jpdf-wrong"],
+            check(cmd == ["/bin/jpdf-cli", "info", str(probes / "inputs" / "unl-r2-0.pdf"), "--password", "jpdf-wrong"],
                   "the command is exactly `info FILE --password PW`")
             check(t == ru.C.TIMEOUT_INFO_S, f"it runs under the info time limit ({ru.C.TIMEOUT_INFO_S} s)")
             check(d.get("status") == "ok" and d.get("stdout") == '{"pages": 3}' and d.get("out") is None,
@@ -182,6 +168,23 @@ def test_run_untrusted(ru) -> None:
         ru.C.run_limited = real
 
 
+def C_load(path: Path) -> dict:
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def plaintext_guesses(data: bytes) -> dict:
+    """Page counts a CLI that checks the password but decrypts nothing could print.
+
+    Read from what stays in plaintext: the object stream's /N and the xref stream's /Size
+    (object counts), and the number of streams (AS.7's reviewer counted stream dictionaries).
+    """
+    n = sum(int(x) for x in re.findall(rb"/N (\d+)", data))
+    size = max([int(x) for x in re.findall(rb"/Size (\d+)", data)] or [0])
+    guesses = {f"/N - {k}": n - k for k in range(12)}
+    guesses |= {f"/Size - {k}": size - k for k in range(16)}
+    return guesses | {"the number of streams": len(re.findall(rb"\bstream\r?\n", data)), "the minimum, 2": 2}
+
+
 def test_reference(ref_mod) -> None:
     print("reference (build_probes, kind unlock):")
     if not shutil.which("qpdf"):
@@ -190,59 +193,106 @@ def test_reference(ref_mod) -> None:
         print("  SKIP reference cases: qpdf is not on PATH")
         return
     ref_mod.make_sign_material = lambda d: False  # no signing tools needed for these cases
-    ref_mod.PROBE_COUNTS = {k: (v if k == "unlock" else 0) for k, v in ref_mod.PROBE_COUNTS.items()}
+    counts = dict(ref_mod.PROBE_COUNTS)
+    check(counts.get("unlock") == 25, "PROBE_COUNTS gives unlock 25 inputs, 5 per revision")
+    ref_mod.PROBE_COUNTS = {k: (v if k == "unlock" else 0) for k, v in counts.items()}
+    revs = ["r2", "r3", "r4", "r5", "r6"]
     with tempfile.TemporaryDirectory() as td:
-        corpus = Path(td) / "corpus"
+        corpus, refout, pdir = Path(td) / "corpus", Path(td) / "ref", Path(td) / "probes"
         corpus.mkdir()
-        pages = {"b2": 2, "b3": 3, "b4": 4, "b5": 5, "b6": 6}  # the inputs; the c* files are near misses
-        for b, n in [*pages.items(), ("c1", 1), ("c2enc", 2), ("c2bad", 2), ("c2none", 2)]:
-            write_pdf(corpus / f"{b}.pdf", n)
-        ref = {b: {"qpdf_opens": True, "encrypted": False, "npages": n, "pages": {"1": {"consensus": False}}}
-               for b, n in pages.items()}  # unlock doesn't render: page-1 consensus is not required
-        ref["c1"] = {**ref["b2"], "npages": 1}  # one page: a constant answer would match it
-        ref["c2enc"] = {**ref["b2"], "encrypted": True}
-        ref["c2bad"] = {**ref["b2"], "qpdf_opens": False}
-        ref["c2none"] = {**ref["b2"], "npages": None}
-        pdir = Path(td) / "probes"
-        plan = ref_mod.build_probes(ref, corpus, Path(td) / "refout", pdir)["probes"]
-        un = [p for p in plan if p["kind"] == "unlock"]
-        check(len(plan) == len(un) == 15, f"5 inputs give 15 unlock probes ({len(un)})")
-        check(sorted(p["id"].split("-")[1] for p in un if "-user-" in p["id"]) == ["r2", "r3", "r4", "r5", "r6"],
-              "one input per revision R2 to R6")
-        check(all(sum(1 for p in un if p["expect_like"] == b) == 3 for b in pages), "every input gets three probes")
-        check(not any(p["expect_like"].startswith("c") for p in un),
-              "no input from a 1-page, encrypted, unopenable or uncounted file")
-        check(len({p["id"] for p in un}) == len(un), "probe ids are unique")
-        want = {"user": ("jpdf-user", "open"), "owner": ("jpdf-owner", "open"), "wrong": ("jpdf-wrong", "refuse")}
-        check(all((p["password"], p["expect"]) == want[p["id"].split("-")[2]] for p in un),
-              "user and owner passwords expect open, the wrong one refuse")
-        revs = {"r2": "R = 2", "r3": "R = 3", "r4": "R = 4", "r5": "R = 5", "r6": "R = 6"}
-        for p in un:
-            f = pdir / "inputs" / p["input"].split(":", 1)[1]
-            if p["id"].split("-")[2] != "user":
-                continue
-            data = f.read_bytes()
-            check(b"/Count" not in data and b"/Count" not in ref_mod.C.raw_and_inflated(data),
-                  f"{f.name}: no plaintext /Count (the page tree is encrypted)")
-            show = subprocess.run(["qpdf", "--show-encryption", "--password=jpdf-user", str(f)], capture_output=True, text=True)
-            check(revs[p["id"].split("-")[1]] in show.stdout, f"{f.name}: encrypted with {revs[p['id'].split('-')[1]]}")
-            for pw, ok in (("jpdf-user", True), ("jpdf-owner", True), ("jpdf-wrong", False)):
-                r = subprocess.run(["qpdf", f"--password={pw}", "--show-npages", str(f)], capture_output=True, text=True)
-                got = r.stdout.strip() == str(pages.get(p["expect_like"])) and r.returncode == 0
-                check(got == ok, f"{f.name}: qpdf with {pw} {'opens it with the right count' if ok else 'is refused'}")
-        # near miss: an input whose bytes still show /Count is skipped and removed
-        real = ref_mod.C.raw_and_inflated
-        ref_mod.C.raw_and_inflated = lambda data: b"/Count 1"
+        # an empty corpus: the inputs are fixtures reference.py writes, so no corpus file is needed
         try:
-            pdir2 = Path(td) / "probes2"
-            plan2 = ref_mod.build_probes(ref, corpus, Path(td) / "refout", pdir2)["probes"]
+            plan = ref_mod.build_probes({}, corpus, refout, pdir)["probes"]
+        except SystemExit as e:
+            plan = []
+            check(False, f"build_probes runs (it exited {e.code})")
+        un = [p for p in plan if p["kind"] == "unlock"]
+        want = C_load(refout / "unlock.json")
+        files = sorted({p["input"].split(":", 1)[1] for p in un})
+        check(len(plan) == len(un) == 75 and len(files) == 25, f"25 inputs give 75 unlock probes ({len(un)}, {len(files)})")
+        check(all(sum(1 for f in files if f.startswith(f"unl-{r}-")) == 5 for r in revs), "5 inputs per revision R2 to R6")
+        check(all(sum(1 for p in un if p["input"] == f"probe:{f}") == 3 for f in files), "every input gets three probes")
+        check(len({p["id"] for p in un}) == len(un), "probe ids are unique")
+        roles = {"user": ("jpdf-user", "open"), "owner": ("jpdf-owner", "open"), "wrong": ("jpdf-wrong", "refuse")}
+        check(all((p["password"], p["expect"]) == roles[p["id"].split("-")[2]] for p in un),
+              "user and owner passwords expect open, the wrong one refuse")
+        check(all(set(p) == {"id", "kind", "input", "password", "expect"} for p in un),
+              "the plan holds no expected count (it goes to the untrusted job)")
+        check(sorted(want) == files and all(type(v) is int and 2 <= v <= 64 for v in want.values()),
+              "unlock.json in the reference dir has each input's count, 2 to 64")
+        check(not list(pdir.rglob("unlock.json")) and not list(refout.glob("*.pdf")),
+              "no count file in the probe dir, no fixture left in the reference dir")
+        check(len(set(want.values())) >= 5, f"the counts vary ({sorted(want.values())})")
+        hits = {}
+        for f in files:
+            path = pdir / "inputs" / f
+            data = path.read_bytes()
+            rev = f.split("-")[1]
+            check(b"/Count" not in data and b"/Count" not in ref_mod.C.raw_and_inflated(data),
+                  f"{f}: no plaintext /Count (the page tree is encrypted)")
+            show = subprocess.run(["qpdf", "--show-encryption", "--password=jpdf-user", str(path)], capture_output=True, text=True)
+            check(f"R = {rev[1:]}\n" in show.stdout, f"{f}: encrypted with R{rev[1:]}")
+            for pw, ok in (("jpdf-user", True), ("jpdf-owner", True), ("jpdf-wrong", False)):
+                r = subprocess.run(["qpdf", f"--password={pw}", "--show-npages", str(path)], capture_output=True, text=True)
+                got = r.returncode == 0 and r.stdout.strip() == str(want.get(f))
+                check(got == ok and (ok or r.returncode != 0),
+                      f"{f}: qpdf with {pw} {'opens it with the count in unlock.json' if ok else 'is refused'}")
+            for name, guess in plaintext_guesses(data).items():
+                hits[name] = hits.get(name, 0) + (guess == want.get(f))
+        for name, n in hits.items():
+            check(n <= 5, f"a CLI printing {name} matches at most 5 of 25 inputs ({n})")
+        # a second run draws new counts
+        again = ref_mod.build_probes({}, corpus, Path(td) / "ref2", Path(td) / "probes2")["probes"]
+        want2 = C_load(Path(td) / "ref2" / "unlock.json")
+        check(again == plan and want2 != want, "a second run gives the same plan and new counts")
+        if not all(any(f.startswith(f"unl-{r}-") for f in files) for r in ("r5", "r6")) or not hasattr(ref_mod, "unlock_problem"):
+            check(False, "an R5 and an R6 input and unlock_problem exist (the remaining cases need them)")
+            ref_mod.PROBE_COUNTS = counts
+            return
+        # unlock_problem: each check refuses a near miss and accepts the real input
+        f6 = pdir / "inputs" / next(f for f in files if f.startswith("unl-r6-"))
+        f5 = pdir / "inputs" / next(f for f in files if f.startswith("unl-r5-"))
+        n6 = want[f6.name]
+        check(ref_mod.unlock_problem(f6, "r6", n6) == "", "unlock_problem accepts a confirmed input")
+        check(ref_mod.unlock_problem(f6, "r6", n6 + 1) != "", "unlock_problem refuses a count one over")
+        check(ref_mod.unlock_problem(f5, "r6", want[f5.name]) != "", "unlock_problem refuses the wrong revision")
+        check(ref_mod.unlock_problem(pdir / "inputs" / "absent.pdf", "r6", 2) != "", "unlock_problem refuses a missing file")
+        plain = Path(td) / "plain.pdf"
+        ref_mod.unlock_fixture(plain, 4, 3)
+        check(ref_mod.unlock_problem(plain, "r6", 4) != "", "unlock_problem refuses an unencrypted file (plaintext /Count)")
+        r = subprocess.run(["qpdf", "--show-npages", str(plain)], capture_output=True, text=True)
+        check(r.returncode == 0 and r.stdout.strip() == "4" and plain.read_bytes().count(b"/JPDFPad") == 4,
+              "unlock_fixture writes the page count and the padding asked for")
+        real_wrong = ref_mod.WRONG_PW
+        ref_mod.WRONG_PW = "jpdf-owner"  # a "wrong" password that opens the file
+        try:
+            check(ref_mod.unlock_problem(f6, "r6", n6) != "", "unlock_problem refuses an input the wrong password opens")
         finally:
-            ref_mod.C.raw_and_inflated = real
-        check(plan2 == [] and not list((pdir2 / "inputs").glob("unl-*")), "a plaintext /Count skips the input")
-        # the count is a cap: at PROBE_COUNTS["unlock"] = 2, two inputs (six probes)
-        ref_mod.PROBE_COUNTS["unlock"] = 2
-        plan3 = ref_mod.build_probes(ref, corpus, Path(td) / "refout", Path(td) / "probes3")["probes"]
-        check(len(plan3) == 6 and len({p["expect_like"] for p in plan3}) == 2, f"a cap of 2 gives 2 inputs ({len(plan3)} probes)")
+            ref_mod.WRONG_PW = real_wrong
+
+        # a missing revision stops the job (CX.7): qpdf failing on R6, or a plaintext /Count
+        def stops(patch) -> bool:
+            real = (ref_mod.C.run_tool, ref_mod.C.raw_and_inflated)
+            patch()
+            try:
+                ref_mod.build_probes({}, corpus, Path(td) / "ref3", Path(td) / "probes3")
+            except SystemExit as e:
+                return e.code == 75
+            finally:
+                ref_mod.C.run_tool, ref_mod.C.raw_and_inflated = real
+            return False
+
+        run_tool = ref_mod.C.run_tool
+
+        def fail_r6(cmd, timeout_s=120):
+            if "--encrypt" in cmd and "--bits=256" in cmd and "--force-R5" not in cmd:
+                return subprocess.CompletedProcess(cmd, 2, b"", b"")
+            return run_tool(cmd, timeout_s)
+
+        check(stops(lambda: setattr(ref_mod.C, "run_tool", fail_r6)), "qpdf failing on R6 stops the job as an infra failure")
+        check(stops(lambda: setattr(ref_mod.C, "raw_and_inflated", lambda data: b"/Count 1")),
+              "an input with a plaintext /Count stops the job as an infra failure")
+    ref_mod.PROBE_COUNTS = counts
 
 
 def main() -> None:
