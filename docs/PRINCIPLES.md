@@ -241,7 +241,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   elsewhere naming the issue and the milestone, which a tagged `jacobdam` marker
   `🤖 jpdf-agent Owner pick: <Mn> (<URL>)` on the issue points to; the marker counts only once
   the Planner has read the linked comment and found it so, and statements are ordered by the
-  owner comment's `created_at`, never the marker's. No §9 step 2 move takes a pick out; ADR
+  owner comment's `created_at`, never the marker's. No ops/tick/planner.md step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
   numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
   request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
@@ -249,7 +249,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
   ADR 0027 clause 6.
 - **Enforced by:** the Planner's ops/tick/planner.md step 2 on every run (ADR 0019 task 1); the
-  audit's list of strict-list `Ops` issues (§6) and the weekly retro's `Ops` count (§7 step 5);
+  audit's list of strict-list `Ops` issues (ops/tick/audit.md) and the weekly retro's `Ops` count (ops/tick/retro.md step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
 - **Reviewers check:** a TICK passage that files issues or moves them between milestones keeps
   clause 1's terms and adds none without an ADR; it doesn't file a strict-list follow-up in a
@@ -462,7 +462,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** `cargo xtask next-session` (the split, the queues, rule d, the work mix,
   the pick log's numbers; ADR 0027 task 4) and `cargo xtask issue-lint` (the label sets, task
   5); the weekly retro's check of the pick log; the tier, the track and level, and the exit
-  path are reviewer vigilance and the audit's (§6).
+  path are reviewer vigilance and the audit's (ops/tick/audit.md).
 - **Reviewers check:** a scheduler change keeps the split's numbers in `[capacity]` and
   nowhere else, and classes every work record kind as clause 2 says; a filing or moving
   passage gives an `Ops` issue one clause 4 label and puts a threat on the track of the check
@@ -482,9 +482,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   reference. A rule a session type must follow is stated once, in a file that type loads (the
   core, its `ops/tick/` file, a shared file it reaches by `Next:`, or a lesson file); other
   files point at it and never restate it. The core keeps §0, §1 and §2's exits and rules a,
-  b, c, e and f under those numbers; a live reference to a section that moved (ops/tick/worker.md to
-  §11) or to a moved §2 rule (d, g, h, i, j, k) names the file and step, never the TICK
-  section number or a bare `§N` standing for one. Other documents' references to
+  b, c, d, e, f and i under those numbers (ADR 0028 clause 2 kept rules d and i there: other
+  session types apply them); a live reference to a section that moved (the former §3 to §11,
+  now in `ops/tick/`) or to a moved §2 rule (g, h, j, k) names the file and step, never the
+  TICK section number or a bare `§N` standing for one. Other documents' references to
   their own sections are out of scope. Records (journals, pending lessons, retros, audits,
   numbered ADRs, `ops/proposals/`) keep theirs and resolve through the core's table of former
   sections.

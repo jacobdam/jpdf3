@@ -79,7 +79,7 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
        so a replacement PR can start above 1.
      - Final check: a `**AI review, round 5 (final check)` header (round 5 only, ops/tick/review.md step 6).
      - Design final check: a `**AI review, round K (design final check)` header with K ≥ 5
-       (ops/tick/design-technical.md output 3; a design session runs only after round 4, §4 step 6), counted apart
+       (ops/tick/design-technical.md output 3; a design session runs only after round 4, ops/tick/review.md step 6), counted apart
        from the final check: a PR can have both (#277).
      - Findings: lines in review comments (`**AI review, round K` or
        `**AI review (second reviewer), round K` headers) that start with `R<K>.<n> [<severity>]`

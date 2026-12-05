@@ -1,6 +1,6 @@
 ## 9. PLANNER session (ADR 0011 §1; specs/tooling/next-session.md steps 8 and 11)
 
-j. **Planner** → ops/tick/planner.md. Picked at step 8 (`planner due`: the current milestone has no plan in
+j. **Planner** → this file. Picked at step 8 (`planner due`: the current milestone has no plan in
    `ops/QUEUE.md` on main, no Planner record is dated in the last 7 UTC days, or the work mix is
    below 70%: fewer than 14 of the newest 20 counted `Session:` records of the last 7 days are
    milestone work, ADR 0011 §3; with fewer than 20 there, it isn't measured. From #807 on (ADR
@@ -91,7 +91,7 @@ gate them.
    Give each one a `Depends on:` entry naming the fix, unless its line already names it or the
    entry would close a cycle (the fix depending, directly or through others, on that issue),
    and post a tagged comment on it: `🤖 jpdf-agent Depends on #<fix>: it makes latent
-   #<high> reachable (step 1a)`. An untagged owner issue gets no body edit (CONSTITUTION
+   #<high> reachable (ops/tick/planner.md step 1a)`. An untagged owner issue gets no body edit (CONSTITUTION
    1), and an issue whose cycle stops the entry gets none either; each gets only a comment,
    and the high's entry in `ops/QUEUE.md`'s `## Deferred` section lists it for the owner. A high that is
    its own fix needs no entry: its deferral already covers the path (ADR 0009: whatever
@@ -101,7 +101,7 @@ gate them.
    the PR too, and the high's entry names it. Rule a works an issue before any `Depends on:`
    is read when it is an owner issue or an owner comment asks for it (§2 rule a), so for such
    an issue the guard orders nothing. Its comment instead reads `🤖 jpdf-agent Owner: this
-   makes latent #<high> reachable; please let it wait for #<fix> before it is worked (step 1a)`,
+   makes latent #<high> reachable; please let it wait for #<fix> before it is worked (ops/tick/planner.md step 1a)`,
    whatever the issue's body holds, and the high's entry lists it.
 1b. **Design tasks** (owner, #478; every run, reruns included): the owner can merge or close a
    `design` PR with GitHub's buttons, which no session sees (ops/tick/design-technical.md step 5). List the PRs labeled
@@ -176,9 +176,8 @@ gate them.
    nothing needs it, it moves back to `Ops`. A `Pulled from Ops:` comment from before ADR 0027
    that names no audit or retro ask holds nothing.
    **Once, on the first run after ADR 0012
-   merges:** create the `Ops` milestone if it is missing (`gh api
-   repos/jacobdam/jpdf3/milestones -f title=Ops -f description="Process work that no milestone
-   gate needs (ADR 0012 §2)"`) and make ADR 0012 §3's and §4's moves (#308 and #248 to M1, with
+   merges:** create the `Ops` milestone if it is missing (the command in ops/tick/record.md
+   Discoveries) and make ADR 0012 §3's and §4's moves (#308 and #248 to M1, with
    #248's and #251's `Depends on: #247` changed to #308; #250 to M3; #251 to M4; #247 to `Ops`
    labeled `deferred`; then ops/tick/record.md's Discoveries rule over the open M0 issues, which keeps #196,
    #195 and #179 and moves #313, #314, #319 and #328 to `Ops`), with a comment on each. Close nothing.
@@ -381,7 +380,7 @@ gate them.
    `owner-todo` in the reopened milestone `Mn`, so step 4 waits for it (when `Mn` stays closed
    the tag stands, and a finding that names it is in the `discovery` issue); the owner closes it, or the next Planner does once `git ls-remote --tags origin mN`
    prints nothing (an exception to step 2's "Close nothing", like step 2c's folds). The retro the tag triggers
-   (rule h (ops/tick/retro.md)) still runs (an undone gate is an incident). The `discovery` issue is a Worker issue
+   (rule h, ops/tick/retro.md) still runs (an undone gate is an incident). The `discovery` issue is a Worker issue
    like any other: the next Planner gates it into `ready` through step 2, and a Worker closes
    it, by a PR's `Closes #N` when a finding needs a change on main, or with a comment saying so
    (and a records PR, ops/tick/record.md) when every finding was about the closed PR's own text, which never

@@ -4,10 +4,10 @@ h. **RETRO session due** (daily, ADR 0018 clause 2: no retro record, a `docs/ret
    added on main, is dated today (UTC, its commit's `%ct` day), or an incident since the newest
    one, on a day that has one too: a revert on main, a judge alarm, a milestone tag `mN` (a gate
    passed), ≥ 3 issues labeled `blocked` (that still carry it); main red
-   > 2 sessions ends in a revert) → ops/tick/retro.md.
+   > 2 sessions ends in a revert) → this file.
 
 The retro's target is R13 (PLAN.md's opening: people step in only at milestone checkpoints);
-quality is its floor (ADR 0018 clause 1). It runs daily (rule h (ops/tick/retro.md)) and has a weekly part.
+quality is its floor (ADR 0018 clause 1). It runs daily (rule h, above) and has a weekly part.
 Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Kind: weekly` or
 `Kind: incident`, line 3 `Period: YYYY-MM-DD..YYYY-MM-DD` (UTC days, both inclusive) or
 `Period: none` (ADR 0018 clause 6).

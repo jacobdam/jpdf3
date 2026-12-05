@@ -2,7 +2,7 @@
 
 g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 7 days; a product
    merge changes a path under `crates/`, `bindings/`, `apps/`, `fuzz/`, `tools/jpdf-cli/` or
-   `tools/fsio/`, ADR 0011 §3) → ops/tick/audit.md.
+   `tools/fsio/`, ADR 0011 §3) → this file.
 
 - **Issue first:** file the audit's issue (title `Audit NNNN: …`, label `audit`), claim it (ops/TICK.md §2,
   Claim) and draft its PR with `Closes #<issue>` early: while that PR is open, `cargo xtask

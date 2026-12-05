@@ -843,8 +843,10 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   the tags) are digits only, within the years 1970–9999 (`cargo xtask metrics`' rule).
 
 ## Session type files (ADR 0028 clause 3)
-Every pick but `idle` names the `ops/tick/` file of the session it starts in its `Load:` list,
-after the pick's other lines (no list reordered). ops/TICK.md, the prompt, is never listed;
+Every pick but `idle` names the `ops/tick/` file of the session it starts in its `Load:` list:
+in place of the pick's old `ops/TICK.md §N` line (`planner…`, `audit due`, `retro due`, the
+step 6 picks, `design product…`, `owner-feed`, `worker design-window`), else after the pick's
+other lines; no other line moves. ops/TICK.md, the prompt, is never listed;
 `owner-repeat` names its rule a there (`ops/TICK.md §2 rule a`).
 - `ops/tick/worker.md`: `worker ready`, `main-red`, `scheduler-bug`, `crash-security`, `flaky`,
   `nightly`, `leftover-worktree`.
@@ -853,9 +855,14 @@ after the pick's other lines (no list reordered). ops/TICK.md, the prompt, is ne
   A PR labeled `design` whose linked open issue is labeled `design-product` gets
   `ops/tick/design-product.md` and `ops/tick/design-technical.md step 5` (its merge window);
   one whose linked open issue isn't, `ops/tick/design-technical.md`; one with no linked open
-  issue, both design files (the scheduler reads no PR's changed files). Any other PR,
-  worker.md. A route issue (`owner-routed #N`) by its pick's first word: `design`
-  design-product.md, `design-technical` design-technical.md, `worker` worker.md.
+  issue, both design files (the scheduler reads no PR's changed files). Any other PR: one
+  linking an open issue labeled `audit` gets `ops/tick/audit.md`, `retro` `ops/tick/retro.md`;
+  one that closes nothing is a Planner PR (`Closes` nothing, ops/tick/planner.md step 6) and
+  gets `ops/tick/planner.md` (a records PR also closes nothing; it needs only the `Next:` files
+  planner.md leads to); else worker.md. A route issue (`owner-routed #N`) by its pick's first
+  word: `design` design-product.md and `ops/tick/design-technical.md step 5`,
+  `design-technical` design-technical.md, `worker` worker.md. `worker owner-repeat` keeps the
+  repeated pick's list without its `ops/tick/` lines, then `ops/TICK.md §2 rule a`.
 - `ops/tick/design-technical.md`: both step 6 picks; a `needs-design` PR whose linked issue is
   labeled `design-product`, or that links none, also gets design-product.md (its step 6 hands
   the PR back there). `worker design-window` gets `ops/tick/design-technical.md step 5` and

@@ -380,9 +380,9 @@ k. **Design: product** → ops/tick/design-product.md (rule k: when it is picked
 This file is the core: every session reads it, and it is the driver's whole prompt. The brief's
 `Load:` list names the `ops/tick/` file of the pick's session type. A file's last line
 `Next: <file>` names the file to read when the session reaches that part of its work (a type
-file, then ops/tick/review.md, then ops/tick/record.md), not up front. A step that cites a step
-of another file (`ops/tick/planner.md step 2`) is a duty to read that step when the citing step
-runs.
+file, then ops/tick/review.md, then ops/tick/record.md), not up front. A step that cites a step or a
+named part of another file (`ops/tick/planner.md step 2`, ops/tick/record.md's Discoveries or
+Deferring, ops/tick/review.md's Lanes) is a duty to read that part when the citing step runs.
 
 Rule letters (the precedence above): a, b, c, d, e, f and i are in this section; g is in
 ops/tick/audit.md, h in ops/tick/retro.md, j in ops/tick/planner.md, k in

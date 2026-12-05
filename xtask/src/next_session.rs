@@ -35,7 +35,7 @@ const OWNER_BRANCH: &str = "owner/";
 /// The label of a PR escalated to a Design: technical session (ops/tick/review.md step 6, ops/tick/design-technical.md).
 const NEEDS_DESIGN: &str = "needs-design";
 /// The PR label of a design ADR PR and of a later `docs/PRODUCT.md` change (ops/tick/design-technical.md step 5,
-/// §10 step 6): it merges after a 24-hour window unless the owner holds it (ADR 0011 §7).
+/// ops/tick/design-product.md step 6): it merges after a 24-hour window unless the owner holds it (ADR 0011 §7).
 const DESIGN_LABEL: &str = "design";
 /// The 24-hour window (ADR 0011 §7), in seconds.
 const DESIGN_WINDOW: i64 = 86_400;
@@ -1876,7 +1876,7 @@ fn step1(
                 "gh pr list --state all --search '\"Closes #{}\" in:body'",
                 r.number
             ));
-            load.push(issue_type_file(&r.labels).to_owned());
+            load.extend(issue_type_files(&r.labels));
             (
                 r.number,
                 pick(
@@ -2475,25 +2475,38 @@ fn own_pr_load(p: &Pr) -> Vec<String> {
     load
 }
 
-/// The session type file of an issue's work (ADR 0028 clause 3), by the label that
-/// `routes::kind` reads: Design: product, Design: technical, else a worker's.
-fn issue_type_file(labels: &[String]) -> &'static str {
+/// The session type files of an issue's work (ADR 0028 clause 3), by the label that
+/// `routes::kind` reads: Design: product (with the design window step its later
+/// `docs/PRODUCT.md` PR merges by, as `design product #N` has), Design: technical, else a
+/// worker's.
+fn issue_type_files(labels: &[String]) -> Vec<String> {
     match routes::kind(labels) {
-        "design" => PRODUCT_FILE,
-        "design-technical" => TECH,
-        _ => WORKER_FILE,
+        "design" => vec![PRODUCT_FILE.to_owned(), window_step()],
+        "design-technical" => vec![TECH.to_owned()],
+        _ => vec![WORKER_FILE.to_owned()],
     }
 }
 
-/// The session type files of work on PR `p` (ADR 0028 clause 3). A PR labeled `design` is a
-/// Design: product PR when its linked issue is labeled `design-product`, else a design ADR PR;
-/// with no linked open issue it gets both design files (the scheduler reads no PR's changed
-/// files). Any other PR is a worker's.
+/// The session type files of work on PR `p` (ADR 0028 clause 3), by its linked open issue. A
+/// PR labeled `design` is a Design: product PR when that issue is labeled `design-product`,
+/// else a design ADR PR; with no linked open issue it gets both design files (the scheduler
+/// reads no PR's changed files). Any other PR: an `audit` or `retro` issue's gets that file, one
+/// that closes nothing is a Planner PR (`Closes` nothing, ops/tick/planner.md step 6; a records
+/// PR also closes nothing and needs only the `Next:` files planner.md leads to), else a
+/// worker's.
 fn pr_type_files(p: &Pr, issues: &[Issue]) -> Vec<String> {
+    let linked = linked_issue(&p.body);
+    let issue = linked.and_then(|n| issues.iter().find(|i| i.number == n));
     if !has_label(&p.labels, DESIGN_LABEL) {
-        return vec![WORKER_FILE.to_owned()];
+        let file = match issue {
+            Some(i) if has_label(&i.labels, "audit") => AUDIT_FILE,
+            Some(i) if has_label(&i.labels, "retro") => RETRO_FILE,
+            _ if linked.is_none() => PLANNER_FILE,
+            _ => WORKER_FILE,
+        };
+        return vec![file.to_owned()];
     }
-    match linked_issue(&p.body).and_then(|n| issues.iter().find(|i| i.number == n)) {
+    match issue {
         // A later `docs/PRODUCT.md` PR merges by the design window.
         Some(i) if has_label(&i.labels, PRODUCT_LABEL) => {
             vec![PRODUCT_FILE.to_owned(), window_step()]
@@ -2847,7 +2860,7 @@ fn choose(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 }
                 pick(
                     format!("design-technical needs-design #{}", p.number),
-                    "step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, §8)",
+                    "step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, ops/tick/design-technical.md)",
                     load,
                 )
             });

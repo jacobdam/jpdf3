@@ -58,7 +58,7 @@ first.
 20. #776 jpdf-backends flate memory admission tests, spec and TRACE text (audit 0008; readied
     in this run).
 21. #782 m1-decrypt-probe proposal: a probe per encryption revision and a decrypted value
-    (audit 0008; readied in this run; a proposal, strict lane; kept in M1 by §5 Discoveries
+    (audit 0008; readied in this run; a proposal, strict lane; kept in M1 by ops/tick/record.md Discoveries
     term 1, the gate). #759, the owner's apply, waits for it (its comment asks the owner to).
 
 #559 (tagged, `human`) is `owner-todo` and `blocked`: PR #749 waits for the owner after its
@@ -103,7 +103,7 @@ last check, and the owner's "Accept the resolution" is routed into it.
 - #508 Milestone close (owner-endorsed): umbrella of #527 (`Ops`); its M1 part #526 is closed.
 - #759: the owner's part (`owner-todo`), waiting for #782's revision.
 - #700 to #703 and #705 (`stall`): diagnoses from retro 0004 for the Planner, no fix scope;
-  they stay in M1 (§5 Discoveries term 5).
+  they stay in M1 (ops/tick/record.md Discoveries term 5).
 - #146 and #725: deferred (below).
 
 ## Folds and orders (step 2c)

@@ -1,6 +1,6 @@
 ## 10. DESIGN: PRODUCT session (ADR 0011 §1, §7; no code)
 
-k. **Design: product** → ops/tick/design-product.md. Picked at step 8 after the Planner's terms: `design product v1`
+k. **Design: product** → this file. Picked at step 8 after the Planner's terms: `design product v1`
    or `design product v1 #N` (`docs/PRODUCT.md` is not on main) or `design product #N` (the lowest open issue labeled
    `design-product` and `ready`, once the file is on main); neither while an open agent PR
    links an open `design-product` issue.

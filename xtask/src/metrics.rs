@@ -463,8 +463,8 @@ fn header(body: &str) -> Option<Header> {
     let after = rest.get(digits.len()..).unwrap_or_default();
     // ops/tick/review.md step 6: the final check is round 5.
     let final_check = k == 5 && after.starts_with(" (final check)");
-    // ops/tick/design-technical.md output 3: `round K (design final check)`, K as §4 counts. A design session runs
-    // only after round 4 (§4 step 6), so its check is round 5 or later.
+    // ops/tick/design-technical.md output 3: `round K (design final check)`, K as ops/tick/review.md counts. A design
+    // session runs only after round 4 (ops/tick/review.md step 6), so its check is round 5 or later.
     let design_final_check = k >= 5 && after.starts_with(" (design final check)");
     Some(Header::Review {
         k,

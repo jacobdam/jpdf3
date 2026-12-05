@@ -4620,7 +4620,7 @@ fn step6_needs_design_pr() {
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8(o.stdout).unwrap();
     let brief = "design-technical needs-design #320\n\n\
-        Rule: step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, §8)\n\
+        Rule: step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, ops/tick/design-technical.md)\n\
         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n\
         - gh pr list --state all --search '\"Closes #321\" in:body'\n\
         - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
@@ -9922,10 +9922,35 @@ fn every_pick_loads_its_session_type_file() {
             "worker main-red run 20".into(),
             &[WORKER],
         ),
+        // A PR that closes nothing is a Planner PR (R1.1 of PR #826).
         (
             vec![prs(pr(341, "OPEN", "", "t/1-a", &[], "[]"))],
             "worker own-pr #341".into(),
+            &[PLANNER],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "x", &[])),
+            ],
+            "worker own-pr #341".into(),
             &[WORKER],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "Audit 0009: x", &["audit"])),
+            ],
+            "worker own-pr #341".into(),
+            &["ops/tick/audit.md"],
+        ),
+        (
+            vec![
+                prs(pr(341, "OPEN", "Closes #343", "t/343-a", &[], "[]")),
+                issues(issue(343, "Retro 0009: x", &["retro"])),
+            ],
+            "worker own-pr #341".into(),
+            &["ops/tick/retro.md"],
         ),
         (
             vec![
@@ -10041,6 +10066,14 @@ fn every_pick_loads_its_session_type_file() {
             &[TECH, PRODUCT],
         ),
         (
+            vec![plus(
+                "prs.json",
+                &[pr(320, "OPEN", "", "t/321-a", &["needs-design"], "[]")],
+            )],
+            "design-technical needs-design #320".into(),
+            &[TECH, PRODUCT],
+        ),
+        (
             vec![issues(issue(650, "d", &["design", "ready"]))],
             "design-technical design-issue #650".into(),
             &[TECH],
@@ -10110,7 +10143,7 @@ fn every_pick_loads_its_session_type_file() {
                 route(&["owner-work", "design-product", "design"]),
             ],
             "design owner-routed #52".into(),
-            &[PRODUCT],
+            &[PRODUCT, "ops/tick/design-technical.md step 5"],
         ),
         (
             vec![routed_feed.clone(), routed_pr(&[], "Closes #301")],
@@ -10165,7 +10198,8 @@ fn every_pick_loads_its_session_type_file() {
         for f in files {
             assert!(load.contains(f), "{want}: no `- {f}` in Load:\n{out}");
         }
-        if files.is_empty() {
+        // idle, and owner-repeat (the core's rule a alone, R1.7 of PR #826): no type file.
+        if !files.iter().any(|f| f.starts_with("ops/tick/")) {
             assert!(
                 !load.iter().any(|l| l.starts_with("ops/tick/")),
                 "{want}: a type file in Load:\n{out}"

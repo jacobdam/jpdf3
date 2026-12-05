@@ -39,7 +39,7 @@
   output (an audit's `docs/audits/`, a retro's `docs/retros/`). The owner feed session keeps its
   own rule (ops/tick/owner-feed.md step 4), which also leaves out a session whose writes are only replies and
   routes. A session that changed something records itself as the bullet above says. The work
-  mix (rule j (ops/tick/planner.md)) moves: its window is the newest 20 records, so a no-change session drops out
+  mix (rule j, ops/tick/planner.md) moves: its window is the newest 20 records, so a no-change session drops out
   of it and the 21st-newest record comes in (with fewer than 20 left in its 7 days, the reading
   becomes not measured). A no-change session on a current-milestone issue that an agent PR
   changing a product path links counted as milestone work before, so the reading can fall by
