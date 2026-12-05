@@ -18,21 +18,27 @@ work (#447 to #450, images), and in M1 the pipeline returns such streams still e
 
 **Scope of this run.** The owner asked for it while an owner interactive session works the
 issues filed after the 02:11Z Planner run. This run left those alone: #796, #798, #802, #803,
-#809, #810, #813, #815, #816, #817, #820 and #821 (and #778 and #262, which #817 and #816 were
-split from). It did not gate, label, fold or comment on them. A later Planner gates them once
+#809, #810, #813, #815, #816, #817, #820, #821, #823 and #824 (ADR 0028's tasks), and #778 and
+#262, which #817 and #816 were split from. It did not gate, label, fold or comment on them. A later Planner gates them once
 that session is done.
 
 ## Design queue (step 6, before the ready list)
 1. #793 Design: the judge's and guard's text scans over Rust source and lint config (milestone
    `Ops`, `ops-tier:3`). PR #795 (ADR 0026) is open.
 
+## Override (rule i, ADR 0027 clause 5: before the capacity split)
+A ready process-area issue in the current milestone is picked before either queue:
+1. #782 m1-decrypt-probe proposal revision (`area:judge`, held in M1 by term 1, the decrypt
+   gate). The pick counts as Ops. #759, the owner's apply (`owner-todo`), waits for it.
+
 ## Product queue, in pick order (rule i: `exit-path` first, then lowest number; dependencies closed)
-`exit-path` (ADR 0027 clause 3) was labelled for the first time in this run, on 19 M1 issues:
+`exit-path` (ADR 0027 clause 3) was labelled for the first time in this run, on 20 M1 issues:
 the general filters #572 to #574, xref streams #575, object streams #576, repair #577, #578,
 #587 and #588, the security handler #579 to #581 and #720, the `wide` run #583 with its shards
-#651 to #653, and #516 and #517 (named on #575's, #576's, #578's and #581's `Depends on:`
-lines, the latent #146 guard). #796 (stream objects, ADR 0025 task 1) is on the exit path too
-but was left unlabelled (scope, above).
+#651 to #653, #739 (duplicate keys and `/Encrypt null`: files qpdf opens and jpdf refuses),
+#517 (named on #575's, #576's, #578's and #581's `Depends on:` lines, the latent #146 guard)
+and #516 (named on #517's). #796 (stream objects, ADR 0025 task 1) is on the exit path too but
+was left unlabelled (scope, above).
 
 Exit path, workable now:
 1. #516 Memory 7/11: jpdf-alloc's `Gauge`, the jpdf-cli install and its gate (#514 closed).
@@ -58,9 +64,6 @@ Then the other product issues, lowest number first:
 19. #765 syntax-memory spec item 5: the retry overlap sentence.
 20. #769 Arlington not-shipped check 2, part 1/2 (ADR 0024 task 1).
 21. #776 jpdf-backends flate memory admission tests, spec and TRACE text.
-
-Process-area, held in M1 by term 1 (the decrypt gate): #782 m1-decrypt-probe proposal
-revision (ready); #759, the owner's apply (`owner-todo`), waits for it.
 
 ## Ops queue, in pick order (rule i: `ops-sev:high`, then `ops-tier:1`, then `ops-tier:2`)
 None of these had `ready` after ADR 0027 task 3 tiered them; this run readied the 24 workable
@@ -88,7 +91,7 @@ ones filed before 02:11Z. #427 (`ops-tier:2`) was already ready.
 - Memory (ADR 0017): #517 (#516), #518 (#517), #519 (#516), #520 (#515, #517).
 - Arlington: #592 (#591); #770 (#769).
 - Corpus tiers: #652 (#651) → #653 → #583 (the `wide` run); #654 (#651).
-- #739 Dict::get duplicate keys: waits for #587.
+- #739 Dict::get duplicate keys (`exit-path`): waits for #587.
 - Ops: #483 and #484 (metrics R13 parts 2 and 3) wait for #482.
 
 ## In flight
@@ -100,10 +103,14 @@ ones filed before 02:11Z. #427 (`ops-tier:2`) was already ready.
 - #455 Own Hasher and Cipher: umbrella of #569 and #570, both closed; nothing left to pick.
 - #508 Milestone close (owner-endorsed, `Ops`): umbrella of #527; #525 and #526 are closed.
 - #748 (`Ops`, `ops-tier:2`): CLAUDE.md's `thiserror` convention against the hand-written
-  error enums. Its body says CLAUDE.md is the owner's to change, so it waits for the owner's
-  word on which way to go.
+  error enums. CLAUDE.md is the owner's to change: this run added `owner-todo` with the
+  question (reword the convention, or adopt `thiserror` after its admission).
 - #700 to #703 and #705 (`stall`, `Ops`, `ops-tier:1`): retro 0004's diagnoses, no fix scope
-  (TICK §7 step 2). Each needs a fix decided before it can be worked.
+  (TICK §7 step 2). Each needs a fix decided before it can be worked. TICK §7 step 2 files
+  them without `ready` and with no skip label, so ADR 0027's success check 2 (an unready
+  tiered issue with its dependencies closed) counts each one; that clash predates this run.
+- `owner-todo` in `Ops`, the owner's turn: #263 (`ops-sev:high`, edited review bodies in the
+  owner feed) and #668 (`human`, the owner feed: finish ADR 0020 first).
 - #759: the owner's apply (`owner-todo`), waiting for #782.
 - #146, #725, #176 and #247: deferred (below).
 
