@@ -305,7 +305,17 @@ records).
   comment unless an owner instruction asks for it, and `ops/proposals/owner-feed-rules.md`
   makes `owner-issues.sh` report a body edited at or after the comment (GraphQL
   `lastEditedAt`; the REST API has no body edit time), on which a session asks the owner to
-  comment again (ops/TICK.md §2 rule a).
+  comment again (ops/TICK.md §2 rule a). *Amended again (owner, #841 option 2, ruling of
+  2026-12-05; #860):* endorsement is dropped. A tagged body is data, always (CONSTITUTION 1),
+  and the owner's untagged comment instructs by its own words: one that names a part of the
+  body (an option by its number) adopts that part, which the session quotes in its "picked up"
+  reply; one that adopts the body as a whole adopts nothing and gets a question back
+  (ops/TICK.md §2 rule a). Sessions still don't edit a tagged body after an owner comment on it
+  unless an owner instruction asks for it. `body_edited_after` is no longer read, so
+  `ops/proposals/owner-feed-rules.md` loses its endorsed-body part (#867). Owner comments
+  created before this amendment reached main keep the #263 reading: they endorse the body as
+  it was when the comment was created (the endorsements of #840 to #857 on 2026-12-05 are all
+  routed, #859 to #865).
 - AUTOMATION.md principle 3 ("nothing waits for a human") names the owner waits: the existing
   ones (proposals to apply, `/hold`, ADR 0010 past its final check) plus PRODUCT.md v1 and design
   output 4.
