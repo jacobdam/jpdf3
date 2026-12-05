@@ -46,9 +46,11 @@ tokenizer, `shlex.split`).
 `path` input (default: the working directory), for Glob joined with the directories its
 `pattern` names before the first wildcard (`*`, `?`, `[`, `{`; an absolute or `~` pattern
 replaces the path; a non-string input is read through `str()`). Roots are compared in one
-form, `_canon`: symlinks resolved, lower-cased (the home and system volumes are
-case-insensitive; on a case-sensitive volume this only blocks more), and then a leading
-`/system/volumes/data` (the macOS data-volume firmlink, in any case) dropped. It blocks:
+form, `_canon`: symlinks resolved and lower-cased (the home and system volumes are
+case-insensitive; on a case-sensitive volume this only blocks more). Each protected directory
+is also compared at its data-volume path, `/system/volumes/data` plus the path (the macOS
+firmlink), so `/System`, `/System/Volumes`, `/System/Volumes/Data` and anything under that
+prefix count like `/`, `~` and the directory itself. It blocks:
 - a root that is a credential directory, lies inside one, or contains one (`~` and `/` too,
   since a recursive search from there reaches them); the credential directories go through
   `_canon` too, so a symlinked `~/.ssh` is matched at its target;
@@ -97,10 +99,11 @@ the matcher sends them).
 
 ## Test plan
 The owner's signed commit applies both diffs, then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 302/302 passed`
-   (233 on main today plus 69 new cases: 20 Bash and 49 Grep and Glob, 9 of those in a temp
-   tree with symlinks, a clone and a directory with no `.git` above it, where `HOME` points
-   for those cases only).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 310/310 passed`
+   (233 on main today plus 77 new cases: 20 Bash and 57 Grep and Glob, 10 of those in a temp
+   tree with symlinks, a clone, a tree with a `.git` and no corpus, and a directory with no
+   `.git` above it, where `HOME` points for those cases only). The result doesn't depend on
+   whether the checkout has its corpus directory.
 2. `cargo xtask protected-tests` passes (its `rust-lexer-strip-guard` and `guard-reactions`
    entries test the guard; the change touches neither the Rust lexer nor the reaction pattern).
 3. In a session started after the commit: a Grep with `path` `~/.ssh` and a Glob with pattern
@@ -112,25 +115,28 @@ The owner's signed commit applies both diffs, then:
 How it was checked before proposing: a scratch copy of the guard in its own `git init` tree
 under `target/scratch/`, with `ops/judge/protected.txt` copied and committed (the self-test
 resolves protected paths from the git root and refuses commits while a protected file is
-modified). Baseline 233/233; patched 302/302 under `/usr/bin/python3` (3.9.6) and
+modified). Baseline 233/233; patched 310/310 under `/usr/bin/python3` (3.9.6) and
 python3.12. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` passes
 (no entry fails on purpose). Thirty-six hand mutants of the patch, each committed in the
-scratch tree before its self-test run, all fail it: the raw view alone; the flat view alone
+scratch tree before its self-test run, all fail it, in two scratch trees: one without and
+one with an `ops/judge/corpus` directory, as the real checkout has. The mutants: the raw
+view alone; the flat view alone
 (the new case `echo a'gh repo delete x'` is matched by the raw view only); the flat view
 keeping backslashes, single quotes, double quotes or backslash-newlines (four mutants); no
 `check_search` call; `_overlaps` without its "contains" or its "inside" test, or either test
 without its `/` boundary (`~/.ss` and `~/.sshx` cases); Glob ignoring its pattern's
 directories or not expanding `~`; no `str()` on `path` or on `pattern` (two mutants); the
-manifest checks on Glob instead of Grep; `_canon` without `realpath`, without the firmlink
-strip, without lower-casing, or stripping the prefix before lower-casing (the lower-case
-`/system/volumes/data` cases); the root or the credential directory compared without
+manifest checks on Glob instead of Grep; `_canon` without `realpath` or without
+lower-casing; no data-volume comparison in `_reaches` (the `/System`, `/System/Volumes`,
+`/System/Volumes/Data` and lower-case prefix cases), or plain `_overlaps` for the working
+tree's corpus (a firmlink path above the checkout with a manifest glob); the root or the credential directory compared without
 `_canon` (the temp tree's link and symlinked `~/.ssh` cases); no in-corpus root test, or one
 that matches only the directory itself (a root below it); the corpus-containment test
 without the working tree's corpus, without the corpus under the root, or replaced by
 always-true (the `tools/` and `crates/` cases); the places under the root without
 `judge/corpus` or without `corpus` (the clone's `ops/judge` and `ops` cases), or without the
-`ops/judge/corpus` ending (a `data/corpus` directory); `_git_root` without its walk (a session
-in `crates/` searching `../ops`) or returning the session's directory when no `.git` is
+`ops/judge/corpus` ending (a `data/corpus` directory); `_git_root` without its walk (a session two
+levels below a temp tree's `.git` searching `../..` with glob `e*`) or returning the session's directory when no `.git` is
 above it (a `*.tsv` Grep in such a directory, allowed); the `glob` not
 lower-cased; and each of the three `glob` tests (`exam` substring, `fnmatch` on the name,
 `fnmatch` on the path). A harness bug found on the way: without the commit, every mutant
