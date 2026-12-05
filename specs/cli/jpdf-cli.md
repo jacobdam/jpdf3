@@ -128,7 +128,9 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, or in a middle update, it is still exit 3. A newest `/Encrypt 9 0 R` over an older
+  `/Root`, it is still exit 3, and so is a middle update's lone null when no newer trailer
+  has the key and an older one has a non-null `/Encrypt` (#869's case; a newest lone null
+  decides first). A newest `/Encrypt 9 0 R` over an older
   `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt` key in the trailer that
   decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
@@ -418,32 +420,35 @@ Self-check (#77):
   `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
   2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
   document opened encrypted with the empty password, and the script stops unless they read
-  three control files right (a plain file in a directory named `password-control`, one no
-  password opens, one encrypted with the empty user password). One row per file:
+  three control files right (a plain file in a directory named after the diagnostic lines,
+  one no password opens, one encrypted with the empty user password). One row per file:
   two-revision files for each pair of 14 `/Encrypt` shapes (absent, a lone null, a reference
   to a `/Standard` dictionary no password opens, a reference to a missing object, a boolean,
   an integer, a real, a string, a name, an array, a dictionary, and three duplicate-key
-  forms) in the older trailer and the update, times 6 shapes of the update's `/Root` (a
-  reference, absent, null, a string, and the key twice in each order), 1176 files; and
-  three-revision files with a middle update (its own `/Root` reference) for the first three
-  shapes in each trailer, times the 6 `/Root` shapes, 162 files.
+  forms) in the older trailer and the update, times 13 shapes of the update's `/Root` (the
+  catalog reference `1 0 R`, absent, null, the key twice in each order, a second reference
+  `2 0 R`, the catalog as a direct dictionary, and a boolean, an integer, a real, a string, a
+  name and an array), 2548 files; and three-revision files with a middle update (its own
+  `/Root` reference) for the first three shapes in each trailer, times the 13 `/Root`
+  shapes, 351 files.
   `trailer_encrypt_reading_matches_the_engine_table` (crates/jpdf-syntax/tests/encrypt_trailers.rs)
   builds the same files (the table's `fnv` column, FNV-1a of the file, ties them), checks
-  that every combination is there once, and checks the reader against the table: no file it
+  that the table holds exactly the expected set of combinations, once each, and checks the reader against the table: no file it
   opens is read as encrypted by any engine, and every file it refuses is exit 3. Two
-  revisions with the update's one `/Root` reference: it opens every file all three engines
+  revisions with the update's `/Root 1 0 R`: it opens every file all three engines
   open unencrypted and no other, except the refusals listed in the test, each with its
   reason (an update without `/Encrypt` over an older one, #869; an update whose `/Encrypt` is
   a reference to a missing object, not resolved, above; an update with
   `/Encrypt null /Encrypt null` or `/Encrypt 9 0 R /Encrypt null`, where the engines keep the
-  last entry and the reader the first, #739). Two revisions with any other `/Root`: the
-  engines split on nearly every file with `/Root` absent, null, a string or
-  `/Root 1 0 R /Root null`, and read `/Root null /Root 1 0 R` as one reference, which the
-  reader doesn't (#739); for all five the reader opens only the 20 whose older trailer
-  and update each have no `/Encrypt` key or a lone null, taking `/Root` from the first
-  reference it finds (#78). Three revisions: every file the reader opens with the newest
-  `/Root` one reference, all three engines open unencrypted; the counts of files opened are
-  pinned.
+  last entry and the reader the first, #739). Two revisions with any other `/Root`: with an
+  older real `/Encrypt` and the update's lone null, the engines split (or, for `2 0 R`, all
+  three fail), except `/Root null /Root 1 0 R`, which they read as `/Root 1 0 R` and the
+  reader refuses (#739); the reader opens the files whose older trailer and update each have
+  no `/Encrypt` key or a lone null, taking `/Root` from the first reference it finds (#78),
+  and, with `/Root 2 0 R` (one reference), those whose update has a lone null. Three
+  revisions: every file the reader opens with the newest `/Root 1 0 R`, all three engines
+  open unencrypted. The counts of files opened are pinned (16 and 60 in two revisions,
+  114 in three).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a

@@ -48,6 +48,15 @@ ROOTS = [
     ("string", "/Root (x)"),
     ("ref-null", "/Root 1 0 R /Root null"),
     ("null-ref", "/Root null /Root 1 0 R"),
+    # A second reference (to the page tree node, not the catalog) and one value of each other
+    # object type (ADR 0025 requirement 1), the direct catalog dictionary among them.
+    ("ref2", "/Root 2 0 R"),
+    ("dict", "/Root << /Type /Catalog /Pages 2 0 R >>"),
+    ("bool", "/Root true"),
+    ("int", "/Root 1"),
+    ("real", "/Root 1.5"),
+    ("name", "/Root /Catalog"),
+    ("array", "/Root [1 0 R]"),
 ]
 
 
@@ -115,7 +124,8 @@ def qpdf(path):
 def mutool(path):
     rc, out = run(["mutool", "info", path])
     lines = out.splitlines()
-    if any("cannot authenticate password" in line for line in lines):
+    # Its diagnostic line, on a failing exit; the file name heading can hold any text.
+    if rc != 0 and any(line.startswith("argument error: cannot authenticate password:") for line in lines):
         return "e"
     # mutool prints the trailer's /Encrypt value under this line whatever it is (`null`,
     # `true`); a dictionary with a /Filter is a document it opened encrypted, with the empty
@@ -141,9 +151,9 @@ def readings(path):
 
 
 def controls(scratch):
-    """The classifiers on known files: a plain one (in a directory named for a password), one
-    that no password opens, and one encrypted with the empty user password."""
-    d = os.path.join(scratch, "password-control")
+    """The classifiers on known files: a plain one (in a directory named after the diagnostic
+    lines), one that no password opens, and one encrypted with the empty user password."""
+    d = os.path.join(scratch, "argument error: cannot authenticate password: Incorrect password")
     os.makedirs(d, exist_ok=True)
     plain, locked, empty = (os.path.join(d, n) for n in ("plain.pdf", "locked.pdf", "empty.pdf"))
     with open(plain, "wb") as f:

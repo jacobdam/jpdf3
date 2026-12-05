@@ -2,19 +2,21 @@
 //!
 //! `tests/engines/encrypt_trailers.tsv` is the output of `tests/engines/encrypt_trailers.py`:
 //! for every pair of `/Encrypt` shapes (older trailer, update trailer) of a two-revision file
-//! and each shape of the update trailer's `/Root`, how qpdf, mutool and pdfinfo read it (`u`
+//! and each shape of the update trailer's `/Root`, and for three-revision files with a middle
+//! update, how qpdf, mutool and pdfinfo read it (`u`
 //! unencrypted, `e` encrypted, `x` an error). This test builds the same file from the same
 //! trailer texts (the `fnv` column, FNV-1a of the file, ties them) and checks the reader
 //! against the table, not against its own rule:
 //! - no file the reader opens is read as encrypted by any engine;
-//! - with the update's `/Root` one reference: the reader opens exactly the files all three
+//! - every file it refuses is `Unsupported("encrypted documents")` (exit 3);
+//! - two revisions, the update's `/Root` `1 0 R`: the reader opens exactly the files all three
 //!   engines open unencrypted, except the refusals listed in
-//!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue; every other file is
-//!   `Unsupported("encrypted documents")` (exit 3);
-//! - with any other `/Root` (absent, null, not a reference, the key twice) the update's lone
-//!   null decides nothing: the reader opens only the files whose older and update trailers
-//!   each have no `/Encrypt` key or a lone null, taking `/Root` from the first reference it
-//!   finds (#78), and refuses the rest.
+//!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue;
+//! - two revisions, any other `/Root`: the reader opens only the files whose older and update
+//!   trailers each have no `/Encrypt` key or a lone null (taking `/Root` from the first
+//!   reference it finds, #78), and, with `/Root 2 0 R` (one reference), those whose update
+//!   has a lone null;
+//! - the set of combinations and the counts of files opened are pinned.
 
 use std::collections::BTreeSet;
 
@@ -62,6 +64,11 @@ fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
         .any(|(n, olds)| n == new && olds.split(',').any(|o| o == old))
 }
 
+/// The shape names of the script's `SHAPES` and `ROOTS`, in its order.
+const SHAPES: &str = "absent null ref missing-ref bool int real string name array dict null-null \
+                      ref-null null-ref";
+const ROOTS: &str = "ref absent null string ref-null null-ref ref2 dict bool int real name array";
+
 /// The update trailer's `/Root` of each shape name, as in the script's `ROOTS`.
 fn root(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -71,6 +78,13 @@ fn root(name: &str) -> Option<&'static str> {
         "string" => "/Root (x)",
         "ref-null" => "/Root 1 0 R /Root null",
         "null-ref" => "/Root null /Root 1 0 R",
+        "ref2" => "/Root 2 0 R",
+        "dict" => "/Root << /Type /Catalog /Pages 2 0 R >>",
+        "bool" => "/Root true",
+        "int" => "/Root 1",
+        "real" => "/Root 1.5",
+        "name" => "/Root /Catalog",
+        "array" => "/Root [1 0 R]",
         _ => return None,
     })
 }
@@ -188,25 +202,46 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             }
         } else if got.is_ok() {
             opened_without_root += 1;
-            // Only the older trailer's /Root is used, and no trailer has a non-null /Encrypt.
+            // No trailer has a non-null /Encrypt (/Root from the first reference found, #78),
+            // or the update's lone null decides with its one /Root reference, `2 0 R`.
             assert!(
-                matches!(old, "absent" | "null") && matches!(new, "absent" | "null"),
+                matches!(old, "absent" | "null") && matches!(new, "absent" | "null")
+                    || root_name == "ref2" && new == "null",
                 "{at}"
             );
         }
     }
-    // Every combination: 14 x 14 shapes x 6 /Root shapes in two revisions, and 3 x 3 x 3 x 6
-    // in three. Two revisions, the update's /Root one reference: an update's lone null over
-    // each older shape, and an update without /Encrypt over an older trailer without it or with
-    // a lone null. With any other /Root: an update without /Encrypt or with a lone null over an
-    // older trailer without it or with a lone null, for each of the 5 shapes. Three revisions:
-    // with one /Root reference, a newest lone null over any 9 older pairs, and a newest trailer
-    // without /Encrypt over older and middle ones without it or with a lone null (4); with
-    // another /Root, a newest one without /Encrypt or a lone null over those 4, for 5 shapes.
-    assert_eq!(keys.len(), 14 * 14 * 6 + 3 * 3 * 3 * 6);
+    // Every combination, once: 14 x 14 shapes x 13 /Root shapes in two revisions, and
+    // 3 x 3 x 3 x 13 in three.
+    let mut expected = BTreeSet::new();
+    let shapes: Vec<&str> = SHAPES.split_whitespace().collect();
+    for root in ROOTS.split_whitespace() {
+        for old in &shapes {
+            for new in &shapes {
+                expected.insert((*old, "none", *new, root));
+            }
+        }
+        for old in shapes.iter().take(3) {
+            for mid in shapes.iter().take(3) {
+                for new in shapes.iter().take(3) {
+                    expected.insert((*old, *mid, *new, root));
+                }
+            }
+        }
+    }
+    assert_eq!(keys, expected);
+    assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
+    // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
+    // older shape (14), and an update without /Encrypt over an older trailer without it or with
+    // a lone null (2). With `2 0 R`, the same 16. With each of the 11 other /Root shapes, an
+    // update without /Encrypt or with a lone null over an older trailer without it or with a
+    // lone null (4). Three revisions, with one /Root reference (2 shapes): a newest lone null
+    // over any 9 older pairs, and a newest trailer without /Encrypt over older and middle ones
+    // without it or with a lone null (4); with the 11 others, a newest one without /Encrypt
+    // or a lone null over those 4.
     assert_eq!(
         (opened, opened_without_root, opened_three),
-        (16, 20, 9 + 4 + 5 * 2 * 4)
+        (16, 16 + 11 * 4, 2 * (9 + 4) + 11 * 2 * 4)
     );
     // Each listed refusal is a file the engines open: a listed row that isn't would be a
     // refusal the list hides nothing for.
