@@ -135,20 +135,25 @@ once, only when asked for.
   binary's global allocator and holds exactly one test, so that no second test allocates beside it
   while it reads the counter (it would under `cargo test`). Another thread (most likely libtest's)
   still can: under load, 5 runs of `count.rs` in 19 000 failed that way (#883). So `count.rs` has
-  no libtest (`harness = false`): its `main` runs the steps on the process's only thread and takes
-  the part of libtest's command line that Cargo and nextest use (`--list`, `--ignored`,
-  `--include-ignored`, `--exact`, `--skip`, filters). `cap.rs` keeps libtest: no run failed at the
-  same load (0 in 1 500), its exact reads coming after its child processes. `count.rs`: alloc,
-  alloc_zeroed, realloc up and down and dealloc each change the count by exactly the block's size,
-  and the peak by an exact amount (each step that sets a new peak asks for the room below the old
-  peak plus a few bytes). `cap.rs`: the cap is `H`; the gauge's two values and jpdf-mem's `S` and
-  `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges nothing and leaves
-  the block); alloc_zeroed up to the cap and one byte past it in two child processes of the same
-  test (at `H`, and at a cap lowered to 64 MiB above the count), each of which must abort with
-  std's message naming the refused size (`SIGABRT` on Unix); `lower_cap` above the cap changes
-  nothing; a cap lowered below the count refuses one byte, lets a shrink pass (a refused shrink
-  would abort) and then passes exactly up to the new cap, for alloc and for realloc. The steps at
-  `H` reserve address space and never write it.
+  no libtest (`harness = false`): its `main` runs the steps on the process's only thread and reads
+  libtest's command line in one pass as libtest does (an option's value after `=` or in the next
+  argument, whatever it looks like; filters, also after `--`; `--list`, `--ignored`,
+  `--include-ignored`, `--exact`, `--skip`), and an unknown option exits 101 instead of being
+  misread. Before the steps it allocates and frees a 64 KiB block, so the blocks that set a new
+  peak are larger than the about 6 KiB they had under libtest (#885 S2.2). `cap.rs` keeps libtest:
+  no run failed at the same load (0 in 1 500). Its parent's exact reads come after its child
+  processes; each child reads the count right at its start under libtest, so a child's at-the-cap
+  step could be refused if libtest allocated at that moment, which no run showed. `count.rs`:
+  alloc, alloc_zeroed, realloc up and down and dealloc each change the count by exactly the
+  block's size, and the peak by an exact amount (each step that sets a new peak asks for the room
+  below the old peak plus a few bytes). `cap.rs`: the cap is `H`; the gauge's two values and
+  jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges
+  nothing and leaves the block); alloc_zeroed up to the cap and one byte past it in two child
+  processes of the same test (at `H`, and at a cap lowered to 64 MiB above the count), each of
+  which must abort with std's message naming the refused size (`SIGABRT` on Unix); `lower_cap`
+  above the cap changes nothing; a cap lowered below the count refuses one byte, lets a shrink
+  pass (a refused shrink would abort) and then passes exactly up to the new cap, for alloc and for
+  realloc. The steps at `H` reserve address space and never write it.
 - `crates/jpdf-alloc/src/safe.rs`: `H` is 1536 MiB.
 - `tools/jpdf-cli/src/mem.rs` unit tests: the cap's clamp and floor, every malformed shape
   (also not UTF-8), the report variable, the cap read first (the report variable unread after

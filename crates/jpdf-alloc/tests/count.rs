@@ -9,7 +9,7 @@
 //! with 32 to 48 runs at once, with and without `--test-threads=1`, the count 160 to 956 bytes
 //! off (#883). So this binary has no libtest (`harness = false` in Cargo.toml): `main` runs the
 //! steps on the process's only thread, after reading its arguments, and takes the part of
-//! libtest's command line that Cargo and nextest use (`selected`).
+//! libtest's command line that Cargo and nextest use (`parse`).
 #![forbid(unsafe_code)]
 
 use std::hint::black_box;
@@ -23,13 +23,33 @@ static ALLOC: CappedAlloc = CappedAlloc::new(HARD_CAP);
 /// The one test's name, as `--list` prints it and filters match it.
 const NAME: &str = "every_method_is_counted_exactly";
 
-/// libtest's options that take their value in the next argument, which is no filter then.
-const VALUE_OPTIONS: &str = "--format --test-threads --skip --color --logfile -Z";
+/// libtest's options without a value that this binary accepts. Cargo and nextest pass
+/// `--list`, `--ignored`, `--exact` and `--nocapture`; the others are accepted and change
+/// nothing here (`--include-ignored` changes what `--ignored` does).
+const FLAGS: &str = "--list --ignored --include-ignored --exact --nocapture --no-capture \
+                     --show-output --quiet -q --test --bench";
+
+/// libtest's options with a value, given as `--opt value` or `--opt=value` (`-Z value` or
+/// `-Zvalue`). Only `--skip`'s value is read; the output is plain text whatever `--format` says.
+const VALUE_OPTIONS: &str = "--format --test-threads --skip --color --logfile --shuffle-seed -Z";
+
+/// Bytes of one block allocated and freed before the steps, so that each of their blocks that
+/// sets a new peak is at least this large (`steps`).
+const PEAK_FLOOR: usize = 65_536;
+
+/// libtest's exit code for arguments it can't read.
+const BAD_ARGUMENTS: u8 = 101;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let selected = selected(&args);
-    if args.iter().any(|a| a == "--list") {
+    let (list, selected) = match parse(&args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(BAD_ARGUMENTS);
+        }
+    };
+    if list {
         if selected {
             println!("{NAME}: test");
         }
@@ -52,37 +72,59 @@ fn main() -> ExitCode {
     }
 }
 
-/// Whether libtest would run (or list) the test with these arguments: not with `--ignored` (it
-/// isn't ignored) unless `--include-ignored` is there too, not when a `--skip` value matches it,
-/// and, when there are filters, only when one matches it. A filter or `--skip` value matches
-/// when the name holds it, or equals it under `--exact`.
-fn selected(args: &[String]) -> bool {
-    let has = |flag: &str| args.iter().any(|a| a == flag);
-    let exact = has("--exact");
-    let matches = |pattern: &str| {
-        if exact {
-            pattern == NAME
-        } else {
-            NAME.contains(pattern)
-        }
-    };
+/// Reads the arguments in one pass, as libtest's parser does: an option's value is the text after
+/// its `=`, or else the next argument whatever it looks like (`--skip --ignored` skips the
+/// pattern `--ignored`); every argument after `--`, and every other one not starting with `-`, is
+/// a filter; any other argument starting with `-` is an error. Returns whether to list, and
+/// whether libtest would run (or list) the test: not with `--ignored` (it isn't ignored) unless
+/// `--include-ignored` is there too, not when a `--skip` value matches it, and, when there are
+/// filters, only when one matches it. A filter or `--skip` value matches when the name holds it,
+/// or equals it under `--exact`.
+fn parse(args: &[String]) -> Result<(bool, bool), String> {
+    let mut flags = Vec::new();
+    let mut skips = Vec::new();
     let mut filters = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--skip" {
-            if iter.next().is_some_and(|skip| matches(skip)) {
-                return false;
-            }
-        } else if VALUE_OPTIONS.split(' ').any(|o| o == arg) {
-            iter.next();
-        } else if !arg.starts_with('-') {
+        if arg == "--" {
+            filters.extend(iter.by_ref().map(String::as_str));
+        } else if arg == "-" || !arg.starts_with('-') {
             filters.push(arg.as_str());
+        } else if FLAGS.split_whitespace().any(|f| f == arg) {
+            flags.push(arg.as_str());
+        } else {
+            let (option, attached) = match arg.split_once('=') {
+                Some((option, value)) if option.starts_with("--") => (option, Some(value)),
+                _ if arg.starts_with("-Z") && arg.len() > 2 => ("-Z", arg.get(2..)),
+                _ => (arg.as_str(), None),
+            };
+            if !VALUE_OPTIONS.split_whitespace().any(|o| o == option) {
+                return Err(format!("unknown option {arg}"));
+            }
+            let value = match attached {
+                Some(value) => value,
+                None => iter
+                    .next()
+                    .ok_or_else(|| format!("{option} needs a value"))?,
+            };
+            if option == "--skip" {
+                skips.push(value);
+            }
         }
     }
-    if has("--ignored") && !has("--include-ignored") {
-        return false;
-    }
-    filters.is_empty() || filters.into_iter().any(matches)
+    let has = |flag: &str| flags.contains(&flag);
+    let exact = has("--exact");
+    let matches = |pattern: &&str| {
+        if exact {
+            *pattern == NAME
+        } else {
+            NAME.contains(*pattern)
+        }
+    };
+    let selected = !(has("--ignored") && !has("--include-ignored"))
+        && !skips.iter().any(matches)
+        && (filters.is_empty() || filters.iter().any(matches));
+    Ok((has("--list"), selected))
 }
 
 /// Returns `Err` with the check's name and both values when they differ. The message is built
@@ -112,6 +154,11 @@ fn sub(a: usize, b: usize) -> Result<usize, String> {
 /// asks for the room between the count and the old peak plus a few bytes, so the peak's exact
 /// value is pinned too, not only that it grew.
 fn steps() -> Result<(), String> {
+    // The blocks that set a new peak below are the room between the count and the peak plus a
+    // few bytes. Under libtest that room was about 6 KiB (its realloc down shrank 6 706 bytes to
+    // 10, #885 S2.2); with no libtest it is a few hundred bytes. A first block of `PEAK_FLOOR`
+    // raises the peak, so those blocks are at least 64 KiB, larger than they were under libtest.
+    drop(black_box(Vec::<u8>::with_capacity(PEAK_FLOOR)));
     let start = ALLOC.used();
 
     // alloc: a new peak, `room + 100` bytes above the count.
