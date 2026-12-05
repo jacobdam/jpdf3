@@ -19,9 +19,14 @@ work (#447 to #450, images), and in M1 the pipeline returns such streams still e
 ## Design queue (step 6, before the ready list)
 1. #793 Design: the judge's and guard's text scans over Rust source and lint config miss
    lexical variants (filed and readied in this run, step 2a; milestone `Ops`). The group: the
-   lint-policy chain #105 → #547 → #747 with #745, and the Rust-lexer scan chain #511 → #554
-   → #645. Retro 0007 counted both as forming, with 7-day clocks ending 2026-12-06 and
-   2026-12-11.
+   lint-policy chain #105 → #547 → #747 with #745, the Rust-lexer scan chain #511 → #554 →
+   #645, and #783's CX.11 (the one-pass Rust lexer misreads an edition-2024 raw C string;
+   added by a comment on #793). Retro 0007 counted two groups as forming: the lexer chain
+   (its 7-day clock ends 2026-12-06) and a wider judge-policy group (2026-12-11) that also
+   lists #633, #753, #778 and #783. #793 covers the text scans of that group; #633 (security
+   gate labels), #753 (probe ids), #778 (records fast path, case-alias paths, build
+   directories) and #783's other items are not scans of Rust source or lint config, so they
+   stay outside it.
 
 #757 (design, PR #758) is `owner-todo` (in flight, below).
 
@@ -86,7 +91,9 @@ last check, and the owner's "Accept the resolution" is routed into it.
 ## In flight
 - #559 Test strength, PR #749 (draft; `blocked`, `owner-todo`).
 - #757 Design: tolerance shapes, PR #758 (`owner-todo`): the owner's "Option 2" on #757 is
-  routed into the PR.
+  routed into the PR, which applied it (b97515a); its 24-hour window started with the "ready
+  for owner" comment on #757 at 2026-12-05T01:53Z and ends 2026-12-06T01:53Z, after which the
+  PR merges and ADR 0025's tasks are filed (unless the owner holds it).
 
 ## Not workable now
 - #20 Arlington umbrella: closes after #591 and #592.
@@ -116,8 +123,8 @@ into #591; #590 after #581, #581 after #720, #26 after #513, #570 after #569.
 
 ## Critical path
 Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs streams, filters,
-cross-reference streams and object streams: stream objects (ADR 0025 task 1, waiting for the
-owner's answer on PR #758) → #572 → #573 → #574 → #575 → #576, then repair #587 → #577 →
+cross-reference streams and object streams: stream objects (ADR 0025 task 1, filed when PR #758's
+24-hour window ends, 2026-12-06T01:53Z) → #572 → #573 → #574 → #575 → #576, then repair #587 → #577 →
 #578. #575, #576, #578 and #581 also wait for #517 (the latent #146 guard, below), so the
 open-rate path runs through the memory chain: #514 → #516 → #517. PLAN.md §8's `wide`
 criteria need the shards and a run: #651 → #652 → #653 → #583. Decryption: #579 → #580 →
