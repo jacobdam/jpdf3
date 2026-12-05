@@ -244,7 +244,8 @@ wrapper:
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
   `id_boundary`, `the_first_failure_in_order_is_the_result`, `dictionary_entry_bounds`: the
   errors, bounds and order above.
-- `dictionary_edits` (73 rows), `permissions_are_the_low_32_bits` and `version_4_crypt_filters`: item 3's table.
+- `dictionary_edits` (73 rows), `permissions_are_the_low_32_bits` and
+  `version_4_crypt_filters`: item 3's table.
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 
