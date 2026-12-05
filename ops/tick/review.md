@@ -120,7 +120,10 @@ Each round K runs in this order:
    - Blockers and majors are fixed in the PR. Minors and nits that aren't quick fixes go to an
      issue (`deferred: #N`, filed without `ready`, ops/tick/planner.md; a process-area one in `Ops` unless a ops/tick/record.md
      Discoveries term holds, and a strict-list subject alone is no term). In the
-     light lane they get no issue: `dropped (light lane, ADR 0012)`. A deferred security finding gets its `sev:*` label from the ADR 0009
+     light lane they get no issue: `dropped (light lane, ADR 0012)`, a security or ops-security
+     one too (owner ruling on #843, option 2; ADR 0009). The drop takes the place of a deferral
+     only: a finding the next sentences say may not be deferred (one that would be `sev:high` or
+     `ops-sev:high` or above) is fixed or filed as they say, in either lane. A deferred security finding gets its `sev:*` label from the ADR 0009
      table, not from the review grade, and only `sev:medium` / `sev:low` ones may be deferred
      (to M10). One on the ops track (rule d's track test) gets `ops-security` and the
      `ops-sev:*` it would have once merged, in `Ops`, and only `ops-sev:medium` / `ops-sev:low`

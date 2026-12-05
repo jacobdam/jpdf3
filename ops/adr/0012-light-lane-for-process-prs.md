@@ -8,6 +8,8 @@ subject) is replaced by the owner pick, and `Ops` issues return by ADR 0019 clau
 §2 and the Success check amended by ADR 0018 (#480): a fifth Discoveries term keeps an issue
 labeled `stall` in the current milestone, and the Success check's "retro 0004" is the next
 weekly retro, whatever its number.
+§1's minors row amended 2026-12-06 (owner ruling on #843, option 2): it covers security and
+ops-security minors too.
 Amended by ADR 0027 (#800): §2's terms are now ADR 0019's terms 1, 3, 4 and 6 (an audit's or a
 retro's ask only), and `Ops` has its own share of step 10.
 
@@ -80,7 +82,7 @@ In the light lane:
 | Tests (TICK §3 step 2, the template's self-check) | every term: a should-reject and a near-miss case; a case per line shape; state tables | each pick, trigger or rule it adds or changes: one test that selects it and one that doesn't (the nearest miss the author sees); one parse-error case per new input. The PR description answers one line instead of the filter/gate/parser items: "if this is wrong, what wrong pick follows, and which session notices" |
 | Review rounds (TICK §4, ADR 0010) | 4, then step 6 | **2**: a delta round 2 runs if round 1's triage fixed, disputed or regraded a blocker, or disputed or regraded a major, or if the fixes since round 1 fail step 6's post-cap test (over 100 added lines, or a new file) or change any file outside this section's light-lane definition or touch the strict list (then the PR is strict from round 2 on). After round 2, §4 step 6 applies as it does after round 4 (post-cap diff, final check, design escalation), with round 2 in place of round 4: the final check is round 3, and K ≥ 4 is the design session's or the owner's call |
 | Majors | fixed in the PR | fixed in the PR; round 2 doesn't run for a major's fix alone |
-| Minors and nits | quick fix, else an issue (`deferred: #N`) | quick fix, else `dropped (light lane, ADR 0012)`: no issue |
+| Minors and nits | quick fix, else an issue (`deferred: #N`) | quick fix, else `dropped (light lane, ADR 0012)`: no issue, security and ops-security ones included (owner ruling on #843; ADR 0009 amended). One that may not be deferred (`sev:high` or `ops-sev:high` or above) is handled as in the strict lane (ops/tick/review.md step 4) |
 | AUTOMATION.md | updated in the same PR | TICK.md is updated in the PR; each AUTOMATION.md line it makes false is listed in the PR description as `AUTOMATION.md now false: §<n> <quoted line>`, and the next retro rewrites them (TICK §7 step 4) |
 
 Everything else stays: the fresh reviewer, the rubric, posting every review, the triage
