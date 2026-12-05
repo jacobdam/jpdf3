@@ -32,3 +32,9 @@ arithmetic_side_effects = "deny"
 
 [dependencies]
 jpdf-mem = { path = "../jpdf-mem" }
+
+# count.rs runs without libtest, whose own thread can allocate between the test's reads of the
+# global counter (#883; the file's header).
+[[test]]
+name = "count"
+harness = false
