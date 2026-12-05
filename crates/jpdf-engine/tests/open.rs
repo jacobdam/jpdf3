@@ -102,6 +102,153 @@ fn unsupported_structures_are_reported_as_unsupported() {
     );
 }
 
+/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
+/// duplicate key the first entry wins as before #558, null or not (#739), so a null
+/// `/Encrypt` before a reference is still refused.
+#[test]
+fn null_trailer_values_are_no_entry() {
+    let enc = Err(EngineError::Unsupported("encrypted documents"));
+    let not_int = Err(EngineError::Malformed {
+        what: "/Prev is not an integer",
+        offset: None,
+    });
+    for (extra, expected) in [
+        ("/Encrypt null", Ok(1)),
+        ("/Prev null", Ok(1)),
+        ("/Encrypt null /Prev null", Ok(1)),
+        // Near misses: a non-null value is still an entry, and a duplicate reads as before
+        // #558, all-null ones included (R4.1).
+        ("/Encrypt null /Encrypt null", enc.clone()),
+        ("/Prev null /Prev null", not_int.clone()),
+        ("/Encrypt << >>", enc.clone()),
+        ("/Encrypt null /Encrypt 9 0 R", enc.clone()),
+        ("/Encrypt 9 0 R /Encrypt null", enc),
+        ("/Prev (x)", not_int.clone()),
+        ("/Prev null /Prev (x)", not_int),
+    ] {
+        let (file, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), extra);
+        let expected = expected.map_err(|e| match e {
+            EngineError::Malformed { what, .. } => EngineError::Malformed {
+                what,
+                offset: Some(xref_at),
+            },
+            other => other,
+        });
+        assert_eq!(open(&file), expected, "{extra}");
+    }
+}
+
+/// #558 (S3.1): outside the trailer, a duplicate key whose first value is null reads as it did
+/// before #558 (the null), as any duplicate key does. Each caller of
+/// `Dict::get` gets one such row; qpdf, mutool and pdfinfo keep the last value instead (#739).
+#[test]
+fn null_first_duplicate_reads_as_before() {
+    let tree = |kids: &str| {
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!("<< /Type /Pages {kids} /Count 1 >>"),
+            "<< /Type /Page /Parent 2 0 R >>".to_string(),
+        ]
+    };
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null /Kids [3 0 R]"), "");
+    assert_eq!(
+        open(&dup),
+        Err(EngineError::Malformed {
+            what: "page tree /Kids is not an array",
+            offset: None,
+        })
+    );
+    let catalog = [
+        "<< /Type /Catalog /Pages null /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R >>".to_string(),
+    ];
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog, "");
+    assert_eq!(
+        open(&dup),
+        Err(EngineError::Malformed {
+            what: "catalog /Pages is not a reference",
+            offset: None,
+        })
+    );
+    // A kid's /Type and an untyped kid's /Kids: the null leaves the kid an untyped page.
+    let kid = |entries: &str| {
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< {entries} /Parent 2 0 R >>"),
+        ]
+    };
+    for entries in ["/Type null /Type /Pages", "/Kids null /Kids [4 0 R]"] {
+        let (dup, _) = build(b"%PDF-1.7\n", 1, &kid(entries), "");
+        assert_eq!(open(&dup), Ok(1), "{entries}");
+    }
+    // The object at startxref is not a cross-reference stream.
+    let at_startxref = b"%PDF-1.7\n1 0 obj << /Type null /Type /XRef /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n";
+    assert_eq!(
+        open(at_startxref),
+        Err(EngineError::Malformed {
+            what: "expected 'xref'",
+            offset: Some(9),
+        })
+    );
+}
+
+/// #558: an older trailer's `/Encrypt null` and the newest trailer's `/Prev null` are no entry
+/// either; a null `/Prev` before a non-null one reads as before #558 (not an integer).
+#[test]
+fn null_values_in_update_trailers() {
+    let (base, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt null");
+    let (encrypted, enc_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt 9 0 R");
+    let update_of = |base: &[u8], trailer: &str| {
+        let mut out = base.to_vec();
+        let page_at = out.len();
+        out.extend(b"4 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n");
+        let pages_at = out.len();
+        out.extend(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n");
+        let xref_at = out.len();
+        out.extend(
+            format!("xref\n2 1\n{pages_at:010} 00000 n\r\n4 1\n{page_at:010} 00000 n\r\n")
+                .as_bytes(),
+        );
+        out.extend(
+            format!("trailer\n<< /Size 5 {trailer} >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+        );
+        out
+    };
+    let update = |trailer: &str| update_of(&base, trailer);
+    // The older section is read: its /Root makes the update's /Pages count 2 pages.
+    assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
+    assert_eq!(
+        open(&update(&format!("/Prev null /Prev {first_xref}"))).map_err(|e| match e {
+            EngineError::Malformed { what, .. } => what,
+            other => panic!("{other:?}"),
+        }),
+        Err("/Prev is not an integer")
+    );
+    assert_eq!(
+        open(&update(&format!("/Prev {first_xref} /Prev null"))),
+        Ok(2)
+    );
+    // Near miss: /Prev null alone ends the chain, so the update has no /Root.
+    assert_eq!(
+        open(&update("/Prev null")),
+        Err(EngineError::Malformed {
+            what: "trailer /Root is not a reference",
+            offset: None,
+        })
+    );
+    // A newer /Encrypt null doesn't clear an older non-null /Encrypt: every trailer in the
+    // chain is checked (S1.3; ADR 0022 point 5 reads the newest non-null one).
+    assert_eq!(
+        open(&update_of(
+            &encrypted,
+            &format!("/Encrypt null /Prev {enc_xref}")
+        )),
+        Err(EngineError::Unsupported("encrypted documents"))
+    );
+}
+
 #[test]
 fn inconsistent_page_trees_are_malformed() {
     let duplicate_kid = [
