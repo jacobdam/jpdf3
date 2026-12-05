@@ -52,7 +52,7 @@ reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, on
    - `docs/adr/README.md` or `ops/adr/README.md` missing, or not containing the file name of
      an ADR of its own folder; `docs/adr/README.md` not containing the `ops/adr/<file>` path
      of each process ADR that ADR 0029 moved out of it (0001, 0009, 0010, 0011, 0012, 0014,
-     0015, 0018, 0019, 0020, 0027, 0028), so a record's old `docs/adr/` path resolves there; a
+     0015, 0018, 0019, 0020, 0026, 0027, 0028), so a record's old `docs/adr/` path resolves there; a
      later process ADR need not be there;
    - docs/PRINCIPLES.md or ops/PRINCIPLES.md missing, or a principle ID defined in both (or
      twice);
@@ -140,7 +140,7 @@ One `git ls-files` and one read per tracked file (about 1,400 files, under a sec
 `runs_join_items_and_take_their_owner_across_lines`, `the_base_is_clean`,
 `each_problem_alone`, `read_size_boundary`; `xtask/src/decisions.rs` (item 6):
 `the_base_is_clean`, `each_problem_alone`, `a_number_in_both_folders`,
-`a_number_twice_in_one_folder`, `moved_is_the_twelve_adrs_and_the_spec_lists_them`,
+`a_number_twice_in_one_folder`, `moved_is_the_adrs_adr_0029_moved_and_the_spec_lists_them`,
 `a_missing_index_or_principles_file`, `a_later_process_adr_needs_only_its_own_index`,
 `only_numbered_adrs_directly_in_a_folder_are_records`, `references_and_ids`;
 `xtask/src/ci_linux.rs`'s order tests include the step.

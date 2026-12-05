@@ -46,6 +46,7 @@ only when they also constrain the product.
 | 0018 | process | [ops/adr/0018-daily-retro-for-r13.md](../../ops/adr/0018-daily-retro-for-r13.md) |
 | 0019 | process | [ops/adr/0019-a-milestone-holds-its-exit-path.md](../../ops/adr/0019-a-milestone-holds-its-exit-path.md) |
 | 0020 | process | [ops/adr/0020-owner-feed-session.md](../../ops/adr/0020-owner-feed-session.md) |
+| 0026 | process; also product: the workspace lint configuration and build scripts it governs (`Cargo.toml`, `build.rs`) | [ops/adr/0026-rust-source-rules-are-decided-by-the-compiler.md](../../ops/adr/0026-rust-source-rules-are-decided-by-the-compiler.md) |
 | 0027 | process | [ops/adr/0027-product-and-ops-capacity-split.md](../../ops/adr/0027-product-and-ops-capacity-split.md) |
 | 0028 | process | [ops/adr/0028-a-session-loads-only-its-own-instructions.md](../../ops/adr/0028-a-session-loads-only-its-own-instructions.md) |
 

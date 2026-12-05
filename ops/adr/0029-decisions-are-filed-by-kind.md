@@ -62,7 +62,8 @@ path already knows the kind of every record under it.
    after the highest in either home or in an open PR (no file keeps that list: it would go
    stale and make a PR of one kind edit the other kind's index). `ADR NNNN` and `P<n>` stay
    valid wherever the record is. Each folder's README.md lists its ADRs; docs/adr/README.md
-   also lists each process ADR this ADR moved out of it (0001–0028) by its `ops/adr/` path, so
+   also lists each process ADR this ADR moved out of it (0001–0028, ADR 0026 included) by its
+   `ops/adr/` path, so
    a record's old `docs/adr/` path resolves there. A later process ADR that constrains only the
    process is listed only in ops/adr/README.md, so its PR changes no product-area file (PR #832
    R1.1); one that also constrains the product gets a row in docs/adr/README.md's "Other
@@ -96,11 +97,11 @@ Every ADR and principle on origin/main at 25e3099, by what it constrains:
 | ADR 0016, 0017 | product | backend selection, the memory architecture |
 | ADR 0018–0020 | process | the retro, a milestone's exit path and lanes (P9 with it: it constrains how the Planner and labels order work, not the product), the owner feed |
 | ADR 0021–0025 | product | lenient reading, the security handler, corpus rows, read-gate fixtures, tolerances |
-| ADR 0026 | process (held by open PR #795) | it constrains the judge's checks (`ops/judge/`, the guard, CI), the `judge` area; see Requirements on future callers |
+| ADR 0026 | process; also product | it constrains the judge's checks (`ops/judge/`, the guard, CI), the `judge` area, and the workspace lint configuration and build scripts it governs; PR #795 merged it into `docs/adr/` while this PR was open, and this PR moves it with the others |
 | ADR 0027, 0028 | process | the capacity split, instruction loading |
 | P1–P4, P8, P11–P14 | product | docs/PRINCIPLES.md |
 | P5–P7, P9, P10, P16, P17 | process | ops/PRINCIPLES.md |
-| P15 | process (held by open PR #795) | as ADR 0026 |
+| P15 | process | as ADR 0026: moved to ops/PRINCIPLES.md |
 | P18 | process | this ADR (process; also product, as ADR 0029: its lint and `docs/adr/`) |
 
 ## Enforcement
@@ -127,13 +128,14 @@ Every ADR and principle on origin/main at 25e3099, by what it constrains:
   as `docs/adr/NNNN-title.md`).
 - The design pick tests: no `area:` label → both files; `area:engine` → docs/PRINCIPLES.md;
   `area:process` and `area:records` → ops/PRINCIPLES.md; two labels → both.
-- Load measured on this PR's tree (bytes): the fixed load of a design session is 63,388 for a
-  product issue and 65,463 for a process issue, against 81,679 for every issue before (−22%
-  and −20%). The other files grew to say the new rule: ops/tick/design-technical.md to 18,426,
-  its spec to 6,985, the template to 3,406, the two principles headers together to 2,904, and
-  P18 adds 2,548 to ops/PRINCIPLES.md. A session that loads both files (unknown kind, or a
-  decision that crosses the line) reads 87,262, 7% more than before. (Measured at the commit
-  that answers round 2 of PR #832; any later edit to these files moves them.)
+- Load measured on this PR's tree (bytes), after merging main at e27d2aa (which added P15,
+  3,325 bytes, through PR #795): the fixed load of a design session is 63,388 for a product
+  issue and 68,788 for a process issue, against 85,004 for every issue on main at e27d2aa
+  (−25% and −19%; against 81,679 at 25e3099, before P15: −22% and −16%). The other files grew
+  to say the new rule: ops/tick/design-technical.md to 18,426, its spec to 6,985, the template
+  to 3,406, the two principles headers together to 2,904, and P18 adds 2,548 to
+  ops/PRINCIPLES.md. A session that loads both files (unknown kind, or a decision that crosses
+  the line) reads 90,587, 7% more than on main. (Any later edit to these files moves them.)
 
 What broken implementation still passes: a decision filed under the wrong kind (a product ADR
 in `ops/adr/` with its index row) passes every check; so does a reference that names neither a
@@ -146,12 +148,12 @@ principles file when its decision crosses the line is instruction, not code.
 |---|---|---|
 | #829 | closed by this PR | it asked for this ADR; the owner asked for its implementation in the same PR |
 | #824 | kept (closed, merged as #828) | the dependency #829 named: it edited P17's `Paths:`, `DESIGN_LOAD`, CLAUDE.md and the lessons layout this ADR builds on |
-| #795 (PR) | kept | it holds ADR 0026 and P15, which no other PR may take; Requirements on future callers |
+| #795 (PR) | kept (merged while this PR was open) | its ADR 0026 and P15 are process, so this PR moves them to `ops/adr/` and ops/PRINCIPLES.md |
 
 ## Tasks
 None filed: the owner asked for the decision and its implementation in one PR (#829, the
-owner's interactive session of 2026-12-05). This PR moves the 12 process ADRs and the template
-to `ops/adr/` (contents unchanged: they are records), splits docs/PRINCIPLES.md into its product
+owner's interactive session of 2026-12-05). This PR moves the 13 process ADRs (the 12 above and ADR 0026, which
+PR #795 merged meanwhile) and the template to `ops/adr/` (contents unchanged: they are records), splits docs/PRINCIPLES.md into its product
 entries and ops/PRINCIPLES.md, adds P18 and both indexes, drops the ADR carve-outs of
 ops/areas.toml, rewrites the live references (CLAUDE.md's Decisions convention, AUTOMATION.md,
 PLAN.md, ops/TICK.md, the `ops/tick/` design-technical, review, worker, planner and record
@@ -181,11 +183,6 @@ Paths: `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md`,
 `ops/adr/_TEMPLATE-design.md` and `ops/adr/0009-…`; the other moved entries are unchanged.
 
 ## Requirements on future callers
-- **PR #795** (ADR 0026, P15), open as this merges: it conflicts with this PR in
-  docs/PRINCIPLES.md. Its decision constrains the judge (the `judge` area, kind `process`), so
-  the session that merges main into it files the ADR as `ops/adr/0026-<title>.md` with its row
-  in ops/adr/README.md (not in docs/adr/README.md: it was never there), and P15 in
-  ops/PRINCIPLES.md; if it reads the decision as product, it says why in the PR.
 - A new ADR or principle takes the next number or ID across both homes and the open PRs; a
   design PR names its kind in its Status line, and one that constrains both kinds adds a row
   to the other folder's index (that edit is the other kind's file, which is the point: both
@@ -196,7 +193,7 @@ Paths: `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md`,
   carve-out, says the kind.
 
 ## Consequences
-- A design session of one kind reads 20–22% fewer bytes before its issue (one that loads both
+- A design session of one kind reads 19–25% fewer bytes before its issue (one that loads both
   reads 7% more); a process ADR PR that constrains only the process is laned by the
   process area that owns `ops/`, a product ADR PR by `product`.
 - A reader of an old record follows `docs/adr/<file>` to docs/adr/README.md for a moved ADR, a

@@ -16,13 +16,15 @@ const FOLDERS: [&str; 2] = [PRODUCT_ADR, PROCESS_ADR];
 const INDEX: &str = "README.md";
 /// The two principles files (ADR 0029 clause 2).
 const PRINCIPLES: [&str; 2] = ["docs/PRINCIPLES.md", "ops/PRINCIPLES.md"];
-/// The process ADRs ADR 0029 moved out of `docs/adr/`: docs/adr/README.md lists each by its
+/// The process ADRs ADR 0029 moved out of `docs/adr/` (ADR 0026 included: PR #795 merged it
+/// there while PR #832 was open): docs/adr/README.md lists each by its
 /// `ops/adr/` path, so a record's old path resolves there. A later process ADR that
 /// constrains only the process is listed only in ops/adr/README.md, so its PR changes no
 /// product-area file (one that also constrains the product gets a cross-kind row there too,
 /// which this check doesn't require: the kind is reviewer vigilance).
-const MOVED: [&str; 12] = [
-    "0001", "0009", "0010", "0011", "0012", "0014", "0015", "0018", "0019", "0020", "0027", "0028",
+const MOVED: [&str; 13] = [
+    "0001", "0009", "0010", "0011", "0012", "0014", "0015", "0018", "0019", "0020", "0026", "0027",
+    "0028",
 ];
 
 /// The folder and number of a numbered ADR path: a name of four digits, a hyphen and at least
@@ -372,12 +374,12 @@ mod tests {
     }
 
     #[test]
-    fn moved_is_the_twelve_adrs_and_the_spec_lists_them() {
-        // R2.4 of PR #832: MOVED is the twelve process ADRs ADR 0029 moved, kept in step with
+    fn moved_is_the_adrs_adr_0029_moved_and_the_spec_lists_them() {
+        // R2.4 of PR #832: MOVED is the thirteen process ADRs ADR 0029 moved, kept in step with
         // the spec's item 6 list.
         assert_eq!(
             MOVED.map(|n| n.parse::<u32>().unwrap_or(0)),
-            [1, 9, 10, 11, 12, 14, 15, 18, 19, 20, 27, 28]
+            [1, 9, 10, 11, 12, 14, 15, 18, 19, 20, 26, 27, 28]
         );
         let spec = include_str!("../../specs/tooling/check-instructions.md");
         let list = MOVED.join(", ");
