@@ -359,7 +359,15 @@ still come first). Do these in order, one per session:
    minute that can start before the session's first second (retro 0003: PRs #289, #312,
    #479, #524 and #528 drew one missed case per round and reached the cap or design). Read
    the `docs/PRINCIPLES.md` entries whose `Paths:` match the files you will change first, and
-   keep their invariants.
+   keep their invariants. Before round 1, check every sentence the PR adds or changes in a
+   spec, ADR, code comment or its description that says what the code, a test or a rule does
+   against the diff: name to yourself the test that pins it or the line that does it, and fix
+   or cut each sentence you can't (retro 0007: about 132 of the week's 354 blocker and major
+   findings named a `.md` file or the PR description first, the largest share). A claim, limit
+   or parser over a set of cases (match arms, exit paths, tokenizer levels, block types,
+   argument positions) gets, before round 1, the list of every member read from the code and
+   one boundary test per member; otherwise each round finds one more (retro 0007, promoted from
+   ops/LESSONS.md: PRs #593, #724, #736 and nine others).
 3. **Local checks:**
    - `cargo fmt --all`
    - `cargo clippy --workspace --all-targets --locked -- -D warnings`
