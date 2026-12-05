@@ -100,11 +100,14 @@ who may run it over which issues, and what it may never touch.**
    changes nothing else: no label, no edit. Against owner text (an owner issue, or the parts an
    owner comment adopted), an ADR, principle or PRODUCT.md line is no authority, since owner
    instructions override ADRs (ops/TICK.md §2 rule a): only a newer untagged owner comment or a
-   CONSTITUTION rule is. The owner reads the questions in `ops/QUEUE.md`'s list (invariant 7)
-   and the issue's notifications; a security or crash issue's question is also for the next
+   CONSTITUTION rule is. The owner reads the questions where the asking session lists them
+   (invariant 7: `ops/QUEUE.md` for the Planner, the audit record, the weekly retro record) and
+   in the issue's notifications; a security or crash issue's question is also for the next
    audit's label re-check (ops/tick/audit.md), a deferred one's for step 1a, a design one's for
-   its design session, an `exit-path` one's for the Planner's own step 2 label check, which
-   removes the label first if it no longer qualifies (the next run may then prune it).
+   its design session. A moot `exit-path` issue no longer qualifies for the label (its closing
+   delivers nothing PLAN.md §8's row still lacks), so the Planner's step 2 removes the label
+   from it, and a later Prune pass closes it; any other `exit-path` question waits for the
+   owner.
 4. **Dependents first.** Prune never lets a close unblock a dependent by accident (today any
    close counts as met on a `Depends on:` line; #803 proposes that a not-planned close keeps
    blocking). An issue named on an open issue's `Depends on:` line, or as the fix a deferred
@@ -130,8 +133,8 @@ who may run it over which issues, and what it may never touch.**
      the audit record (`docs/audits/NNNN.md`, a `Prune:` line). This replaces the "reconcile
      PLAN/issues/labels with reality" clause for issues; labels and PLAN stay as they are.
    - The **retro's** over-40 `Ops` close applies this test (no other close): over 40 open, it
-     tests at most 25 `Ops` issues, in issue number order from the cursor of the newest retro
-     record's `Prune:` line (`docs/retros/NNNN.md`), wrapping. Its actions are the closes of
+     tests at most 25 `Ops` issues, in issue number order from the cursor of the newest weekly
+     retro record's `Prune:` line (`docs/retros/NNNN.md`), wrapping. Its actions are the closes of
      invariant 2 and the questions of invariant 3 only: a misframed issue, or a moot one with a
      dependent, gets a `Prune question`, since the retro adds or removes no label and edits no
      body (ADR 0018 clause 3, P7).
@@ -140,9 +143,10 @@ who may run it over which issues, and what it may never touch.**
 7. **Record.** Each pruning session's record has one line
    `- Prune: #A–#B (n tested): pruned <k> (<#N kind>, …), reframed <r> (…), asked <q> (…); cursor #B`
    (`- Prune: none tested` when there were no candidates): the Planner's journal record, the
-   audit record, the retro record. The Planner also lists the run's prunes, reframes and
-   questions in `ops/QUEUE.md` next to the folds, so a run that prunes, reframes or asks is a
-   reviewed work PR (planner.md step 6), as the audit and retro PRs are.
+   audit record, the weekly retro record, each listing its prunes, reframes and questions with
+   their issues. The Planner also lists them in `ops/QUEUE.md` next to the folds, so a run
+   that prunes, reframes or asks is a reviewed work PR (planner.md step 6), as the audit and
+   retro PRs are.
 
 ## Enforcement
 1. **types:** none; a close is a GitHub action a session takes from text it reads.
@@ -188,7 +192,7 @@ kept is never counted (the measure counts false closes, not missed ones).
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Prune instruction text, strict lane (its exceptions restate which issues carry owner text, ops/tick/review.md Lanes), about 120 lines: ops/tick/planner.md step 1 (load `docs/PRODUCT.md` §2 and §3, PLAN.md §1's non-goals, both ADR indexes and the principle headings), step 2's "Close nothing" naming Prune as an exception, step 2c's **Prune** bullet before Fold (invariants 1 to 6, the Planner's set, cap and cursor), step 5 (QUEUE.md lists prunes, reframes and questions), step 6 (the record's `Prune:` line, invariant 7; no Prune while a Planner PR is held); ops/tick/audit.md's housekeeping (the audit's set, cap and cursor, citing planner.md's Prune, replacing "reconcile PLAN/issues/labels with reality" for issues); ops/tick/retro.md (the over-40 close runs Prune's test with closes and questions only, its cap and cursor; the false-prune measure and its bound, Enforcement 3); ops/tick/record.md (the `Prune:` line in the Planner's, the audit's and the retro's records); AUTOMATION.md (the Planner's and the audit's paragraphs); a Status note on ADR 0011 (§1's Planner, Audit and Retro rows), ADR 0012 (its `Ops` consequence) and ADR 0018 (clause 3: the retro's prune closes and questions, no labels) naming this ADR | #864 |
+| 1 | Prune instruction text, strict lane (its exceptions restate which issues carry owner text, ops/tick/review.md Lanes), about 120 lines: ops/tick/planner.md step 1 (load `docs/PRODUCT.md` §2 and §3, PLAN.md §1's non-goals, both ADR indexes and the principle headings), step 2's "Close nothing" naming Prune as an exception and its exit-path test saying a moot issue no longer qualifies, step 2c's **Prune** bullet before Fold (invariants 1 to 6, the Planner's set, cap and cursor), step 5 (QUEUE.md lists prunes, reframes and questions), step 6 (the record's `Prune:` line, invariant 7; no Prune while a Planner PR is held); ops/tick/audit.md's housekeeping (the audit's set, cap and cursor, citing planner.md's Prune, replacing "reconcile PLAN/issues/labels with reality" for issues); ops/tick/retro.md (the over-40 close runs Prune's test with closes and questions only, its cap and cursor; the false-prune measure and its bound, Enforcement 3); ops/tick/record.md (the `Prune:` line in the Planner's, the audit's and the retro's records); AUTOMATION.md (the Planner's and the audit's paragraphs); a Status note on ADR 0011 (§1's Planner, Audit and Retro rows), ADR 0012 (its `Ops` consequence) and ADR 0018 (clause 3: the retro's prune closes and questions, no labels) naming this ADR | #864 |
 
 Each task issue carries `Designed in: #864` and `Depends on: #864` lines
 (ops/tick/design-technical.md step 5).
