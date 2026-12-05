@@ -413,7 +413,7 @@ New principle, in docs/PRINCIPLES.md:
   and `owner-work`), then a Design: technical session picked by the route. *Amended (owner,
   #841 option 2; #860):* an owner comment no longer endorses a tagged body (ADR 0011 §7), and
   a tagged route needs its `Owner instruction:` line, which the issue's body can't take after
-  the owner's comment: the route is a new tagged issue carrying the comment's line (as #860
+  the owner's comment (ops/TICK.md §2 rule a): the route is a new tagged issue carrying the comment's line (as #860
   carries #841's), labeled `design` and `owner-work` for a design.
 - **Slower first answer.** An owner comment waits up to its quiet period (10 minutes) or, in a
   steady trickle, an hour before its session; another session may run in between. An owner
