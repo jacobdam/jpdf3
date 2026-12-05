@@ -73,34 +73,10 @@ GitHub (public repo jacobdam/jpdf3)
 ```
 0. Sync main. Run `cargo xtask status` (the current state from GitHub and the scheduler), CONSTITUTION.md, today's journal.
 1. Fetch issues/comments **authored by the owner only** (script filters by author).
-2. PICK (strict priority):
-   a. owner issues labeled `human` (direct instructions; they override ADRs)
-   b. main is red → classify: infra (network/outage) → rerun, never change code;
-      real failure → fix; red for 3 sessions → revert the culprit merge
-   c. own open PR failing CI or review → fix (max 3 attempts per PR, then §8)
-   d. `crash` issues, `security` issues labeled `sev:critical` / `sev:high` (ADR 0009;
-      medium/low wait in M10 for the release gate; a latent high, whose path doesn't exist
-      yet, waits `deferred` in the milestone where the path appears), and `ops-security` issues
-      labeled `ops-sev:critical` or not yet graded (ADR 0027 clause 7: threats to the loop's own
-      integrity have their own track, in `Ops`, counted by no release gate)
-   e. ratchet or nightly regressions, `flaky` tests
-   f. leftover branch from a dead session → resume or discard
-   g. every 10th product merge or 7 days → AUDIT session instead (§10)
-   h. retro due (no retro record dated today, UTC / gate passed / incident) → RETRO session instead (§11)
-   i. a `ready` task by the capacity split (ADR 0027, from #807): a process-area issue in the
-      current milestone first; then, over the newest worker and qc sessions on issues (owner
-      sessions included; how many, and the ratio, are `[capacity]` in `ops/areas.toml`), the
-      `Ops` queue while it has had less than its share (ops/TICK.md rule i's inequality), else
-      the current milestone's product issues (`exit-path` first), each falling back to the
-      other when empty; the `Ops` queue takes `ops-sev:high`, then tier 1 (ship faster), then
-      tier 2 (cleanup), never tier 3 (new guardrails); j's no-plan and 7-day terms come before
-      it (the scheduler's step 8)
-   j. the milestone has no plan in `ops/QUEUE.md`, no Planner ran in 7 days, or nothing else
-      applies → Planner (at most 3 times a UTC day, a rerun only for an issue filed after the
-      day's last run, ADR 0015: ready the milestone's workable issues, or run the
-      gate (§9) and generate the next milestone's backlog; ops/TICK.md §9), else idle
-   k. after j's no-plan and 7-day terms, before i: `docs/PRODUCT.md` missing on main, or a
-      `ready` issue labeled `design-product` → Design: product (ops/TICK.md §10)
+2. PICK: `cargo xtask next-session` picks exactly one item, in the order
+   specs/tooling/next-session.md defines (owner items first). ops/TICK.md §2 (rules a–k; its
+   index names the file that holds each) and the `ops/tick/` file the pick's brief loads say
+   how to do it.
 3. SIZE CHECK: will this fit in one session? If not → split into issues, exit.
 4. CLAIM: assign the issue + comment "claimed by session <id>", then re-read to confirm the claim.
 5. WORK in a worktree: spec (with checklist §5.2) → failing tests → code →
