@@ -253,7 +253,7 @@ a. **Owner instructions:** any untagged owner issue or comment you haven't handl
      state the instruction in a comment, `waiting on owner: the instruction in a comment`.
      Never edit a tagged body after an owner comment on it unless an owner instruction asks for
      that edit; put a change in a comment. An owner comment created before this rule reached
-     main (PR #NNN) keeps the reading it was written under (#263): it endorses the body as it
+     main (PR #868) keeps the reading it was written under (#263): it endorses the body as it
      was when the comment was created.
    - When the owner comment names other issues by number and a milestone for them (an owner
      pick, ops/tick/record.md Discoveries, ADR 0019 clause 3), post on each, before the "done:"

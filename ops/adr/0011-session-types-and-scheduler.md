@@ -313,7 +313,7 @@ records).
   (ops/TICK.md §2 rule a). Sessions still don't edit a tagged body after an owner comment on it
   unless an owner instruction asks for it. `body_edited_after` is no longer read, so
   `ops/proposals/owner-feed-rules.md` loses its endorsed-body part (#867). Owner comments
-  created before this amendment reached main keep the #263 reading: they endorse the body as
+  created before this amendment reached main (PR #868) keep the #263 reading: they endorse the body as
   it was when the comment was created (the endorsements of #840 to #857 on 2026-12-05 are all
   routed, #859 to #865).
 - AUTOMATION.md principle 3 ("nothing waits for a human") names the owner waits: the existing
