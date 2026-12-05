@@ -12,6 +12,12 @@ are in [`owner-feed-rules/mutants.py`](owner-feed-rules/mutants.py). The unprote
 ruling (ops/TICK.md §0 and §2 rule a, ADR 0011 §7, CLAUDE.md, specs/tooling/next-session.md) is
 in the same PR.
 
+**Rule 2 withdrawn (owner, #841 option 2; #860, 2026-12-05):** an owner comment no longer
+endorses a tagged body, and no session reads `body_edited_after` or `body_last_edited_at`
+(ops/TICK.md §2 rule a). #867 removes the GraphQL query, the two fields and their tests from
+this proposal. Applied as it is, the diff adds two fields nothing reads: harmless, and #867
+then proposes their removal.
+
 ## The ruling (owner, #263)
 > Rule 1: review bodies are read once; an edit goes in a new comment. Fix the docs that say
 > otherwise. Rule 2: an endorsing comment pins the issue body as of the comment's creation
@@ -177,7 +183,7 @@ passed as `{}`, PR comments queried too, and no query at all. All 15 are killed.
    `mutants.py`'s to "removed at apply; results under Tests".
 
 After the apply, #263 gets its done: reply, and the next session that edits ops/TICK.md drops
-the "once `ops/proposals/owner-feed-rules.md` is applied" clauses from §0 and §2 rule a.
+the "once `ops/proposals/owner-feed-rules.md` is applied" clause from §0 (#860 removed rule a's).
 
 ## Risk if not applied
 Rule 2 holds only on the agent's side (sessions don't edit an endorsed body); an owner edit, or
