@@ -43,7 +43,7 @@ pub struct Scheme {
 /// references first (ADR 0022 point 5, task 1), so one left here is `Unsupported`.
 pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     bounded(encrypt)?;
-    match encrypt.get(b"Filter") {
+    match get(encrypt, b"Filter") {
         None => return Err(CryptError::Malformed("/Filter missing")),
         Some(Object::Name(n)) if n.as_slice() == b"Standard" => {}
         Some(Object::Name(_)) => {
@@ -100,14 +100,14 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     let owner = field32(encrypt, b"O", "/O missing", "/O not 32 bytes")?;
     let user = field32(encrypt, b"U", "/U missing", "/U not 32 bytes")?;
     let (encrypt_metadata, strings, streams, embedded_files) = if version == 4 {
-        let em = match encrypt.get(b"EncryptMetadata") {
+        let em = match get(encrypt, b"EncryptMetadata") {
             None => true,
             Some(Object::Bool(b)) => *b,
             Some(v) => return Err(not_a(v, "/EncryptMetadata is not a boolean")),
         };
         let streams = filter(encrypt, b"StmF")?;
         let strings = filter(encrypt, b"StrF")?;
-        let eff = match encrypt.get(b"EFF") {
+        let eff = match get(encrypt, b"EFF") {
             None => streams,
             Some(_) => filter(encrypt, b"EFF")?,
         };
@@ -138,6 +138,20 @@ pub const MAX_DICT_ENTRIES: usize = 64;
 /// Annex C).
 const MAX_NAME_BYTES: usize = 127;
 
+/// Every lookup in the encryption dictionary, its `/CF` and a `/CF` entry; the tests count
+/// them to check that the entry bound comes first.
+fn get<'a>(d: &'a Dict, key: &[u8]) -> Option<&'a Object> {
+    #[cfg(test)]
+    LOOKUPS.with(|n| n.set(n.get().saturating_add(1)));
+    d.get(key)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The lookups `get` made on this thread.
+    pub(crate) static LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn bounded(d: &Dict) -> Result<(), CryptError> {
     if d.0.len() > MAX_DICT_ENTRIES {
         return Err(CryptError::Malformed(
@@ -158,7 +172,7 @@ fn not_a(v: &Object, what: &'static str) -> CryptError {
 
 /// An integer entry, or `None` when absent.
 fn int(d: &Dict, key: &'static [u8]) -> Result<Option<i64>, CryptError> {
-    match d.get(key) {
+    match get(d, key) {
         None => Ok(None),
         Some(Object::Integer(i)) => Ok(Some(*i)),
         Some(v) => Err(not_a(v, "an integer entry is not an integer")),
@@ -171,7 +185,7 @@ fn field32(
     missing: &'static str,
     wrong: &'static str,
 ) -> Result<[u8; 32], CryptError> {
-    match d.get(key) {
+    match get(d, key) {
         None => Err(CryptError::Malformed(missing)),
         Some(Object::String(s)) => {
             <[u8; 32]>::try_from(s.as_slice()).map_err(|_| CryptError::Malformed(wrong))
@@ -184,7 +198,7 @@ fn field32(
 /// of an entry of `/CF` whose `/CFM` is `/None`, `/V2` or `/AESV2` and whose `/Length`, if
 /// present, is 16 (bytes, the standard handler's unit, §7.6.5 Table 25).
 fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
-    let name = match d.get(key) {
+    let name = match get(d, key) {
         None => return Ok(CryptFilter::Identity),
         Some(Object::Name(n)) => n.as_slice(),
         Some(v) => return Err(not_a(v, "/StmF, /StrF or /EFF is not a name")),
@@ -197,17 +211,17 @@ fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
             "crypt filter name longer than 127 bytes",
         ));
     }
-    let cf = match d.get(b"CF") {
+    let cf = match get(d, b"CF") {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
         Some(Object::Dict(cf)) => bounded(cf).map(|()| cf)?,
         Some(v) => return Err(not_a(v, "/CF is not a dictionary")),
     };
-    let entry = match cf.get(name) {
+    let entry = match get(cf, name) {
         None => return Err(CryptError::Malformed("crypt filter not in /CF")),
         Some(Object::Dict(e)) => bounded(e).map(|()| e)?,
         Some(v) => return Err(not_a(v, "a /CF entry is not a dictionary")),
     };
-    let filter = match entry.get(b"CFM") {
+    let filter = match get(entry, b"CFM") {
         None => CryptFilter::Identity,
         Some(Object::Name(m)) => match m.as_slice() {
             b"None" => CryptFilter::Identity,
@@ -222,7 +236,7 @@ fn filter(d: &Dict, key: &'static [u8]) -> Result<CryptFilter, CryptError> {
         Some(v) => return Err(not_a(v, "/CFM is not a name")),
     };
     if filter != CryptFilter::Identity {
-        match entry.get(b"Length") {
+        match get(entry, b"Length") {
             None | Some(Object::Integer(16)) => {}
             Some(Object::Integer(_)) => {
                 return Err(CryptError::Unsupported(

@@ -411,14 +411,25 @@ fn dictionary_entry_bounds() {
     let (mut d, id, _) = vector("r4rc4");
     d.0.retain(|(k, _)| k.as_slice() != b"Filter");
     pad_to(&mut d, 65);
+    let lookups = || crate::dict::LOOKUPS.with(|n| n.get());
+    let before = lookups();
     assert_eq!(open(&d, &id), over, "65 entries, no /Filter");
+    assert_eq!(
+        lookups().wrapping_sub(before),
+        0,
+        "a lookup before the bound"
+    );
     let (mut d, id, _) = vector("r4rc4");
     if let Some((_, cf)) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF") {
         let mut empty = Dict(Vec::new());
         pad_to(&mut empty, 65);
         *cf = Object::Dict(empty);
     }
+    let before = lookups();
     assert_eq!(open(&d, &id), over, "65-entry /CF without /StdCF");
+    // The lookups before /CF's bound: /Filter, /V, /R, /P, /O, /U, /EncryptMetadata, /StmF and
+    // /CF itself; none in /CF.
+    assert_eq!(lookups().wrapping_sub(before), 9, "a lookup in /CF");
     let (mut d, id, _) = vector("r4rc4");
     if let Some((_, Object::Dict(cf))) = d.0.iter_mut().find(|(k, _)| k.as_slice() == b"CF")
         && let Some((_, Object::Dict(e))) = cf.0.first_mut()
@@ -427,7 +438,10 @@ fn dictionary_entry_bounds() {
         e.0.push((key("CFM"), Object::Name(key("Bad"))));
         pad_to(e, 65);
     }
+    let before = lookups();
     assert_eq!(open(&d, &id), over, "65-entry /StdCF with /CFM /Bad");
+    // The same 9, then the lookup of /StdCF in /CF; none in /StdCF.
+    assert_eq!(lookups().wrapping_sub(before), 10, "a lookup in /StdCF");
     for (len, want) in [
         (127, CryptError::Malformed("crypt filter not in /CF")),
         (
@@ -550,8 +564,8 @@ fn vector_password(file: &str) -> &'static str {
     }
 }
 
-/// `/P`: every spelling of the probe table in specs/core/security-handler.md item 7 gives the
-/// low 32 bits its jpdf column names.
+/// `/P`: every integer spelling of the probe table in specs/core/security-handler.md item 7
+/// gives the low 32 bits its jpdf column names.
 #[test]
 fn permissions_are_the_low_32_bits() {
     let table = "-4:fffffffc 4294967292:fffffffc 2147483647:7fffffff 2147483648:80000000 \
