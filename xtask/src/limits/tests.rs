@@ -601,6 +601,11 @@ fn baselines_are_keyed_by_platform_and_target() {
     assert_eq!(get("macos", 500), None);
     assert_eq!(get("other", 64), None);
     assert_eq!(baselines("{\"schema\":1}", "linux", 64), Ok(None));
+    // A lone `0` is a value with one spelling; `00` and `064` are refused below.
+    assert_eq!(
+        baselines("{\"schema\":1,\"linux\":{\"0\":{}}}", "linux", 64),
+        Ok(None)
+    );
     for bad in [
         "",
         "[]",
@@ -619,6 +624,8 @@ fn baselines_are_keyed_by_platform_and_target() {
         "{\"schema\":1,\"linux\":{\"sixty-four\":{}}}",
         "{\"schema\":1,\"linux\":{\" 64\":{}}}",
         "{\"schema\":1,\"linux\":{\"\":{}}}",
+        "{\"schema\":1,\"linux\":{\"64\":{},\"064\":{}}}",
+        "{\"schema\":1,\"linux\":{\"0\":{},\"00\":{}}}",
     ] {
         assert!(baselines(bad, "linux", 64).is_err(), "{bad:?}");
     }

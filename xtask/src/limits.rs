@@ -839,7 +839,8 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
             return Err(format!("{key}: not an object"));
         };
         for (m, cases) in targets {
-            if digits(m).is_none() {
+            // Digits without a leading zero, so each `--mib` value has one spelling.
+            if digits(m).is_none() || (m.len() > 1 && m.starts_with('0')) {
                 return Err(format!("{key}: {m:?} is not a --mib value"));
             }
             let Value::Object(cases) = cases else {
