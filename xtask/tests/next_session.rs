@@ -2204,6 +2204,9 @@ fn step1_guard_space_before_the_tag() {
         "issue" => format!(
             r#"{{"kind":"issue","number":251,"title":"t","labels":[],"is_pr":false,"body":{body}}}"#
         ),
+        "review" => format!(
+            r#"{{"kind":"review","url":"https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
+        ),
         k => format!(
             r#"{{"kind":{k:?},"url":"{ISSUES}40#issuecomment-123","created_at":"{FLOOR}","stale":false,"body":{body}}}"#
         ),
@@ -2214,6 +2217,11 @@ fn step1_guard_space_before_the_tag() {
         (
             "review_comment",
             format!("owner-feed {ISSUES}40#issuecomment-123"),
+        ),
+        (
+            "review",
+            "worker owner-comment https://github.com/jacobdam/jpdf3/pull/52#pullrequestreview-9"
+                .to_owned(),
         ),
     ] {
         let one = |body: &str| pick(&[feed_plus(&[feed_body(kind, body)])]);
@@ -2262,12 +2270,14 @@ fn step1_guard_space_before_the_tag() {
             ),
         )
     };
-    assert_eq!(pick(&[closed(r"\u001d")]), "planner");
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(pick(&[closed(esc)]), "planner", "{esc}");
+    }
     assert_eq!(
         pick(&[closed(r"\u200b")]),
         format!("owner-feed {ISSUES}173")
     );
-    // An owner-work route: tagged after U+001E, it routes the comment its line names; after
+    // An owner-work route: tagged after U+001C to U+001F, it routes the comment its line names; after
     // U+200B it is untagged, so its line routes nothing and the comment keeps its own pick.
     let url = format!("{ISSUES}40#issuecomment-123");
     let route = |esc: &str| {
@@ -2279,10 +2289,13 @@ fn step1_guard_space_before_the_tag() {
         )
     };
     let c = feed_plus(&[feed_comment("comment", &url, FLOOR)]);
-    assert_eq!(
-        pick(&[c.clone(), route(r"\u001e")]),
-        "worker owner-routed #52"
-    );
+    for esc in [r"\u001c", r"\u001d", r"\u001e", r"\u001f"] {
+        assert_eq!(
+            pick(&[c.clone(), route(esc)]),
+            "worker owner-routed #52",
+            "{esc}"
+        );
+    }
     assert_eq!(pick(&[c, route(r"\u200b")]), format!("owner-feed {url}"));
 }
 

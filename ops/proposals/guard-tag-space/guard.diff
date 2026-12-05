@@ -1,5 +1,5 @@
 diff --git a/.claude/hooks/guard.py b/.claude/hooks/guard.py
-index 55d7e9e..64e39e4 100644
+index 55d7e9e..20d4e2a 100644
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
 @@ -720,7 +720,10 @@ def check_gh_posts(cmd):
@@ -27,7 +27,7 @@ index 55d7e9e..64e39e4 100644
 +        ("Bash", {"command": "gh issue comment 5 --body ' \x1f%s x'" % TAG}, True),
 +        ("Bash", {"command": "gh issue create -t x --body '\x1e%s x'" % TAG}, True),
 +        ("Bash", {"command": "gh issue create -t x --body '\x0b%s x'" % TAG}, True),
-+        ("Bash", {"command": "gh pr comment 5 --body=' %s x'" % TAG}, True),
++        ("Bash", {"command": "gh pr comment 5 --body='\u2028%s x'" % TAG}, True),
 +        ("Bash", {"command": "gh issue comment 5 --body '\xa0%s x'" % TAG}, True),
          ("Bash", {"command": "gh pr create --draft -t x -B main -b \"$(cat /tmp/b)\""}, True),
          ("Bash", {"command": "gh issue close 5 -c 'fixed'"}, True),

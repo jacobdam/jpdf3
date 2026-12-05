@@ -28,9 +28,12 @@ keeps a leading U+001D in a stored body (#217's regrade comment).
 `xtask/src/tag.rs` strips exactly the guard's set (`str.isspace()`), and every scheduler and
 metrics reader of the tag uses it; the scheduler also drops a `feed.jsonl` line whose body is
 tagged by that test, so the feed from the unchanged `owner-issues.sh` no longer reaches a pick
-(specs/tooling/next-session.md, *Tagged* and Inputs 1). What stays open until this proposal is
-applied: a session reading `owner-issues.sh`'s output by hand (ops/TICK.md §1) still sees such
-a line, and any future reader that strips less than Python would reopen the hole.
+(specs/tooling/next-session.md, *Tagged* and Inputs 1). The hand readers in ops/TICK.md
+change too: §1's query for closed owner issues (`gh --jq` is gojq, whose `\s` is only ASCII
+space, tab, CR, LF and FF) now names the guard's 29 characters, and §5's owner statement points
+to the *Tagged* term. What stays open until this proposal is applied: a session reading
+`owner-issues.sh`'s output by hand (ops/TICK.md §1) still sees such a line, and any future
+reader that strips less than Python would reopen the hole.
 
 ## The change
 In the guard, strip only ASCII space, tab, CR and LF:

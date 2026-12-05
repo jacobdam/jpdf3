@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use jpdf_testgen::json::{self, Value};
 
+use crate::tag::{TAG, tagged};
+
 mod close;
 mod outcome;
 mod parked;
@@ -17,7 +19,6 @@ mod routes;
 mod status;
 
 const OWNER: &str = "jacobdam";
-use crate::tag::{TAG, tagged};
 const ISSUE_URL: &str = "https://github.com/jacobdam/jpdf3/issues/";
 const FEED_SCRIPT: &str = "ops/driver/owner-issues.sh";
 const ALARM_FILE: &str = "ops/state/judge-alarm-since";

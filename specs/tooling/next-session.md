@@ -1254,10 +1254,11 @@ of inputs where no step before 11 applies (→ `planner`):
 - one test per step and sub-case that selects it, with the expected first line, and its near
   misses that must not select it;
 - `step1_guard_space_before_the_tag` (#217): a body that starts with U+001C to U+001F and the
-  tag is agent text in a feed issue, comment and review comment line, a closed owner issue and
-  an `owner-work` route, while U+200B before it (and U+001B, in the feed lines) stays owner text; a feed `body` that
-  is a number, a list or missing is exit 1, and `null` is an owner item. `xtask/src/tag.rs`'s
-  unit tests pin the stripped set against Rust's `White_Space` over every code point;
+  tag is agent text in a feed issue, comment, review comment and review line, a closed owner
+  issue and an `owner-work` route, while U+200B before it (and U+001B, in the feed lines) stays
+  owner text; a feed `body` that is a number, a list or missing is exit 1, and `null` is an
+  owner item. `xtask/src/tag.rs`'s unit tests pin the stripped set against Rust's `White_Space`
+  over every code point;
 - precedence: all steps apply, then each is removed in turn and the next one is picked;
 - exit 1 for each malformed input and a missing `--from` file; exit 0 with a missing
   `judge-alarm-since` (and `nightly-jobs.json`, read as red);

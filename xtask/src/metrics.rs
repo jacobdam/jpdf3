@@ -10,6 +10,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::tag::after_tag;
+
 /// `--limit` for every `gh` list; a list that returns exactly this many may be cut off.
 pub const LIST_LIMIT: usize = 1000;
 /// Failed CI runs whose jobs are read (`gh run view`), newest first.
@@ -17,8 +19,6 @@ pub const MAX_JOB_READS: usize = 100;
 /// The conversation comments `gh pr list --json comments` returns per PR (its GraphQL query
 /// asks for `comments(first: 100)` and doesn't paginate them).
 pub const COMMENT_LIMIT: usize = 100;
-/// The agent's tag (CONSTITUTION 1).
-use crate::tag::after_tag;
 /// Default period when no retro record exists (TICK §2 h: a retro every 7 days).
 const DEFAULT_DAYS: i64 = 7;
 
