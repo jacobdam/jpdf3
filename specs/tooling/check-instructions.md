@@ -2,11 +2,12 @@
 
 Area: tooling
 ISO 32000-2 clauses: none (project tooling)
-Journeys: none (development tool; docs/adr/0028-a-session-loads-only-its-own-instructions.md, Enforcement 2)
+Journeys: none (development tool; ops/adr/0028-a-session-loads-only-its-own-instructions.md, Enforcement 2;
+ops/adr/0029-decisions-are-filed-by-kind.md, Enforcement)
 Status: implemented
 
 ## Behavior
-`cargo xtask check-instructions` (module `xtask/src/instructions.rs`, docs/PRINCIPLES.md P17)
+`cargo xtask check-instructions` (module `xtask/src/instructions.rs`, ops/PRINCIPLES.md P17)
 reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, one line each:
 1. **A TICK-prefixed run that cites a moved section**, in any live file. A *run* is a `§`
    item followed by more items joined by `,`, `and`, `or` (an item: `§`, digits, optional
@@ -21,7 +22,7 @@ reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, on
    punctuation is skipped, so a parenthesis or a doubled `§` between `TICK` and the run
    doesn't hide it. Live files are every file but the records: those
    under `ops/journal/`, `ops/lessons/pending/`, `docs/retros/`, `docs/audits/`,
-   `ops/proposals/`, and the numbered ADRs `docs/adr/NNNN-*.md`.
+   `ops/proposals/`, and the numbered ADRs `docs/adr/NNNN-*.md` and `ops/adr/NNNN-*.md`.
 2. **A bare run that cites a moved section**, in an instruction file (ops/TICK.md and the files
    under `ops/tick/` and under `ops/lessons/` outside `pending/`): a run whose owner is neither
    the core nor another document (`ADR` and four digits, `PLAN`, `AUTOMATION`, `CONTRACT`,
@@ -42,9 +43,28 @@ reads every tracked file (`git ls-files -z`, as issue-lint does) and reports, on
    `ops/lessons/all.md`, a mention in ops/TICK.md's §1 (from its `## 1.` heading to `## 2.`);
    from them the `Next:` and `Lessons:` lines of `ops/tick/` files are followed, transitively,
    so two files that only name each other are both orphans.
+6. **A decision record out of place** (module `xtask/src/decisions.rs`, ADR 0029,
+   ops/PRINCIPLES.md P18). A numbered ADR is a file `NNNN-<rest>.md` (four digits, a hyphen,
+   at least one more character) directly under `docs/adr/` or `ops/adr/`; a principle ID is
+   the `P<n>` of a `## P<n>. ` heading in docs/PRINCIPLES.md or ops/PRINCIPLES.md. Problems:
+   - an ADR number held by a file in each folder (reported on the later path);
+   - `docs/adr/README.md` or `ops/adr/README.md` missing, or not containing the file name of
+     an ADR of its own folder; `docs/adr/README.md` not containing the `ops/adr/<file>` path
+     of each process ADR (so a record's old `docs/adr/` path resolves there);
+   - docs/PRINCIPLES.md or ops/PRINCIPLES.md missing, or a principle ID defined in both (or
+     twice);
+   - in a live file (item 1's terms), a reference `docs/adr/<x>` or `ops/adr/<x>` (not
+     preceded by a letter, digit, `_`, `-` or `.`; `<x>` is the run of letters, digits, `_`,
+     `-`, `.` and `/` after it, a trailing `.` dropped) whose `<x>` starts with an ADR number,
+     or is four digits, that the folder doesn't hold (the message names the folder that does,
+     if any), or whose `<x>` starts with `_` or is `README.md` and names no tracked file;
+   - in a live file, `docs/PRINCIPLES.md P<n>` or `ops/PRINCIPLES.md P<n>` where that file
+     doesn't define `P<n>` (the message names the file that does, if any).
+   Which kind a decision constrains is not checked (reviewer vigilance, P18).
 
 It prints `check-instructions: <path>[:<line>]: <problem>` per problem on stderr, then
-`check-instructions: ok (<n> files)` or `check-instructions: <n> problem(s)`. Exit 0 clean, 1
+`check-instructions: ok (<n> files)` or `check-instructions: <n> problem(s)`; item 6's
+problems follow items 1 to 5's. Exit 0 clean, 1
 with problems, 2 when it can't run (a failed `git ls-files`, an empty list). It is also the
 `check-instructions` step of `cargo xtask ci linux` (specs/tooling/ci-linux.md), after
 `check-specs`.
@@ -78,6 +98,14 @@ Inputs are the repository's own files; nothing runs, nothing is written. Self-ch
   `lessons` name; an orphan type file and lesson file, and all.md mentioned only outside §1.
   Near misses: records (a numbered ADR, a journal, pending lessons, proposals, audits) and a
   bare run outside the instruction files report nothing, nor does the former-section table.
+  Item 6 has its own clean base and cases in `xtask/src/decisions.rs` tests: a number in both
+  folders, each index missing an entry (its own folder's and the moved one), an ID in both
+  principles files, a missing index and principles file, a live reference to an ADR in the
+  other folder (by full name and by bare number), to a number neither holds, to a missing
+  `_`-file, and to a principle in the other file or in neither. Near misses: a record naming
+  an old path, a relative `../../ops/adr/` link, `xdocs/adr/`, a bare folder name and a
+  placeholder such as `docs/adr/NNNN-title.md`. The fixtures spell the folders and files
+  through placeholders, so the module's own text names none of them.
   The owner rule has one case per document form, `TICKET` and `PLANS` beside them, and the
   punctuation-only words skipped; the item rule one per moved and kept number and rule letter
   (d and i kept, `gh` not a letter), and lists with a moved letter after a kept one. An

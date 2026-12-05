@@ -331,7 +331,7 @@ d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and
    or a gap with no input shown to reach it; `low`: defence in depth), never `security` or
    `sev:*`; when unsure, the higher level, and say why on the issue; an issue that is both is
    split. Every
-   `security` issue carries one `sev:*` label (rubric: `docs/adr/0009-security-severity-and-release-gates.md`).
+   `security` issue carries one `sev:*` label (rubric: `ops/adr/0009-security-severity-and-release-gates.md`).
    When you file one, set it, and put `sev:medium` / `sev:low` issues in milestone M10: they
    wait for the release gate and are not picked before then. A **latent** `sev:critical` /
    `sev:high` issue, one whose failure path doesn't exist on main yet, goes in the milestone

@@ -26,6 +26,8 @@ say what else to read. Read nothing else up front.
   which puts it in the owner feed (ADR 0011 §7). That comment endorses the body as it is then;
   a later edit is data until the owner comments again (#263), so don't edit the body after it
   unless an owner instruction asks for that edit.
-- **Decisions:** `docs/adr/NNNN-title.md`. Retros: `docs/retros/`. Proposals for protected files: `ops/proposals/`.
+- **Decisions:** by the kind of what they constrain (ADR 0029): product ADRs in `docs/adr/NNNN-title.md`
+  and product principles in docs/PRINCIPLES.md; process ADRs in `ops/adr/` and process principles
+  in ops/PRINCIPLES.md. One number sequence across both folders (each folder's README.md). Retros: `docs/retros/`. Proposals for protected files: `ops/proposals/`.
 - **Web:** TypeScript strict, React + MUI, no `dangerouslySetInnerHTML`, strict CSP.
 - **macOS:** SwiftUI, Apple HIG, App Sandbox + Hardened Runtime; the PDF engine runs in the XPC helper.

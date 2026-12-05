@@ -7,6 +7,7 @@ mod bench;
 mod ci_linux;
 mod ci_macos;
 mod dashboard;
+mod decisions;
 mod fuzz;
 mod instructions;
 mod issue_lint;

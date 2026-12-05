@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: none (process)
-Journeys: none (autonomy system; docs/adr/0011-session-types-and-scheduler.md §1, §5, §6, §7)
+Journeys: none (autonomy system; ops/adr/0011-session-types-and-scheduler.md §1, §5, §6, §7)
 Status: implemented
 
 ## Behavior
@@ -27,7 +27,8 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
   `ready` without those labels and not linked by an open agent PR. Step 3 no longer picks a
   `needs-design` PR (its `ai-review` failure is on purpose).
 - **The session** (ops/tick/design-technical.md): loads the issue group, ledgers, area code and ADRs,
-  `docs/PRINCIPLES.md` and the template; picks exactly one output: 1 split (only lines already
+  the principles of its issue's area kind (both files when the kind is unknown or the
+  decision constrains both, ADR 0029 clause 4) and the template; picks exactly one output: 1 split (only lines already
   reviewed), 2 ADR or principle (a design PR closing a design issue, tasks with `Designed in:` and
   `Depends on:`), 3 ruling (never on a blocker, CONSTITUTION, `sev:high`+ security, or an already
   rejected dispute or regrade; then one final check with a line per ruling), 4 owner question
@@ -46,13 +47,14 @@ templates. Part 2 (#275) adds precedence step 6 to `cargo xtask next-session`
   after the last `/release`. A push to a `design` PR turns auto-merge off first and restarts the
   window after the next `ai-review` success. A `design` PR finished by output 1 or 3 waits out
   the same window.
-- **Template:** `docs/adr/_TEMPLATE-design.md` has the ADR 0011 §6 sections: the problem class,
+- **Template:** `ops/adr/_TEMPLATE-design.md` has the ADR 0011 §6 sections: the problem class,
   why point fixes don't converge, the invariant, enforcement (types, lint or gate, measurement,
   reviewer vigilance, in that order), verification, issues in the group, tasks, what reviewers
   check against, requirements on future callers, consequences.
-- **Principles:** `docs/PRINCIPLES.md`, first entries P1–P3 from ADR 0008, ADR 0004 and
+- **Principles:** docs/PRINCIPLES.md for the product and ops/PRINCIPLES.md for the process
+  (ADR 0029; one ID sequence across both), first entries P1–P3 from ADR 0008, ADR 0004 and
   CONSTITUTION 11 / ADR 0005, each with its invariant, ADR, enforcement, reviewer checks and
-  `Paths:` (git glob pathspecs). The reviewer brief (ops/tick/review.md) holds the entries whose
+  `Paths:` (git glob pathspecs). The reviewer brief (ops/tick/review.md) holds the entries of both files whose
   paths match the diff. It also lists the concerns with no principle yet (#236, #223).
 
 ## Persistence

@@ -4623,10 +4623,25 @@ fn step6_needs_design_pr() {
         Rule: step 6 (a PR escalated to design, ops/tick/review.md step 6: one design output, ops/tick/design-technical.md)\n\
         Load:\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n\
         - gh pr list --state all --search '\"Closes #321\" in:body'\n\
-        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
-        - docs/adr/_TEMPLATE-design.md\n- docs/adr/0010-review-rounds-converge.md\n\
-        - docs/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
+        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n\
+        - docs/PRINCIPLES.md\n- ops/PRINCIPLES.md\n\
+        - ops/adr/_TEMPLATE-design.md\n- ops/adr/0010-review-rounds-converge.md\n\
+        - ops/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
     assert!(out.starts_with(brief), "{out}");
+    // ADR 0029 clause 4: the principles of the issue's area kind; both when it has no listed
+    // `area:` label (above) or more than one.
+    for (labels, principles) in KIND_CASES {
+        let o = run_with(&[
+            plus("prs.json", &[nd(320, "OPEN", "t/321-a", &["needs-design"])]),
+            issue321(labels),
+        ])
+        .unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert!(
+            out.contains(&design_principles(principles)),
+            "{labels:?}: {out}"
+        );
+    }
 }
 
 #[test]
@@ -4747,10 +4762,39 @@ fn step6_ready_design_issue() {
     let brief = "design-technical design-issue #650\n\n\
         Rule: step 6 (a ready design issue: an ADR or principle, or one owner question, ops/tick/design-technical.md)\n\
         Load:\n- gh issue view 650 --comments\n\
-        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n- docs/PRINCIPLES.md\n\
-        - docs/adr/_TEMPLATE-design.md\n- docs/adr/0010-review-rounds-converge.md\n\
-        - docs/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
+        - ops/tick/design-technical.md\n- specs/tooling/design-technical.md\n\
+        - docs/PRINCIPLES.md\n- ops/PRINCIPLES.md\n\
+        - ops/adr/_TEMPLATE-design.md\n- ops/adr/0010-review-rounds-converge.md\n\
+        - ops/adr/0011-session-types-and-scheduler.md §5\nNotes:\n";
     assert!(out.starts_with(brief), "{out}");
+    for (labels, principles) in KIND_CASES {
+        let mut l = vec!["design", "ready"];
+        l.extend_from_slice(labels);
+        let o = run_with(&[plus("issues.json", &[d(650, &l, "M5")])]).unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert!(
+            out.contains(&design_principles(principles)),
+            "{labels:?}: {out}"
+        );
+    }
+}
+
+/// A design issue's `area:` labels and the principles files its session loads (ADR 0029
+/// clause 4).
+const KIND_CASES: [(&[&str], &[&str]); 4] = [
+    (&["area:engine"], &["docs/PRINCIPLES.md"]),
+    (&["area:process"], &["ops/PRINCIPLES.md"]),
+    (&["area:records"], &["ops/PRINCIPLES.md"]),
+    (
+        &["area:engine", "area:process"],
+        &["docs/PRINCIPLES.md", "ops/PRINCIPLES.md"],
+    ),
+];
+
+/// The `Load:` lines from the design spec to the template for these principles files.
+fn design_principles(principles: &[&str]) -> String {
+    let mid: String = principles.iter().map(|p| format!("- {p}\n")).collect();
+    format!("- specs/tooling/design-technical.md\n{mid}- ops/adr/_TEMPLATE-design.md\n")
 }
 
 #[test]
@@ -5316,7 +5360,7 @@ fn step10_capacity_split() {
     assert!(
         out.starts_with(
             "worker ready #820\n\nRule: i (capacity split, ADR 0027: 2 of the newest 12 work records are Ops, against a share of 1 in 4, so Ops is due: no ops-sev:high issue is ready, so the lowest-numbered ops-tier:1 issue)\n\
-             Load:\n- gh issue view 820 --comments\n- docs/adr/0027-product-and-ops-capacity-split.md\n"
+             Load:\n- gh issue view 820 --comments\n- ops/adr/0027-product-and-ops-capacity-split.md\n"
         ),
         "{out}"
     );
