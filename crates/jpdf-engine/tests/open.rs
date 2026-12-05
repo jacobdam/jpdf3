@@ -249,8 +249,9 @@ fn null_values_in_update_trailers() {
         )),
         Ok(2)
     );
-    // Without its own /Root the engines split (qpdf and mutool find no /Root, pdfinfo reads
-    // the older /Encrypt), so the null decides nothing and the older /Encrypt is refused.
+    // Without its own /Root the engines split (qpdf and mutool find no /Root; pdfinfo opens
+    // this file, whose /Encrypt points at no object, but reads a real older /Encrypt in the
+    // engine table), so the null decides nothing and the older /Encrypt is refused.
     assert_eq!(
         open(&update_of(
             &encrypted,
