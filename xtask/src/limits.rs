@@ -42,6 +42,8 @@ pub struct Case {
 /// The lowered cap of `memory-cap`: `jpdf-cli`'s floor, where the soft cap `S` is 1 MiB
 /// (specs/core/allocator.md item 4).
 pub const MEMORY_CAP_MIB: u64 = 129;
+/// `jpdf-cli`'s hard cap `H` when nothing lowers it (specs/core/allocator.md item 1).
+pub const HARD_CAP_MIB: u64 = 1536;
 
 /// The ten classes, in run order.
 pub const CASES: [Case; 10] = [
@@ -515,10 +517,8 @@ const SMALL_PAGES: u64 = 19;
 
 /// The item count of `cache-history`'s array page `i`.
 fn array_items(i: u64) -> u64 {
-    1024u64
-        .checked_shl(u32::try_from(i).unwrap_or(u32::MAX))
-        .unwrap_or(MAX_ITEMS)
-        .min(MAX_ITEMS)
+    // 1024 << 10 is already past MAX_ITEMS; the shift is clamped there so it never wraps.
+    (1024u64 << i.min(10)).min(MAX_ITEMS)
 }
 
 /// The string sizes of `cache-history`'s string pages for `target`: doubling from 1 MiB to
@@ -531,8 +531,8 @@ fn history_strings(target: u64) -> Vec<u64> {
     let mut sizes = Vec::new();
     let mut used: u64 = 0;
     loop {
-        let shift = u32::try_from(sizes.len()).unwrap_or(u32::MAX);
-        let next = MIB.checked_shl(shift).unwrap_or(MAX_STRING).min(MAX_STRING);
+        // MIB << 5 is already past MAX_STRING; the shift is clamped there so it never wraps.
+        let next = (MIB << sizes.len().min(5)).min(MAX_STRING);
         if used.saturating_add(next) > room {
             return sizes;
         }
@@ -759,11 +759,13 @@ pub type Baselines = Option<std::collections::BTreeMap<String, u64>>;
 
 /// The memory status of a run whose verdict is `pass` (spec item 6), `None` when it passes.
 /// In this order: no report line (or, on Linux, `VmPeak unknown` or missing) is `no_report`;
-/// a counted peak of 0 is `no_allocator`; on Linux an OS peak over [`OS_CEILING`] is
-/// `over_ceiling`; with the platform's entry present, a case it lacks is `no_baseline` and a
-/// counted peak over [`counted_limit`] is `over_baseline`.
+/// a reported cap other than `cap` (the case's `JPDF_MEM_CAP_MIB`, else `H`, in bytes) is
+/// `wrong_cap`; a counted peak of 0 is `no_allocator`; on Linux an OS peak over
+/// [`OS_CEILING`] is `over_ceiling`; with the platform's entry present, a case it lacks is
+/// `no_baseline` and a counted peak over [`counted_limit`] is `over_baseline`.
 pub fn memory_status(
     report: Option<&Report>,
+    cap: u64,
     linux: bool,
     entry_present: bool,
     baseline: Option<u64>,
@@ -776,6 +778,9 @@ pub fn memory_status(
         (true, _) => return Some("no_report"),
         (false, _) => None,
     };
+    if r.cap != cap {
+        return Some("wrong_cap");
+    }
     if r.peak == 0 {
         return Some("no_allocator");
     }
@@ -827,10 +832,16 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
             }
             continue;
         }
+        if key != "linux" && key != "macos" {
+            return Err(format!("unknown member {key:?}"));
+        }
         let Value::Object(targets) = v else {
             return Err(format!("{key}: not an object"));
         };
         for (m, cases) in targets {
+            if digits(m).is_none() {
+                return Err(format!("{key}: {m:?} is not a --mib value"));
+            }
             let Value::Object(cases) = cases else {
                 return Err(format!("{key}.{m}: not an object"));
             };
@@ -857,16 +868,13 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
     Ok(found)
 }
 
-/// Reads [`BASELINE`] under `root` and returns `platform`'s entry at `mib`; a missing file is
-/// no entry. `Err`: unreadable, over 1 MiB, or not the shape of [`baselines`].
+/// Reads [`BASELINE`] under `root` and returns `platform`'s entry at `mib`. `Err`: missing or
+/// unreadable, over 1 MiB, or not the shape of [`baselines`].
 pub fn read_baselines(root: &Path, platform: &str, mib: u64) -> Result<Baselines, String> {
     use std::io::Read as _;
     let path = root.join(BASELINE);
-    let file = match std::fs::File::open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
+    let file =
+        std::fs::File::open(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut text = String::new();
     file.take(MAX_BASELINE_BYTES.saturating_add(1))
         .read_to_string(&mut text)
@@ -904,7 +912,13 @@ pub fn run_cases(
             let baseline = base.as_ref().and_then(|b| b.get(case.id).copied());
             let mut status = verdict(case.expect, o.as_ref());
             if status == "pass"
-                && let Some(m) = memory_status(report.as_ref(), linux, base.is_some(), baseline)
+                && let Some(m) = memory_status(
+                    report.as_ref(),
+                    case.cap_mib.unwrap_or(HARD_CAP_MIB).saturating_mul(MIB),
+                    linux,
+                    base.is_some(),
+                    baseline,
+                )
             {
                 status = m;
             }

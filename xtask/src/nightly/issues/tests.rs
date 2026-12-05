@@ -191,6 +191,38 @@ fn bodies_start_with_the_tag_carry_the_signature_line_and_no_stderr() {
     }
 }
 
+/// A limits finding lists the run's memory numbers when it had a report (specs/tooling/nightly.md
+/// item 11), and only then.
+#[test]
+fn a_limits_finding_lists_its_memory_numbers() {
+    use crate::limits::Report;
+    let with = |vm_peak, baseline| {
+        let mut c = case("many-small", "over_baseline");
+        c.report = Some(Report {
+            peak: 11,
+            cap: 22,
+            vm_peak,
+        });
+        c.baseline = baseline;
+        findings(&[c], None, None).remove(0).detail
+    };
+    assert_eq!(
+        with(Some(Some(4096)), Some(7)),
+        "- Limits case `many-small` (specs/tooling/limits.md), a generated file of 524288000 bytes: \
+         `over_baseline`, exit 1, signal none, 3 ms\n\
+         - Memory: counted peak 11 bytes, OS peak 4096 bytes, baseline 7 bytes\n\
+         - Reproduce: `cargo xtask limits`\n"
+    );
+    assert!(
+        with(Some(None), None)
+            .contains("- Memory: counted peak 11 bytes, OS peak unknown, baseline unknown\n")
+    );
+    let without = findings(&[case("many-small", "crash")], None, None)
+        .remove(0)
+        .detail;
+    assert!(!without.contains("Memory"), "{without}");
+}
+
 #[test]
 fn a_url_that_could_leave_its_backticks_is_not_shown() {
     assert_eq!(

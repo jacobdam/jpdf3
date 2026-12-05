@@ -42,6 +42,11 @@ pub struct Finding {
     pub detail: String,
 }
 
+/// `N bytes`, or `unknown`.
+fn bytes(v: Option<u64>) -> String {
+    v.map_or("unknown".into(), |v| format!("{v} bytes"))
+}
+
 fn num<T: std::fmt::Display>(v: Option<T>) -> String {
     v.map_or("none".into(), |v| v.to_string())
 }
@@ -83,10 +88,10 @@ pub fn findings(
         // The memory report's numbers, when the run had one (ADR 0017 §4).
         if let Some(m) = &r.report {
             detail.push_str(&format!(
-                "- Memory: counted peak {} bytes, OS peak {} bytes, baseline {} bytes\n",
-                m.peak,
-                num(m.vm_peak.flatten()),
-                num(r.baseline)
+                "- Memory: counted peak {}, OS peak {}, baseline {}\n",
+                bytes(Some(m.peak)),
+                bytes(m.vm_peak.flatten()),
+                bytes(r.baseline)
             ));
         }
         detail.push_str("- Reproduce: `cargo xtask limits`\n");

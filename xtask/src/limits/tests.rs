@@ -25,7 +25,7 @@ fn outcome(status: Status, code: Option<i32>, stderr: &str) -> Outcome {
 }
 
 /// A report line as `jpdf-cli` writes it (specs/core/allocator.md item 5).
-const REPORT: &str = "jpdf-cli: memory: peak 5 bytes, cap 9 bytes, VmPeak 4 kB\n";
+const REPORT: &str = "jpdf-cli: memory: peak 5 bytes, cap 1610612736 bytes, VmPeak 4 kB\n";
 
 /// `jpdf-cli info FILE` in-process: the engine on the file, the CLI's exit and stderr shape
 /// with a report line. The cap can't be lowered in-process, so `cap` is ignored.
@@ -112,7 +112,7 @@ fn the_valid_classes_have_their_page_counts() {
     assert_eq!(pages("dense-kids", 4 * MIB), Ok(32_768));
     assert_eq!(pages("max-per-object", 4 * MIB), Ok(2));
     assert_eq!(pages("many-small", 4 * MIB), Ok(19));
-    // 16 array pages and the string pages that fit: 1, 2, 4, 8, 16 and 32 − 4096 MiB at 64.
+    // 16 array pages and the string pages that fit at 64: 1, 2, 4, 8 and 16 MiB.
     assert_eq!(history_strings(MIN_MIB * MIB).len(), 5);
     assert_eq!(
         pages("cache-history", MIN_MIB * MIB),
@@ -383,7 +383,7 @@ fn run_with_a_fake_cli_writes_the_results() {
          fi\n\
          [ \"${JPDF_MEM_CAP_MIB-unset}\" = unset ] || exit 9\n\
          echo 'jpdf-cli: malformed PDF: indirect objects overlap at byte 1' >&2\n\
-         echo 'jpdf-cli: memory: peak 5 bytes, cap 9 bytes, VmPeak 4 kB' >&2\n\
+         echo 'jpdf-cli: memory: peak 5 bytes, cap 1610612736 bytes, VmPeak 4 kB' >&2\n\
          exit 2\n",
     )
     .unwrap();
@@ -515,7 +515,7 @@ fn memory_rules_hold_at_their_exact_boundaries() {
         cap: 1,
         vm_peak: vm,
     };
-    let st = |r: &Report, linux, present, base| memory_status(Some(r), linux, present, base);
+    let st = |r: &Report, linux, present, base| memory_status(Some(r), 1, linux, present, base);
     // Counted peak against its baseline, with baselines not divisible by 10: 19 + 1 + 1 MiB.
     assert_eq!(counted_limit(19), 20 + MIB);
     assert_eq!(counted_limit(1_000_000_009), 1_100_000_009 + MIB);
@@ -540,7 +540,31 @@ fn memory_rules_hold_at_their_exact_boundaries() {
     assert_eq!(st(&rep(0, ok), true, false, None), Some("no_allocator"));
     assert_eq!(st(&rep(1, ok), true, false, None), None);
     // No report, or on Linux no VmPeak.
-    assert_eq!(memory_status(None, false, false, None), Some("no_report"));
+    assert_eq!(
+        memory_status(None, 1, false, false, None),
+        Some("no_report")
+    );
+    // The reported cap must be the one the case runs at: one byte either way is `wrong_cap`,
+    // which comes before the peaks and after a missing report.
+    let r = rep(5, ok);
+    assert_eq!(memory_status(Some(&r), 1, true, false, None), None);
+    assert_eq!(
+        memory_status(Some(&r), 0, true, false, None),
+        Some("wrong_cap")
+    );
+    assert_eq!(
+        memory_status(Some(&r), 2, true, false, None),
+        Some("wrong_cap")
+    );
+    let zero = rep(0, over);
+    assert_eq!(
+        memory_status(Some(&zero), 2, true, false, None),
+        Some("wrong_cap")
+    );
+    assert_eq!(
+        memory_status(Some(&rep(5, None)), 2, true, false, None),
+        Some("no_report")
+    );
     assert_eq!(st(&rep(5, None), true, false, None), Some("no_report"));
     assert_eq!(
         st(&rep(5, Some(None)), true, false, None),
@@ -590,6 +614,11 @@ fn baselines_are_keyed_by_platform_and_target() {
         "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5.5}}}}",
         "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"x\":1}}}}",
         "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"peak\":5}}}}",
+        "{\"schema\":1,\"windows\":{\"64\":{}}}",
+        "{\"schema\":1,\"Linux\":{\"64\":{}}}",
+        "{\"schema\":1,\"linux\":{\"sixty-four\":{}}}",
+        "{\"schema\":1,\"linux\":{\" 64\":{}}}",
+        "{\"schema\":1,\"linux\":{\"\":{}}}",
     ] {
         assert!(baselines(bad, "linux", 64).is_err(), "{bad:?}");
     }
@@ -621,4 +650,24 @@ fn the_committed_baseline_covers_every_case() {
             assert!(base.values().all(|&n| n > 0), "{platform} {mib}");
         }
     }
+}
+
+/// The baseline file is read up to exactly 1 MiB; one byte more, or no file, is a tool failure.
+#[test]
+fn the_baseline_file_is_capped_at_one_mib_and_required() {
+    let d = scratch("cap");
+    let root = d.join("root");
+    std::fs::create_dir_all(root.join("ops/metrics")).unwrap();
+    let e = read_baselines(&root, "linux", 64).unwrap_err();
+    assert!(e.starts_with("cannot read "), "{e}");
+    let body = "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5}}}}";
+    let mib = usize::try_from(MIB).unwrap();
+    let padded = |n: usize| format!("{body}{}", " ".repeat(n - body.len()));
+    std::fs::write(root.join(BASELINE), padded(mib)).unwrap();
+    let got = read_baselines(&root, "linux", 64).unwrap().unwrap();
+    assert_eq!(got.get("a"), Some(&5));
+    std::fs::write(root.join(BASELINE), padded(mib + 1)).unwrap();
+    let e = read_baselines(&root, "linux", 64).unwrap_err();
+    assert!(e.ends_with("larger than 1 MiB"), "{e}");
+    std::fs::remove_dir_all(&d).unwrap();
 }

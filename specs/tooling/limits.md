@@ -87,12 +87,17 @@ Status: implemented
    {"schema": 1, "linux": {"64": {"nested-strings": {"counted": 105383936}, …}, "500": {…}},
     "macos": {…}}
    ```
-   Every member under a platform and a `--mib` value is a case with exactly `{"counted": N}`, `N`
-   a plain `u64`; anything else anywhere in the file (another schema, a missing one, a string or
-   negative number, another member) is a tool failure. The host's platform is `linux` or
+   The top-level members are `schema` (1) and the platforms `linux` and `macos`; a platform's
+   members are `--mib` values in ASCII digits; every member under one is a case with exactly
+   `{"counted": N}`, `N` a plain `u64`. Anything else anywhere in the file (another schema, a
+   missing one, another platform key, a `--mib` key that isn't digits, a string or negative
+   number, another member) is a tool failure, and so is a missing file. The host's platform is `linux` or
    `macos` (another OS reads no entry). A case whose verdict is `pass` then gets the first of
    these that applies, in this order, or stays `pass`:
    - `no_report`: no report line, or on Linux one without a `VmPeak` number;
+   - `wrong_cap`: the reported cap is not the one the case runs at (129 MiB for `memory-cap`,
+     `H` = 1536 MiB for the others), so neither a wrong variable nor a raised default `H`
+     passes;
    - `no_allocator`: a counted peak of 0 (the allocator isn't installed);
    - `over_ceiling`: on Linux, an OS peak over 2 GiB − 64 MiB = 2 080 374 784 bytes (exactly
      that passes);
@@ -103,9 +108,8 @@ Status: implemented
    are not checked and stderr says so first. The committed file holds `linux` and `macos` at 64
    and 500 for every case, measured for #517 on Linux in a `rust:1.100.0` container (with the
    pinned 1.100.1 toolchain) and on the Mac mini (macOS 26). The counted peak of this
-   single-threaded run is the same on every run but for the work file's path and the page
-   tree's size (a few hundred bytes between the runs measured); raising a baseline is like weakening an
-   assertion, so the PR says why (CONSTITUTION 14). The macOS footprint and its rules are ADR
+   single-threaded run is the same on every run of one build with one work-file path (the
+   Linux reruns measured matched to the byte); raising a baseline is like weakening an assertion, so the PR says why (CONSTITUTION 14). The macOS footprint and its rules are ADR
    0017 task 9's.
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
@@ -122,7 +126,8 @@ Status: implemented
    `cannot start jpdf-cli`). stderr gets one line per case (with its counted peak and
    baseline) and a summary line.
 8. **Exit codes:** 2 usage; 1 a tool failure (no `tools/jpdf-cli/Cargo.toml` under the
-   working directory, build, probe, watchdog, the baseline file, work directory, a file write
+   working directory, build, probe, watchdog, the baseline file missing, unreadable, over
+   1 MiB or malformed, work directory, a file write
    or size, writing `limits.json`); 4 a case did not pass; 0 every case passed. A tool failure
    in a case stops the run before the later cases, and nothing is written.
 
@@ -159,8 +164,10 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   passes; and end to end through the fake `jpdf-cli` (`run_with_a_fake_cli_writes_the_results`),
   `memory-cap`'s peak at exactly its baseline's limit passes and with the baseline one byte
   lower is `over_baseline`. The lookup under the wrong platform or `--mib` key
-  (`baselines_are_keyed_by_platform_and_target`). The baseline file: at most 1 MiB, one byte
-  more is a tool failure (by the read, not a boundary test).
+  (`baselines_are_keyed_by_platform_and_target`, which also refuses another platform key and a
+  `--mib` key that isn't digits). The baseline file: exactly 1 MiB is read, one byte more is a
+  tool failure, and so is no file (`the_baseline_file_is_capped_at_one_mib_and_required`). The
+  reported cap: exactly the case's passes, one byte either way is `wrong_cap`.
 - Loops: the generators loop over counts derived from T (at most about 26 M xref entries,
   written 4096 at a time) and over fixed counts; none reads input. The report parser reads the
   kept 4 KiB of stderr; the baseline parser is `jpdf_testgen::json`'s (depth-bounded).
@@ -215,7 +222,9 @@ Not applicable (developer tool).
 Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go without it
 (item 2) and the OS peak is not read (`jpdf-cli`'s report has no `VmPeak` there; the footprint
 is ADR 0017 task 9's). The judge runs on Linux. The baseline is per platform: the counted peaks
-of the two differ by the length of the work file's path only, which the 1 MiB term covers.
+of the two differ by a few hundred bytes (the work file's path and the platform's runtime:
+183 bytes for nine cases and 234 for `memory-cap` in the committed file), which the 1 MiB term
+covers.
 
 ## Performance
 About 16 s at 500 MiB, about 5 s at 64 (item "Limits"). Disk: one file of ≤ 512 MiB at a time.

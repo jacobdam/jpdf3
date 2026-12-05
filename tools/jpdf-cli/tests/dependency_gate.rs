@@ -2,7 +2,9 @@
 //! Spec: specs/tooling/cli-dependency-gate.md; the gate itself: specs/core/memory-budget.md
 //! ("Phases run one at a time", Gate).
 //!
-//! No decode or raster phase may run on the jpdf-cli path until #146 is closed. This test
+//! No decode or raster phase may run on the jpdf-cli path until that phase's own hostile
+//! cases are in the limits harness and pass on Linux and macOS (ADR 0017, Requirements on
+//! future callers 3; #517 measured the parse-only part of #146 and closed it). This test
 //! makes that structural: every package Cargo resolves for jpdf-cli (normal and build
 //! edges, every feature, every target) must be one of the parse-only workspace crates, at its
 //! workspace path. It reads only what `cargo tree` resolves, never Rust sources or manifests
