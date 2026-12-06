@@ -503,6 +503,25 @@ fn skipped_entries_are_counted_by_first_reason() {
     add_m(&[b'n'; 256], 0, 0); // name: 256 bytes
     add_m(&[b'n'; 255], 0, 0); // kept: 255 bytes
     add_m(b"a..b/c.pdf", 8, 1 << 1 | 1 << 2 | 1 << 11); // kept: allowed flags, ".." inside
+    // ZipCrypto stored: 12 header bytes make csize = size + 12; skipped, not an error (R1.1).
+    let mut x = m("zc.pdf", &[0u8; 15]);
+    x.flags = 1;
+    x.size = 3;
+    ms.push(x);
+    // A data-descriptor stored entry whose directory sizes differ: skipped too.
+    let mut x = m("dd0.pdf", b"abcd");
+    x.flags = 1 << 3;
+    x.size = 0;
+    ms.push(x);
+    // Empty files (R1.2): stored (csize 0) and deflated (csize 2); size 1 is kept.
+    let mut x = m("e0.pdf", b"");
+    x.size = 0;
+    ms.push(x);
+    let mut x = m("e8.pdf", &[3, 0]);
+    x.method = 8;
+    x.size = 0;
+    ms.push(x);
+    ms.push(m("one.pdf", b"1"));
     let z = build(0, &ms, b"");
     let e = z.eocd().unwrap();
     let dir = parse_central_directory(z.cd(), &e).unwrap();
@@ -510,14 +529,15 @@ fn skipped_entries_are_counted_by_first_reason() {
         dir.skipped,
         Skips {
             directory: 2,
-            encrypted: 4,
-            data_descriptor: 1,
+            encrypted: 5,
+            data_descriptor: 2,
             method: 3,
             name: 8,
+            empty: 2,
         }
     );
     let kept: Vec<_> = dir.members.iter().map(|x| x.name.len()).collect();
-    assert_eq!(kept, [255, 10]);
+    assert_eq!(kept, [255, 10, 7]);
 }
 
 #[test]
@@ -585,9 +605,11 @@ fn local_header_truncation_and_extent() {
 
 #[test]
 fn empty_compressed_stream_is_an_error() {
+    // A usable deflated entry (size 5) whose compressed stream is empty.
     let mut ms = two();
     ms[0].data.clear();
-    ms[0].size = 0;
+    ms[0].method = 8;
+    ms[0].size = 5;
     let z = build(0, &ms, b"");
     let e = z.eocd().unwrap();
     let dir = parse_central_directory(z.cd(), &e).unwrap();

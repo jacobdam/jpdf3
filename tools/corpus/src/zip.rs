@@ -78,6 +78,8 @@ pub struct Skips {
     pub method: usize,
     /// A name the manifest row form refuses (specs/tooling/corpus.md item 2).
     pub name: usize,
+    /// An empty file (decompressed size 0): a row needs `size ≥ 1`.
+    pub empty: usize,
 }
 
 /// A parsed central directory.
@@ -208,8 +210,8 @@ pub fn cd_in_tail<'a>(tail: &'a [u8], archive_len: u64, eocd: &Eocd) -> Option<&
 /// `eocd.entries` entries (no bytes left over). Every entry, skipped or not, must lie before
 /// the central directory: its local header, name and compressed bytes end at or before
 /// `eocd.cd_offset` (the extra field's length is known only from the local header, which
-/// [`member`] checks). Zip64 sentinels, a non-zero start disk and a stored entry whose two
-/// sizes differ are errors; a usable entry must have a name the row form accepts.
+/// [`member`] checks). Zip64 sentinels and a non-zero start disk are errors, as is a usable
+/// (not skipped) stored entry whose two sizes differ.
 pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, String> {
     if wide(cd.len())? != eocd.cd_size {
         return Err(format!(
@@ -258,9 +260,6 @@ pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, Stri
         if end.is_none_or(|e| e > eocd.cd_offset) {
             return Err(bad("member runs past the central directory"));
         }
-        if method == 0 && csize != size {
-            return Err(bad("stored member with two sizes"));
-        }
         at = next;
         let name = std::str::from_utf8(raw_name).ok();
         let skips = &mut dir.skipped;
@@ -274,6 +273,8 @@ pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, Stri
             Some(&mut skips.method)
         } else if name.is_none_or(|s| check_member_name(s).is_err()) {
             Some(&mut skips.name)
+        } else if size == 0 {
+            Some(&mut skips.empty)
         } else {
             None
         };
@@ -284,6 +285,10 @@ pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, Stri
         let (Some(name), Some(method)) = (name, method_of(method)) else {
             return Err(bad("unreachable skip"));
         };
+        // Only a usable entry is checked: an encrypted stored one has `csize = size + 12`.
+        if method == Method::Stored && csize != size {
+            return Err(bad("stored member with two sizes"));
+        }
         dir.members.push(CdEntry {
             name: name.to_string(),
             method,

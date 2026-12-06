@@ -169,13 +169,15 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
      start disk of 0, no `0xFFFFFFFF` size or offset, its fixed part, name, extra field and
      comment inside the directory, and no byte after the last. Every entry, skipped or not, must
      end before the directory: `offset + 30 + name length + csize ≤ cd_offset` (checked; the
-     local extra field is checked by the local header read). A stored entry whose two sizes
-     differ is an error.
+     local extra field is checked by the local header read). A stored entry that no skip below
+     takes and whose two sizes differ is an error (a skipped one is not checked: a ZipCrypto
+     stored entry has `csize = size + 12`).
    - **Skips**, each counted once under the first reason in this order (the source's header
      line will show the counts): a directory (name ending `/`); encrypted (general-purpose bit
      0, 6 or 13); a data descriptor (bit 3); a method other than 0 and 8; a name the row form
      refuses (item 2: not UTF-8, not 1 to 255 bytes of printable ASCII, `;`, `#`, a leading
-     `/`, a `..` segment). Other flags (bits 1, 2 and 11 in GovDocs1 and SafeDocs) are allowed.
+     `/`, a `..` segment); an empty file (size 0, stored or deflated: a row needs `size ≥ 1`).
+     Other flags (bits 1, 2 and 11 in GovDocs1 and SafeDocs) are allowed.
    - **Local header** (`member`): the caller reads `local_header_len` = 30 + the name's length
      at the entry's offset (the extra field's length is read from the header, its bytes never:
      about 70 bytes a member, not up to 131 100). The signature, flags, method, CRC-32, both
@@ -262,10 +264,10 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   allocate more than the slices it is given plus the member list, or name a range outside the
   bytes before the central directory; an archive it can't read without guessing (several end
   records, zip64, multi-disk, a short tail, entries that disagree) is refused, never repaired.
-  Self-check: 29 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
+  Self-check: 30 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
   the candidate count, the locator, each disk number, the counts, each sentinel, the size cap,
   the end-at-record check, the tail length, the entry bounds, each skip flag, each local field,
-  the extra length in `data`, the empty stream) each fail a test.
+  the extra length in `data`, the empty stream, the empty-file skip) each fail a test.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
 - **CONSTITUTION 8–11:** no third-party crate of its own: `std` plus the workspace's
@@ -356,9 +358,11 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   shorter, the offset one lower) and `0xFFFE` entries accepted; a directory of exactly 2 MiB
   accepted and 2 MiB + 1 refused; the wrong slice length, more and fewer entries than stated,
   an entry cut in its fixed part, name or comment, a bad signature; each entry sentinel, a start
-  disk of 1, a stored entry with two sizes; a member ending exactly at the directory accepted and
+  disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry
+  (`csize = size + 12`) and a data-descriptor one with two sizes skipped, not refused; a member ending exactly at the directory accepted and
   one byte past refused (by offset and by `csize`); every skip reason with its precedence
   (a directory that is encrypted, an encrypted entry with a data descriptor), methods 1, 9 and
-  12, eight refused names, a 255-byte name and allowed flags kept; each local field that must
+  12, eight refused names, empty stored and deflated files, a 255-byte name, a 1-byte file and
+  allowed flags kept; each local field that must
   match, a header cut in its fixed part or its name, a local extra field pushing the data past
   the directory (by one byte, and `0xFFFF`), the read length, an empty compressed stream.
