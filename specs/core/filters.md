@@ -75,10 +75,10 @@ Real files break these encodings (a missing EOD marker, a leading `<~`, a RunLen
 short, a `/DecodeParms` array of the wrong length, an abbreviated filter name). Each lenient
 reading is a tolerance (P11), which P14 (ADR 0025) admits only as an exact pattern measured
 against qpdf and mutool over its whole neighborhood, with a committed script and table. This
-part ships none: every such input is `Malformed`, and the measurement is filed as its own issue
-(linked from PR #984). Refusing is safe meanwhile, since nothing on the open path decodes yet. Issue
-#572's text asked for `<~` to be read leniently; it is refused here for that reason (ADR 0025;
-the same choice as PR #947's lesson, ops/lessons/engine.md).
+part ships none: every such input is `Malformed`, and the measurement is #985. Refusing is
+safe meanwhile, since nothing on the open path decodes yet. Issue #572's text asked for `<~` to
+be read leniently; it is refused here for that reason (ADR 0025; the same choice as PR #947's
+lesson, ops/lessons/engine.md).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -168,7 +168,8 @@ pipeline (not yet).
   - Filters run in reverse order: `stages_run_in_order_and_each_output_is_charged` runs both
     orders and gets different, pinned outputs.
   - The image stop returning only the image filter, or dropping parameters: the test compares
-    `rest` with the chain's tail, parameters included, for all four image filters.
+    `rest` with the chain's tail after an ASCIIHexDecode stage (DCTDecode with parameters, then
+    FlateDecode), and with the whole chain for each of the four image filters first.
   - A memory refusal swallowed: `a_refused_allocation_is_the_memory_limit_after_the_charge`
     installs a gauge that refuses every charge and expects `LimitExceeded("memory")`.
 - **Near misses:** each refusal row has an accepted neighbor that differs in the place the rule
@@ -183,8 +184,8 @@ pipeline (not yet).
 None (no UI).
 
 ## Platforms
-Same on every platform; the crate has no platform code and builds for wasm32 (the document
-budget is `u64`, compared through `u64::try_from`).
+Same on every platform; the crate has no platform code (the document budget is `u64`, as
+`Limits` has it, and a count is converted with `u64::try_from`).
 
 ## Performance
 Two linear passes per stage plus one zero-fill of the output; no reallocation. Not measured
