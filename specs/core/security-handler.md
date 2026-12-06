@@ -181,8 +181,8 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      reference inside a resolved object, another generation of an exempt number, a free or
      missing number) is `LOCKED`, `Unsupported("an encrypted document's object before its
      handler is attached")`. `encryption()` is the dictionary as written, references left in it.
-     Nothing else of the document is reachable: the type has no `trailer()`, no other resolve
-     and no byte accessor; `recovery()` reports the open's kinds.
+     No other method reads the document: the type has no `trailer()` and no other resolve;
+     `recovery()` reports the open's kinds.
 9. **The seam** (point 7). `EncryptedDocument::attach(decryptor)` returns the `XrefDocument`,
    which from then on passes every indirect object it parses, with its reference, to
    `Decryptor::decrypt_object` before caching it, the encryption dictionary and the objects
@@ -341,8 +341,8 @@ The encrypted open (items 8 and 9): `crates/jpdf-syntax/src/encrypted_tests.rs`
 `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` in
 `crates/jpdf-syntax/tests/encrypt_trailers.rs`.
 
-Unlocking: `crates/jpdf-crypt/src/tests.rs`, unit tests with `jpdf_backends::OwnCrypto` behind a counting
-wrapper:
+Unlocking: `crates/jpdf-crypt/src/tests.rs`, unit tests with `jpdf_backends::OwnCrypto` behind
+a counting wrapper:
 - `qpdf_vectors_unlock_with_the_user_and_the_owner_password`: 9 qpdf-made files (CONSTITUTION
   18: only their dictionary values, `/ID` and qpdf's `--show-encryption-key` output are
   committed) and 4 dictionaries the Python implementation computed, 25 password cases and the
