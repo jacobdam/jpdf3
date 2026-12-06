@@ -38,16 +38,35 @@ After validation every command except `info` exits **3** (not implemented) witho
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
-- an unencrypted document: each trailer of the `/Prev` chain is checked once its section has
-  parsed and passed the overlap check, and an `/Encrypt` entry in any of them, not only the
-  newest, is `not implemented: encrypted documents` (exit 3). An error met first (a limit, a
-  malformed section, a section that overlaps an earlier one) is reported instead. An update's trailer without `/Encrypt` can't show
-  that the older revisions' objects are not encrypted, so it doesn't make the file
-  unencrypted (#559 item 15; docs/adr/0022-standard-security-handler-boundary.md point 5 reads
-  it the same way: an update trailer without it takes the older one). `/Encrypt null` is no
-  entry (§7.3.7, #558), as ADR 0021 and ADR 0022 read it: in a file with one trailer it is an
-  unencrypted document, but an update's `/Encrypt null` doesn't clear an older trailer's
-  non-null `/Encrypt` (A null value is no entry, below);
+- an unencrypted document: the trailers of the `/Prev` chain are checked newest first, each
+  once its section has parsed and passed the overlap check, and the newest one with an
+  `/Encrypt` key decides (#861, the owner's ruling on #842, option 1;
+  docs/adr/0022-standard-security-handler-boundary.md point 5). A non-null value there, or a
+  duplicate `/Encrypt` key (the first entry wins, #739, so `/Encrypt null /Encrypt null` is
+  not a lone null), is `not implemented: encrypted documents` (exit 3). A lone
+  `/Encrypt null` there, when the newest trailer of the chain has exactly one `/Root` key and
+  its value is a reference, makes the document unencrypted: older trailers'
+  `/Encrypt` are not read, and the older revisions' objects are read as they are written,
+  undecrypted. This is a lenient read that follows qpdf, mutool and pdfinfo (CONSTITUTION 17).
+  The `/Root` gate is jpdf's; the measured case behind it is the newest trailer's
+  `/Root 1 0 R`, where all three open the file unencrypted whenever the newest trailer with an
+  `/Encrypt` key holds a lone null, a middle update under newer trailers without the key
+  included. The engine table under Security, not this paragraph, is the account of how each
+  engine reads every other shape. It departs from §7.3.7, by which a null is no entry.
+  Without that `/Root` a lone null is no entry, as §7.3.7 says, and decides nothing. For a
+  newest `/Root` that is absent, null, `/Root 1 0 R /Root null` or a value of another type
+  than a reference or a dictionary, the engines split (qpdf and mutool find no `/Root`, and
+  pdfinfo reads an older `/Encrypt`); for a direct catalog dictionary qpdf and mutool open
+  the file unencrypted and pdfinfo reads the older `/Encrypt`. For `/Root null /Root 1 0 R`
+  the engines keep the last entry and read it as `/Root 1 0 R`, but the null decides only
+  with exactly one `/Root` key, whichever reference the trailer lookup then keeps (the first,
+  #78): a refusal on the safe side. A trailer without the key leaves the answer to the older
+  trailers: an update's trailer without `/Encrypt` can't show that the older revisions'
+  objects are not encrypted, so it doesn't make the file unencrypted (#559 item 15; ADR 0022
+  point 5 reads it the same way), though with its own `/Root` reference the three engines
+  open it unencrypted (#869). An error met first (a limit, a malformed section, a section
+  that overlaps an earlier one) is reported instead, and the sections older than a deciding
+  `/Encrypt null` are still read and checked the same way;
 - a catalog `/Pages` node whose `/Kids` are all distinct `/Page` leaves (§7.7.3). A
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
   kids found wins; a missing or non-integer `/Count` is ignored the same way.
@@ -103,15 +122,19 @@ Lenient reads (CONSTITUTION 17, #78; audit 0001):
   is not an array`, and `/Encrypt null /Encrypt null` still `encrypted documents`). qpdf, mutool and pdfinfo keep the last value instead (#739).
   Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
   which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
-  null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`. In a file with one
+  null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`; the `/Encrypt` check also
+  looks for the key itself, to tell a trailer without it from one whose value is a lone null. In a file with one
   trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2), as is `/Prev null /Prev null`. Every trailer in the `/Prev` chain is checked, so an update's
-  `/Encrypt null` doesn't clear an older trailer's non-null `/Encrypt`: that file is still
-  exit 3, though the three engines open it as unencrypted (ADR 0022 point 5 reads the newest
-  non-null `/Encrypt` once encryption is read). An indirect `/Encrypt` is not resolved: any
+  integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
+  trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
+  unencrypted document (#861; exit 3 before it), as the three engines open it; without that
+  `/Root`, it is still exit 3. A middle update's lone null, under newer trailers without
+  `/Encrypt`, decides the same way. A newest `/Encrypt 9 0 R` over an older
+  `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt` key in the trailer that
+  decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
   open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). They are built so
@@ -168,7 +191,7 @@ Not applicable (read-only).
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
 | `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |
-| unsupported structure (xref stream, `/Encrypt` in a trailer of the chain read without an earlier error, nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
+| unsupported structure (xref stream, a non-null `/Encrypt` or a duplicate `/Encrypt` key in the trailer that decides, read without an earlier error: the newest with the key, or an older one when a lone null decides nothing (Behavior); nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
 
 Every failure prints exactly one line (#557), followed by the memory report only when
@@ -381,6 +404,59 @@ Self-check (#77):
   first entry still wins; `null_first_duplicate_reads_as_before` has one null-first row per
   caller, and the `/Prev`-offset classification has one in
   `only_an_xref_stream_object_at_prev_is_unsupported`.
+  #861: what an update's `/Encrypt null` lets through is what the three reference engines
+  read too: the older revisions' objects as they are written, so an older revision that a
+  producer did encrypt reads as ciphertext, never as decrypted text, and no password is asked.
+  Nothing is decrypted and no key is derived, so no secret is involved (ADR 0022 point 3).
+  These fail a test (checked by hand mutants): never setting the decision (the code before
+  #861), checking every trailer again after it, matching any key that starts with `Encrypt`,
+  and treating any trailer as having the key (`newest_trailer_with_encrypt_decides`); deciding
+  without the `/Root` check, deciding on the first `/Root` entry of a duplicate key, and
+  deciding in an older trailer (that test and `trailer_encrypt_reading_matches_the_engine_table`;
+  the first also `null_values_in_update_trailers`). The check adds no allocation and at most
+  three linear scans over a trailer's entries (the key, its value, `/Root`); the older
+  sections are still parsed, so every limit and the overlap check apply to them as before
+  (after a deciding null: the section and entry limits at 2 and 1, and an overlapping older
+  section, in `newest_trailer_with_encrypt_decides`).
+  The engine table: crates/jpdf-syntax/tests/engines/encrypt_trailers.py writes
+  `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
+  2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
+  document opened encrypted with the empty password, and the script stops unless they read
+  three control files right (a plain file, one no password opens, one encrypted with the
+  empty user password), both in a directory named after the diagnostic lines and in one whose
+  path is over 255 bytes long. mutool runs from the file's directory with its base name, since
+  mutool 1.28.6 cuts its diagnostic line at 255 bytes (S5.1 of PR #870). One row per file:
+  two-revision files for each pair of 14 `/Encrypt` shapes (absent, a lone null, a reference
+  to a `/Standard` dictionary no password opens, a reference to a missing object, a boolean,
+  an integer, a real, a string, a name, an array, a dictionary, and three duplicate-key
+  forms) in the older trailer and the update, times 13 shapes of the update's `/Root` (the
+  catalog reference `1 0 R`, absent, null, the key twice in each order, a second reference
+  `2 0 R`, the catalog as a direct dictionary, and a boolean, an integer, a real, a string, a
+  name and an array), 2548 files; and three-revision files with a middle update (its own
+  `/Root` reference) for the first three shapes in each trailer, times the 13 `/Root`
+  shapes, 351 files.
+  `trailer_encrypt_reading_matches_the_engine_table` (crates/jpdf-syntax/tests/encrypt_trailers.rs)
+  builds the same files (the table's `fnv` column, FNV-1a of the file, ties them), checks
+  that the table holds exactly the expected set of combinations, once each, and checks the reader against the table: no file it
+  opens is read as encrypted by any engine, and every file it refuses is exit 3. Two
+  revisions with the update's `/Root 1 0 R`: it opens every file all three engines
+  open unencrypted and no other, except the refusals listed in the test, each with its
+  reason (an update without `/Encrypt` over an older one, #869; an update whose `/Encrypt` is
+  a reference to a missing object, not resolved, above; an update with
+  `/Encrypt null /Encrypt null` or `/Encrypt 9 0 R /Encrypt null`, where the engines keep the
+  last entry and the reader the first, #739). Two revisions with any other `/Root`: with an
+  older real `/Encrypt` and the update's lone null, the engines split (or, for `2 0 R`, all
+  three fail), except `/Root null /Root 1 0 R`, which they read as `/Root 1 0 R` and the
+  reader refuses (#739). Three revisions with the newest `/Root 1 0 R`: it opens exactly the
+  files all three engines open unencrypted, except the four listed (#869). Every other row is
+  pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
+  reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
+  or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
+  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a
+  lone null, taking `/Root` from the first reference it finds (#78). The counts are pinned as a
+  second check (16 and 60 in two revisions, 116 in three). Here "opens" is the cross-reference
+  read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
+  catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
@@ -528,9 +604,17 @@ holds at most one uncached parsed object.
   is refused),
   `prev_that_is_not_an_offset_is_malformed` (a string, a real, a name, an array, a dictionary,
   `true`, `false` and a reference, plus a negative `/Prev`; `/Prev null` is no entry since #558),
-  `encrypt_in_an_older_trailer_is_unsupported` (`/Encrypt` in the older and in the newer of two
-  trailers, in each position of three alone, and the same chains without it; an older
-  `/Encrypt` trailer whose string encloses the newer section is the overlap error);
+  `newest_trailer_with_encrypt_decides` (`/Encrypt` in the older and in the newer of two
+  trailers, a newer `/Encrypt` over an older null and a newer null over an older `/Encrypt`;
+  three-trailer chains with each trailer absent, a lone null, a reference, a duplicate key or
+  another key's null; a middle null under a newest trailer without `/Encrypt`, with and
+  without the newest trailer's `/Root 1 0 R`; a newer null
+  whose trailer's `/Root` is absent, null, a string, an integer or a duplicate key in either
+  order; an older trailer's malformed `/Prev` after a newer null; the section and entry
+  limits at 2 and 1 after a newer null; an older `/Encrypt` trailer whose string encloses the
+  newer section is the overlap error, with and without a newer deciding null);
+  `crates/jpdf-syntax/tests/encrypt_trailers.rs` `trailer_encrypt_reading_matches_the_engine_table`
+  (the 1338 files of the engine table, Security);
   `tools/jpdf-cli/tests/cli.rs` `engine_errors_map_to_their_exit_codes` (`/Encrypt`, a nested
   page tree and a cross-reference stream (a complete one-page file whose only section is a
   cross-reference stream with `/Root`, `/Size`, `/W` and an entry for each object) exit 3, the nesting depth limit and a kid with `/Type /Foo` exit 2, each with its
