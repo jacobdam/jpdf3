@@ -40,13 +40,10 @@ Each way into a numbered milestone is held by its own record, and only those:
    or step, never a `Pulled from Ops:` marker, and the issue goes back to `Ops` once nothing
    needs it.
 2. **An owner pick** (term 4): held by the owner's newest statement about the issue's milestone
-   (ADR 0019 clause 3, P9), never by a marker.
+   (ADR 0019 clause 3, P9), never by a `Pulled from Ops:` marker.
 3. **An audit's or a retro's ask** (term 6): held by the tagged `jacobdam` comment whose first
    line is `🤖 jpdf-agent Pulled from Ops: <Mn> (<the ask and its reason>)`, until the issue
    closes or a newer owner statement moves it.
-
-A `Pulled from Ops:` comment that names no audit or retro ask holds nothing (as planner.md step 2
-already says for those from before ADR 0027).
 
 ## Enforcement
 1. **types:** none; the rule is about GitHub comments a session writes.
