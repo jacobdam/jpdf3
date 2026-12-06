@@ -12,4 +12,8 @@ workspace = true
 
 [dependencies]
 jpdf-arlington = { path = "../arlington" }
+# The `Inflate` trait and its miniz_oxide adapter, for deflated archive members (ADR 0023
+# item 2; CONSTITUTION 11: the third-party crate only through the adapter).
+jpdf-backends = { path = "../../crates/jpdf-backends" }
 jpdf-fsio = { path = "../fsio" }
+jpdf-traits = { path = "../../crates/jpdf-traits" }

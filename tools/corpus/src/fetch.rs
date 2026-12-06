@@ -1,13 +1,16 @@
 //! `fetch`: download a tier with hash checks (specs/tooling/corpus.md, item 6).
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::manifest::{Entry, encode_url};
+use jpdf_backends::MinizFlate;
+use jpdf_traits::{BackendError, DecodeLimits, DecodeStatus, FlateFormat, Inflate};
+
+use crate::manifest::{Entry, Member, Method};
 use crate::sha1::{Sha1, hex};
 
 /// Attempts per file.
@@ -198,6 +201,14 @@ fn verify(path: &Path, e: &Entry) -> Result<(), VerifyError> {
 /// Distinguishes `.part` files of concurrent runs and of calls within one run.
 static PART_SEQ: AtomicUsize = AtomicUsize::new(0);
 
+/// Why one download attempt failed.
+enum Fail {
+    /// Not evidence about the bytes: retried.
+    Download(String),
+    /// Wrong bytes (size, hash, a broken deflate stream): never retried.
+    Integrity(String),
+}
+
 fn fetch_one(e: &Entry, dir: &Path, opts: &Options) -> Outcome {
     let dst = dir.join(format!("{}.pdf", e.blob));
     if verify(&dst, e).is_ok() {
@@ -213,14 +224,17 @@ fn fetch_one(e: &Entry, dir: &Path, opts: &Options) -> Outcome {
             delay = delay.saturating_mul(2);
         }
         let _ = std::fs::remove_file(&part);
-        match run_curl(opts, e, &part) {
+        let got = match &e.member {
+            None => download_file(opts, e, &part),
+            Some(m) => download_member(opts, e, m, &part),
+        };
+        match got {
             Ok(()) => {}
-            // 63: the server sent more than the manifest size.
-            Err((Some(63), m)) => {
+            Err(Fail::Integrity(m)) => {
                 let _ = std::fs::remove_file(&part);
                 return Outcome::Integrity(m);
             }
-            Err((_, m)) => {
+            Err(Fail::Download(m)) => {
                 last = m;
                 continue;
             }
@@ -247,46 +261,149 @@ fn fetch_one(e: &Entry, dir: &Path, opts: &Options) -> Outcome {
     Outcome::Failed(last)
 }
 
-/// Runs curl with the body on stdout and copies at most `size + 1` bytes of it into `part`,
-/// which must not exist yet (`create_new`, so a planted file or symlink is never written
-/// through). curl < 8.4 doesn't enforce `--max-filesize` without a Content-Length; the cap
-/// here does. On overflow curl is killed and the result is curl's exit 63 (integrity).
-/// Redirects fail (`--max-redirs 0`, curl exit 47): no source host redirects, and a
-/// redirect target's host was never checked.
-fn run_curl(opts: &Options, e: &Entry, part: &Path) -> Result<(), (Option<i32>, String)> {
-    let mut file = std::fs::OpenOptions::new()
+/// Creates `part`, which must not exist yet (`create_new`, so a planted file or symlink is
+/// never written through).
+fn create_part(part: &Path) -> Result<std::fs::File, Fail> {
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(part)
-        .map_err(|x| (None, format!("creating {}: {x}", part.display())))?;
-    let mut child = Command::new(&opts.curl)
-        // `-q` must come first: it stops curl from reading a .curlrc.
-        .args([
-            "-q",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-redirs",
-            "0",
-            "--connect-timeout",
-            "30",
-            "--max-time",
-            "300",
-            "--max-filesize",
-        ])
-        .arg(e.size.to_string())
+        .map_err(|x| Fail::Download(format!("creating {}: {x}", part.display())))
+}
+
+/// A git row: the body goes straight into `part`, at most `size + 1` bytes.
+fn download_file(opts: &Options, e: &Entry, part: &Path) -> Result<(), Fail> {
+    let mut file = create_part(part)?;
+    let req = Request {
+        url: e.fetch_url(),
+        expected: e.size,
+        what: "size",
+        range: None,
+    };
+    run_curl(opts, &req, &mut file).map(drop)
+}
+
+/// An archive row (ADR 0023 item 2): one ranged request for the member's `csize` compressed
+/// bytes (at most `csize + 1` held in memory), decoded by [`decode_member`], then written to
+/// `part`. No zip structure is parsed.
+fn download_member(opts: &Options, e: &Entry, m: &Member, part: &Path) -> Result<(), Fail> {
+    let req = Request {
+        url: e.fetch_url(),
+        expected: m.csize,
+        what: "compressed size",
+        range: Some(m.range()),
+    };
+    let mut body = Vec::new();
+    run_curl(opts, &req, &mut body)?;
+    let bytes = decode_member(&MinizFlate, e, m, body).map_err(Fail::Integrity)?;
+    let mut file = create_part(part)?;
+    file.write_all(&bytes)
+        .map_err(|x| Fail::Download(format!("writing {}: {x}", part.display())))
+}
+
+/// Turns an archive member's compressed bytes into the file (ADR 0023 item 2), or says why
+/// they are wrong (an integrity failure): the body must be exactly `csize` bytes; a stored
+/// member must have `csize = size`; a deflated one goes through `inflate` as a raw stream
+/// capped at `size` bytes, must end (not truncated) and give exactly `size` bytes. The blob id
+/// is checked afterwards, as for any row.
+pub fn decode_member(
+    inflate: &dyn Inflate,
+    e: &Entry,
+    m: &Member,
+    body: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    let got = u64::try_from(body.len()).unwrap_or(u64::MAX);
+    if got != m.csize {
+        return Err(format!("compressed size is {got}, expected {}", m.csize));
+    }
+    match m.method {
+        Method::Stored if m.csize == e.size => Ok(body),
+        Method::Stored => Err(format!(
+            "stored member has compressed size {} but size {}",
+            m.csize, e.size
+        )),
+        Method::Deflate => {
+            // ≤ 16 MiB (the parser's bound), so it fits `usize`; if not, nothing is decoded.
+            let cap = usize::try_from(e.size)
+                .map_err(|_| format!("size {} does not fit in memory", e.size))?;
+            let limits = DecodeLimits {
+                max_output_bytes: cap,
+                ..DecodeLimits::default()
+            };
+            let out = inflate
+                .inflate(&body, FlateFormat::Raw, &limits)
+                .map_err(|x| match x {
+                    BackendError::LimitExceeded("output") => {
+                        format!("inflated size is more than {}, expected {}", e.size, e.size)
+                    }
+                    other => format!("inflate: {other}"),
+                })?;
+            let len = out.value.len();
+            if out.status != DecodeStatus::Complete {
+                return Err(format!(
+                    "deflate stream is truncated (inflated {len} bytes, expected {})",
+                    e.size
+                ));
+            }
+            if u64::try_from(len).ok() != Some(e.size) {
+                return Err(format!("inflated size is {len}, expected {}", e.size));
+            }
+            Ok(out.value)
+        }
+    }
+}
+
+/// One curl run.
+struct Request {
+    /// The encoded URL (no fragment).
+    url: String,
+    /// Bytes the body must have: `--max-filesize`, and the copy cap is one more.
+    expected: u64,
+    /// What `expected` measures, for the overflow message.
+    what: &'static str,
+    /// `--range` for an archive member.
+    range: Option<String>,
+}
+
+/// Runs curl with the body on stdout and copies at most `expected + 1` bytes of it into
+/// `sink`. curl < 8.4 doesn't enforce `--max-filesize` without a Content-Length; the cap here
+/// does. On overflow curl is killed and the result is an integrity failure, like curl's own
+/// exit 63; a server that ignores `--range` and sends the whole archive is cut there too.
+/// Redirects fail (`--max-redirs 0`, curl exit 47): no source host redirects, and a redirect
+/// target's host was never checked. Returns the bytes copied.
+fn run_curl(opts: &Options, req: &Request, sink: &mut impl Write) -> Result<u64, Fail> {
+    let mut cmd = Command::new(&opts.curl);
+    // `-q` must come first: it stops curl from reading a .curlrc.
+    cmd.args([
+        "-q",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-redirs",
+        "0",
+        "--connect-timeout",
+        "30",
+        "--max-time",
+        "300",
+        "--max-filesize",
+    ])
+    .arg(req.expected.to_string());
+    if let Some(range) = &req.range {
+        cmd.arg("--range").arg(range);
+    }
+    let mut child = cmd
         .arg("--url")
-        .arg(encode_url(&e.url))
+        .arg(&req.url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|x| (None, format!("cannot run {}: {x}", opts.curl.display())))?;
+        .map_err(|x| Fail::Download(format!("cannot run {}: {x}", opts.curl.display())))?;
     let stderr = child.stderr.take().map(|pipe| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -297,39 +414,114 @@ fn run_curl(opts: &Options, e: &Entry, part: &Path) -> Result<(), (Option<i32>, 
             buf
         })
     });
-    let cap = e.size.saturating_add(1);
+    let cap = req.expected.saturating_add(1);
     let copied = match child.stdout.take() {
-        Some(out) => std::io::copy(&mut out.take(cap), &mut file),
+        Some(out) => std::io::copy(&mut out.take(cap), sink),
         None => Ok(0),
     };
     let overflow = matches!(copied, Ok(n) if n >= cap);
     if overflow {
-        // More than the manifest size: stop curl instead of draining the rest.
+        // More than expected: stop curl instead of draining the rest.
         let _ = child.kill();
     }
     let status = child.wait();
     let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
     if overflow {
-        // Reported like curl's own exit 63 (an integrity failure, no retry), with the count
-        // of bytes that reached `part`.
+        // Reported like curl's own exit 63, with the count of bytes that reached the sink.
         let copied = copied.unwrap_or(0);
-        return Err((
-            Some(63),
-            format!(
-                "size is more than {}, expected {} (stopped after {copied} bytes)",
-                e.size, e.size
-            ),
-        ));
+        return Err(Fail::Integrity(format!(
+            "{} is more than {}, expected {} (stopped after {copied} bytes)",
+            req.what, req.expected, req.expected
+        )));
     }
-    let status = status.map_err(|x| (None, format!("curl: {x}")))?;
+    let status = status.map_err(|x| Fail::Download(format!("curl: {x}")))?;
     if !status.success() {
         let code = status.code();
         let mut msg = String::from_utf8_lossy(&stderr).trim().to_string();
         msg.truncate(msg.floor_char_boundary(300));
-        return Err((code, format!("curl exit {code:?}: {msg}")));
+        let msg = format!("curl exit {code:?}: {msg}");
+        // 63: the server announced more than `expected` (`--max-filesize`).
+        return Err(if code == Some(63) {
+            Fail::Integrity(msg)
+        } else {
+            Fail::Download(msg)
+        });
     }
-    match copied {
-        Ok(_) => Ok(()),
-        Err(x) => Err((None, format!("writing {}: {x}", part.display()))),
+    copied.map_err(|x| Fail::Download(format!("writing the download: {x}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jpdf_traits::{CompressionLevel, Deflate};
+
+    fn raw_deflate(bytes: &[u8]) -> Vec<u8> {
+        let limits = DecodeLimits::default();
+        MinizFlate
+            .deflate(bytes, FlateFormat::Raw, CompressionLevel::Default, &limits)
+            .unwrap()
+    }
+
+    fn entry(size: u64, csize: u64, method: Method) -> (Entry, Member) {
+        let m = Member {
+            name: "a.pdf".into(),
+            data: 30,
+            csize,
+            method,
+        };
+        let e = Entry {
+            blob: String::new(),
+            size,
+            url: String::new(),
+            member: Some(m.clone()),
+        };
+        (e, m)
+    }
+
+    fn decode(size: u64, csize: u64, method: Method, body: &[u8]) -> Result<Vec<u8>, String> {
+        let (e, m) = entry(size, csize, method);
+        decode_member(&MinizFlate, &e, &m, body.to_vec())
+    }
+
+    #[test]
+    fn stored_members() {
+        assert_eq!(decode(3, 3, Method::Stored, b"abc").unwrap(), b"abc");
+        let m = decode(4, 3, Method::Stored, b"abc").unwrap_err();
+        assert_eq!(m, "stored member has compressed size 3 but size 4");
+        let m = decode(3, 4, Method::Stored, b"abc").unwrap_err();
+        assert_eq!(m, "compressed size is 3, expected 4");
+    }
+
+    #[test]
+    fn deflated_members() {
+        let file = b"%PDF-1.7 deflated member, deflated member, deflated member".repeat(9);
+        let z = raw_deflate(&file);
+        let (size, csize) = (file.len() as u64, z.len() as u64);
+        assert_eq!(decode(size, csize, Method::Deflate, &z).unwrap(), file);
+        // The body must be exactly `csize` bytes.
+        let m = decode(size, csize + 1, Method::Deflate, &z).unwrap_err();
+        assert_eq!(
+            m,
+            format!("compressed size is {csize}, expected {}", csize + 1)
+        );
+        // One byte more output than `size`: the cap stops it.
+        let m = decode(size - 1, csize, Method::Deflate, &z).unwrap_err();
+        let want = format!(
+            "inflated size is more than {}, expected {}",
+            size - 1,
+            size - 1
+        );
+        assert_eq!(m, want);
+        // A stream that ends early: truncated, even when its output is the right length.
+        let cut = z.get(..z.len() - 1).unwrap();
+        let m = decode(size, csize - 1, Method::Deflate, cut).unwrap_err();
+        assert!(m.starts_with("deflate stream is truncated"), "{m}");
+        // A complete stream with less output than `size`.
+        let short = raw_deflate(b"%PDF");
+        let m = decode(5, short.len() as u64, Method::Deflate, &short).unwrap_err();
+        assert_eq!(m, "inflated size is 4, expected 5");
+        // Not deflate at all (block type 3 is reserved).
+        let m = decode(5, 1, Method::Deflate, &[0x07]).unwrap_err();
+        assert!(m.starts_with("inflate: malformed input"), "{m}");
     }
 }

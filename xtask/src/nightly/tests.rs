@@ -932,6 +932,7 @@ fn only_verified_files_become_runnable_jobs() {
         blob: jpdf_corpus::sha1::git_blob_id(bytes),
         size: u64::try_from(bytes.len()).unwrap(),
         url: "https://raw.githubusercontent.com/o/r/c/x.pdf".into(),
+        member: None,
     };
     let (good, stale, absent) = (
         entry(b"%PDF good"),

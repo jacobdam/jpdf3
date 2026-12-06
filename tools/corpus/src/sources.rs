@@ -24,8 +24,12 @@ impl Source {
     }
 }
 
-/// Hosts a manifest URL may name (item 4).
+/// Hosts a git row's URL may name (item 4).
 pub const ALLOWED_HOSTS: [&str; 2] = ["raw.githubusercontent.com", "gitlab.freedesktop.org"];
+
+/// Hosts of archive-member rows (item 4, ADR 0023 item 4). A row on one of these must carry
+/// the `#zip=` fragment, and only a row on one of these is read as an archive row.
+pub const ARCHIVE_HOSTS: [&str; 1] = ["digitalcorpora.s3.amazonaws.com"];
 
 /// Largest file `build` takes into the regress tier.
 pub const MAX_BUILD_FILE: u64 = 16 << 20;
