@@ -20,11 +20,14 @@
 //!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null (taking `/Root`
 //!   from the first reference it finds, #78), since without one `/Root` reference a lone null
 //!   decides nothing;
-//! - the set of combinations and the counts of files opened are pinned, as a second check.
+//! - the set of combinations and the counts of files opened are pinned, as a second check;
+//! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
+//!   opens it; otherwise the answer the newest trailer's `/Encrypt` shape gives (an encrypted
+//!   document, or a refusal), with the count of each pinned.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Limits, SyntaxError, XrefDocument};
+use jpdf_syntax::{Dict, Limits, ObjRef, Opened, SyntaxError, XrefDocument};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -159,12 +162,77 @@ fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
     data
 }
 
+/// #720: `open` reads a row as `parse` does: plain exactly when `parse` opens it. Where `parse`
+/// refuses it, the newest trailer's `/Encrypt` shape `new` decides the answer row by row (S1.7
+/// of PR #947): `ref` is object 9 and `dict` the direct `<< >>`, each with the row's `/ID`;
+/// another value is not a dictionary; a duplicate key is refused; and with no value there
+/// (`absent`, or a `null` that decides nothing) the older trailer's is refused (#869), or its
+/// duplicate key, checked first, when an older shape (`olds`) has one.
+fn open_agrees_with_parse(
+    data: &[u8],
+    parsed: &Result<(), SyntaxError>,
+    (olds, new): (&[&str], &str),
+    at: &str,
+) -> Result<&'static str, String> {
+    let opened = XrefDocument::open(data, &Limits::default());
+    let got = match (&opened, parsed) {
+        (Ok(Opened::Plain(_)), Ok(())) => return Ok("plain"),
+        (_, Ok(())) => return Err(format!("{at}: open {opened:?}, parse opens it")),
+        (Ok(Opened::Plain(_)), Err(_)) => {
+            return Err(format!("{at}: open plain, parse {parsed:?}"));
+        }
+        (Ok(Opened::Encrypted(doc)), Err(_)) => {
+            let hex: String = doc.first_id().iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, "00112233445566778899aabbccddeeff", "{at}");
+            match doc.encryption_ref() {
+                Some(r) => {
+                    let nine = ObjRef {
+                        num: 9,
+                        generation: 0,
+                    };
+                    assert_eq!(r, nine, "{at}");
+                    assert!(doc.encryption().get(b"Filter").is_some(), "{at}");
+                    "object 9"
+                }
+                None => {
+                    assert_eq!(doc.encryption(), &Dict::default(), "{at}");
+                    "direct"
+                }
+            }
+        }
+        (Err(SyntaxError::Malformed { what, .. }), Err(_)) => {
+            assert_eq!(*what, "/Encrypt is not a dictionary", "{at}");
+            "not a dictionary"
+        }
+        (Err(SyntaxError::Unsupported("duplicate /Encrypt key")), Err(_)) => "duplicate",
+        (Err(SyntaxError::Unsupported("/Encrypt only in an older trailer")), Err(_)) => "older",
+        (Err(e), Err(_)) => return Err(format!("{at}: open {e:?}")),
+    };
+    let duplicate = |s: &str| matches!(s, "null-null" | "ref-null" | "null-ref");
+    let want = match new {
+        "ref" => "object 9",
+        "dict" => "direct",
+        "absent" | "null" if got == "duplicate" && olds.iter().any(|s| duplicate(s)) => "duplicate",
+        "absent" | "null" => "older",
+        s if duplicate(s) => "duplicate",
+        _ => "not a dictionary",
+    };
+    if got == want {
+        Ok(got)
+    } else {
+        Err(format!(
+            "{at}: open {got}, the newest trailer's /Encrypt gives {want}"
+        ))
+    }
+}
+
 #[test]
 fn trailer_encrypt_reading_matches_the_engine_table() {
     let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
     let mut keys = BTreeSet::new();
     // The reader's answer (opened or not) for every row, for the per-row checks after the loop.
     let mut answers = BTreeMap::new();
+    let mut open_kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut opened, mut opened_without_root, mut opened_three) = (0, 0, 0);
     for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
         let cols: Vec<&str> = line.split('\t').collect();
@@ -186,6 +254,12 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         assert!(keys.insert((old, mid, new, root_name)), "{at}: twice");
         let engines = [qpdf, mutool, pdfinfo];
         let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        *open_kinds
+            .entry(
+                open_agrees_with_parse(&data, &got, (&[old, mid], new), &at)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            )
+            .or_insert(0) += 1;
         answers.insert((old, mid, new, root_name), got.is_ok());
         if got.is_ok() {
             assert!(
@@ -255,6 +329,22 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         }
     }
     assert_eq!(keys, expected);
+    // How `open` reads the rows (#720), each also checked row by row above, pinned as a second
+    // check: the shapes `ref` and `dict` in the newest trailer are documents, its other values
+    // (`missing-ref` included, whose object is null) are not dictionaries, and a value only in
+    // an older trailer is refused.
+    let kinds: Vec<(&str, usize)> = open_kinds.into_iter().collect();
+    assert_eq!(
+        kinds,
+        [
+            ("direct", 182),
+            ("duplicate", 618),
+            ("not a dictionary", 1274),
+            ("object 9", 299),
+            ("older", 334),
+            ("plain", 192)
+        ]
+    );
     assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
     // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
     // older shape (14), and an update without /Encrypt over an older trailer without it or with

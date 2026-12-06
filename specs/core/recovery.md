@@ -18,10 +18,11 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    chooses between two objects for one reference. Bytes and entries the reader never looks at
    are not tolerances: what follows an object's value (a missing `endobj`), the file header
    (§7.5.2), and the entries no reader reads yet (a page's `/Parent`, `/MediaBox` or
-   `/Resources`, the trailer's `/ID`). A value ISO 32000-2 defines is not one either: a `null`
-   entry is no entry (§7.3.7), an integer with leading zeros or a sign (§7.3.3), an unknown
-   escape in a literal string (§7.3.4.2: the backslash is ignored), an odd final digit of a
-   hexadecimal string (§7.3.4.3), white space and comments between tokens (§7.2.3, §7.2.4).
+   `/Resources`, the trailer's `/ID` of a document without `/Encrypt`). A value ISO 32000-2
+   defines is not one either: a `null` entry is no entry (§7.3.7), an integer with leading
+   zeros or a sign (§7.3.3), an unknown escape in a literal string (§7.3.4.2: the backslash is
+   ignored), an odd final digit of a hexadecimal string (§7.3.4.3), white space and comments
+   between tokens (§7.2.3, §7.2.4).
 2. **The report.** `jpdf_syntax::Recovery` holds the rebuild's cause (`RebuildCause`, the causes
    of ADR 0021 point 2; always `None` until #577) and a `Tolerances` set: one bit per kind of
    the exhaustive enum `Tolerance` (15 kinds, `Tolerance::ALL`), so the report is bounded and

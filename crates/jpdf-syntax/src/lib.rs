@@ -9,6 +9,9 @@
 #[cfg(test)]
 mod boundary_tests;
 mod budget;
+mod encrypted;
+#[cfg(test)]
+mod encrypted_tests;
 mod error;
 mod lexer;
 mod mem;
@@ -22,8 +25,9 @@ pub use budget::{
     MemoryBudget, PAGE_WALK_BYTES, PARSE_OBJECT_BYTES, PROCESS_BUDGET_BYTES, RESERVE_BYTES,
     SPAN_ENTRY_BYTES,
 };
+pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
-pub use xref::XrefDocument;
+pub use xref::{Opened, XrefDocument};
