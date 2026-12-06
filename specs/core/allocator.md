@@ -162,25 +162,24 @@ once, only when asked for.
   not tested). What `--list` prints comes from `Args::listing`, which the table checks, so a
   regression inside it that lists the test under `--ignored` (nextest would then skip it as
   ignored) fails there even when the run is skipped; that `main` writes exactly what it
-  returns for the parsed arguments is reviewer vigilance (P21). The checks print `running 1
-  test` before their first read, so the `-Z` child's empty stdout shows
-  that `main` refused the argument before calling `checks`; that every counter read is reached
-  only through `checks`, after the arguments, is reviewer vigilance (P21). The children run with
-  `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that ran the checks
-  first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the
-  argument reader, table-driven: each argument alone and combined, nextest's four argument lists
-  exactly, filters with and without `--exact`, the listing of each `--list` line, and arguments
-  outside the set (each alone, before and after a taken one, with exactly the error naming it;
-  of two, the first). `cap.rs` keeps libtest (ADR 0032, Requirements on future callers): its
-  exact reads come after its child processes, and no run failed at the load that failed
-  `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
-  jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges
-  nothing and leaves the block); alloc_zeroed up to the cap and one byte past it in two child
-  processes of the same test (at `H`, and at a cap lowered to 64 MiB above the count), each of
-  which must abort with std's message naming the refused size (`SIGABRT` on Unix); `lower_cap`
-  above the cap changes nothing; a cap lowered below the count refuses one byte, lets a shrink
-  pass (a refused shrink would abort) and then passes exactly up to the new cap, for alloc and
-  for realloc. The steps at `H` reserve address space and never write it.
+  returns for the parsed arguments is reviewer vigilance (P21). The checks print `running 1 test`
+  before their first read, so the `-Z` child's empty stdout shows that `main` refused the argument
+  before calling `checks`; that every counter read is reached only through `checks`, after the
+  arguments, is reviewer vigilance (P21). The children run with `JPDF_ALLOC_COUNT_CHILD` set and
+  skip their own self-check, so a `main` that ran the checks first can't spawn without end.
+  `tests/args_table.rs` (libtest, no counter) checks the argument reader, table-driven: each
+  argument alone and combined, nextest's four argument lists exactly, filters with and without
+  `--exact`, the listing of each `--list` line, and arguments outside the set (each alone, before
+  and after a taken one, with exactly the error naming it; of two, the first). `cap.rs` keeps
+  libtest (ADR 0032, Requirements on future callers): its exact reads come after its child
+  processes, and no run failed at the load that failed `count.rs` (0 in 1 500). `cap.rs`: the cap
+  is `H`; the gauge's two values and jpdf-mem's `S` and `S + 1` through it; alloc and realloc at
+  `H` and `H + 1` (a refusal charges nothing and leaves the block); alloc_zeroed up to the cap and
+  one byte past it in two child processes of the same test (at `H`, and at a cap lowered to 64 MiB
+  above the count), each of which must abort with std's message naming the refused size (`SIGABRT`
+  on Unix); `lower_cap` above the cap changes nothing; a cap lowered below the count refuses one
+  byte, lets a shrink pass (a refused shrink would abort) and then passes exactly up to the new
+  cap, for alloc and for realloc. The steps at `H` reserve address space and never write it.
 - `crates/jpdf-alloc/src/safe.rs`: `H` is 1536 MiB.
 - `tools/jpdf-cli/src/mem.rs` unit tests: the cap's clamp and floor, every malformed shape
   (also not UTF-8), the report variable, the cap read first (the report variable unread after

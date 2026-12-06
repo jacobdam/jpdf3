@@ -309,5 +309,6 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   every allocator call in `count.rs`'s checks (setup calls included) is followed by a read of
   both values before the next call, each checked exactly against values from the reads before
   it; no retry of a counter check; `main`'s `--list` writes exactly what `Args::listing` returns
-  for the arguments `main` parsed (#892: a test listed under `--ignored` too is skipped by nextest as ignored).
+  for the arguments `main` parsed (#892: a test listed under `--ignored` too is skipped by
+  nextest as ignored).
 - **Paths:** `crates/jpdf-alloc/tests/`, `specs/core/allocator.md`, `**/Cargo.toml`.
