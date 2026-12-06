@@ -24,7 +24,7 @@
  def _git_root(d):
      """The nearest directory at or above d holding a .git entry (a worktree's file counts), or
      None."""
-@@ -349,6 +352,30 @@
+@@ -349,8 +352,32 @@
              return None
          p = os.path.dirname(p)
      return p
@@ -35,8 +35,8 @@
 +    for s in SECRET_READ:
 +        if _reaches(root, _canon(os.path.join(HOME, s.strip("/")))):
 +            raise Block("reading credentials is not allowed")
-+
-+
+ 
+ 
 +@functools.lru_cache(maxsize=4096)
 +def _corpus_dirs(real, cwd):
 +    """The corpus directories a search from the root real (not canonical) reaches, canonical:
@@ -52,9 +52,11 @@
 +        if _reaches(_canon(real), own):
 +            out.append(own)
 +    return tuple(out)
- 
- 
++
++
  def check_search(tool, ti, cwd):
+     """Grep and Glob (#182). Their search root is the `path` input, for Glob joined with the
+     directories its pattern names before the first wildcard (an absolute or ~ pattern replaces
 @@ -365,16 +392,11 @@
          real = os.path.join(real, os.path.dirname(pat[:m.start()] if m else pat))
      real = os.path.normpath(real)
@@ -74,7 +76,7 @@
              g = str(ti.get("glob") or "").lower()
              if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
                  raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -669,8 +691,521 @@
+@@ -669,8 +691,525 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -109,7 +111,7 @@
 +}
 +SEARCH_PATTERN_OPTS = {"e", "f", "regexp", "file", "match"}  # the pattern given by an option
 +READ_WRAPPERS = {"sudo", "env", "command", "nohup", "time", "nice", "xargs", "exec", "builtin",
-+                 "timeout", "caffeinate", "stdbuf"}
++                 "timeout", "caffeinate", "stdbuf", "noglob", "nocorrect", "-", "repeat"}  # the last 4: zsh
 +FIND_READERS = {"-exec", "-execdir", "-ok", "-okdir"}
 +RG_TEXT_TYPES = {"rust", "py", "js", "ts", "md", "markdown", "toml", "json", "sh", "swift", "yaml",
 +                 "html", "css", "c", "cpp", "go", "java", "kotlin", "ruby", "lua", "xml"}  # no .tsv
@@ -146,8 +148,9 @@
 +    stand-in, so shlex keeps it in its word (#960 R1.2, R1.7): one inside quotes or after a
 +    backslash, and the parentheses of a zsh glob group, `(...)` with no space inside that touches
 +    a word character before or after it (`corpus/(e)*`, `(o)ps/x`; not `$(`, `<(` or `(cd x)`).
-+    It raises ValueError, so the caller splits the coarse way, at `$'...'` quoting and at a `$(`
-+    or backquote inside double quotes, whose quoting it doesn't follow (#960 R2.4).
++    It raises ValueError, so the caller splits the coarse way, at `$'...'` quoting, at a `$(`
++    or backquote inside double quotes, and at a heredoc (`<<`) or a `#` comment, whose quoting
++    it doesn't follow (#960 R2.4, R3.2).
 +    One pass: a group's closing parenthesis is looked for only up to the next space, `(` or
 +    _PUNCT character other than `|` (a group's alternatives: `(c|x)orpus`)."""
 +    out, close, quote, i, n = [], set(), None, 0, len(text)
@@ -165,6 +168,8 @@
 +            out.append(_SHIELD.get(ch, ch) if quote else ch)
 +        elif text.startswith("$'", i):
 +            raise ValueError("ANSI-C quoting: read the coarse way (#960 R2.4)")
++        elif text.startswith("<<", i) or ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
++            raise ValueError("a heredoc or a comment: read the coarse way (#960 R3.2)")
 +        elif ch in "'\"":
 +            quote = ch
 +            out.append(ch)
@@ -188,15 +193,15 @@
 +            out.append(ch)
 +        i += 1
 +    return "".join(out)
-+
-+
+ 
+ 
 +def _simple_commands(cmd):
 +    """A Bash command's simple commands as (words, separator) pairs, shlex's way: quotes removed,
 +    split at ; & | ( ) ` and newlines the shell reads as operators (_shield keeps quoted and
 +    escaped ones, and zsh glob groups, in their words), a redirection and its target dropped;
 +    the separator is the operator after the command (None at the end). A command shlex can't
 +    read (an open quote, as in a heredoc body) is split the coarse way instead: at those
-+    characters, words by whitespace with quotes removed, separators None. Either way every word
++    characters, words by whitespace with quotes removed, each separator kept (&& among them). Either way every word
 +    stays in a list."""
 +    text = cmd.replace("\\\n", "")
 +    try:
@@ -204,9 +209,10 @@
 +        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
 +        toks = list(lex)
 +    except ValueError:
-+        segs = [[w.replace("'", "").replace('"', "") for w in seg.split()]
-+                for seg in re.split(r"[;&|()`\n<>]", text)]
-+        return [(c, None) for c in segs if c]
++        parts = re.split(r"(&&|[;&|()`\n<>])", text)
++        segs = [([w.replace("'", "").replace('"', "") for w in parts[k].split()],
++                 parts[k + 1] if k + 1 < len(parts) else None) for k in range(0, len(parts), 2)]
++        return [(c, sep) for c, sep in segs if c]
 +    out, cur, target = [], [], False
 +    for t in toks:
 +        if t and all(ch in _PUNCT for ch in t):
@@ -267,8 +273,8 @@
 +                len(rest) >= len(rel) and _segments_match(rest[:len(rel)], rel)):
 +            return True
 +    return False
- 
- 
++
++
 +def _inside_corpus(real):
 +    return "/ops/judge/corpus/" in _canon(real) + "/"
 +
@@ -521,7 +527,7 @@
 +    seen = list(active)
 +    for words, sep in cmds:
 +        for w in words:
-+            if re.match(r"CDPATH\+?=", w):
++            if re.match(r"cdpath(\+?=|$)", w, re.I):
 +                raise Block("setting CDPATH changes where cd goes, which the guard can't follow (#960)")
 +            for cwd in active if _GLOB.search(w) else ():
 +                _spend()
@@ -596,7 +602,7 @@
  def check_bash(cmd, cwd):
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -692,6 +1227,12 @@
+@@ -692,6 +1231,15 @@
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
@@ -605,11 +611,14 @@
 +    for view in (inert_c, flat_view(inert_c)):
 +        check_secret_words(view)
 +    if inert_c == c:
-+        check_bash_reads(cmd, cwd)
++        try:
++            check_bash_reads(cmd, cwd)
++        except re.error:  # a glob fnmatch can't compile ([z-a] on Python 3.9): never a pass (#960 R3.1)
++            raise Block("a glob pattern the guard can't read; write it another way (#960)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
      for seg in _SEGMENT_SPLIT.split(cmd):
-@@ -862,6 +1403,8 @@
+@@ -862,6 +1410,8 @@
  
  # ---------------------------------------------------------------- dispatch
  def check(event):
@@ -618,7 +627,7 @@
      tool = event.get("tool_name", "")
      ti = event.get("tool_input") or {}
      cwd = event.get("cwd") or os.getcwd()
-@@ -915,6 +1458,15 @@
+@@ -915,6 +1465,15 @@
  
  
  # ---------------------------------------------------------------- self-test
@@ -634,7 +643,7 @@
  def selftest():
      root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
      R = lambda p: os.path.join(root, p)  # noqa: E731
-@@ -981,8 +1533,8 @@
+@@ -981,8 +1540,8 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),
@@ -645,7 +654,7 @@
          ("Bash", {"command": "echo \"codex is fine\""}, False),
          ("Bash", {"command": "echo a=b codex"}, False),
          ("Bash", {"command": "x=\"a=b codex\""}, False),
-@@ -1190,6 +1742,285 @@
+@@ -1190,6 +1749,312 @@
          ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
@@ -867,6 +876,20 @@
 +        ("Bash", {"command": "eval cd crates && grep -r x src"}, False),
 +        ("Bash", {"command": "export CDPATH=ops; cd judge; grep -r x corpus"}, True),
 +        ("Bash", {"command": "CDPATH=ops cd judge"}, True),
++        ("Bash", {"command": "CDPATH+=:x cd crates"}, True),
++        ("Bash", {"command": "CDPATH=/tmp; cd x"}, True),
++        ("Bash", {"command": "cdpath=(ops); cd judge; grep -r x corpus"}, True),
++        ("Bash", {"command": "cdpath+=ops"}, True),
++        ("Bash", {"command": "set -A cdpath ops"}, True),
++        ("Bash", {"command": "read CDPATH <<< ops"}, True),
++        ("Bash", {"command": "printf -v CDPATH ops"}, True),
++        ("Bash", {"command": "echo $CDPATH; ls cdpath-notes"}, False),
++        ("Bash", {"command": "if false; then :; else grep -r x .; fi"}, True),
++        ("Bash", {"command": "if false; then :; elif grep -r x .; then :; fi"}, True),
++        ("Bash", {"command": "noglob grep -r x ."}, True),
++        ("Bash", {"command": "nocorrect grep -r x ."}, True),
++        ("Bash", {"command": "- grep -r x ."}, True),
++        ("Bash", {"command": "repeat 2 grep -r x ."}, True),
 +        # R2.1: at most 1024 path checks per event (16 searches of 64 roots, then one more)
 +        ("Bash", {"command": ("rg x " + " ".join("crates/a%d" % i for i in range(64)) + "; ") * 16}, False),
 +        ("Bash", {"command": ("rg x " + " ".join("crates/a%d" % i for i in range(64)) + "; ") * 16 + "rg x crates/b"}, True),
@@ -905,6 +928,19 @@
 +        ("Bash", {"command": "grep -rn 'a|b' crates"}, False),
 +        ("Bash", {"command": "grep -rn a\\|b crates"}, False),
 +        ("Bash", {"command": "grep -rn 'a;b' crates && cargo fmt"}, False),
++        # R3.1: a glob Python can't compile; R3.2: comments and heredocs; R3.6: && in the coarse split
++        ("Bash", {"command": "echo [z-a] ; grep -r x ."}, True),
++        ("Bash", {"command": "echo [z-a] ; grep -r x ~"}, True),
++        ("Bash", {"command": "grep -r --exclude-dir='[z-a]' x ."}, True),
++        ("Bash", {"command": "rg -g '![z-a]' x"}, True),
++        ("Bash", {"command": "git grep x -- ':![z-a]'"}, True),
++        ("Bash", {"command": "echo x # \"\ngrep -r x .\n# \""}, True),
++        ("Bash", {"command": "cat <<X\n\"\nX\ngrep -r x .\ncat <<X\n\"\nX"}, True),
++        ("Bash", {"command": "echo a#b \"#\" && grep -rn '#' crates"}, False),
++        ("Bash", {"command": "grep -rn a#b ';' crates"}, False),  # a # inside a word is no comment
++        ("Bash", {"command": "cd crates && grep -rn $'\\t' ."}, False),
++        ("Bash", {"command": "cd crates && grep -rn \"$(git config user.name)\" ."}, False),
++        ("Bash", {"command": "cd crates; grep -rn $'\\t' ."}, True),
 +        # R2.4: quoting the shield doesn't follow is split the coarse way
 +        ("Bash", {"command": "echo $'\\'' ; grep -r x . ; echo '\\'"}, True),
 +        ("Bash", {"command": "echo \"$(echo \")\" ; grep -r x .)\""}, True),
@@ -931,7 +967,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1232,7 +2063,28 @@
+@@ -1232,7 +2097,28 @@
                  ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
                            "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
                  # no git tree above the session's directory: no working-tree corpus to protect
@@ -961,7 +997,7 @@
              cases.append((tool, ti, should))
              try:
                  check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
-@@ -1289,6 +2141,31 @@
+@@ -1289,6 +2175,31 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
