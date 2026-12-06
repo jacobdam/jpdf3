@@ -46,10 +46,10 @@ ALLOC_MAX_LINES = 150
 # `global_asm` and the `include` macros are banned too (`macro_rules` can't be renamed); a false
 # positive costs little in the one file this checks.
 _ALLOC_WS = "[\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029]*"
-_ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
+_ALLOC_BAD = re.compile(rf"\bextern\b|\b(?:global_|naked_)?asm{_ALLOC_WS}!|\bno_mangle\b|\bexport_name\b|\blink_section\b"
                         rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b|\binclude(?:_str|_bytes)?{_ALLOC_WS}!"
                         rf"|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b|\bmacro_rules{_ALLOC_WS}!|\bmod\b"
-                        r"|\b(?:global_)?asm\b|\binclude(?:_str|_bytes)?\b")
+                        r"|\b(?:global_|naked_)?asm\b|\binclude(?:_str|_bytes)?\b")
 # Each `unsafe` there starts one of: the impl, an `unsafe fn` named like one of its methods, or a
 # block that only passes plain variables to one of those methods of `System`.
 _ALLOC_METHOD = r"(?:alloc|alloc_zeroed|dealloc|realloc)"
@@ -66,17 +66,19 @@ ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc
 _ALLOC_REEXPORT = re.compile(r"pub use safe::[\w:{}, *]+;")
 # CONSTITUTION 3's bindings exception (ADR 0037): each binding crate's protected src/abi.rs holds
 # the byte ABI the native side calls, at most ABI_MAX_LINES lines of code, accepted only while
-# protected.txt lists it. Its exports need `extern`, `no_mangle` and `export_name`, so of
-# _ALLOC_BAD only the code-loading and macro forms are banned there. The rest of the crate is kept
+# protected.txt lists it. Its exports need `extern "C" fn`, `no_mangle` and `export_name`, so of
+# _ALLOC_BAD only the code-loading, macro and assembly forms are banned there, plus an `extern`
+# block (an import, not an export) and `extern crate`. The rest of the crate is kept
 # safe as jpdf-alloc's is: lib.rs is fixed code mounting abi.rs and safe.rs, and every other .rs
 # file starts with #![forbid(unsafe_code)]. Every other bindings/ crate is an ordinary crate.
 BINDING_ABI = {"bindings/jpdf-ffi": "bindings/jpdf-ffi/src/abi.rs",
                "bindings/jpdf-wasm": "bindings/jpdf-wasm/src/abi.rs"}
 ABI_MAX_LINES = 150
 ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
-_ABI_BAD = re.compile(rf"\b(?:global_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
+_ABI_BAD = re.compile(rf"\b(?:global_|naked_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
                       rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
-                      rf"|\bmacro_rules\b|\bmod\b")
+                      rf"|\bmacro_rules\b|\bmod\b|\bextern{_ALLOC_WS}crate\b"
+                      rf'|\bextern{_ALLOC_WS}(?:"[^"]*"{_ALLOC_WS})?\{{')
 
 
 # One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
@@ -326,7 +328,10 @@ def check_packages(root: Path, wlints: dict, r: Report):
             if uc != "deny" or got != want:
                 r.add(f"{rel}: {what} lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
             targets = [t.get("lib", {}), *(x for k in ("bin", "test", "example", "bench") for x in t.get(k, []))]
+            lib = t.get("lib", {})
+            kinds = lib.get("crate-type", []) if isinstance(lib, dict) else []
             if "build" in t["package"] or (pdir / "build.rs").exists() or "proc-macro" in t.get("lib", {}) \
+                    or not isinstance(kinds, list) or "proc-macro" in kinds \
                     or any(not isinstance(x, dict) or "path" in x for x in targets):
                 r.add(f"{rel}: {what} has no build script, no proc-macro and no target `path`")
         elif lints != {"workspace": True}:
@@ -465,6 +470,12 @@ def check_alloc_crate(root: Path, r: Report) -> None:
 
 
 def _check_exception_crate(root: Path, crate: str, lib_code: list[str], unsafe_file: str, r: Report) -> None:
+    parts = crate.split("/")
+    for i in range(1, len(parts) + 1):
+        # walk() doesn't follow a directory symlink, and the signature check matches paths as
+        # spelled, so the crate directory and the ones above it must be real (PR #961, S1.2).
+        if (root.joinpath(*parts[:i])).is_symlink():
+            return r.add(f"{'/'.join(parts[:i])}: a symlink on the path to {crate}, which must be a real directory")
     top = root / crate
     if not top.exists():
         return
@@ -635,18 +646,24 @@ def product_reach(root: Path, meta: dict) -> set[str] | None:
 def deny_args(root: Path, meta: dict) -> list[str]:
     """The `cargo deny` arguments that confine a run with the strict `deny.toml` to the product
     graph (CONSTITUTION 10, #954): no dev-dependencies, and every workspace member outside product
-    reach excluded as a root (a package the product reaches stays in the graph). CI runs the whole
-    graph a second time with ops/judge/deny-tooling.toml, the wider list for tools. Empty when the
-    graph can't be read: then the strict list covers everything (fail closed)."""
+    reach excluded as a root. CI runs the whole graph a second time with
+    ops/judge/deny-tooling.toml, the wider list for tools. `cargo deny --exclude NAME` drops every
+    package of that name, so a tooling member that shares its name with any other package (a
+    registry crate the product reaches, say) excludes nothing at all: the list is empty. Empty too
+    when the graph can't be read or a name isn't a plain package name: then the strict list
+    covers everything (fail closed)."""
     product = product_reach(root, meta)
     if product is None:
         return []
     try:
         by_id = {p["id"]: p for p in meta["packages"]}
-        tooling = sorted({by_id[i]["name"] for i in meta["workspace_members"] if i not in product})
+        members = set(meta["workspace_members"])
+        tooling = sorted({by_id[i]["name"] for i in members if i not in product})
+        others = {p["name"] for p in meta["packages"] if p["id"] not in members or p["id"] in product}
     except (KeyError, TypeError):
         return []
-    if any(not isinstance(n, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", n) for n in tooling):
+    if any(not isinstance(n, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", n) or n in others
+           for n in tooling):
         return []
     return ["--exclude-dev", *(x for n in tooling for x in ("--exclude", n))]
 
@@ -875,7 +892,9 @@ def main():
     a = ap.parse_args()
     if a.deny_args:
         meta, _ = cargo_metadata(a.root)
-        print("\n".join(deny_args(a.root, meta) if meta is not None else []))
+        args = deny_args(a.root, meta) if meta is not None else []
+        if args:  # nothing at all otherwise: an empty line would become an empty argument
+            print("\n".join(args))
         return
     r = Report()
     check_toolchain(a.root, r)

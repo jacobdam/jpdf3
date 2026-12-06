@@ -247,6 +247,55 @@ def bindings_unit(tmp: Path) -> None:
         expect(needle in out, f"policy, bindings: {what}")
     expect("bindings/jpdf-ffi/" not in out, "policy, bindings: a well-formed ABI crate passes")
 
+    # The ABI file's own rules, each branch once, on jpdf-ffi (R1.3, R1.4 of PR #961).
+    ffi = root / "bindings/jpdf-ffi/src/abi.rs"
+    base = files["bindings/jpdf-ffi/src/abi.rs"]  # three lines of code
+
+    def abi(text: str, policy: Path = HERE / "policy.py") -> str:
+        ffi.write_text(text)
+        q = subprocess.run([sys.executable, str(policy), "--root", str(root)], capture_output=True, text=True)
+        return "\n".join(line for line in q.stdout.splitlines() if "bindings/jpdf-ffi/" in line)
+
+    at = base + "".join(f"pub fn x{i}() {{}}\n" for i in range(147))
+    expect(abi(at) == "", "policy, bindings: an ABI file of exactly 150 lines of code passes")
+    expect("151 lines of code, over" in abi(at + "pub fn y() {}\n"), "policy, bindings: 151 lines fail")
+    for bad, token in [("mod m;", "mod"), ('#[path = "x.rs"] pub fn p() {}', "#[path"),
+                       ('const X: &str = include_str!("x");', "include_str"), ('include!("x");', "include"),
+                       ('pub fn a() { core::arch::asm!("nop") }', "asm"), ('global_asm!("");', "global_asm"),
+                       ('pub fn n() { core::arch::naked_asm!("ret") }', "naked_asm"),
+                       ('#[link_section = ".x"] pub static S: u8 = 0;', "link_section"),
+                       ('#[link(name = "c")] pub fn l() {}', "#[link"),
+                       ("macro_rules! m { () => {} }", "macro_rules"),
+                       (f'{kw} extern "C" {{ fn system(); }}', "extern"), ("extern crate alloc;", "extern crate")]:
+        out = abi(base + bad + "\n")
+        expect(f"abi.rs:4: `{token}" in out and "is not allowed in a binding's ABI file" in out,
+               f"policy, bindings: `{token}` refused in an ABI file")
+    # A proc-macro spelled as a crate-type (S1.4), and a crate directory that is a symlink (S1.2).
+    man = root / "bindings/jpdf-ffi/Cargo.toml"
+    good_man = man.read_text()
+    man.write_text(good_man.replace("[lints.rust]", '[lib]\ncrate-type = ["proc-macro"]\n[lints.rust]'))
+    expect("jpdf-ffi has no build script, no proc-macro" in abi(base), "policy, bindings: crate-type proc-macro refused")
+    man.write_text(good_man)
+    real = root / "build/ffi"
+    real.parent.mkdir()
+    (root / "bindings/jpdf-ffi").rename(real)
+    (root / "bindings/jpdf-ffi").symlink_to(real)
+    q = subprocess.run([sys.executable, str(HERE / "policy.py"), "--root", str(root)], capture_output=True, text=True)
+    expect("bindings/jpdf-ffi: a symlink on the path to bindings/jpdf-ffi" in q.stdout,
+           "policy, bindings: a symlinked ABI crate directory refused")
+    (root / "bindings/jpdf-ffi").unlink()
+    real.rename(root / "bindings/jpdf-ffi")
+    # Not protected (a protected.txt without it): abi.rs is ordinary first-party source.
+    judge = tmp / "bjudge"
+    judge.mkdir()
+    for f in ("policy.py", "unsafe-allowlist.txt"):
+        (judge / f).write_bytes((HERE / f).read_bytes())
+    (judge / "protected.txt").write_text("\n".join(line for line in (HERE / "protected.txt").read_text().splitlines()
+                                                   if "bindings/" not in line) + "\n")
+    out = abi(base, judge / "policy.py")
+    expect("abi.rs:2: `unsafe` is forbidden" in out and "abi.rs:1: relaxing denied lint" in out,
+           "policy, bindings: an ABI file protected.txt doesn't list may hold no `unsafe`")
+
 
 def signed_unit(tmp: Path) -> None:
     """Protected-path changes need every commit signed by an allowed key."""

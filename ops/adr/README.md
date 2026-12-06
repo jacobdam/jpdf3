@@ -37,7 +37,8 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 ## Product ADRs that also constrain the process
 
 A product ADR (in docs/adr/) that also constrains the process gets a row here, so both sides
-see it (ADR 0029 clause 1). None yet.
+see it (ADR 0029 clause 1).
 
 | ADR | Kind | Path |
 |---|---|---|
+| 0037 | product; also process: the judge, guard and protected-path checks it prescribes | [docs/adr/0037-bindings-cross-a-hand-written-byte-abi.md](../../docs/adr/0037-bindings-cross-a-hand-written-byte-abi.md) |

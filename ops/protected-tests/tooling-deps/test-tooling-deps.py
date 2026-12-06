@@ -21,6 +21,7 @@ if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
 import argparse
 import importlib.util
 import json
+import subprocess
 import tempfile
 import types
 from pathlib import Path
@@ -197,6 +198,20 @@ def main() -> int:
             [p.update(name="--all") for p in m["packages"] if p["name"] == "jpdf-bench"]
             got = mod.deny_args(root, m)
             check("deny_args fails closed: a member name that isn't a plain package name", got == [], got)
+            for other in ("miniz", "toolonly", "jpdf-engine"):  # a product dep, a tooling-only dep, a product member
+                m = json.loads(json.dumps(meta))
+                [p.update(name=other) for p in m["packages"] if p["id"] == "jpdf-bench"]
+                got = mod.deny_args(root, m)
+                check(f"deny_args fails closed: a tooling member named like another package, {other} (R1.1)",
+                      got == [], got)
+            # The entry point prints nothing at all when the list is empty (R1.2): CI's mapfile
+            # would turn an empty line into an empty argument.
+            empty = tmp / "no-workspace"
+            empty.mkdir()
+            out = subprocess.run([sys.executable, "-I", str(tmp / "judge/policy.py"), "--root", str(empty),
+                                  "--deny-args"], capture_output=True, text=True)
+            check("--deny-args prints nothing when the graph can't be read (R1.2)",
+                  out.returncode == 0 and out.stdout == "", (out.returncode, out.stdout, out.stderr[-300:]))
         else:
             check("policy has deny_args (#954)", False, None)
 

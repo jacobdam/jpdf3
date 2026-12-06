@@ -167,10 +167,13 @@ this order, records each as a `steps::Outcome` under its name, and the exit code
    is `a and b`, `a, b, and c` or, for one organisation, `a trusts`. A publisher counts only
    when at least two organisations trust it. The details are a header line, then one line per
    such publisher, `cargo vet trust --all <login> --criteria safe-to-run (trusted by <orgs>):
-   <crates>`, then one line per unvetted crate with none, `<name>@<version>: no publisher that
+   <crates>`, then one line per crate whose note offers no `--all` (cargo vet leaves it out for
+   a crate with several publishers, which `--all` skips), `cargo vet trust <crate> <login>
+   --criteria safe-to-run (trusted by <orgs>)`, then one line per unvetted crate with none, `<name>@<version>: no publisher that
    two imported organisations trust`, adding `(<login> is trusted by <org> only)` when one
-   organisation's note names it. Every unvetted crate covered passes; one not covered is a
-   **rejection**. A non-zero exit or a command that can't start fails the step. It records
+   organisation's note names it. A note names no version, so a crate unvetted at more than one
+   version is never covered: each of its versions gets a line saying so. Every unvetted crate
+   covered passes; one not covered is a **rejection**. A non-zero exit or a command that can't start fails the step. It records
    nothing: only the owner runs `cargo vet trust` (CONSTITUTION 9).
 
 `deny`, `unsafe` and `vet` each run whatever the others found, so one run shows every rule a

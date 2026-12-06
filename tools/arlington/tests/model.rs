@@ -1000,20 +1000,31 @@ fn cli_checks_the_vendored_copy_by_default() {
 /// 8; the judge's `SHIPPED_TOOLS` in `ops/judge/policy.py`, which this list must follow).
 const SHIPPED_TOOLS: [&str; 1] = ["tools/jpdf-cli"];
 
+/// The workspace directories of tooling (CONSTITUTION 8, the judge's `TOOLING_DIRS` in
+/// `ops/judge/policy.py`): a member under one of them is tooling unless it is a
+/// [`SHIPPED_TOOLS`] directory. Every other member is product, `apps/` included (#951).
+const TOOLING_DIRS: [&str; 2] = ["tools", "xtask"];
+
 /// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package
-/// in the shipped set: under `crates/`, `bindings/` or a [`SHIPPED_TOOLS`] directory of
-/// `root`. A package's path is printed as `(<dir>)`, so a shipped tool matches only its own
-/// directory or one below it (`tools/jpdf-cli2` is not `tools/jpdf-cli`).
+/// in the shipped set: a workspace package of `root` (printed with its path as `(<dir>)`) that
+/// is under a [`SHIPPED_TOOLS`] directory or not under a [`TOOLING_DIRS`] one, as the judge
+/// classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2` is
+/// not `tools/jpdf-cli`). A line without a path under `root` (a registry package) is not one.
 fn shipped_dependents<'a>(tree: &'a str, root: &Path) -> Vec<&'a str> {
-    let dirs: Vec<String> = ["crates", "bindings"]
-        .iter()
-        .chain(SHIPPED_TOOLS.iter())
-        .map(|d| root.join(d).display().to_string())
-        .collect();
+    let root = root.display().to_string();
+    let under = |rel: &str, d: &str| rel == d || rel.starts_with(&format!("{d}/"));
     tree.lines()
         .filter(|line| {
-            dirs.iter()
-                .any(|d| line.contains(&format!("{d}/")) || line.contains(&format!("({d})")))
+            let Some(rel) = line
+                .split_once(&format!("({root}"))
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .map(|(path, _)| path)
+                .and_then(|path| path.strip_prefix('/').or(path.is_empty().then_some("")))
+            else {
+                return false;
+            };
+            SHIPPED_TOOLS.iter().any(|d| under(rel, d))
+                || !TOOLING_DIRS.iter().any(|d| under(rel, d))
         })
         .collect()
 }
@@ -1021,8 +1032,8 @@ fn shipped_dependents<'a>(tree: &'a str, root: &Path) -> Vec<&'a str> {
 /// Owner ruling on #60: the data is for tests and tools only.
 /// 1. Through the resolved dependency graph (`cargo tree`, normal and build edges, so
 ///    transitive paths and any manifest syntax count): no package in the shipped set
-///    (under `crates/`, `bindings/` or a [`SHIPPED_TOOLS`] directory) depends on
-///    `jpdf-arlington`. Dev-dependencies are allowed.
+///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
+///    [`TOOLING_DIRS`]) depends on `jpdf-arlington`. Dev-dependencies are allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
 #[test]
 fn no_shipped_crate_uses_the_arlington_data() {
@@ -1091,7 +1102,12 @@ fn shipped_dependents_names_the_shipped_set() {
                 jpdf-cli v0.0.0 (/r/tools/jpdf-cli)\n\
                 sub v0.0.0 (/r/tools/jpdf-cli/sub)\n\
                 jpdf-engine v0.0.0 (/r/crates/jpdf-engine)\n\
-                jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)\n";
+                jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)\n\
+                jpdf-maccore v0.0.0 (/r/apps/macos/core)\n\
+                top v0.0.0 (/r)\n\
+                xtask-helper v0.0.0 (/r/xtask/helper) (*)\n\
+                rooted v0.0.0 (/rx/crates/a)\n\
+                regdep v1.0.0\n";
     assert_eq!(
         shipped_dependents(tree, root),
         [
@@ -1099,6 +1115,8 @@ fn shipped_dependents_names_the_shipped_set() {
             "sub v0.0.0 (/r/tools/jpdf-cli/sub)",
             "jpdf-engine v0.0.0 (/r/crates/jpdf-engine)",
             "jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)",
+            "jpdf-maccore v0.0.0 (/r/apps/macos/core)",
+            "top v0.0.0 (/r)",
         ]
     );
 }

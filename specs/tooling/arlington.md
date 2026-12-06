@@ -168,10 +168,12 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - in the resolved graph (`cargo tree --workspace --target all --all-features -e
       normal,build -i jpdf-arlington`), no package in the shipped set depends on
       `jpdf-arlington`, directly or transitively, on any target or feature. The shipped set is
-      the packages under `crates/`, `bindings/` and each tool that ships to users, today
-      `tools/jpdf-cli` (the test's `SHIPPED_TOOLS`, which follows the judge's in
-      `ops/judge/policy.py`; CONSTITUTION 8, #952); a tool matches at its own directory or
-      below (`tools/jpdf-cli2` doesn't). A positive control requires `xtask` (a known
+      classified as the judge classifies workspace members (`ops/judge/policy.py`, CONSTITUTION
+      8): every workspace package except those under `tools/` or `xtask/` (the test's
+      `TOOLING_DIRS`), with each tool that ships to users, today `tools/jpdf-cli` (the test's
+      `SHIPPED_TOOLS`), back in it (#951, #952). So `crates/`, `bindings/`, `apps/` and the
+      workspace root count; a directory matches at itself or below (`tools/jpdf-cli2` is not
+      `tools/jpdf-cli`). A positive control requires `xtask` (a known
       dependent) to appear with the same path prefix;
     - scanned: every file under each `crates/*` directory and under `tools/jpdf-cli`, except
       the crate's own top-level `tests` and `target` directories (so `build.rs`, `benches/`,

@@ -1041,6 +1041,9 @@ fn trust_notes_parse() {
             ("mozilla".to_owned(), "someone", "solo"),
         ]
     );
+    // cargo vet offers `--all` except for a crate with several publishers (windows-sys).
+    let bulk: Vec<bool> = notes.iter().map(|n| n.bulk).collect();
+    assert_eq!(bulk, [true, true, false, true]);
     // Near misses: not a note, no publisher parentheses, no `consider`, an empty crate.
     for bad in [
         "    cargo vet diff anyhow 1.0.103 1.0.105  dtolnay",
@@ -1068,7 +1071,7 @@ fn trust_names_publishers_two_organisations_trust() {
         lines(&c),
         "entries only the owner may record (CONSTITUTION 9); this tool records none:\n\
          cargo vet trust --all dtolnay --criteria safe-to-run (trusted by mozilla, bytecode-alliance): anyhow, proc-macro2\n\
-         cargo vet trust --all kennykerr --criteria safe-to-run (trusted by zcash, mozilla, bytecode-alliance): windows-sys"
+         cargo vet trust windows-sys kennykerr --criteria safe-to-run (trusted by zcash, mozilla, bytecode-alliance)"
     );
     // One organisation is not enough, and a crate with no note at all is uncovered too.
     let some = set(&[("anyhow", "1.0.105"), ("solo", "1.0.0"), ("other", "2.0.0")]).unwrap();
@@ -1088,6 +1091,17 @@ fn trust_names_publishers_two_organisations_trust() {
             Outcome::Finding,
             "other@2.0.0: no publisher that two imported organisations trust".to_owned()
         )
+    );
+    // A note names no version, so a crate unvetted at two versions is never covered (R1.5).
+    let two = set(&[("anyhow", "1.0.104"), ("anyhow", "1.0.105")]).unwrap();
+    let c = trust_result(&cap(0, SUGGEST, ""), &two);
+    assert_eq!(c.outcome, Outcome::Finding);
+    assert_eq!(
+        lines(&c),
+        "anyhow@1.0.104: unvetted at more than one version; a suggest note doesn't say which \
+         version a publisher's trust would clear\n\
+         anyhow@1.0.105: unvetted at more than one version; a suggest note doesn't say which \
+         version a publisher's trust would clear"
     );
     let broken = trust_result(
         &cap(2, "", "error: the subcommand 'suggest' cannot be used\n"),

@@ -44,9 +44,13 @@ runtime crates would ship. The facts on #953:
   `#![forbid(unsafe_code)]`); the crate root `src/lib.rs` holds `#![deny(unsafe_code)]`; the
   crate has no build script, proc-macro or target `path`; `unsafe` and `allow(unsafe_code)`
   appear only in `abi.rs`, and only while it is protected; `abi.rs` has at most 150 lines of
-  code and no `macro_rules!`, `include*!`, `mod`, `#[path]`, `asm!` or `link_section`.
+  code and no `macro_rules!`, `include*!`, `mod`, `#[path]`, `#[link]`, `asm!` (also
+  `global_asm!`, `naked_asm!`), `link_section`, `extern crate` or `extern` block (an import).
 - The shape of each export (its signature, the buffer discipline) is reviewed by the owner when
-  the file is written; the judge checks where the `unsafe` is, not what it does.
+  the file is written; the judge checks where the `unsafe` is, not what it does. The judge reads
+  only the file's own text: a macro it invokes that is defined elsewhere in the crate (or a
+  crate it uses) could expand to code the scan doesn't see, so every macro call in it is the
+  owner's to review too.
 
 ## Consequences
 - PLAN §2's binding crates are `bindings/jpdf-ffi` and `bindings/jpdf-wasm`; R1's iOS and Android

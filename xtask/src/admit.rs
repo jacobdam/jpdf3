@@ -675,6 +675,9 @@ pub struct TrustNote {
     pub publisher: String,
     /// The crate the note is about, the first word after `consider cargo vet trust `.
     pub krate: String,
+    /// Whether the note also offers `or cargo vet trust --all <login>`. cargo vet leaves it out
+    /// for a crate with more than one publisher, which `--all` skips.
+    pub bulk: bool,
 }
 
 /// A [`TrustNote`] from one line, or `None` if the line isn't one (any other line, or a note
@@ -697,15 +700,19 @@ pub fn parse_note(line: &str) -> Option<TrustNote> {
         orgs,
         publisher: publisher.to_owned(),
         krate: krate.to_owned(),
+        bulk: tail.contains(" or cargo vet trust --all "),
     })
 }
 
 /// `--tooling`'s `trust` step (CONSTITUTION 9): for `vet`'s unvetted crates, the trusted-publisher
 /// entries the owner may record at `safe-to-run`, from `cargo vet suggest`'s notes: only a
 /// publisher that at least two imported organisations trust counts. Each such publisher is one
-/// detail line naming its crates; each unvetted crate without one is a line too. Every unvetted
-/// crate covered passes (the owner could clear `vet`); one not covered is a rejection. A non-zero
-/// exit fails the step. It records nothing.
+/// `--all` detail line naming its crates, except a crate whose note offers no `--all` (it has
+/// several publishers, which `--all` skips): that crate gets its own `cargo vet trust <crate>
+/// <login>` line; each unvetted crate without one is a line too, and so is each
+/// crate unvetted at more than one version (a note names no version). Every unvetted crate
+/// covered passes (the owner could clear `vet`); one not covered is a rejection. A non-zero exit
+/// fails the step. It records nothing.
 pub fn trust_result(c: &Captured, unvetted: &BTreeSet<(String, String)>) -> Checked {
     if !c.ok() {
         return failure(format!("cargo vet suggest: {}", c.tail()));
@@ -713,16 +720,32 @@ pub fn trust_result(c: &Captured, unvetted: &BTreeSet<(String, String)>) -> Chec
     let notes: Vec<TrustNote> = c.stdout.lines().filter_map(parse_note).collect();
     let mut by_publisher: BTreeMap<&str, (String, BTreeSet<&str>)> = BTreeMap::new();
     let mut lines = Vec::new();
+    let mut single = Vec::new();
     let mut uncovered = Vec::new();
     for (name, version) in unvetted {
         let about = |n: &&TrustNote| n.krate == *name;
+        // A note names a crate, not a version, so it can't say which of two unvetted versions a
+        // publisher's trust would clear: such a crate is never counted as covered.
+        if unvetted.iter().filter(|(n, _)| n == name).count() > 1 {
+            uncovered.push(clean(&format!(
+                "{name}@{version}: unvetted at more than one version; a suggest note doesn't say \
+                 which version a publisher's trust would clear"
+            )));
+            continue;
+        }
         match notes.iter().filter(about).find(|n| n.orgs.len() >= 2) {
-            Some(n) => {
+            Some(n) if n.bulk => {
                 let entry = by_publisher
                     .entry(n.publisher.as_str())
                     .or_insert_with(|| (n.orgs.join(", "), BTreeSet::new()));
                 entry.1.insert(name.as_str());
             }
+            // No `--all` offered (a crate with several publishers): the per-crate command.
+            Some(n) => single.push(clean(&format!(
+                "cargo vet trust {name} {} --criteria safe-to-run (trusted by {})",
+                n.publisher,
+                n.orgs.join(", ")
+            ))),
             None => {
                 let one = notes.iter().find(about).map_or_else(String::new, |n| {
                     format!(
@@ -744,6 +767,7 @@ pub fn trust_result(c: &Captured, unvetted: &BTreeSet<(String, String)>) -> Chec
             crates.join(", ")
         )));
     }
+    lines.extend(single);
     let outcome = if uncovered.is_empty() {
         Outcome::Ok
     } else {
