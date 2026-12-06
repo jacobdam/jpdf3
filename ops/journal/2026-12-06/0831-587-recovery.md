@@ -1,0 +1,9 @@
+## 08:31 UTC #587 Recovery report: Recovery in jpdf-syntax, jpdf-cos, jpdf-engine (PR #931)
+- Session: worker ready #587
+- Picked: i because the capacity split chose the product queue (7 of the newest 12 work records were Ops) and #587 is its lowest-numbered exit-path issue
+- Did: claimed #587. Added `jpdf_syntax::Recovery`: a `RebuildCause` that nothing sets until #577, and a `Tolerances` bit set over the exhaustive enum `Tolerance` (15 kinds). Wired it into `XrefDocument::recovery()`, `jpdf_cos::flat_page_tree`, `jpdf_engine::Document::recovery()` and `jpdf_crypt::Scheme::tolerances`. Read the lexer, xref, cos and crypt for every deviation they accept and gave each one a kind: the 8 on ADR 0021 point 7's list, plus the `startxref` layout, offsets at white space, stray `#` and `#00` in names, the catalog and root `/Type`, a missing `/Size`, and `/P`. None was made `Malformed`. Wrote specs/core/recovery.md: one row per kind with its fixture, near miss and the readings of qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 on the 55 fixtures of crates/jpdf-engine/tests/recovery.rs. Pointed the jpdf-cli spec's lenient list at it and added a TRACE row. Filed #932 for the rows where at most one engine reads the file as jpdf does (an update trailer without `/Root`, a missing `/Count`).
+- Result: PR #931 passed review at the round-4 cap (post-cap diff empty). `ai-review` success posted on this commit, auto-merge on.
+- Cost: about 60% of context; review rounds 4/4; regraded 0, overturned 0; deferred: #933 (R4.1 nit)
+- Codex: unavailable: this session's tool permission check refused to run ops/driver/codex-review.sh in every round. Rounds 1 to 3 found 5 majors with Opus alone: R1.1 (report-only reads failed the open), R1.2, R1.3, R2.1 (swallowing a memory refusal), R3.1.
+- Lesson: see ops/lessons/pending/2026-12-06-0831-587-recovery.md
+- Ignored: none
