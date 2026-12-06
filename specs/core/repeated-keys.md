@@ -44,14 +44,16 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
 
    Page 3 is 103 wide, page 4 104, and an update rewrites page 3 at 113; the base trailer of an
    update names the second catalog (page 4), so a reader that falls back to it is told from one that
-   takes the update's `1 0 R`. A reading names the entry an engine took: it is the page widths in
-   page order, `e` (the engine asks for a password), `x` (an error, or no page), or a width of `0`:
-   pdfinfo's size line (0 x 0 pts) for a page it could not read, a placeholder, not a page it
-   selected. pdfinfo takes the page count from `/Count`, so it prints one for each page it counts
-   and doesn't find. With a null or missing `/Kids` it also prints "Kids object (page 1) is wrong
-   type (null)" (`pages.Kids` `-` and `n`, `page.Kids` `n`); with an empty `/Kids` (`page.Kids` `b`)
-   or a `/Count` above the kids found (`pages.Count` `b`, read as `103,0`) it prints no message. One
-   of the script's controls is the `pages.Kids` `-` file.
+   takes the update's `1 0 R`. A reading names the entry an engine took where the key's one-entry
+   rows read differently (item 3): it is the page widths in page order, `e` (the engine asks for a
+   password), `x` (an error, or no page), or a width of `0`: pdfinfo's size line (0 x 0 pts) for a
+   page it could not read, a placeholder, not a page it selected. pdfinfo takes the page count from
+   `/Count`, so it prints one for each page it counts and doesn't find. With the root's `/Kids` null
+   or missing (`pages.Kids` `-` and `n`) or an untyped kid's `/Kids` null (`page.Kids` `n`) it also
+   prints "Kids object (page 1) is wrong type (null)"; an untyped kid with no `/Kids` (`page.Kids`
+   `-`) is a page to it (`103`); with an empty `/Kids` (`page.Kids` `b`) or a `/Count` above the
+   kids found (`pages.Count` `b`, read as `103,0`) it prints no message. One of the script's
+   controls is the `pages.Kids` `-` file.
 3. **What the table shows** (`crates/jpdf-cos/tests/repeated_keys.rs` asserts each):
    - Each engine reads every repeat (the 8 shapes with two or more entries, 16 keys, 384
      readings) as it reads the file with the last entry alone, a null included: for the values
@@ -65,10 +67,12 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      rule for a split to these rows.
    - On 7 keys (`trailer.Root`, `trailer.Root~str`, `trailer.Encrypt`, `update.Root`,
      `update.Root~str`, `catalog.Pages`, `pages.Kids`) all three engines read `a` and `b`
-     differently, so there the table tells the last entry from the first in every engine
-     (`ab` never reads as `a`). On the other 9, at least one engine reads `a` and `b` alike
-     (their `a` and `b` rows show which; for one, no engine refuses `/Foo` as a `/Type` or
-     `/N` or `9` as `/Size`), so a repeat shows nothing about that engine there.
+     differently, so there the table tells the last entry from the first in every engine (`ab` never
+     reads as `a`). On the other 9, at least one engine reads `a` and `b` alike (their `a` and `b`
+     rows show which; for one, no engine refuses `/Foo` as a `/Type` or `/N` or `9` as `/Size`), so
+     there a repeat of `a` and `b` shows nothing about which entry that engine took; one with a null
+     can still (qpdf reads `update.Prev` `a` and `b` alike but `an` as `n`, `x`): a reading tells
+     two entries apart only where their one-entry rows read differently.
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
@@ -92,7 +96,8 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      integer, skipping a null or another type with `TrailerEntryFallback`, so a repeat whose first
      entry is skipped reads as its first usable one with that kind added (`*`, no one-entry file
      reads so; `JPDF_EXACT` pins the whole reading of each `*` row, and of the `trailer.Size~int`
-     `a`, `b`, `ab` and `ba` rows, where the size kept decides `SizeTooSmall`);
+     `a`, `b`, `ab`, `ba` and `na` rows, where the size kept decides `SizeTooSmall`; its other rows
+     are checked only by the comparisons with the one-entry rows);
    - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
      first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
      (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
