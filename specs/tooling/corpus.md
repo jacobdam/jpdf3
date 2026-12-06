@@ -359,8 +359,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   accepted and 2 MiB + 1 refused; the wrong slice length, more and fewer entries than stated,
   an entry cut in its fixed part, name or comment, a bad signature; each entry sentinel, a start
   disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry
-  (`csize = size + 12`) and a data-descriptor one with two sizes skipped, not refused; a member ending exactly at the directory accepted and
-  one byte past refused (by offset and by `csize`); every skip reason with its precedence
+  (`csize = size + 12`) and a data-descriptor one with two sizes skipped, not refused; a
+  member ending exactly at the directory accepted and one byte past refused (by offset and by `csize`); every skip reason with its precedence
   (a directory that is encrypted, an encrypted entry with a data descriptor), methods 1, 9 and
   12, eight refused names, empty stored and deflated files, a 255-byte name, a 1-byte file and
   allowed flags kept; each local field that must
