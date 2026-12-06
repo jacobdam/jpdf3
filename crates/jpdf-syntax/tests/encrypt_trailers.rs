@@ -15,7 +15,7 @@
 //! - three revisions, the newest `/Root` `1 0 R`: as two revisions, with `REFUSED_THREE`;
 //! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
-//!   a non-null `/Encrypt`, `e`) gets the answer of the same row with `1 0 R`; any other
+//!   `/Encrypt 9 0 R` there, `e e e`) gets the answer of the same row with `1 0 R`; any other
 //!   newest `/Root` (absent, null, a duplicate key, another type) gets "opened" exactly when no
 //!   trailer has an `/Encrypt` value but a lone null (taking `/Root` from the first reference
 //!   it finds, #78), since without one `/Root` reference a lone null decides nothing;
