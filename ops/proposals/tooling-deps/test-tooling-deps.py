@@ -89,12 +89,12 @@ MEMBERS = {"crates/jpdf-engine": "jpdf-engine", "crates/jpdf-backends": "jpdf-ba
            "tools/bench": "jpdf-bench",
            "tools/fsio": "jpdf-fsio", "xtask": "xtask"}
 THIRD = {"miniz": False, "shared": False, "toolonly": True, "devonly": True, "builddep": True,
-         "parserdep": True, "deep": True}
+         "clidep": True, "corpusdep": True, "deep": True}
 EDGES = {
     "jpdf-engine": [("jpdf-backends", None), ("devonly", "dev"), ("builddep", "build")],
     "jpdf-backends": [("miniz", None), ("shared", None)],
-    "jpdf-corpus": [("jpdf-backends", None), ("parserdep", None)],
-    "jpdf-cli": [("jpdf-engine", None), ("jpdf-fsio", None)],
+    "jpdf-corpus": [("jpdf-backends", None), ("jpdf-fsio", None), ("corpusdep", None)],
+    "jpdf-cli": [("jpdf-engine", None), ("jpdf-fsio", None), ("clidep", None)],
     "jpdf-bench": [("toolonly", None), ("shared", None)],
     "xtask": [("jpdf-corpus", None), ("jpdf-bench", None)],
     "toolonly": [("deep", None)],
@@ -126,18 +126,18 @@ def main() -> int:
         root = tmp / "ws"
         meta = workspace(root, MEMBERS, THIRD, EDGES)
         got = mod.product_reach(root, meta)
-        want = {"jpdf-engine", "jpdf-backends", "miniz", "shared", "builddep", "jpdf-corpus",
-                "parserdep", "jpdf-cli", "jpdf-fsio", "jpdf-arlington"}
-        check("product_reach: crates/ and hostile-input tools, normal and build edges, no dev edges", got == want, got)
+        want = {"jpdf-engine", "jpdf-backends", "miniz", "shared", "builddep", "jpdf-cli",
+                "clidep", "jpdf-fsio"}
+        check("product_reach: crates/ and the shipped CLI, normal and build edges, no dev edges", got == want, got)
         for name, broken in [
             ("no resolve", lambda m: m.pop("resolve")),
             ("a dep id with no node", lambda m: m["resolve"]["nodes"][0]["deps"].append(edge("ghost"))),
             ("a member outside the root", lambda m: m["packages"][0].update(manifest_path="/elsewhere/Cargo.toml")),
             ("no product member", lambda m: [p.update(manifest_path=str(root / "tools/bench/Cargo.toml")) for p in m["packages"] if p["source"] is None]),
             ("dep_kinds not a list", lambda m: m["resolve"]["nodes"][0]["deps"][0].update(dep_kinds=3)),
-            ("a hostile-input tool moved (R2.1)", lambda m: [p.update(manifest_path=str(root / "tools/fetch/Cargo.toml")) for p in m["packages"] if p["name"] == "jpdf-corpus"]),
-            ("a hostile-input tool renamed (R2.1)", lambda m: [p.update(name="jpdf-fetch") for p in m["packages"] if p["name"] == "jpdf-corpus"]),
-            ("a hostile-input tool removed (R2.1)", lambda m: m["workspace_members"].remove("jpdf-arlington")),
+            ("the shipped CLI moved (R2.1)", lambda m: [p.update(manifest_path=str(root / "tools/cli2/Cargo.toml")) for p in m["packages"] if p["name"] == "jpdf-cli"]),
+            ("the shipped CLI renamed (R2.1)", lambda m: [p.update(name="jpdf-cli2") for p in m["packages"] if p["name"] == "jpdf-cli"]),
+            ("the shipped CLI removed (R2.1)", lambda m: m["workspace_members"].remove("jpdf-cli")),
         ]:
             m = json.loads(json.dumps(meta))
             broken(m)
@@ -146,30 +146,30 @@ def main() -> int:
 
         # A symlinked seed directory resolves elsewhere (R2.1).
         root3 = tmp / "ws3"
-        meta3 = workspace(root3, {**{k: v for k, v in MEMBERS.items() if k != "tools/corpus"}, "tools/fetch": "jpdf-corpus"}, THIRD, EDGES)
-        os.symlink("fetch", root3 / "tools/corpus")
+        meta3 = workspace(root3, {**{k: v for k, v in MEMBERS.items() if k != "tools/jpdf-cli"}, "tools/cli2": "jpdf-cli"}, THIRD, EDGES)
+        os.symlink("cli2", root3 / "tools/jpdf-cli")
         for p in meta3["packages"]:
-            if p["name"] == "jpdf-corpus":
-                p["manifest_path"] = str(root3 / "tools/corpus/Cargo.toml")
+            if p["name"] == "jpdf-cli":
+                p["manifest_path"] = str(root3 / "tools/jpdf-cli/Cargo.toml")
         got = mod.product_reach(root3, meta3)
-        check("product_reach fails closed: a hostile-input tool's directory is a symlink (R2.1)", got is None, got)
+        check("product_reach fails closed: the shipped CLI's directory is a symlink (R2.1)", got is None, got)
         # A new member inside a seed directory is a seed too.
-        meta4 = workspace(tmp / "ws4", {**MEMBERS, "tools/corpus/sub": "sub"}, THIRD, {**EDGES, "sub": [("toolonly", None)]})
+        meta4 = workspace(tmp / "ws4", {**MEMBERS, "tools/jpdf-cli/sub": "sub"}, THIRD, {**EDGES, "sub": [("toolonly", None)]})
         got = mod.product_reach(tmp / "ws4", meta4)
-        check("product_reach: a member under a hostile-input tool's directory is product", got is not None and {"sub", "toolonly", "deep"} <= got, got)
+        check("product_reach: a member under the shipped CLI's directory is product", got is not None and {"sub", "toolonly", "deep"} <= got, got)
 
         # check_deps: rule 8 only for product reach
         write(root, "supply-chain/config.toml", CFG)
         v = run_deps(mod, root, meta)
         flagged = {m.split()[1] for m in v if m.startswith("dependency ") and "contains" in m}
-        check("check_deps: keyword in product deps flagged (build dep, hostile-input tool's dep)",
-              flagged == {"builddep", "parserdep"}, v)
+        check("check_deps: keyword flagged in product deps only (build dep, the CLI's dep; not the corpus tool's)",
+              flagged == {"builddep", "clidep"}, v)
         m = json.loads(json.dumps(meta))
         m.pop("resolve")
         v = run_deps(mod, root, m)
         flagged = {x.split()[1] for x in v if x.startswith("dependency ") and "contains" in x}
         check("check_deps fails closed: no graph, every dep is product",
-              flagged == {"toolonly", "devonly", "builddep", "parserdep", "deep"}, v)
+              flagged == {"toolonly", "devonly", "builddep", "clidep", "corpusdep", "deep"}, v)
         root2 = tmp / "ws2"
         meta2 = workspace(root2, MEMBERS, THIRD, EDGES, files={"toolonly": {"src/link.rs": None}})
         write(root2, "supply-chain/config.toml", CFG)
@@ -196,7 +196,8 @@ def main() -> int:
             ("third-party crate in the product (R1.1)", '[policy."miniz:1.0.0"]\ncriteria = "safe-to-run"\n', True),
             ("third-party crate only tooling uses", '[policy.toolonly]\ncriteria = "safe-to-run"\n', True),
             ("tools/ member reached from the product (R1.1)", '[policy.jpdf-fsio]\ncriteria = "safe-to-run"\n', True),
-            ("hostile-input tool (R1.3)", '[policy.jpdf-corpus]\ncriteria = "safe-to-run"\n', True),
+            ("the shipped CLI", '[policy.jpdf-cli]\ncriteria = "safe-to-run"\n', True),
+            ("the corpus tool (tooling)", '[policy.jpdf-corpus]\ncriteria = "safe-to-run"\n', False),
             ("empty criteria (R1.5)", '[policy.jpdf-bench]\ncriteria = []\n', True),
             ("custom criterion only (R1.5)", '[policy.jpdf-bench]\ncriteria = "my-own"\n', True),
             ("dev-criteria weakened (R1.5)", '[policy.jpdf-bench]\ndev-criteria = []\n', True),
