@@ -162,8 +162,8 @@ once, only when asked for.
   not tested). What `--list` prints comes from `Args::listing`, which the table checks, so a
   regression inside it that lists the test under `--ignored` (nextest would then skip it as
   ignored) fails there even when the run is skipped; that `main` writes exactly what it
-  returns is reviewer vigilance (P21). The
-  checks print `running 1 test` before their first read, so the `-Z` child's empty stdout shows
+  returns for the parsed arguments is reviewer vigilance (P21). The checks print `running 1
+  test` before their first read, so the `-Z` child's empty stdout shows
   that `main` refused the argument before calling `checks`; that every counter read is reached
   only through `checks`, after the arguments, is reviewer vigilance (P21). The children run with
   `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that ran the checks

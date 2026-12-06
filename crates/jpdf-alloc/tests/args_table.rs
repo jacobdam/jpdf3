@@ -1,9 +1,10 @@
 //! The argument reader of `count.rs` (`args`, ADR 0032 invariant 1, P21), table-driven: every
 //! argument of the set alone and combined, nextest's four argument lists exactly, filters with
 //! and without `--exact`, what `--list` prints for each line (`Args::listing`), and arguments
-//! outside the set, each refused with exactly the error naming it (of two, the first). This binary keeps libtest
-//! and the system allocator: it reads no counter. What `count.rs`'s `main` does with the result
-//! is checked by that binary itself (its `self_check`). Spec: specs/core/allocator.md, Tests.
+//! outside the set, each refused with exactly the error naming it (of two, the first; a
+//! `--format` value other than `terse` with exactly its own error). This binary keeps libtest and
+//! the system allocator: it reads no counter. What `count.rs`'s `main` does with the result is
+//! checked by that binary itself (its `self_check`). Spec: specs/core/allocator.md, Tests.
 #![forbid(unsafe_code)]
 
 mod args;
@@ -33,7 +34,9 @@ const TAKEN: &str = "
     --format=terse => run
     --format=terse counted => run
     --exact --format=terse counted => none
+    --exact counted --format=terse => none
     --list other counted => list
+    --list counted other => list
     --exact => run
     --ignored => none
     --ignored --list => none
@@ -172,17 +175,17 @@ fn every_argument_outside_the_set_is_refused() {
 
 #[test]
 fn format_takes_only_terse() {
-    for line in [
-        "--format json",
-        "--format pretty",
-        "--format junit",
-        "--format",
-        "--list --format",
-    ] {
-        let error = read(line).err();
-        assert!(
-            error.as_deref().is_some_and(|e| e.contains("--format")),
-            "{line:?}: {error:?}"
+    for value in ["json", "pretty", "junit"] {
+        let error = format!("--format {value}: only terse is taken");
+        assert_eq!(read(&format!("--format {value}")), Err(error.clone()));
+        // Before another refused argument, the `--format` value is the first and is named.
+        assert_eq!(read(&format!("--format {value} --help")), Err(error));
+    }
+    for line in ["--format", "--list --format"] {
+        assert_eq!(
+            read(line),
+            Err("--format needs the value terse".to_string()),
+            "{line:?}"
         );
     }
     // `--format` takes the next argument as its value, so a taken one there is refused too.

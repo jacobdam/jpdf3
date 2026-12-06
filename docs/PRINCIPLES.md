@@ -299,16 +299,15 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   itself as a child after its last counter read (`-Z unstable-options` must exit 101 before
   entering `checks`, whose first line prints, `--list --format terse` must list its one test,
   with `--ignored` added nothing, and with a closed stdout the listing and a run exit 1 without a
-  panic); both run in CI's nextest run (#892). Types, in
-  part: every step of `count.rs` goes through one helper, `Meter::call`. `cargo mutants` on
-  jpdf-alloc is the measurement. That no allocator call is made outside the helper, and that no
-  counter read comes before `main` reads its arguments (outside `checks`, which prints first), is
-  reviewer vigilance.
+  panic); both run in CI's nextest run (#892). Types, in part: every step of `count.rs` goes
+  through one helper, `Meter::call`. `cargo mutants` on jpdf-alloc is the measurement. That no
+  allocator call is made outside the helper, and that no counter read comes before `main` reads
+  its arguments (outside `checks`, which prints first), is reviewer vigilance.
 - **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
   101 before a check runs (`main` reads the arguments first); a difference from libtest outside
   the set is not a finding unless the binary exits 0 for it; a failed check exits non-zero;
   every allocator call in `count.rs`'s checks (setup calls included) is followed by a read of
   both values before the next call, each checked exactly against values from the reads before
   it; no retry of a counter check; `main`'s `--list` writes exactly what `Args::listing` returns
-  (#892: a test listed under `--ignored` too is skipped by nextest as ignored).
+  for the arguments `main` parsed (#892: a test listed under `--ignored` too is skipped by nextest as ignored).
 - **Paths:** `crates/jpdf-alloc/tests/`, `specs/core/allocator.md`, `**/Cargo.toml`.

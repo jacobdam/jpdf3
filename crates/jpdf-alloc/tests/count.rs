@@ -318,7 +318,8 @@ fn self_check() -> Result<(), String> {
     }
 
     // A stdout whose reader is closed: the listing's write fails (exit 1, nothing on stderr),
-    // and so does a run's first line, before any check (exit 1, the failure on stderr).
+    // and so does a run's first line (exit 1, the failure on stderr). This checks the exit status
+    // and stderr only: that the first line comes before the first counter read is in `checks`.
     let failed_run = format!("test {NAME} ... FAILED: stdout can't be written\n");
     for (args, want_stderr) in [
         (&["--list", "--format", "terse"][..], ""),
