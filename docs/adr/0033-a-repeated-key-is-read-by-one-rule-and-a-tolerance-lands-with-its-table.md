@@ -247,8 +247,8 @@ repeated-key rule's table, not in each tolerance's table (ADR 0033).").
   no entry, and #739's `/Encrypt 9 0 R /Encrypt null` a last null over a value). It compares
   no key with another key: each lookup compares stored keys with the looked-up name only,
   so its work is at most the number of entries times the name's length, whatever the stored
-  keys hold (PR #888's R2.2 and S2.2). A split its table finds (`pdupwrong`) is refused unless ADR 0025 point 3's
-  exception applies.
+  keys hold (PR #888's R2.2 and S2.2). A split its table finds (`pdupwrong`) is refused
+  unless ADR 0025 point 3's exception applies.
 - **Any crate** that reads a dictionary (the public-key handler in M9, the writer and editor
   in M5 and M6) reads its entries through `Dict::get` and adds no repeated-key rule; a
   writer never writes a key twice (CONSTITUTION 17).
