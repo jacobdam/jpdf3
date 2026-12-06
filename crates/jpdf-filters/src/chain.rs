@@ -128,19 +128,24 @@ impl<'d> Chain<'d> {
 
 /// The filter chain of a stream dictionary (§7.3.8.2):
 ///
+/// Each key is read through [`entry`]: `Dict::get`, with a null answer read as no entry
+/// (§7.3.7), so a repeated key reads as the dictionary rebuilt from `Dict::get`'s answer (P22).
+///
 /// - `/F` present (the data is in an external file): `Unsupported`; jpdf never opens other
 ///   files (CONSTITUTION 7).
 /// - `/Filter` absent or null: no filter. A name: one filter. An array: its names in order (an
 ///   empty array is no filter). More than [`MAX_FILTERS`]: `LimitExceeded`. A reference, as the
 ///   value or as an element: `Unsupported` (the caller has no resolver here yet). Any other
 ///   value or element, or a name that is not a standard filter's full name: `Malformed`.
+///   `Crypt` anywhere but first (§7.4.10): `Malformed`.
 /// - `/DecodeParms` is read only when there is a filter. Absent or null: every filter has its
 ///   defaults. A dictionary: the parameters of the only filter; with two or more filters,
-///   `Malformed`. An array: one entry per filter, each a dictionary or null; another length
-///   is `Malformed`. A reference, as the value or as an element: `Unsupported`. Any other
-///   value or element: `Malformed`.
+///   `Malformed`. An array, only when `/Filter` is an array (Table 5: a single filter name takes
+///   its dictionary itself), with one entry per filter, each a dictionary or null; another
+///   length, or an array after a `/Filter` name, is `Malformed`. A reference, as the value or as
+///   an element: `Unsupported`. Any other value or element: `Malformed`.
 pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
-    if dict.get(b"F").is_some() {
+    if entry(dict, b"F").is_some() {
         return Err(FilterError::Unsupported(
             "stream data in an external file (/F)",
         ));
@@ -157,7 +162,8 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
         Object::Ref(_) => Err(FilterError::Unsupported("indirect /Filter")),
         _ => Err(malformed("/Filter entry is not a name", 0)),
     };
-    match dict.get(b"Filter") {
+    let filter = entry(dict, b"Filter");
+    match filter {
         None => {}
         Some(Object::Array(names)) => {
             if names.len() > MAX_FILTERS {
@@ -168,6 +174,14 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
             }
         }
         Some(name) => add(name)?,
+    }
+    if chain
+        .stages()
+        .iter()
+        .skip(1)
+        .any(|s| s.filter == Filter::Crypt)
+    {
+        return Err(malformed("Crypt is not the first filter", 0));
     }
     if chain.len == 0 {
         return Ok(chain);
@@ -181,7 +195,7 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
             )),
         }
     };
-    match dict.get(b"DecodeParms") {
+    match entry(dict, b"DecodeParms") {
         None => {}
         Some(Object::Dict(d)) => {
             if chain.len != 1 {
@@ -191,6 +205,9 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
                 ));
             }
             set_parms(&mut chain, 0, d);
+        }
+        Some(Object::Array(_)) if !matches!(filter, Some(Object::Array(_))) => {
+            return Err(malformed("/DecodeParms array for a single /Filter name", 0));
         }
         Some(Object::Array(entries)) => {
             if entries.len() != chain.len {
@@ -207,6 +224,13 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
         Some(other) => parms(other)?,
     }
     Ok(chain)
+}
+
+/// The value of `key`: `Dict::get`'s answer, with a null read as no entry (§7.3.7). `Dict::get`
+/// answers the first entry when a key repeats, a null included (`/F null /F /x`), and the
+/// dictionary rebuilt from that answer, `/F null`, has no `/F` entry (P22).
+fn entry<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
+    dict.get(key).filter(|v| !matches!(v, Object::Null))
 }
 
 fn set_parms<'d>(chain: &mut Chain<'d>, at: usize, d: &'d Dict) {

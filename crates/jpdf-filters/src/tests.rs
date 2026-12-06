@@ -124,6 +124,7 @@ fn filter_entry_shapes() {
         Err(malformed("unknown filter name", 0)),
     );
     let indirect = Err(FilterError::Unsupported("indirect /Filter"));
+    let crypt = Err(malformed("Crypt is not the first filter", 0));
     let external = Err(FilterError::Unsupported(
         "stream data in an external file (/F)",
     ));
@@ -153,6 +154,30 @@ fn filter_entry_shapes() {
             dict(vec![("F", Object::Null), ("Filter", name("FlateDecode"))]),
             Ok(vec![Flate]),
         ),
+        // A repeated key reads as the dictionary rebuilt from `Dict::get`'s answer (P22): the
+        // first entry, a null, so no entry.
+        (
+            dict(vec![
+                ("F", Object::Null),
+                ("F", name("x")),
+                ("Filter", name("FlateDecode")),
+            ]),
+            Ok(vec![Flate]),
+        ),
+        (
+            dict(vec![
+                ("Filter", Object::Null),
+                ("Filter", name("FlateDecode")),
+            ]),
+            Ok(vec![]),
+        ),
+        // Crypt comes first or not at all (§7.4.10).
+        (
+            fd(names("Crypt ASCIIHexDecode")),
+            Ok(vec![Filter::Crypt, AsciiHex]),
+        ),
+        (fd(names("ASCIIHexDecode Crypt")), crypt.clone()),
+        (fd(names("DCTDecode Crypt")), crypt),
     ];
     for (d, expected) in &cases {
         assert_eq!(filters(d), *expected, "{d:?}");
@@ -161,8 +186,9 @@ fn filter_entry_shapes() {
 
 #[test]
 fn chain_length_at_the_bound_and_one_past() {
-    let at = vec!["RunLengthDecode"; MAX_FILTERS].join(" ");
-    assert_eq!(filters(&fd(names(&at))).map(|f| f.len()), Ok(MAX_FILTERS));
+    assert_eq!(MAX_FILTERS, 16);
+    let at = vec!["RunLengthDecode"; 16].join(" ");
+    assert_eq!(filters(&fd(names(&at))).map(|f| f.len()), Ok(16));
     let past = fd(names(&format!("{at} RunLengthDecode")));
     assert_eq!(
         filters(&past),
@@ -185,6 +211,7 @@ fn decode_parms_shapes() {
         0,
     ));
     let indirect = Err(FilterError::Unsupported("indirect /DecodeParms"));
+    let single = Err(malformed("/DecodeParms array for a single /Filter name", 0));
     let null = || Object::Null;
     let cases: Vec<(Dict, Result<Vec<String>, FilterError>)> = vec![
         (fd(names(two)), keys("- -")),
@@ -194,6 +221,31 @@ fn decode_parms_shapes() {
             keys("A"),
         ),
         (pd(one, parms("A")), keys("A")),
+        // Table 5: a single filter name takes its dictionary, not an array.
+        (pd(one, arr(&[parms("A")])), keys("A")),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", arr(&[parms("A")])),
+            ]),
+            single,
+        ),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", null()),
+                ("DecodeParms", null()),
+            ]),
+            keys("-"),
+        ),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", null()),
+                ("DecodeParms", parms("A")),
+            ]),
+            keys("-"),
+        ),
         (pd(two, parms("A")), several),
         (pd(two, arr(&[null(), parms("B")])), keys("- B")),
         (pd(two, arr(&[parms("A"), null()])), keys("A -")),
@@ -388,7 +440,7 @@ fn stages_run_in_order_and_each_output_is_charged() -> Result<(), FilterError> {
 #[test]
 fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
     let l = Limits::default();
-    let p = Object::Array(vec![Object::Null, parms("Q"), Object::Null]);
+    let p = Object::Array(vec![Object::Null, parms("Q"), parms("R")]);
     let d = dict(vec![
         ("Filter", names("ASCIIHexDecode DCTDecode FlateDecode")),
         ("DecodeParms", p),
@@ -397,8 +449,17 @@ fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
     let mut budget = DecodeBudget::new(&l);
     let out = crate::decode(&c, b"4142>", &l, &mut budget)?;
     assert_eq!(&*out.data, b"AB");
-    assert_eq!(out.rest.stages(), c.stages().get(1..).unwrap_or_default());
-    assert_eq!(out.rest.stages().len(), 2);
+    let rest: Vec<(Filter, Option<&Dict>)> = out
+        .rest
+        .stages()
+        .iter()
+        .map(|s| (s.filter, s.parms))
+        .collect();
+    let (q, r) = (
+        dict(vec![("Q", Object::Integer(1))]),
+        dict(vec![("R", Object::Integer(1))]),
+    );
+    assert_eq!(rest, [(Filter::Dct, Some(&q)), (Filter::Flate, Some(&r))]);
     for image in "CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode".split_whitespace() {
         let d = dict(vec![("Filter", names(&format!("{image} LZWDecode")))]);
         let c = chain(&d)?;
@@ -416,11 +477,11 @@ fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
 
 #[test]
 fn filters_not_decoded_yet_are_unsupported() {
-    for (f, what) in [
-        ("FlateDecode", "FlateDecode"),
-        ("LZWDecode", "LZWDecode"),
-        ("Crypt", "Crypt filter"),
-    ] {
+    assert_eq!(
+        decode("Crypt", b"x"),
+        Err(FilterError::Unsupported("Crypt filter"))
+    );
+    for (f, what) in [("FlateDecode", "FlateDecode"), ("LZWDecode", "LZWDecode")] {
         assert_eq!(decode(f, b"x"), Err(FilterError::Unsupported(what)), "{f}");
         // After a stage that ran too.
         let d = dict(vec![("Filter", names(&format!("ASCIIHexDecode {f}")))]);
@@ -566,9 +627,18 @@ impl Gauge for Full {
 fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
     static FULL: Full = Full;
     assert!(crate::mem::meter().install(&FULL).is_ok());
+    let d = dict(vec![("Filter", name("ASCIIHexDecode"))]);
+    // Over the cap: refused before any allocation (the gauge refuses every one) or charge.
+    let tight = limits(1, 100);
+    let mut budget = DecodeBudget::new(&tight);
+    let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &tight, &mut budget));
+    assert_eq!(
+        out,
+        Err(FilterError::LimitExceeded("decoded bytes per stream"))
+    );
+    assert_eq!(budget.remaining(), 100);
     let l = limits(100, 100);
     let mut budget = DecodeBudget::new(&l);
-    let d = dict(vec![("Filter", name("ASCIIHexDecode"))]);
     let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &l, &mut budget).map(|_| ()));
     assert_eq!(out, Err(FilterError::LimitExceeded("memory")));
     assert_eq!(budget.remaining(), 98);

@@ -15,8 +15,9 @@ root. A stream's raw bytes come from `XrefDocument::stream_data` (specs/core/str
 crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
 
 1. **The chain** (`jpdf_filters::chain(&Dict) -> Result<Chain, FilterError>`). Reads the stream
-   dictionary through `Dict::get` (P22: a repeated key reads as `Dict::get` answers; a null
-   value is no entry, §7.3.7):
+   dictionary through `Dict::get`, with a null answer read as no entry (§7.3.7). So a repeated
+   key reads as the dictionary rebuilt from `Dict::get`'s answer (P22): `/F null /F /x` has no
+   `/F` (the first entry, a null, is the answer), as `/F null` has none:
    - `/F` present (the data is in an external file, §7.3.8.2): `Unsupported`. jpdf never opens
      another file (CONSTITUTION 7).
    - `/Filter` absent or null: no filter. A name: one filter. An array: its names in order, the
@@ -26,12 +27,14 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      inside the array): `Malformed`. A name that is not one of Table 6's ten full names
      (case-sensitive): `Malformed("unknown filter name")`. Table 92's abbreviations (`AHx`,
      `Fl`, ...) are valid only in inline images, so a stream that uses one names an unknown
-     filter.
+     filter. `Crypt` anywhere but first (§7.4.10): `Malformed`.
    - `/DecodeParms` is read only when the chain has a filter. Absent or null: every filter has
      its defaults. A dictionary: the only filter's parameters; with two or more filters,
-     `Malformed`. An array: one entry per filter, each a dictionary or null; another length is
-     `Malformed`. A reference, as the value or as an element: `Unsupported("indirect
-     /DecodeParms")`. Any other value or element: `Malformed`.
+     `Malformed`. An array, only when `/Filter` is an array: one entry per filter, each a
+     dictionary or null; another length is `Malformed`, and so is an array after a `/Filter`
+     name (Table 5: a single filter takes its dictionary itself). A reference, as the value or
+     as an element: `Unsupported("indirect /DecodeParms")`. Any other value or element:
+     `Malformed`.
    - The chain is a fixed array of `MAX_FILTERS` stages (filter and parameter dictionary,
      borrowed from the dictionary): reading it allocates nothing.
 2. **The pipeline** (`jpdf_filters::decode(&Chain, raw, &Limits, &mut DecodeBudget) ->
@@ -114,9 +117,12 @@ pipeline (not yet).
   (white space) costs nothing, so the input read across calls is bounded only by how often the
   caller decodes (each call reads at most `MAX_FILTERS` × 2 passes of input, Time). A stage
   that fails after its count keeps its charge (a refused allocation) and the stages before it
-  keep theirs. Tests: `the_document_budget_spans_stages_and_calls`,
-  `a_malformed_stage_keeps_the_charges_before_it`,
-  `a_refused_allocation_is_the_memory_limit_after_the_charge`.
+  keep theirs; a stage over its cap is refused before any allocation or charge. Tests:
+  `the_document_budget_spans_stages_and_calls`, `a_malformed_stage_keeps_the_charges_before_it`,
+  `a_refused_allocation_is_the_memory_limit_after_the_charge` (over the cap with a gauge that
+  refuses every allocation: the cap's error and nothing charged), and
+  `crates/jpdf-filters/tests/global_meter.rs` (the process's meter: a soft cap of 2 bytes
+  decodes a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge).
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.
@@ -175,15 +181,20 @@ pipeline (not yet).
     the document's.
   - Filters run in reverse order: `stages_run_in_order_and_each_output_is_charged` runs both
     orders and gets different, pinned outputs.
-  - The image stop returning only the image filter, or dropping parameters: the test compares
-    `rest` with the chain's tail after an ASCIIHexDecode stage (DCTDecode with parameters, then
-    FlateDecode), and with the whole chain for each of the four image filters first.
+  - The image stop returning only the image filter, or dropping or shifting parameters: the
+    test checks `rest` after an ASCIIHexDecode stage against literal stages (DCTDecode with
+    `<< /Q 1 >>`, then FlateDecode with `<< /R 1 >>`), and against the whole chain for each of
+    the four image filters first.
   - A memory refusal swallowed: `a_refused_allocation_is_the_memory_limit_after_the_charge`
-    installs a gauge that refuses every charge and expects `LimitExceeded("memory")`.
+    installs a gauge that refuses every charge and expects `LimitExceeded("memory")`; a
+    production build that charged another meter than the process's fails
+    `tests/global_meter.rs`.
 - **Near misses:** each refusal row has an accepted neighbor that differs in the place the rule
   reads (`4>` vs `4g>`, `5sb~>` vs `5~>`, `z~>` vs `5z~>`, `5l~>` vs `5l~ >`, `s8W-!` vs
   `s8W-"`, `\x80` vs empty, `\x00a\x80` vs `\x00a`, a dictionary `/DecodeParms` with one filter
-  vs two, an array of the right length vs one short and one long, `/F null` vs `/F /x`).
+  vs two, an array of the right length vs one short and one long, an array after a one-name
+  `/Filter` array vs after a name, `/F null` vs `/F /x`, `/F null /F /x` vs `/F /x`, `Crypt`
+  first vs second).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
   admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
   tables don't list are #986's fuzz target's.
@@ -208,5 +219,6 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   `the_first_image_filter_stops_the_pipeline`, `filters_not_decoded_yet_are_unsupported`,
   `an_empty_chain_borrows_the_raw_bytes_and_charges_nothing`, `errors_display`).
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
+- `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that
   encodes the fuzz bytes with each filter and checks they decode back at their exact output cap.
