@@ -260,7 +260,8 @@ def main():
     if MUTOOL is None:
         sys.exit("mutool not found on PATH")
     os.makedirs(scratch, exist_ok=True)
-    print("# " + "; ".join(version(c) for c in (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])))
+    tools = (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])
+    print("# " + "; ".join(version(c) for c in tools))
     controls(scratch)
     print("key\tshape\tfnv\tqpdf\tmutool\tpdfinfo")
     for row, _, _ in KEYS:

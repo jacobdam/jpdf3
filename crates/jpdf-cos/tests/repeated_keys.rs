@@ -14,9 +14,9 @@
 //!   other (`SPLIT`), they read its last entry alone so too; byte-identical files of different
 //!   rows read alike;
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
-//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as the file with its last entry alone, except the rows
-//!   `JPDF_TODAY` lists, which part 3 (#976) changes on purpose, with the one-entry files jpdf
-//!   reads each of them as today.
+//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as
+//!   the file with its last entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976)
+//!   changes on purpose, with the one-entry files jpdf reads each of them as today.
 //!
 //! Each row compares a file with a repeat to the one-entry files of the same key, never to
 //! another key's or to what the engines read for one entry: how jpdf reads one entry (a lone
@@ -372,7 +372,8 @@ fn every_engine_reads_a_lone_null_as_no_entry_but_one() {
 /// Where the engines read a repeat differently from each other, it is because they read its
 /// last entry alone differently: every split repeat row's last-entry row splits the same way.
 /// The split rows are pinned, so #976 applies ADR 0033's rule for a split to exactly these.
-/// None of them splits on the repeat itself (`every_engine_reads_a_repeated_key_as_its_last_entry`).
+/// None of them splits on the repeat itself
+/// (`every_engine_reads_a_repeated_key_as_its_last_entry`).
 #[test]
 fn the_engines_split_on_a_repeat_only_where_they_split_on_its_last_entry() {
     let rows = table();

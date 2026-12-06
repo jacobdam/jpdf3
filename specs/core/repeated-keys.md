@@ -42,13 +42,16 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    | `page.Type~pages` | same | `/Page` | `/Pages` |
    | `page.Kids` | an untyped kid | `[4 0 R]` | `[]` |
 
-   Page 3 is 103 wide, page 4 104, and an update rewrites page 3 at 113; the base trailer of
-   an update names the second catalog (page 4), so a reader that falls back to it is told
-   from one that takes the update's `1 0 R`. A reading names the entry an engine took: it is the page widths in page order, `e` (the engine asks for a
-   password), `x` (an error, or no page), or a width of `0`: pdfinfo's size line for a page it
-   could not read (it prints "Kids object (page 1) is wrong type" and takes the page count
-   from `/Count`), a placeholder, not a page it selected (`pages.Kids` `-`, `page.Kids` `n`,
-   `pages.Count` `b` as `103,0`; one of the script's controls is such a file).
+   Page 3 is 103 wide, page 4 104, and an update rewrites page 3 at 113; the base trailer of an
+   update names the second catalog (page 4), so a reader that falls back to it is told from one that
+   takes the update's `1 0 R`. A reading names the entry an engine took: it is the page widths in
+   page order, `e` (the engine asks for a password), `x` (an error, or no page), or a width of `0`:
+   pdfinfo's size line (0 x 0 pts) for a page it could not read, a placeholder, not a page it
+   selected. pdfinfo takes the page count from `/Count`, so it prints one for each page it counts
+   and doesn't find. With a null or missing `/Kids` it also prints "Kids object (page 1) is wrong
+   type (null)" (`pages.Kids` `-` and `n`, `page.Kids` `n`); with an empty `/Kids` (`page.Kids` `b`)
+   or a `/Count` above the kids found (`pages.Count` `b`, read as `103,0`) it prints no message. One
+   of the script's controls is the `pages.Kids` `-` file.
 3. **What the table shows** (`crates/jpdf-cos/tests/repeated_keys.rs` asserts each):
    - Each engine reads every repeat (the 8 shapes with two or more entries, 16 keys, 384
      readings) as it reads the file with the last entry alone, a null included: for the values
@@ -56,16 +59,16 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      engine, not that the engines agree with each other.
    - The engines read 31 repeat rows differently from each other (`SPLIT` pins them, among them
      `update.Prev:ab` as `113`, `x`, `113` and `page.Type~pages:ab` as `103`, `x`, `103`). Each
-     splits exactly as its last entry alone does: the engines split on what that value means
-     (for example, mutool refuses an unreadable `/Prev` and a kid typed `/Pages`; pdfinfo reads past an
-     update with no usable `/Root`), never on which entry a repeat reads. #976 applies ADR
-     0033's rule for a split to these rows.
+     splits exactly as its last entry alone does: the engines split on what that value means (for
+     example, mutool refuses an unreadable `/Prev` and a kid typed `/Pages`; pdfinfo reads past an
+     update with no usable `/Root`), never on which entry a repeat reads. #976 applies ADR 0033's
+     rule for a split to these rows.
    - On 7 keys (`trailer.Root`, `trailer.Root~str`, `trailer.Encrypt`, `update.Root`,
      `update.Root~str`, `catalog.Pages`, `pages.Kids`) all three engines read `a` and `b`
      differently, so there the table tells the last entry from the first in every engine
      (`ab` never reads as `a`). On the other 9, at least one engine reads `a` and `b` alike
-     (their `a` and `b` rows show which; no engine refuses another `/Type` or `/Size`, for
-     one), so a repeat shows nothing about that engine there.
+     (their `a` and `b` rows show which; for one, no engine refuses `/Foo` as a `/Type` or
+     `/N` or `9` as `/Size`), so a repeat shows nothing about that engine there.
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
@@ -73,11 +76,11 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      key) have identical readings, and the base file and the second catalog read as the
      script's controls do.
 4. **What jpdf reads today.** jpdf's reading is `XrefDocument::parse` then
-   `jpdf_cos::flat_page_tree`: the page count and the tolerance kinds, or the error. It reads
-   `a` and `b` differently on 14 of the 16 keys (all but `trailer.Encrypt` and `page.Kids`,
-   whose `a` and `b` it refuses alike), so there its reading of a repeat names the entry it
-   took. Of the 128 repeat rows, 91 read unlike the file with their last entry alone (`JPDF_TODAY` lists them,
-   each with the one-entry files jpdf reads it as):
+   `jpdf_cos::flat_page_tree`: the page count and the tolerance kinds, or the error. It reads `a`
+   and `b` differently on 14 of the 16 keys (all but `trailer.Encrypt` and `page.Kids`, whose `a`
+   and `b` it refuses alike), so there its reading of a repeat names the entry it took. Of the 128
+   repeat rows, 91 read unlike the file with their last entry alone (`JPDF_TODAY` lists them, each
+   with the one-entry files jpdf reads it as):
    - `Dict::get` answers the first entry, a null included, so `ab` reads as `a` on every key
      where jpdf reads `a` and `b` differently;
    - with a first null and a repeat, `Dict::get` answers `Some(Null)` (#558 kept it), so
@@ -143,14 +146,14 @@ Self-check:
 - **Arithmetic:** none in product code. The test's FNV-1a uses `wrapping_mul`, as
   `encrypt_trailers.rs` does.
 - **What broken checker still passes?**
-  1. A script whose engine readers misread an output: the script first reads six control
-     files (103, 104, 113, `e`, `x`, and `x`, `x`, `0` for a root with no `/Kids`) in a
-     directory named after the diagnostic lines and in one whose path is over 255 bytes, as `encrypt_trailers.py` does, and stops if any reads
-     wrong. A reader that only breaks on a shape the controls lack (two pages) still
-     passes; the committed rows with `103,0` show that shape is read. A reading swapped in
-     the table for one row key fails `identical_files_read_alike` when that row's file is
-     shared with another key's row (S1.8 of PR #977); one swapped consistently in every row of
-     a file and its sharers still passes.
+  1. A script whose engine readers misread an output: the script first reads six control files (103,
+     104, 113, `e`, `x`, and `x`, `x`, `0` for a root with no `/Kids`) in a directory named after
+     the diagnostic lines and in one whose path is over 255 bytes, as `encrypt_trailers.py` does,
+     and stops if any reads wrong. A reader that only breaks on a shape the controls lack (two
+     pages) still passes; the committed rows with `103,0` show that shape is read. A reading swapped
+     in the table for one row key fails `identical_files_read_alike` when that row's file is shared
+     with another key's row (S1.8 of PR #977); one swapped consistently in every row of a file and
+     its sharers still passes.
   2. A table not made by this test's files: each row's `fnv` must equal the FNV-1a of the file
      the test builds for it, and the test checks the set of rows is exactly its 16 × 12.
   3. A "last entry" claim that holds because the values don't matter: the 7 keys of item 3 are
