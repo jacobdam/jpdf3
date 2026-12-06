@@ -508,6 +508,8 @@ fn skipped_entries_are_counted_by_first_reason() {
     add_m(&[b'n'; 256], 0, 0); // name: 256 bytes
     add_m(&[b'n'; 255], 0, 0); // kept: 255 bytes
     add_m(b"a..b/c.pdf", 8, 1 << 1 | 1 << 2 | 1 << 11); // kept: allowed flags, ".." inside
+    add_m(b"pm.pdf", 9, 1 << 5); // flags before method (R2.1)
+    add_m(b"m;9.pdf", 9, 0); // method before name
     // ZipCrypto stored: 12 header bytes make csize = size + 12; skipped, not an error (R1.1).
     let mut x = m("zc.pdf", &[0u8; 15]);
     x.flags = 1;
@@ -527,6 +529,10 @@ fn skipped_entries_are_counted_by_first_reason() {
     x.size = 0;
     ms.push(x);
     ms.push(m("one.pdf", b"1"));
+    // Precedence of the empty skip (R2.1): name before empty.
+    let mut x = m("a;b.pdf", b"");
+    x.size = 0;
+    ms.push(x); // name, though empty
     let z = build(0, &ms, b"");
     let e = z.eocd().unwrap();
     let dir = parse_central_directory(z.cd(), &e).unwrap();
@@ -536,9 +542,9 @@ fn skipped_entries_are_counted_by_first_reason() {
             directory: 3,
             encrypted: 5,
             data_descriptor: 2,
-            flags: 4,
-            method: 3,
-            name: 8,
+            flags: 5,
+            method: 4,
+            name: 9,
             empty: 2,
         }
     );
@@ -795,4 +801,91 @@ fn caller_made_record_is_checked_against_the_cap() {
         cd_size: MAX_CD_BYTES.checked_add(1).unwrap(),
     };
     err(parse_central_directory(&cd, &e), "over 2097152");
+}
+
+#[test]
+fn each_flag_bit_alone() {
+    // Every general-purpose bit on a deflated member, one at a time (S2.2): the counter it
+    // lands in, or kept for bits 1, 2 and 11.
+    for bit in 0..16u16 {
+        let mut x = m("f.pdf", b"ab");
+        x.method = 8;
+        x.flags = 1 << bit;
+        let z = build(0, &[x], b"");
+        let e = z.eocd().unwrap();
+        let dir = parse_central_directory(z.cd(), &e).unwrap();
+        let mut want = Skips::default();
+        match bit {
+            1 | 2 | 11 => {}
+            0 | 6 | 13 => want.encrypted = 1,
+            3 => want.data_descriptor = 1,
+            _ => want.flags = 1,
+        }
+        assert_eq!(dir.skipped, want, "bit {bit}");
+        assert_eq!(
+            dir.members.len(),
+            usize::from(want == Skips::default()),
+            "bit {bit}"
+        );
+    }
+}
+
+#[test]
+fn skipped_stored_entries_with_two_sizes() {
+    // A stored entry whose sizes differ, skipped for its name (S2.3), for a flag and for
+    // being a directory: counted, and the usable sibling kept.
+    let mut ms = vec![m("ok.pdf", b"fine")];
+    let mut x = m("bad;name.pdf", b"xy");
+    x.size = 1;
+    ms.push(x);
+    let mut x = m("f5.pdf", b"xy");
+    x.size = 1;
+    x.flags = 1 << 5;
+    ms.push(x);
+    let mut x = m("d/", b"xy");
+    x.size = 1;
+    ms.push(x);
+    let z = build(0, &ms, b"");
+    let dir = parse_central_directory(z.cd(), &z.eocd().unwrap()).unwrap();
+    assert_eq!(
+        dir.skipped,
+        Skips {
+            name: 1,
+            flags: 1,
+            directory: 1,
+            ..Skips::default()
+        }
+    );
+    assert_eq!(dir.members.len(), 1);
+    assert_eq!(dir.members[0].name, "ok.pdf");
+}
+
+#[test]
+fn skipped_compressed_directory_extent() {
+    // A deflated directory entry (2 compressed bytes) last, ending exactly at the directory;
+    // its declared csize one larger runs past it (S2.5).
+    let mut ms = two();
+    let mut d = m("dir/", &[3, 0]);
+    d.method = 8;
+    d.size = 0;
+    ms.push(d);
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    assert_eq!(
+        parse_central_directory(z.cd(), &e)
+            .unwrap()
+            .skipped
+            .directory,
+        1
+    );
+    let mut cd = z.cd().to_vec();
+    let third = add(
+        add(CD_ENTRY_LEN, ms[0].name.len()),
+        add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
+    );
+    put32(&mut cd, add(third, 20), 3);
+    err(
+        parse_central_directory(&cd, &e),
+        "entry 2: member runs past",
+    );
 }

@@ -293,7 +293,10 @@ c. **Your own open PR** failing CI or review, or in conflict with its base (merg
    `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and post the replies
    ops/tick/design-technical.md step 5 gives an `/approve`. A listed PR that needs more than
    that (a conflict, a failing check, a new review round) is left as it is, for its own rule-c
-   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. Record the session (ops/tick/record.md) in one records PR: one
+   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. After each
+   merge, `git fetch` and check the next listed PR with `git merge-tree --write-tree origin/main
+   <its head>` before filing its tasks: one that now conflicts is such a PR, with no tasks filed
+   (two design PRs that each add an ops/adr/README.md row, #934). Record the session (ops/tick/record.md) in one records PR: one
    journal entry naming each PR handled and each left (#896).
 d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and `ops-security`
    issues labeled `ops-sev:critical`** (not `owner-todo`). Until graded, rule d also takes an

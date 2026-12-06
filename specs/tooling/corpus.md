@@ -272,10 +272,12 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   allocate more than the slices it is given plus the member list, or name a range outside the
   bytes before the central directory; an archive it can't read without guessing (several end
   records, zip64, multi-disk, a short tail, entries that disagree) is refused, never repaired.
-  Self-check: 38 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
+  Self-check: 47 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
   the candidate count, the locator, each disk number, the counts, each sentinel, the size cap
   in both functions, the end-at-record check, the tail length, the entry bounds, each skip,
-  the allowed flags, the raw-name directory test, each local field, the extra length in
+  each pair of neighbouring skips swapped, the allowed flags (bit 14 added), the encrypted
+  bits, a stored-size check before the skips, a directory extent without `csize`, the
+  raw-name directory test, each local field, the extra length in
   `data`, the empty stream, each of the four signatures, a locator or directory at the tail's
   first byte) each fail a test.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
@@ -373,10 +375,14 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   length, more and fewer entries than stated, an entry cut in its fixed part, name or comment,
   a bad signature; each entry sentinel, a start disk of 1, a usable stored entry with two
   sizes, and a ZipCrypto stored entry (`csize = size + 12`) and a data-descriptor one with two
-  sizes skipped, not refused; a member ending exactly at the directory accepted and one byte
-  past refused (by offset and by `csize`), and a skipped directory entry one byte past refused;
+  sizes skipped, not refused, as are ones skipped for their name, a flag or as a directory
+  (their usable sibling kept); a member ending exactly at the directory accepted and one byte
+  past refused (by offset and by `csize`), and a skipped directory entry one byte past refused
+  (by offset, and a deflated one by `csize`); each of the 16 flag bits alone on a deflated
+  member (its counter, or kept for bits 1, 2 and 11);
   every skip reason with its precedence (a directory that is encrypted, an encrypted entry
-  with a data descriptor), a legacy-encoded directory name, flag bits 4, 5, 12 and 15, methods
+  with a data descriptor, a flag with method 9, method 9 with a refused name, a refused name
+  that is empty), a legacy-encoded directory name, flag bits 4, 5, 12 and 15, methods
   1, 9 and 12, eight refused names, empty stored and deflated files, a 255-byte name, a 1-byte
   file and allowed flags kept; each local field that must match, a header cut in its fixed part
   or its name, a 65 535-byte local extra field ending exactly at the directory and one byte
