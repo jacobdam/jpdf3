@@ -116,10 +116,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `tests/global_meter.rs` in jpdf-syntax and jpdf-cos); `CappedAlloc`'s count and refusal at
   `H` in `crates/jpdf-alloc` (task 7, under CONSTITUTION 3's allocator exception, which the
   judge's policy check holds it to; `crates/jpdf-alloc/tests/`), installed in jpdf-cli with
-  `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`). Not yet:
-  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint` in `cargo xtask ci linux` (task 6); the limits harness in
-  `cargo xtask ci linux` at `--mib 64` on every PR, in the nightly at 500 MiB, and on macOS in
-  `cargo xtask ci macos` (pushes to main only), and the nightly fuzz replay (tasks 8 to 10).
+  `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`); the limits
+  harness against its baseline (specs/tooling/limits.md) in `cargo xtask ci linux` at `--mib 64`
+  on every PR and in the nightly at 500 MiB (task 8, #517), and with the footprint on macOS in
+  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518). Not yet:
+  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
+  in `cargo xtask ci linux` (task 6); the nightly fuzz replay (task 10).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
   stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
