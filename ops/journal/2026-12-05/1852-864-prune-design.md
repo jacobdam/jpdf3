@@ -1,0 +1,9 @@
+## 18:52 UTC #864 Design: prune issues that are moot, contradicted, off-goal or misframed (owner endorsement of #856)
+- Session: design-technical owner-routed #864
+- Picked: a because #864 is the open `owner-work` route of the owner's endorsement of #856 (`Ok`, made before PR #868 reached main, so it endorses #856's body as it stood), linked by no open PR
+- Did: PR #875 (label `design`, Closes #864 and #856): ops/adr/0031-an-issue-no-longer-wanted-is-pruned-by-a-named-authority.md (output 2) takes #856's starting point with revisions: Prune, one test with four kinds (moot, contradicted, off-goal, misframed), each naming its authority; closes and reframes only on agent-filed issues outside the exceptions (owner text, `human`, owner picks, skip, design, security, `exit-path` and `digest` labels, open PR or claim), which get one `Prune question` and no label; against owner text only a newer owner comment or a CONSTITUTION rule is an authority; dependents re-pointed first (moot only), with the #803 interaction; a reopen stands; the Planner (15 a run), the audit (25) and the weekly retro over 40 `Ops` (25, closes and questions only, P7) each with a cursor in its record's `Prune:` line; the false-prune measure (≤ 10%) in the retro. P20 in ops/PRINCIPLES.md (P19 is PR #874's). One task (instruction text), filed when the window ends.
+- Result: strict lane; 4 rounds (R1 13 findings, R2 3, R3 1, R4 1 minor), all fixed but R4.1 (deferred: #876); post-cap diff empty, so `ai-review` success posted on this commit; PR marked ready, `owner-todo` on #864 with the 24-hour window comment; no auto-merge (ops/tick/design-technical.md step 5). The #856 owner item's "done:" waits for the merge.
+- Cost: about 45% of context; review rounds 4/4; regraded 0, overturned by the next reviewer 0; deferred: #876
+- Codex: skipped (no `crates/` or `tools/` change)
+- Lesson: none
+- Ignored: none
