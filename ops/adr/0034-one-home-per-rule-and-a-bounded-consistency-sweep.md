@@ -204,9 +204,9 @@ found; the next rule change starts the next drift, because:
   references check; it fixes every hit on main in the same PR (the mechanical classes) or files
   it under clause 2. A lint that never fires still passes a clean main; the fixtures catch that.
   The instances that are wrong by meaning are no lint's: two are in Markdown (ops/tick/record.md
-  citing a step 4a deferral that doesn't exist, "TICK rule j" across AUTOMATION.md lines 449
-  and 450 at 6588d6d), and the replay below counts them; the third (CONSTITUTION §4 cited for rule 5) is in Cargo.toml, which no
-  slice holds (Consequences).
+  citing a step 4a deferral that doesn't exist, "TICK rule j" across AUTOMATION.md lines 449 and
+  450 at 6588d6d), and the replay below counts them; the third (CONSTITUTION §4 cited for rule
+  5) is in Cargo.toml, which no slice holds (Consequences).
 - Task 5 replays the sweep once, over the slices that hold ops/tick/record.md and AUTOMATION.md
   (one or two), on the tree at the parent of PR #850's merge commit (PR #850 merged two minutes
   before PR #849, so that tree has neither fix), and records in its PR how many of #845's and
