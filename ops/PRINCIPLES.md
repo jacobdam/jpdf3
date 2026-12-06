@@ -328,6 +328,28 @@ the highest in either file or in an open PR (P18).
 - **Paths:** `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`, `ops/PRINCIPLES.md`,
   `xtask/src/decisions.rs`, `ops/areas.toml`.
 
+## P19. An audit files findings by the change that fixes them; a group goes to design by the Planner's group test
+- **Invariant:** every finding an audit's reports list is filed where the change that fixes
+  it is (one issue per change: a new one, an open issue making that change, or the audit PR
+  when it makes the whole change; a part it leaves goes into the issue of the rest), and the
+  audit record maps each finding ID there; a security finding whose change is in an issue that
+  is not a `security` issue of its grade also has its own `security` issue with its `sev:*` label, in the milestone ADR 0009 gives it (M10 for medium
+  and low), and the map names both. The record's Main findings names each root-cause group by
+  its issues, and the audit files a `design` issue (without `ready`) only for a group that meets
+  ops/tick/planner.md step 2a's test, with no open `design` issue or merged design ADR covering
+  it. Other labels, milestones and grades stay as ADR 0009 and ops/tick/record.md give them.
+- **Decided in:** ADR 0030 (amending ADR 0011 §1's Audit row).
+- **Enforced by:** reviewer vigilance on the audit PR (the findings-to-issues map against the
+  posted reports, the Main findings against the group test); the weekly retro's count of the
+  groups the Planner missed (ops/tick/retro.md) measures whether groups reach design.
+- **Reviewers check:** every finding ID in an audit's posted reports is in the record's map, in
+  one issue (or the audit PR), plus its own `security` issue when the exception applies;
+  findings in one issue share the change that fixes them; each Main finding cites its issues,
+  and one that meets step 2a's test has a `design` issue or names the open one covering it; no
+  text files a `design` issue for a group below that test, or holds a plain finding back for a
+  design.
+- **Paths:** `docs/audits/`, `ops/tick/audit.md`, `AUTOMATION.md`.
+
 ## P20. An issue no longer wanted is pruned only by a named authority, never past owner text or a dependent
 - **Invariant:** an open issue is closed as no longer wanted, or its body reframed, only by
   Prune (ops/tick/planner.md step 2c; the audit's housekeeping and the retro's over-40 close run

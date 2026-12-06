@@ -28,6 +28,7 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 | 0027 | process | [0027-product-and-ops-capacity-split.md](0027-product-and-ops-capacity-split.md): Step 10 splits worker capacity 3 product : 1 Ops, takes the exit path first, and ops security has its own track |
 | 0028 | process | [0028-a-session-loads-only-its-own-instructions.md](0028-a-session-loads-only-its-own-instructions.md): A session loads the instructions for its own session type, not every session's |
 | 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [0029-decisions-are-filed-by-kind.md](0029-decisions-are-filed-by-kind.md): Decisions are filed by the kind of what they constrain: product or process |
+| 0030 | process | [0030-audit-findings-are-filed-by-the-change-that-fixes-them.md](0030-audit-findings-are-filed-by-the-change-that-fixes-them.md): Audit findings are filed by the change that fixes them; a root-cause group goes to design by the Planner's group test |
 | 0031 | process | [0031-an-issue-no-longer-wanted-is-pruned-by-a-named-authority.md](0031-an-issue-no-longer-wanted-is-pruned-by-a-named-authority.md): An issue that is no longer wanted is pruned, and only by an authority the close names |
 
 ## Product ADRs that also constrain the process
