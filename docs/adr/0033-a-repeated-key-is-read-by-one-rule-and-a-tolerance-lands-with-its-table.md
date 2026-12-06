@@ -108,10 +108,11 @@ yet.
 4. **A security handler tolerance lands only with its engine table.** Until a P14 table for
    it is committed, jpdf-crypt reads a `/V 5` dictionary strictly: `/O` and `/U` of exactly 48
    bytes, `/OE` and `/UE` of 32, `/Perms` of 16, and an `/AESV3` crypt filter's `/Length`
-   absent, 32 (bytes, what qpdf writes) or 256. 256 is read because R1.3 of PR #888 traced it
-   to ISO 32000-2 Table 25 as the key length in bits, both engines open it with no warning,
-   and PR #888 read it from round 1 on; task 1's spec quotes the Table 25 text it rests on,
-   and if that text doesn't give 256, task 1 refuses it and task 3 measures it. Any other
+   absent, 32 (bytes, what qpdf writes) or 256 (bits; R1.3 of PR #888 traced it to ISO
+   32000-2 Table 25, both engines open it with no warning, and PR #888 read it from
+   2e2ee9a on). Task 1's spec quotes the Table 25 text each of 32 and 256 rests on; a value
+   that text doesn't give (Table 25 may name one unit only) is refused by task 1 and
+   measured by task 3, like the others. Any other
    integer `/Length` is `Unsupported`, as for `/V 4`, and a non-integer one `Malformed`, as in
    PR #888. ADR 0022 point 11's tolerance (an `/O` or `/U` longer than 48 bytes read by its
    leading 48) stands as decided; it lands in task 3 with its table, not before. The strict
@@ -119,17 +120,19 @@ yet.
    it refuses and the engines open are what task 3 measures.
 5. **Task 3 sweeps the neighborhoods** of the `/V 5` values whose length or value both engines
    tolerate, by ADR 0025 point 2's rule for values, each with the user, the owner and no
-   password: `/O` and `/U` of every length from 0 to 66 (48 plus the 16-byte tail of 64, plus
-   two), then the unbounded tail repeated as point 2 says (tails of 1024 bytes and of 8 MiB),
+   password: `/O` and `/U` of every length from 0 to 66 (64, the longest PR #888 probed,
+   plus two), then longer tails than ADR 0025 point 2's eight-fold repeat asks (1024 bytes,
+   8 MiB, and the parser's string limit `max_string_bytes_per_parse` and one byte under it),
    each tail once all zero and once all 0xFF; `/OE`, `/UE` and `/Perms` of every length from 0
    to 33 and missing; and `/Length` over every integer from -1 to 1024, the 32- and 64-bit
    extremes, reals, names and each other object type, with an AESV3-encrypted content stream
    whose decrypted text the script compares across engines (S4.3, R4.4). The reader then
    accepts exactly the inputs the table marks agreed, each read as the engines read it. ADR
    0022 point 11's "longer values read by their leading bytes" is written as "at least 48
-   bytes" only if every tail row of the table is agreed (else as the agreed lengths), so the
-   pattern names no length the table doesn't cover; a string longer than any row is bounded
-   by the parser's string limit (`Limits`), not by this rule. Each accepted shape gets its
+   bytes, up to the parser's string limit" only if every tail row of the table is agreed,
+   that limit's rows included (else as the agreed lengths), so the pattern names no length
+   the table doesn't cover: a longer string never reaches the handler, and the rows at the
+   limit and one under it are its exact-boundary test. Each accepted shape gets its
    `Recovery` kind (ADR 0022 point 9, P11) or, before ADR 0021's `Recovery` type exists, its
    row in the spec naming the kind it will get.
 
@@ -240,9 +243,9 @@ repeated-key rule's table, not in each tolerance's table (ADR 0033).").
   rows include the encryption dictionary's keys with the user, the owner and no password
   (Decision point 2), and makes `TrailerParts::fill_from` and PR #870's check one rule with
   `Dict::get`. Its `Dict::get` never answers `Some(Null)`: when the entry its rule reads is
-  null, the answer is `None` (§7.3.7; `emnulldup` and #739's `/Encrypt 9 0 R /Encrypt null`
-  show the engines read a last null as no entry). It compares no key with another key: each
-  lookup compares stored keys with the looked-up name only, so its work is at most the
+  null, the answer is `None` (§7.3.7; `emnulldup` shows the engines read a null repeated as
+  no entry, and #739's `/Encrypt 9 0 R /Encrypt null` a last null over a value). It compares
+  no key with another key: each lookup compares stored keys with the looked-up name only, so its work is at most the
   number of entries times the name's length, whatever the stored keys hold (PR #888's R2.2
   and S2.2). A split its table finds (`pdupwrong`) is refused unless ADR 0025 point 3's
   exception applies.
