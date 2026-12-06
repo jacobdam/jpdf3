@@ -141,7 +141,7 @@ pipeline (not yet).
   `checkpoint()`. The raw bytes are borrowed from the file.
 - **Time:** each pass is linear in its input (a repeat run is counted, not looped byte by byte,
   in the counting pass). The first stage reads the raw bytes (at most the file); each later
-  stage reads the stage before it's output, which can be many times the file but is at most
+  stage reads the output of the stage before it, which can be many times the file but is at most
   the per-stream cap. So one call reads at most the file plus `MAX_FILTERS` − 1 per-stream caps,
   twice; the document budget bounds the output across calls, not the input read (Per document).
 - **Arithmetic:** the crate denies `clippy::arithmetic_side_effects`; counts use
