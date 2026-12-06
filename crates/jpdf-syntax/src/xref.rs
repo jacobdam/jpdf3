@@ -664,7 +664,9 @@ fn parse_section(
 /// a 10-digit offset, a space, a 5-digit generation, a space, the keyword and a 2-byte
 /// end-of-line (`SP CR`, `SP LF` or `CR LF`), right after the previous entry's record (whose
 /// keyword ended at `previous`) or, for a subsection's first entry, after an end-of-line marker.
-/// The bytes are those the entry's tokens were lexed from, and the 2 after.
+/// It reads the 18 bytes before `end` (the entry's tokens, when it is a record), the 2 after it
+/// and, for a first entry, the byte before those 18: constant work per entry, not charged to
+/// the lexing budget.
 fn entry_is_record(data: &[u8], end: usize, previous: Option<usize>) -> bool {
     let Some(start) = end.checked_sub(18) else {
         return false;

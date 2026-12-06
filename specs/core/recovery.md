@@ -38,7 +38,8 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
      walk's kinds added, fixed when `open` returns.
    - `jpdf_crypt`'s `Scheme::tolerances` holds its kind; no open calls the handler yet (#581
      wires it in and adds the kind to the document's report).
-   - `jpdf-cli`'s output and exit codes don't change (ops/judge/CONTRACT.md §1).
+   - `jpdf-cli`'s output doesn't change (ops/judge/CONTRACT.md §1), and neither does its exit
+     code for any file, except those item 4 makes fail.
 3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
    view, an entry overridden by a newer section's entry for the same number is not read
    (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
@@ -107,8 +108,10 @@ resolve gives (exit 2).
 No new `Limits` field. The report is a 16-bit set plus one enum value: constant size, no
 allocation. The layout checks read bytes the reader already read: `startxref_intact` the
 bytes from the keyword to the end, inside the 64 KiB window `find_startxref` searches (that
-search is not charged to the lexing budget, as before); `entry_is_record` the 18 bytes of an
-entry's tokens and the 2 after them, which the next token read charges. The past-end and
+search is not charged to the lexing budget, as before); `entry_is_record` at most 21 bytes
+around each entry (the 18 before its keyword's end, the 2 after, and for a subsection's first
+entry the byte before those 18), not charged either: constant work per entry, so at most
+21 × `max_xref_entries` bytes per document. The past-end and
 `/Size` checks are one pass each over the deduplicated entries (at most `max_xref_entries`),
 after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
 budget, objects per document, retained bytes, `jpdf-mem`).
@@ -122,8 +125,7 @@ budget, objects per document, retained bytes, `jpdf-mem`).
   `startxref_intact` `checked_sub`; no other arithmetic on input values.
 - **What broken implementation still passes?** A tolerance applied on an input no fixture has
   (reviewer vigilance, P11); a layout check that accepts a record shape no fixture covers
-  (each of the 18 positions is checked by the same rule, and the fixtures cover the bare and
-  padded shapes); a kind set by a resolve after `open` returns is in `XrefDocument::recovery()`
+  (the fixtures cover a bare LF, a bare CR, a padded field and a blank line); a kind set by a resolve after `open` returns is in `XrefDocument::recovery()`
   but not in the document's report, which is fixed (by design, ADR 0021 point 5).
 - Each kind is pinned both ways: `each_tolerance_sets_exactly_its_kind` compares the whole
   `Recovery`, so a check replaced by `true` sets its kind on its near miss and the intact file,
@@ -145,7 +147,8 @@ escape; no measurable change.
 
 ## Tests
 - `crates/jpdf-engine/tests/recovery.rs`: `each_tolerance_sets_exactly_its_kind` (every fixture
-  of the table, with its page count and its whole `Recovery`), `every_kind_has_a_fixture`.
+  of the table, with its page count and its whole `Recovery`), `every_kind_has_a_fixture`,
+  `the_report_reads_come_after_the_walk` (item 4).
 - `crates/jpdf-syntax/src/xref.rs`: `a_failed_resolve_reports_no_tolerance`,
   `startxref_must_point_inside_the_file` (the layout answer).
 - `crates/jpdf-syntax/src/recovery.rs`: `every_kind_has_its_own_bit`.

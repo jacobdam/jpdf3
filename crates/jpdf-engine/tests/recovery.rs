@@ -518,6 +518,49 @@ fn each_tolerance_sets_exactly_its_kind() {
     }
 }
 
+/// Item 4 of specs/core/recovery.md: the catalog's `/Type` and the root's `/Type` and `/Count`
+/// are read after the kids, so a malformed tree fails with the walk's own error; a reference
+/// among them that doesn't hold its object then fails the open with the resolve's error.
+#[test]
+fn the_report_reads_come_after_the_walk() {
+    let bad_kid = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 5 0 R >>";
+    for (catalog, root, page, what) in [
+        (
+            "<< /Type 5 0 R /Pages 2 0 R >>",
+            PAGES,
+            "7",
+            "page tree kid is not a dictionary",
+        ),
+        (CATALOG, bad_kid, "7", "page tree kid is not a dictionary"),
+        (
+            "<< /Type 5 0 R /Pages 2 0 R >>",
+            PAGES,
+            PAGE,
+            "object header does not match xref",
+        ),
+        (
+            CATALOG,
+            "<< /Type 5 0 R /Kids [3 0 R 4 0 R] /Count 2 >>",
+            PAGE,
+            "object header does not match xref",
+        ),
+        (CATALOG, bad_kid, PAGE, "object header does not match xref"),
+    ] {
+        let mut data = file(with(vec![catalog, root, PAGE, page, "/Catalog"]));
+        // Object 5's header names object 6, so its entry doesn't hold it.
+        let at = data
+            .windows(7)
+            .position(|w| w == b"5 0 obj")
+            .expect("object 5");
+        data[at] = b'6';
+        let err = Document::open(&data, &Limits::default()).map(|d| d.page_count());
+        assert!(
+            matches!(err, Err(jpdf_engine::EngineError::Malformed { what: w, .. }) if w == what),
+            "{catalog} {root} {page}: {err:?}"
+        );
+    }
+}
+
 /// Every kind the open can set has a fixture that sets it, so a kind no reader sets fails
 /// here. jpdf-crypt's kind is not on the open's path until #581 wires the handler in; its own
 /// test (`permissions_are_the_low_32_bits`) sets it.
