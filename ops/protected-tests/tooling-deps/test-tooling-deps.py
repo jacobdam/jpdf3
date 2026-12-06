@@ -21,6 +21,7 @@ if _PY and os.environ.get("JPDF_TEST_REEXEC") != _PY:
 import argparse
 import importlib.util
 import json
+import subprocess
 import tempfile
 import types
 from pathlib import Path
@@ -69,10 +70,18 @@ def workspace(root: Path, members: dict, third: dict, edges: dict, files: dict |
             "resolve": {"nodes": nodes}}
 
 
-def run_deps(mod, root: Path, meta: dict) -> list[str]:
+METADATA = ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"]
+
+
+def run_deps(mod, root: Path, meta: dict, calls: list | None = None) -> list[str]:
+    """check_deps with `cargo metadata` faked; each command it runs is appended to `calls`."""
     out = json.dumps(meta)
-    mod.subprocess = types.SimpleNamespace(
-        run=lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=out, stderr=""))
+
+    def fake(cmd, *a, **k):
+        if calls is not None:
+            calls.append(list(cmd))
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+    mod.subprocess = types.SimpleNamespace(run=fake)
     r = mod.Report()
     mod.check_deps(root, r)
     return r.v
@@ -158,9 +167,102 @@ def main() -> int:
         got = mod.product_reach(tmp / "ws4", meta4)
         check("product_reach: a member under the shipped CLI's directory is product", got is not None and {"sub", "toolonly", "deep"} <= got, got)
 
+        # A member outside crates/, bindings/, tools/ and xtask/ is product (#951 G1): tooling is
+        # the closed set of tools/ (but the shipped CLI) and xtask/.
+        for rel, product_member in [("apps/macos/core", True), ("crates/jpdf-maccore", True),
+                                    ("tools/maccore", False), ("maccore", True)]:
+            mm = workspace(tmp / ("ws-" + rel.replace("/", "-")), {**MEMBERS, rel: "jpdf-maccore"},
+                           {**THIRD, "macdep": True}, {**EDGES, "jpdf-maccore": [("macdep", None)]})
+            got = mod.product_reach(tmp / ("ws-" + rel.replace("/", "-")), mm)
+            isprod = got is not None and {"jpdf-maccore", "macdep"} <= got
+            check(f"product_reach: a member at {rel} is {'product' if product_member else 'tooling'} (#951)",
+                  isprod == product_member and got is not None, got)
+        root5 = tmp / "ws-apps-macos-core"
+        write(root5, "supply-chain/config.toml", CFG)
+        v = run_deps(mod, root5, workspace(root5, {**MEMBERS, "apps/macos/core": "jpdf-maccore"},
+                                           {**THIRD, "macdep": True}, {**EDGES, "jpdf-maccore": [("macdep", None)]}))
+        check("check_deps: the keyword in a dep of a member under apps/ is flagged (#951)",
+              any(x.startswith("dependency macdep") and "contains" in x for x in v), v)
+
+        # deny_args (#954): the strict deny.toml run excludes dev edges and the tooling members only.
+        if hasattr(mod, "deny_args"):
+            got = mod.deny_args(root, meta)
+            want = ["--exclude-dev", "--exclude", "jpdf-arlington", "--exclude", "jpdf-bench",
+                    "--exclude", "jpdf-corpus", "--exclude", "xtask"]
+            check("deny_args: tooling members excluded; tools/fsio, which the CLI reaches, kept", got == want, got)
+            m = json.loads(json.dumps(meta))
+            m.pop("resolve")
+            got = mod.deny_args(root, m)
+            check("deny_args fails closed: no graph, nothing excluded", got == [], got)
+            m = json.loads(json.dumps(meta))
+            [p.update(name="--all") for p in m["packages"] if p["name"] == "jpdf-bench"]
+            got = mod.deny_args(root, m)
+            check("deny_args fails closed: a member name that isn't a plain package name", got == [], got)
+            for other in ("miniz", "toolonly", "jpdf-engine"):  # a product dep, a tooling-only dep, a product member
+                m = json.loads(json.dumps(meta))
+                [p.update(name=other) for p in m["packages"] if p["id"] == "jpdf-bench"]
+                got = mod.deny_args(root, m)
+                check(f"deny_args fails closed: a tooling member named like another package, {other} (R1.1)",
+                      got == [], got)
+            # The entry point prints nothing at all when the list is empty (R1.2): CI's mapfile
+            # would turn an empty line into an empty argument.
+            # A stub `cargo` that fails as `cargo metadata` does outside a workspace, so the case
+            # needs no real cargo (the manifest declares Python only).
+            empty = tmp / "no-workspace"
+            stub = tmp / "stub-bin"
+            empty.mkdir()
+            stub.mkdir()
+            (stub / "cargo").write_text("#!/bin/sh\necho 'error: could not find Cargo.toml' >&2\nexit 101\n")
+            (stub / "cargo").chmod(0o755)
+            out = subprocess.run([sys.executable, "-I", str(tmp / "judge/policy.py"), "--root", str(empty),
+                                  "--deny-args"], capture_output=True, text=True,
+                                 env={**os.environ, "PATH": str(stub)})
+            check("--deny-args prints nothing when the graph can't be read (R1.2)",
+                  out.returncode == 0 and out.stdout == "", (out.returncode, out.stdout, out.stderr[-300:]))
+        else:
+            check("policy has deny_args (#954)", False, None)
+
+        # check_abi_reach (ADR 0037, R5.1 of PR #961): a first-party proc-macro crate that a
+        # binding with an ABI file reaches is refused; a dev edge or a third-party one is not.
+        if hasattr(mod, "check_abi_reach"):
+            def abi_case(name, edges, third=None, drop_resolve=False):
+                ws = tmp / ("abi-" + name)
+                m = workspace(ws, {**MEMBERS, "bindings/jpdf-ffi": "jpdf-ffi", "crates/jpdf-wrap": "jpdf-wrap"},
+                              {**THIRD, "thirdmacro": False, **(third or {})},
+                              {**EDGES, "jpdf-ffi": edges})
+                for pkg in m["packages"]:
+                    if pkg["name"] in ("jpdf-wrap", "thirdmacro"):
+                        pkg["targets"] = [{"kind": ["proc-macro"], "name": pkg["name"]}]
+                    else:
+                        pkg["targets"] = [{"kind": ["lib"], "name": pkg["name"]}]
+                if drop_resolve:
+                    m.pop("resolve")
+                r = mod.Report()
+                mod.check_abi_reach(ws, m, r)
+                return r.v
+            v = abi_case("normal", [("jpdf-engine", None), ("jpdf-wrap", None)])
+            check("check_abi_reach: a first-party proc-macro crate the binding reaches is refused",
+                  len(v) == 1 and v[0].startswith("crates/jpdf-wrap:"), v)
+            v = abi_case("build", [("jpdf-engine", "build"), ("jpdf-wrap", "build")])
+            check("check_abi_reach: reached through a build edge, refused too", len(v) == 1, v)
+            v = abi_case("dev", [("jpdf-wrap", "dev")])
+            check("check_abi_reach: a dev edge only, accepted", v == [], v)
+            v = abi_case("third", [("thirdmacro", None)])
+            check("check_abi_reach: a third-party proc-macro crate (admission covers it), accepted", v == [], v)
+            v = abi_case("noresolve", [("jpdf-wrap", None)], drop_resolve=True)
+            check("check_abi_reach fails closed: an ABI crate and no graph", len(v) == 1 and "can't be read" in v[0], v)
+            r = mod.Report()
+            mod.check_abi_reach(root, {k: v for k, v in meta.items() if k != "resolve"}, r)
+            check("check_abi_reach: no ABI crate, nothing to check (even with no graph)", r.v == [], r.v)
+        else:
+            check("policy has check_abi_reach (R5.1)", False, None)
+
         # check_deps: rule 8 only for product reach
         write(root, "supply-chain/config.toml", CFG)
-        v = run_deps(mod, root, meta)
+        calls: list = []
+        v = run_deps(mod, root, meta, calls)
+        check("check_deps: runs cargo metadata --locked --all-features, exactly (#951 G2)",
+              calls == [METADATA], calls)
         flagged = {m.split()[1] for m in v if m.startswith("dependency ") and "contains" in m}
         check("check_deps: keyword flagged in product deps only (build dep, the CLI's dep; not the corpus tool's)",
               flagged == {"builddep", "clidep"}, v)

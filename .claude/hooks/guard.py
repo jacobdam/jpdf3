@@ -24,7 +24,7 @@ PROTECTED = (
     "CONSTITUTION.md", "LICENSE", ".github/", "ops/judge/", "ops/driver/", "ops/rulesets/",
     "deny.toml", "supply-chain/", "clippy.toml", ".cargo/", ".config/nextest.toml",
     ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/",
-    "crates/jpdf-alloc/src/sys.rs",
+    "crates/jpdf-alloc/src/sys.rs", "bindings/jpdf-ffi/src/abi.rs", "bindings/jpdf-wasm/src/abi.rs",
 )
 SECRET_READ = ("/.ssh/", "/.config/gh/", "/.codex/")
 # Codex tripwire: does a Bash command run `codex` as a command? A small one-pass shell tokenizer
@@ -916,6 +916,8 @@ def selftest():
         ("Bash", {"command": "echo $((1<<2)) codex"}, False),
         ("Write", {"file_path": R("ops/judge/verdict.py"), "content": "x"}, True),
         ("Write", {"file_path": R("crates/jpdf-alloc/src/sys.rs"), "content": "// x"}, True),
+        ("Write", {"file_path": R("bindings/jpdf-ffi/src/abi.rs"), "content": "// x"}, True),
+        ("Write", {"file_path": R("bindings/jpdf-wasm/src/abi.rs"), "content": "// x"}, True),
         ("Edit", {"file_path": R("CONSTITUTION.md"), "old_string": "a", "new_string": "b"}, True),
         ("Write", {"file_path": R(".claude/settings.local.json"), "content": "{}"}, True),
         ("Write", {"file_path": R(".github/workflows/x.yml"), "content": ""}, True),

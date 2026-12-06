@@ -4,15 +4,15 @@ Area: tooling
 ISO 32000-2 clauses: none (project tooling)
 Journeys: none (development tool; #303 and #413, parts 1a and 1b of #16)
 Status: implemented (#303: the probe, `deny` and the judge's scan; #413: `vet`, `build-time`,
-the feature flags and the OFL-1.1 note)
+the feature flags and the OFL-1.1 note; #950: `--tooling`)
 
 ## Behavior
 PLAN.md §3 and AUTOMATION.md §6.4 list the rules a third-party crate must pass before the
 product takes it: an allowlisted license (CONSTITUTION 10), no `unsafe` anywhere in its
 dependency tree outside the RustCrypto allowlist (CONSTITUTION 8), imported `cargo vet` audits
 at `safe-to-deploy` only (CONSTITUTION 9), no build scripts or proc-macros unless audited, and a
-pinned version. These are the product's rules; tooling's looser ones (no rule 8, `safe-to-run`
-with the owner's trust entries) have no mode here yet. The
+pinned version. These are the product's rules. A tool that never ships (CONSTITUTION 8, 9, 11
+as scoped by #944) has looser ones, which `--tooling` checks (below). The
 protected judge enforces them on every PR. `cargo xtask admit` answers the same question for a
 candidate **before** anyone adds it, so #304 can record which PLAN §3 candidates are
 admissible. It is a pre-check, not a gate: the judge stays the only authority.
@@ -22,8 +22,30 @@ CONSTITUTION 10 allows for fonts only), the `unsafe` rule (the judge's scan), th
 (`vet`), the build-time rule (`build-time`) and the pin (the probe asks for `=<version>`).
 
 ```
-cargo xtask admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]
+cargo xtask admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH] [--tooling]
 ```
+
+### `--tooling`
+For a candidate that only a tool takes (`xtask`, `tools/*` other than `SHIPPED_TOOLS` in
+`ops/judge/policy.py`, or a dev-dependency). Rule 8 binds the product only, and rule 9 asks
+`safe-to-run` of tools, with trusted-publisher entries the owner may record for publishers that
+at least two imported organisations trust. So the steps differ:
+- `deny` uses `ops/judge/deny-tooling.toml`: the strict list plus the licenses CONSTITUTION 10
+  allows for test and build tools (#954). CC-BY-4.0 is for data only, so it is not on that
+  file's general list.
+- `unsafe` doesn't run. It is printed as `admit: unsafe: skipped: CONSTITUTION 8 binds the
+  product only (--tooling)`, and is not logged, so it neither passes nor rejects.
+- `vet` runs with a `safe-to-run` policy on the probe: the probe's copy of
+  `supply-chain/config.toml` gets `[policy.jpdf-admit-probe] criteria = "safe-to-run"` appended,
+  so vet asks `safe-to-run` of every dependency instead of its default `safe-to-deploy`.
+- `build-time` is unchanged, but reads that `safe-to-run` result: a build script or proc-macro
+  needs a `safe-to-run` audit, as the judge's `cargo vet` would ask of a tool's dependency.
+- `trust` follows `build-time` (step 6 below).
+
+The verdict and exit codes are the same. A rejection that comes only from `vet` and
+`build-time`, with `trust` passing, ends `rejected by vet, build-time; the owner's trust entries
+listed under trust would clear it`: the exit is still 4, since the judge rejects the crate until
+the owner records them.
 
 Run it from the repository root: it reads `deny.toml`, `rust-toolchain.toml` and `ops/judge/`
 there, and writes nothing in the repo.
@@ -137,6 +159,23 @@ this order, records each as a `steps::Outcome` under its name, and the exit code
    build-time packages it couldn't clear. A candidate with an unvetted build-time package is
    rejected by both `vet` and `build-time`; the second names which unvetted packages run code
    at build time.
+6. **`trust`** (`--tooling` only): which trusted-publisher entries would clear `vet`'s
+   unvetted crates. If vet passed, it passes with no details and runs nothing. If vet didn't say
+   what is unvetted, it **fails**. Otherwise it runs `cargo vet suggest` in `DIR` (suggest
+   refuses `--manifest-path`) and reads its `NOTE:` lines, as cargo-vet 0.10.3 prints them:
+   `NOTE: <orgs> trust <Name> (<login>) - consider cargo vet trust <crate> ...`, where `<orgs>`
+   is `a and b`, `a, b, and c` or, for one organisation, `a trusts`. A publisher counts only
+   when at least two organisations trust it. The details are a header line, then one line per
+   such publisher, `cargo vet trust --all <login> --criteria safe-to-run (trusted by <orgs>):
+   <crates>`, then one line per crate whose note offers no `--all` (cargo vet leaves it out for
+   a crate with several publishers, which `--all` skips), `cargo vet trust <crate> <login>
+   --criteria safe-to-run (trusted by <orgs>)`, then one line per unvetted crate with none,
+   `<name>@<version>: no publisher that two imported organisations trust`, adding `(<login> is
+   trusted by <org> only)` when one organisation's note names it. A note names no version, so
+   a crate unvetted at more than one version is never covered: each of its versions gets a line
+   saying so. Every unvetted crate covered passes; one not covered is a **rejection**. A
+   non-zero exit or a command that can't start fails the step. It records nothing: only the
+   owner runs `cargo vet trust` (CONSTITUTION 9).
 
 `deny`, `unsafe` and `vet` each run whatever the others found, so one run shows every rule a
 candidate breaks. A command that can't start (`cargo deny` or `cargo vet` not installed, a
@@ -203,7 +242,7 @@ both fail `probe` (exit 1); cargo's quoted message says which.
   `~/.cargo/registry`, as for any fetch; `cargo vet` also fetches the imported audit files named
   in `supply-chain/config.toml` and, when it rejects, crate sources for its suggestions (into its
   own cache).
-- **It only reports** (#303, CONSTITUTION 9): it records no audits or exemptions, writes no
+- **It only reports** (#303, CONSTITUTION 9): it records no audits, trust or exemptions, writes no
   protected file (the store it hands `cargo vet` is the probe's copy in `DIR`, never the repo's
   `supply-chain/`), and runs the judge's scan unchanged (the snippet imports `policy.py`, which
   reads its allowlist from `ops/judge/` as the judge does).
@@ -302,6 +341,15 @@ imported audit files. No budget is enforced.
   `judge_scan_results`.
 - `vet_pass_and_rejection`, `vet_results_it_cannot_read_fail`, `build_time_needs_an_audit`
   (the same name at another version and a non-build-time unvetted crate as near misses).
+- `--tooling` (#950): `tooling_flag_parses_and_defaults_off`,
+  `tooling_probe_asks_safe_to_run_of_its_dependencies` (the policy appended to the store copy
+  only), `trust_notes_parse` (cargo-vet 0.10.3's two- and three-organisation notes, a
+  one-organisation `trusts`, and near misses), `trust_names_publishers_two_organisations_trust`
+  (all covered, one organisation only, no note, a failed suggest), and
+  `tooling_driver_skips_unsafe_and_adds_trust` (no scan call, `unsafe` printed as skipped,
+  suggest run only when vet names unvetted crates, the clearing verdict, a `deny` rejection
+  it doesn't clear, vet or suggest unable to run). `commands_are_pinned` pins the tooling
+  `deny` config and `cargo vet suggest`.
 - `driver_runs_every_check_in_order`, `driver_keeps_going_after_a_rejection_or_failure`,
   `driver_stops_when_the_probe_fails`: the step order, each check's rejection and start failure
   with the others still running (`vet` failing also failing `build-time`), and a failed probe

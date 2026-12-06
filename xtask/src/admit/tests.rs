@@ -59,7 +59,8 @@ fn parses_target_and_flags() {
             work,
             features: Vec::new(),
             no_default_features: false,
-            python
+            python,
+            tooling: false,
         }
     );
     let o = p("--features std,simd --python /opt/py zune-jpeg@0.5.0-rc.1+b.2 --no-default-features --work /w/x").unwrap();
@@ -121,6 +122,8 @@ fn rejects_missing_repeated_and_unknown_arguments() {
         "a@1.0.0 --work /w --features x --features y",
         "a@1.0.0 --work /w --no-default-features --no-default-features",
         "a@1.0.0 --work /w --all-features",
+        "a@1.0.0 --work /w --tooling --tooling",
+        "a@1.0.0 --work /w --tooling=yes",
     ] {
         assert!(p(args).is_err(), "{args}");
     }
@@ -301,7 +304,11 @@ fn commands_are_pinned() {
     );
     let deny =
         "cargo deny --color never --manifest-path /w/p/Cargo.toml --config /r/deny.toml check";
-    assert_eq!(line(deny_cmd(probe, repo)), deny);
+    assert_eq!(line(deny_cmd(probe, repo, false)), deny);
+    let deny_tooling = "cargo deny --color never --manifest-path /w/p/Cargo.toml --config \
+                        /r/ops/judge/deny-tooling.toml check";
+    assert_eq!(line(deny_cmd(probe, repo, true)), deny_tooling);
+    assert_eq!(line(suggest_cmd()), "cargo vet suggest");
     let scan = unsafe_cmd("py", probe, repo);
     assert_eq!(scan.program, "py");
     assert_eq!(
@@ -311,7 +318,10 @@ fn commands_are_pinned() {
     assert!(UNSAFE_SNIPPET.contains("policy.check_deps(Path(sys.argv[2]), r)"));
     // A path with a space stays one argument.
     assert_eq!(
-        deny_cmd(Path::new("/a b"), repo).args.get(4).unwrap(),
+        deny_cmd(Path::new("/a b"), repo, false)
+            .args
+            .get(4)
+            .unwrap(),
         "/a b/Cargo.toml"
     );
 }
@@ -953,4 +963,248 @@ fn render_caps_details() {
     let cut = text(at.into_iter().chain(["last".to_owned()]).collect());
     assert_eq!(cut.lines().count(), MAX_DETAILS + 3);
     assert!(cut.contains("  … 1 more\n") && !cut.contains("last"));
+}
+
+// ---- --tooling (#950) ----
+
+fn tooling() -> Options {
+    p("miniz_oxide@0.8.9 --work /w/probe --tooling").unwrap()
+}
+
+#[test]
+fn tooling_flag_parses_and_defaults_off() {
+    assert!(!opts().tooling);
+    assert!(tooling().tooling);
+    let o = p("--tooling a@1.0.0 --no-default-features --work /w").unwrap();
+    assert!(o.tooling && o.no_default_features);
+    // The probe manifest is the same in both modes: the policy goes in the store copy.
+    assert_eq!(manifest(&tooling()), manifest(&opts()));
+}
+
+#[test]
+fn tooling_probe_asks_safe_to_run_of_its_dependencies() {
+    assert!(TOOLING_POLICY.contains(&format!("\n[policy.{PROBE}]\ncriteria = \"safe-to-run\"\n")));
+    let base = scratch("write-tooling");
+    let (repo, probe) = (base.join("repo"), base.join("probe"));
+    fs::create_dir_all(repo.join("supply-chain")).unwrap();
+    let copied: Vec<&str> = STORE.into_iter().chain([TOOLCHAIN]).collect();
+    for (i, rel) in copied.iter().enumerate() {
+        fs::write(repo.join(rel), format!("# {i} {rel}")).unwrap();
+    }
+    write_probe(&probe, &repo, &tooling()).unwrap();
+    for rel in &copied {
+        let mut want = fs::read(repo.join(rel)).unwrap();
+        if *rel == "supply-chain/config.toml" {
+            want.extend_from_slice(TOOLING_POLICY.as_bytes());
+        }
+        assert_eq!(fs::read(probe.join(rel)).unwrap(), want, "{rel}");
+    }
+}
+
+/// `cargo vet suggest` as cargo-vet 0.10.3 printed it for anyhow, proc-macro2 and windows-sys,
+/// plus a one-organisation note (`trusts`) for `solo`.
+const SUGGEST: &str = "recommended audits for safe-to-run (or safe-to-deploy):
+    Command                                     Publisher  Used By                         Audit Size
+    cargo vet diff proc-macro2 1.0.106 1.0.107  dtolnay    syn, quote, and thiserror-impl  8 files changed, 27 insertions(+), 30 deletions(-)
+      NOTE: mozilla and bytecode-alliance trust David Tolnay (dtolnay) - consider cargo vet trust proc-macro2 or cargo vet trust --all dtolnay
+    cargo vet diff anyhow 1.0.103 1.0.105       dtolnay    jpdf-admit-probe                11 files changed, 59 insertions(+), 28 deletions(-)
+      NOTE: mozilla and bytecode-alliance trust David Tolnay (dtolnay) - consider cargo vet trust anyhow or cargo vet trust --all dtolnay
+      NOTE: zcash, mozilla, and bytecode-alliance trust Kenny Kerr (kennykerr) - consider cargo vet trust windows-sys kennykerr
+      NOTE: mozilla trusts Some One (someone) - consider cargo vet trust solo or cargo vet trust --all someone
+
+estimated audit backlog: 12873 lines
+
+Use |cargo vet certify| to record the audits.
+";
+
+#[test]
+fn trust_notes_parse() {
+    let notes: Vec<TrustNote> = SUGGEST.lines().filter_map(parse_note).collect();
+    let got: Vec<(String, &str, &str)> = notes
+        .iter()
+        .map(|n| (n.orgs.join("|"), n.publisher.as_str(), n.krate.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "mozilla|bytecode-alliance".to_owned(),
+                "dtolnay",
+                "proc-macro2"
+            ),
+            ("mozilla|bytecode-alliance".to_owned(), "dtolnay", "anyhow"),
+            (
+                "zcash|mozilla|bytecode-alliance".to_owned(),
+                "kennykerr",
+                "windows-sys"
+            ),
+            ("mozilla".to_owned(), "someone", "solo"),
+        ]
+    );
+    // cargo vet offers `--all` except for a crate with several publishers (windows-sys).
+    let bulk: Vec<bool> = notes.iter().map(|n| n.bulk).collect();
+    assert_eq!(bulk, [true, true, false, true]);
+    // Near misses: not a note, no publisher parentheses, no `consider`, an empty crate.
+    for bad in [
+        "    cargo vet diff anyhow 1.0.103 1.0.105  dtolnay",
+        "NOTE: mozilla and bytecode-alliance trust David Tolnay - consider cargo vet trust a",
+        "NOTE: mozilla and bytecode-alliance trust David Tolnay (dtolnay)",
+        "NOTE: mozilla trust X (x) - consider cargo vet trust ",
+        "NOTE: mozilla and  trust X (x) - consider cargo vet trust a",
+        "NOTE: mozilla and bytecode-alliance trust X () - consider cargo vet trust a",
+    ] {
+        assert_eq!(parse_note(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn trust_names_publishers_two_organisations_trust() {
+    let all = set(&[
+        ("anyhow", "1.0.105"),
+        ("proc-macro2", "1.0.107"),
+        ("windows-sys", "0.61.2"),
+    ])
+    .unwrap();
+    let c = trust_result(&cap(0, SUGGEST, ""), &all);
+    assert_eq!(c.outcome, Outcome::Ok);
+    assert_eq!(
+        lines(&c),
+        "entries only the owner may record (CONSTITUTION 9); this tool records none:\n\
+         cargo vet trust --all dtolnay --criteria safe-to-run (trusted by mozilla, bytecode-alliance): anyhow, proc-macro2\n\
+         cargo vet trust windows-sys kennykerr --criteria safe-to-run (trusted by zcash, mozilla, bytecode-alliance)"
+    );
+    // One organisation is not enough, and a crate with no note at all is uncovered too.
+    let some = set(&[("anyhow", "1.0.105"), ("solo", "1.0.0"), ("other", "2.0.0")]).unwrap();
+    let c = trust_result(&cap(0, SUGGEST, ""), &some);
+    assert_eq!(c.outcome, Outcome::Finding);
+    assert_eq!(
+        lines(&c),
+        "entries only the owner may record (CONSTITUTION 9); this tool records none:\n\
+         cargo vet trust --all dtolnay --criteria safe-to-run (trusted by mozilla, bytecode-alliance): anyhow\n\
+         other@2.0.0: no publisher that two imported organisations trust\n\
+         solo@1.0.0: no publisher that two imported organisations trust (someone is trusted by mozilla only)"
+    );
+    let none = trust_result(&cap(0, SUGGEST, ""), &set(&[("other", "2.0.0")]).unwrap());
+    assert_eq!(
+        (none.outcome.clone(), lines(&none)),
+        (
+            Outcome::Finding,
+            "other@2.0.0: no publisher that two imported organisations trust".to_owned()
+        )
+    );
+    // A note names no version, so a crate unvetted at two versions is never covered (R1.5).
+    let two = set(&[("anyhow", "1.0.104"), ("anyhow", "1.0.105")]).unwrap();
+    let c = trust_result(&cap(0, SUGGEST, ""), &two);
+    assert_eq!(c.outcome, Outcome::Finding);
+    assert_eq!(
+        lines(&c),
+        "anyhow@1.0.104: unvetted at more than one version; a suggest note doesn't say which \
+         version a publisher's trust would clear\n\
+         anyhow@1.0.105: unvetted at more than one version; a suggest note doesn't say which \
+         version a publisher's trust would clear"
+    );
+    let broken = trust_result(
+        &cap(2, "", "error: the subcommand 'suggest' cannot be used\n"),
+        &all,
+    );
+    assert!(failed(&broken), "{broken:?}");
+}
+
+impl Fake {
+    fn tooling_drive(&mut self) -> (Log, Report) {
+        let mut write = || Ok(());
+        let mut run = |c: &Cmd| {
+            let key = match c.args.as_slice() {
+                [v, s, ..] if v == "vet" && s == "suggest" => "suggest".to_owned(),
+                [first, ..] => first.clone(),
+                [] => String::new(),
+            };
+            self.calls.push(key.clone());
+            let answer = self
+                .answers
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, a)| a.clone());
+            answer.unwrap_or_else(|| Err(format!("unexpected {key}")))
+        };
+        drive(
+            &tooling(),
+            Path::new("/w/p"),
+            Path::new("/r"),
+            &mut write,
+            &mut run,
+        )
+    }
+}
+
+#[test]
+fn tooling_driver_skips_unsafe_and_adds_trust() {
+    // Vet passes: no suggest call, trust passes without details, unsafe is skipped, not ok.
+    let mut f = Fake::passing();
+    let (log, report) = f.tooling_drive();
+    assert_eq!(f.calls, ["generate-lockfile", "metadata", "deny", "vet"]);
+    assert_eq!(
+        (log.names(), steps::exit_code(&log)),
+        (vec!["probe", "deny", "vet", "build-time", "trust"], 0)
+    );
+    let text = render(&tooling(), &report, 0);
+    assert!(
+        text.contains(
+            "admit: unsafe: skipped: CONSTITUTION 8 binds the product only (--tooling)\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("admit: trust: ok\nadmit: miniz_oxide@0.8.9: admitted\n"),
+        "{text}"
+    );
+    // Vet rejects libc (build-time); its publisher is trusted by two organisations.
+    let suggest = SUGGEST
+        .replace("trust anyhow", "trust libc")
+        .replace("trust proc-macro2", "trust syn"); // VET_FAIL also leaves syn unvetted
+    let mut f = Fake::passing().set("vet", vet_libc());
+    f.answers.push(("suggest", Ok(cap(0, &suggest, ""))));
+    let (log, report) = f.tooling_drive();
+    assert_eq!(
+        f.calls,
+        ["generate-lockfile", "metadata", "deny", "vet", "suggest"]
+    );
+    assert_eq!(steps::exit_code(&log), 4);
+    assert_eq!(
+        steps_where(&report, |c| c.outcome == Outcome::Finding),
+        ["vet", "build-time"]
+    );
+    assert!(render(&tooling(), &report, 4).ends_with(
+        "admit: miniz_oxide@0.8.9: rejected by vet, build-time; the owner's trust entries listed under trust would clear it\n"
+    ));
+    // No publisher for libc: trust rejects too, and the verdict has no clearing note.
+    let mut f = Fake::passing().set("vet", vet_libc());
+    f.answers.push(("suggest", Ok(cap(0, SUGGEST, ""))));
+    let (_, report) = f.tooling_drive();
+    let text = render(&tooling(), &report, 4);
+    assert!(
+        text.ends_with("admit: miniz_oxide@0.8.9: rejected by vet, build-time, trust\n"),
+        "{text}"
+    );
+    // A deny rejection is not cleared by trust.
+    let deny = Ok(cap(
+        4,
+        "advisories ok, bans ok, licenses FAILED, sources ok\n",
+        DENY_FAIL,
+    ));
+    let mut f = Fake::passing().set("vet", vet_libc()).set("deny", deny);
+    f.answers.push(("suggest", Ok(cap(0, &suggest, ""))));
+    let (_, report) = f.tooling_drive();
+    assert!(render(&tooling(), &report, 4).ends_with("rejected by deny, vet, build-time\n"));
+    // Vet can't say what is unvetted: trust fails without running suggest.
+    let mut f = Fake::passing().set("vet", Err("cannot run".to_owned()));
+    let (log, report) = f.tooling_drive();
+    assert_eq!(f.calls, ["generate-lockfile", "metadata", "deny", "vet"]);
+    assert_eq!(steps::exit_code(&log), 1);
+    assert_eq!(steps_where(&report, failed), ["vet", "build-time", "trust"]);
+    // suggest can't start: trust fails.
+    let mut f = Fake::passing().set("vet", vet_libc());
+    f.answers.push(("suggest", Err("cannot run".to_owned())));
+    let (log, _) = f.tooling_drive();
+    assert_eq!(steps::exit_code(&log), 1);
 }

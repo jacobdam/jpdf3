@@ -2,8 +2,8 @@
 
 Status: accepted (#60). Supersedes [ADR 0006](0006-arlington-model-fetched-by-pin-not-committed.md).
 Amended 2026-12-06 (#944, #946): `tools/jpdf-cli` ships (`SHIPPED_TOOLS` in
-`ops/judge/policy.py`, CONSTITUTION 8), so item 5's shipped set includes it; the test still
-seeds only `crates` and `bindings` (#952).
+`ops/judge/policy.py`, CONSTITUTION 8), so item 5's shipped set includes it; since #952 the
+test seeds `tools/jpdf-cli` too, in both the dependency-graph check and the source scan.
 
 ## Context
 ADR 0006 fetched the Arlington model by pinned commit and tree id at build/test time and

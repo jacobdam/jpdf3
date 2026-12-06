@@ -9,6 +9,7 @@ good (must pass what it implements), crash (must fail), leaky (cheating probes m
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -200,7 +201,139 @@ def policy_unit(tmp: Path) -> None:
                    "lib.rs:9: relaxing denied lint(s) ['arithmetic_side_effects']"):
         expect(needle in out, f"policy detects: {needle}")
     expect("lib.rs:7" not in out, "policy ignores `unsafe` in strings/comments")
+    bindings_unit(tmp)
     signed_unit(tmp)
+
+
+def bindings_unit(tmp: Path) -> None:
+    """CONSTITUTION 3's bindings exception (ADR 0037): `unsafe` only in a binding's protected
+    abi.rs, under the crate's `deny`; each failing branch of the check is reached once."""
+    root = tmp / "btree"
+    kw = "un" + "safe"
+    lints = '[workspace.lints.rust]\nunsafe_code="forbid"\n[workspace.lints.clippy]\n' + \
+        "".join(f'{l}="deny"\n' for l in ("unwrap_used", "expect_used", "panic", "indexing_slicing", "unimplemented",
+                                           "todo", "unreachable", "arithmetic_side_effects"))
+    files = {
+        "Cargo.toml": '[workspace]\nmembers=["bindings/*"]\n' + lints,
+        "bindings/jpdf-ffi/Cargo.toml": '[package]\nname="jpdf-ffi"\nversion="0.0.0"\n'
+                                        '[lints.rust]\nunsafe_code="deny"\n[lints.clippy]\n' + lints.split("clippy]\n")[1],
+        "bindings/jpdf-ffi/src/lib.rs": "#![deny(unsafe_code)]\nmod abi;\nmod safe;\n",
+        "bindings/jpdf-ffi/src/safe.rs": "#![forbid(unsafe_code)]\npub fn f() {}\n",
+        "bindings/jpdf-ffi/src/abi.rs": f"#[allow(unsafe_code)]\n#[{kw}(no_mangle)]\npub extern \"C\" fn jpdf_free() {{}}\n",
+        "bindings/jpdf-wasm/Cargo.toml": '[package]\nname="jpdf-wasm"\nversion="0.0.0"\nbuild="b.rs"\n'
+                                         '[lints.rust]\nunsafe_code="allow"\n',
+        "bindings/jpdf-wasm/src/lib.rs": "#![deny(unsafe_code)]\nmod abi;\nmod safe;\nmod extra;\n",
+        "bindings/jpdf-wasm/src/safe.rs": "#![forbid(unsafe_code)]\n",
+        "bindings/jpdf-wasm/src/extra.rs": "pub fn g() {}\n",
+        "bindings/jpdf-wasm/src/abi.rs": "macro_rules! m { () => {} }\n" + "pub fn x() {}\n" * 151,
+        "bindings/other/Cargo.toml": '[package]\nname="other"\nversion="0.0.0"\n[lints.rust]\nunsafe_code="deny"\n',
+        "bindings/other/src/lib.rs": f"#![deny(unsafe_code)]\npub fn h() {{ {kw} {{ }} }}\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    p = subprocess.run([sys.executable, str(HERE / "policy.py"), "--root", str(root)], capture_output=True, text=True)
+    out = p.stdout
+    for needle, what in [
+        ("bindings/other/Cargo.toml: must contain exactly `[lints] workspace = true`", "another bindings crate can't lower unsafe_code"),
+        ("bindings/other/src/lib.rs: missing #![forbid(unsafe_code)]", "another bindings crate's root forbids"),
+        ("bindings/other/src/lib.rs:2: `unsafe` is forbidden", "`unsafe` outside an ABI file"),
+        ("bindings/jpdf-wasm/Cargo.toml: jpdf-wasm lints must equal", "an ABI crate lowers unsafe_code to deny only"),
+        ("bindings/jpdf-wasm/Cargo.toml: jpdf-wasm has no build script", "an ABI crate has no build script"),
+        ("bindings/jpdf-wasm/src/lib.rs: its code must be exactly", "an ABI crate's lib.rs is fixed"),
+        ("bindings/jpdf-wasm/src/extra.rs: must start with #![forbid(unsafe_code)]", "an ABI crate's other files forbid"),
+        ("bindings/jpdf-wasm/src/abi.rs:1: `macro_rules` is not allowed", "an ABI file defines no macro"),
+        ("bindings/jpdf-wasm/src/abi.rs: 152 lines of code, over", "an ABI file's line cap"),
+    ]:
+        expect(needle in out, f"policy, bindings: {what}")
+    expect("bindings/jpdf-ffi/" not in out, "policy, bindings: a well-formed ABI crate passes")
+
+    # The ABI file's own rules, each branch once, on a tree that otherwise passes, so each case
+    # checks the verdict and the exit code, not only a message (R1.3, R1.4, S2.3 of PR #961).
+    spec = importlib.util.spec_from_file_location("policy_for_lints", HERE / "policy.py")
+    pol = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pol)
+    clippy = "".join(f'{l}="deny"\n' for l in pol.REQUIRED_CLIPPY)
+    root = tmp / "atree"
+    clean = {
+        "Cargo.toml": '[workspace]\nmembers=["bindings/*"]\n[workspace.lints.rust]\nunsafe_code="forbid"\n'
+                      '[workspace.lints.clippy]\n' + clippy +
+                      '[profile.release]\noverflow-checks=true\n[profile.dev]\noverflow-checks=true\n',
+        "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.1"\n',
+        "bindings/jpdf-ffi/Cargo.toml": '[package]\nname="jpdf-ffi"\nversion="0.0.0"\n'
+                                        '[lints.rust]\nunsafe_code="deny"\n[lints.clippy]\n' + clippy,
+        "bindings/jpdf-ffi/src/lib.rs": "#![deny(unsafe_code)]\nmod abi;\nmod safe;\n",
+        "bindings/jpdf-ffi/src/safe.rs": "#![forbid(unsafe_code)]\npub fn f() {}\n",
+    }
+    for rel, text in clean.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    shutil.copytree(HERE.parent.parent / "supply-chain", root / "supply-chain")
+    ffi = root / "bindings/jpdf-ffi/src/abi.rs"
+    man = root / "bindings/jpdf-ffi/Cargo.toml"
+    good_man = man.read_text()
+    base = files["bindings/jpdf-ffi/src/abi.rs"]  # three lines of code
+
+    def run(text: str = base, policy: Path = HERE / "policy.py") -> tuple[int, list[str]]:
+        ffi.write_text(text)
+        q = subprocess.run([sys.executable, str(policy), "--root", str(root)], capture_output=True, text=True)
+        return q.returncode, [line[2:] for line in q.stdout.splitlines() if line.startswith("- ")]
+
+    def refused(got: tuple[int, list[str]], needle: str) -> bool:
+        return got[0] == 1 and bool(got[1]) and all("bindings/jpdf-ffi" in v for v in got[1]) \
+            and any(needle in v for v in got[1])
+
+    expect(run() == (0, []), "policy, bindings: the clean ABI tree passes (exit 0, no failures)")
+    at = base + "".join(f"pub fn x{i}() {{}}\n" for i in range(147))
+    expect(run(at) == (0, []), "policy, bindings: an ABI file of exactly 150 lines of code passes")
+    expect(run(at + "pub fn y() {}\n") == (1, ["bindings/jpdf-ffi/src/abi.rs: 151 lines of code, over the "
+                                                "bindings exception's 150"]), "policy, bindings: 151 lines fail")
+    for bad, token in [("mod m;", "mod"), ('#[path = "x.rs"] pub fn p() {}', "#[path"),
+                       ('const X: &str = include_str!("x");', "include_str"), ('include!("x");', "include"),
+                       ('pub fn a() { core::arch::asm!("nop") }', "asm"), ('global_asm!("");', "global_asm"),
+                       ('pub fn n() { core::arch::naked_asm!("ret") }', "naked_asm"),
+                       ('#[link_section = ".x"] pub static S: u8 = 0;', "link_section"),
+                       ('#[link(name = "c")] pub fn l() {}', "#[link"),
+                       ("macro_rules! m { () => {} }", "macro_rules"),
+                       (f'{kw} extern "C" {{ fn system(); }}', "extern"), ("extern crate alloc;", "extern crate")]:
+        expect(refused(run(base + bad + "\n"), f"abi.rs:4: `{token}"), f"policy, bindings: `{token}` refused in an ABI file")
+    # Macro calls (R2.2, S2.1, R3.1, R3.2): none at all; a negation after a keyword passes.
+    expect(run(base + "pub fn d(x: bool) -> bool { if !x { return !(x) } x != x }\n"
+                      "pub fn e(x: bool) -> bool { 'assert: loop { break 'assert !(x); } }\n"
+                      "pub fn g(a: bool, x: bool) -> bool { if a {} !(x) }\n") == (0, []),
+           "policy, bindings: negations, != and a labeled break of a negation pass in an ABI file")
+    for call in ("crate::safe::helper!()", "helper!()", "core::assert!(true)", "assert!(true)",
+                 "debug_assert!(true)", "crate::safe::r#return!()", "r#match!{}",
+                 "crate::safe::\u00f1!()", "crate::safe::\u00e9h!()", "crate::safe::r#\u00f1!()",
+                 "crate::safe::\u65e5\u672c\u8a9e!()"):
+        expect(refused(run(base + f"pub fn c() {{ {call}; }}\n"), "a binding's ABI file calls no macro"),
+               f"policy, bindings: `{call}` refused in an ABI file")
+    # A proc-macro in each manifest spelling (S1.4, R2.1), a target `path`, and a crate directory
+    # that is a symlink (S1.2).
+    for extra in ('[lib]\ncrate-type = ["proc-macro"]', '[lib]\ncrate_type = ["proc-macro"]', "[lib]\nproc-macro = true",
+                  "[lib]\nproc_macro = true", '[[bin]]\nname = "b"\npath = "src/abi.rs"'):
+        man.write_text(good_man.replace("[lints.rust]", f"{extra}\n[lints.rust]"))
+        expect(refused(run(), "jpdf-ffi has no build script, no proc-macro and no target `path`"),
+               f"policy, bindings: `{extra.replace(chr(10), ' ')}` refused")
+    man.write_text(good_man)
+    real = root / "build/ffi"
+    real.parent.mkdir()
+    (root / "bindings/jpdf-ffi").rename(real)
+    (root / "bindings/jpdf-ffi").symlink_to(real)
+    expect(refused(run(), "bindings/jpdf-ffi: a symlink on the path to bindings/jpdf-ffi"),
+           "policy, bindings: a symlinked ABI crate directory refused")
+    (root / "bindings/jpdf-ffi").unlink()
+    real.rename(root / "bindings/jpdf-ffi")
+    # Not protected (a protected.txt without it): abi.rs is ordinary first-party source.
+    judge = tmp / "bjudge"
+    judge.mkdir()
+    for f in ("policy.py", "unsafe-allowlist.txt"):
+        (judge / f).write_bytes((HERE / f).read_bytes())
+    (judge / "protected.txt").write_text("\n".join(line for line in (HERE / "protected.txt").read_text().splitlines()
+                                                   if "bindings/" not in line) + "\n")
+    got = run(base, judge / "policy.py")
+    expect(refused(got, "abi.rs:2: `unsafe` is forbidden") and refused(got, "abi.rs:1: relaxing denied lint"),
+           "policy, bindings: an ABI file protected.txt doesn't list may hold no `unsafe`")
 
 
 def signed_unit(tmp: Path) -> None:

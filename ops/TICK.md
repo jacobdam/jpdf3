@@ -300,11 +300,13 @@ d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and
    `ops-security` issue with no or several `ops-sev:*` labels, and an issue with an `ops-sev:*`
    label but no `ops-security`.
    **Which track** (ADR 0027 clause 7): `security` is for hostile input against what ships and
-   for any check of a CONSTITUTION rule about what ships (3, 4, 5, 6, 7, 8, 10, 11, 16, 18),
-   wherever it runs, the judge's scans included; `ops-security` is for a check of who instructs
-   the agent, what it may do or send, or whether the grade is honest (CONSTITUTION 1, 2, 12, 13,
-   14, 15, 19: the tag, the owner feed, the guard, protected paths and signatures, the judge's
-   own integrity, the journey check, CI's isolation of PR code).
+   for any check of a CONSTITUTION rule about what ships (3, 4, 5, 6, 7, 8, 10, 11, 16, 18, and
+   9's product part: `safe-to-deploy`), wherever it runs, the judge's scans included;
+   `ops-security` is for a check of who instructs the agent, what it may do or send, or whether
+   the grade is honest (CONSTITUTION 1, 2, 12, 13, 14, 15, 19, and 9's tooling part:
+   `safe-to-run` and the owner-only trust entries; the tag, the owner feed, the guard,
+   protected paths and signatures, the judge's own integrity, the journey check, CI's isolation
+   of PR code).
    An `ops-security` issue goes in `Ops` with exactly one `ops-sev:*` label, never `security` or
    `sev:*`: `critical`, an active bypass a reproduction shows on main, triggered by input someone
    other than the owner controls or by a session's ordinary work; `high`, on main and reachable,

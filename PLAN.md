@@ -54,21 +54,23 @@ working in this repo are in [CLAUDE.md](CLAUDE.md).
 │   • OS services: open/save panels, clipboard, print, keychain   │
 │        │  XPC (serialized commands, validated by core)          │
 │ ┌──────▼────────────── XPC helper (sandboxed, no file access ───┐│
-│ │ uniffi bindings → jpdf-engine (Rust core)  gets bytes, not   ││
+│ │ C byte ABI → jpdf-engine (Rust core)       gets bytes, not   ││
 │ └───────────────────────────────────────────── paths) ─────────┘│
 └─────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────── Web app ────────────────────────────┐
 │ React + MUI (no PDF logic)                                      │
 │        │ postMessage (serialized commands, validated by core)   │
 │ ┌──────▼──────── Web Worker ──────────┐                         │
-│ │ wasm-bindgen → jpdf-engine (WASM)   │  strict CSP, no backend │
+│ │ WASM byte ABI → jpdf-engine (WASM)  │  strict CSP, no backend │
 │ └─────────────────────────────────────┘                         │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ### 2.1 Trust boundary (R4)
 - **One entry point.** Both platforms talk to `jpdf-engine` through one versioned
-  **command/response protocol**. The same schema is used for UniFFI and WASM.
+  **command/response protocol**. The same schema crosses both bindings as bytes: each binding
+  exports a small hand-written byte ABI from one protected file, and no binding generator is
+  used (ADR 0037).
 - **Handles, not pointers.** Native code only ever holds opaque handles
   (`DocId`, `PageId`, `AnnotId`, `JobId`). The engine checks every handle against its own tables.
 - **Every field is validated.** Page indexes, rectangles (finite, in range), zoom
@@ -118,8 +120,8 @@ crates/
   jpdf-mem         # the one fallible charging path for runtime-sized allocations (ADR 0017 §2)
   jpdf-alloc       # CappedAlloc: the global allocator that counts and caps the heap (ADR 0017 §1)
 bindings/
-  jpdf-uniffi      # Swift bindings (macOS/iOS), later Kotlin (Android)
-  jpdf-wasm        # wasm-bindgen + worker glue
+  jpdf-ffi         # C byte ABI for Swift (macOS/iOS), later Kotlin (Android) (ADR 0037)
+  jpdf-wasm        # WASM byte ABI for the web Worker (ADR 0037)
 apps/
   macos/           # SwiftUI app + XPC helper target
   web/             # Vite + React + MUI + TypeScript
@@ -246,7 +248,7 @@ permissive licenses (e.g. PDFium's Foxit fonts (BSD) or Liberation (OFL)).
   never leaves the device (R11): macOS uses only on-device system voices, and web offers only
   voices the browser reports as on-device (`localService`); with no such voice the feature
   is disabled, never a network voice. Owner decision on #31; details scoped at Phase 2 start.
-- **iOS** (reuses UniFFI + much of the SwiftUI), then **Android** (UniFFI Kotlin + Jetpack Compose)
+- **iOS** (reuses the C byte ABI + much of the SwiftUI), then **Android** (Kotlin over the C ABI + Jetpack Compose)
 - **Publishing:** Mac App Store, notarized direct downloads, other channels (v1.0 is released
   as source, §1 assumptions)
 
