@@ -205,9 +205,10 @@ found; the next rule change starts the next drift, because:
   catch that. The instances that are wrong by meaning (ops/tick/record.md citing a step 4a
   deferral that doesn't exist, CONSTITUTION §4 cited for rule 5, "TICK rule j") are no lint's:
   the replay below counts them.
-- Task 5 replays the sweep once, over one slice of the tree at the parent of PR #849's merge
-  commit, and records in its PR how many of #845's findings in that slice the sweeper found and
-  the verifier kept, the wrong-by-meaning citations above among them. A sweeper that reports
+- Task 5 replays the sweep once, over one slice of the tree at the parent of PR #850's merge
+  commit (PR #850 merged two minutes before PR #849, so that tree has neither fix), and records
+  in its PR how many of #845's and #846's findings in that slice the sweeper found and the
+  verifier kept, the wrong-by-meaning citations above among them. A sweeper that reports
   only what the lints find, or a verifier that confirms everything, still passes that replay;
   the measure (5) shows them over time, as owner-found `drift` issues and verifier rejections.
 - A session that edits a normative side of a normative-against-normative contradiction breaks
