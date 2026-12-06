@@ -67,7 +67,9 @@ name = "jpdf-corpus"
 version = "0.0.0"
 dependencies = [
  "jpdf-arlington",
+ "jpdf-backends",
  "jpdf-fsio",
+ "jpdf-traits",
 ]
 
 [[package]]

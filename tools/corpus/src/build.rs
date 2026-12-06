@@ -92,6 +92,7 @@ pub fn merge(tier: &str, sources: &[(Source, Vec<TreeFile>)]) -> Result<Manifest
                 blob: f.blob.clone(),
                 size: f.size,
                 url,
+                member: None,
             });
             taken = taken.saturating_add(1);
         }

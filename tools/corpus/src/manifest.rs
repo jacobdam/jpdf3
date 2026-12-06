@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::Error;
-use crate::sources::ALLOWED_HOSTS;
+use crate::sources::{ALLOWED_HOSTS, ARCHIVE_HOSTS, MAX_BUILD_FILE};
 
 /// Largest manifest file we read.
 pub const MAX_MANIFEST_BYTES: u64 = 32 << 20;
@@ -15,15 +15,73 @@ pub const MAX_ROWS: usize = 200_000;
 pub const MAX_URL_BYTES: usize = 2048;
 /// Largest file size a row may declare.
 pub const MAX_ENTRY_BYTES: u64 = 64 << 20;
+/// Largest decompressed size of an archive member (ADR 0023 item 3).
+pub const MAX_MEMBER_BYTES: u64 = MAX_BUILD_FILE;
+/// Largest compressed size of an archive member: 16 MiB plus 64 KiB, above deflate's
+/// worst-case expansion of 16 MiB (ADR 0023 item 3).
+pub const MAX_MEMBER_CSIZE: u64 = MAX_MEMBER_BYTES + (64 << 10);
+/// Smallest `data` offset: a 30-byte local file header precedes the member's bytes.
+pub const MIN_MEMBER_DATA: u64 = 30;
+/// Longest member name.
+pub const MAX_MEMBER_NAME: usize = 255;
+
+/// How an archive member's bytes are stored (ZIP compression methods 0 and 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// Method 0: the bytes are the file.
+    Stored,
+    /// Method 8: a raw deflate stream (RFC 1951).
+    Deflate,
+}
+
+/// Where an archive row's file lies inside its archive (the URL's `#zip=` fragment,
+/// ADR 0023 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// The member's name in the archive; provenance only, never used to read anything.
+    pub name: String,
+    /// Absolute offset of the member's compressed bytes in the archive.
+    pub data: u64,
+    /// Length of the compressed bytes (≥ 1).
+    pub csize: u64,
+    pub method: Method,
+}
+
+impl Member {
+    /// The inclusive byte range of the compressed bytes, as curl's `--range` takes it.
+    /// Parsing checked `csize ≥ 1` and that `data + csize` doesn't overflow.
+    pub fn range(&self) -> String {
+        let last = self.data.saturating_add(self.csize).saturating_sub(1);
+        format!("{}-{last}", self.data)
+    }
+}
 
 /// One manifest row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// Git blob id, 40 lowercase hex digits.
+    /// Git blob id, 40 lowercase hex digits (of the decompressed member for archive rows).
     pub blob: String,
     pub size: u64,
-    /// Unencoded `https://` URL on an allowed host.
+    /// Unencoded `https://` URL on an allowed host, as the manifest writes it (with the
+    /// `#zip=` fragment on an archive row).
     pub url: String,
+    /// The fragment of an archive row; `None` for a git row.
+    pub member: Option<Member>,
+}
+
+impl Entry {
+    /// The URL to request, percent-encoded: an archive row's URL without its fragment (the
+    /// fragment is never sent).
+    pub fn fetch_url(&self) -> String {
+        let base = match &self.member {
+            Some(_) => self
+                .url
+                .rsplit_once('#')
+                .map_or(self.url.as_str(), |(b, _)| b),
+            None => self.url.as_str(),
+        };
+        encode_url(base)
+    }
 }
 
 /// A parsed manifest: header comments and rows, in file order.
@@ -95,7 +153,12 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
         };
         check_blob(blob).map_err(&err)?;
         let size = parse_size(size).map_err(&err)?;
-        check_url(url).map_err(&err)?;
+        let member = check_url(url).map_err(&err)?;
+        if member.is_some() && size > MAX_MEMBER_BYTES {
+            return Err(err(format!(
+                "archive member size {size} is larger than {MAX_MEMBER_BYTES}"
+            )));
+        }
         // The judge's smoke manifest lists a few files under two names: the same blob and
         // size again is dropped; the same blob with another size is an error.
         match seen.get(blob) {
@@ -111,6 +174,7 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
             blob: blob.to_string(),
             size,
             url: url.to_string(),
+            member,
         });
     }
     Ok(out)
@@ -128,12 +192,16 @@ fn check_blob(blob: &str) -> Result<(), String> {
     }
 }
 
-fn parse_size(size: &str) -> Result<u64, String> {
-    let bad = || format!("bad size {size:?}");
-    if size.is_empty() || !size.bytes().all(|b| b.is_ascii_digit()) || size.starts_with('0') {
-        return Err(bad());
+/// A decimal number with no sign or leading zero (so never 0), fitting `u64`.
+fn parse_decimal(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) || text.starts_with('0') {
+        return None;
     }
-    let n: u64 = size.parse().map_err(|_| bad())?;
+    text.parse().ok()
+}
+
+fn parse_size(size: &str) -> Result<u64, String> {
+    let n = parse_decimal(size).ok_or_else(|| format!("bad size {size:?}"))?;
     if n > MAX_ENTRY_BYTES {
         return Err(format!("size {n} is larger than {MAX_ENTRY_BYTES}"));
     }
@@ -141,7 +209,10 @@ fn parse_size(size: &str) -> Result<u64, String> {
 }
 
 /// Checks the URL rules: `https://<allowed host>/<path>`, ≤ 2048 bytes, no control chars.
-pub fn check_url(url: &str) -> Result<(), String> {
+/// On an archive host (ADR 0023 items 1 and 4) the URL must end in the `#zip=` fragment,
+/// split at its last `#`, and the parsed fragment is returned; on a git host a `#` is part of
+/// the path and `None` is returned.
+pub fn check_url(url: &str) -> Result<Option<Member>, String> {
     if url.len() > MAX_URL_BYTES {
         return Err(format!("URL longer than {MAX_URL_BYTES} bytes"));
     }
@@ -154,11 +225,83 @@ pub fn check_url(url: &str) -> Result<(), String> {
     let (host, path) = rest
         .split_once('/')
         .ok_or_else(|| format!("URL {url:?} has no path"))?;
+    if ARCHIVE_HOSTS.contains(&host) {
+        let (path, fragment) = path
+            .rsplit_once('#')
+            .ok_or_else(|| format!("archive URL {url:?} has no #zip= fragment"))?;
+        if path.is_empty() {
+            return Err(format!("URL {url:?} has no path"));
+        }
+        return parse_fragment(fragment).map(Some);
+    }
     if !ALLOWED_HOSTS.contains(&host) {
         return Err(format!("host {host:?} is not allowed"));
     }
     if path.is_empty() {
         return Err(format!("URL {url:?} has no path"));
+    }
+    Ok(None)
+}
+
+/// Parses `zip=<member name>;data=<offset>;csize=<bytes>;method=<0|8>`, keys in that order
+/// (ADR 0023 item 1). The name holds no `;`, so the split is exact.
+fn parse_fragment<'a>(fragment: &'a str) -> Result<Member, String> {
+    let bad = |what: &str| format!("bad #zip= fragment {fragment:?}: {what}");
+    let parts: Vec<&str> = fragment.split(';').collect();
+    let [name, data, csize, method] = parts[..] else {
+        return Err(bad("expected zip=;data=;csize=;method="));
+    };
+    let value = |part: &'a str, key: &str| {
+        part.strip_prefix(key)
+            .ok_or_else(|| bad(&format!("expected {key}")))
+    };
+    let name = value(name, "zip=")?;
+    check_member_name(name).map_err(|m| bad(&m))?;
+    let number = |part: &'a str, key: &str| {
+        let text = value(part, key)?;
+        parse_decimal(text).ok_or_else(|| bad(&format!("bad number {text:?} after {key}")))
+    };
+    let data = number(data, "data=")?;
+    let csize = number(csize, "csize=")?;
+    let method = match value(method, "method=")? {
+        "0" => Method::Stored,
+        "8" => Method::Deflate,
+        other => return Err(bad(&format!("method {other:?} is not 0 or 8"))),
+    };
+    if data < MIN_MEMBER_DATA {
+        return Err(bad(&format!("data {data} is less than {MIN_MEMBER_DATA}")));
+    }
+    if csize > MAX_MEMBER_CSIZE {
+        return Err(bad(&format!(
+            "csize {csize} is larger than {MAX_MEMBER_CSIZE}"
+        )));
+    }
+    if data.checked_add(csize).is_none() {
+        return Err(bad("data + csize overflows"));
+    }
+    Ok(Member {
+        name: name.to_string(),
+        data,
+        csize,
+        method,
+    })
+}
+
+/// A member name the row form accepts: 1 to 255 bytes of printable ASCII, no `;` or `#`, no
+/// leading `/`, no `..` path segment.
+fn check_member_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > MAX_MEMBER_NAME {
+        return Err(format!("member name is not 1 to {MAX_MEMBER_NAME} bytes"));
+    }
+    if !name.bytes().all(|b| (b' '..=b'~').contains(&b)) || name.contains([';', '#']) {
+        return Err(format!(
+            "member name {name:?} is not printable ASCII without ; or #"
+        ));
+    }
+    if name.starts_with('/') || name.split('/').any(|seg| seg == "..") {
+        return Err(format!(
+            "member name {name:?} starts with / or has a .. segment"
+        ));
     }
     Ok(())
 }
@@ -377,6 +520,181 @@ mod tests {
             other => panic!("{other:?}"),
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const ARCH: &str =
+        "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/000.zip";
+
+    fn member_of(url: &str) -> Result<Option<Member>, String> {
+        check_url(url)
+    }
+
+    #[test]
+    fn archive_rows_parse_their_fragment() {
+        let url = format!("{ARCH}#zip=000/000123.pdf;data=30;csize=7;method=8");
+        let text = row(B1, "16777216", &url);
+        let m = parse("m", text.as_bytes()).unwrap();
+        let e = &m.entries[0];
+        assert_eq!(
+            e.member,
+            Some(Member {
+                name: "000/000123.pdf".into(),
+                data: 30,
+                csize: 7,
+                method: Method::Deflate,
+            })
+        );
+        assert_eq!(e.url, url, "the manifest keeps the whole URL");
+        assert_eq!(e.fetch_url(), ARCH, "the fragment is never sent");
+        assert_eq!(e.member.as_ref().unwrap().range(), "30-36");
+        assert_eq!(parse("m", write(&m).as_bytes()).unwrap(), m);
+        // Stored, a name with spaces and inner dots, and the largest bounds.
+        let max = format!(
+            "{ARCH}#zip=a b/x..y.PDF;data={};csize={MAX_MEMBER_CSIZE};method=0",
+            u64::MAX - MAX_MEMBER_CSIZE
+        );
+        let got = member_of(&max).unwrap().unwrap();
+        assert_eq!(got.method, Method::Stored);
+        assert_eq!(
+            got.range(),
+            format!("{}-{}", u64::MAX - MAX_MEMBER_CSIZE, u64::MAX - 1)
+        );
+        let long_name = format!("{ARCH}#zip={};data=30;csize=1;method=0", "n".repeat(255));
+        assert_eq!(member_of(&long_name).unwrap().unwrap().name.len(), 255);
+        // The fragment starts at the last `#`: an earlier one is part of the archive path.
+        let hashed =
+            "https://digitalcorpora.s3.amazonaws.com/a#b.zip#zip=a;data=30;csize=1;method=0";
+        let e = &parse("m", row(B1, "1", hashed).as_bytes()).unwrap().entries[0];
+        assert_eq!(e.member.as_ref().unwrap().name, "a");
+        assert_eq!(
+            e.fetch_url(),
+            "https://digitalcorpora.s3.amazonaws.com/a%23b.zip"
+        );
+        // A git row keeps its `#` in the path and is never an archive row.
+        let git = "https://raw.githubusercontent.com/o/r/c/empty#zip=a;data=30;csize=1;method=0";
+        assert_eq!(member_of(git), Ok(None));
+        let e = &parse("m", row(B1, "5", git).as_bytes()).unwrap().entries[0];
+        assert_eq!(e.member, None);
+        assert!(
+            e.fetch_url()
+                .ends_with("/empty%23zip%3Da%3Bdata%3D30%3Bcsize%3D1%3Bmethod%3D0")
+        );
+    }
+
+    #[test]
+    fn archive_row_errors() {
+        let f = |frag: &str| format!("{ARCH}#{frag}");
+        let ok = "data=30;csize=1;method=8";
+        let cases: Vec<(String, &str)> = vec![
+            (ARCH.to_string(), "has no #zip= fragment"),
+            (
+                "https://digitalcorpora.s3.amazonaws.com/#zip=a;data=30;csize=1;method=8".into(),
+                "has no path",
+            ),
+            (f(&format!("zip=;{ok}")), "member name is not 1 to 255"),
+            (f(&format!("zip={};{ok}", "n".repeat(256))), "not 1 to 255"),
+            (
+                f(&format!("zip=a;b;{ok}")),
+                "expected zip=;data=;csize=;method=",
+            ),
+            (f("zip=a;data=30;csize=1"), "expected zip=;data="),
+            (f(&format!("zip=a;{ok};method=0")), "expected zip=;data="),
+            (f(&format!("name=a;{ok}")), "expected zip="),
+            (f("zip=a;csize=1;data=30;method=8"), "expected data="),
+            (f("zip=a;data=30;size=1;method=8"), "expected csize="),
+            (f("zip=a;data=30;csize=1;m=8"), "expected method="),
+            (f(&format!("zip=/a;{ok}")), "starts with /"),
+            (f(&format!("zip=a/../b;{ok}")), ".. segment"),
+            (f(&format!("zip=../a;{ok}")), ".. segment"),
+            (f(&format!("zip=a/..;{ok}")), ".. segment"),
+            (f(&format!("zip=..;{ok}")), ".. segment"),
+            (
+                f(&format!("zip={};{ok}", char::from(0xe9))),
+                "not printable ASCII",
+            ),
+            (
+                f("zip=a;data=29;csize=1;method=8"),
+                "data 29 is less than 30",
+            ),
+            (
+                f("zip=a;data=030;csize=1;method=8"),
+                "bad number \"030\" after data=",
+            ),
+            (
+                f("zip=a;data=30;csize=0;method=8"),
+                "bad number \"0\" after csize=",
+            ),
+            (f("zip=a;data=30;csize=+1;method=8"), "bad number"),
+            (f("zip=a;data=30;csize=;method=8"), "bad number"),
+            (
+                f("zip=a;data=99999999999999999999;csize=1;method=8"),
+                "bad number",
+            ),
+            (
+                f(&format!(
+                    "zip=a;data=30;csize={};method=8",
+                    MAX_MEMBER_CSIZE + 1
+                )),
+                "is larger than 16842752",
+            ),
+            (
+                f(&format!("zip=a;data={};csize=1;method=8", u64::MAX)),
+                "data + csize overflows",
+            ),
+            (
+                f("zip=a;data=30;csize=1;method=1"),
+                "method \"1\" is not 0 or 8",
+            ),
+            (f("zip=a;data=30;csize=1;method=08"), "is not 0 or 8"),
+            (
+                "http://digitalcorpora.s3.amazonaws.com/x.zip#zip=a;data=30;csize=1;method=8"
+                    .into(),
+                "not https://",
+            ),
+            (
+                "https://downloads.digitalcorpora.org/x.zip#zip=a;data=30;csize=1;method=8".into(),
+                "is not allowed",
+            ),
+            (
+                "https://digitalcorpora.s3.amazonaws.com.evil/x.zip#zip=a;data=30;csize=1;method=8"
+                    .into(),
+                "is not allowed",
+            ),
+        ];
+        for (url, want) in cases {
+            let text = row(B1, "5", &url);
+            let (line, message) = err_of(&text);
+            assert!(message.contains(want), "{url:?}: {message}");
+            assert_eq!(line, 1, "{url:?}");
+        }
+        // The 2048-byte URL limit counts the whole URL, fragment included.
+        let frag = format!("#zip=a;{ok}");
+        let pad = |len: usize| {
+            let head = "https://digitalcorpora.s3.amazonaws.com/";
+            let url = format!("{head}{}{frag}", "p".repeat(len - head.len() - frag.len()));
+            assert_eq!(url.len(), len);
+            url
+        };
+        assert!(parse("m", row(B1, "5", &pad(2048)).as_bytes()).is_ok());
+        let (_, m) = err_of(&row(B1, "5", &pad(2049)));
+        assert!(m.contains("longer than 2048"), "{m}");
+        // A `#` in the name: the split at the last `#` leaves no `zip=` key.
+        let (_, m) = err_of(&row(B1, "5", &f(&format!("zip=a#b;{ok}"))));
+        assert!(m.contains("expected zip="), "{m}");
+        // The member size bound is 16 MiB, below the 64 MiB of git rows.
+        let url = f(&format!("zip=a;{ok}"));
+        let (_, m) = err_of(&row(B1, "16777217", &url));
+        assert!(
+            m.contains("archive member size 16777217 is larger than 16777216"),
+            "{m}"
+        );
+        assert!(
+            parse(
+                "m",
+                row(B1, "16777217", "https://raw.githubusercontent.com/a").as_bytes()
+            )
+            .is_ok()
+        );
     }
 
     #[test]

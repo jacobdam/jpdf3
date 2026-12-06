@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jpdf_corpus::fetch::{Options, Report, fetch, select};
-use jpdf_corpus::manifest::{self, Entry};
+use jpdf_corpus::manifest::{self, Entry, Member, Method};
 use jpdf_corpus::sha1::git_blob_id;
 use jpdf_corpus::{Tier, sources};
 
@@ -20,18 +20,20 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// A curl stand-in: writes `<dir>/serve/<last URL segment>` to stdout, logs each argv line
-/// to `<dir>/log`. Names starting with `fail` exit 22, `big` exit 63, `flaky` fail once, and
-/// `flood` write without end (an old curl that ignores `--max-filesize` without a
-/// Content-Length).
+/// A curl stand-in: writes `<dir>/serve/<last URL segment>` to stdout (only the bytes of
+/// `--range` when given), logs each argv line to `<dir>/log`. Names starting with `fail` exit
+/// 22, `big` exit 63, `flaky` fail once, `flood` write without end (an old curl that ignores
+/// `--max-filesize` without a Content-Length), and `whole` ignore `--range` (a server that
+/// answers 200 with the whole archive).
 #[cfg(test)]
 fn fake_curl(dir: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
 echo "$*" >> '{d}/log'
 url=
+range=
 while [ $# -gt 0 ]; do
-  case "$1" in --url) url=$2; shift;; esac
+  case "$1" in --url) url=$2; shift;; --range) range=$2; shift;; esac
   shift
 done
 name=${{url##*/}}
@@ -40,8 +42,15 @@ case "$name" in
   big*) exit 63;;
   flaky*) if [ ! -f '{d}/flaked' ]; then touch '{d}/flaked'; exit 7; fi;;
   flood*) exec yes;;
+  whole*) range=;;
 esac
-cat '{d}/serve/'"$name" || exit 22
+[ -f '{d}/serve/'"$name" ] || exit 22
+if [ -n "$range" ]; then
+  first=${{range%-*}}; last=${{range#*-}}
+  tail -c +$((first + 1)) '{d}/serve/'"$name" | head -c $((last - first + 1))
+  exit 0
+fi
+cat '{d}/serve/'"$name"
 "#,
         d = dir.display()
     );
@@ -57,6 +66,7 @@ fn entry(name: &str, bytes: &[u8]) -> Entry {
         blob: git_blob_id(bytes),
         size: bytes.len() as u64,
         url: format!("https://raw.githubusercontent.com/o/r/c/{name}"),
+        member: None,
     }
 }
 
@@ -105,6 +115,7 @@ fn downloads_verifies_and_reuses() {
         assert!(line.contains("--max-filesize "), "{line}");
         // Redirects fail instead of reaching an unchecked host; the body goes to stdout.
         assert!(line.contains(" --max-redirs 0 "), "{line}");
+        assert!(line.contains(" --location --path-as-is "), "{line}");
         assert!(!line.contains("--output"), "{line}");
     }
     assert!(
@@ -505,5 +516,158 @@ fn is_verified_accepts_only_the_exact_file() {
         .recv_timeout(Duration::from_secs(30))
         .expect("is_verified blocked on the FIFO");
     assert!(!r, "a FIFO");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// An archive row for `bytes` stored at `data` in `archive` on the archive host.
+#[cfg(test)]
+fn member_entry(archive: &str, bytes: &[u8], data: u64, csize: u64, method: Method) -> Entry {
+    let m = Member {
+        name: "000/000001.pdf".into(),
+        data,
+        csize,
+        method,
+    };
+    let code = if method == Method::Stored { 0 } else { 8 };
+    Entry {
+        blob: git_blob_id(bytes),
+        size: bytes.len() as u64,
+        url: format!(
+            "https://digitalcorpora.s3.amazonaws.com/z/{archive}#zip={};data={data};csize={csize};method={code}",
+            m.name
+        ),
+        member: Some(m),
+    }
+}
+
+/// Archive rows (ADR 0023 item 2): one ranged request without the fragment, a stored and a
+/// deflated member decoded into place, cached on the next run; wrong bytes, a short range and
+/// a server that ignores the range are integrity failures with nothing left behind.
+#[test]
+fn archive_members_are_fetched_by_range() {
+    use jpdf_traits::{CompressionLevel, Deflate, FlateFormat};
+    let d = scratch("archive");
+    let curl = fake_curl(&d);
+    let stored: &[u8] = b"%PDF-1.4 stored member";
+    let file = b"%PDF-1.7 deflated member ".repeat(40);
+    let z = jpdf_backends::MinizFlate
+        .deflate(
+            &file,
+            FlateFormat::Raw,
+            CompressionLevel::Default,
+            &jpdf_traits::DecodeLimits::default(),
+        )
+        .unwrap();
+    // A 30-byte stand-in header before each member, then the member's bytes.
+    let mut archive = vec![b'H'; 30];
+    archive.extend_from_slice(stored);
+    let z_at = archive.len() as u64 + 30;
+    archive.extend_from_slice(&[b'H'; 30]);
+    archive.extend_from_slice(&z);
+    // A tiny deflated member whose compressed bytes outnumber its output (`csize > size`).
+    let tiny: &[u8] = b"%P";
+    let tz = jpdf_backends::MinizFlate
+        .deflate(
+            tiny,
+            FlateFormat::Raw,
+            CompressionLevel::Default,
+            &jpdf_traits::DecodeLimits::default(),
+        )
+        .unwrap();
+    assert!(tz.len() > tiny.len(), "{tz:?}");
+    let tz_at = archive.len() as u64 + 30;
+    archive.extend_from_slice(&[b'H'; 30]);
+    archive.extend_from_slice(&tz);
+    archive.extend_from_slice(b"PK central directory");
+    for name in ["a.zip", "whole.zip"] {
+        std::fs::write(d.join("serve").join(name), &archive).unwrap();
+    }
+    let (sz, zz) = (stored.len() as u64, z.len() as u64);
+    let entries = [
+        member_entry("a.zip", stored, 30, sz, Method::Stored),
+        member_entry("a.zip", &file, z_at, zz, Method::Deflate),
+        member_entry("a.zip", tiny, tz_at, tz.len() as u64, Method::Deflate),
+    ];
+    let out = d.join("out");
+    let r = fetch(&entries, &out, &opts(curl.clone()));
+    assert_eq!((r.downloaded, r.cached), (3, 0), "{r:?}");
+    assert!(r.failed.is_empty() && r.integrity.is_empty(), "{r:?}");
+    assert_eq!(
+        std::fs::read(out.join(format!("{}.pdf", entries[1].blob))).unwrap(),
+        file
+    );
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    let want_stored = format!(
+        "--max-filesize {sz} --range 30-{} --url https://digitalcorpora.s3.amazonaws.com/z/a.zip",
+        30 + sz - 1
+    );
+    let want_deflated = format!(
+        "--max-filesize {zz} --range {z_at}-{} --url https://digitalcorpora.s3.amazonaws.com/z/a.zip",
+        z_at + zz - 1
+    );
+    assert_eq!(
+        std::fs::read(out.join(format!("{}.pdf", entries[2].blob))).unwrap(),
+        tiny
+    );
+    assert_eq!(log.lines().count(), 3, "{log}");
+    for line in log.lines() {
+        assert!(
+            line.starts_with("-q --proto =https --proto-redir =https "),
+            "{line}"
+        );
+        assert!(line.contains(" --max-redirs 0 "), "{line}");
+        assert!(line.contains(" --location --path-as-is "), "{line}");
+        assert!(
+            line.ends_with("/a.zip"),
+            "the fragment is never sent: {line}"
+        );
+    }
+    assert!(log.contains(&want_stored), "{log}");
+    assert!(log.contains(&want_deflated), "{log}");
+    // Second run: cached, curl never called.
+    std::fs::remove_file(d.join("log")).unwrap();
+    let r = fetch(&entries, &out, &opts(curl.clone()));
+    assert_eq!((r.downloaded, r.cached), (0, 3), "{r:?}");
+    assert!(!d.join("log").exists());
+
+    // Wrong bytes: no retry, nothing left behind.
+    let bad_out = d.join("bad");
+    std::fs::create_dir_all(&bad_out).unwrap();
+    let mut wrong_id = member_entry("a.zip", stored, 30, sz, Method::Stored);
+    wrong_id.blob = git_blob_id(b"%PDF-1.4 other member!");
+    let bad = [
+        wrong_id,
+        // The range runs past the archive's end: a short body.
+        member_entry(
+            "a.zip",
+            stored,
+            archive.len() as u64 - 5,
+            sz,
+            Method::Stored,
+        ),
+        // A server that ignores the range sends the whole archive: cut at csize + 1.
+        member_entry("whole.zip", stored, 30, sz, Method::Stored),
+        // The deflated member read one byte short: a truncated stream.
+        member_entry("a.zip", &file, z_at, zz - 1, Method::Deflate),
+    ];
+    let r = fetch(&bad, &bad_out, &opts(curl));
+    assert_eq!(r.integrity.len(), 4, "{r:?}");
+    let has = |want: &str| r.integrity.iter().any(|m| m.contains(want));
+    assert!(has("method=0: blob id is"), "{r:?}");
+    assert!(
+        has(&format!("method=0: compressed size is 5, expected {sz}")),
+        "{r:?}"
+    );
+    assert!(
+        has(&format!(
+            "whole.zip#zip=000/000001.pdf;data=30;csize={sz};method=0: compressed size is more than {sz}, expected {sz} (stopped after {} bytes)",
+            sz + 1
+        )),
+        "{r:?}"
+    );
+    assert!(has("method=8: deflate stream is truncated"), "{r:?}");
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    assert_eq!(log.lines().count(), 4, "no retries: {log}");
+    assert_eq!(std::fs::read_dir(&bad_out).unwrap().count(), 0);
     std::fs::remove_dir_all(&d).unwrap();
 }
