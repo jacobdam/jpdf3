@@ -125,7 +125,7 @@ def qpdf(path):
 # mutool runs from each file's directory (below), so it is found on PATH once, from the
 # script's own working directory, and run by that absolute path (S6.1 of PR #870).
 MUTOOL = shutil.which("mutool")
-MUTOOL = MUTOOL and os.path.abspath(MUTOOL)
+MUTOOL = MUTOOL and os.path.join(os.getcwd(), MUTOOL)
 
 
 def mutool(path):
