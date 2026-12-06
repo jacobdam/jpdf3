@@ -18,13 +18,13 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    chooses between two objects for one reference. Bytes and entries the reader never looks at
    are not tolerances: what follows an object's value (a missing `endobj`), the file header
    (§7.5.2), and the entries no reader reads yet (a page's `/Parent`, `/MediaBox` or
-   `/Resources`, the trailer's `/ID`). A value ISO 32000-2 defines is not one either: a `null`
+   `/Resources`, the trailer's `/ID` of a document without `/Encrypt`). A value ISO 32000-2 defines is not one either: a `null`
    entry is no entry (§7.3.7), an integer with leading zeros or a sign (§7.3.3), an unknown
    escape in a literal string (§7.3.4.2: the backslash is ignored), an odd final digit of a
    hexadecimal string (§7.3.4.3), white space and comments between tokens (§7.2.3, §7.2.4).
 2. **The report.** `jpdf_syntax::Recovery` holds the rebuild's cause (`RebuildCause`, the causes
    of ADR 0021 point 2; always `None` until #577) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (15 kinds, `Tolerance::ALL`), so the report is bounded and
+   the exhaustive enum `Tolerance` (17 kinds, `Tolerance::ALL`), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`). A resolve
@@ -68,6 +68,9 @@ adds its table. The two later rows carry their own evidence: `EncryptNullOverOld
 committed engine table `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test
 that reads it, and `PermissionsOutOfRange` (#882) the probe table of
 specs/core/security-handler.md item 7, whose script and output are not committed yet (#881).
+The encrypted open's two kinds (#720), `EncryptFromOlderTrailer` and `IdMissing`, are ADR 0022
+point 5's and have no engine table yet: no file reaches them before #581 makes the engine open
+encrypted files, and #948 measures them then (the first is #869's owner question).
 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
@@ -80,6 +83,8 @@ specs/core/security-handler.md item 7, whose script and output are not committed
 | `SizeTooSmall` (syntax) | An in-use entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
 | `EncryptNullOverOlder` (syntax) | The newest trailer with an `/Encrypt` key holds a lone `null` and has one `/Root` reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
 | `XRefStmIgnored` (syntax) | A trailer has a non-null `/XRefStm`; the table is read alone (§7.5.8.4; #575 merges the stream). | `xrefstm` (an offset that holds no stream) → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `xrefstm-null` |
+| `EncryptFromOlderTrailer` (syntax) | The encrypted open's `/Encrypt` comes from an older trailer, every newer one having no `/Encrypt` key (§7.5.6; ADR 0022 point 5; specs/core/security-handler.md item 8). Only `XrefDocument::open` sets it; not on the engine's open path until #581. | `encrypt_and_id_come_from_the_trailers_point_5_names` rows with an update after the `/Encrypt` trailer | its rows with `/Encrypt` in the newest trailer |
+| `IdMissing` (syntax) | The trailer the encrypted open's `/Encrypt` comes from has no array `/ID` starting with a string (Table 15): the first `/ID` string is the newest other trailer's, or empty (ADR 0022 point 5; specs/core/security-handler.md item 8). Only `XrefDocument::open` sets it; not on the engine's open path until #581. | `an_id_that_is_not_an_array_starting_with_a_string_is_missing`'s first loop; the rows without `/ID` in that trailer | its second loop (`[<01>]`, `[<> <01>]`, …) |
 | `NameEscape` (syntax) | §7.3.5: `#` introduces two hexadecimal digits, and a name holds no 0 byte. A `#` not followed by two hexadecimal digits is kept as `#`; `#00` is read as a 0 byte. Set by the lexer, in any object or trailer read. | `name-stray-hash` (`/X#`), `name-one-hex-digit` (`/X#4`), `name-hash-non-hex` (`/X#zz`), `name-hash-00`, `name-in-trailer` → 2 (qpdf warns), 2, 2 (pdfinfo prints syntax errors for `/X#4`) | `name-escape` (`/X#23`), `name-hash-01` |
 | `CatalogType` (cos) | The catalog's `/Type` is not the name `Catalog` (§7.7.2); it decides nothing. | `catalog-untyped`, `catalog-typed-foo` → 2 (qpdf warns), 2, 2 | `catalog-type-indirect` (`/Type 5 0 R`, object 5 `/Catalog`) |
 | `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |

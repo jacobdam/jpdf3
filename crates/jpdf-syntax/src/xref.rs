@@ -173,8 +173,9 @@ impl<'a> XrefDocument<'a> {
             // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
             // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
             // stream resolve to null. Merge its entries here once streams are read (#78).
-            // The newest trailer with an `/Encrypt` key decides; a non-null value there (or a
-            // duplicate key, #739) is unsupported. A lenient read (CONSTITUTION 17; #861, ADR
+            // The newest trailer with an `/Encrypt` key decides; a non-null value there is
+            // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
+            // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
             // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
             // exactly one `/Root` key and its value is a reference, is an unencrypted document,
             // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
