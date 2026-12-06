@@ -12,12 +12,10 @@
 use std::io::Write;
 
 mod crypto;
-mod filters;
 mod flate;
 pub mod json;
 
 pub use crypto::{CRYPTO_HEADER_LEN, CryptoCase, crypto_from_fuzz_bytes, crypto_seeds};
-pub use filters::{ascii_hex_encode, ascii85_encode, filters_seeds, run_length_encode};
 pub use flate::{MAX_FLATE_OPS, deflate_from_fuzz_ops, flate_seeds};
 
 /// File header with the binary comment line that ISO 32000-2 §7.5.2 recommends.

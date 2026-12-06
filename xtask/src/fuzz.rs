@@ -65,8 +65,6 @@ pub fn seeds_for(target: &str) -> Vec<(&'static str, Vec<u8>)> {
         "backend_flate" => jpdf_testgen::flate_seeds(),
         // The crypto_from_fuzz_bytes header, then a payload.
         "backend_crypto" => jpdf_testgen::crypto_seeds(),
-        // Raw bytes, decoded as they are and encoded by the template.
-        "filters" => jpdf_testgen::filters_seeds(),
         _ => Vec::new(),
     }
 }
@@ -779,8 +777,7 @@ mod tests {
                 "engine_objects",
                 "syntax_resolve",
                 "backend_flate",
-                "backend_crypto",
-                "filters"
+                "backend_crypto"
             ]
         );
         for n in names {
@@ -790,7 +787,6 @@ mod tests {
         assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
         assert_eq!(seeds_for("backend_crypto"), jpdf_testgen::crypto_seeds());
         assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
-        assert_eq!(seeds_for("filters"), jpdf_testgen::filters_seeds());
     }
 
     #[test]

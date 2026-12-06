@@ -55,7 +55,7 @@ fn the_default_budgets_fit_the_ci_job() {
         MAX_FUZZ_SECONDS, 3600,
         "cargo xtask fuzz --seconds caps at 3600"
     );
-    assert_eq!((DEFAULT_BENCH_MINUTES, DEFAULT_FUZZ_SECONDS), (20, 600));
+    assert_eq!((DEFAULT_BENCH_MINUTES, DEFAULT_FUZZ_SECONDS), (20, 720));
 }
 
 #[test]

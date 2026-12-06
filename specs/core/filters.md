@@ -177,8 +177,8 @@ pipeline (not yet).
   `s8W-"`, `\x80` vs empty, `\x00a\x80` vs `\x00a`, a dictionary `/DecodeParms` with one filter
   vs two, an array of the right length vs one short and one long, `/F null` vs `/F /x`).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
-  admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); the
-  fuzz target covers inputs the tables don't list.
+  admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
+  tables don't list are #986's fuzz target's.
 
 ## Accessibility
 None (no UI).
@@ -200,6 +200,5 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   `the_first_image_filter_stops_the_pipeline`, `filters_not_decoded_yet_are_unsupported`,
   `an_empty_chain_borrows_the_raw_bytes_and_charges_nothing`, `errors_display`).
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
-- Fuzz: `fuzz/fuzz_targets/filters.rs` (specs/tooling/fuzz.md): the bytes decoded by each
-  filter alone and through a structure template that encodes them with each filter, which must
-  decode back to them, at their exact output cap and one below.
+- Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that
+  encodes the fuzz bytes with each filter and checks they decode back at their exact output cap.
