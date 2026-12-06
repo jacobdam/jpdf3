@@ -111,27 +111,27 @@ line N" is a violation.
    paths, caches) are strings from outside. A `match` with a failing `case _` is a pattern a
    reviewer checks, not a guarantee.
 2. **A lint or gate:** clause 3 gets one (task 1). An `ops/protected-tests/` entry runs
-   `selftest.py`'s `gate_unit` and `policy_unit`, which need only the standard library (its
-   other unit checks import Pillow and numpy, which only the trusted judge jobs install, and
-   `--e2e` needs the corpus; `policy_unit` also runs `signed_unit`, which needs `git` and
-   `ssh-keygen`, so the entry lists them as tools, P5), with a line recorder from Python's standard library loaded into
-   every Python process they start, over `policy.py`, `gate.py` and `sev_counts.py`. It fails
-   when a deciding line never ran, unless an allowlist file in the entry names that line with
-   the issue that will cover it, or the CI-run protected test that does. A deciding line is
+   `selftest.py`'s `gate_unit` and `policy_unit`, which need only the standard library (its other
+   unit checks import Pillow and numpy, which only the trusted judge jobs install, and `--e2e`
+   needs the corpus; `policy_unit` also runs `signed_unit`, which needs `git` and `ssh-keygen`,
+   so the entry lists them as tools, P5), with a line recorder from Python's standard library
+   loaded into every Python process they start, over `policy.py`, `gate.py` and `sev_counts.py`.
+   It fails when a deciding line never ran, unless an allowlist file in the entry names that line
+   with the issue that will cover it, or the CI-run protected test that does. A deciding line is
    the statement that records one failure case: the append of that case's message (a
-   `msgs.append` in `check_sources` or `check_alloc_unsafe`, a `fails.append` in `gate.py`, a counter increment in `sev_counts.py`), a
-   `Report.add` that only one case reaches, or a non-zero exit; a `Report.add` shared by
-   several cases (`check_sources`' `r.add(msg)`) is not one, since any case reaches it.
-   `ops/protected-tests/` is not protected (P5), so this is a strict-lane PR, not a proposal;
-   its Linux entry runs in `cargo xtask ci linux` on every PR (P5). `verdict.py`,
-   `reference.py` and `records_only.py` stay outside it: the first two need Pillow, numpy or
-   the corpus, and `records_only.py`'s failing outcome is a `false` on stdout, which its own
-   protected test (`ci-records-fast-path`) asserts; extending it to them needs a proposal that
-   installs Pillow and numpy in the project jobs (ci.yml is protected). Clauses 1 and 2
-   get no general gate: whether an input is trusted, or a set is closed, depends on what the
-   check reads, and a text rule over ci.yml or the scripts would be the kind of matcher ADR 0026
-   warns about. Each fix in the group brings its own test for its case (clause 3 holds them to
-   it), and the measurement shows the branch exists and runs.
+   `msgs.append` in `check_sources` or `check_alloc_unsafe`, a `fails.append` in `gate.py`, a
+   counter increment in `sev_counts.py`), a `Report.add` that only one case reaches, or a
+   non-zero exit; a `Report.add` shared by several cases (`check_sources`' `r.add(msg)`) is not
+   one, since any case reaches it. `ops/protected-tests/` is not protected (P5), so this is a
+   strict-lane PR, not a proposal; its Linux entry runs in `cargo xtask ci linux` on every PR
+   (P5). `verdict.py`, `reference.py` and `records_only.py` stay outside it: the first two need
+   Pillow, numpy or the corpus, and `records_only.py`'s failing outcome is a `false` on stdout,
+   which its own protected test (`ci-records-fast-path`) asserts; extending it to them needs a
+   proposal that installs Pillow and numpy in the project jobs (ci.yml is protected). Clauses 1
+   and 2 get no general gate: whether an input is trusted, or a set is closed, depends on what
+   the check reads, and a text rule over ci.yml or the scripts would be the kind of matcher ADR
+   0026 warns about. Each fix in the group brings its own test for its case (clause 3 holds them
+   to it), and the measurement shows the branch exists and runs.
 3. **A measurement:** task 1's report is also the measurement: the allowlist lines that name an
    issue count the deciding lines of the three files that no CI-run test reaches.
 4. **Reviewer vigilance:** P24 (below) for the rest: clause 1 and 2 in every proposal for a
@@ -152,8 +152,9 @@ line N" is a violation.
   absent branches, not unreached ones); a case whose deciding line is a shared statement the
   definition above misses (two cases appending through one helper); lines reached only by
   `--e2e`, by a protected test that runs `python3 -I` (the recorder can't load there), or by a
-  workflow step, which the allowlist names; and every file outside the three. Clause 2's absent branches and clause 1 are reviewer vigilance, checked
-  against P24 in the proposals the group's issues produce.
+  workflow step, which the allowlist names; and every file outside the three. Clause 2's absent
+  branches and clause 1 are reviewer vigilance, checked against P24 in the proposals the group's
+  issues produce.
 
 ## Issues in the group
 | Issue | Outcome | Why |
@@ -228,9 +229,10 @@ source and lint levels; P24 doesn't reopen it.
   little more work for each of #252, #817, #753, #754 and #633.
 - Not covered: how honest an output under test is: a PR's own test and journey reports are
   written by its code, so clause 1 bounds only which of them the judge reads and what it uses
-  them for, and their content is as honest as the PR (CONSTITUTION 14, the review); the guard (`.claude/hooks/guard.py`), which is best effort before the judge
-  (P15 clause 3 for Rust text; #817 CX.14 for protected paths); the driver; whether a check
-  tests the right property (a check can be closed, trusted and fully reached and still miss a
-  rule); assertions on reached lines (Verification); and the e2e corpus runs, which only the
-  trusted `reference` job can do. Task 1 is `ops-tier:3`, which rule i doesn't pick: until the
-  owner or the tier rules move it, P24's reviewer checks are the whole enforcement.
+  them for, and their content is as honest as the PR (CONSTITUTION 14, the review); the guard
+  (`.claude/hooks/guard.py`), which is best effort before the judge (P15 clause 3 for Rust text;
+  #817 CX.14 for protected paths); the driver; whether a check tests the right property (a check
+  can be closed, trusted and fully reached and still miss a rule); assertions on reached lines
+  (Verification); and the e2e corpus runs, which only the trusted `reference` job can do. Task 1
+  is `ops-tier:3`, which rule i doesn't pick: until the owner or the tier rules move it, P24's
+  reviewer checks are the whole enforcement.
