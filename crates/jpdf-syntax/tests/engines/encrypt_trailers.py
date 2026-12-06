@@ -122,11 +122,16 @@ def qpdf(path):
 
 
 def mutool(path):
-    p = subprocess.run(["mutool", "info", path], capture_output=True, text=True, errors="replace")
+    # Run from the file's directory with its base name: mutool 1.28.6 cuts its diagnostic line
+    # at 255 bytes, so a long path would lose its end (S5.1 of PR #870). The base names are the
+    # script's own, none starting with "-".
+    name = os.path.basename(path)
+    p = subprocess.run(["mutool", "info", name], capture_output=True, text=True, errors="replace",
+                       cwd=os.path.dirname(path) or ".")
     rc, lines = p.returncode, (p.stdout + p.stderr).splitlines()
     # Its diagnostic line on stderr, exactly, on a failing exit: the file name heading, on both
     # streams, can hold any text (S4.1).
-    if rc != 0 and f"argument error: cannot authenticate password: {path}" in p.stderr.splitlines():
+    if rc != 0 and f"argument error: cannot authenticate password: {name}" in p.stderr.splitlines():
         return "e"
     # mutool prints the trailer's /Encrypt value under this line whatever it is (`null`,
     # `true`); a dictionary with a /Filter is a document it opened encrypted, with the empty
@@ -152,9 +157,16 @@ def readings(path):
 
 
 def controls(scratch):
-    """The classifiers on known files: a plain one (in a directory named after the diagnostic
-    lines), one that no password opens, and one encrypted with the empty user password."""
+    """The classifiers on known files, in a directory named after the diagnostic lines and in
+    one whose path is over 255 bytes long (S5.1)."""
     d = os.path.join(scratch, "argument error: cannot authenticate password: Incorrect password")
+    controls_in(d)
+    controls_in(os.path.join(d, *(["l" * 100] * 3)))
+
+
+def controls_in(d):
+    """A plain file, one that no password opens, and one encrypted with the empty user
+    password, in directory `d`."""
     os.makedirs(d, exist_ok=True)
     plain, locked, empty = (os.path.join(d, n) for n in ("plain.pdf", "locked.pdf", "empty.pdf"))
     with open(plain, "wb") as f:
@@ -164,7 +176,7 @@ def controls(scratch):
     run(["qpdf", "--encrypt", "", "owner", "256", "--", plain, empty])
     got = (readings(plain), readings(locked), readings(empty))
     if got != ("uuu", "eee", "eee"):
-        sys.exit(f"classifier controls failed: {got}")
+        sys.exit(f"classifier controls failed in {d}: {got}")
 
 
 def version(cmd):

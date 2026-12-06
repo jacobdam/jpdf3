@@ -134,16 +134,18 @@ scheme), and the one place where the decryption rule is applied.
    A lone `null` there, when the newest trailer of the view has exactly one `/Root` key and
    its value is a reference, makes the document unencrypted, and no older trailer's
    `/Encrypt` is read (#861, the owner's ruling on #842, option 1). That is a lenient read,
-   not §7.3.7's: by §7.3.7 a null is no entry. qpdf, mutool and pdfinfo read `/Encrypt` from
-   the newest trailer only when it has `/Root 1 0 R`, and CONSTITUTION 17 follows them; their
-   table is crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4). Without
-   that `/Root` a lone null is no entry and decides nothing: for absent, null,
-   `/Root 1 0 R /Root null` or a value of another type than a reference or a dictionary the
-   engines split (qpdf and mutool find no `/Root`, pdfinfo reads an older `/Encrypt`), for a
-   direct catalog dictionary qpdf and mutool open the file unencrypted and pdfinfo reads the
-   older `/Encrypt`, and with
-   `/Root null /Root 1 0 R` they read the last entry, a reference, but a duplicate key never
-   lets the null decide, so it refuses on the safe side. In a rebuilt
+   not §7.3.7's: by §7.3.7 a null is no entry. The gate is jpdf's; the measured case behind
+   it is the newest trailer's `/Root 1 0 R`, where qpdf, mutool and pdfinfo all open the file
+   unencrypted whenever the newest trailer with an `/Encrypt` key holds a lone null, and
+   CONSTITUTION 17 follows them. Their readings for every shape measured are the table
+   crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4), which the test
+   beside it checks row by row; the table, not this point, is the account of how each engine
+   reads the other shapes. Reading the encryption dictionary is not opening the document: with
+   `/Root 2 0 R` too, all three engines read the newest trailer's `/Encrypt 9 0 R`, a real
+   encryption dictionary, as encryption (`e e e`, also when it follows a null), though none
+   opens a file of that table whose `/Root` is that page tree node.
+   Without one `/Root` reference a lone null is no entry and decides nothing, and a duplicate
+   `/Root` key never lets it decide, a refusal on the safe side. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.
    The objects of older revisions are then read as they are written, undecrypted, as those

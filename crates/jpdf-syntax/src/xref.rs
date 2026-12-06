@@ -101,9 +101,10 @@ impl<'a> XrefDocument<'a> {
             // exactly one `/Root` key and its value is a reference, is an unencrypted document,
             // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
             // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null is
-            // no entry. Without that `/Root` a lone null is no entry and decides nothing: the
-            // engines split, or, for a duplicate `/Root`, keep the last entry where this reader
-            // keeps the first (#739).
+            // no entry. Without that `/Root` a lone null is no entry and decides nothing. A
+            // duplicate `/Root` key in the newest trailer, whatever its values, disqualifies the
+            // null (a refusal on the safe side); separately, the trailer lookup (`fill_from`)
+            // keeps the first `/Root` entry whose value is a reference, newest trailer first.
             let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
                 let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
                 matches!(
@@ -1445,9 +1446,9 @@ mod tests {
     /// encrypted; a lone `/Encrypt null` there, when the newest trailer has exactly one `/Root`
     /// key whose value is a reference, makes the document unencrypted, and older trailers'
     /// `/Encrypt` are not read; without that `/Root` it decides nothing (specs/cli/jpdf-cli.md,
-    /// ADR 0022 point 5). The entry is checked
-    /// once its section has parsed and passed the overlap check, so an error met first (a limit,
-    /// a malformed or overlapping section) is the answer instead.
+    /// ADR 0022 point 5). The entry is checked once its section has parsed and passed the
+    /// overlap check, so an error met first (a limit, a malformed or overlapping section) is the
+    /// answer instead.
     #[test]
     fn newest_trailer_with_encrypt_decides() {
         let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
@@ -1512,7 +1513,8 @@ mod tests {
         };
         let rows = "E,-,- enc  -,E,- enc  -,-,E enc  E,-,N ok  E,N,- enc  N,-,- ok  E,N,E enc \
                     N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN enc  E,-,EN enc \
-                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok  E,N,R ok  N,E,R enc";
+                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok \
+                    E,N,R ok  N,E,R enc";
         let mut rows = rows.split_whitespace();
         while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
             let trailers: Vec<&str> = trailers.split(',').map(shape).collect();

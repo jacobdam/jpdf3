@@ -12,14 +12,16 @@
 //! - two revisions, the update's `/Root` `1 0 R`: the reader opens exactly the files all three
 //!   engines open unencrypted, except the refusals listed in
 //!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue;
-//! - two revisions, any other `/Root`: the reader opens only the files whose older and update
-//!   trailers each have no `/Encrypt` key or a lone null (taking `/Root` from the first
-//!   reference it finds, #78), and, with `/Root 2 0 R` (one reference), those whose update
-//!   has a lone null;
 //! - three revisions, the newest `/Root` `1 0 R`: as two revisions, with `REFUSED_THREE`;
-//! - the set of combinations and the counts of files opened are pinned.
+//! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
+//!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
+//!   a non-null `/Encrypt`, `e`) gets the answer of the same row with `1 0 R`; any other
+//!   newest `/Root` (absent, null, a duplicate key, another type) gets "opened" exactly when no
+//!   trailer has an `/Encrypt` value but a lone null (taking `/Root` from the first reference
+//!   it finds, #78), since without one `/Root` reference a lone null decides nothing;
+//! - the set of combinations and the counts of files opened are pinned, as a second check.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jpdf_syntax::{Limits, SyntaxError, XrefDocument};
 
@@ -160,6 +162,8 @@ fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
 fn trailer_encrypt_reading_matches_the_engine_table() {
     let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
     let mut keys = BTreeSet::new();
+    // The reader's answer (opened or not) for every row, for the per-row checks after the loop.
+    let mut answers = BTreeMap::new();
     let (mut opened, mut opened_without_root, mut opened_three) = (0, 0, 0);
     for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
         let cols: Vec<&str> = line.split('\t').collect();
@@ -181,6 +185,7 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         assert!(keys.insert((old, mid, new, root_name)), "{at}: twice");
         let engines = [qpdf, mutool, pdfinfo];
         let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        answers.insert((old, mid, new, root_name), got.is_ok());
         if got.is_ok() {
             assert!(
                 !engines.contains(&"e"),
@@ -212,14 +217,23 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             }
         } else if got.is_ok() {
             opened_without_root += 1;
-            // No trailer has a non-null /Encrypt (/Root from the first reference found, #78),
-            // or the update's lone null decides with its one /Root reference, `2 0 R`.
-            assert!(
-                matches!(old, "absent" | "null") && matches!(new, "absent" | "null")
-                    || root_name == "ref2" && new == "null",
-                "{at}"
-            );
         }
+    }
+    // Every row whose newest /Root is not `1 0 R` (S5.3): `2 0 R` answers as the same row with
+    // `1 0 R`, which the checks above pin to the engines; any other /Root opens exactly when no
+    // trailer has a non-null /Encrypt.
+    for (&(old, mid, new, root_name), &opened_row) in &answers {
+        let at = format!("{old} | {mid} | {new} | /Root {root_name}");
+        let want = match root_name {
+            "ref" => continue,
+            "ref2" => answers.get(&(old, mid, new, "ref")).copied(),
+            _ => Some(
+                [old, mid, new]
+                    .iter()
+                    .all(|s| matches!(*s, "none" | "absent" | "null")),
+            ),
+        };
+        assert_eq!(Some(opened_row), want, "{at}");
     }
     // Every combination, once: 14 x 14 shapes x 13 /Root shapes in two revisions, and
     // 3 x 3 x 3 x 13 in three.

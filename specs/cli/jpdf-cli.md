@@ -47,10 +47,12 @@ After validation every command except `info` exits **3** (not implemented) witho
   `/Encrypt null` there, when the newest trailer of the chain has exactly one `/Root` key and
   its value is a reference, makes the document unencrypted: older trailers'
   `/Encrypt` are not read, and the older revisions' objects are read as they are written,
-  undecrypted. This is a lenient read that follows qpdf, mutool and pdfinfo (CONSTITUTION 17;
-  the engine table under Security): with the newest trailer's `/Root 1 0 R`, all three read
-  `/Encrypt` from the newest trailer only, so the lone null decides as well in a middle update
-  under newer trailers without the key. It departs from §7.3.7, by which a null is no entry.
+  undecrypted. This is a lenient read that follows qpdf, mutool and pdfinfo (CONSTITUTION 17).
+  The `/Root` gate is jpdf's; the measured case behind it is the newest trailer's
+  `/Root 1 0 R`, where all three open the file unencrypted whenever the newest trailer with an
+  `/Encrypt` key holds a lone null, a middle update under newer trailers without the key
+  included. The engine table under Security, not this paragraph, is the account of how each
+  engine reads every other shape. It departs from §7.3.7, by which a null is no entry.
   Without that `/Root` a lone null is no entry, as §7.3.7 says, and decides nothing. For a
   newest `/Root` that is absent, null, `/Root 1 0 R /Root null` or a value of another type
   than a reference or a dictionary, the engines split (qpdf and mutool find no `/Root`, and
@@ -420,8 +422,10 @@ Self-check (#77):
   `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
   2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
   document opened encrypted with the empty password, and the script stops unless they read
-  three control files right (a plain file in a directory named after the diagnostic lines,
-  one no password opens, one encrypted with the empty user password). One row per file:
+  three control files right (a plain file, one no password opens, one encrypted with the
+  empty user password), both in a directory named after the diagnostic lines and in one whose
+  path is over 255 bytes long. mutool runs from the file's directory with its base name, since
+  mutool 1.28.6 cuts its diagnostic line at 255 bytes (S5.1 of PR #870). One row per file:
   two-revision files for each pair of 14 `/Encrypt` shapes (absent, a lone null, a reference
   to a `/Standard` dictionary no password opens, a reference to a missing object, a boolean,
   an integer, a real, a string, a name, an array, a dictionary, and three duplicate-key
@@ -443,13 +447,16 @@ Self-check (#77):
   last entry and the reader the first, #739). Two revisions with any other `/Root`: with an
   older real `/Encrypt` and the update's lone null, the engines split (or, for `2 0 R`, all
   three fail), except `/Root null /Root 1 0 R`, which they read as `/Root 1 0 R` and the
-  reader refuses (#739); the reader opens the files whose older trailer and update each have
-  no `/Encrypt` key or a lone null, taking `/Root` from the first reference it finds (#78),
-  and, with `/Root 2 0 R` (one reference), those whose update has a lone null. Three
-  revisions with the newest `/Root 1 0 R`: it opens exactly the files all three engines open
-  unencrypted, except the four listed (#869). The counts are pinned (16 and 60 in two
-  revisions, 116 in three). Here "opens" is the cross-reference read, `XrefDocument::parse`:
-  with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no catalog `/Pages`).
+  reader refuses (#739). Three revisions with the newest `/Root 1 0 R`: it opens exactly the
+  files all three engines open unencrypted, except the four listed (#869). Every other row is
+  pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
+  reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
+  or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
+  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a
+  lone null, taking `/Root` from the first reference it finds (#78). The counts are pinned as a
+  second check (16 and 60 in two revisions, 116 in three). Here "opens" is the cross-reference
+  read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
+  catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
