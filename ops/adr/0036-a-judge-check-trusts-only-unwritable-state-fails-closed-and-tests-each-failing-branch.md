@@ -87,7 +87,7 @@ ratchet regression, the fast path's skip):
    journey results of a project job): they are written by PR code by nature, so the judge
    reads each only from a job that ran in this run and is expected to produce it on this event,
    grades it against the inputs above, and never uses it as a reference, baseline, threshold,
-   plan or count of what to grade. Anything else that code of the run's PR-code jobs could
+   plan or set of what to grade (its platforms, its ids). Anything else that code of the run's PR-code jobs could
    have written (a cache entry, another artifact, a file in a shared directory) is used only
    after it is checked against one of the inputs above (a hash in a protected manifest), or is
    recomputed in the trusted job.
@@ -113,7 +113,8 @@ line N" is a violation.
 2. **A lint or gate:** clause 3 gets one (task 1). An `ops/protected-tests/` entry runs
    `selftest.py`'s `gate_unit` and `policy_unit`, which need only the standard library (its
    other unit checks import Pillow and numpy, which only the trusted judge jobs install, and
-   `--e2e` needs the corpus), with a line recorder from Python's standard library loaded into
+   `--e2e` needs the corpus; `policy_unit` also runs `signed_unit`, which needs `git` and
+   `ssh-keygen`, so the entry lists them as tools, P5), with a line recorder from Python's standard library loaded into
    every Python process they start, over `policy.py`, `gate.py` and `sev_counts.py`. It fails
    when a deciding line never ran, unless an allowlist file in the entry names that line with
    the issue that will cover it, or the CI-run protected test that does. A deciding line is
@@ -157,7 +158,8 @@ line N" is a violation.
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
-| #252 | kept (its own pick, `ops-sev:high`) | Clause 1's instance. Its proposal checks each restored cache against a protected hash or recomputes it in the trusted job, covering the `exam-${{ github.run_id }}` key too, with a test (clause 3). The same session found that `judge-verdict` downloads `pattern: e2e-*`, which on a PR run (where `project-macos` doesn't run) also takes an `e2e-macos` artifact PR code might upload with the run's token, the step #252 argues: an output under test from a job that didn't run (clause 1). It is commented on #252, whose proposal covers it. |
+| #252 | kept (its own pick, `ops-sev:high`) | Clause 1's instance. Its proposal checks each restored cache against a protected hash or recomputes it in the trusted job, covering the `exam-${{ github.run_id }}` key too, with a test (clause 3). The same session found that `judge-verdict` downloads `pattern: e2e-*`, which on a PR run (where `project-macos` doesn't run) also takes an `e2e-macos` artifact PR code might upload with the run's token, the step #252 argues: an output under test from a job that didn't run (clause 1); and the `probe-plan` artifact, the plan of what `verdict.py` grades, is downloaded by name with no check against a protected source (clause 1's "another artifact"). Both are commented on #252, whose proposal covers them. |
+| #930 | filed by this design (PR #929 R2.1; `ops-security`, `ops-sev:medium`) | Clause 1's instance: `verdict.py` takes the set of e2e platforms from the e2e results' own keys, so a Linux report written by PR code can mark macOS journeys passed on a PR run. |
 | #817 | kept (its own pick, `ops-sev:high`) | CX.1 is clause 2's instance: its proposal runs the fast path only when the PR's merge-base diff and the test merge's diff are both records only, with a test of the mirrored edit. CX.14 is in the guard, outside this ADR (the guard is not the judge; the judge's signature check is the gate), and stays #817's own fix. |
 | #633 | kept (`ops-sev:medium`, not picked by rule i) | CX.5 is clause 2's instance (a `sev:` label outside the counted names counts as unlabeled), CX.11 clause 3's (assert the published `pass` with a high-issue fixture that fails M4 and every later gate). Its grade is its own (ADR 0027 clause 7); this ADR doesn't change it. |
 | #778 | kept (product `security`, `sev:medium`, M10) | AS.5 is clause 2's instance (a prune wider than the full check). The track and milestone stay ADR 0009's and ADR 0027's. |
@@ -176,7 +178,7 @@ their PRs from this ADR's merge.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `ops/protected-tests/judge-failing-lines/`: the clause-3 measurement over `policy.py`, `gate.py` and `sev_counts.py` through `gate_unit` and `policy_unit` only (Enforcement 2: no Pillow or numpy in the project jobs), its Linux and macOS manifest entries, the allowlist with an issue or test per line, the manifest count in `the_committed_manifest_passes_its_checks` and specs/tooling/protected-tests.md's "entries on main" paragraph (ops/lessons/judge-ci.md), and the Verification runs recorded in the PR (about 500 lines). Strict lane. It is a stricter check of the judge's own tests, so `ops-tier:3` (ops/tick/record.md Discoveries). | #919 |
+| 1 | `ops/protected-tests/judge-failing-lines/`: the clause-3 measurement over `policy.py`, `gate.py` and `sev_counts.py` through `gate_unit` and `policy_unit` only (Enforcement 2: no Pillow or numpy in the project jobs; tools `git` and `ssh-keygen`), its Linux and macOS manifest entries, the allowlist with an issue or test per line, the manifest count in `the_committed_manifest_passes_its_checks` and specs/tooling/protected-tests.md's "entries on main" paragraph (ops/lessons/judge-ci.md), and the Verification runs recorded in the PR (about 500 lines). Strict lane. It is a stricter check of the judge's own tests, so `ops-tier:3` (ops/tick/record.md Discoveries). | #919 |
 
 Each task issue carries `Designed in: #919` and `Depends on:` lines
 (ops/tick/design-technical.md step 5).
@@ -191,7 +193,7 @@ P24, added to ops/PRINCIPLES.md:
 >   decides it is the judge's copy of the base commit, a protected file, GitHub data read with
 >   the judge's token, the PR's own commits as the full check reads them, or an output under
 >   test (CLI results, test and journey reports), read only from a job that ran in this run
->   and is expected on this event, and never used as a reference, baseline, threshold or plan;
+>   and is expected on this event, and never used as a reference, baseline, threshold, plan or set of what to grade;
 >   anything else PR code in the run could have written is checked against one of those or
 >   recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name
 >   and fails the result, and a skip, prune or fast path applies only when every view the full
@@ -224,7 +226,9 @@ source and lint levels; P24 doesn't reopen it.
   branches countable.
 - Harder: each judge proposal carries a test per failing branch and an outside-value case, a
   little more work for each of #252, #817, #753, #754 and #633.
-- Not covered: the guard (`.claude/hooks/guard.py`), which is best effort before the judge
+- Not covered: how honest an output under test is: a PR's own test and journey reports are
+  written by its code, so clause 1 bounds only which of them the judge reads and what it uses
+  them for, and their content is as honest as the PR (CONSTITUTION 14, the review); the guard (`.claude/hooks/guard.py`), which is best effort before the judge
   (P15 clause 3 for Rust text; #817 CX.14 for protected paths); the driver; whether a check
   tests the right property (a check can be closed, trusted and fully reached and still miss a
   rule); assertions on reached lines (Verification); and the e2e corpus runs, which only the

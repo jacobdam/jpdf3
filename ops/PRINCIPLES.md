@@ -413,7 +413,7 @@ the highest in either file or in an open PR (P18).
   decides it is the judge's copy of the base commit, a protected file, GitHub data read with
   the judge's token, the PR's own commits as the full check reads them, or an output under
   test (CLI results, test and journey reports), read only from a job that ran in this run
-  and is expected on this event, and never used as a reference, baseline, threshold or plan;
+  and is expected on this event, and never used as a reference, baseline, threshold, plan or set of what to grade;
   anything else PR code in the run could have written is checked against one of those or
   recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name and
   fails the result, and a skip, prune or fast path applies only when every view the full check
