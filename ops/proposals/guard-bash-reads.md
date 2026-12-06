@@ -79,8 +79,10 @@ a backslash (so `grep -rn ';' crates` stays one search, and `grep -r x crates '|
 `ops` as a root), and the parentheses and `|` alternatives of a zsh glob group, `(...)` with no space
 inside that touches a word character (`corpus/(e)*`, `(o)ps/…`; not `$(`, `<(`, `$((` or `(cd x)`), which
 the glob tests read as `*`. A command `shlex` can't read (an open quote, such as an apostrophe
-in a heredoc body) is split the coarse way: at those characters, words by whitespace, quotes
-removed. Directories: `cd`, `pushd` and `popd` are followed. A `cd` keeps its result alone only
+in a heredoc body), or whose quoting the scan doesn't follow (`$'...'`, and a `$(` or backquote
+inside double quotes, where quotes start a new context), is split the coarse way: at those
+characters wherever they are, words by whitespace, quotes removed; it reads every command the
+shell could run, and its separators count as not `&&`. Directories: `cd`, `pushd` and `popd` are followed. A `cd` keeps its result alone only
 for the next command joined by `&&`; after any other separator (`;`, a newline, `|`, `||`, `&`,
 a subshell's parentheses), where it may have failed or not lasted, every directory the command
 reached so far stays possible and each search is checked from each of them; `popd`, `cd -` and
@@ -88,11 +90,18 @@ reached so far stays possible and each search is checked from each of them; `pop
 the home. A command may reach at most 8 directories, each at most 1024 characters (PATH_MAX on
 macOS); more is blocked. Words starting `~`, `$HOME`, `${HOME}` or `~user` are the home (or that
 user's), `~+`, `$PWD`, `${PWD}` the current directory, and `~-`, `$OLDPWD`, `${OLDPWD}` (with
-anything after them) are read as `/`. It skips leading `NAME=value` words and the wrappers `sudo`,
+anything after them) are read as `/`. A command that sets `CDPATH` (`CDPATH=…`, `export CDPATH=…`) is blocked, since
+it changes where a relative `cd` goes. An `eval` runs in the shell itself, so the directories
+its words reach join the command's. At most 1024 path checks (a search root, or a glob word
+from one directory) are made per event; more is blocked, which bounds the work whatever the
+directories' lengths. It skips leading `NAME=value` words, the shell keywords `if`, `then`,
+`else`, `elif`, `while`, `until`, `do`, `{`, `}`, `!`, `fi` and `done`, and the wrappers `sudo`,
 `env`, `command`, `nohup`, `time`, `nice`, `xargs`, `exec`, `builtin`, `timeout`, `caffeinate`
 and `stdbuf` (it resumes at the first later word naming a search tool, a shell, `git`, `find`,
-`eval`, `cd`, `pushd` or `popd`), and reads the script of `bash`/`sh`/`zsh`/`dash`/`ksh -c`, the words of `eval`
-and the text after `$(` and a backquote in any word, down to 4 levels. It blocks:
+`eval`, `cd`, `pushd` or `popd`), and reads the script of `bash`/`sh`/`zsh`/`dash`/`ksh -c` and the words of `eval`, down to 4
+levels. A `$( )` or backquote is read as its commands: unquoted, `shlex` cuts at it; inside
+double quotes, the coarse split does. Text in single quotes is literal to the shell and is
+not read as commands. It blocks:
 - **a recursive search** whose root reaches a credential directory (the same `_reaches` and
   `_canon` test as the Grep tool rule of #182, so `~`, `/`, the home's parent, a symlink to
   `~/.ssh` and the `/System/Volumes/Data` spelling count) or lies at or inside a corpus
@@ -150,10 +159,12 @@ and the text after `$(` and a backquote in any word, down to 4 levels. It blocks
   script file, and an interpreter or tool that walks a tree by itself (`python3 -c
   "os.walk('.')"`, `cp -r ops/judge /x`, `tar`, `rsync`, `zip`) — the sandbox's cases.
 - `find … -print0 | while read …` and other loops that read what a non-reading command listed.
-- Nesting deeper than 4 levels of `bash -c`, `eval`, `$( )` and backquotes (the self-test pins
+- Nesting deeper than 4 levels of `bash -c` and `eval` (the self-test pins
   4 levels read and 5 not).
 - `~user` for a user the machine doesn't have stays a relative path (the shell leaves it so
   too).
+- A `CDPATH` already set in the session's environment: a relative `cd` may then go elsewhere
+  than the guard reads (setting it in the command is blocked).
 - `git show`, `git log -p` and `git diff` of a commit that changed the manifest print its lines.
   The guard's text rule blocks a command naming `exam.tsv`, not a revision range.
 - Option parsing is per tool and approximate: an unknown long option that takes its value as
@@ -176,14 +187,15 @@ test, and `grep -rn codex .` is a new case expected to block.
 
 ## 5. Test plan
 The owner's signed commit applies `guard.diff` (after #959), then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 581/581 passed` (312
-   with #959 on main, plus 269 new cases: 28 credential cases (names and globs), 120 search
-   cases, 55 glob, `cd` and directory cases (with the 8-directory and 1024-character limits at
-   and past the limit), 46 parser cases (quoting, nesting with depth 4 read and 5 not,
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 603/603 passed` (312
+   with #959 on main, plus 291 new cases: 28 credential cases (names and globs), 120 search
+   cases, 74 glob, `cd`, directory, keyword, `eval` and `CDPATH` cases (with the 8-directory,
+   1024-character and 1024-check limits at and past the limit), 49 parser cases (quoting, nesting with depth 4 read and 5 not,
    wrappers, separators, redirections, the coarse fallback, the 64-root cap) and 20 in the
    temporary tree with symlinks, clones and a directory outside any checkout), and a timing
    check: 21 adversarial 100 kB inputs, each under 3 s (the slowest takes 1.8 s on the Mac
-   mini). The whole self-test takes about 20 s (2 s before), most of it the timing check.
+   mini), and round 2's shape, 20 000 distinct glob words after `;`-joined `cd`s to a
+   directory about 1000 characters long, under 3 s. The whole self-test takes about 20 s (2 s before), most of it the timing check.
 2. `cargo xtask protected-tests` passes (its `rust-lexer-strip-guard` and `guard-reactions`
    entries run the guard).
 3. In a session started after the commit: `grep -rn WORD .` from the repo root is blocked with
@@ -192,17 +204,21 @@ The owner's signed commit applies `guard.diff` (after #959), then:
 
 How it was checked before proposing: the patched copy at `target/scratch/guard.py` (a path the
 guard doesn't protect; the self-test resolves its root from the file's depth, so the copy runs
-against the worktree): 581/581 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
+against the worktree): 603/603 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
 merged with main) 312/312. `cargo xtask protected-tests --copy
 .claude/hooks/guard.py=target/scratch/guard.py`: all 15 entries ok; no entry fails on purpose (ops/PRINCIPLES.md P5). The new cases live in the
 guard's own self-test, which the `guard-reactions` entry runs from its copy.
-130 hand mutants of the patch, each a copy at the same depth run through its own self-test
-(`target/scratch/mutants.py`, not committed; the PR description groups them): 129 fail it.
-The one left lets `$(` open a zsh group in `_shield`; it is equivalent, since the word keeps
-its `$(` once restored and the substitution is still read. Each mutant that survived a run got
-the case that kills it before the next. One more weakening has no killing case on purpose:
-dropping the memo clear at the start of `check` (the hook runs one event per process, so the
-clear only keeps the self-test's own cases apart, and none of them depends on it).
+141 hand mutants of the patch, each a copy at the same depth run through its own self-test
+(`target/scratch/mutants.py`, not committed; the PR description groups them). Each mutant that
+survived a run got the case that kills it before the next, or, where it showed dead code, the
+code was removed (round 2: reading `$(` and backquotes inside single-quoted words, and a skip of
+`for` word lists). Two are equivalent and survive: letting `$(` open a zsh group in `_shield`
+(the restored word keeps its `$(`, and an unquoted `$(` is cut either way), and dropping the
+skip of the reads check for an inert gh post (what it skips is one plain post, whose quoted text
+the reads check reads as one word anyway; the skip saves work). One more weakening has no
+killing case on purpose: dropping the memo clear at the start of `check` (the hook runs one
+event per process, so the clear only keeps the self-test's own cases apart, and none of them
+depends on it).
 
 ## 6. Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
 - **Owner text (CONSTITUTION 1), tag.** `check_gh_posts` and `inert_view` are not touched. The
@@ -215,15 +231,16 @@ clear only keeps the self-test's own cases apart, and none of them depends on it
   credential file and not the manifest (canary names and filters that match no file).
 - **Crash or hang.** The guard fails open on an exception or a timeout (exit 1), so every new
   path is linear: the shield's one pass, `shlex` once per nesting level (at most 4), one pass
-  over the words, each checked from at most 8 directories of at most 1024 characters (round 1
-  found a quadratic `cd a; cd a; …` chain before these limits, R1.1), at most 64 roots per
-  search (each a `realpath`, three `isdir` and a walk to `.git`, memoized), and a segment match
-  of length times the target path's segments. The self-test's timing check covers 21
+  over the words, at most 8 directories of at most 1024 characters, and at most 1024 path
+  checks per event (each a `realpath` of at most about 1024 + the word's characters, three
+  `isdir` and a walk to `.git`, memoized; round 1 found a quadratic `cd a; cd a; …` chain and
+  round 2 distinct globs after long directories, R1.1 and R2.1), at most 64 roots per search,
+  and a segment match of length times the target path's segments. The self-test's timing check covers 21
   adversarial shapes, `cd a ; ` and `cd a && ` chains included; doubling an input doubled the
   time for the slowest two. Inputs
   read through `str` methods only; the coarse fallback catches `shlex`'s `ValueError`.
-- **What broken guard still passes the self-test:** one that blocks more passes. Each of the 130
-  mutants above, which drop or weaken one test, fails it, except the equivalent one; a weakening none of them names may
+- **What broken guard still passes the self-test:** one that blocks more passes. Each of the 141
+  mutants above, which drop or weaken one test, fails it, except the two equivalent ones; a weakening none of them names may
   still pass.
 
 ## 7. Risk if not applied
