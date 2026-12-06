@@ -289,7 +289,7 @@ fn parse_fragment<'a>(fragment: &'a str) -> Result<Member, String> {
 
 /// A member name the row form accepts: 1 to 255 bytes of printable ASCII, no `;` or `#`, no
 /// leading `/`, no `..` path segment.
-fn check_member_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_member_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > MAX_MEMBER_NAME {
         return Err(format!("member name is not 1 to {MAX_MEMBER_NAME} bytes"));
     }

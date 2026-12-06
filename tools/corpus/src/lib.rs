@@ -15,6 +15,7 @@ pub mod fetch;
 pub mod manifest;
 pub mod sha1;
 pub mod sources;
+pub mod zip;
 
 /// Every way building, parsing or fetching can fail.
 #[derive(Debug)]

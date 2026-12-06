@@ -1,0 +1,599 @@
+//! Tests of the bounded zip reader: archives are built here byte by byte, so every field
+//! can be set to its boundary values.
+
+use super::*;
+
+fn n16(x: usize) -> u16 {
+    u16::try_from(x).unwrap()
+}
+
+fn n32(x: usize) -> u32 {
+    u32::try_from(x).unwrap()
+}
+
+fn add(a: usize, b: usize) -> usize {
+    a.checked_add(b).unwrap()
+}
+
+fn sub(a: usize, b: usize) -> usize {
+    a.checked_sub(b).unwrap()
+}
+
+fn p16(b: &mut Vec<u8>, v: u16) {
+    b.extend_from_slice(&v.to_le_bytes());
+}
+
+fn p32(b: &mut Vec<u8>, v: u32) {
+    b.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put16(b: &mut [u8], at: usize, v: u16) {
+    b[at..add(at, 2)].copy_from_slice(&v.to_le_bytes());
+}
+
+fn put32(b: &mut [u8], at: usize, v: u32) {
+    b[at..add(at, 4)].copy_from_slice(&v.to_le_bytes());
+}
+
+/// One member as written: the same values go in the local header and the central
+/// directory unless a test patches one side.
+#[derive(Clone)]
+struct M {
+    name: Vec<u8>,
+    method: u16,
+    flags: u16,
+    crc: u32,
+    data: Vec<u8>,
+    size: u32,
+    local_extra: usize,
+    cd_extra: usize,
+    comment: Vec<u8>,
+}
+
+fn m(name: &str, data: &[u8]) -> M {
+    M {
+        name: name.as_bytes().to_vec(),
+        method: 0,
+        flags: 0,
+        crc: 0x1234_5678,
+        data: data.to_vec(),
+        size: n32(data.len()),
+        local_extra: 0,
+        cd_extra: 0,
+        comment: Vec::new(),
+    }
+}
+
+/// A built archive and where its parts start.
+struct Built {
+    bytes: Vec<u8>,
+    headers: Vec<usize>,
+    cd_offset: usize,
+    record: usize,
+}
+
+impl Built {
+    fn len(&self) -> u64 {
+        wide(self.bytes.len()).unwrap()
+    }
+
+    fn tail(&self) -> &[u8] {
+        let n = usize::try_from(self.len().min(TAIL_LEN)).unwrap();
+        &self.bytes[sub(self.bytes.len(), n)..]
+    }
+
+    fn eocd(&self) -> Result<Eocd, String> {
+        find_eocd(self.tail(), self.len())
+    }
+
+    fn cd(&self) -> &[u8] {
+        &self.bytes[self.cd_offset..self.record]
+    }
+
+    /// Patches a field of the end-of-central-directory record.
+    fn rec16(&mut self, off: usize, v: u16) {
+        put16(&mut self.bytes, add(self.record, off), v);
+    }
+
+    fn rec32(&mut self, off: usize, v: u32) {
+        put32(&mut self.bytes, add(self.record, off), v);
+    }
+}
+
+/// Writes `prefix` filler bytes, the members (local header, data), the central directory
+/// and the end-of-central-directory record with `comment`.
+fn build(prefix: usize, members: &[M], comment: &[u8]) -> Built {
+    let mut b = vec![0u8; prefix];
+    let mut headers = Vec::new();
+    for x in members {
+        headers.push(b.len());
+        p32(&mut b, LOCAL_SIG);
+        p16(&mut b, 20);
+        p16(&mut b, x.flags);
+        p16(&mut b, x.method);
+        p32(&mut b, 0); // time, date
+        p32(&mut b, x.crc);
+        p32(&mut b, n32(x.data.len()));
+        p32(&mut b, x.size);
+        p16(&mut b, n16(x.name.len()));
+        p16(&mut b, n16(x.local_extra));
+        b.extend_from_slice(&x.name);
+        b.extend(std::iter::repeat_n(0xEE, x.local_extra));
+        b.extend_from_slice(&x.data);
+    }
+    let cd_offset = b.len();
+    for (x, h) in members.iter().zip(&headers) {
+        p32(&mut b, CD_SIG);
+        p16(&mut b, 0x031e); // made by
+        p16(&mut b, 20);
+        p16(&mut b, x.flags);
+        p16(&mut b, x.method);
+        p32(&mut b, 0);
+        p32(&mut b, x.crc);
+        p32(&mut b, n32(x.data.len()));
+        p32(&mut b, x.size);
+        p16(&mut b, n16(x.name.len()));
+        p16(&mut b, n16(x.cd_extra));
+        p16(&mut b, n16(x.comment.len()));
+        p16(&mut b, 0); // start disk
+        p16(&mut b, 0); // internal attributes
+        p32(&mut b, 0); // external attributes
+        p32(&mut b, n32(*h));
+        b.extend_from_slice(&x.name);
+        b.extend(std::iter::repeat_n(0xDD, x.cd_extra));
+        b.extend_from_slice(&x.comment);
+    }
+    let record = b.len();
+    p32(&mut b, EOCD_SIG);
+    p32(&mut b, 0); // disk numbers
+    p16(&mut b, n16(members.len()));
+    p16(&mut b, n16(members.len()));
+    p32(&mut b, n32(sub(record, cd_offset)));
+    p32(&mut b, n32(cd_offset));
+    p16(&mut b, n16(comment.len()));
+    b.extend_from_slice(comment);
+    Built {
+        bytes: b,
+        headers,
+        cd_offset,
+        record,
+    }
+}
+
+fn two() -> Vec<M> {
+    let mut d = m("dir/b.PDF", b"xyzzy-deflated");
+    d.method = 8;
+    d.size = 100;
+    d.flags = 1 << 1 | 1 << 11; // compression option and UTF-8 names: allowed
+    d.local_extra = 9;
+    d.cd_extra = 4;
+    vec![m("000001.pdf", b"%PDF-1.4 stored"), d]
+}
+
+fn err<T: std::fmt::Debug>(r: Result<T, String>, want: &str) {
+    match r {
+        Ok(v) => panic!("expected an error with {want:?}, got {v:?}"),
+        Err(e) => assert!(e.contains(want), "{e:?} lacks {want:?}"),
+    }
+}
+
+#[test]
+fn reads_a_small_archive_end_to_end() {
+    let z = build(5, &two(), b"");
+    let e = z.eocd().unwrap();
+    assert_eq!(
+        e,
+        Eocd {
+            entries: 2,
+            cd_offset: wide(z.cd_offset).unwrap(),
+            cd_size: wide(sub(z.record, z.cd_offset)).unwrap(),
+        }
+    );
+    let cd = cd_in_tail(z.tail(), z.len(), &e).unwrap();
+    assert_eq!(cd, z.cd());
+    let dir = parse_central_directory(cd, &e).unwrap();
+    assert_eq!(dir.skipped, Skips::default());
+    assert_eq!(dir.members.len(), 2);
+    assert_eq!(dir.members[1].name, "dir/b.PDF");
+    assert_eq!(dir.members[1].method, Method::Deflate);
+    assert_eq!(dir.members[1].size, 100);
+    assert_eq!(dir.members[1].crc32, 0x1234_5678);
+    let mut got = Vec::new();
+    for (entry, h) in dir.members.iter().zip(&z.headers) {
+        assert_eq!(entry.header_offset, wide(*h).unwrap());
+        let len = usize::try_from(local_header_len(entry)).unwrap();
+        let header = &z.bytes[*h..add(*h, len)];
+        let mm = member(header, entry, &e).unwrap();
+        let from = usize::try_from(mm.data).unwrap();
+        got.push(z.bytes[from..add(from, usize::try_from(mm.csize).unwrap())].to_vec());
+        assert_eq!(mm.name, entry.name);
+        assert_eq!(mm.method, entry.method);
+    }
+    // `data` skips the local header's own extra field (9 bytes), not the central one's (4).
+    assert_eq!(
+        got,
+        [b"%PDF-1.4 stored".to_vec(), b"xyzzy-deflated".to_vec()]
+    );
+}
+
+#[test]
+fn tail_must_be_exactly_the_archive_end() {
+    let z = build(0, &two(), b"");
+    let t = z.tail();
+    err(find_eocd(&t[1..], z.len()), "expected");
+    let mut longer = vec![0u8];
+    longer.extend_from_slice(t);
+    err(find_eocd(&longer, z.len()), "expected");
+    // A tail of a longer archive must be TAIL_LEN bytes, not the record alone.
+    err(find_eocd(t, z.len().checked_add(1).unwrap()), "expected");
+}
+
+#[test]
+fn large_archive_reads_only_the_tail() {
+    // A prefix larger than the tail: the central directory may be inside it or not.
+    let z = build(70_000, &two(), b"");
+    assert!(z.len() > TAIL_LEN);
+    let e = z.eocd().unwrap();
+    assert_eq!(cd_in_tail(z.tail(), z.len(), &e), Some(z.cd()));
+    // A comment pushes the central directory out of the tail.
+    let z = build(70_000, &two(), &[b'c'; 65_535]);
+    let e = z.eocd().unwrap();
+    assert_eq!(z.tail().len(), 65_577);
+    assert_eq!(cd_in_tail(z.tail(), z.len(), &e), None);
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    assert_eq!(dir.members.len(), 2);
+}
+
+#[test]
+fn record_must_end_exactly_at_the_archive_end() {
+    let z = build(0, &two(), b"hi");
+    let mut b = z.bytes.clone();
+    b.push(0); // one byte after the comment: the stated length no longer reaches the end
+    err(find_eocd(&b, wide(b.len()).unwrap()), "no end-of-central");
+    let mut b = z.bytes.clone();
+    b.pop();
+    err(find_eocd(&b, wide(b.len()).unwrap()), "no end-of-central");
+    err(find_eocd(b"", 0), "no end-of-central");
+    err(find_eocd(&[0x50, 0x4b, 5, 6], 4), "no end-of-central");
+}
+
+#[test]
+fn a_second_candidate_in_the_comment_is_an_error() {
+    // The comment holds a fake record whose own (empty) comment also ends at the end.
+    let mut fake = Vec::new();
+    p32(&mut fake, EOCD_SIG);
+    fake.extend_from_slice(&[0; 16]);
+    p16(&mut fake, 0);
+    let z = build(0, &two(), &fake);
+    err(z.eocd(), "more than one");
+    // Near miss: the fake's comment length is one too long, so only the real one ends there.
+    let mut near = fake.clone();
+    put16(&mut near, 20, 2);
+    near.push(b'x');
+    let z = build(0, &two(), &near);
+    assert_eq!(z.eocd().unwrap().entries, 2);
+    // A bare signature in the comment is no candidate either.
+    let z = build(0, &two(), b"PK\x05\x06 not a record");
+    assert_eq!(z.eocd().unwrap().entries, 2);
+}
+
+#[test]
+fn zip64_locator_right_before_the_record_is_an_error() {
+    // The last central-directory entry's comment ends at the record: put the locator's
+    // signature in its last 20 bytes, then one byte earlier (a near miss).
+    let mut ms = two();
+    let mut c = Vec::new();
+    p32(&mut c, ZIP64_LOCATOR_SIG);
+    c.extend_from_slice(&[0; 16]);
+    ms[1].comment = c.clone();
+    err(build(0, &ms, b"").eocd(), "zip64");
+    c.push(0);
+    ms[1].comment = c;
+    assert!(build(0, &ms, b"").eocd().is_ok());
+}
+
+#[test]
+fn record_fields_are_checked() {
+    type Patch = fn(&mut Built);
+    let cases: [(Patch, &str); 9] = [
+        (|z| z.rec16(4, 1), "multi-disk"),
+        (|z| z.rec16(6, 1), "multi-disk"),
+        (|z| z.rec16(8, 1), "entry counts differ"),
+        (
+            |z| {
+                z.rec16(8, u16::MAX);
+                z.rec16(10, u16::MAX);
+            },
+            "zip64 sentinel",
+        ),
+        (|z| z.rec32(12, u32::MAX), "zip64 sentinel"),
+        (|z| z.rec32(16, u32::MAX), "zip64 sentinel"),
+        (
+            |z| {
+                let s = u32_at(&z.bytes, add(z.record, 12)).unwrap();
+                z.rec32(12, s.checked_add(1).unwrap());
+            },
+            "does not end at the record",
+        ),
+        (
+            |z| {
+                let o = u32_at(&z.bytes, add(z.record, 16)).unwrap();
+                z.rec32(16, o.checked_sub(1).unwrap());
+            },
+            "does not end at the record",
+        ),
+        (
+            |z| {
+                let s = u32_at(&z.bytes, add(z.record, 12)).unwrap();
+                z.rec32(12, s.checked_sub(1).unwrap());
+            },
+            "does not end at the record",
+        ),
+    ];
+    for (patch, want) in cases {
+        let mut z = build(3, &two(), b"");
+        patch(&mut z);
+        err(z.eocd(), want);
+    }
+    // 0xFFFE entries is no sentinel: the count passes and the directory parse decides.
+    let mut z = build(3, &two(), b"");
+    z.rec16(8, 0xFFFE);
+    z.rec16(10, 0xFFFE);
+    assert_eq!(z.eocd().unwrap().entries, 0xFFFE);
+}
+
+#[test]
+fn central_directory_size_cap() {
+    // Comments grow the directory to exactly MAX_CD_BYTES, then one byte over.
+    let cap = usize::try_from(MAX_CD_BYTES).unwrap();
+    let mut ms = Vec::new();
+    let mut size = 0usize;
+    while size < cap {
+        let mut x = m(&format!("{:06}.pdf", ms.len()), b"x");
+        let fixed = add(CD_ENTRY_LEN, x.name.len());
+        let room = sub(cap, size);
+        x.comment = vec![b'c'; sub(room.min(add(fixed, 65_535)), fixed)];
+        size = add(size, add(fixed, x.comment.len()));
+        ms.push(x);
+    }
+    let z = build(0, &ms, b"");
+    assert_eq!(sub(z.record, z.cd_offset), cap);
+    let e = z.eocd().unwrap();
+    assert_eq!(e.cd_size, MAX_CD_BYTES);
+    assert_eq!(
+        parse_central_directory(z.cd(), &e).unwrap().members.len(),
+        ms.len()
+    );
+    let last = ms.last_mut().unwrap();
+    last.comment.push(b'c');
+    err(build(0, &ms, b"").eocd(), "over 2097152");
+}
+
+#[test]
+fn directory_shape_errors() {
+    let z = build(0, &two(), b"");
+    let e = z.eocd().unwrap();
+    // A slice of the wrong length.
+    err(parse_central_directory(&z.cd()[1..], &e), "expected");
+    // More entries announced than present (the same bytes, a larger count).
+    let more = Eocd { entries: 3, ..e };
+    let mut cd = z.cd().to_vec();
+    cd.extend_from_slice(&[0; 4]);
+    let more = Eocd {
+        cd_size: wide(cd.len()).unwrap(),
+        ..more
+    };
+    err(parse_central_directory(&cd, &more), "bad signature");
+    // Fewer entries announced: the second entry's bytes are left over.
+    let fewer = Eocd { entries: 1, ..e };
+    err(parse_central_directory(z.cd(), &fewer), "after the last");
+    // An entry cut inside its fixed part, its name, or its comment.
+    // The second entry: fixed part 0..46, name 46..55, extra 55..59, comment 59..69.
+    for cut in [10usize, 50, 60] {
+        let mut ms = two();
+        ms[1].comment = vec![b'c'; 10];
+        let z = build(0, &ms, b"");
+        let cd = z.cd();
+        let first = add(CD_ENTRY_LEN, ms[0].name.len());
+        assert_eq!(sub(cd.len(), first), 69);
+        let trimmed = &cd[..add(first, cut)];
+        let e = Eocd {
+            cd_size: wide(trimmed.len()).unwrap(),
+            ..z.eocd().unwrap()
+        };
+        err(parse_central_directory(trimmed, &e), "truncated");
+    }
+    // A bad signature on the first entry.
+    let mut cd = z.cd().to_vec();
+    cd[0] = b'Q';
+    err(parse_central_directory(&cd, &e), "entry 0: bad signature");
+}
+
+/// Builds two(), patches the second central-directory entry at `off` (16-bit or 32-bit
+/// value), and parses the directory.
+fn patched_entry(off: usize, v: Val) -> Result<Directory, String> {
+    let z = build(0, &two(), b"");
+    let e = z.eocd().unwrap();
+    let mut cd = z.cd().to_vec();
+    let second = add(CD_ENTRY_LEN, two()[0].name.len());
+    match v {
+        Val::U16(x) => put16(&mut cd, add(second, off), x),
+        Val::U32(x) => put32(&mut cd, add(second, off), x),
+    }
+    parse_central_directory(&cd, &e)
+}
+
+enum Val {
+    U16(u16),
+    U32(u32),
+}
+
+#[test]
+fn entry_fields_are_checked() {
+    for off in [20, 24, 42] {
+        err(
+            patched_entry(off, Val::U32(u32::MAX)),
+            "entry 1: zip64 sentinel",
+        );
+    }
+    err(
+        patched_entry(34, Val::U16(1)),
+        "entry 1: starts on another disk",
+    );
+    // A stored member whose two sizes differ.
+    err(
+        patched_entry(10, Val::U16(0)),
+        "entry 1: stored member with two sizes",
+    );
+}
+
+#[test]
+fn members_must_end_before_the_central_directory() {
+    // The last member ends exactly at the directory: accepted. Its offset one further is not.
+    let z = build(0, &two(), b"");
+    let h = n32(z.headers[1]);
+    // header + 30 + name + csize: the local extra field (9 bytes) is unknown here, so moving
+    // the offset by up to 9 still passes the directory check, and `member` catches it.
+    let slack = n32(9);
+    assert!(patched_entry(42, Val::U32(h.checked_add(slack).unwrap())).is_ok());
+    err(
+        patched_entry(
+            42,
+            Val::U32(h.checked_add(slack).unwrap().checked_add(1).unwrap()),
+        ),
+        "runs past the central directory",
+    );
+    // A compressed size one byte longer than room.
+    let csize = n32(two()[1].data.len());
+    let room = csize.checked_add(slack).unwrap();
+    assert!(patched_entry(20, Val::U32(room)).is_ok());
+    err(
+        patched_entry(20, Val::U32(room.checked_add(1).unwrap())),
+        "runs past the central directory",
+    );
+}
+
+#[test]
+fn skipped_entries_are_counted_by_first_reason() {
+    let mut ms = Vec::new();
+    let mut add_m = |name: &[u8], method: u16, flags: u16| {
+        let mut x = m("x", b"abc");
+        x.name = name.to_vec();
+        x.method = method;
+        x.flags = flags;
+        ms.push(x);
+    };
+    add_m(b"dir/", 0, 0); // directory
+    add_m(b"dir2/", 0, 1); // directory first, though encrypted
+    add_m(b"e1.pdf", 0, 1); // encrypted, bit 0
+    add_m(b"e6.pdf", 0, 1 << 6); // bit 6
+    add_m(b"e13.pdf", 0, 1 << 13); // bit 13
+    add_m(b"enc-dd.pdf", 0, 1 | 1 << 3); // encrypted first, though a data descriptor
+    add_m(b"dd.pdf", 8, 1 << 3); // data descriptor
+    add_m(b"m12.pdf", 12, 0); // bzip2
+    add_m(b"m9.pdf", 9, 0); // deflate64
+    add_m(b"m1.pdf", 1, 0); // shrink
+    add_m(b"a;b.pdf", 0, 0); // name: ;
+    add_m(b"a#b.pdf", 0, 0); // name: #
+    add_m(b"/abs.pdf", 0, 0); // name: leading /
+    add_m(b"a/../b.pdf", 0, 0); // name: .. segment
+    add_m(b"caf\xc3\xa9.pdf", 0, 0); // name: UTF-8, not ASCII
+    add_m(b"bad\xff.pdf", 0, 0); // name: not UTF-8
+    add_m(b"", 0, 0); // name: empty
+    add_m(&[b'n'; 256], 0, 0); // name: 256 bytes
+    add_m(&[b'n'; 255], 0, 0); // kept: 255 bytes
+    add_m(b"a..b/c.pdf", 8, 1 << 1 | 1 << 2 | 1 << 11); // kept: allowed flags, ".." inside
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    assert_eq!(
+        dir.skipped,
+        Skips {
+            directory: 2,
+            encrypted: 4,
+            data_descriptor: 1,
+            method: 3,
+            name: 8,
+        }
+    );
+    let kept: Vec<_> = dir.members.iter().map(|x| x.name.len()).collect();
+    assert_eq!(kept, [255, 10]);
+}
+
+#[test]
+fn local_header_must_match_the_directory() {
+    // Each patch is applied to the second member's local header (offset in the header).
+    let cases: [(usize, u32, bool, &str); 8] = [
+        (0, 0x0403_4b51, true, "bad signature"),
+        (6, 0, false, "flags or method differ"),
+        (8, 0, false, "flags or method differ"),
+        (14, 0, true, "CRC-32 or sizes differ"),
+        (18, 15, true, "CRC-32 or sizes differ"),
+        (22, 101, true, "CRC-32 or sizes differ"),
+        (26, 8, false, "name differs"),
+        (30, u32::from_le_bytes(*b"DIR/"), true, "name differs"),
+    ];
+    for (off, v, wide32, want) in cases {
+        let z = build(0, &two(), b"");
+        let e = z.eocd().unwrap();
+        let dir = parse_central_directory(z.cd(), &e).unwrap();
+        let entry = &dir.members[1];
+        let h = z.headers[1];
+        let mut header =
+            z.bytes[h..add(h, usize::try_from(local_header_len(entry)).unwrap())].to_vec();
+        if wide32 {
+            put32(&mut header, off, v);
+        } else {
+            put16(&mut header, off, n16(usize::try_from(v).unwrap()));
+        }
+        err(member(&header, entry, &e), want);
+    }
+}
+
+#[test]
+fn local_header_truncation_and_extent() {
+    let z = build(0, &two(), b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    let entry = &dir.members[1];
+    let h = z.headers[1];
+    let full = &z.bytes[h..];
+    // Cut inside the fixed part, then inside the name.
+    err(member(&full[..29], entry, &e), "truncated");
+    err(member(&full[..add(30, 3)], entry, &e), "name differs");
+    // The fixed part and the name are enough: the extra field is skipped, not read.
+    let need = add(30, entry.name.len());
+    let mm = member(&full[..need], entry, &e).unwrap();
+    assert_eq!(mm.data, wide(add(add(h, need), 9)).unwrap());
+    // A local extra field one byte longer than room pushes the data past the directory.
+    let mut header = full[..need].to_vec();
+    put16(&mut header, 28, 10);
+    err(
+        member(&header, entry, &e),
+        "runs past the central directory",
+    );
+    let mut header = full[..need].to_vec();
+    put16(&mut header, 28, u16::MAX);
+    err(
+        member(&header, entry, &e),
+        "runs past the central directory",
+    );
+    // The read length is the fixed part and the name: 30 + 9, not the extra field.
+    assert_eq!(local_header_len(entry), wide(need).unwrap());
+    assert_eq!(local_header_len(entry), 39);
+}
+
+#[test]
+fn empty_compressed_stream_is_an_error() {
+    let mut ms = two();
+    ms[0].data.clear();
+    ms[0].size = 0;
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    let h = z.headers[0];
+    err(
+        member(&z.bytes[h..], &dir.members[0], &e),
+        "empty compressed stream",
+    );
+}
