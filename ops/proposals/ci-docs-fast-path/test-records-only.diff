@@ -1,0 +1,371 @@
+--- a/ops/protected-tests/ci-records-fast-path/test-records-only.py
++++ b/ops/protected-tests/ci-records-fast-path/test-records-only.py
+@@ -1,18 +1,21 @@
+ #!/usr/bin/env python3
+-"""Tests for ops/proposals/ci-records-fast-path.md (#564, ADR 0020 task 4).
++"""Tests for ops/proposals/ci-records-fast-path.md (#564, ADR 0020 task 4) and
++ops/proposals/ci-docs-fast-path.md (the docs fast path).
+ 
+ usage: test-records-only.py CLASSIFIER WORKFLOW   (or cargo xtask protected-tests)
+ 
+ CLASSIFIER is ops/judge/records_only.py (or the proposal's copy), WORKFLOW is
+ .github/workflows/ci.yml (or a copy with ci.diff applied). Four parts:
+ 1. the classifier on real git diffs: each records-only diff of ADR 0020's Verification prints
+-   `true`, each near miss `false`, each bad input exits 2;
++   `true`, each near miss `false`, each bad input exits 2; with `--docs`, each records or docs
++   diff prints `true` and each docs near miss `false`;
+ 2. the workflow's `Records only?` step (its `run:` block, run with bash) maps the classifier's
+-   result to the job output: only a clean `true` on a pull_request is `true`;
++   results to the job outputs: only a clean `true` on a pull_request into the default branch is
++   `true`, and `docs_only` only when `records_only` is not;
+ 3. the `judge-verdict` gate step (its `run:` block) over a table of `needs` states;
+ 4. the workflow's structure: the classifier runs from the base commit's checkout, every build,
+-   test and judge job is skipped only by the classifier's `true`, and exactly one job is named
+-   `judge-verdict`.
++   test and judge job is skipped only by the classifier's `true`s, `policy` runs on a docs-only
++   PR, `docs-checks` runs only on one, and exactly one job is named `judge-verdict`.
+ Scratch trees go under $SCRATCH when set, else the system temp directory. Needs git, bash and
+ python3 (3.9 or later). Exit 0 = every case passes.
+ """
+@@ -62,6 +65,11 @@
+     "ops/LESSONS.md",
+     "ops/TICK.md",
+     "crates/a/src/lib.rs",
++    "docs/adr/0001-x.md",
++    "AUTOMATION.md",
++    "CONSTITUTION.md",
++    "specs/a.md",
++    "ops/judge/x.py",
+ ]
+ 
+ 
+@@ -201,8 +209,64 @@
+ ]
+ 
+ 
+-def classify(classifier, repo, base, head):
+-    r = subprocess.run([sys.executable, "-I", classifier, "--repo", repo, base, head],
++DOCS = [  # (name, change): `--docs` prints true, the records mode false
++    ("ops/TICK.md edited", edit("ops/TICK.md")),
++    ("ops/LESSONS.md edited", edit("ops/LESSONS.md")),
++    ("new process ADR", add("ops/adr/0099-x.md")),
++    ("product ADR edited", edit("docs/adr/0001-x.md")),
++    ("top-level AUTOMATION.md edited", edit("AUTOMATION.md")),
++    ("top-level PLAN.md added", add("PLAN.md")),
++    ("top-level README.md added", add("README.md")),
++    ("top-level CLAUDE.md added", add("CLAUDE.md")),
++    ("journal plus ops/TICK.md", chain(add(J), edit("ops/TICK.md"))),
++    ("legacy day file edited", edit("ops/journal/2026-11-20.md")),
++    ("pending lesson on base modified", edit("ops/lessons/pending/2026-11-28-0100-1-old.md")),
++    ("pending README changed", edit("ops/lessons/pending/README.md")),
++    ("deep path under ops/proposals", add("ops/proposals/x/y.md")),
++    ("ops/judgement.md is not ops/judge/", add("ops/judgement.md")),
++]
++
++DOCS_NEAR = [  # (name, change): `--docs` prints false
++    ("code", edit("crates/a/src/lib.rs")),
++    ("ops/TICK.md plus code", chain(edit("ops/TICK.md"), edit("crates/a/src/lib.rs"))),
++    ("spec edited", edit("specs/a.md")),
++    ("CONSTITUTION.md edited", edit("CONSTITUTION.md")),
++    ("constitution.md added (index)", index_add("constitution.md")),
++    ("claude.md added (index)", index_add("claude.md")),
++    ("another top-level Markdown file", add("NOTES.md")),
++    ("Markdown under ops/judge", add("ops/judge/x.md")),
++    ("Markdown under ops/Judge (index)", index_add("ops/Judge/x.md")),
++    ("Markdown under ops/driver", add("ops/driver/x.md")),
++    ("Markdown under ops/rulesets", add("ops/rulesets/x.md")),
++    ("Markdown under ops/protected-tests", add("ops/protected-tests/x/x.md")),
++    ("Markdown under Docs (index)", index_add("Docs/x.md")),
++    ("Markdown under Ops (index)", index_add("Ops/x.md")),
++    ("Markdown under apps", add("apps/web/x.md")),
++    ("Markdown under xtask", add("xtask/x.md")),
++    ("Markdown under .github", add(".github/x.md")),
++    ("Markdown under .claude", add(".claude/x.md")),
++    ("not Markdown under ops", add("ops/areas.toml")),
++    ("Python under ops/proposals", add("ops/proposals/x/x.py")),
++    ("ops file .MD", add("ops/x.MD")),
++    ("ops file with a suffix", add("ops/x.md.txt")),
++    ("segment with a space", add("ops/a b.md")),
++    ("segment starting with a dot", add("ops/.x/y.md")),
++    ("docs path under another directory", add("x/docs/y.md")),
++    ("ops-like top directory", add("ops-x/y.md")),
++    ("docs-like top directory", add("docsx/y.md")),
++    ("deleted ADR", rm("docs/adr/0001-x.md")),
++    ("renamed instruction file", mv("ops/TICK.md", "ops/TICK2.md")),
++    ("docs file mode 100755 (new)", lambda r: write(r, "ops/x.md", "x\n", 0o755)),
++    ("docs file mode change to 100755", chmod_x("ops/TICK.md")),
++    ("docs file symlink 120000", symlink("ops/x.md")),
++    ("docs path as a submodule 160000", gitlink("ops/x.md")),
++    ("empty diff", lambda r: None),
++]
++
++
++def classify(classifier, repo, base, head, docs=False):
++    flag = ["--docs"] if docs else []
++    r = subprocess.run([sys.executable, "-I", classifier] + flag + ["--repo", repo, base, head],
+                        capture_output=True, text=True)
+     return r.returncode, r.stdout, r.stderr
+ 
+@@ -218,7 +282,28 @@
+         check(code == 0 and out == "false\n", "near miss: %s -> %r exit %d" % (name, out, code))
+         # each near miss but the empty diff fails on a changed path, not on an empty commit
+         check(name == "empty diff" or "FULL" in err, "near miss: %s changed a path: %r" % (name, err))
++    for name, change in RECORDS:
++        head = head_commit(repo, base, change)
++        code, out, err = classify(classifier, repo, base, head, docs=True)
++        check(code == 0 and out == "true\n", "docs mode, records: %s -> %r exit %d" % (name, out, code))
++    for name, change in DOCS:
++        head = head_commit(repo, base, change)
++        code, out, err = classify(classifier, repo, base, head, docs=True)
++        check(code == 0 and out == "true\n", "docs: %s -> %r exit %d" % (name, out, code))
++        code, out, err = classify(classifier, repo, base, head)
++        check(code == 0 and out == "false\n", "docs, records mode: %s -> %r exit %d" % (name, out, code))
++    for name, change in DOCS_NEAR:
++        head = head_commit(repo, base, change)
++        code, out, err = classify(classifier, repo, base, head, docs=True)
++        check(code == 0 and out == "false\n", "docs near miss: %s -> %r exit %d" % (name, out, code))
++        check(name == "empty diff" or "FULL" in err, "docs near miss: %s changed a path: %r" % (name, err))
+     good = head_commit(repo, base, add(J))
++    for name, argv in [("docs, short sha", ["--docs", "--repo", repo, base[:12], good]),
++                       ("docs, option as sha", ["--docs", "--repo", repo, "--output=x", good]),
++                       ("--docs after --repo", ["--repo", repo, "--docs", base, good]),
++                       ("--docs twice", ["--docs", "--docs", "--repo", repo, base, good])]:
++        r = subprocess.run([sys.executable, "-I", classifier] + argv, capture_output=True, text=True)
++        check(r.returncode == 2 and r.stdout == "", "bad input: %s -> %r exit %d" % (name, r.stdout, r.returncode))
+     bad = [
+         ("short sha", [base[:12], good]),
+         ("unknown sha", ["0" * 40, good]),
+@@ -280,9 +365,12 @@
+         return
+     rec_head = head_commit(src, base, add(J))
+     full_head = head_commit(src, base, chain(add(J), edit("ops/TICK.md")))
++    code_head = head_commit(src, base, chain(add(J), edit("crates/a/src/lib.rs")))
+     records = merge(src, [base, rec_head])
+     full = merge(src, [base, full_head])
++    code = merge(src, [base, code_head])
+     other = head_commit(src, base, edit("ops/TICK.md"))
++    docs = merge(src, [base, other])  # a docs-only PR (ops/TICK.md)
+     octopus = merge(src, [base, rec_head, other], tree_of=rec_head)  # records tree, PR head second
+ 
+     def run(event, sha, head=rec_head, script=None, base_ref="main", default="main"):
+@@ -305,15 +393,16 @@
+             got = f.read()
+         return r.returncode, got
+ 
+-    def expect(name, want, *a, **kw):
++    def expect(name, want, *a, docs_want="false", **kw):
+         code, got = run(*a, **kw)
+-        check(code == 0 and got == "records_only=%s\n" % want,
+-              "step: %s -> exit %d, output %r (want %s)" % (name, code, got, want))
++        exp = "records_only=%s\ndocs_only=%s\n" % (want, docs_want)
++        check(code == 0 and got == exp, "step: %s -> exit %d, output %r (want %r)" % (name, code, got, exp))
+ 
+     expect("records-only PR into main", "true", "pull_request", records)
+     expect("records-only PR, default branch named trunk", "true", "pull_request", records,
+            base_ref="trunk", default="trunk")
+-    expect("full PR", "false", "pull_request", full, head=full_head)
++    expect("full PR", "false", "pull_request", full, head=full_head, docs_want="true")  # journal + ops/TICK.md: docs only now
++    expect("full PR with code", "false", "pull_request", code, head=code_head)
+     expect("records diff on a push", "false", "push", records)
+     expect("records diff on a schedule", "false", "schedule", records)
+     expect("records diff, event pull_request_target", "false", "pull_request_target", records)
+@@ -333,41 +422,93 @@
+     expect("classifier diffs against the first parent", "true", "pull_request", records,
+            script="import sys\nprint('true' if sys.argv[3] == %r and sys.argv[4] == %r else 'false')\n"
+            % (base, records))
++    # the docs fast path
++    expect("docs-only PR into main", "false", "pull_request", docs, head=other, docs_want="true")
++    expect("docs-only PR, default branch named trunk", "false", "pull_request", docs, head=other,
++           base_ref="trunk", default="trunk", docs_want="true")
++    expect("docs diff on a push", "false", "push", docs, head=other)
++    expect("docs diff on a schedule", "false", "schedule", docs, head=other)
++    expect("docs PR on another base (stacked)", "false", "pull_request", docs, head=other, base_ref="t/1-x")
++    expect("docs PR, base ref main but default unknown", "false", "pull_request", docs, head=other, default="")
++    expect("docs merge of another head than the PR's", "false", "pull_request", docs, head=rec_head)
++    expect("docs commit under test is not a merge", "false", "pull_request", other, head=other)
++    expect("records PR is not docs only", "true", "pull_request", records, docs_want="false")
++    expect("old classifier without --docs (exit 2)", "false", "pull_request", docs, head=other,
++           script="import sys\nsys.exit(2) if '--docs' in sys.argv else print('false')\n")
++    expect("classifier says true in both modes", "true", "pull_request", docs, head=other,
++           script="print('true')\n")
++    expect("docs classifier prints true and exits 1", "false", "pull_request", docs, head=other,
++           script="import sys\nprint('true' if '--docs' in sys.argv else 'false')\n"
++                  "sys.exit(1 if '--docs' in sys.argv else 0)\n")
++    expect("docs classifier prints TRUE", "false", "pull_request", docs, head=other,
++           script="import sys\nprint('TRUE' if '--docs' in sys.argv else 'false')\n")
++    expect("records classifier fails, docs says true", "false", "pull_request", docs, head=other,
++           docs_want="true",
++           script="import sys\nprint('true' if '--docs' in sys.argv else 'x')\n"
++                  "sys.exit(0 if '--docs' in sys.argv else 1)\n")
++    expect("docs classifier gets --docs first and the first parent", "false", "pull_request", docs, head=other,
++           docs_want="true",
++           script="import sys\na = sys.argv[1:]\nprint('true' if a == ['--docs', '--repo', 'pr', %r, %r] else 'false')\n"
++           % (base, docs))
+ 
+ 
+-GATE_CASES = [  # (name, classify result, records_only output, full verdict result, event, passes)
+-    ("full run passed", "success", "false", "success", "pull_request", True),
+-    ("full run passed on a push", "success", "false", "success", "push", True),
+-    ("full run failed", "success", "false", "failure", "pull_request", False),
+-    ("full run cancelled", "success", "false", "cancelled", "pull_request", False),
+-    ("full run skipped", "success", "false", "skipped", "pull_request", False),
+-    ("records only, full verdict skipped", "success", "true", "skipped", "pull_request", True),
+-    ("records only into another base", "success", "true", "skipped", "pull_request", False, "t/1-x"),
+-    ("records only, base ref empty", "success", "true", "skipped", "pull_request", False, ""),
+-    ("full run passed on another base", "success", "false", "success", "pull_request", True, "t/1-x"),
+-    ("records only on a push", "success", "true", "skipped", "push", False),
+-    ("records only, full verdict ran and passed", "success", "true", "success", "pull_request", False),
+-    ("records only, full verdict failed", "success", "true", "failure", "pull_request", False),
+-    ("classify failed, full verdict passed", "failure", "false", "success", "pull_request", False),
+-    ("classify failed, records only", "failure", "true", "skipped", "pull_request", False),
+-    ("classify cancelled", "cancelled", None, "skipped", "pull_request", False),
+-    ("classify skipped", "skipped", None, "skipped", "pull_request", False),
+-    ("no records_only output, full verdict passed", "success", None, "success", "pull_request", False),
+-    ("empty records_only output, full verdict passed", "success", "", "success", "pull_request", False),
+-    ("records_only TRUE", "success", "TRUE", "skipped", "pull_request", False),
++# (name, classify result, records_only, docs_only, full verdict, policy, docs-checks, event, passes[, base ref])
++GATE_CASES = [
++    ("full run passed", "success", "false", "false", "success", "success", "skipped", "pull_request", True),
++    ("full run passed on a push", "success", "false", "false", "success", "success", "skipped", "push", True),
++    ("full run failed", "success", "false", "false", "failure", "success", "skipped", "pull_request", False),
++    ("full run cancelled", "success", "false", "false", "cancelled", "success", "skipped", "pull_request", False),
++    ("full run skipped", "success", "false", "false", "skipped", "success", "skipped", "pull_request", False),
++    ("records only, full verdict skipped", "success", "true", "false", "skipped", "skipped", "skipped", "pull_request", True),
++    ("records only into another base", "success", "true", "false", "skipped", "skipped", "skipped", "pull_request", False, "t/1-x"),
++    ("records only, base ref empty", "success", "true", "false", "skipped", "skipped", "skipped", "pull_request", False, ""),
++    ("full run passed on another base", "success", "false", "false", "success", "success", "skipped", "pull_request", True, "t/1-x"),
++    ("records only on a push", "success", "true", "false", "skipped", "skipped", "skipped", "push", False),
++    ("records only, full verdict ran and passed", "success", "true", "false", "success", "success", "skipped", "pull_request", False),
++    ("records only, full verdict failed", "success", "true", "false", "failure", "success", "skipped", "pull_request", False),
++    ("records only, docs_only true too", "success", "true", "true", "skipped", "skipped", "skipped", "pull_request", False),
++    ("records only, no docs_only output", "success", "true", None, "skipped", "skipped", "skipped", "pull_request", False),
++    ("classify failed, full verdict passed", "failure", "false", "false", "success", "success", "skipped", "pull_request", False),
++    ("classify failed, records only", "failure", "true", "false", "skipped", "skipped", "skipped", "pull_request", False),
++    ("classify failed, docs only", "failure", "false", "true", "skipped", "success", "success", "pull_request", False),
++    ("classify cancelled", "cancelled", None, None, "skipped", "skipped", "skipped", "pull_request", False),
++    ("classify skipped", "skipped", None, None, "skipped", "skipped", "skipped", "pull_request", False),
++    ("no records_only output, full verdict passed", "success", None, "false", "success", "success", "skipped", "pull_request", False),
++    ("empty records_only output, full verdict passed", "success", "", "false", "success", "success", "skipped", "pull_request", False),
++    ("no docs_only output, full verdict passed", "success", "false", None, "success", "success", "skipped", "pull_request", False),
++    ("records_only TRUE", "success", "TRUE", "false", "skipped", "skipped", "skipped", "pull_request", False),
++    ("docs only, policy and docs-checks passed", "success", "false", "true", "skipped", "success", "success", "pull_request", True),
++    ("docs only, docs-checks failed", "success", "false", "true", "skipped", "success", "failure", "pull_request", False),
++    ("docs only, docs-checks skipped", "success", "false", "true", "skipped", "success", "skipped", "pull_request", False),
++    ("docs only, docs-checks cancelled", "success", "false", "true", "skipped", "success", "cancelled", "pull_request", False),
++    ("docs only, policy failed", "success", "false", "true", "skipped", "failure", "success", "pull_request", False),
++    ("docs only, policy skipped", "success", "false", "true", "skipped", "skipped", "success", "pull_request", False),
++    ("docs only, full verdict ran and passed", "success", "false", "true", "success", "success", "success", "pull_request", False),
++    ("docs only, full verdict failed", "success", "false", "true", "failure", "success", "success", "pull_request", False),
++    ("docs only on a push", "success", "false", "true", "skipped", "success", "success", "push", False),
++    ("docs only into another base", "success", "false", "true", "skipped", "success", "success", "pull_request", False, "t/1-x"),
++    ("docs only, base ref empty", "success", "false", "true", "skipped", "success", "success", "pull_request", False, ""),
++    ("docs only, records_only missing", "success", None, "true", "skipped", "success", "success", "pull_request", False),
++    ("docs_only TRUE", "success", "false", "TRUE", "skipped", "success", "success", "pull_request", False),
++    ("full run passed, docs-checks also ran", "success", "false", "false", "success", "success", "success", "pull_request", True),
+ ]
+ 
+ 
+ def part3(workflow_text, tmp):
+-    block = run_block(workflow_text, "Full verdict passed, or records only")
++    block = run_block(workflow_text, "Full verdict passed, or records or docs only")
+     check(block is not None, "workflow has the gate's run block")
+     if block is None:
+         return
+     for case in GATE_CASES:
+-        name, cres, ro, vres, event, passes = case[:6]
+-        base_ref = case[6] if len(case) > 6 else "main"
+-        outputs = {} if ro is None else {"records_only": ro}
+-        needs = {"classify": {"result": cres, "outputs": outputs}, "verdict": {"result": vres, "outputs": {}}}
++        name, cres, ro, do, vres, pres, dres, event, passes = case[:9]
++        base_ref = case[9] if len(case) > 9 else "main"
++        outputs = {}
++        if ro is not None:
++            outputs["records_only"] = ro
++        if do is not None:
++            outputs["docs_only"] = do
++        needs = {"classify": {"result": cres, "outputs": outputs}, "verdict": {"result": vres, "outputs": {}},
++                 "policy": {"result": pres, "outputs": {}}, "docs-checks": {"result": dres, "outputs": {}}}
+         summary = os.path.join(tmp, "summary")
+         open(summary, "w").close()
+         env = dict(os.environ, NEEDS=json.dumps(needs), EVENT=event, BASE_REF=base_ref, DEFAULT_BRANCH="main",
+@@ -376,8 +517,11 @@
+         check((r.returncode == 0) == passes, "gate: %s -> exit %d (want %s)" % (name, r.returncode,
+                                                                                   "pass" if passes else "fail"))
+         with open(summary) as f:
+-            said = "records only" in f.read()
+-        check(said == (passes and ro == "true"), "gate summary: %s -> records-only line %s" % (name, said))
++            said = f.read()
++        check(("records only" in said) == (passes and ro == "true"),
++              "gate summary: %s -> records-only line %s" % (name, "records only" in said))
++        check(("docs only" in said) == (passes and do == "true"),
++              "gate summary: %s -> docs-only line %s" % (name, "docs only" in said))
+     for broken in ("{}", "not json"):
+         env = dict(os.environ, NEEDS=broken, EVENT="pull_request", BASE_REF="main", DEFAULT_BRANCH="main",
+                    GITHUB_STEP_SUMMARY=os.devnull)
+@@ -416,6 +560,7 @@
+ 
+ 
+ SKIP = "needs.classify.outputs.records_only != 'true'"
++SKIP_DOCS = "needs.classify.outputs.docs_only != 'true'"
+ 
+ 
+ def part4(workflow_text):
+@@ -428,6 +573,7 @@
+     check("ref: ${{ env.JUDGE_REF }}" in text and "path: judge" in text, "classify checks out the judge at the base")
+     check(key(cl, "needs") is None, "classify depends on no job")
+     check("records_only: ${{ steps.classify.outputs.records_only }}" in text, "classify exports the step's output")
++    check("docs_only: ${{ steps.classify.outputs.docs_only }}" in text, "classify exports the docs output")
+     check("fetch-depth: 2" in text, "classify fetches the merge commit's parents")
+     for env_line in ("EVENT: ${{ github.event_name }}", "BASE_REF: ${{ github.event.pull_request.base.ref }}",
+                      "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
+@@ -435,6 +581,7 @@
+         check(re.search(r"(?m)^          %s$" % re.escape(env_line), text) is not None, "classify step env %s" % env_line)
+     block = run_block(workflow_text, "Records only?") or ""
+     check("judge/ops/judge/records_only.py --repo pr " in block, "the step runs the base commit's classifier")
++    check("judge/ops/judge/records_only.py --docs --repo pr " in block, "the step runs the base classifier with --docs")
+     check("pr/ops/judge" not in block and "pr/ops/proposals" not in block, "the step runs no classifier from the PR")
+     for job in ("reference", "policy", "untrusted", "project-linux", "project-macos"):
+         lines = js.get(job)
+@@ -445,16 +592,31 @@
+         check(re.fullmatch(r"classify|\[(.*, )?classify(, .*)?\]", needs) is not None, "%s needs classify" % job)
+         cond = key(lines, "if") or ""
+         check(SKIP in cond and "always()" not in cond and "||" not in cond, "%s skips only on records only: %r" % (job, cond))
++        if job == "policy":
++            check("docs_only" not in cond, "policy runs on a docs-only PR: %r" % cond)
++        else:
++            check(SKIP_DOCS in cond, "%s skips on docs only: %r" % (job, cond))
++    dc = js.get("docs-checks") or []
++    check(bool(dc), "a docs-checks job exists")
++    check(key(dc, "needs") == "classify", "docs-checks needs classify")
++    check(key(dc, "if") == "needs.classify.outputs.docs_only == 'true'", "docs-checks runs only on docs only")
++    dtext = "\n".join(dc)
++    for cmd in ("run: cargo xtask check-instructions", "run: cargo xtask check-specs"):
++        check(re.search(r"(?m)^        %s$" % re.escape(cmd), dtext) is not None, "docs-checks step %s" % cmd)
++    check(dtext.count("working-directory: pr") == 2, "docs-checks runs both checks in the PR checkout")
++    check("*pin-config" in dtext, "docs-checks pins the protected config")
++    check("continue-on-error" not in dtext, "docs-checks fails when a check fails (no continue-on-error)")
+     v = js.get("verdict") or []
+     check(key(v, "name") == "judge-verdict (full)", "the full verdict is renamed")
+-    check(key(v, "if") == "always() && " + SKIP, "the full verdict runs on every full run")
++    check(key(v, "if") == "always() && " + SKIP + " && " + SKIP_DOCS, "the full verdict runs on every full run")
+     vneeds = key(v, "needs") or ""
+     for job in ("classify", "reference", "policy", "untrusted", "project-linux", "project-macos"):
+         check(re.search(r"[\[ ]%s[,\]]" % re.escape(job), vneeds) is not None, "verdict needs %s" % job)
+     g = js.get("verdict-gate") or []
+     check(key(g, "name") == "judge-verdict", "the gate is named judge-verdict")
+     check(key(g, "if") == "always()", "the gate always runs")
+-    check(key(g, "needs") == "[classify, verdict]", "the gate needs classify and the full verdict")
++    check(key(g, "needs") == "[classify, verdict, policy, docs-checks]",
++          "the gate needs classify, the full verdict, policy and docs-checks")
+     gtext = "\n".join(g)
+     for env_line in ("NEEDS: ${{ toJSON(needs) }}", "EVENT: ${{ github.event_name }}",
+                      "BASE_REF: ${{ github.event.pull_request.base.ref }}",
+@@ -463,7 +625,7 @@
+     named = [j for j, lines in js.items() if key(lines, "name") == "judge-verdict"]
+     check(named == ["verdict-gate"], "exactly one job is named judge-verdict: %r" % named)
+     others = set(js) - {"classify", "reference", "policy", "untrusted", "project-linux", "project-macos",
+-                        "project-nightly", "verdict", "verdict-gate", "pages"}
++                        "project-nightly", "docs-checks", "verdict", "verdict-gate", "pages"}
+     check(not others, "no job this test doesn't know: %r" % sorted(others))
+     nightly = key(js.get("project-nightly") or [], "if") or ""
+     check(nightly == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",

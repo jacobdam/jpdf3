@@ -1,0 +1,98 @@
+--- a/ops/judge/records_only.py
++++ b/ops/judge/records_only.py
+@@ -1,12 +1,13 @@
+ #!/usr/bin/env python3
+-"""Records-only classifier for the CI fast path (ADR 0020, The records fast path; #564).
++"""Records-only classifier for the CI fast path (ADR 0020, The records fast path; #564), and
++the docs fast path (ops/proposals/ci-docs-fast-path.md).
+ 
+-usage: records_only.py --repo DIR BASE HEAD
++usage: records_only.py [--docs] --repo DIR BASE HEAD
+ 
+-Prints `true` on stdout when every path the diff BASE..HEAD changes is a record path, else
+-`false`; one line per changed path (and why it is or isn't a record) goes to stderr. Exit 0
+-when it classified, 2 on a usage or git error (the workflow reads anything but a clean `true`
+-as a full run).
++Prints `true` on stdout when every path the diff BASE..HEAD changes is a record path (with
++`--docs`: a record path or a docs path), else `false`; one line per changed path (and why it
++is or isn't one) goes to stderr. Exit 0 when it classified, 2 on a usage or git error (the
++workflow reads anything but a clean `true` as a full run).
+ 
+ A record path (a stricter subset of ADR 0011 §3's record commit, for the PR's whole diff):
+ - `ops/journal/YYYY-MM-DD/<name>.md`, added or modified, where YYYY-MM-DD is a real calendar
+@@ -20,6 +21,15 @@
+ It runs from the base commit's copy (judge/ops/judge/, ci.yml's `classify` job), so a PR can't
+ change the rule that grades it. It reads the diff with plumbing (`git diff-tree`), which
+ ignores the user's diff config, renames and textconv drivers. Python 3.9 compatible.
++
++A docs path (`--docs`): Markdown no build, test or judge job reads, only `cargo xtask
++check-instructions` and `check-specs`, which the docs fast path still runs:
++- a top-level `AUTOMATION.md`, `PLAN.md`, `README.md` or `CLAUDE.md` (not `CONSTITUTION.md`);
++- a path under `docs/` or `ops/` ending in `.md`, every segment as <name> above, and not under
++  `ops/judge/`, `ops/driver/`, `ops/rulesets/` or `ops/protected-tests/` in any letter case
++  (protected paths and ADR 0014 tests take the full run).
++Added or modified only, mode 100644 on both sides, as for a record path. `specs/` is not a
++docs path: Rust tests include spec files (`include_str!`).
+ """
+ import datetime
+ import re
+@@ -29,6 +39,10 @@
+ NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+ JOURNAL = re.compile(r"ops/journal/([0-9]{4}-[0-9]{2}-[0-9]{2})/(%s)\.md" % NAME)
+ PENDING = re.compile(r"ops/lessons/pending/(%s)\.md" % NAME)
++SEGMENT = re.compile(NAME)
++DOC_TOP = ("AUTOMATION.md", "PLAN.md", "README.md", "CLAUDE.md")
++DOC_DIRS = ("docs/", "ops/")
++DOC_EXCLUDED = ("ops/judge/", "ops/driver/", "ops/rulesets/", "ops/protected-tests/")
+ SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+ FILE = "100644"
+ NONE = "000000"
+@@ -64,6 +78,25 @@
+     return False, "not a record path"
+ 
+ 
++def classify_doc(entry):
++    """(is_docs, reason) for one diff-tree entry. Every record path is a docs path."""
++    old, new, status, path = entry
++    if not path.endswith(".md"):
++        return False, "not Markdown"
++    if not all(SEGMENT.fullmatch(seg) for seg in path.split("/")):
++        return False, "not a docs path: a segment outside [A-Za-z0-9._-]"
++    low = path.lower()
++    top = path in DOC_TOP
++    under = path.startswith(DOC_DIRS) and not low.startswith(DOC_EXCLUDED)
++    if not (top or under):
++        return False, "not a docs path"
++    if status == "A" and old == NONE and new == FILE:
++        return True, "new docs file"
++    if status == "M" and old == FILE and new == FILE:
++        return True, "edited docs file"
++    return False, "docs file with status %s, mode %s -> %s" % (status, old, new)
++
++
+ def parse(raw):
+     """diff-tree -z output: `:old new oldsha newsha status` NUL `path` NUL, repeated."""
+     parts = raw.split(b"\0")
+@@ -82,6 +115,9 @@
+ 
+ 
+ def main(argv):
++    docs = bool(argv) and argv[0] == "--docs"
++    if docs:
++        argv = argv[1:]
+     if len(argv) != 4 or argv[0] != "--repo":
+         print(__doc__.strip().splitlines()[2], file=sys.stderr)
+         return 2
+@@ -107,9 +143,10 @@
+         return 0
+     ok = True
+     for e in entries:
+-        rec, why = classify(e)
++        rec, why = (classify_doc if docs else classify)(e)
+         ok = ok and rec
+-        print("%s %s: %s" % ("record" if rec else "FULL  ", e[3], why), file=sys.stderr)
++        print("%s %s: %s" % (("docs  " if docs else "record") if rec else "FULL  ", e[3], why),
++              file=sys.stderr)
+     print("true" if ok else "false")
+     return 0
+ 

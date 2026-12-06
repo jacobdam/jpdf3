@@ -27,6 +27,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0024 | product | [0024-compiled-read-gate-cells-and-coverage-fixtures.md](0024-compiled-read-gate-cells-and-coverage-fixtures.md): A compiled-read gate pins each configuration cell and each coverage clause with a fixture |
 | 0025 | product | [0025-tolerance-shapes-are-enumerated.md](0025-tolerance-shapes-are-enumerated.md): A tolerance accepts a closed set of shapes, measured against the engines on all its neighbors |
 | 0032 | product | [0032-a-test-without-libtest-takes-a-closed-argument-set.md](0032-a-test-without-libtest-takes-a-closed-argument-set.md): A test binary without libtest takes a closed argument set, and every allocator call in a counter test is checked by the next read |
+| 0033 | product | [0033-a-repeated-key-is-read-by-one-rule-and-a-tolerance-lands-with-its-table.md](0033-a-repeated-key-is-read-by-one-rule-and-a-tolerance-lands-with-its-table.md): A repeated dictionary key is read by one rule in jpdf-syntax, and a security handler tolerance lands only with its engine table |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 

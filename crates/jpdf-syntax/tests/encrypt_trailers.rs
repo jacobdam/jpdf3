@@ -1,0 +1,282 @@
+//! #861, ADR 0025 point 4: the trailer `/Encrypt` reading against the committed engine table.
+//!
+//! `tests/engines/encrypt_trailers.tsv` is the output of `tests/engines/encrypt_trailers.py`:
+//! for every pair of `/Encrypt` shapes (older trailer, update trailer) of a two-revision file
+//! and each shape of the update trailer's `/Root`, and for three-revision files with a middle
+//! update, how qpdf, mutool and pdfinfo read it (`u`
+//! unencrypted, `e` encrypted, `x` an error). This test builds the same file from the same
+//! trailer texts (the `fnv` column, FNV-1a of the file, ties them) and checks the reader
+//! (`XrefDocument::parse`, which "opens" means here) against the table, not its own rule:
+//! - no file the reader opens is read as encrypted by any engine;
+//! - every file it refuses is `Unsupported("encrypted documents")` (exit 3);
+//! - two revisions, the update's `/Root` `1 0 R`: the reader opens exactly the files all three
+//!   engines open unencrypted, except the refusals listed in
+//!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue;
+//! - three revisions, the newest `/Root` `1 0 R`: as two revisions, with `REFUSED_THREE`;
+//! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
+//!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
+//!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
+//!   with `1 0 R`; any other newest `/Root` (absent, null, a duplicate key, another type) gets
+//!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null (taking `/Root`
+//!   from the first reference it finds, #78), since without one `/Root` reference a lone null
+//!   decides nothing;
+//! - the set of combinations and the counts of files opened are pinned, as a second check.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jpdf_syntax::{Limits, SyntaxError, XrefDocument};
+
+const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
+
+/// The `/Encrypt` text of each shape name, as in the script's `SHAPES`.
+fn shape(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "absent" => "",
+        "null" => "/Encrypt null",
+        "ref" => "/Encrypt 9 0 R",
+        "missing-ref" => "/Encrypt 99 0 R",
+        "bool" => "/Encrypt true",
+        "int" => "/Encrypt 5",
+        "real" => "/Encrypt 1.5",
+        "string" => "/Encrypt (x)",
+        "name" => "/Encrypt /N",
+        "array" => "/Encrypt []",
+        "dict" => "/Encrypt << >>",
+        "null-null" => "/Encrypt null /Encrypt null",
+        "ref-null" => "/Encrypt 9 0 R /Encrypt null",
+        "null-ref" => "/Encrypt null /Encrypt 9 0 R",
+        _ => return None,
+    })
+}
+
+/// Files the three engines open unencrypted that the reader still refuses, until encryption is
+/// read (M1, PLAN §8): `<update shape>:<older shapes, comma-separated>`.
+/// - An update without `/Encrypt` over an older one (#869, an owner question).
+/// - An indirect `/Encrypt` is not resolved, so a reference to a missing object counts as
+///   present (specs/cli/jpdf-cli.md, A null value is no entry).
+/// - A duplicate `/Encrypt` key: the first entry wins (#739); the engines keep the last.
+const REFUSED_BEFORE_ENCRYPTION_IS_READ: &str = "\
+    absent:ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
+    missing-ref:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
+    null-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
+    ref-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref";
+
+/// The same for three revisions, `<older>,<middle>,<newest>`: a newest trailer without
+/// `/Encrypt` over an older non-null one that decides (#869).
+const REFUSED_THREE: &str = "absent,ref,absent null,ref,absent ref,absent,absent ref,ref,absent";
+
+fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
+    REFUSED_BEFORE_ENCRYPTION_IS_READ
+        .split_whitespace()
+        .filter_map(|row| row.split_once(':'))
+        .any(|(n, olds)| n == new && olds.split(',').any(|o| o == old))
+}
+
+/// The shape names of the script's `SHAPES` and `ROOTS`, in its order.
+const SHAPES: &str = "absent null ref missing-ref bool int real string name array dict null-null \
+                      ref-null null-ref";
+const ROOTS: &str = "ref absent null string ref-null null-ref ref2 dict bool int real name array";
+
+/// The update trailer's `/Root` of each shape name, as in the script's `ROOTS`.
+fn root(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "ref" => "/Root 1 0 R",
+        "absent" => "",
+        "null" => "/Root null",
+        "string" => "/Root (x)",
+        "ref-null" => "/Root 1 0 R /Root null",
+        "null-ref" => "/Root null /Root 1 0 R",
+        "ref2" => "/Root 2 0 R",
+        "dict" => "/Root << /Type /Catalog /Pages 2 0 R >>",
+        "bool" => "/Root true",
+        "int" => "/Root 1",
+        "real" => "/Root 1.5",
+        "name" => "/Root /Catalog",
+        "array" => "/Root [1 0 R]",
+        _ => return None,
+    })
+}
+
+/// FNV-1a, 64 bits, as the script's `fnv1a64`.
+fn fnv1a64(data: &[u8]) -> String {
+    let hash = data.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// The file of the script's `build`: the base revision with trailer `old`, an update per entry
+/// of `mids` (each with its own `/Root 1 0 R`), then the newest update with `new` and `root`.
+fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let dict9 = format!(
+        "<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <{}> /U <{}> >>",
+        "11".repeat(32),
+        "22".repeat(32)
+    );
+    let objs = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_string(),
+        ),
+        (9, dict9),
+    ];
+    let mut offs = Vec::new();
+    for (n, body) in &objs {
+        offs.push(data.len());
+        data.extend(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let mut prev = data.len();
+    data.extend(b"xref\n0 4\n0000000000 65535 f\r\n");
+    for off in offs.iter().take(3) {
+        data.extend(format!("{off:010} 00000 n\r\n").as_bytes());
+    }
+    let off9 = offs.get(3).copied().unwrap_or_default();
+    data.extend(format!("9 1\n{off9:010} 00000 n\r\n").as_bytes());
+    let id = "/ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]";
+    data.extend(format!("trailer\n<< /Size 10 /Root 1 0 R {id} {old} >>\n").as_bytes());
+    data.extend(format!("startxref\n{prev}\n%%EOF\n").as_bytes());
+    let updates = mids
+        .iter()
+        .map(|m| (*m, "/Root 1 0 R"))
+        .chain([(new, root)]);
+    for (width, (enc, rt)) in (20..).zip(updates) {
+        let page = data.len();
+        data.extend(
+            format!(
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} 20] >>\nendobj\n"
+            )
+            .as_bytes(),
+        );
+        let at = data.len();
+        data.extend(format!("xref\n3 1\n{page:010} 00000 n\r\n").as_bytes());
+        data.extend(format!("trailer\n<< /Size 10 {rt} {id} {enc} /Prev {prev} >>\n").as_bytes());
+        data.extend(format!("startxref\n{at}\n%%EOF\n").as_bytes());
+        prev = at;
+    }
+    data
+}
+
+#[test]
+fn trailer_encrypt_reading_matches_the_engine_table() {
+    let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
+    let mut keys = BTreeSet::new();
+    // The reader's answer (opened or not) for every row, for the per-row checks after the loop.
+    let mut answers = BTreeMap::new();
+    let (mut opened, mut opened_without_root, mut opened_three) = (0, 0, 0);
+    for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [old, mid, new, root_name, fnv, qpdf, mutool, pdfinfo] = cols[..] else {
+            panic!("bad row: {line}");
+        };
+        let (Some(old_text), Some(new_text), Some(root_text)) =
+            (shape(old), shape(new), root(root_name))
+        else {
+            panic!("unknown shape: {line}");
+        };
+        let mids: Vec<&str> = match mid {
+            "none" => Vec::new(),
+            m => vec![shape(m).unwrap_or_else(|| panic!("unknown shape: {line}"))],
+        };
+        let data = build(old_text, &mids, new_text, root_text);
+        let at = format!("{old} | {mid} | {new} | /Root {root_name}");
+        assert_eq!(fnv1a64(&data), fnv, "{at}: not the script's file");
+        assert!(keys.insert((old, mid, new, root_name)), "{at}: twice");
+        let engines = [qpdf, mutool, pdfinfo];
+        let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        answers.insert((old, mid, new, root_name), got.is_ok());
+        if got.is_ok() {
+            assert!(
+                !engines.contains(&"e"),
+                "{at}: an engine reads it as encrypted"
+            );
+        } else {
+            assert_eq!(got, encrypted, "{at}");
+        }
+        if mid != "none" {
+            // Three revisions (S2.2, S4.2): with the newest /Root `1 0 R`, the reader opens
+            // exactly the files all three engines open unencrypted, except REFUSED_THREE.
+            if got.is_ok() {
+                opened_three += 1;
+            }
+            if root_name == "ref" {
+                let listed = REFUSED_THREE
+                    .split_whitespace()
+                    .any(|r| r == [old, mid, new].join(","));
+                let open = engines == ["u", "u", "u"] && !listed;
+                assert_eq!(got.is_ok(), open, "{at}");
+                assert!(!listed || engines == ["u", "u", "u"], "{at}");
+            }
+        } else if root_name == "ref" {
+            if engines == ["u", "u", "u"] && !refused_before_encryption_is_read(old, new) {
+                assert_eq!(got, Ok(()), "{at}");
+                opened += 1;
+            } else {
+                assert_eq!(got, encrypted, "{at}");
+            }
+        } else if got.is_ok() {
+            opened_without_root += 1;
+        }
+    }
+    // Every row whose newest /Root is not `1 0 R` (S5.3): `2 0 R` answers as the same row with
+    // `1 0 R`, which the checks above pin to the engines; any other /Root opens exactly when
+    // each trailer has no /Encrypt key or exactly one, whose value is null.
+    for (&(old, mid, new, root_name), &opened_row) in &answers {
+        let at = format!("{old} | {mid} | {new} | /Root {root_name}");
+        let want = match root_name {
+            "ref" => continue,
+            "ref2" => answers.get(&(old, mid, new, "ref")).copied(),
+            _ => Some(
+                [old, mid, new]
+                    .iter()
+                    .all(|s| matches!(*s, "none" | "absent" | "null")),
+            ),
+        };
+        assert_eq!(Some(opened_row), want, "{at}");
+    }
+    // Every combination, once: 14 x 14 shapes x 13 /Root shapes in two revisions, and
+    // 3 x 3 x 3 x 13 in three.
+    let mut expected = BTreeSet::new();
+    let shapes: Vec<&str> = SHAPES.split_whitespace().collect();
+    for root in ROOTS.split_whitespace() {
+        for old in &shapes {
+            for new in &shapes {
+                expected.insert((*old, "none", *new, root));
+            }
+        }
+        for old in shapes.iter().take(3) {
+            for mid in shapes.iter().take(3) {
+                for new in shapes.iter().take(3) {
+                    expected.insert((*old, *mid, *new, root));
+                }
+            }
+        }
+    }
+    assert_eq!(keys, expected);
+    assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
+    // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
+    // older shape (14), and an update without /Encrypt over an older trailer without it or with
+    // a lone null (2). With `2 0 R`, the same 16. With each of the 11 other /Root shapes, an
+    // update without /Encrypt or with a lone null over an older trailer without it or with a
+    // lone null (4). Three revisions, with one /Root reference (2 shapes): a newest lone null
+    // over any 9 older pairs, and a newest trailer without /Encrypt over a middle lone null,
+    // which decides (3), or over older and middle ones without /Encrypt or with a lone null
+    // otherwise (2); with the 11 others, a newest one without /Encrypt or a lone null over
+    // older and middle ones without it or with a lone null (4).
+    assert_eq!(
+        (opened, opened_without_root, opened_three),
+        (16, 16 + 11 * 4, 2 * (9 + 5) + 11 * 2 * 4)
+    );
+    // Each listed refusal is a file the engines open: a listed row that isn't would be a
+    // refusal the list hides nothing for.
+    for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if let [old, "none", new, "ref", _, q, m, p] = cols[..]
+            && refused_before_encryption_is_read(old, new)
+        {
+            assert_eq!([q, m, p], ["u", "u", "u"], "{old} | {new}");
+        }
+    }
+}
