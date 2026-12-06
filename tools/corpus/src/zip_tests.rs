@@ -805,11 +805,14 @@ fn caller_made_record_is_checked_against_the_cap() {
 
 #[test]
 fn each_flag_bit_alone() {
-    // Every general-purpose bit on a deflated member, one at a time (S2.2): the counter it
-    // lands in, or kept for bits 1, 2 and 11.
-    for bit in 0..16u16 {
+    // Every general-purpose bit on a stored and a deflated member, one at a time (S2.2,
+    // S3.4): the counter it lands in, or kept for bits 1, 2 and 11.
+    for (method, bit) in [0u16, 8]
+        .into_iter()
+        .flat_map(|m| (0..16u16).map(move |b| (m, b)))
+    {
         let mut x = m("f.pdf", b"ab");
-        x.method = 8;
+        x.method = method;
         x.flags = 1 << bit;
         let z = build(0, &[x], b"");
         let e = z.eocd().unwrap();
@@ -845,6 +848,10 @@ fn skipped_stored_entries_with_two_sizes() {
     let mut x = m("d/", b"xy");
     x.size = 1;
     ms.push(x);
+    // Skipped as empty (R3.1): the skip next to where a misplaced size check would sit.
+    let mut x = m("z.pdf", b"xy");
+    x.size = 0;
+    ms.push(x);
     let z = build(0, &ms, b"");
     let dir = parse_central_directory(z.cd(), &z.eocd().unwrap()).unwrap();
     assert_eq!(
@@ -853,6 +860,7 @@ fn skipped_stored_entries_with_two_sizes() {
             name: 1,
             flags: 1,
             directory: 1,
+            empty: 1,
             ..Skips::default()
         }
     );
@@ -884,6 +892,53 @@ fn skipped_compressed_directory_extent() {
         add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
     );
     put32(&mut cd, add(third, 20), 3);
+    err(
+        parse_central_directory(&cd, &e),
+        "entry 2: member runs past",
+    );
+}
+
+#[test]
+fn data_descriptor_with_a_forbidden_flag() {
+    // Bits 3 and 5 on a deflated member: the data descriptor is the sole skip (S3.3).
+    let mut x = m("dd-and-patched.pdf", b"ab");
+    x.method = 8;
+    x.flags = 1 << 3 | 1 << 5;
+    let z = build(0, &[x], b"");
+    let dir = parse_central_directory(z.cd(), &z.eocd().unwrap()).unwrap();
+    assert_eq!(
+        dir.skipped,
+        Skips {
+            data_descriptor: 1,
+            ..Skips::default()
+        }
+    );
+}
+
+#[test]
+fn encrypted_entry_extent() {
+    // A ZipCrypto stored entry last (size 3, csize 15) ends exactly at the directory; its
+    // declared csize one larger runs past it (S3.6).
+    let mut ms = two();
+    let mut x = m("zc.pdf", &[0u8; 15]);
+    x.flags = 1;
+    x.size = 3;
+    ms.push(x);
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    assert_eq!(
+        parse_central_directory(z.cd(), &e)
+            .unwrap()
+            .skipped
+            .encrypted,
+        1
+    );
+    let mut cd = z.cd().to_vec();
+    let third = add(
+        add(CD_ENTRY_LEN, ms[0].name.len()),
+        add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
+    );
+    put32(&mut cd, add(third, 20), 16);
     err(
         parse_central_directory(&cd, &e),
         "entry 2: member runs past",
