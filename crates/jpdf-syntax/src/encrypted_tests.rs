@@ -255,7 +255,7 @@ fn encrypt_and_id_come_from_the_trailers_point_5_names() {
     use Tolerance::{EncryptFromOlderTrailer as Older, IdMissing as NoId};
     let e = "/Encrypt 4 0 R";
     let (id1, id2, id3) = ("/ID [<01> <01>]", "/ID [<02> <02>]", "/ID [<03> <03>]");
-    let cases: [(&[String], &[u8], &[Tolerance]); 8] = [
+    let cases: [(&[String], &[u8], &[Tolerance]); 9] = [
         (&[format!("{e} {id1}")], &[1], &[]),
         (&[format!("{e} {id1}"), id2.into()], &[1], &[Older]),
         (&[id1.into(), format!("{e} {id2}")], &[2], &[]),
@@ -269,6 +269,13 @@ fn encrypt_and_id_come_from_the_trailers_point_5_names() {
         (&[e.into()], &[], &[NoId]),
         (
             &[format!("{e} {id1}"), id2.into(), id3.into()],
+            &[1],
+            &[Older],
+        ),
+        // A newer lone null that decides nothing (the newest /Root is then a duplicate key) is
+        // no entry, so the older value is selected (R1.3).
+        (
+            &[format!("{e} {id1}"), "/Encrypt null /Root 1 0 R".into()],
             &[1],
             &[Older],
         ),

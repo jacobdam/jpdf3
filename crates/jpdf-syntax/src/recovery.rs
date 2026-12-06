@@ -48,8 +48,9 @@ pub enum Tolerance {
     EncryptNullOverOlder,
     /// A trailer has `/XRefStm`, which this reader doesn't read (§7.5.8.4; #575).
     XRefStmIgnored,
-    /// An encrypted document's `/Encrypt` comes from an older trailer, every newer one having
-    /// no `/Encrypt` key (§7.5.6 asks an update to repeat it; ADR 0022 point 5, #869).
+    /// An encrypted document's `/Encrypt` comes from an older trailer: every newer one has no
+    /// `/Encrypt` key, or a lone `null` that decides nothing, since the newest trailer has no
+    /// single `/Root` reference (§7.5.6 asks an update to repeat it; ADR 0022 point 5, #869).
     EncryptFromOlderTrailer,
     /// The trailer an encrypted document's `/Encrypt` comes from has no first `/ID` string
     /// (Table 15 requires `/ID` with `/Encrypt`): it comes from the newest trailer with one, or

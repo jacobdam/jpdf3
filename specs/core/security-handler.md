@@ -149,7 +149,8 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      ADR 0022 point 5 calls its two kinds jpdf-crypt's; they are set where the selection is
      made, so they are jpdf-syntax's (`Tolerance`, specs/core/recovery.md) and reported by
      `recovery()`, and after `attach` by the document's.
-     A value taken from a trailer other than the newest sets `EncryptFromOlderTrailer`: ISO
+     A value taken from a trailer other than the newest (every newer one without the key, or
+     with a lone null that decides nothing) sets `EncryptFromOlderTrailer`: ISO
      32000-2 §7.5.6 has an update repeat the trailer's entries. qpdf, mutool and pdfinfo read
      such a file as unencrypted (#869, an owner question): the kind stays as ADR 0022 point 5
      has it until the owner's pick there, and no file opens through it before #581.
@@ -193,6 +194,11 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    is null without a parse and reaches no handler. The trait is jpdf-syntax's
    (`fmt::Debug + Send`); jpdf-crypt's handler implements it in #581, which also adds stream
    data, and #576 object streams. Nothing in this PR implements it outside the tests.
+   The types don't make the handler jpdf-crypt's: the trait and `attach` are public (jpdf-crypt
+   depends on jpdf-syntax, not the reverse), so a crate that attaches a `Decryptor` that
+   decrypts nothing reads every object undecrypted through the returned document's `resolve`.
+   That only jpdf-crypt's handler is attached, by the engine's open (#581), is reviewer
+   vigilance, as ADR 0022 Enforcement 1 says of calls to the rule function.
 
 ## Persistence
 Nothing is written. Unlocking changes no file; the handler lives as long as its caller keeps
