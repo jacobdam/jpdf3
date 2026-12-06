@@ -1,0 +1,9 @@
+## 06:32 UTC Planner 2026-12-06: gate the issues the 12-05 09:20Z run left alone
+- Session: planner due
+- Picked: rule j because the work mix is below 70% (8 of the last 20 work records on milestone work)
+- Did: ops/QUEUE.md rewritten. The main finding: #796 (stream objects, ADR 0025 task 1), head of the filter, xref-stream and repair chains, had never been readied (the 09:20Z run left it alone while an owner interactive session worked), so the exit path's open-rate chain had nothing workable but #587. Readied and labelled `exit-path`: #796. Readied, product: #798, #802, #871, #881, #910, #911, #912. Readied, Ops: #809, #810, #816, #817, #820, #830, #867, #890, #905, #906, #909, #916 (scope comment on #916: settle the 11-test drop, and make next-session see a failed nightly a green push follows). Folded #884 into #881 and #876 into #909 (bodies edited, `Folded in:` lines). Ordered #802 before #515 and #865 before #905 (body `Depends on:` edits, tagged comments). Split maps on #514, #308 and #860 before readying their second parts. #869 (an owner scope question filed without `ready`) got `owner-todo` with the question. Removed the stale `ready` from #195 (`ops-tier:3`). Step 4a: no new issue, every M1 deliverable of PLAN.md §8 already has one. Step 1a: no deferral condition holds (#725, #839, #176, #247); no latent high is deferred (#146 closed). Moved the 10 pending lesson files into their lesson files. Removed the worktree of t/914-retro-0008 (PR #915 merged).
+- Result: see the PR's review comments; `ai-review` and auto-merge as the PR shows.
+- Cost: about 55% of context; review rounds see the PR (cap 2, light lane); regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no crates/ or tools/ path)
+- Lesson: none new; `cargo xtask issue-lint` reports #839 (origin:follow-up whose `Follow-up of: #517` sits on the tag line, not its own line), left for its next session.
+- Ignored: none
