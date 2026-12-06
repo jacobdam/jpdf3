@@ -19,7 +19,7 @@ say what else to read. Read nothing else up front.
   Update it to the latest stable during audit sessions via a normal PR. The judge rejects
   non-stable or unpinned channels.
 - **Errors:** typed error enums per crate; no `Box<dyn Error>` in public APIs. The product writes
-  `Display` and `Error` by hand (`thiserror` fails its admission, ADR 0004); tooling may use
+  `Display` and `Error` by hand (`thiserror` fails the product's admission, ops/proposals/tooling-deps.md; ADR 0004); tooling may use
   `thiserror` or `anyhow` once admitted at `safe-to-run` (CONSTITUTION 9).
 - **Spec references in code comments:** `// ISO 32000-2 §7.5.8`.
 - **Feature specs:** `specs/<area>/<feature>.md` from `specs/_TEMPLATE.md`. User journeys go in `specs/journeys/`.

@@ -496,6 +496,9 @@ IMPORTS = {
 def check_vet_config(c: dict, r: Report):
     for k in sorted(set(c) - CONFIG_KEYS):
         r.add(f"supply-chain/config.toml: unknown key {k!r} is not allowed")
+    head = c.get("cargo-vet", {})
+    if not isinstance(head, dict) or set(head) - {"version"}:
+        r.add("supply-chain/config.toml: [cargo-vet] may hold only `version`")
     imports = c.get("imports", {})
     if not isinstance(imports, dict):
         return r.add("supply-chain/config.toml: imports is not a table")
@@ -504,7 +507,25 @@ def check_vet_config(c: dict, r: Report):
             r.add(f"supply-chain/config.toml: import {name!r} is not one of CONSTITUTION 9's four at its URL")
 
 
+def check_vet_store(root: Path, r: Report):
+    """cargo vet reads its store location from the root manifest's `workspace.metadata.vet` or
+    `package.metadata.vet`; a store anywhere but the protected `supply-chain/` would make every
+    check here look at the wrong files (CONSTITUTION 9). An unreadable root manifest is refused."""
+    m = root / "Cargo.toml"
+    if not m.exists():
+        return
+    t = _toml(m, r)
+    if t is None:
+        return
+    for sect in ("workspace", "package"):
+        s = t.get(sect)
+        meta = s.get("metadata") if isinstance(s, dict) else None
+        if isinstance(meta, dict) and "vet" in meta:
+            r.add(f"Cargo.toml: {sect}.metadata.vet is not allowed (the vet store is supply-chain/)")
+
+
 def check_supply_chain(root: Path, r: Report):
+    check_vet_store(root, r)
     cfg = root / "supply-chain/config.toml"
     aud = root / "supply-chain/audits.toml"
     if not cfg.exists():

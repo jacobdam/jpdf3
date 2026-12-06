@@ -274,9 +274,28 @@ def main() -> int:
             ("imports not a table", 'imports = 1\n', True),
             ("an import not a table", 'imports = { google = 1 }\n', True),
             ("an unknown top-level key", '[criteria-map]\nx = 1\n', True),
+            ("an unknown key in [cargo-vet]", '[cargo-vet.x]\ny = 1\n', True),
         ]:
             v = cfg(text)
             check(f"check_supply_chain: config.toml {name} {'refused' if bad else 'accepted'}", bool(v) == bad, v)
+
+        # check_supply_chain: the vet store can't be moved through the root manifest
+        top = root / "Cargo.toml"
+        saved = top.read_bytes() if top.exists() else None
+        for name, text, bad in [
+            ("a plain workspace", '[workspace]\nmembers = []\n', False),
+            ("other workspace metadata", '[workspace]\nmembers = []\n[workspace.metadata.x]\ny = 1\n', False),
+            ("workspace.metadata.vet", '[workspace]\nmembers = []\n[workspace.metadata.vet]\nstore = { path = "alt" }\n', True),
+            ("package.metadata.vet", '[package]\nname = "r"\n[package.metadata.vet]\nstore = { path = "alt" }\n', True),
+            ("an unreadable root manifest", b"\xff[workspace", True),
+        ]:
+            write(root, "Cargo.toml", text)
+            v = cfg("")
+            check(f"check_supply_chain: root Cargo.toml with {name} {'refused' if bad else 'accepted'}", bool(v) == bad, v)
+        if saved is None:
+            top.unlink()
+        else:
+            top.write_bytes(saved)
         write(root, "supply-chain/audits.toml", "[audits]\n")
         write(root, "supply-chain/config.toml", "[[exemptions.serde]]\nversion = \"1.0.0\"\ncriteria = \"safe-to-run\"\n")
         r = mod.Report()
