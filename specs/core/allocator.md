@@ -152,17 +152,19 @@ once, only when asked for.
   large. Those sizes depend on the process's history, so the same methods then run for fixed
   sizes: every power of two from 16 bytes to 1 MiB, one byte less and one more, and the three
   sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
-  twice as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and only
-  the argument's error on stderr, and with `--list --format terse` print exactly the line above
-  and exit 0 with nothing on stderr, and with `--ignored` added print nothing and exit 0. Its
-  output goes through writes that can fail: a closed stdout makes it exit 1, not panic. The checks print `running 1 test` before their first read,
-  so the `-Z` child's empty stdout shows that `main` refused the argument before any check. The
-  children run with `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that
-  ran the checks first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the argument reader,
-  table-driven: each argument alone and combined, nextest's four argument lists exactly, filters
-  with and without `--exact`, and arguments outside the set (each alone, before and after a
-  taken one, with exactly the error naming it). `cap.rs` keeps libtest (ADR 0032, Requirements on future
-  callers): its exact reads come after its child processes, and no run failed at the load that
+  four times as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and
+  only the argument's error on stderr; with `--list --format terse` print exactly the line above
+  and exit 0 with nothing on stderr; with `--ignored` added print nothing and exit 0; and with
+  `--list --format terse` and a stdout whose reader is closed exit 1 with nothing on stderr (its
+  output goes through writes that can fail, so a closed stdout is a failure, not a panic). The
+  checks print `running 1 test` before their first read, so the `-Z` child's empty stdout shows
+  that `main` refused the argument before calling them. The children run with
+  `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that ran the checks
+  first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the
+  argument reader, table-driven: each argument alone and combined, nextest's four argument lists
+  exactly, filters with and without `--exact`, and arguments outside the set (each alone, before
+  and after a taken one, with exactly the error naming it). `cap.rs` keeps libtest (ADR 0032,
+  Requirements on future callers): its exact reads come after its child processes, and no run failed at the load that
   failed `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
   jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges
   nothing and leaves the block); alloc_zeroed up to the cap and one byte past it in two child

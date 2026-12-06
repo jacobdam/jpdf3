@@ -297,10 +297,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** a gate: `crates/jpdf-alloc/tests/args_table.rs` checks the argument reader
   (`tests/args/mod.rs`) table-driven, and `count.rs` checks its own command line by running
   itself as a child after its last counter read (`-Z unstable-options` must exit 101 with no
-  check run, `--list --format terse` must list its one test); both run in CI's nextest run (#892).
-  Types, in part: every step of `count.rs` goes through one helper, `Meter::call`. `cargo mutants`
-  on jpdf-alloc is the measurement. That no allocator call is made outside the helper, and that
-  `main` reads its arguments before any check, is reviewer vigilance.
+  check run, `--list --format terse` must list its one test, with `--ignored` added nothing, and
+  with a closed stdout exit 1 without a panic); both run in CI's nextest run (#892). Types, in
+  part: every step of `count.rs` goes through one helper, `Meter::call`. `cargo mutants` on
+  jpdf-alloc is the measurement. That no allocator call is made outside the helper, and that no
+  counter read comes before `main` reads its arguments (outside `checks`, which prints first), is
+  reviewer vigilance.
 - **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
   101 before a check runs (`main` reads the arguments first); a difference from libtest outside
   the set is not a finding unless the binary exits 0 for it; a failed check exits non-zero;

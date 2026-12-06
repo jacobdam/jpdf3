@@ -266,11 +266,13 @@ fn fixed_size(m: &mut Meter, size: usize) -> Result<(), String> {
     check(m.used == start, "every block was given back")
 }
 
-/// Runs this binary as a child twice, after the last read of the counter (ADR 0032
+/// Runs this binary as a child four times, after the last read of the counter (ADR 0032
 /// Verification): with `-Z unstable-options`, outside the set, it must exit 101 with nothing on
 /// stdout (so `checks`, whose first line prints, never ran) and only the argument's error on
 /// stderr; with `--list --format terse`, as nextest lists, it must print exactly `<name>: test`,
-/// nothing on stderr, and exit 0, and with `--ignored` added, print nothing and exit 0.
+/// nothing on stderr, and exit 0, and with `--ignored` added, print nothing and exit 0; and with
+/// `--list --format terse` again but a stdout whose reader is closed, it must exit 1 with nothing
+/// on stderr (a failed write, not a panic).
 fn self_check() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let run = |args: &[&str]| {
@@ -311,6 +313,22 @@ fn self_check() -> Result<(), String> {
                 String::from_utf8_lossy(&listed.stderr)
             ));
         }
+    }
+
+    let (reader, writer) = std::io::pipe().map_err(|e| format!("pipe: {e}"))?;
+    drop(reader);
+    let closed = Command::new(&exe)
+        .args(["--list", "--format", "terse"])
+        .env(CHILD, "1")
+        .stdout(writer)
+        .output()
+        .map_err(|e| format!("closed stdout: {e}"))?;
+    if closed.status.code() != Some(1) || !closed.stderr.is_empty() {
+        return Err(format!(
+            "--list --format terse, stdout closed: {}, stderr {:?}",
+            closed.status,
+            String::from_utf8_lossy(&closed.stderr)
+        ));
     }
     Ok(())
 }
