@@ -7,10 +7,12 @@ Status: implemented (#303: the probe, `deny` and the judge's scan; #413: `vet`, 
 the feature flags and the OFL-1.1 note)
 
 ## Behavior
-PLAN.md §3 and AUTOMATION.md §6.4 list the rules a third-party crate must pass before it is
-added: an allowlisted license (CONSTITUTION 10), no `unsafe` anywhere in its dependency tree
-outside the RustCrypto allowlist (CONSTITUTION 8), imported `cargo vet` audits only
-(CONSTITUTION 9), no build scripts or proc-macros unless audited, and a pinned version. The
+PLAN.md §3 and AUTOMATION.md §6.4 list the rules a third-party crate must pass before the
+product takes it: an allowlisted license (CONSTITUTION 10), no `unsafe` anywhere in its
+dependency tree outside the RustCrypto allowlist (CONSTITUTION 8), imported `cargo vet` audits
+at `safe-to-deploy` only (CONSTITUTION 9), no build scripts or proc-macros unless audited, and a
+pinned version. These are the product's rules; tooling's looser ones (no rule 8, `safe-to-run`
+with the owner's trust entries) have no mode here yet. The
 protected judge enforces them on every PR. `cargo xtask admit` answers the same question for a
 candidate **before** anyone adds it, so #304 can record which PLAN §3 candidates are
 admissible. It is a pre-check, not a gate: the judge stays the only authority.
