@@ -40,6 +40,9 @@ const NEEDS_DESIGN: &str = "needs-design";
 const DESIGN_LABEL: &str = "design";
 /// The 24-hour window (ADR 0011 §7), in seconds.
 const DESIGN_WINDOW: i64 = 86_400;
+/// The most due design PRs one `worker design-window` brief lists (#896, as the owner feed's
+/// `FEED_ITEMS`); the rest wait for the next pick.
+const WINDOW_ITEMS: usize = 25;
 /// The timeline event of a draft PR marked ready.
 const READY_EVENT: &str = "ready_for_review";
 /// How a review triage comment starts (ops/tick/review.md step 4). An `ai-review` success whose
@@ -2741,26 +2744,60 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
                 )
             });
     }
-    if chosen.is_none() {
-        chosen = window
-            .first()
-            .copied()
-            .map(|(p, approved)| {
-                let mut load = vec![format!("gh pr view {} --comments", p.number)];
-                load.extend(linked_issue(&p.body).map(view_issue));
-                load.push(window_step());
-                // This pick reads one step, not the file to its `Next:` line, and records.
-                load.push(RECORD_FILE.to_owned());
-                pick(
-                    format!("worker design-window #{}", p.number),
-                    if approved {
-                        "c (own design PR approved by the owner's /approve, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)"
+    // #896 (owner instruction on #894, items 1-4): one pick for every due design PR, lowest
+    // number (oldest) first, at most `WINDOW_ITEMS`; the first line names the first, so the
+    // pick log, the work mix and the lesson rule read it as before.
+    let mut window_notes: Vec<String> = Vec::new();
+    if let (None, Some((first, _))) = (&chosen, window.first()) {
+        let due: Vec<(&Pr, bool)> = window.iter().take(WINDOW_ITEMS).copied().collect();
+        let mut load = Vec::new();
+        for (p, _) in &due {
+            load.push(format!("gh pr view {} --comments", p.number));
+            // Two PRs closing one issue list it once, after the first.
+            if let Some(i) = linked_issue(&p.body).map(view_issue)
+                && !load.contains(&i)
+            {
+                load.push(i);
+            }
+        }
+        load.push(window_step());
+        // This pick reads one step, not the file to its `Next:` line, and records.
+        load.push(RECORD_FILE.to_owned());
+        if due.len() > 1 {
+            for (p, approved) in &due {
+                window_notes.push(format!(
+                    "design window due: PR #{} ({})",
+                    p.number,
+                    if *approved {
+                        "approved by the owner's /approve"
                     } else {
-                        "c (own design PR past its 24-hour window, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)"
-                    },
-                    load,
-                )
-            });
+                        "past its 24-hour window"
+                    }
+                ));
+            }
+        }
+        if window.len() > WINDOW_ITEMS {
+            window_notes.push(format!(
+                "design window: {} more due design PRs wait for the next design-window pick (at most {WINDOW_ITEMS} per brief, #896)",
+                window.len().saturating_sub(WINDOW_ITEMS)
+            ));
+        }
+        let rule = match due.as_slice() {
+            [(_, true)] => {
+                "c (own design PR approved by the owner's /approve, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)"
+            }
+            [(_, false)] => {
+                "c (own design PR past its 24-hour window, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)"
+            }
+            _ => {
+                "c (own design PRs past their 24-hour window or approved by the owner's /approve, ADR 0011 §7: for each listed PR, enable auto-merge, remove owner-todo from its issue; one records PR, #896)"
+            }
+        };
+        chosen = Some(pick(
+            format!("worker design-window #{}", first.number),
+            rule,
+            load,
+        ));
     }
     if chosen.is_none() {
         let rank = |i: &Issue| {
@@ -2840,6 +2877,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         .collect();
     branches.sort_unstable();
     let mut notes: Vec<String> = repeat_note.into_iter().collect();
+    notes.extend(window_notes);
     notes.extend(route_notes);
     for p in parked
         .iter()

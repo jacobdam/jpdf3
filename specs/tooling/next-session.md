@@ -54,7 +54,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
     |---|---|---|
     | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
     | 2 | b | `worker main-red run <databaseId>` |
-    | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` |
+    | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` (the lowest of every due design PR it lists, #896) |
     | 4 | d | `worker crash-security #N` |
     | 5 | e, f | `worker flaky #N`, `worker nightly #N`, `worker leftover-worktree <branch>` |
     | 6 | (§2 step 6, ops/tick/design-technical.md) | `design-technical needs-design #N` (a PR), `design-technical design-issue #N` |
@@ -534,12 +534,23 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        success re-posted after a record-only update links the same triage, while a new round
        after any other push links a later one. It doesn't change the hold rule, so an
        approval after a `/hold` leaves the PR held. A PR with no entry in `design-ready.json` (only a broken
-       fixture, live) is never picked, approved or not. Lowest number first → `worker design-window #N`. The
+       fixture, live) is never picked, approved or not. One pick lists every such PR (#896, owner
+       instruction on #894, items 1-4), lowest number (oldest) first, at most 25 (`WINDOW_ITEMS`,
+       as the owner feed's 25); its first line names the first, `worker design-window #N`, so
+       the pick log, the work mix and the lesson rule read it as one PR's pick. With one PR the
        `Rule:` line says `c (own design PR past its 24-hour window, ADR 0011 §7: enable
        auto-merge, remove owner-todo from its issue)`, or for an approval that counts `c (own
        design PR approved by the owner's /approve, ADR 0011 §7: enable auto-merge, remove
-       owner-todo from its issue)`; the brief loads `gh pr view N --comments`,
-       the linked issue (when there is a `Closes` link) and `ops/tick/design-technical.md step 5`, then `ops/tick/record.md`.
+       owner-todo from its issue)`; with several, `c (own design PRs past their 24-hour window
+       or approved by the owner's /approve, ADR 0011 §7: for each listed PR, enable auto-merge,
+       remove owner-todo from its issue; one records PR, #896)`, and `Notes:` has one line per
+       listed PR, `design window due: PR #N (past its 24-hour window)` or `(approved by the
+       owner's /approve)`, in the same order. More than 25 due adds the note `design window: K
+       more due design PRs wait for the next design-window pick (at most 25 per brief, #896)`.
+       The brief loads, per listed PR, `gh pr view N --comments` and the linked issue (when
+       there is a `Closes` link; an issue two listed PRs close is listed once, after the first),
+       then `ops/tick/design-technical.md step 5` and `ops/tick/record.md`. Every listed
+       approval is left out of step 1 (above), so the session posts its replies.
 
        The order follows ADR 0011 §2 step 3: a failing PR first (a design PR whose CI fails is
        fixed there when its issue has no skip label), then the scheduler's own bug (a broken
@@ -1465,6 +1476,12 @@ of inputs where no step before 11 applies (→ `planner`):
   scheduler bug, a crash, a `sev:high` security issue, a flaky test and a leftover worktree and
   wins over a due audit; step 10's `design` near miss is now step 6's pick (step 10's own
   `design` skip is defensive only: step 6 takes any such issue first);
+- step 3's one pick for every due design PR (#896, `step3_design_window_batch`): two due PRs in
+  reversed list order give the lowest's first line, the several-PR `Rule:` line, both PRs and
+  their issues in the Load list and one `design window due` note each (the whole brief); two
+  closing one issue list it once; an approved PR and one past its window each get their own
+  note; near miss: the second PR still in its window gives the one-PR brief with no such
+  note; 26 due list the lowest 25 and note one more, 25 due note nothing more;
 - step 3's design window (#314): an agent design PR whose issue carries `owner-todo` is picked
   with its whole brief (and without a `Closes` link, without the issue line); each start time
   being the latest (the newest of two ready events in either list order, `createdAt` with no

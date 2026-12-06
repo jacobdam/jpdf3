@@ -10581,3 +10581,103 @@ fn every_pick_loads_its_lesson_files() {
         assert_eq!(lessons, files.len(), "{want}: Load:\n{out}");
     }
 }
+
+// #896 (owner instruction on #894, items 1-4): one `worker design-window` pick lists every due
+// design PR, lowest number first, at most 25; the first line names the first.
+#[test]
+fn step3_design_window_batch() {
+    let issue_todo = plus(
+        "issues.json",
+        &[issue(321, "adr", &["design", "owner-todo"])],
+    );
+    let p320 = design_pr(320, EARLY, &reviewed(EARLY), &[]);
+    let p318 = design_pr(318, EARLY, &reviewed(EARLY), &[]).replace("Closes #321", "Closes #319");
+    let brief = |changes: &[(&'static str, Option<String>)]| {
+        String::from_utf8(run_with(changes).unwrap().stdout).unwrap()
+    };
+    // Two due, each closing its own issue, in reversed list order: the whole brief.
+    assert_eq!(
+        brief(&[
+            plus("prs.json", &[p320.clone(), p318.clone()]),
+            design_ready(&[(320, &[]), (318, &[])]),
+            issue_todo.clone(),
+        ]),
+        "worker design-window #318\n\nRule: c (own design PRs past their 24-hour window or approved by the owner's /approve, ADR 0011 §7: for each listed PR, enable auto-merge, remove owner-todo from its issue; one records PR, #896)\n\
+         Load:\n- gh pr view 318 --comments\n- gh issue view 319 --comments\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/tick/design-technical.md step 5\n- ops/tick/record.md\n\
+         Notes:\n- design window due: PR #318 (past its 24-hour window)\n- design window due: PR #320 (past its 24-hour window)\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n"
+    );
+    // Two closing one issue: it is listed once, after the first PR.
+    let same = design_pr(318, EARLY, &reviewed(EARLY), &[]);
+    assert!(
+        brief(&[
+            plus("prs.json", &[p320.clone(), same]),
+            design_ready(&[(320, &[]), (318, &[])]),
+            issue_todo.clone(),
+        ])
+        .contains(
+            "Load:\n- gh pr view 318 --comments\n- gh issue view 321 --comments\n- gh pr view 320 --comments\n- ops/tick/design-technical.md step 5\n"
+        )
+    );
+    // One approved, one past its window: each note says which.
+    let fresh = design_pr(320, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
+    let got = brief(&[
+        plus("prs.json", &[fresh.clone(), p318.clone()]),
+        design_ready(&[(320, &[REVIEW_AT]), (318, &[])]),
+        issue_todo.clone(),
+        holds(&[(
+            320,
+            &[comment("jacobdam", "/approve", AFTER_REVIEW, APPROVE_URL)],
+        )]),
+    ]);
+    assert!(
+        got.contains(
+            "- design window due: PR #318 (past its 24-hour window)\n- design window due: PR #320 (approved by the owner's /approve)\n"
+        ),
+        "{got}"
+    );
+    // Near miss: the second still in its window. The single-PR brief, no batch note.
+    let got = brief(&[
+        plus("prs.json", &[fresh, p318]),
+        design_ready(&[(320, &[REVIEW_AT]), (318, &[])]),
+        issue_todo.clone(),
+    ]);
+    assert!(
+        got.starts_with(
+            "worker design-window #318\n\nRule: c (own design PR past its 24-hour window, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)\n\
+             Load:\n- gh pr view 318 --comments\n- gh issue view 319 --comments\n- ops/tick/design-technical.md step 5\n"
+        ),
+        "{got}"
+    );
+    assert!(!got.contains("design window"), "{got}");
+
+    // The cap: 26 due list the lowest 25 and note the rest; 25 due note nothing more.
+    let many = |n: u64| {
+        let nums: Vec<u64> = (1000..1000 + n).rev().collect();
+        let prs: Vec<String> = nums
+            .iter()
+            .map(|k| design_pr(*k, EARLY, &reviewed(EARLY), &[]))
+            .collect();
+        let empty: &[&str] = &[];
+        let ready: Vec<(u64, &[&str])> = nums.iter().map(|k| (*k, empty)).collect();
+        brief(&[
+            plus("prs.json", &prs),
+            design_ready(&ready),
+            issue_todo.clone(),
+        ])
+    };
+    let got = many(26);
+    assert!(got.starts_with("worker design-window #1000\n"), "{got}");
+    assert!(got.contains("- gh pr view 1024 --comments\n"), "{got}");
+    assert!(!got.contains("gh pr view 1025"), "{got}");
+    assert!(!got.contains("PR #1025"), "{got}");
+    assert!(
+        got.contains("- design window: 1 more due design PRs wait for the next design-window pick (at most 25 per brief, #896)\n"),
+        "{got}"
+    );
+    let got = many(25);
+    assert!(
+        got.contains("- design window due: PR #1024 (past its 24-hour window)\n"),
+        "{got}"
+    );
+    assert!(!got.contains("more due design PRs"), "{got}");
+}

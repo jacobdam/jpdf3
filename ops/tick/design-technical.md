@@ -95,8 +95,9 @@ specs/tooling/design-technical.md.
    links when that is a triage comment on this PR (`🤖 jpdf-agent **AI review triage`), else
    from the status itself (#373). Once the window has passed, with `ai-review` success on the head and no
    `/hold` after the last `/release`, `cargo xtask next-session` picks `worker design-window #N`
-   (§2 step 3), and that session files the tasks (below), then enables auto-merge and removes
-   `owner-todo` (ADR 0011 §7).
+   (§2 step 3; one pick lists every such PR, oldest first, #896), and that session files the
+   tasks (below), then enables auto-merge and removes `owner-todo` (ADR 0011 §7), for each
+   listed PR.
    **The tasks are filed when the design is accepted** (owner, #478), not when it is reviewed, so
    a revised or rejected ADR leaves no stale tasks. The session that enables auto-merge on a
    `design` PR (the `design-window` pick, or a record-only update below) first files the tasks
