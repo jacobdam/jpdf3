@@ -25,7 +25,7 @@ five patterns:
   rule 5;
 - **missing amendment notes:** ADRs 0001, 0010, 0011 and 0015 amended by later ADRs whose
   Status lines didn't say so (ADR 0030, merged after the sweep, amends ADR 0011 §1 and ADR
-  0011's Status still doesn't name it);
+  0011's Status still doesn't name it; #890, ADR 0030's task 1, adds the note);
 - **one rule stated in several files, one copy updated:** P16 against ADR 0027 clause 6;
   ops/tick/review.md's state table against ops/tick/design-technical.md step 5; AUTOMATION.md
   against ops/TICK.md (the `human` label, the guard list, the `owner-todo` list);
@@ -79,9 +79,14 @@ found; the next rule change starts the next drift, because:
      through one issue per contradiction with options, as #840 to #843 did;
    - a docs-against-code case where the code may be wrong becomes a `bug` issue, not a doc
      edit; a protected file changes only through `ops/proposals/` (as #844);
-   - a mechanical fix never edits a line that carries out an owner ruling (a line whose last
-     meaning-changing PR has an `Owner instruction:` line, or an owner commit): that case goes
-     to the owner too. So no session reverts a ruling.
+   - a mechanical fix never edits a line that carries out an owner ruling: that case goes to
+     the owner too, so no session reverts a ruling. A line carries out an owner ruling when the
+     last PR that changed its meaning (found with `git log -L` or blame, then `gh pr view`) has
+     an `Owner instruction:` line, or its body says it applies an owner ruling or was made at
+     the owner's request in an owner interactive session (PR #850's "at the owner request"),
+     or it has a commit signed with the owner's key (`ops/judge/allowed_signers`). The commit
+     author proves nothing: the agent commits as the owner's account (CONSTITUTION 1). When the
+     verifier can't tell, the case goes to the owner.
 3. **Verified before changed.** A fresh verifier (a subagent that did not find it, or Codex
    through `ops/driver/codex-review.sh`) confirms each sweep finding, and its class under
    clause 2, before any file changes. Each fix is in a PR with the usual review.
@@ -92,23 +97,40 @@ found; the next rule change starts the next drift, because:
 ## Enforcement
 1. **types:** none. The homes are prose, and no type can say what two paragraphs mean.
 2. **a lint or gate:** four checks in `cargo xtask check-instructions` (tasks 1 to 4), so CI
-   catches the mechanical patterns at the PR that introduces them. They read the live files
-   (the check's existing definition: every file but the records) that are Markdown, plus the
-   Status paragraph (from `Status:` to the first blank line) of each numbered ADR:
+   catches the mechanical patterns at the PR that introduces them. The paths, references and
+   conditions checks read the live files (the check's existing definition: every file but the
+   records) that are Markdown, except the protected files (`ops/judge/protected.txt`), which
+   no session may edit or opt out. The amendments check reads only the Status paragraph (from
+   `Status:` to the first blank line) of each numbered ADR; the other checks never read an
+   ADR, since a record keeps the paths and citations it was written with (P17, P18):
    - **paths:** a backticked token that starts with the name of a tracked top-level directory
      followed by `/`, or is the name of a tracked root file, and names no tracked file or
-     directory. Misreads: a path a task will create, an example, a pattern. Tokens holding
-     `<`, `>`, `*`, `{`, `…`, `NNNN` or a space are skipped;
+     directory and nothing `git check-ignore` matches (runtime state and build output such as
+     `ops/state/picks.tsv`, `ops/HALT` or `apps/web/dist/` are untracked on purpose). Tokens
+     holding `<`, `>`, `*`, `{`, `…`, a space, or a placeholder (`YYYY`, `MM`, `DD`, `HHMM`,
+     `NNNN`, or a lowercase letter followed by `N`, as in `mN`) are skipped. Misreads: a path a
+     task will create, an example. A first count of the rule on this branch, before these
+     exclusions, found about 87 hits (round 1 of PR #903); task 1 counts them again with the
+     exclusions and fixes or opts out each, and if that would take it over the size rule it
+     is split, the check reporting without failing until the part with the fixes merges;
    - **references:** `<path under ops/tick/> step <n>[letter]` whose file has no step `<n>`
      (a top-level numbered item, or a lettered sub-step the file names); `CONSTITUTION <n>` and
-     `CONSTITUTION rule <n>` with no rule `<n>`; a bare `P<n>` defined in neither principles
-     file; `ADR <four digits>` held by neither ADR folder. Misreads: a step number of another
-     file named earlier in the sentence (only the path immediately before `step` decides), a
-     `P<n>` that means something else (a phase, a priority);
-   - **amendments:** an ADR whose Status paragraph says it amends (`Amends`, `amends`,
-     `amending`) ADR Y, while Y's Status paragraph doesn't name it. Misreads: an amendment
-     stated only in the ADR's body, which is not checked, so the task first moves each such
-     statement into its Status;
+     `CONSTITUTION rule <n>` with no rule `<n>`, and `CONSTITUTION §<n>` with no section `<n>`;
+     a bare `P<n>` defined in neither principles file; `ADR <four digits>` held by neither ADR
+     folder. Misreads: a step number of another file named earlier in the sentence (only the
+     path immediately before `step` decides), a `P<n>` that means something else (a phase, a
+     priority). It catches only targets that don't exist: a citation of a target that exists
+     but is the wrong one (CONSTITUTION §4 cited for rule 5, in Cargo.toml) needs the meaning,
+     so it is the sweep's. So are TICK rule letters: rules a to k all exist, and "TICK rule j"
+     for what now lives in ops/tick/planner.md step 4a was wrong by meaning; a moved `§2` rule
+     cited by TICK section is already P17's check;
+   - **amendments:** an ADR X whose Status paragraph has a sentence starting `Amends` that
+     names ADR Y (up to the sentence's end), while Y's Status paragraph doesn't name ADR X.
+     Only that form states X's own amendments: a sentence with another subject ("ADR 0028
+     amends §3", in ADR 0011's Status, reporting an amendment of ADR 0011) is not read as one.
+     Misreads: an amendment stated another way ("and amends ADR 0011 §1", ADR 0030) or only in
+     the body, which is not checked, so task 3 first rewrites each such statement as an
+     `Amends` sentence in the Status (an amendment note, which invariant 1 allows);
    - **conditions on issues** (`--issues`, needs GitHub, so not a CI step): "until #N", "when
      #N lands", "once #N lands", "takes effect when #N", "before #N" (and `merges`, `closes`
      for `lands`) in a live file, where #N is closed. It prints the close reason, since clause
@@ -127,24 +149,33 @@ found; the next rule change starts the next drift, because:
      line names, and lists each disagreement with both passages quoted;
    - **rotating slice:** one slice of `ops/sweep-slices.md` (task 5 writes it): the slice after
      the one the newest audit record's `Sweep slice:` line names, so the list itself never
-     changes to advance. Every live file the lints read is in exactly one slice, each slice
-     fits one sweeper subagent (about 60% of its context), and there are at most 10 slices, so
-     every file is swept within 10 audits (an audit is due every 10 product merges or 7 days);
-   - **bound:** at most 15 findings per audit go to the verifier, the merge-triggered part's
-     first; the rest are listed in the audit record and taken first by the next audit's
-     sweep. Each verified finding is filed by the change that fixes it (ADR 0030): a
-     mechanical fix in the audit PR or one issue per change, an owner ruling as one issue
-     with options and `owner-todo`, a `bug` issue, or a protected change with its
-     `ops/proposals/` file (ops/TICK.md §0). Every issue the sweep or a lint files for a
-     contradiction carries the label `drift`.
+     changes to advance. Every live Markdown file the lints read, every numbered ADR's body
+     (normative, though no lint reads it) and both principles files are in exactly one slice,
+     each slice fits one sweeper subagent (about 60% of its context), and there are at most 10
+     slices, so every file is swept within 10 audits (an audit is due every 10 product merges
+     or 7 days);
+   - **bound:** the sweeper's list is candidates, not findings. At most 15 candidates per
+     audit go to the verifier, in this order: those an earlier audit carried over, then the
+     merge-triggered part's, then the slice's. The rest are listed in the audit record as
+     carried candidates for the next audit. A candidate the verifier confirms is a finding:
+     it goes into the posted `**Audit review (consistency)**` report (IDs `AD.<n>`), so
+     ops/PRINCIPLES.md P19 holds for it unchanged. Each finding is filed by the change that
+     fixes it (ADR 0030): a mechanical fix in the audit PR or one issue per change, an owner
+     ruling as one issue with options and `owner-todo`, a `bug` issue, or a protected change
+     with its `ops/proposals/` file (ops/TICK.md §0). Every issue the sweep or a lint files for a
+     contradiction carries the label `drift`: the issue that states the contradiction, never a
+     route of an owner ruling on it or a task that fixes it.
 
    The audit, not a new session type: the audit already reads the merged range on a cadence of
    at most 7 days, so the merge-triggered part costs one subagent in a session that exists, and
    a new pick would add a type file, scheduler code and a routing row (P17) for work that fits
-   the audit's bound. Drift lives at most until the next audit, and the lints and the
-   `Other homes:` line catch most of it at the PR.
+   the audit's bound. Drift where one home cites the other lives at most until the next
+   audit; a restatement with no citation waits for its slice, up to 10 audits (Consequences).
+   The lints and the `Other homes:` line catch part of it at the PR.
 4. **reviewer vigilance:** the `Other homes:` line (invariant 4) is stated once, in
-   ops/tick/review.md, where every session that opens a PR arrives (task 5). Its form:
+   ops/tick/review.md, which every autonomous session that opens a work PR reaches by its
+   `Next:` lines; owner interactive sessions, which don't load it, get it from a CLAUDE.md
+   line (task 5). Its form:
    `Other homes: none` or `Other homes: <path> updated; <path> left: <reason>; ...`. The
    reviewer brief quotes the line and asks the reviewer to search the repository for the
    changed rule's key terms and report a home the line misses (a minor; a home that now
@@ -164,7 +195,8 @@ found; the next rule change starts the next drift, because:
 ## Verification
 - Each lint task tests a fixture per misread and per pattern instance from #857's body (the
   `ops/driver.sh` path, "takes effect when #807 lands", ADR 0011 without ADR 0030 in its
-  Status, CONSTITUTION §4 cited for rule 5), and fixes every hit on main in the same PR (the
+  Status, ops/tick/record.md citing a step 4a that doesn't exist), and fixes every hit on main
+  in the same PR (the
   mechanical classes) or files it under clause 2. A lint that never fires still passes a clean
   main; the fixtures catch that.
 - Task 5 replays the sweep once, over one slice of the tree at the parent of PR #849's merge
@@ -185,6 +217,7 @@ found; the next rule change starts the next drift, because:
 | #845, #846 | kept closed | fixed in PRs #849 and #850; their findings are the verification fixtures |
 | #840, #841, #842, #843 | kept as they are | owner rulings, the model for invariant 2's owner issues (#842 still open for its own work) |
 | #844 | kept closed | the model for protected-file findings (applied in #855) |
+| #890 | kept | ADR 0030 task 1: adds ADR 0011's Status note for ADR 0030 and rewrites ops/tick/audit.md's filing text; tasks 3 and 5 depend on it |
 | #848 | kept closed | ADR 0030, which says how the sweep's findings are filed |
 | #856, #837 | kept, out of scope | pruning issues (ADR 0031's design) and compressing instruction bytes are not consistency |
 | #238 | kept | the umbrella; this ADR is its consistency part |
@@ -194,9 +227,9 @@ found; the next rule change starts the next drift, because:
 |---|---|---|
 | 1 | `check-instructions`: the paths check and the `lint-ok` opt-out, its spec section in specs/tooling/check-instructions.md, fixtures, and every hit on main fixed or filed (about 700 lines) | #865 |
 | 2 | `check-instructions`: the references check (steps, CONSTITUTION rules, principle IDs, ADR numbers), spec section, fixtures, hits fixed or filed (about 700 lines) | #865, task 1 |
-| 3 | `check-instructions`: the amendments check, spec section, fixtures, and the missing Status notes added (ADR 0011 for ADRs 0030 and 0034 at least; any amendment stated only in a body moved to its Status) (about 500 lines) | #865, task 1 |
+| 3 | `check-instructions`: the amendments check, spec section, fixtures, and the missing Status notes added (ADR 0011 for ADR 0034 at least; the note for ADR 0030 is #890's), and each amendment stated another way or only in a body rewritten as an `Amends` sentence in its Status (ADR 0030's "and amends" at least) (about 500 lines) | #865, task 1, #890 |
 | 4 | `check-instructions --issues`: the conditions check against GitHub (not a CI step; exit 2 on a `gh` error), spec section, fixtures with a stubbed issue list (about 600 lines) | #865, task 1 |
-| 5 | Instructions (strict lane): the sweep in ops/tick/audit.md (both parts, the bound, the verifier, invariant 2's classes, filing, the `Sweep slice:` line and the `## Consistency sweep` table), `ops/sweep-slices.md`, the `Other homes:` line in ops/tick/review.md and its brief, the `drift` label where ops/tick/record.md defines labels, CLAUDE.md's line for owner interactive sessions (add `drift` to a contradiction filed for the owner), AUTOMATION.md's audit section pointing to them; plus the replay of Verification (about 300 lines) | #865 |
+| 5 | Instructions (strict lane): the sweep in ops/tick/audit.md (both parts, the bound, the verifier, invariant 2's classes, filing, the `Sweep slice:` line and the `## Consistency sweep` table), `ops/sweep-slices.md`, the `Other homes:` line in ops/tick/review.md and its brief, the `drift` label where ops/tick/record.md defines labels, CLAUDE.md's line for owner interactive sessions (an `Other homes:` line in a PR that changes a rule; `drift` on a contradiction filed for the owner), AUTOMATION.md's audit section pointing to them; plus the replay of Verification (about 300 lines) | #865, #890 (it edits ops/tick/audit.md first) |
 | 6 | `cargo xtask metrics`: `drift` issues per week by origin, spec section and test (about 300 lines) | #865, task 5 |
 
 Each task issue carries `Designed in: #865` and `Depends on:` lines (ops/tick/design-technical.md
@@ -216,10 +249,12 @@ ops/PRINCIPLES.md P23 (added by this ADR):
 >   owner ruling; a disagreement between two normative files goes to the owner as one issue
 >   with options; a doc against code that may be wrong is a `bug` issue; a protected file
 >   changes through `ops/proposals/`. A fresh verifier confirms each sweep finding and its
->   class first. A PR that changes a rule in a normative file names its other homes.
+>   class first. A PR that changes a rule in a normative file names its other homes in an
+>   `Other homes:` line.
 
-The paths it governs are listed in its `Paths:` line. `specs/` is not among them, so that a
-product Worker's brief doesn't carry it; the sweep covers spec prose.
+That is the entry's Invariant, verbatim; its Decided in, Enforced by, Reviewers check and
+Paths lines are in ops/PRINCIPLES.md. `specs/` is not among its paths, so that a product
+Worker's brief doesn't carry it; the sweep covers spec prose.
 
 ## Requirements on future callers
 - A new normative file kind (a new folder of rules) is added to invariant 1's list, P23 and the
