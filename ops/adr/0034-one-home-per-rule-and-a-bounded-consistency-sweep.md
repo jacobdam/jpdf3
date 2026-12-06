@@ -21,8 +21,8 @@ PR #851, applied in #855) and a design question (#848, now ADR 0030). The findin
 five patterns:
 - **stale conditions:** "takes effect when #807 lands" with #807 closed;
 - **wrong paths and citations:** `ops/driver.sh`; "TICK rule j" for what is now
-  ops/tick/planner.md step 4a; a step 4a deferral that doesn't exist; CONSTITUTION §4 cited for
-  rule 5;
+  ops/tick/planner.md step 4 (a), its Fresh gate item; a step 4a deferral that doesn't exist;
+  CONSTITUTION §4 cited for rule 5;
 - **missing amendment notes:** ADRs 0001, 0010, 0011 and 0015 amended by later ADRs whose
   Status lines didn't say so (ADR 0030, merged after the sweep, amends ADR 0011 §1 and ADR
   0011's Status still doesn't name it; #890, ADR 0030's task 1, adds the note);
@@ -125,7 +125,7 @@ found; the next rule change starts the next drift, because:
      is the wrong one needs the meaning, so it is no lint's: the sweep finds it in the Markdown
      files it reads, and one outside them (CONSTITUTION §4 cited for rule 5, in Cargo.toml) is
      not covered (Consequences). So are TICK rule letters: rules a to k all exist, and "TICK
-     rule j" for what now lives in ops/tick/planner.md step 4a was wrong by meaning; a moved
+     rule j" for what now lives in ops/tick/planner.md step 4 (a) was wrong by meaning; a moved
      `§2` rule cited by TICK section is already P17's check;
    - **amendments:** an ADR X whose Status paragraph has a sentence starting `Amends` that
      names ADR Y (up to the sentence's end), while Y's Status paragraph doesn't name ADR X.
@@ -204,8 +204,8 @@ found; the next rule change starts the next drift, because:
   references check; it fixes every hit on main in the same PR (the mechanical classes) or files
   it under clause 2. A lint that never fires still passes a clean main; the fixtures catch that.
   The instances that are wrong by meaning are no lint's: two are in Markdown (ops/tick/record.md
-  citing a step 4a deferral that doesn't exist, "TICK rule j" in AUTOMATION.md), and the replay
-  below counts them; the third (CONSTITUTION §4 cited for rule 5) is in Cargo.toml, which no
+  citing a step 4a deferral that doesn't exist, "TICK rule j" across AUTOMATION.md lines 449
+  and 450 at 6588d6d), and the replay below counts them; the third (CONSTITUTION §4 cited for rule 5) is in Cargo.toml, which no
   slice holds (Consequences).
 - Task 5 replays the sweep once, over the slices that hold ops/tick/record.md and AUTOMATION.md
   (one or two), on the tree at the parent of PR #850's merge commit (PR #850 merged two minutes
