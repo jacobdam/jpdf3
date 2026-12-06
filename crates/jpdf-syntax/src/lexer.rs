@@ -309,15 +309,22 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// ISO 32000-2 §7.3.8.1: after `stream`, an end-of-line marker (CRLF or LF) before the data.
-    /// Read leniently where reference engines agree (specs/core/streams.md): spaces before it
-    /// are skipped, and a lone CR, or a tab or form feed followed by data, counts as one.
-    /// Returns false, having stepped over the spaces only, when no marker follows them (no
-    /// consensus reading: the caller refuses it).
+    /// Read leniently exactly where the reference engines agree (ADR 0025 point 5;
+    /// specs/core/streams.md item 4): the data starts after `SP*` followed by one of CR LF, LF,
+    /// CR, a single HT or FF whose next byte is not in W, or, after at least one SP, a single VT
+    /// whose next byte is not in W (W: HT, LF, VT, FF, CR, SP). Returns false, having stepped
+    /// over the spaces only, for anything else (the engines split there: the caller refuses it).
     pub(crate) fn skip_stream_eol(&mut self) -> Result<bool, SyntaxError> {
+        let mut spaces = false;
         while self.peek() == Some(b' ') {
             self.bump();
             self.check()?;
+            spaces = true;
         }
+        let next_outside_w = !matches!(
+            self.data.get(self.pos.saturating_add(1)),
+            Some(b'\t' | b'\n' | 0x0B | 0x0C | b'\r' | b' ')
+        );
         let found = match self.peek() {
             Some(b'\r') => {
                 self.bump();
@@ -330,14 +337,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 self.bump();
                 true
             }
-            // A tab or form feed standing in for the marker: the engines agree on these when
-            // data follows, and disagree when a CR or LF does.
-            Some(b'\t' | 0x0C)
-                if !matches!(
-                    self.data.get(self.pos.saturating_add(1)),
-                    Some(b'\r' | b'\n')
-                ) =>
-            {
+            Some(b'\t' | 0x0C) if next_outside_w => {
+                self.bump();
+                true
+            }
+            Some(0x0B) if spaces && next_outside_w => {
                 self.bump();
                 true
             }

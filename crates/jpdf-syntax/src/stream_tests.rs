@@ -57,7 +57,7 @@ fn len() -> usize {
 #[test]
 fn data_starts_after_each_end_of_line_marker() {
     for eol in [
-        "\n", "\r\n", "\r", "  \n", "  \r\n", " \r", "\t", "\x0c", " \t",
+        "\n", "\r\n", "\r", "  \n", "  \r\n", " \r", "\t", "\x0c", " \t", " \x0b",
     ] {
         let f = file(&[&stream_body(&format!("/Length {}", len()), eol, "\n")]);
         let (stream, bytes) = read(&f, 1).expect("resolves");
@@ -74,6 +74,14 @@ fn data_starts_after_each_end_of_line_marker() {
         ("  (ab)", 2),
         ("\t\n(ab)", 0),
         (" \x0c\n(ab)", 1),
+        // ADR 0025 point 5: PR #756's R5.1 (a tab or form feed, then white space) and a tab
+        // then VT, split rows of the engine table.
+        ("\t\t(ab)", 0),
+        ("\t (ab)", 0),
+        ("\x0c\x0c(ab)", 0),
+        (" \x0c (ab)", 1),
+        ("\t\x0b(ab)", 0),
+        (" \x0b\n(ab)", 1),
     ] {
         let mut body = b"<< /Length 4 >>\nstream".to_vec();
         body.extend(after.as_bytes());
@@ -89,6 +97,14 @@ fn data_starts_after_each_end_of_line_marker() {
             "{after:?}"
         );
     }
+}
+
+/// ADR 0025 point 5: a tab then NUL is an agreed row (the data starts at the NUL).
+#[test]
+fn a_tab_then_nul_starts_the_data_at_the_nul() {
+    let f = file(&[b"<< /Length 5 >>\nstream\t\x00(ab)\nendstream"]);
+    let (_, bytes) = read(&f, 1).expect("resolves");
+    assert_eq!(bytes, b"\x00(ab)");
 }
 
 /// A `/Length` is trusted when `endstream` follows the data it spans, after any white space,
@@ -517,4 +533,22 @@ fn spaces_after_the_stream_keyword_are_charged() {
         resolve_charge(&spaced),
         resolve_charge(&plain).saturating_add(2)
     );
+}
+
+/// ADR 0025 point 5: a VT counts as the marker only after at least one space. Through `resolve`
+/// a VT right after `stream` continues the keyword (VT is a regular byte), so the guard is
+/// pinned here on the lexer itself: at a VT with no space before it, nothing is skipped.
+#[test]
+fn a_vertical_tab_needs_a_space_before_it() {
+    let limits = Limits::default();
+    for (data, found, pos) in [
+        ("\x0ba", false, 0),
+        (" \x0ba", true, 2),
+        ("\x0b a", false, 0),
+    ] {
+        let budget = crate::lexer::LexBudget::new(data.len(), &limits);
+        let mut p = crate::lexer::Parser::new(data.as_bytes(), 0, &limits, &budget);
+        assert_eq!(p.lexer.skip_stream_eol(), Ok(found), "{data:?}");
+        assert_eq!(p.lexer.pos(), pos, "{data:?}");
+    }
 }
