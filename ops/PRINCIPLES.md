@@ -444,22 +444,21 @@ the highest in either file or in an open PR (P18).
   `ops/protected-tests/`.
 
 ## P25. A guard Bash rule only over-reads, stays bounded and fails closed; isolation closes reads
-- **Invariant:** for every guard rule that reads a Bash command to stop a read (a read
-  rule): (1) if it blocks a command, it blocks that command with any text before it (a
-  separator, a keyword, a wrapper or any word), with a separator and any text, or option
-  words, after it, and with any word requoted or a character escaped; a search's roots are
-  every word after its tool to the end of the command, whatever separators or quotes lie
-  between, and a search blocks when any one of its roots reaches a target; it
-  keeps no working-directory, quote, command-structure or option-credit state that
-  turns a block into a pass (a single plain tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
-  the event's `cwd` only when no word of the command can change the directory, else a search
-  with a relative or missing root blocks, and so does a relative word ending in a target's
-  tail; (3) its time is linear in the command's length with a fixed number of file-system
-  calls, a command over a fixed length is blocked, and any exception while the hook checks a
-  Bash command, or an unreadable event, is a block; (4) what it doesn't read is the isolation
-  layer's residual, listed in its proposal, and only these kinds may be listed: names built at
-  run time, interpreters' code, aliases and functions, encodings, symlinks, tools outside its
-  closed lists.
+- **Invariant:** for every guard rule that reads a Bash command to stop a read (a read rule): (1)
+  if it blocks a command, it blocks that command with any text before it (a separator, a keyword,
+  a wrapper or any word), with a separator and any text, or option words, after it, and with any
+  word requoted or a character escaped; a search's roots are every word after its tool to the end
+  of the command, whatever separators or quotes lie between, and a search blocks when any one of
+  its roots reaches a target; it keeps no working-directory, quote, command-structure or
+  option-credit state that turns a block into a pass (a single plain tagged gh post's inert view
+  aside); (2) a relative path word it judges is resolved against the event's `cwd` only when no
+  word of the command can change the directory, else a search with a relative or missing root
+  blocks, and so does a relative word ending in a target's tail; (3) its time is linear in the
+  command's length with a fixed number of file-system calls, a command over a fixed length is
+  blocked, and any exception while the hook checks a Bash command, or an unreadable event, is a
+  block; (4) what it doesn't read is the isolation layer's residual, listed in its proposal, and
+  only these kinds may be listed: names built at run time, interpreters' code, aliases and
+  functions, encodings, symlinks, tools outside its closed lists.
 - **Decided in:** ADR 0038.
 - **Enforced by:** nothing yet; ADR 0038's task 1 adds the self-test's variant generator and
   timing units (a gate, through an `ops/proposals/` file), and task 2 measures the isolation
