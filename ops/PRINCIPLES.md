@@ -442,3 +442,28 @@ the highest in either file or in an open PR (P18).
   issue or a test that covers it. How the judge reads Rust source and lint levels is P15's.
 - **Paths:** `ops/judge/`, `.github/workflows/ci.yml`, `ops/proposals/`,
   `ops/protected-tests/`.
+
+## P25. A guard Bash rule only over-reads, stays bounded and fails closed; isolation closes reads
+- **Invariant:** for every guard rule that reads a Bash command to stop a read (a read
+  rule): (1) if it blocks a command, it blocks that command between any two shell
+  separators with any text around it, and with any word requoted or a character escaped; it
+  keeps no working-directory, quote or command-structure state that turns a block into a pass
+  (a single plain tagged gh post's inert view aside); (2) a relative or missing search root is
+  resolved against the event's `cwd` only when no word of the command can change the
+  directory, else the search is blocked; (3) its time is linear in the command's length with a
+  fixed number of file-system calls, a command over a fixed length is blocked, and any
+  exception is a block; (4) what it doesn't read (names built at run time, interpreters,
+  symlinks, tools outside its closed lists) is the isolation layer's residual, listed in its
+  proposal.
+- **Decided in:** ADR 0038.
+- **Enforced by:** nothing yet; ADR 0038's task 1 adds the self-test's variant generator and
+  timing units (a gate, through an `ops/proposals/` file), and task 2 measures the isolation
+  layer. The rest is reviewer vigilance.
+- **Reviewers check:** a read rule's proposal names its closed lists (tools, options that
+  recurse, directory-changing words) and its residual list; a pass it adds is earned by the
+  command's words alone, never by a model of the shell; each closed list has a case per entry;
+  each limit has a case at it and one past it; a finding that reaches a target through
+  something on the residual list is at most a minor and goes to the isolation work, while a
+  reproduced pass that breaks clause 1, 2 or 3, or isn't on the list, is a defect of the rule;
+  a timing unit covers each input class that takes another path through the rule.
+- **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/protected-tests/guard-*`.
