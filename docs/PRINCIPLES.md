@@ -264,7 +264,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   output, with the engine versions. Only the tolerances ADR 0025's Requirements on future
   callers 1 exempts by name (those on main at its merge, ADR 0021 point 7's list, PR #756's
   item 5 and PR #740's reading) keep their rows without one, until a change to their
-  pattern.
+  pattern. The "key twice" value of ADR 0025's list is P22's: measured once by the
+  repeated-key rule's table, not in each tolerance's table (ADR 0033).
 - **Decided in:** ADR 0025.
 - **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
   start). Then: per tolerance, a table-driven test that reads the committed engine output and
@@ -309,20 +310,22 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 
 ## P22. A repeated dictionary key is read by one rule, in jpdf-syntax
 - **Invariant:** how a key that appears more than once in a dictionary is read is decided
-  once, in jpdf-syntax (`Dict::get` or the parser that builds a `Dict`), for every
-  dictionary the reader reads. No other crate inspects a dictionary's entries for repeated
-  keys or refuses, compares or picks among a repeated key's values: for any key it reads,
-  its outcome on a dictionary with the key repeated equals its outcome on the dictionary
-  holding only the value `Dict::get` returns. The rule's reading is measured by its own
-  P14 table, with a near miss for each caller (#739); a tolerance's own table doesn't
-  repeat the "key twice" value.
+  in jpdf-syntax, for every dictionary the reader reads (`Dict::get`; `TrailerParts::fill_from`
+  and PR #870's repeated-`/Root` check are the known second readings, which #739 makes one
+  rule with it). No crate other than jpdf-syntax inspects a dictionary's entries for
+  repeated keys or refuses, compares or picks among a repeated key's values: for any key it
+  reads, in a dictionary within its entry bound, its outcome with the key repeated equals
+  its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
+  entry holding the value for `Some`). The rule's reading is measured by its own P14 table,
+  with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
+  twice" value.
 - **Decided in:** ADR 0033.
 - **Enforced by:** nothing yet; ADR 0033 task 1 adds jpdf-crypt's equivalence test
   (measurement) and #739 the rule's table. That no other crate scans for repeated keys is
   reviewer vigilance.
 - **Reviewers check:** no code outside jpdf-syntax iterates a dictionary's entries to find,
-  count, compare or choose among repeated keys; a lookup in a crate outside jpdf-syntax goes
-  through `Dict::get` (directly or through a helper that calls it); a security handler value
-  accepted outside ADR 0033 Decision point 4's strict set is a row of its committed engine
-  table.
+  count, compare or choose among repeated keys (counting all entries for a size bound is
+  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` (directly or
+  through a helper that calls it); a security handler value accepted outside ADR 0033
+  Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
