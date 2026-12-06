@@ -1,8 +1,8 @@
 # 3. macOS project format, signing and E2E test IDs
 
 Status: accepted (#13)
-Amended 2026-12-06 (#944, #946, #949): item 5's reason "xtask has no dependencies" now binds only in
-part (ADR 0002's note of the same date); the decision is unchanged.
+Amended 2026-12-06 (#944, #946, #949): item 5's reason "xtask has no dependencies" now binds
+only in part (ADR 0002's note of the same date); the decision is unchanged.
 
 ## Context
 `cargo xtask ci macos --out DIR` must build the SwiftUI app with an XPC helper, run real
