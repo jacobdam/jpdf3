@@ -740,9 +740,9 @@ fn the_encrypted_open_propagates_a_refusal() {
 }
 
 /// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
-/// for the indirect dictionary its resolve (the lexing budget's checks, the `Arc`, the span and
-/// the cache entry), the stream check's token and the exempt set; for the direct one its `Arc`
+/// for the indirect dictionary its resolve (the lexing budget's checks, the token after the
+/// value that tells a stream, the `Arc`, the span and the cache entry) and the exempt set; for the direct one its `Arc`
 /// and the exempt set (a checkpoint and an insert per reference). Removing the direct `Arc`'s
 /// charge or the walk's checkpoint changes them.
-const EXTRA_INDIRECT: usize = 140;
+const EXTRA_INDIRECT: usize = 139;
 const EXTRA_DIRECT: usize = 6;

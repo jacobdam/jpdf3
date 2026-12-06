@@ -449,13 +449,13 @@ fn string_cost(hex: &str) -> u64 {
     }
 }
 
-/// R2.2, R3.1, S4.2: the stream check's token is read under the document's lexing budget, and
-/// a limit there is the open's. With `stream` after the dictionary, the least slack that reads
-/// the keyword refuses the object as no dictionary; with `endobj`, it opens the document; one
-/// byte less is the budget's error either way. That slack is `base`, the bytes the same reads
-/// lex without the check (a same-length twin, `/Encrypu`, read by `parse` and a plain resolve
-/// of object 4), plus the token's 7 (`\nstream`, `\nendobj`), so a check under a budget of
-/// its own, or charged only for a stream, fails.
+/// R2.2, R3.1, S4.2: the stream check (since #796, the resolve itself, which reads the token
+/// after the dictionary and a stream's body) is read under the document's lexing budget, and a
+/// limit there is the open's. With `stream` after the dictionary, the least slack that reads
+/// the object refuses it as no dictionary; with `endobj`, it opens the document; one byte less
+/// is the budget's error either way. That slack is the bytes a same-length twin (`/Encrypu`)
+/// lexes in `parse` and a plain resolve of object 4, so a check under a budget of its own, or
+/// charged only for a stream, fails.
 #[test]
 fn the_stream_check_passes_the_lexing_limit_through() {
     let with = |lex_budget_slack| Limits {
@@ -475,7 +475,7 @@ fn the_stream_check_passes_the_lexing_limit_through() {
             .replace("/Encrypt 4 0 R", "/Encrypu 4 0 R");
         let doc = XrefDocument::parse(twin.as_bytes(), &Limits::default()).expect("parses");
         assert!(doc.resolve(obj(4)).is_ok());
-        let n = doc.read_state().0 + TOKEN;
+        let n = doc.read_state().0;
         let at = sections.first().copied().unwrap_or_default();
         let opened = XrefDocument::open(&data, &with(n));
         if stream {
@@ -491,10 +491,6 @@ fn the_stream_check_passes_the_lexing_limit_through() {
         );
     }
 }
-
-/// The bytes the stream check lexes after the dictionary, as measured: `\nstream` or
-/// `\nendobj` (`file` ends every object with `\nendobj`).
-const TOKEN: usize = 7;
 
 /// S1.10: the dictionary's resolve shares the document's budgets with the chain read: the
 /// smallest `max_objects_per_document` that opens the file is the one `parse` of the same file

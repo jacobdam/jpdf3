@@ -74,6 +74,11 @@ pub(crate) fn extend_from_slice<T: Copy>(v: &mut Vec<T>, s: &[T]) -> Result<(), 
     meter().try_extend_from_slice(v, s).map_err(refused)
 }
 
+pub(crate) fn boxed<T>(x: T) -> Result<Box<T>, SyntaxError> {
+    charged();
+    meter().try_box(x).map_err(refused)
+}
+
 pub(crate) fn arc<T>(x: T) -> Result<Arc<T>, SyntaxError> {
     charged();
     meter().try_arc(x).map_err(refused)

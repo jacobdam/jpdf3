@@ -9,8 +9,9 @@ use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
-use crate::object::{Dict, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::recovery::{Recovery, Tolerance, Tolerances};
+use crate::stream;
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
 /// in the last lines; real files often carry trailing junk, so read leniently.
@@ -316,31 +317,6 @@ impl<'a> XrefDocument<'a> {
         self.cache.borrow().contains_key(&r)
     }
 
-    /// Whether the object `r`, which `resolve` has parsed, is a stream: the token after its
-    /// value is `stream` (§7.3.8.1). One token, under the lexing budget.
-    pub(crate) fn is_stream(&self, r: ObjRef) -> Result<bool, SyntaxError> {
-        let entry = self
-            .entries
-            .binary_search_by_key(&r.num, |e| e.num)
-            .ok()
-            .and_then(|i| self.entries.get(i));
-        let Some(entry) = entry else {
-            return Ok(false);
-        };
-        let offset = usize::try_from(entry.offset).unwrap_or(usize::MAX);
-        let Some(&end) = self.spans.borrow().get(&offset) else {
-            return Ok(false);
-        };
-        let mut p = Parser::new(self.data, end, &self.limits, &self.budget);
-        match p.lexer.next_token() {
-            Ok(token) => Ok(matches!(token, Some(Token::Keyword(b"stream")))),
-            // What follows the value is not read otherwise (a missing `endobj` is accepted), so
-            // bytes that don't lex are no stream; a limit is never swallowed.
-            Err(SyntaxError::Malformed { .. }) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
     /// Bytes lexed so far, for the encrypted open's tests.
     #[cfg(test)]
     pub(crate) fn lexed(&self) -> usize {
@@ -390,24 +366,9 @@ impl<'a> XrefDocument<'a> {
         if let Some(cached) = self.cache.borrow().get(&r) {
             return Ok(Arc::clone(cached));
         }
-        let entry = self
-            .entries
-            .binary_search_by_key(&r.num, |e| e.num)
-            .ok()
-            .and_then(|i| self.entries.get(i));
-        let Some(&Entry {
-            offset,
-            generation,
-            in_use: true,
-            ..
-        }) = entry
-        else {
+        let Some(offset) = self.offset_of(r) else {
             return mem::arc(Object::Null);
         };
-        if generation != r.generation {
-            return mem::arc(Object::Null);
-        }
-        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
         self.check_no_overlap(offset, None)?;
         let noted = self.budget.noted();
         let parsed = self.parse_at(r, offset);
@@ -417,9 +378,28 @@ impl<'a> XrefDocument<'a> {
         parsed
     }
 
-    /// The object `r` whose entry gives `offset`: its header, its value, then the span and
-    /// the cache.
-    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
+    /// The raw (still encoded) data of a stream this document returned: the bytes of the file
+    /// in `stream.data`. A stream from another document gives whatever bytes of this file lie
+    /// in that range (empty when it is out of bounds), never a panic.
+    pub fn stream_data(&self, stream: &Stream) -> &'a [u8] {
+        self.data.get(stream.data.clone()).unwrap_or_default()
+    }
+
+    /// The offset of `r`'s entry, if it is in use with `r`'s generation. Otherwise `r` is the
+    /// null object (ISO 32000-2 §7.3.10: a reference to a free or missing object).
+    fn offset_of(&self, r: ObjRef) -> Option<usize> {
+        let entry = self
+            .entries
+            .binary_search_by_key(&r.num, |e| e.num)
+            .ok()
+            .and_then(|i| self.entries.get(i))?;
+        (entry.in_use && entry.generation == r.generation)
+            .then(|| usize::try_from(entry.offset).unwrap_or(usize::MAX))
+    }
+
+    /// Reads the `N G obj` header of `r` at `offset`; the returned parser stands before the
+    /// object's value. The caller has checked that no parsed object covers `offset`.
+    fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
         let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
         let header = (
             p.lexer.next_token()?,
@@ -434,26 +414,99 @@ impl<'a> XrefDocument<'a> {
         if starts_before_token(self.data, offset) {
             self.budget.note(Tolerance::OffsetBeforeToken);
         }
-        // `endobj` (or `stream`) is not required: the value is all we need.
-        let mut value = p.parse_object()?;
+        Ok(p)
+    }
+
+    /// The object `r` whose entry gives `offset`: its header, its value (and a stream's body),
+    /// then the span and the cache.
+    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
+        let mut p = self.open_object(r, offset)?;
+        // `endobj` is not required: the value, and the body of a stream, is all we need.
+        let mut value = match p.parse_object()? {
+            // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
+            Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
+                let length = || stream::length_of(&dict, |l| self.indirect_length(l, r));
+                let data = stream::read_body(&mut p.lexer, self.data, length)?;
+                Object::Stream(mem::boxed(Stream { dict, data })?)
+            }
+            value => value,
+        };
         let end = p.lexer.pos();
         self.check_no_overlap(offset, Some(end))?;
         // ADR 0022 point 7: the handler decides what in it is decrypted, and decrypts it.
         if let Some(decryptor) = &self.decryptor {
             decryptor.decrypt_object(r, &mut value)?;
         }
-        // A refused charge leaves the document as it was (specs/core/syntax-memory.md item 5):
-        // the `Arc` comes before the span, and a span this resolve added is taken back if the
-        // cache entry is refused, so a failed resolve makes no other object overlap.
         let value = mem::arc(value)?;
+        self.finish(r, offset, end, &value)?;
+        Ok(value)
+    }
+
+    /// Records the span `offset..end` of the object `r` just parsed, and caches it. A refused
+    /// charge leaves the document as it was (specs/core/syntax-memory.md item 5): the `Arc`
+    /// comes before the span, and a span this call added is taken back if the cache entry is
+    /// refused, so a failed resolve makes no other object overlap.
+    fn finish(
+        &self,
+        r: ObjRef,
+        offset: usize,
+        end: usize,
+        value: &Arc<Object>,
+    ) -> Result<(), SyntaxError> {
         let added = mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?.is_none();
-        if let Err(e) = self.remember(r, &value) {
+        if let Err(e) = self.remember(r, value) {
             if added {
                 self.spans.borrow_mut().remove(&offset);
             }
             return Err(e);
         }
-        Ok(value)
+        Ok(())
+    }
+
+    /// The value of the indirect `/Length` `l` of the stream object `stream` (ISO 32000-2
+    /// §7.3.8.2). Only an integer is usable. The object's value is parsed without looking for
+    /// a stream body after it, so reading a length never reads another stream, and a length
+    /// that is the stream itself, or a stream whose length leads back to it, can't recurse
+    /// (specs/core/streams.md). An integer is recorded and cached as `resolve` does; any other
+    /// value is neither (it may be a stream's dictionary, whose full resolve comes later). A
+    /// `Malformed` object is unusable, so the stream's length is recovered, and what its read
+    /// noted is taken back; a limit is final.
+    fn indirect_length(&self, l: ObjRef, stream: ObjRef) -> Result<stream::Length, SyntaxError> {
+        let unusable = Ok(stream::Length::Unusable);
+        if l == stream {
+            return unusable;
+        }
+        if let Some(cached) = self.cache.borrow().get(&l) {
+            return Ok(cached
+                .as_integer()
+                .map_or(stream::Length::Unusable, stream::Length::Value));
+        }
+        let Some(offset) = self.offset_of(l) else {
+            return unusable;
+        };
+        let noted = self.budget.noted();
+        let read = self.check_no_overlap(offset, None).and_then(|()| {
+            let mut p = self.open_object(l, offset)?;
+            let value = p.parse_object()?;
+            let end = p.lexer.pos();
+            self.check_no_overlap(offset, Some(end))?;
+            Ok((value, end))
+        });
+        let length = match read {
+            Ok((Object::Integer(n), end)) => mem::arc(Object::Integer(n))
+                .and_then(|value| self.finish(l, offset, end, &value))
+                .map(|()| stream::Length::Value(n)),
+            Ok(_) => Ok(stream::Length::Unusable),
+            Err(e) => Err(e),
+        };
+        match length {
+            Ok(stream::Length::Value(n)) => Ok(stream::Length::Value(n)),
+            Ok(stream::Length::Unusable) | Err(SyntaxError::Malformed { .. }) => {
+                self.budget.restore(noted);
+                Ok(stream::Length::Unusable)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Caches `value` if it fits in what is left of the retained-bytes budget; otherwise leaves
@@ -513,17 +566,26 @@ fn heap_bytes(o: &Object) -> u64 {
             alloc_bytes(size_u64(items.capacity()).saturating_mul(size_u64(size_of::<Object>()))),
             |sum, item| sum.saturating_add(heap_bytes(item)),
         ),
-        Object::Dict(d) => d.0.iter().fold(
-            alloc_bytes(
-                size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
-            ),
-            |sum, (k, v)| {
-                sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
-                    .saturating_add(heap_bytes(v))
-            },
-        ),
+        Object::Dict(d) => dict_heap_bytes(d),
+        Object::Stream(s) => {
+            alloc_bytes(size_u64(size_of::<Stream>())).saturating_add(dict_heap_bytes(&s.dict))
+        }
         Object::Null | Object::Bool(_) | Object::Integer(_) | Object::Real(_) | Object::Ref(_) => 0,
     }
+}
+
+/// Heap bytes owned by a dictionary: its entry buffer, keys and values. The data of a stream
+/// is a range of the file, not owned.
+fn dict_heap_bytes(d: &Dict) -> u64 {
+    d.0.iter().fold(
+        alloc_bytes(
+            size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
+        ),
+        |sum, (k, v)| {
+            sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
+                .saturating_add(heap_bytes(v))
+        },
+    )
 }
 
 pub(crate) fn size_u64(n: usize) -> u64 {
@@ -1426,6 +1488,17 @@ mod tests {
         // 2 slots (112 bytes, a 128-byte chunk), key K (32), a 1-slot array (32 bytes, a
         // 48-byte chunk), its string (32), key LL (32).
         assert_eq!(retained_cost(&dict), base + 128 + 32 + 48 + 32 + 32);
+        // A stream: its box (a 24-byte dictionary and a 16-byte range, a 48-byte chunk) and the
+        // same dictionary's buffers. The data is a range of the file, not owned.
+        let Some(d) = dict.as_dict().cloned() else {
+            panic!("a dictionary")
+        };
+        assert_eq!(size_of::<Stream>(), 40);
+        let stream = Object::Stream(Box::new(Stream {
+            dict: d,
+            data: 0..1_000_000,
+        }));
+        assert_eq!(retained_cost(&stream), base + 48 + 128 + 32 + 48 + 32 + 32);
 
         // Spare capacity counts everywhere: the dictionary buffer, keys and names (the parser
         // grows them by pushing, so real ones usually have some).

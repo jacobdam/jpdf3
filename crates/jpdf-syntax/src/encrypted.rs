@@ -78,12 +78,9 @@ impl<'a> EncryptedDocument<'a> {
             // members) come with cross-reference streams (#575, #576), which add the check that
             // one there, or referenced in it, is `Malformed`.
             Object::Ref(r) => {
-                let value = doc.resolve(r)?;
-                // A stream's dictionary is not a dictionary object (§7.3.8.1).
-                if doc.is_stream(r)? {
-                    return Err(not_a_dict());
-                }
-                (value, Some(r))
+                // A stream's dictionary is not a dictionary object (§7.3.8.1): `resolve` gives
+                // a stream as `Object::Stream`, refused below.
+                (doc.resolve(r)?, Some(r))
             }
             _ => return Err(not_a_dict()),
         };
@@ -205,6 +202,11 @@ fn collect_refs(value: &Object, refs: &mut BTreeMap<ObjRef, ()>) -> Result<(), S
         }
         Object::Dict(d) => {
             for (_, v) in &d.0 {
+                collect_refs(v, refs)?;
+            }
+        }
+        Object::Stream(s) => {
+            for (_, v) in &s.dict.0 {
                 collect_refs(v, refs)?;
             }
         }
