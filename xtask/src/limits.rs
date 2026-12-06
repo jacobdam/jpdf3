@@ -1295,7 +1295,8 @@ pub fn run_results(
 
 /// The program and arguments of one run (spec item 5): `jpdf-cli info FILE`, and on macOS
 /// under `/usr/bin/time -l`, which writes the run's footprint to stderr after it ends and
-/// exits with `jpdf-cli`'s code (128 + the signal when a signal ended it).
+/// exits with `jpdf-cli`'s code (when a signal ended `jpdf-cli`, `time` ends by the same
+/// signal).
 pub fn command(host: Host, cli: &Path, file: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     let run = vec!["info".into(), file.into()];
     match host {

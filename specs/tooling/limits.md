@@ -89,8 +89,9 @@ Status: implemented
    case checks. The case is #839, deferred until the first code that grows such a buffer
    (ADR 0017, Requirements on future callers 3).
 5. **Runs and verdicts.** Each file gets one run, `jpdf-cli info <absolute path>` (on macOS
-   `/usr/bin/time -l jpdf-cli info <absolute path>`: `time` exits with `jpdf-cli`'s code, or
-   128 + the signal when a signal ended it, which is not 0, 2 or 3, so still a `crash`), with
+   `/usr/bin/time -l jpdf-cli info <absolute path>`: `time` exits with `jpdf-cli`'s code, and
+   when a signal ended `jpdf-cli` it writes its lines and then ends by the same signal, so the
+   run is still a `crash` with that `signal`), with
    the judge's 20 s `info` limit, through `jpdf_bench::engine::run_child_env` as in the nightly (its
    own process group, killed at the limit; stdin and stdout on the null device; the last 4 KiB
    of stderr kept, specs/tooling/nightly.md item 5), with `JPDF_MEM_REPORT=1` and, for
