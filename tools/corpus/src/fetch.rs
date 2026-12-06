@@ -397,6 +397,9 @@ fn run_curl(opts: &Options, req: &Request, sink: &mut impl Write) -> Result<u64,
         "--silent",
         "--show-error",
         "--location",
+        // Send the path as written: curl would otherwise drop `./` and `../` segments and
+        // request another object key than the manifest names.
+        "--path-as-is",
         "--max-redirs",
         "0",
         "--connect-timeout",
@@ -516,6 +519,8 @@ mod tests {
         assert_eq!(m, "stored member has compressed size 3 but size 4");
         let m = decode(3, 4, Method::Stored, b"abc").unwrap_err();
         assert_eq!(m, "compressed size is 3, expected 4");
+        let m = decode(3, 3, Method::Stored, b"abcd").unwrap_err();
+        assert_eq!(m, "compressed size is 4, expected 3");
     }
 
     #[test]

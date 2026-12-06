@@ -115,6 +115,7 @@ fn downloads_verifies_and_reuses() {
         assert!(line.contains("--max-filesize "), "{line}");
         // Redirects fail instead of reaching an unchecked host; the body goes to stdout.
         assert!(line.contains(" --max-redirs 0 "), "{line}");
+        assert!(line.contains(" --location --path-as-is "), "{line}");
         assert!(!line.contains("--output"), "{line}");
     }
     assert!(
@@ -563,6 +564,20 @@ fn archive_members_are_fetched_by_range() {
     let z_at = archive.len() as u64 + 30;
     archive.extend_from_slice(&[b'H'; 30]);
     archive.extend_from_slice(&z);
+    // A tiny deflated member whose compressed bytes outnumber its output (`csize > size`).
+    let tiny: &[u8] = b"%P";
+    let tz = jpdf_backends::MinizFlate
+        .deflate(
+            tiny,
+            FlateFormat::Raw,
+            CompressionLevel::Default,
+            &jpdf_traits::DecodeLimits::default(),
+        )
+        .unwrap();
+    assert!(tz.len() > tiny.len(), "{tz:?}");
+    let tz_at = archive.len() as u64 + 30;
+    archive.extend_from_slice(&[b'H'; 30]);
+    archive.extend_from_slice(&tz);
     archive.extend_from_slice(b"PK central directory");
     for name in ["a.zip", "whole.zip"] {
         std::fs::write(d.join("serve").join(name), &archive).unwrap();
@@ -571,10 +586,11 @@ fn archive_members_are_fetched_by_range() {
     let entries = [
         member_entry("a.zip", stored, 30, sz, Method::Stored),
         member_entry("a.zip", &file, z_at, zz, Method::Deflate),
+        member_entry("a.zip", tiny, tz_at, tz.len() as u64, Method::Deflate),
     ];
     let out = d.join("out");
     let r = fetch(&entries, &out, &opts(curl.clone()));
-    assert_eq!((r.downloaded, r.cached), (2, 0), "{r:?}");
+    assert_eq!((r.downloaded, r.cached), (3, 0), "{r:?}");
     assert!(r.failed.is_empty() && r.integrity.is_empty(), "{r:?}");
     assert_eq!(
         std::fs::read(out.join(format!("{}.pdf", entries[1].blob))).unwrap(),
@@ -589,13 +605,18 @@ fn archive_members_are_fetched_by_range() {
         "--max-filesize {zz} --range {z_at}-{} --url https://digitalcorpora.s3.amazonaws.com/z/a.zip",
         z_at + zz - 1
     );
-    assert_eq!(log.lines().count(), 2, "{log}");
+    assert_eq!(
+        std::fs::read(out.join(format!("{}.pdf", entries[2].blob))).unwrap(),
+        tiny
+    );
+    assert_eq!(log.lines().count(), 3, "{log}");
     for line in log.lines() {
         assert!(
             line.starts_with("-q --proto =https --proto-redir =https "),
             "{line}"
         );
         assert!(line.contains(" --max-redirs 0 "), "{line}");
+        assert!(line.contains(" --location --path-as-is "), "{line}");
         assert!(
             line.ends_with("/a.zip"),
             "the fragment is never sent: {line}"
@@ -606,7 +627,7 @@ fn archive_members_are_fetched_by_range() {
     // Second run: cached, curl never called.
     std::fs::remove_file(d.join("log")).unwrap();
     let r = fetch(&entries, &out, &opts(curl.clone()));
-    assert_eq!((r.downloaded, r.cached), (0, 2), "{r:?}");
+    assert_eq!((r.downloaded, r.cached), (0, 3), "{r:?}");
     assert!(!d.join("log").exists());
 
     // Wrong bytes: no retry, nothing left behind.

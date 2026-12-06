@@ -598,12 +598,15 @@ mod tests {
                 "expected zip=;data=;csize=;method=",
             ),
             (f("zip=a;data=30;csize=1"), "expected zip=;data="),
+            (f(&format!("zip=a;{ok};method=0")), "expected zip=;data="),
             (f(&format!("name=a;{ok}")), "expected zip="),
             (f("zip=a;csize=1;data=30;method=8"), "expected data="),
             (f("zip=a;data=30;size=1;method=8"), "expected csize="),
             (f("zip=a;data=30;csize=1;m=8"), "expected method="),
             (f(&format!("zip=/a;{ok}")), "starts with /"),
             (f(&format!("zip=a/../b;{ok}")), ".. segment"),
+            (f(&format!("zip=../a;{ok}")), ".. segment"),
+            (f(&format!("zip=a/..;{ok}")), ".. segment"),
             (f(&format!("zip=..;{ok}")), ".. segment"),
             (
                 f(&format!("zip={};{ok}", char::from(0xe9))),
@@ -664,6 +667,17 @@ mod tests {
             assert!(message.contains(want), "{url:?}: {message}");
             assert_eq!(line, 1, "{url:?}");
         }
+        // The 2048-byte URL limit counts the whole URL, fragment included.
+        let frag = format!("#zip=a;{ok}");
+        let pad = |len: usize| {
+            let head = "https://digitalcorpora.s3.amazonaws.com/";
+            let url = format!("{head}{}{frag}", "p".repeat(len - head.len() - frag.len()));
+            assert_eq!(url.len(), len);
+            url
+        };
+        assert!(parse("m", row(B1, "5", &pad(2048)).as_bytes()).is_ok());
+        let (_, m) = err_of(&row(B1, "5", &pad(2049)));
+        assert!(m.contains("longer than 2048"), "{m}");
         // A `#` in the name: the split at the last `#` leaves no `zip=` key.
         let (_, m) = err_of(&row(B1, "5", &f(&format!("zip=a#b;{ok}"))));
         assert!(m.contains("expected zip="), "{m}");
