@@ -299,7 +299,8 @@ def bindings_unit(tmp: Path) -> None:
         expect(refused(run(base + bad + "\n"), f"abi.rs:4: `{token}"), f"policy, bindings: `{token}` refused in an ABI file")
     # Macro calls (R2.2, S2.1, R3.1, R3.2): none at all; a negation after a keyword passes.
     expect(run(base + "pub fn d(x: bool) -> bool { if !x { return !(x) } x != x }\n"
-                      "pub fn e(x: bool) -> bool { 'assert: loop { break 'assert !(x); } }\n") == (0, []),
+                      "pub fn e(x: bool) -> bool { 'assert: loop { break 'assert !(x); } }\n"
+                      "pub fn g(a: bool, x: bool) -> bool { if a {} !(x) }\n") == (0, []),
            "policy, bindings: negations, != and a labeled break of a negation pass in an ABI file")
     for call in ("crate::safe::helper!()", "helper!()", "core::assert!(true)", "assert!(true)",
                  "debug_assert!(true)", "crate::safe::r#return!()", "r#match!{}",

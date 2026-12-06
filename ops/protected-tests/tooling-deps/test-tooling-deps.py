@@ -222,6 +222,41 @@ def main() -> int:
         else:
             check("policy has deny_args (#954)", False, None)
 
+        # check_abi_reach (ADR 0037, R5.1 of PR #961): a first-party proc-macro crate that a
+        # binding with an ABI file reaches is refused; a dev edge or a third-party one is not.
+        if hasattr(mod, "check_abi_reach"):
+            def abi_case(name, edges, third=None, drop_resolve=False):
+                ws = tmp / ("abi-" + name)
+                m = workspace(ws, {**MEMBERS, "bindings/jpdf-ffi": "jpdf-ffi", "crates/jpdf-wrap": "jpdf-wrap"},
+                              {**THIRD, "thirdmacro": False, **(third or {})},
+                              {**EDGES, "jpdf-ffi": edges})
+                for pkg in m["packages"]:
+                    if pkg["name"] in ("jpdf-wrap", "thirdmacro"):
+                        pkg["targets"] = [{"kind": ["proc-macro"], "name": pkg["name"]}]
+                    else:
+                        pkg["targets"] = [{"kind": ["lib"], "name": pkg["name"]}]
+                if drop_resolve:
+                    m.pop("resolve")
+                r = mod.Report()
+                mod.check_abi_reach(ws, m, r)
+                return r.v
+            v = abi_case("normal", [("jpdf-engine", None), ("jpdf-wrap", None)])
+            check("check_abi_reach: a first-party proc-macro crate the binding reaches is refused",
+                  len(v) == 1 and v[0].startswith("crates/jpdf-wrap:"), v)
+            v = abi_case("build", [("jpdf-engine", "build"), ("jpdf-wrap", "build")])
+            check("check_abi_reach: reached through a build edge, refused too", len(v) == 1, v)
+            v = abi_case("dev", [("jpdf-wrap", "dev")])
+            check("check_abi_reach: a dev edge only, accepted", v == [], v)
+            v = abi_case("third", [("thirdmacro", None)])
+            check("check_abi_reach: a third-party proc-macro crate (admission covers it), accepted", v == [], v)
+            v = abi_case("noresolve", [("jpdf-wrap", None)], drop_resolve=True)
+            check("check_abi_reach fails closed: an ABI crate and no graph", len(v) == 1 and "can't be read" in v[0], v)
+            r = mod.Report()
+            mod.check_abi_reach(root, {k: v for k, v in meta.items() if k != "resolve"}, r)
+            check("check_abi_reach: no ABI crate, nothing to check (even with no graph)", r.v == [], r.v)
+        else:
+            check("policy has check_abi_reach (R5.1)", False, None)
+
         # check_deps: rule 8 only for product reach
         write(root, "supply-chain/config.toml", CFG)
         calls: list = []

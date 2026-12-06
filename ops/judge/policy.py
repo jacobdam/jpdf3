@@ -79,12 +79,13 @@ ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
 # to code no scan reads, and an import can give a crate macro a std name (R2.2, R3.1, R3.2 of
 # PR #961), so abi.rs calls no macro at all. Identifiers may be non-ASCII (R4.1), so a call is
 # told by what stands before a `!` that a bracket follows, not by an identifier pattern: it is a
-# call unless that is nothing, punctuation that can precede a negation (`#` for `#![`), or a
+# call unless that is nothing, punctuation that can precede a negation (`}` after a block, `#`
+# for `#![`), or a
 # plain ASCII keyword that itself follows whitespace or such punctuation (`return !(x)`), or
 # an ASCII loop label (`break 'a !(x)`).
 _ABI_BANG = re.compile(rf"!{_ALLOC_WS}[(\[{{]")
 _ABI_WS = set("\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029")
-_ABI_NOT_CALL = set("([{,;=&|!<>+-*/%^?:#")
+_ABI_NOT_CALL = set("([{},;=&|!<>+-*/%^?:#")
 _RUST_KEYWORDS = {"return", "if", "while", "match", "in", "else", "let", "break", "yield", "move", "mut"}
 _ABI_BAD = re.compile(rf"\b(?:global_|naked_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
                       rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
@@ -715,6 +716,41 @@ def cargo_metadata(root: Path) -> tuple[dict | None, str]:
         return None, f"unreadable output: {e}"
 
 
+def check_abi_reach(root: Path, meta: dict, r: Report) -> None:
+    """A first-party proc-macro crate passes no admission and isn't protected, so one that a
+    binding with an ABI file reaches (normal or build edges) could change, unsigned, what the
+    owner's abi.rs expands to through an attribute or derive (ADR 0037; R5.1 of PR #961). Each
+    such workspace package with a proc-macro target is refused; with an ABI crate in the graph
+    and no readable graph, that is reported instead (fail closed)."""
+    rootr = root.resolve()
+    by_id: dict = {}
+    rel: dict = {}
+    for p in meta.get("packages", []) if isinstance(meta, dict) else []:
+        try:  # a package that can't be placed under the root can't be an ABI crate
+            by_id[p["id"]] = p
+            if p.get("source") is None:
+                rel[p["id"]] = Path(p["manifest_path"]).resolve().parent.relative_to(rootr).as_posix()
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    abi = [pid for pid, d in rel.items() if d in BINDING_ABI]
+    if not abi:
+        return
+    try:
+        nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+        seen, stack = set(abi), list(abi)
+        while stack:
+            for d in nodes[stack.pop()]["deps"]:
+                if any(k.get("kind") != "dev" for k in d["dep_kinds"]) and d["pkg"] not in seen:
+                    seen.add(d["pkg"])
+                    stack.append(d["pkg"])
+        hits = sorted(rel[pid] for pid in seen if pid in rel
+                      and any("proc-macro" in t.get("kind", []) for t in by_id[pid].get("targets", [])))
+    except (KeyError, TypeError, AttributeError):
+        return r.add("cargo metadata: the dependency graph of the bindings can't be read (ADR 0037)")
+    for d in hits:
+        r.add(f"{d}: a first-party proc-macro crate that a binding with an ABI file reaches (ADR 0037)")
+
+
 def _criteria_ok(v) -> bool:
     if isinstance(v, str):
         return v in VET_CRITERIA
@@ -859,6 +895,7 @@ def check_deps(root: Path, r: Report):
         return r.add(f"cargo metadata failed: {err}")
     product = product_reach(root, meta)
     check_vet_policy(root, meta, product, r)
+    check_abi_reach(root, meta, r)
     for pkg in meta["packages"]:
         if pkg.get("source") is None:
             continue  # first-party, scanned above
