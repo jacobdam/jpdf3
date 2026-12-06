@@ -406,3 +406,29 @@ the highest in either file or in an open PR (P18).
 - **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `CLAUDE.md`, `AUTOMATION.md`,
   `PLAN.md`, `docs/PRODUCT.md`, `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`,
   `ops/PRINCIPLES.md`, `ops/sweep-slices.md`, `xtask/src/instructions.rs`.
+
+## P24. A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a CI-run test that reaches each failing branch
+- **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a
+  gate criterion, a ratchet regression, the records fast path's skip): (1) each input that
+  decides it is the judge's copy of the base commit, a protected file, GitHub data read with
+  the judge's token, or the PR's own commits as the full check reads them; anything else PR
+  code in the run could have written is checked against one of those or recomputed in the
+  trusted job; (2) a value outside the check's named cases fails it or is reported by name and
+  fails the result, and a skip, prune or fast path applies only when every view the full check
+  reads also qualifies; (3) each place that can turn the result to fail has a case run by CI on
+  every PR that runs the judge, with otherwise valid input, asserting the published result; a
+  case that skips in CI doesn't count.
+- **Decided in:** ADR 0036.
+- **Enforced by:** for clause 3, once ADR 0036's task 1 lands, the `judge-failing-lines` entry
+  of `ops/protected-tests/` (a line recorder over `selftest.py`'s unit checks, in `cargo xtask
+  ci linux`), whose allowlist is also the measurement; reviewer vigilance for clauses 1 and 2
+  and until then.
+- **Reviewers check:** a proposal or PR that adds or changes a judge check names its cases and
+  what an outside value does, and adds a test for each failing branch it adds or changes and
+  for one outside value, asserting `pass` and the failure list; a new input of a trusted job
+  names the protected source it is checked against or is recomputed there; a new skip, prune or
+  fast path names the full check it stands in for and has a test that it passes nothing that
+  check fails; a test of a judge file that skips in CI is a finding; an allowlist line names an
+  issue or a test that covers it. How the judge reads Rust source and lint levels is P15's.
+- **Paths:** `ops/judge/`, `.github/workflows/ci.yml`, `ops/proposals/`,
+  `ops/protected-tests/`.
