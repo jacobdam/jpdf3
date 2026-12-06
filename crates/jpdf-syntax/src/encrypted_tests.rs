@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::error::malformed;
-use crate::xref::retained_cost;
+use crate::xref::{alloc_bytes, retained_cost};
 use crate::{
     Decryptor, Dict, EncryptedDocument, LOCKED, Limits, ObjRef, Object, Opened, Recovery,
     SyntaxError, Tolerance, Tolerances, XrefDocument,
@@ -387,38 +387,62 @@ fn encrypt_comes_from_the_newest_trailer() {
 /// S1.2: the dictionary, the `/ID` string and the exempt set are charged to
 /// `max_retained_bytes_per_document` while the document is locked: the exact cost opens, one
 /// byte less is the limit, whether or not the cache holds the dictionary; a direct dictionary
-/// is charged too. Each term is pinned (R2.1): the dictionary's cache cost (charged once, by
-/// the cache or the open), 32 bytes for a 2-byte `/ID` string (glibc's least chunk), and 64
-/// per exempt entry.
+/// is charged too. Each term is pinned (R2.1, S3.3): the dictionary's cache cost (charged once,
+/// by the cache or the open), the `/ID` string's allocation (32 bytes for 2 bytes, glibc's
+/// least chunk; more for 100) and 64 per exempt entry. S3.2: with room for the `/ID` and the
+/// exempt set but not the dictionary, an indirect one the cache declines is still charged.
 #[test]
 fn the_locked_documents_data_is_retained_bytes() {
     let direct = "<< /Filter /Standard /CF << /StdCF 5 0 R >> >>";
-    for (trailer, dict, exempt) in [
-        (format!("{ID} /Encrypt 4 0 R"), OBJECTS[3], 3),
-        (format!("{ID} /Encrypt {direct}"), direct, 1),
+    let long = "ab".repeat(100);
+    let long_id = format!("/ID [<{long}> <00>]");
+    for (trailer, dict, id_hex, exempt) in [
+        (format!("{ID} /Encrypt 4 0 R"), OBJECTS[3], "0011", 3),
+        (format!("{ID} /Encrypt {direct}"), direct, "0011", 1),
         (
             format!("{ID} /Encrypt << /O [5 0 R 6 0 R 7 0 R] >>"),
             "<< /O [5 0 R 6 0 R 7 0 R] >>",
+            "0011",
             3,
         ),
+        (
+            format!("{long_id} /Encrypt << /Filter /Standard >>"),
+            "<< /Filter /Standard >>",
+            &long,
+            0,
+        ),
+        (format!("{long_id} /Encrypt 4 0 R"), OBJECTS[3], &long, 3),
     ] {
         let (data, _) = one(&trailer);
         let cost = encrypted(&data).retained_bytes();
-        let want = parsed_cost(dict) + 32 + 64 * exempt;
-        assert_eq!(cost, want, "{trailer}");
+        let id_cost = string_cost(id_hex);
+        assert_eq!(cost, parsed_cost(dict) + id_cost + 64 * exempt, "{trailer}");
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
             ..Limits::default()
         };
         let doc = open_with(&data, &with(cost)).expect("at the limit");
         assert_eq!(doc.retained_bytes(), cost, "{trailer}");
-        for max in [cost - 1, 0] {
+        for max in [cost - 1, id_cost + 64 * exempt, 0] {
             assert_eq!(
                 XrefDocument::open(&data, &with(max)).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("retained bytes")),
                 "{trailer}: {max}"
             );
         }
+    }
+    assert!(string_cost(&long) > 32);
+    assert_eq!(string_cost("0011"), 32);
+}
+
+/// The allocation the open charges for a first `/ID` string written as `<hex>`: glibc's chunk
+/// for the capacity the lexer gives it.
+fn string_cost(hex: &str) -> u64 {
+    let (data, _) = file(&[&format!("<{hex}>")], &["/Size 2"]);
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    match &*doc.resolve(obj(1)).expect("resolves") {
+        Object::String(s) => alloc_bytes(u64::try_from(s.capacity()).expect("small")),
+        other => panic!("not a string: {other:?}"),
     }
 }
 
