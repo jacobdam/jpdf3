@@ -10,6 +10,11 @@ It is about the judge, so its PR and its task run in the strict lane (ops/tick/r
 A design ADR merges 24 hours after the latest of: its PR marked ready, its last `ai-review`
 success, the owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7;
 ops/tick/design-technical.md step 5).
+Amended 2026-12-06 (#944, #946, #949): the product rules the judge checks now include
+CONSTITUTION 9's product part (`safe-to-deploy`, `check_vet_policy`). The deciding lines #946 and
+#949 added to `ops/judge/policy.py` are reached only by `ops/protected-tests/tooling-deps/`,
+which reruns under `python3 -I` (task 1's input, commented on #938); the open-by-default tooling
+set and the unpinned `--all-features` are #951.
 
 ## The problem class
 The Planner's group (#919): the open issues on the judge with no design covering them.

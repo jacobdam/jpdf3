@@ -4,6 +4,12 @@ Status: proposed (design issue #793; queued by the Planner of 2026-12-05, ops/TI
 2a). A design ADR merges 24 hours after the latest of: its PR marked ready, its last
 `ai-review` success, the owner's last `/release`, unless the owner comments `/hold` (ADR 0011
 §7; ops/TICK.md §8 step 5).
+Amended 2026-12-06 (#944, #946, #949): CONSTITUTION 8 now binds the product dependency tree
+only, so this ADR's citations of rule 8 for dependencies read as the product's. The trust its
+Verification puts in third-party build scripts and proc macros ("trusted only by their
+admission") is weaker for the dependencies of tooling members (`xtask`, `tools/*` other than
+`jpdf-cli`), which also build in the judged clippy run: `safe-to-run` admission, no rule 8,
+possibly through an owner trusted-publisher entry. Invariant 1 and the tasks are unchanged.
 
 ## The problem class
 The judge (`ops/judge/policy.py`) and the guard (`.claude/hooks/guard.py`) enforce two

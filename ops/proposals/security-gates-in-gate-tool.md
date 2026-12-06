@@ -1,6 +1,7 @@
 # Proposal: check the ADR 0009 security gates in the gate tool, and rate policy-gate bypasses
 
-Status: proposed by audit 0003 (issue #159, PR #160), 2026-11-22; revised after review round 1.
+Status: **applied** (part 1) in 1afa8a5 (PR #406, 2026-11-28).
+Proposed by audit 0003 (issue #159, PR #160), 2026-11-22; revised after review round 1.
 Touches protected paths (`ops/judge/gates.toml`, `ops/judge/gate.py`, a new `ops/judge/sev_counts.py`,
 `.github/workflows/ci.yml`), so the owner applies it with signed commits. Part 2 changes ADR 0009,
 an owner decision, so it is also left to the owner.

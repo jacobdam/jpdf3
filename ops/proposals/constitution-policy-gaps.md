@@ -1,10 +1,14 @@
 # Proposal: protected files looser than the CONSTITUTION (#844)
 
-Status: proposed for #844 (the 2026-12-05 contradiction sweep; `security`, `sev:low`),
+Status: **applied** (1B, 2A, 3B, 4B) in 7dcb6c7 (PR #855, 2026-12-05).
+Proposed for #844 (the 2026-12-05 contradiction sweep; `security`, `sev:low`),
 2026-12-05, checked against main at 6b37830. Every change below touches a protected path
 (CONSTITUTION 12), so the owner applies the chosen options with signed commits. Each item has two
 ways out: (A) narrow the protected file to the rule as written, or (B) amend the rule with an
 explicit exception. Which one, per item, is the owner's choice; this file only recommends.
+Since #946 (2026-12-06, #944), rules 8, 9 and 11 bind the product only: the rule 8 and 11 text
+quoted below is history, and item 3's case against a tools carve-out was overruled by the owner
+there. The "Out of scope" note on `bindings/` is #953.
 
 Nothing found here reaches a shipped artifact today: the root `Cargo.lock` holds two
 third-party packages (adler2 2.0.1, miniz_oxide 0.8.9), both free of `unsafe` by the judge's

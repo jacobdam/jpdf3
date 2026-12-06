@@ -13,6 +13,9 @@ an owner decision (ADR 0009's CONSTITUTION 1 row, #402 part 2) at the owner's re
 3, confirmed in the session). With the loop halted no design window runs: this PR merges on the
 owner's go in that session, after its review, and its tasks are worked in the same session
 before the loop resumes (Tasks, Bootstrap).
+Amended 2026-12-06 (#944, #946): clause 7's lists of rules name neither track for CONSTITUTION 9,
+which now has a product part (`safe-to-deploy`, checked by `check_vet_policy`) and a tooling part
+(`safe-to-run`, owner-recorded trust). Which track a rule 9 bypass takes is #955.
 
 ## The problem class
 M1 is not closing fast enough, and the sessions show why. #800 counts it from the issue side;

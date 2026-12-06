@@ -3,7 +3,8 @@
 > Its tests now live in `ops/protected-tests/driver-keep-open-worktrees/test.sh` (manifest entry `driver-keep-open-worktrees`), moved there
 > by ADR 0014 task 2 (#424); the `ops/proposals/driver-keep-open-worktrees/` test paths below are where they were.
 
-Status: proposed 2026-11-25 (owner interactive session). Touches `ops/driver/driver.sh`
+Status: **applied** in eaaa553 (PR #355, 2026-11-27).
+Proposed 2026-11-25 (owner interactive session). Touches `ops/driver/driver.sh`
 (protected, CONSTITUTION 12), so the owner applies it with signed commits.
 
 Files:

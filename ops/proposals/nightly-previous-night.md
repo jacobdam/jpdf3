@@ -1,6 +1,7 @@
 # Proposal: the nightly job keeps `regress.json` between nights and uploads its report
 
-Status: proposed for #497 (part 4 of #19), 2026-11-28. Touches `.github/workflows/ci.yml`
+Status: **applied** in da25cea (PR #669, 2026-11-29).
+Proposed for #497 (part 4 of #19), 2026-11-28. Touches `.github/workflows/ci.yml`
 (protected), so the owner applies it with signed commits.
 
 ## Problem

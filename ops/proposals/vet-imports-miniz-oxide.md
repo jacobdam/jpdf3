@@ -1,6 +1,7 @@
 # Proposal: add the imported cargo vet audits for miniz_oxide 0.8.9 to `supply-chain/imports.lock`
 
-Status: proposed for #445 (found by #304, ADR 0016), 2026-11-28. Touches
+Status: **applied** in d16da91 (PR #670, 2026-11-29).
+Proposed for #445 (found by #304, ADR 0016), 2026-11-28. Touches
 `supply-chain/imports.lock` (protected, CONSTITUTION 12), so the owner applies it with signed
 commits.
 
