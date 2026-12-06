@@ -154,7 +154,9 @@ once, only when asked for.
   sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
   twice as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and only
   the argument's error on stderr, and with `--list --format terse` print exactly the line above
-  and exit 0. `tests/args_table.rs` (libtest, no counter) checks the argument reader,
+  and exit 0 (the children run with `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so
+  a `main` that ran the checks first can't spawn without end; a run with it set skips the
+  self-check). `tests/args_table.rs` (libtest, no counter) checks the argument reader,
   table-driven: each argument alone and combined, nextest's four argument lists exactly, filters
   with and without `--exact`, and arguments outside the set (each alone, before and after a
   taken one, its error naming it). `cap.rs` keeps libtest (ADR 0032, Requirements on future

@@ -117,8 +117,8 @@ impl Meter {
     /// Makes exactly one allocator call (`call`), then reads the count and the peak and checks
     /// them exactly: the count must be the count read before plus `change`, the peak the larger
     /// of the peak read before and that count. Both expected values come only from the reads
-    /// before the call. Nothing else here allocates, except a failure's message after the call's
-    /// read, and a failure ends the checks.
+    /// before the call. Nothing else here allocates, except a failure's message, and a failure
+    /// ends the checks.
     fn call<T>(
         &mut self,
         step: &str,
