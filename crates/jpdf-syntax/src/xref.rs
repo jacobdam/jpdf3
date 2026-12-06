@@ -81,6 +81,8 @@ pub(crate) struct EncryptEntry {
     pub(crate) newest: bool,
     /// The first `/ID` string of that trailer, if it has one.
     pub(crate) id: Option<Vec<u8>>,
+    /// The first `/ID` string of the newest other trailer that has one.
+    pub(crate) fallback_id: Option<Vec<u8>>,
 }
 
 /// How far [`XrefDocument::read`] goes once it finds an `/Encrypt` value.
@@ -98,7 +100,7 @@ impl<'a> XrefDocument<'a> {
     /// selects its `/Encrypt` has been read: [`XrefDocument::open`] is the reader that returns
     /// it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::read(data, limits, Mode::Refuse).map(|(doc, _, _)| doc)
+        Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
@@ -106,21 +108,18 @@ impl<'a> XrefDocument<'a> {
     /// 5 (specs/core/security-handler.md, Encrypted open).
     pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
         match Self::read(data, limits, Mode::Select)? {
-            (doc, None, _) => Ok(Opened::Plain(doc)),
-            (doc, Some(entry), fallback_id) => {
-                EncryptedDocument::new(doc, entry, fallback_id).map(Opened::Encrypted)
-            }
+            (doc, None) => Ok(Opened::Plain(doc)),
+            (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
     }
 
     /// The chain read of `parse` and `open`. With `Mode::Select`, also the selected `/Encrypt`
-    /// entry, and the first `/ID` string of the newest trailer other than that entry's that has
-    /// one.
+    /// entry.
     fn read(
         data: &'a [u8],
         limits: &Limits,
         mode: Mode,
-    ) -> Result<(Self, Option<EncryptEntry>, Option<Vec<u8>>), SyntaxError> {
+    ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
         if data.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
@@ -228,6 +227,7 @@ impl<'a> XrefDocument<'a> {
                         offset,
                         newest: trailer.newest,
                         id,
+                        fallback_id: None,
                     });
                 } else if fallback_id.is_none() {
                     fallback_id = id;
@@ -299,7 +299,10 @@ impl<'a> XrefDocument<'a> {
             retained: Cell::new(0),
             decryptor: None,
         };
-        Ok((doc, selected, fallback_id))
+        if let Some(entry) = &mut selected {
+            entry.fallback_id = fallback_id;
+        }
+        Ok((doc, selected))
     }
 
     /// Adds `kind` to the kinds the open applied (the encrypted open's, ADR 0022 point 5).

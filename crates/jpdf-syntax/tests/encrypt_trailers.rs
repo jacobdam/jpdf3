@@ -20,11 +20,14 @@
 //!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null (taking `/Root`
 //!   from the first reference it finds, #78), since without one `/Root` reference a lone null
 //!   decides nothing;
-//! - the set of combinations and the counts of files opened are pinned, as a second check.
+//! - the set of combinations and the counts of files opened are pinned, as a second check;
+//! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
+//!   opens it; otherwise an encrypted document or the refusal of the selected value, with the
+//!   count of each pinned.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Limits, SyntaxError, XrefDocument};
+use jpdf_syntax::{Dict, Limits, ObjRef, Opened, SyntaxError, XrefDocument};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -159,12 +162,60 @@ fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
     data
 }
 
+/// #720: `open` reads a row as `parse` does: plain exactly when `parse` opens it, and where
+/// `parse` refuses it, an encrypted document (object 9 or the direct `<< >>`, with the row's
+/// `/ID`), or the refusal of a selected value that is not a dictionary or of a duplicate key.
+fn open_agrees_with_parse(
+    data: &[u8],
+    parsed: &Result<(), SyntaxError>,
+    at: &str,
+) -> Result<&'static str, String> {
+    let opened = XrefDocument::open(data, &Limits::default());
+    match (&opened, parsed) {
+        (Ok(Opened::Plain(_)), Ok(())) => Ok("plain"),
+        (Ok(Opened::Encrypted(doc)), Err(_)) => {
+            let id = "00112233445566778899aabbccddeeff";
+            let hex: String = doc.first_id().iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, id, "{at}");
+            let nine = ObjRef {
+                num: 9,
+                generation: 0,
+            };
+            match doc.encryption_ref() {
+                Some(r) => {
+                    assert_eq!(r, nine, "{at}");
+                    assert!(doc.encryption().get(b"Filter").is_some(), "{at}");
+                    Ok("object 9")
+                }
+                None => {
+                    assert_eq!(doc.encryption(), &Dict::default(), "{at}");
+                    Ok("direct")
+                }
+            }
+        }
+        (Err(SyntaxError::Malformed { what, .. }), Err(_)) => {
+            assert_eq!(*what, "/Encrypt is not a dictionary", "{at}");
+            Ok("not a dictionary")
+        }
+        (Err(e), Err(_)) => {
+            assert_eq!(
+                *e,
+                SyntaxError::Unsupported("duplicate /Encrypt key"),
+                "{at}"
+            );
+            Ok("duplicate")
+        }
+        _ => Err(format!("{at}: open {opened:?}, parse {parsed:?}")),
+    }
+}
+
 #[test]
 fn trailer_encrypt_reading_matches_the_engine_table() {
     let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
     let mut keys = BTreeSet::new();
     // The reader's answer (opened or not) for every row, for the per-row checks after the loop.
     let mut answers = BTreeMap::new();
+    let mut open_kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut opened, mut opened_without_root, mut opened_three) = (0, 0, 0);
     for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
         let cols: Vec<&str> = line.split('\t').collect();
@@ -186,6 +237,9 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         assert!(keys.insert((old, mid, new, root_name)), "{at}: twice");
         let engines = [qpdf, mutool, pdfinfo];
         let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        *open_kinds
+            .entry(open_agrees_with_parse(&data, &got, &at).unwrap_or_else(|e| panic!("{e}")))
+            .or_insert(0) += 1;
         answers.insert((old, mid, new, root_name), got.is_ok());
         if got.is_ok() {
             assert!(
@@ -255,6 +309,20 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         }
     }
     assert_eq!(keys, expected);
+    // How `open` reads the rows (#720), pinned so that a reader refusing every encrypted row
+    // fails: the shapes `ref` and `dict` where they decide are documents, the other values
+    // (`missing-ref` included, whose object is null) are not dictionaries.
+    let kinds: Vec<(&str, usize)> = open_kinds.into_iter().collect();
+    assert_eq!(
+        kinds,
+        [
+            ("direct", 206),
+            ("duplicate", 618),
+            ("not a dictionary", 1442),
+            ("object 9", 441),
+            ("plain", 192)
+        ]
+    );
     assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
     // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
     // older shape (14), and an update without /Encrypt over an older trailer without it or with

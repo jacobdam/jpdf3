@@ -53,12 +53,7 @@ static NO_DICT: Dict = Dict(Vec::new());
 
 impl<'a> EncryptedDocument<'a> {
     /// The typestate of `doc`, whose chain read selected `entry` (ADR 0022 point 5).
-    /// `fallback_id` is the first `/ID` string of the newest other trailer that has one.
-    pub(crate) fn new(
-        mut doc: XrefDocument<'a>,
-        entry: EncryptEntry,
-        fallback_id: Option<Vec<u8>>,
-    ) -> Result<Self, SyntaxError> {
+    pub(crate) fn new(mut doc: XrefDocument<'a>, entry: EncryptEntry) -> Result<Self, SyntaxError> {
         let offset = entry.offset;
         let (dict, dict_ref) = match entry.value {
             Object::Dict(d) => (mem::arc(Object::Dict(d))?, None),
@@ -86,7 +81,7 @@ impl<'a> EncryptedDocument<'a> {
             Some(id) => id,
             None => {
                 doc.note(Tolerance::IdMissing);
-                fallback_id.unwrap_or_default()
+                entry.fallback_id.unwrap_or_default()
             }
         };
         Ok(Self {

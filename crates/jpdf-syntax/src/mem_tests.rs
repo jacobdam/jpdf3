@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
 use crate::lexer::{LexBudget, Parser};
-use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
+use crate::{Limits, ObjRef, Object, Opened, SyntaxError, XrefDocument};
 
 const MEMORY: SyntaxError = SyntaxError::LimitExceeded("memory");
 
@@ -678,6 +678,39 @@ fn the_xref_stream_probe_propagates_a_refusal() {
             Err(MEMORY),
             "read {k} refused"
         );
+        assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
+    }
+}
+
+/// #720: the encrypted open (`XrefDocument::open`: the chain read, the encryption dictionary's
+/// resolve, the set of its references) passes every refused charge through as the memory
+/// limit: each gauge read refused in turn, alone, ends the open there with the memory error.
+#[test]
+fn the_encrypted_open_propagates_a_refusal() {
+    let gauge = fake();
+    let mut data = file(&[
+        b"<< /Type /Catalog >>",
+        b"<< /Filter /Standard /CF << /StdCF 3 0 R >> /O [3 0 R 1 0 R] >>",
+        b"<< /CFM /V2 >>",
+    ]);
+    let at = data
+        .windows(14)
+        .position(|w| w == b"/Root 1 0 R >>")
+        .expect("trailer");
+    // Into the trailer, after every offset `file` wrote, so they all still hold.
+    data.splice(at..at, b"/Encrypt 2 0 R /ID [<01> <02>] ".iter().copied());
+    gauge.set_room(usize::MAX);
+    let open = |data: &[u8]| match XrefDocument::open(data, &Limits::default()) {
+        Ok(Opened::Encrypted(doc)) => Ok(doc.exempt().count()),
+        Ok(Opened::Plain(_)) => Ok(0),
+        Err(e) => Err(e),
+    };
+    assert_eq!(open(&data), Ok(3));
+    let total = gauge.reads();
+    assert!(total > 20, "{total} reads");
+    for k in 0..total {
+        gauge.refuse_only(k);
+        assert_eq!(open(&data), Err(MEMORY), "read {k} refused");
         assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
     }
 }
