@@ -67,9 +67,11 @@ For every guard rule that reads a Bash command to stop a read (of a credential d
 of the sealed manifest; a "read rule"):
 
 1. **Over-read only.** If the rule blocks a command C, it blocks every command that holds C's
-   text with any text before and after it (S C T, for any S and T: a separator, a keyword, a
-   wrapper such as `!`, `noglob` or `sudo`, or any other word, so the rule finds a search tool
-   in any position), and every command that differs from C only in quoting or escaping (quotes
+   text with any text before it (S C, for any S: a separator, a keyword, a wrapper such as
+   `!`, `noglob` or `sudo`, or any other word, so the rule finds a search tool in any
+   position), every command that adds after C a separator and any text, or option words (words
+   starting with `-`, such as an exclusion), since those can't take a root away from C, and
+   every command that differs from C only in quoting or escaping (quotes
    or backslashes added or removed). A search's roots are every word after its tool, to the
    end of the command, whatever separators or quotes lie between (so
    `grep -r x crates '|' ops` and `grep -r x crates; ls ops` both block). The rule keeps no
@@ -162,9 +164,9 @@ P25, added to ops/PRINCIPLES.md:
 
 > **P25. A guard Bash rule only over-reads, stays bounded and fails closed; isolation closes reads**
 > - **Invariant:** for every guard rule that reads a Bash command to stop a read (a read
->   rule): (1) if it blocks a command, it blocks that command with any text before and after it
->   (a separator, a keyword, a wrapper or any word) and with any word requoted or a character
->   escaped; a search's roots are every word after its tool to the end of the command,
+>   rule): (1) if it blocks a command, it blocks that command with any text before it (a
+>   separator, a keyword, a wrapper or any word), with a separator and any text, or option words,
+>   after it, and with any word requoted or a character escaped; a search's roots are every word after its tool to the end of the command,
 >   whatever separators or quotes lie between; it keeps no working-directory, quote,
 >   command-structure or option-credit state that turns a block into a pass (a single plain
 >   tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
