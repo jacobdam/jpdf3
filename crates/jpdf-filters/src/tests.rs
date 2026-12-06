@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
 use jpdf_mem::Gauge;
 use jpdf_syntax::{Dict, ObjRef, Object};
 use jpdf_traits::Limits;
@@ -177,7 +179,12 @@ fn filter_entry_shapes() {
             Ok(vec![Filter::Crypt, AsciiHex]),
         ),
         (fd(names("ASCIIHexDecode Crypt")), crypt.clone()),
-        (fd(names("DCTDecode Crypt")), crypt),
+        (fd(names("DCTDecode Crypt")), crypt.clone()),
+        // Refused when read, before a later element's error.
+        (
+            fd(arr(&[name("ASCIIHexDecode"), name("Crypt"), reference()])),
+            crypt,
+        ),
     ];
     for (d, expected) in &cases {
         assert_eq!(filters(d), *expected, "{d:?}");
@@ -540,9 +547,10 @@ fn a_later_stage_has_the_per_stream_cap_too() {
     let go = |cap: usize| {
         let l = limits(cap, 1 << 30);
         let mut budget = DecodeBudget::new(&l);
-        chain(&d).and_then(|c| crate::decode(&c, input, &l, &mut budget).map(|o| o.data.len()))
+        chain(&d)
+            .and_then(|c| crate::decode(&c, input, &l, &mut budget).map(|o| o.data.into_owned()))
     };
-    assert_eq!(go(256), Ok(256));
+    assert_eq!(go(256), Ok(vec![b'x'; 256]));
     assert_eq!(
         go(255),
         Err(FilterError::LimitExceeded("decoded bytes per stream"))
@@ -609,12 +617,14 @@ fn a_malformed_stage_keeps_the_charges_before_it() -> Result<(), FilterError> {
     Ok(())
 }
 
-/// A gauge whose counted bytes are always past the soft cap, so every charge is refused.
+/// A gauge whose counted bytes are always past the soft cap, so every charge is refused. It
+/// counts its reads, so a test sees whether an allocation was attempted.
 #[derive(Debug)]
-struct Full;
+struct Full(AtomicUsize);
 
 impl Gauge for Full {
     fn counted(&self) -> usize {
+        self.0.fetch_add(1, SeqCst);
         usize::MAX
     }
 
@@ -625,7 +635,7 @@ impl Gauge for Full {
 
 #[test]
 fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
-    static FULL: Full = Full;
+    static FULL: Full = Full(AtomicUsize::new(0));
     assert!(crate::mem::meter().install(&FULL).is_ok());
     let d = dict(vec![("Filter", name("ASCIIHexDecode"))]);
     // Over the cap: refused before any allocation (the gauge refuses every one) or charge.
@@ -637,10 +647,19 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
         Err(FilterError::LimitExceeded("decoded bytes per stream"))
     );
     assert_eq!(budget.remaining(), 100);
+    assert_eq!(
+        FULL.0.load(SeqCst),
+        0,
+        "no allocation attempted over the cap"
+    );
     let l = limits(100, 100);
     let mut budget = DecodeBudget::new(&l);
     let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &l, &mut budget).map(|_| ()));
     assert_eq!(out, Err(FilterError::LimitExceeded("memory")));
+    assert!(
+        FULL.0.load(SeqCst) > 0,
+        "the refused allocation read the gauge"
+    );
     assert_eq!(budget.remaining(), 98);
     // No stage, no allocation: the raw bytes still pass.
     let empty = crate::decode(&Chain::empty(), b"x", &l, &mut budget);

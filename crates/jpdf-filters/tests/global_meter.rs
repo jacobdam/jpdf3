@@ -37,7 +37,10 @@ fn the_process_gauge_bounds_the_public_api() {
         Object::Name(b"ASCIIHexDecode".to_vec()),
     )]);
     let c = chain(&d).expect("a valid chain");
-    let l = Limits::default();
+    let l = Limits {
+        max_decoded_bytes_per_document: 1000,
+        ..Limits::default()
+    };
     for (room, want) in [
         (2, Ok(b"AB".to_vec())),
         (1, Err(FilterError::LimitExceeded("memory"))),
@@ -46,10 +49,6 @@ fn the_process_gauge_bounds_the_public_api() {
         let mut budget = DecodeBudget::new(&l);
         let got = decode(&c, b"4142>", &l, &mut budget).map(|o| o.data.into_owned());
         assert_eq!(got, want, "room {room}");
-        assert_eq!(
-            budget.remaining(),
-            l.max_decoded_bytes_per_document - 2,
-            "room {room}"
-        );
+        assert_eq!(budget.remaining(), 998, "room {room}");
     }
 }

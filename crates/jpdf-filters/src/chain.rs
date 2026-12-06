@@ -137,7 +137,7 @@ impl<'d> Chain<'d> {
 ///   empty array is no filter). More than [`MAX_FILTERS`]: `LimitExceeded`. A reference, as the
 ///   value or as an element: `Unsupported` (the caller has no resolver here yet). Any other
 ///   value or element, or a name that is not a standard filter's full name: `Malformed`.
-///   `Crypt` anywhere but first (§7.4.10): `Malformed`.
+///   `Crypt` anywhere but first (§7.4.10): `Malformed`, as soon as it is read.
 /// - `/DecodeParms` is read only when there is a filter. Absent or null: every filter has its
 ///   defaults. A dictionary: the parameters of the only filter; with two or more filters,
 ///   `Malformed`. An array, only when `/Filter` is an array (Table 5: a single filter name takes
@@ -153,6 +153,10 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
     let mut chain = Chain::empty();
     let mut add = |name: &Object| match name {
         Object::Name(n) => match Filter::from_name(n) {
+            // Checked as the name is read, so an error in a later element can't hide it.
+            Some(Filter::Crypt) if chain.len > 0 => {
+                Err(malformed("Crypt is not the first filter", 0))
+            }
             Some(filter) => chain.push(Stage {
                 filter,
                 parms: None,
@@ -174,14 +178,6 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
             }
         }
         Some(name) => add(name)?,
-    }
-    if chain
-        .stages()
-        .iter()
-        .skip(1)
-        .any(|s| s.filter == Filter::Crypt)
-    {
-        return Err(malformed("Crypt is not the first filter", 0));
     }
     if chain.len == 0 {
         return Ok(chain);
