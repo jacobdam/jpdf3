@@ -60,3 +60,4 @@ ops/adr/README.md.
 | ADR | Kind | Path |
 |---|---|---|
 | 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [ops/adr/0029-decisions-are-filed-by-kind.md](../../ops/adr/0029-decisions-are-filed-by-kind.md) |
+| 0034 | process; also product: its lints and sweep read and fix the product's descriptive docs (PLAN.md, `specs/`) | [ops/adr/0034-one-home-per-rule-and-a-bounded-consistency-sweep.md](../../ops/adr/0034-one-home-per-rule-and-a-bounded-consistency-sweep.md) |
