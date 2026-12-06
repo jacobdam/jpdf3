@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Limits;
+use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
@@ -54,11 +55,72 @@ pub struct XrefDocument<'a> {
     cache: RefCell<BTreeMap<ObjRef, Arc<Object>>>,
     /// Sum of [`retained_cost`] over `cache`.
     retained: Cell<u64>,
+    /// The handler an encrypted document was given ([`EncryptedDocument::attach`]): every
+    /// object this document parses goes through it before it is cached (ADR 0022 point 7).
+    decryptor: Option<Box<dyn Decryptor + 'a>>,
+}
+
+/// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
+/// nothing but its encryption dictionary until a handler is attached (ADR 0022 Enforcement 1).
+#[derive(Debug)]
+pub enum Opened<'a> {
+    Plain(XrefDocument<'a>),
+    Encrypted(EncryptedDocument<'a>),
+}
+
+/// The `/Encrypt` entry the chain read selected (ADR 0022 point 5), with what
+/// [`EncryptedDocument`] needs from its trailer.
+#[derive(Debug)]
+pub(crate) struct EncryptEntry {
+    /// The entry's value, moved out of its trailer: not null, and the trailer's only `/Encrypt`
+    /// key.
+    pub(crate) value: Object,
+    /// Where that trailer's section starts, for the errors about the value.
+    pub(crate) offset: usize,
+    /// Whether that trailer is the newest of the chain.
+    pub(crate) newest: bool,
+    /// The first `/ID` string of that trailer, if it has one.
+    pub(crate) id: Option<Vec<u8>>,
+}
+
+/// How far [`XrefDocument::read`] goes once it finds an `/Encrypt` value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Refuse at once, as `parse` always has (`Unsupported("encrypted documents")`).
+    Refuse,
+    /// Read the rest of the chain and return the entry ([`XrefDocument::open`]).
+    Select,
 }
 
 impl<'a> XrefDocument<'a> {
-    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`.
+    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`. An
+    /// encrypted document is `Unsupported("encrypted documents")`, as soon as the trailer that
+    /// selects its `/Encrypt` has been read: [`XrefDocument::open`] is the reader that returns
+    /// it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
+        Self::read(data, limits, Mode::Refuse).map(|(doc, _, _)| doc)
+    }
+
+    /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
+    /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
+    /// 5 (specs/core/security-handler.md, Encrypted open).
+    pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
+        match Self::read(data, limits, Mode::Select)? {
+            (doc, None, _) => Ok(Opened::Plain(doc)),
+            (doc, Some(entry), fallback_id) => {
+                EncryptedDocument::new(doc, entry, fallback_id).map(Opened::Encrypted)
+            }
+        }
+    }
+
+    /// The chain read of `parse` and `open`. With `Mode::Select`, also the selected `/Encrypt`
+    /// entry, and the first `/ID` string of the newest trailer other than that entry's that has
+    /// one.
+    fn read(
+        data: &'a [u8],
+        limits: &Limits,
+        mode: Mode,
+    ) -> Result<(Self, Option<EncryptEntry>, Option<Vec<u8>>), SyntaxError> {
         if data.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
@@ -80,6 +142,10 @@ impl<'a> XrefDocument<'a> {
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
         // first section is read.
         let mut newest_root_is_one_ref: Option<bool> = None;
+        // `Mode::Select`: the selected `/Encrypt` entry, and the newest other trailer's first
+        // `/ID` string.
+        let mut selected: Option<EncryptEntry> = None;
+        let mut fallback_id: Option<Vec<u8>> = None;
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
@@ -92,7 +158,7 @@ impl<'a> XrefDocument<'a> {
             if overlaps(&spans, offset, None) {
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            let (section_trailer, end) = parse_section(
+            let (mut section_trailer, end) = parse_section(
                 data,
                 offset,
                 limits,
@@ -125,14 +191,47 @@ impl<'a> XrefDocument<'a> {
                     (Some((_, Object::Ref(_))), None)
                 )
             });
-            if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
+            // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
+            // looked at, and only their entries and `/ID` are read.
+            let mut selects_here = false;
+            if selected.is_none()
+                && !encrypt_decided
+                && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt")
+            {
+                let keys = section_trailer
+                    .0
+                    .iter()
+                    .filter(|(k, _)| k == b"Encrypt")
+                    .count();
                 if section_trailer.get(b"Encrypt").is_some() {
-                    return Err(SyntaxError::Unsupported("encrypted documents"));
+                    if mode == Mode::Refuse {
+                        return Err(SyntaxError::Unsupported("encrypted documents"));
+                    }
+                    if keys > 1 {
+                        // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
+                        return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
+                    }
+                    selects_here = true;
+                } else {
+                    encrypt_decided = root_ok;
                 }
-                encrypt_decided = root_ok;
             } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
                 // Without the lone null's reading, this older value would have been refused.
                 seen = seen.with(Tolerance::EncryptNullOverOlder);
+            }
+            if mode == Mode::Select {
+                let id = take_first_id(&mut section_trailer);
+                if selects_here {
+                    let value = take_value(&mut section_trailer, b"Encrypt");
+                    selected = Some(EncryptEntry {
+                        value,
+                        offset,
+                        newest: trailer.newest,
+                        id,
+                    });
+                } else if fallback_id.is_none() {
+                    fallback_id = id;
+                }
             }
             if section_trailer.get(b"XRefStm").is_some() {
                 seen = seen.with(Tolerance::XRefStmIgnored);
@@ -188,7 +287,7 @@ impl<'a> XrefDocument<'a> {
         {
             seen = seen.with(Tolerance::SizeTooSmall);
         }
-        Ok(Self {
+        let doc = Self {
             data,
             limits: limits.clone(),
             entries,
@@ -198,7 +297,23 @@ impl<'a> XrefDocument<'a> {
             spans: RefCell::new(spans),
             cache: RefCell::new(BTreeMap::new()),
             retained: Cell::new(0),
-        })
+            decryptor: None,
+        };
+        Ok((doc, selected, fallback_id))
+    }
+
+    /// Adds `kind` to the kinds the open applied (the encrypted open's, ADR 0022 point 5).
+    pub(crate) fn note(&mut self, kind: Tolerance) {
+        self.tolerances = self.tolerances.with(kind);
+    }
+
+    /// Makes every later parse go through `decryptor`. The cache is emptied, so an object
+    /// resolved before (the encryption dictionary and what it references, read undecrypted)
+    /// is parsed again and given to it too; the byte spans stay, since the objects are the same.
+    pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor + 'a>) {
+        self.cache.get_mut().clear();
+        self.retained.set(0);
+        self.decryptor = Some(decryptor);
     }
 
     /// The trailer entries the engine uses (`/Root` as a reference, `/Size` as an integer), each
@@ -280,9 +395,13 @@ impl<'a> XrefDocument<'a> {
             self.budget.note(Tolerance::OffsetBeforeToken);
         }
         // `endobj` (or `stream`) is not required: the value is all we need.
-        let value = p.parse_object()?;
+        let mut value = p.parse_object()?;
         let end = p.lexer.pos();
         self.check_no_overlap(offset, Some(end))?;
+        // ADR 0022 point 7: the handler decides what in it is decrypted, and decrypts it.
+        if let Some(decryptor) = &self.decryptor {
+            decryptor.decrypt_object(r, &mut value)?;
+        }
         // A refused charge leaves the document as it was (specs/core/syntax-memory.md item 5):
         // the `Arc` comes before the span, and a span this resolve added is taken back if the
         // cache entry is refused, so a failed resolve makes no other object overlap.
@@ -460,6 +579,32 @@ impl TrailerParts {
             mem::push(&mut kept, entry)?;
         }
         Ok(Dict(kept))
+    }
+}
+
+/// Moves out the value of `key`'s first entry (null in its place), or null with no entry: the
+/// value `Dict::get` reads, when it reads one.
+fn take_value(trailer: &mut Dict, key: &[u8]) -> Object {
+    trailer
+        .0
+        .iter_mut()
+        .find(|(k, _)| k == key)
+        .map_or(Object::Null, |(_, v)| std::mem::replace(v, Object::Null))
+}
+
+/// Moves out the first element of the trailer's `/ID` (§14.4) when `Dict::get` reads an array
+/// whose first element is a string; anything else is no `/ID` (ADR 0022 point 5).
+fn take_first_id(trailer: &mut Dict) -> Option<Vec<u8>> {
+    match trailer.get(b"ID") {
+        Some(Object::Array(items)) if matches!(items.first(), Some(Object::String(_))) => {}
+        _ => return None,
+    }
+    match take_value(trailer, b"ID") {
+        Object::Array(items) => match items.into_iter().next() {
+            Some(Object::String(id)) => Some(id),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
