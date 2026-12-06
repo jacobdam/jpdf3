@@ -160,11 +160,13 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
      ends exactly at the archive's end; none is an error, and more than one (a fake record in a
      real one's comment) is an error. Then: a zip64 locator signature in the 20 bytes before it
      is an error; both disk numbers must be 0; the two entry counts must agree; `0xFFFF` entries
-     or a `0xFFFFFFFF` directory size or offset (zip64 sentinels) is an error, so at most 65 534
-     entries; the central directory is at most 2 MiB and must end exactly at the record
-     (`cd_offset + cd_size`, checked).
+     or a `0xFFFFFFFF` directory size or offset (zip64 sentinels) is an error, so the field
+     admits at most 65 534 entries; the central directory is at most 2 MiB and must end exactly
+     at the record (`cd_offset + cd_size`, checked). An entry takes at least 46 bytes, so the
+     2 MiB cap holds at most 45 590 entries.
    - **Central directory** (`cd_in_tail` gives it from the tail when the tail holds it, else
-     the caller reads `cd_size` bytes at `cd_offset`; `parse_central_directory`): exactly
+     the caller reads `cd_size` bytes at `cd_offset`; `parse_central_directory`, which checks
+     the 2 MiB cap again for an `Eocd` the caller built): exactly
      `cd_size` bytes holding exactly the stated number of entries, each with its signature, a
      start disk of 0, no `0xFFFFFFFF` size or offset, its fixed part, name, extra field and
      comment inside the directory, and no byte after the last. Every entry, skipped or not, must
@@ -173,18 +175,23 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
      takes and whose two sizes differ is an error (a skipped one is not checked: a ZipCrypto
      stored entry has `csize = size + 12`).
    - **Skips**, each counted once under the first reason in this order (the source's header
-     line will show the counts): a directory (name ending `/`); encrypted (general-purpose bit
-     0, 6 or 13); a data descriptor (bit 3); a method other than 0 and 8; a name the row form
+     line will show the counts): a directory (raw name bytes ending `/`, whatever their
+     encoding); encrypted (general-purpose bit 0, 6 or 13); a data descriptor (bit 3); any other
+     flag but bits 1, 2 and 11 (bit 5, patched data, say: APPNOTE 4.4.4); a method other than 0
+     and 8; a name the row form
      refuses (item 2: not UTF-8, not 1 to 255 bytes of printable ASCII, `;`, `#`, a leading
      `/`, a `..` segment); an empty file (size 0, stored or deflated: a row needs `size ≥ 1`).
-     Other flags (bits 1, 2 and 11 in GovDocs1 and SafeDocs) are allowed.
+     Bits 1 and 2 (deflate's compression option) and 11 (UTF-8 names), the ones GovDocs1 and
+     SafeDocs set, are allowed.
    - **Local header** (`member`): the caller reads `local_header_len` = 30 + the name's length
-     at the entry's offset (the extra field's length is read from the header, its bytes never:
-     about 70 bytes a member, not up to 131 100). The signature, flags, method, CRC-32, both
+     at the entry's offset (the extra field's length is read from the header, its bytes are
+     never read). The signature, flags, method, CRC-32, both
      sizes and the name must match the central directory (no data descriptor, so the local
      values are real). `data` = offset + 30 + name length + local extra length, checked, and
      `data + csize ≤ cd_offset`; an empty compressed stream (`csize` 0) is an error, since a row
-     needs `csize ≥ 1`. The result is the row's `#zip=` fragment (item 2).
+     needs `csize ≥ 1`. The result holds the fields of the row's `#zip=` fragment (item 2), but
+     the reader doesn't apply item 2's size bounds (`size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB):
+     the caller (#940) applies them before it fetches a member or writes a row.
    Checked by hand on 2026-12-06 against GovDocs1 `001.zip` (977 entries: 976 members, 1
    directory skipped, 284 `.pdf`, as ADR 0023's table says) and SafeDocs `0000.zip` (1 000
    members): the range given for `001/001024.pdf` inflated to its 339 738 bytes, `%PDF-1.5`.
@@ -234,9 +241,10 @@ input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, ab
 32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤
 16 MiB + 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB;
 `ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
-zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB and
-65 534 entries, a local header read of 30 bytes + a name of at most 65 535; every offset and
-length is `u64` with checked arithmetic, and every read is a `get` (none can panic). No
+zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so
+at most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a
+name of at most 65 535; every offset and length is `u64` with checked arithmetic, and every
+read is a `get` (none can panic). No
 panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
@@ -264,10 +272,12 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   allocate more than the slices it is given plus the member list, or name a range outside the
   bytes before the central directory; an archive it can't read without guessing (several end
   records, zip64, multi-disk, a short tail, entries that disagree) is refused, never repaired.
-  Self-check: 30 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
-  the candidate count, the locator, each disk number, the counts, each sentinel, the size cap,
-  the end-at-record check, the tail length, the entry bounds, each skip flag, each local field,
-  the extra length in `data`, the empty stream, the empty-file skip) each fail a test.
+  Self-check: 38 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one:
+  the candidate count, the locator, each disk number, the counts, each sentinel, the size cap
+  in both functions, the end-at-record check, the tail length, the entry bounds, each skip,
+  the allowed flags, the raw-name directory test, each local field, the extra length in
+  `data`, the empty stream, each of the four signatures, a locator or directory at the tail's
+  first byte) each fail a test.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
 - **CONSTITUTION 8–11:** no third-party crate of its own: `std` plus the workspace's
@@ -347,22 +357,28 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
 - CLI parsing: usage errors (exit 2), unknown tier.
-- zip reader (`zip_tests.rs`, archives written byte by byte in the test): an archive read end to
-  end (members' bytes found from the ranges, the local extra field skipped, the central one
-  not counted); the tail one byte short, one byte long, or not the full 65 577 of a longer
-  archive; a central directory inside and outside the tail of a 70 000-byte-prefix archive,
-  with a 65 535-byte comment; the record one byte short of or past the end, an empty input; a
-  fake record in the comment (error) and its near misses (a comment length one too long, a bare
-  signature); a locator signature 20 bytes before the record (error) and 21 (accepted); each
-  record field (each disk number, the counts, each sentinel, the directory one byte longer or
-  shorter, the offset one lower) and `0xFFFE` entries accepted; a directory of exactly 2 MiB
-  accepted and 2 MiB + 1 refused; the wrong slice length, more and fewer entries than stated,
-  an entry cut in its fixed part, name or comment, a bad signature; each entry sentinel, a start
-  disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry
-  (`csize = size + 12`) and a data-descriptor one with two sizes skipped, not refused; a
-  member ending exactly at the directory accepted and one byte past refused (by offset and by `csize`); every skip reason with its precedence
-  (a directory that is encrypted, an encrypted entry with a data descriptor), methods 1, 9 and
-  12, eight refused names, empty stored and deflated files, a 255-byte name, a 1-byte file and
-  allowed flags kept; each local field that must
-  match, a header cut in its fixed part or its name, a local extra field pushing the data past
-  the directory (by one byte, and `0xFFFF`), the read length, an empty compressed stream.
+- zip reader (`zip_tests.rs`; archives written byte by byte in the test, signatures as literal
+  bytes, not the reader's constants): an archive written by Python's `zipfile` (a stored, a
+  deflated member and a directory, as hex); a built archive read end to end (members' bytes
+  found from the ranges, the local extra field skipped, the central one not counted); the
+  tail one byte short or long of a small archive, and 65 576, 65 577 and 65 578 bytes of a
+  long one; a central directory inside and outside the tail, and starting at the tail's first
+  byte and one byte before it; the record one byte short of or past the end, an empty input;
+  a fake record in the comment (error) and its near misses (a comment length one too long, a
+  bare signature); a locator signature 20 bytes before the record (error) and 21 (accepted),
+  and at the tail's first byte under a 65 535-byte comment (error); each record field (each
+  disk number, the counts, each sentinel, the directory one byte longer or shorter, the offset
+  one lower) and `0xFFFE` in the count fields accepted by `find_eocd`; a directory of exactly
+  2 MiB accepted and 2 MiB + 1 refused, also through a caller-made `Eocd`; the wrong slice
+  length, more and fewer entries than stated, an entry cut in its fixed part, name or comment,
+  a bad signature; each entry sentinel, a start disk of 1, a usable stored entry with two
+  sizes, and a ZipCrypto stored entry (`csize = size + 12`) and a data-descriptor one with two
+  sizes skipped, not refused; a member ending exactly at the directory accepted and one byte
+  past refused (by offset and by `csize`), and a skipped directory entry one byte past refused;
+  every skip reason with its precedence (a directory that is encrypted, an encrypted entry
+  with a data descriptor), a legacy-encoded directory name, flag bits 4, 5, 12 and 15, methods
+  1, 9 and 12, eight refused names, empty stored and deflated files, a 255-byte name, a 1-byte
+  file and allowed flags kept; each local field that must match, a header cut in its fixed part
+  or its name, a 65 535-byte local extra field ending exactly at the directory and one byte
+  past it, a local extra field pushing the data past the directory (by one byte, and
+  `0xFFFF`), the read length, an empty compressed stream.

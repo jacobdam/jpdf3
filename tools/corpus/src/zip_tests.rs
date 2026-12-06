@@ -107,7 +107,7 @@ fn build(prefix: usize, members: &[M], comment: &[u8]) -> Built {
     let mut headers = Vec::new();
     for x in members {
         headers.push(b.len());
-        p32(&mut b, LOCAL_SIG);
+        b.extend_from_slice(b"PK\x03\x04");
         p16(&mut b, 20);
         p16(&mut b, x.flags);
         p16(&mut b, x.method);
@@ -123,7 +123,7 @@ fn build(prefix: usize, members: &[M], comment: &[u8]) -> Built {
     }
     let cd_offset = b.len();
     for (x, h) in members.iter().zip(&headers) {
-        p32(&mut b, CD_SIG);
+        b.extend_from_slice(b"PK\x01\x02");
         p16(&mut b, 0x031e); // made by
         p16(&mut b, 20);
         p16(&mut b, x.flags);
@@ -144,7 +144,7 @@ fn build(prefix: usize, members: &[M], comment: &[u8]) -> Built {
         b.extend_from_slice(&x.comment);
     }
     let record = b.len();
-    p32(&mut b, EOCD_SIG);
+    b.extend_from_slice(b"PK\x05\x06");
     p32(&mut b, 0); // disk numbers
     p16(&mut b, n16(members.len()));
     p16(&mut b, n16(members.len()));
@@ -261,7 +261,7 @@ fn record_must_end_exactly_at_the_archive_end() {
 fn a_second_candidate_in_the_comment_is_an_error() {
     // The comment holds a fake record whose own (empty) comment also ends at the end.
     let mut fake = Vec::new();
-    p32(&mut fake, EOCD_SIG);
+    fake.extend_from_slice(b"PK\x05\x06");
     fake.extend_from_slice(&[0; 16]);
     p16(&mut fake, 0);
     let z = build(0, &two(), &fake);
@@ -283,7 +283,7 @@ fn zip64_locator_right_before_the_record_is_an_error() {
     // signature in its last 20 bytes, then one byte earlier (a near miss).
     let mut ms = two();
     let mut c = Vec::new();
-    p32(&mut c, ZIP64_LOCATOR_SIG);
+    c.extend_from_slice(b"PK\x06\x07");
     c.extend_from_slice(&[0; 16]);
     ms[1].comment = c.clone();
     err(build(0, &ms, b"").eocd(), "zip64");
@@ -484,6 +484,11 @@ fn skipped_entries_are_counted_by_first_reason() {
         ms.push(x);
     };
     add_m(b"dir/", 0, 0); // directory
+    add_m(b"caf\x82/", 0, 0); // directory: a legacy-encoded name (S1.4)
+    add_m(b"p5.pdf", 8, 1 << 5); // flags: patched data (S1.3)
+    add_m(b"p4.pdf", 8, 1 << 4); // flags: bit 4
+    add_m(b"p15.pdf", 8, 1 << 15); // flags: bit 15
+    add_m(b"p12.pdf", 0, 1 << 12 | 1 << 11); // flags: bit 12 next to an allowed one
     add_m(b"dir2/", 0, 1); // directory first, though encrypted
     add_m(b"e1.pdf", 0, 1); // encrypted, bit 0
     add_m(b"e6.pdf", 0, 1 << 6); // bit 6
@@ -528,9 +533,10 @@ fn skipped_entries_are_counted_by_first_reason() {
     assert_eq!(
         dir.skipped,
         Skips {
-            directory: 2,
+            directory: 3,
             encrypted: 5,
             data_descriptor: 2,
+            flags: 4,
             method: 3,
             name: 8,
             empty: 2,
@@ -544,7 +550,7 @@ fn skipped_entries_are_counted_by_first_reason() {
 fn local_header_must_match_the_directory() {
     // Each patch is applied to the second member's local header (offset in the header).
     let cases: [(usize, u32, bool, &str); 8] = [
-        (0, 0x0403_4b51, true, "bad signature"),
+        (0, u32::from_le_bytes(*b"PK\x03\x05"), true, "bad signature"),
         (6, 0, false, "flags or method differ"),
         (8, 0, false, "flags or method differ"),
         (14, 0, true, "CRC-32 or sizes differ"),
@@ -618,4 +624,175 @@ fn empty_compressed_stream_is_an_error() {
         member(&z.bytes[h..], &dir.members[0], &e),
         "empty compressed stream",
     );
+}
+
+/// A zip written by Python's `zipfile` (3.14, 2026-12-06): `a/one.pdf` stored (16 bytes),
+/// `b.pdf` deflated (15 of 50 bytes), `dir/`. An independent writer, so a reader with wrong
+/// signatures or field offsets fails here even if the builder above shares the mistake.
+const PYTHON_ZIP: [&str; 7] = [
+    "504b03041400000000000000210021a3af9b100000001000000009000000612f6f6e652e706466255044462d312e3020",
+    "73746f7265640a504b0304140000000800000021005035634d0f0000003200000005000000622e706466530d7071d335",
+    "d43350a82012700100504b030414000000000000002100000000000000000000000000040000006469722f504b010214",
+    "031400000000000000210021a3af9b1000000010000000090000000000000000000000800100000000612f6f6e652e70",
+    "6466504b01021403140000000800000021005035634d0f00000032000000050000000000000000000000800137000000",
+    "622e706466504b0102140314000000000000002100000000000000000000000000040000000000000000000000800169",
+    "0000006469722f504b050600000000030003009c0000008b0000000000",
+];
+
+#[test]
+fn reads_an_archive_from_another_writer() {
+    let hex: String = PYTHON_ZIP.concat();
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..add(i, 2)], 16).unwrap())
+        .collect();
+    assert_eq!(bytes.len(), 317);
+    let e = find_eocd(&bytes, 317).unwrap();
+    assert_eq!(
+        e,
+        Eocd {
+            entries: 3,
+            cd_offset: 139,
+            cd_size: 156
+        }
+    );
+    let dir = parse_central_directory(cd_in_tail(&bytes, 317, &e).unwrap(), &e).unwrap();
+    assert_eq!(
+        dir.skipped,
+        Skips {
+            directory: 1,
+            ..Skips::default()
+        }
+    );
+    let got: Vec<_> = dir
+        .members
+        .iter()
+        .map(|x| {
+            let h = usize::try_from(x.header_offset).unwrap();
+            let len = usize::try_from(local_header_len(x)).unwrap();
+            let mm = member(&bytes[h..add(h, len)], x, &e).unwrap();
+            (
+                x.name.as_str(),
+                x.crc32,
+                x.size,
+                mm.data,
+                mm.csize,
+                mm.method,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("a/one.pdf", 0x9baf_a321, 16, 39, 16, Method::Stored),
+            ("b.pdf", 0x4d63_3550, 50, 90, 15, Method::Deflate),
+        ]
+    );
+    assert_eq!(&bytes[39..55], b"%PDF-1.0 stored\n");
+}
+
+/// An archive longer than the tail, with an end-record comment of `comment` bytes.
+fn long(comment: usize) -> Built {
+    build(70_000, &two(), &vec![b'c'; comment])
+}
+
+#[test]
+fn long_archive_tail_boundaries() {
+    let z = long(0);
+    let n = z.bytes.len();
+    for (take, ok) in [(65_576usize, false), (65_577, true), (65_578, false)] {
+        let r = find_eocd(&z.bytes[sub(n, take)..], z.len());
+        assert_eq!(r.is_ok(), ok, "{take}: {r:?}");
+    }
+    // The longest comment puts the record 20 bytes into the tail, so a locator there starts
+    // at the tail's first byte (S1.6).
+    let mut ms = two();
+    let mut c = b"PK\x06\x07".to_vec();
+    c.extend_from_slice(&[0; 16]);
+    ms[1].comment = c;
+    let z = build(70_000, &ms, &[b'c'; 65_535]);
+    assert_eq!(&z.tail()[..4], b"PK\x06\x07");
+    err(z.eocd(), "zip64");
+}
+
+#[test]
+fn directory_at_the_first_tail_byte_is_in_the_tail() {
+    // cd_size of two() and an end comment that puts the directory exactly at the tail's
+    // start (65 577 - 22 - cd_size), then one byte earlier (S1.7).
+    let cd_size = sub(
+        build(0, &two(), b"").record,
+        build(0, &two(), b"").cd_offset,
+    );
+    let c = sub(sub(65_577, 22), cd_size);
+    let z = build(10, &two(), &vec![b'c'; c]);
+    assert_eq!(sub(z.bytes.len(), z.cd_offset), 65_577);
+    let e = z.eocd().unwrap();
+    assert_eq!(cd_in_tail(z.tail(), z.len(), &e), Some(z.cd()));
+    let z = build(10, &two(), &vec![b'c'; add(c, 1)]);
+    let e = z.eocd().unwrap();
+    assert_eq!(cd_in_tail(z.tail(), z.len(), &e), None);
+}
+
+#[test]
+fn skipped_entries_must_end_before_the_central_directory() {
+    // A directory entry (skipped) last: its local header and name end exactly at the
+    // directory. Moving its offset one byte forward is an error, not a skip (S1.8).
+    let mut ms = two();
+    ms.push(m("dir/", b""));
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    assert_eq!(dir.skipped.directory, 1);
+    let mut cd = z.cd().to_vec();
+    let third = add(
+        add(CD_ENTRY_LEN, ms[0].name.len()),
+        add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
+    );
+    put32(&mut cd, add(third, 42), n32(add(z.headers[2], 1)));
+    err(
+        parse_central_directory(&cd, &e),
+        "entry 2: member runs past",
+    );
+}
+
+#[test]
+fn longest_local_extra_field_that_fits() {
+    // A 65 535-byte local extra field whose data ends exactly at the directory, then the same
+    // header with one byte less room (S1.9).
+    let mut ms = two();
+    ms[1].local_extra = 65_535;
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    let entry = &dir.members[1];
+    let h = z.headers[1];
+    let header = &z.bytes[h..add(h, usize::try_from(local_header_len(entry)).unwrap())];
+    let mm = member(header, entry, &e).unwrap();
+    assert_eq!(mm.data.checked_add(mm.csize), Some(e.cd_offset));
+    let tight = Eocd {
+        cd_offset: e.cd_offset.checked_sub(1).unwrap(),
+        ..e
+    };
+    err(
+        member(header, entry, &tight),
+        "runs past the central directory",
+    );
+}
+
+#[test]
+fn caller_made_record_is_checked_against_the_cap() {
+    // parse_central_directory checks the size cap itself, not only find_eocd (S1.1).
+    let cd = vec![
+        0u8;
+        usize::try_from(MAX_CD_BYTES)
+            .unwrap()
+            .checked_add(1)
+            .unwrap()
+    ];
+    let e = Eocd {
+        entries: 1,
+        cd_offset: 0,
+        cd_size: MAX_CD_BYTES.checked_add(1).unwrap(),
+    };
+    err(parse_central_directory(&cd, &e), "over 2097152");
 }

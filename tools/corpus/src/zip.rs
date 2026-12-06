@@ -36,6 +36,10 @@ pub const MAX_CD_BYTES: u64 = 2 << 20;
 const FLAGS_ENCRYPTED: u16 = 1 | 1 << 6 | 1 << 13;
 /// General-purpose flag bit 3: sizes and CRC-32 follow the data in a data descriptor.
 const FLAG_DATA_DESCRIPTOR: u16 = 1 << 3;
+/// General-purpose flags a usable member may carry: bits 1 and 2 (deflate's compression
+/// option) and bit 11 (UTF-8 names). Any other bit (4, 5 patched data, 7 to 10, 12, 14, 15)
+/// is a skip, never guessed at (APPNOTE 4.4.4).
+const FLAGS_ALLOWED: u16 = 1 << 1 | 1 << 2 | 1 << 11;
 
 /// Where an archive's central directory lies (from its end-of-central-directory record).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +78,8 @@ pub struct Skips {
     pub encrypted: usize,
     /// General-purpose bit 3 set.
     pub data_descriptor: usize,
+    /// Any other general-purpose bit outside `FLAGS_ALLOWED` (bit 5, patched data, say).
+    pub flags: usize,
     /// A compression method other than 0 or 8.
     pub method: usize,
     /// A name the manifest row form refuses (specs/tooling/corpus.md item 2).
@@ -213,6 +219,13 @@ pub fn cd_in_tail<'a>(tail: &'a [u8], archive_len: u64, eocd: &Eocd) -> Option<&
 /// [`member`] checks). Zip64 sentinels and a non-zero start disk are errors, as is a usable
 /// (not skipped) stored entry whose two sizes differ.
 pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, String> {
+    // `find_eocd` checked this already; a caller-made `Eocd` is checked again here.
+    if eocd.cd_size > MAX_CD_BYTES {
+        return Err(format!(
+            "central directory is {} bytes, over {MAX_CD_BYTES}",
+            eocd.cd_size
+        ));
+    }
     if wide(cd.len())? != eocd.cd_size {
         return Err(format!(
             "central directory is {} bytes, expected {}",
@@ -263,12 +276,16 @@ pub fn parse_central_directory(cd: &[u8], eocd: &Eocd) -> Result<Directory, Stri
         at = next;
         let name = std::str::from_utf8(raw_name).ok();
         let skips = &mut dir.skipped;
-        let counter = if name.is_some_and(|s| s.ends_with('/')) {
+        // The directory test reads the raw bytes, so a legacy-encoded name ending in `/` is a
+        // directory too.
+        let counter = if raw_name.ends_with(b"/") {
             Some(&mut skips.directory)
         } else if flags & FLAGS_ENCRYPTED != 0 {
             Some(&mut skips.encrypted)
         } else if flags & FLAG_DATA_DESCRIPTOR != 0 {
             Some(&mut skips.data_descriptor)
+        } else if flags & !FLAGS_ALLOWED != 0 {
+            Some(&mut skips.flags)
         } else if method != 0 && method != 8 {
             Some(&mut skips.method)
         } else if name.is_none_or(|s| check_member_name(s).is_err()) {
