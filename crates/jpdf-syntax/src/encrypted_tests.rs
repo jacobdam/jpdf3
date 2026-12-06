@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::error::malformed;
+use crate::xref::retained_cost;
 use crate::{
     Decryptor, Dict, EncryptedDocument, LOCKED, Limits, ObjRef, Object, Opened, Recovery,
     SyntaxError, Tolerance, Tolerances, XrefDocument,
@@ -95,6 +96,13 @@ fn parsed(body: &str) -> Object {
     let (data, _) = file(&[body], &["/Size 2"]);
     let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
     Arc::unwrap_or_clone(doc.resolve(obj(1)).expect("resolves"))
+}
+
+/// The cache's cost of `body` as parsed (no clone, which would shrink its buffers).
+fn parsed_cost(body: &str) -> u64 {
+    let (data, _) = file(&[body], &["/Size 2"]);
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+    retained_cost(&doc.resolve(obj(1)).expect("resolves"))
 }
 
 /// ADR 0022 Enforcement 1: the encryption dictionary and the objects referenced in it resolve,
@@ -379,16 +387,25 @@ fn encrypt_comes_from_the_newest_trailer() {
 /// S1.2: the dictionary, the `/ID` string and the exempt set are charged to
 /// `max_retained_bytes_per_document` while the document is locked: the exact cost opens, one
 /// byte less is the limit, whether or not the cache holds the dictionary; a direct dictionary
-/// is charged too.
+/// is charged too. Each term is pinned (R2.1): the dictionary's cache cost (charged once, by
+/// the cache or the open), 32 bytes for a 2-byte `/ID` string (glibc's least chunk), and 64
+/// per exempt entry.
 #[test]
 fn the_locked_documents_data_is_retained_bytes() {
-    for trailer in [
-        format!("{ID} /Encrypt 4 0 R"),
-        format!("{ID} /Encrypt << /Filter /Standard /CF << /StdCF 5 0 R >> >>"),
+    let direct = "<< /Filter /Standard /CF << /StdCF 5 0 R >> >>";
+    for (trailer, dict, exempt) in [
+        (format!("{ID} /Encrypt 4 0 R"), OBJECTS[3], 3),
+        (format!("{ID} /Encrypt {direct}"), direct, 1),
+        (
+            format!("{ID} /Encrypt << /O [5 0 R 6 0 R 7 0 R] >>"),
+            "<< /O [5 0 R 6 0 R 7 0 R] >>",
+            3,
+        ),
     ] {
         let (data, _) = one(&trailer);
         let cost = encrypted(&data).retained_bytes();
-        assert!(cost > 64 * 2, "{trailer}: {cost}");
+        let want = parsed_cost(dict) + 32 + 64 * exempt;
+        assert_eq!(cost, want, "{trailer}");
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
             ..Limits::default()
@@ -403,6 +420,34 @@ fn the_locked_documents_data_is_retained_bytes() {
             );
         }
     }
+}
+
+/// R2.2: the stream check's token is read under the lexing budget, and a limit there is the
+/// open's: with the slack that just reaches the `stream` keyword the stream object is refused
+/// as no dictionary, and one byte less is the budget's error, not an encrypted document.
+#[test]
+fn the_stream_check_passes_the_lexing_limit_through() {
+    let mut objects = OBJECTS;
+    objects[3] = "<< /Filter /Standard >>\nstream\nx\nendstream";
+    let (data, sections) = file(
+        &objects,
+        &[&format!("/Size 8 /Root 1 0 R {ID} /Encrypt 4 0 R")],
+    );
+    let with = |lex_budget_slack| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack,
+        ..Limits::default()
+    };
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    let at = sections.first().copied().unwrap_or_default();
+    let n = (0..data.len())
+        .find(|n| XrefDocument::open(&data, &with(*n)).map(|_| ()) != spent)
+        .expect("a slack that reads it");
+    assert_eq!(
+        XrefDocument::open(&data, &with(n)).map(|_| ()),
+        Err(malformed("/Encrypt is not a dictionary", at))
+    );
+    assert_eq!(XrefDocument::open(&data, &with(n - 1)).map(|_| ()), spent);
 }
 
 /// S1.10: the dictionary's resolve shares the document's budgets with the chain read: the

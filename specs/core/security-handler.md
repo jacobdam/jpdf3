@@ -240,15 +240,16 @@ or a decrypted byte: the payloads are static texts.
 
 ## Limits
 The encrypted open (item 8) reads the chain under the limits `parse` reads it under, and adds
-one resolve and one token (the dictionary's object and the stream check, under the lexing
-budget and the per-parse limits, so `max_objects_per_document` counts them:
-`the_dictionarys_resolve_counts_against_the_documents_objects`, at the least that opens and
-one less), a walk of the dictionary's value, whose depth the parser already bounded
-(`Limits::max_nesting_depth`) and whose references go into a charged map with a memory
-checkpoint per reference (P8; `the_encrypted_open_propagates_a_refusal`), and the retained
-bytes of item 8 (`the_locked_documents_data_is_retained_bytes`, at the exact cost and one
-byte less). The `/ID` string and the `/Encrypt` value are moved out of their trailer, not
-copied. No new `Limits` field.
+one resolve and one token: the dictionary's object counts against `max_objects_per_document`
+(`the_dictionarys_resolve_counts_against_the_documents_objects`, at the least that opens and
+one less), and the stream check's token against the lexing budget, whose limit it passes
+through (`the_stream_check_passes_the_lexing_limit_through`, at the least slack that reads
+the `stream` keyword and one byte less). It also walks the dictionary's value, whose depth the
+parser already bounded (`Limits::max_nesting_depth`), putting its references into a charged
+map with a memory checkpoint per reference (P8; `the_encrypted_open_propagates_a_refusal`),
+and charges item 8's retained bytes (`the_locked_documents_data_is_retained_bytes`, each term
+pinned, at the exact cost and one byte less). The `/ID` string and the `/Encrypt` value are
+moved out of their trailer, not copied. No new `Limits` field.
 
 For unlocking, no `Limits` field applies: the work doesn't depend on the document's size. The
 bounds (ADR 0022 point 11), each with its exact-boundary test:
@@ -360,6 +361,7 @@ The encrypted open (items 8 and 9): `crates/jpdf-syntax/src/encrypted_tests.rs`
 `the_encryption_dictionary_is_direct_or_an_indirect_dictionary`,
 `the_id_is_the_encrypt_trailers_first_string`, `encrypt_comes_from_the_newest_trailer`,
 `the_locked_documents_data_is_retained_bytes`,
+`the_stream_check_passes_the_lexing_limit_through`,
 `the_dictionarys_resolve_counts_against_the_documents_objects`,
 `an_attached_handler_sees_every_parsed_object`), `the_encrypted_open_propagates_a_refusal` in
 `crates/jpdf-syntax/src/mem_tests.rs`, and `open` against every row of
