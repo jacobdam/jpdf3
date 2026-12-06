@@ -24,7 +24,7 @@
  def _git_root(d):
      """The nearest directory at or above d holding a .git entry (a worktree's file counts), or
      None."""
-@@ -349,6 +352,30 @@
+@@ -349,8 +352,32 @@
              return None
          p = os.path.dirname(p)
      return p
@@ -35,8 +35,8 @@
 +    for s in SECRET_READ:
 +        if _reaches(root, _canon(os.path.join(HOME, s.strip("/")))):
 +            raise Block("reading credentials is not allowed")
-+
-+
+ 
+ 
 +@functools.lru_cache(maxsize=4096)
 +def _corpus_dirs(real, cwd):
 +    """The corpus directories a search from the root real (not canonical) reaches, canonical:
@@ -52,9 +52,11 @@
 +        if _reaches(_canon(real), own):
 +            out.append(own)
 +    return tuple(out)
- 
- 
++
++
  def check_search(tool, ti, cwd):
+     """Grep and Glob (#182). Their search root is the `path` input, for Glob joined with the
+     directories its pattern names before the first wildcard (an absolute or ~ pattern replaces
 @@ -365,16 +392,11 @@
          real = os.path.join(real, os.path.dirname(pat[:m.start()] if m else pat))
      real = os.path.normpath(real)
@@ -74,10 +76,12 @@
              g = str(ti.get("glob") or "").lower()
              if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
                  raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -671,6 +693,359 @@
+@@ -669,8 +691,490 @@
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
- 
- 
++
++
 +# ---------------------------------------------------------------- bash reads (#960)
 +# Claude Code's Read deny rules already stop a Bash command that names a credential file as an
 +# operand (measured in ops/proposals/guard-bash-reads.md), but not an interpreter's code naming
@@ -86,6 +90,8 @@
 +# (AUTOMATION.md §6.6): a word built at run time, a copy (cp -r, tar) and an interpreter that
 +# walks a tree still pass.
 +SEALED = "the exam corpus is sealed (CONSTITUTION 13)"
++XARGS_SEARCH = ("a recursive search run by xargs takes its roots from input the guard can't see; "
++                "name the roots in the command (#960)")
 +SEARCH_KIND = {"grep": "grep", "egrep": "grep", "fgrep": "grep", "rg": "rg", "ag": "ag", "ack": "ack"}
 +SEARCH_SHORT_ARGS = {"grep": "efmABCdD", "rg": "efgjmrtTABCEMd", "ag": "ABCGgm", "ack": "ABCgm",
 +                     "git-grep": "efmABC"}  # short options that take an argument
@@ -111,12 +117,17 @@
 +                 "html", "css", "c", "cpp", "go", "java", "kotlin", "ruby", "lua", "xml"}  # no .tsv
 +MANIFEST_PATHS = ("exam.tsv", "corpus/exam.tsv", "judge/corpus/exam.tsv", "ops/judge/corpus/exam.tsv",
 +                  "corpus", "judge", "ops", "judge/corpus", "ops/judge", "ops/judge/corpus")
-+_GLOB = re.compile(r"[*?\[{]")
++_GLOB = re.compile(r"[*?\[{(]")
 +_BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")  # a brace bash expands
 +_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 +_PUNCT = ";&|()<>`\n"
 +READ_MAX_DEPTH = 4  # nested bash -c, eval, $( ) and backquotes looked into
 +READ_MAX_ROOTS = 64  # roots checked per search command; more is blocked, not skipped
++READ_MAX_CWDS = 8  # directories a command's cd, pushd and popd may reach, the start included
++READ_MAX_PATH = 1024  # characters of a directory a cd reaches (PATH_MAX on macOS)
++_SHIELD = {ch: chr(0xE000 + k) for k, ch in enumerate(_PUNCT)}  # a literal ; & | ( ) < > ` newline
++_UNSHIELD = {v: k for k, v in _SHIELD.items()}
++_WORD_END = set(" \t\r") | set(_PUNCT)
 +
 +
 +def check_secret_words(view):
@@ -129,51 +140,126 @@
 +        raise Block("reading credentials is not allowed")
 +
 +
++def _shield(text):
++    """The command with each _PUNCT character the shell reads literally replaced by a private-use
++    stand-in, so shlex keeps it in its word (#960 R1.2, R1.7): one inside quotes or after a
++    backslash, and the parentheses of a zsh glob group, `(...)` with no space inside that touches
++    a word character before or after it (`corpus/(e)*`, `(o)ps/x`; not `$(`, `<(` or `(cd x)`).
++    One pass: a group's closing parenthesis is looked for only up to the next space, `(` or
++    _PUNCT character other than `|` (a group's alternatives: `(c|x)orpus`)."""
++    out, close, quote, i, n = [], set(), None, 0, len(text)
++    while i < n:
++        ch = text[i]
++        if quote:
++            if ch == quote:
++                quote = None
++            elif quote == '"' and ch == "\\" and i + 1 < n:
++                out.append(ch)
++                i += 1
++                ch = text[i]
++            out.append(_SHIELD.get(ch, ch) if quote else ch)
++        elif ch in "'\"":
++            quote = ch
++            out.append(ch)
++        elif ch == "\\" and i + 1 < n:
++            out.append(ch + _SHIELD.get(text[i + 1], text[i + 1]))
++            i += 1
++        elif ch == "(" or i in close:
++            if ch == "(":
++                j = i + 1
++                while j < n and (text[j] == "|" or text[j] not in _WORD_END):
++                    j += 1
++                before = i > 0 and text[i - 1] not in _WORD_END and text[i - 1] not in "$<>"
++                after = j + 1 < n and text[j + 1] not in _WORD_END
++                if j < n and text[j] == ")" and j > i + 1 and (before or after):
++                    close.update(k for k in range(i + 1, j + 1) if text[k] in "|)")
++                    ch = _SHIELD["("]
++            else:
++                ch = _SHIELD[ch]
++            out.append(ch)
++        else:
++            out.append(ch)
++        i += 1
++    return "".join(out)
++
++
 +def _simple_commands(cmd):
-+    """A Bash command's simple commands as word lists, shlex's way: quotes removed, split at
-+    ; & | ( ) ` and newlines outside quotes, a redirection and its target dropped. A command shlex
-+    can't read (an open quote, as in a heredoc body) is split the coarse way instead: at those
-+    characters, words by whitespace with quotes removed. Either way every word stays in a list."""
++    """A Bash command's simple commands as (words, separator) pairs, shlex's way: quotes removed,
++    split at ; & | ( ) ` and newlines the shell reads as operators (_shield keeps quoted and
++    escaped ones, and zsh glob groups, in their words), a redirection and its target dropped;
++    the separator is the operator after the command (None at the end). A command shlex can't
++    read (an open quote, as in a heredoc body) is split the coarse way instead: at those
++    characters, words by whitespace with quotes removed, separators None. Either way every word
++    stays in a list."""
 +    text = cmd.replace("\\\n", "")
 +    try:
-+        lex = shlex.shlex(text, posix=True, punctuation_chars=_PUNCT)
++        lex = shlex.shlex(_shield(text), posix=True, punctuation_chars=_PUNCT)
 +        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
 +        toks = list(lex)
 +    except ValueError:
 +        segs = [[w.replace("'", "").replace('"', "") for w in seg.split()]
 +                for seg in re.split(r"[;&|()`\n<>]", text)]
-+        return [c for c in segs if c]
++        return [(c, None) for c in segs if c]
 +    out, cur, target = [], [], False
 +    for t in toks:
 +        if t and all(ch in _PUNCT for ch in t):
-+            if any(ch in t for ch in ";|()`\n") or t in ("&", "&&"):
-+                out.append(cur)
++            sep = any(ch in t for ch in ";|()`\n") or t in ("&", "&&")
++            if sep:
++                out.append((cur, t))
 +                cur = []
-+            target = not any(ch in t for ch in ";|()`\n") and t not in ("&", "&&")
++            target = not sep
 +            continue
 +        if not target:
-+            cur.append(t)
++            cur.append("".join(_UNSHIELD.get(ch, ch) for ch in t))
 +        target = False
-+    out.append(cur)
-+    return [c for c in out if c]
++    out.append((cur, None))
++    return [(c, sep) for c, sep in out if c]
 +
 +
-+def _home(word):
-+    """A word with a leading ~, $HOME or ${HOME} expanded."""
-+    for h in ("${HOME}", "$HOME", "~"):
++def _home(word, cwd):
++    """A word with its leading directory word expanded: ~, $HOME, ${HOME} and ~user (the home),
++    ~+, $PWD and ${PWD} (cwd), ~-, $OLDPWD and ${OLDPWD} with anything after them (unknown here:
++    /, which reaches every credential directory, so a search from it is blocked)."""
++    for h, to in (("${HOME}", HOME), ("$HOME", HOME), ("${PWD}", cwd), ("$PWD", cwd), ("~+", cwd),
++                  ("${OLDPWD}", "/"), ("$OLDPWD", "/"), ("~-", "/"), ("~", HOME)):
 +        if word == h or word.startswith(h + "/"):
-+            return HOME + word[len(h):]
++            return to if to == "/" else to + word[len(h):]
++    if word.startswith("~"):
++        return os.path.expanduser(word)  # ~user: unchanged when there is no such user
 +    return word
 +
 +
 +def _bash_path(word, cwd):
-+    """The directory a word names, joined to cwd: ~ and $HOME expanded, and a glob cut to the
++    """The directory a word names, joined to cwd: _home's forms expanded, and a glob cut to the
 +    directory before its first wildcard (`*/` is cwd, `ops/judge/corpus/*` the corpus)."""
-+    w = _home(word)
++    w = _home(word, cwd)
 +    m = _GLOB.search(w)
 +    if m:
 +        w = os.path.dirname(w[:m.start()])
 +    return os.path.normpath(os.path.join(cwd, w))
++
++
++def _glob_secret(word, cwd):
++    """True if a shell glob word can expand to a credential directory or into one (#960 R1.5):
++    its fixed head at, inside or above one, matched segment by segment as _glob_reaches does."""
++    w = _home(word, cwd)
++    m = _GLOB.search(w)
++    if not m:
++        return False
++    head = os.path.dirname(w[:m.start()])
++    base = _canon(os.path.normpath(os.path.join(cwd, head)))
++    rest = w[len(head):].strip("/").lower().split("/")
++    for s in SECRET_READ:
++        d = _canon(os.path.join(HOME, s.strip("/")))
++        if not _reaches(base, d):
++            continue
++        if not d.startswith(base.rstrip("/") + "/"):
++            return True  # the head is the directory, inside it, or its data-volume spelling
++        rel = d[len(base.rstrip("/")) + 1:].split("/")
++        if _BRACE.search(w) or "**" in rest or (
++                len(rest) >= len(rel) and _segments_match(rest[:len(rel)], rel)):
++            return True
++    return False
 +
 +
 +def _inside_corpus(real):
@@ -184,7 +270,7 @@
 +    """True if a shell glob word can expand to the sealed manifest (directory: to a corpus
 +    directory). Its fixed head is joined to cwd; the rest is matched segment by segment against
 +    the target's path from there. A head in the corpus, a ** or a brace counts as a match."""
-+    w = _home(word)
++    w = _home(word, cwd)
 +    m = _GLOB.search(w)
 +    if not m:
 +        return False
@@ -205,9 +291,11 @@
 +
 +def _segments_match(pat, path):
 +    """fnmatch segment by segment; a segment that is exactly ** matches any number of segments
-+    (zsh, bash globstar). Takes len(pat) times len(path) steps."""
++    (zsh, bash globstar), and a zsh group `(...)` matches like `*`. Takes len(pat) times
++    len(path) steps."""
 +    ok = [True] + [False] * len(path)  # ok[j]: the segments so far match path[:j]
 +    for p in pat:
++        p = re.sub(r"\([^()]*\)", "*", p)
 +        if p == "**":
 +            ok = [any(ok[:j + 1]) for j in range(len(path) + 1)]
 +        else:
@@ -288,13 +376,15 @@
 +                    "':!ops/judge/corpus'" % (SEALED, real))
 +
 +
-+def _check_search_cmd(kind, args, cwd):
++def _check_search_cmd(kind, args, cwd, via_xargs=False):
 +    """grep -r (egrep, fgrep), rg, ag and ack: every root they read."""
 +    ops, opts, _ = _search_words(kind, args)
 +    names = {n for n, _ in opts}
 +    if kind == "grep" and not (names & {"r", "R", "recursive", "dereference-recursive"} or any(
 +            n in ("d", "directories") and v == "recurse" for n, v in opts)):
 +        return
++    if via_xargs:
++        raise Block(XARGS_SEARCH)
 +    if kind == "rg" and names & {"files", "type-list", "help", "h", "version", "V"}:
 +        return  # lists names or prints help: reads no file
 +    if not names & SEARCH_PATTERN_OPTS:
@@ -326,6 +416,8 @@
 +            cwd = _bash_path(args[i + 1], cwd)
 +            i += 1
 +        elif args[i] in ("-c", "--git-dir", "--work-tree", "--namespace") and i + 1 < len(args):
++            if args[i] == "-c" and args[i + 1].lower().startswith("alias."):
++                raise Block("a git alias defined with -c can run grep unseen; run git grep itself (#960)")
 +            i += 1
 +        i += 1
 +    if args[i:i + 1] != ["grep"]:
@@ -368,16 +460,19 @@
 +    if globs or not roots:
 +        roots.append(cwd)
 +    _check_read_roots(roots, cwd, leaves_out)
-+
-+
+ 
+ 
 +def _check_find(args, cwd, piped):
-+    """find with -exec or -ok (or piped into xargs) reads what it finds: its roots."""
++    """find with -exec or -ok (or piped into xargs) reads what it finds: its roots, BSD's
++    `-f path` ones included."""
 +    if not piped and not FIND_READERS & set(args):
 +        return
-+    i = 0
-+    while i < len(args) and args[i] in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x"):
++    i, roots = 0, []
++    while i < len(args) and args[i] in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x", "-f"):
++        if args[i] == "-f" and i + 1 < len(args):
++            roots.append(args[i + 1])
++            i += 1
 +        i += 1
-+    roots = []
 +    for a in args[i:]:
 +        if a.startswith(("-", "(", "!")):
 +            break
@@ -385,56 +480,94 @@
 +    _check_read_roots([_bash_path(r, cwd) for r in roots or ["."]], cwd, lambda dirs: False)
 +
 +
-+def check_bash_reads(cmd, cwd, depth=0):
-+    """Each simple command's reads (#960): cd and globs into the corpus, and recursive searches
-+    from a root that reaches a credential directory or the corpus. Follows cd, and looks into
-+    bash -c, eval, $( ) and backquotes up to READ_MAX_DEPTH levels."""
++def check_bash_reads(cmd, cwd):
++    """Each simple command's reads (#960): cd and globs into the corpus, globs into a credential
++    directory, and recursive searches from a root that reaches a credential directory or the
++    corpus. Looks into bash -c, eval, $( ) and backquotes up to READ_MAX_DEPTH levels."""
++    _reads(cmd, [cwd], 0)
++
++
++def _reads(cmd, active, depth):
++    """check_bash_reads on one nesting level. active: the directories the next command may run
++    in. A cd, pushd or popd keeps its result alone only for a command joined by &&; after any
++    other separator (;, a newline, |, ||, &, a subshell's parentheses, where it may have failed
++    or not lasted) every directory reached so far stays possible (#960 R1.3), and popd, cd -
++    and $OLDPWD bring them all back plus /, for the directory before the command. At most READ_MAX_CWDS directories, each at most
++    READ_MAX_PATH characters (R1.1)."""
 +    if depth > READ_MAX_DEPTH:
 +        return
 +    cmds = _simple_commands(cmd)
-+    piped = any(os.path.basename(w[0]) == "xargs" for w in cmds)
-+    for words in cmds:
++    piped = any(os.path.basename(w) == "xargs" for words, _ in cmds for w in words)
++    seen = list(active)
++    for words, sep in cmds:
 +        for w in words:
 +            for mark in ("$(", "`"):
 +                if mark in w:
-+                    check_bash_reads(w[w.index(mark) + len(mark):], cwd, depth + 1)
-+            if _glob_reaches(w, cwd, False):
-+                raise Block(SEALED)
++                    _reads(w[w.index(mark) + len(mark):], active, depth + 1)
++            for cwd in active:
++                if _glob_reaches(w, cwd, False):
++                    raise Block(SEALED)
++                if _glob_secret(w, cwd):
++                    raise Block("reading credentials is not allowed")
 +        while words and _ASSIGN.match(words[0]):
 +            words = words[1:]
++        via_xargs = False
 +        if words and os.path.basename(words[0]) in READ_WRAPPERS:
-+            known = set(SEARCH_KIND) | set(CODEX_SHELLS) | {"git", "find", "eval", "cd"}
-+            words = next((words[k:] for k in range(1, len(words)) if os.path.basename(words[k]) in known), [])
-+        if not words:
++            known = set(SEARCH_KIND) | set(CODEX_SHELLS) | {"git", "find", "eval", "cd", "pushd", "popd"}
++            k = next((k for k in range(1, len(words)) if os.path.basename(words[k]) in known), len(words))
++            via_xargs = any(os.path.basename(x) == "xargs" for x in words[:k])
++            words = words[k:]
++        prog, args = (os.path.basename(words[0]), words[1:]) if words else ("", [])
++        if prog in ("cd", "pushd", "popd"):
++            dest = next((a for a in args if not a.startswith("-") or a == "-"), None if args else "~")
++            if prog == "popd" or dest in ("-", "$OLDPWD", "${OLDPWD}", "~-"):
++                new = list(seen) + ["/"]  # back to a directory of this command, or one before it
++            elif dest is None:
++                new = list(active)
++            else:
++                new = []
++                for cwd in active:
++                    if _glob_reaches(dest, cwd, True):
++                        raise Block(SEALED)
++                    new.append(_bash_path(dest, cwd))
++            for d in new:
++                if _inside_corpus(d):
++                    raise Block(SEALED)
++                if len(d) > READ_MAX_PATH:
++                    raise Block("a cd to a path over %d characters (#960)" % READ_MAX_PATH)
++                if d not in seen:
++                    seen.append(d)
++            if len(seen) > READ_MAX_CWDS:
++                raise Block("a command whose cd, pushd and popd reach more than %d directories: split it "
++                            "(#960)" % READ_MAX_CWDS)
++            active = new if sep == "&&" else list(seen)
 +            continue
-+        prog, args = os.path.basename(words[0]), words[1:]
-+        if prog in ("cd", "pushd"):
-+            dest = next((a for a in args if not a.startswith("-")), "~" if not args else None)
-+            if dest is not None:
-+                if _glob_reaches(dest, cwd, True):
-+                    raise Block(SEALED)
-+                cwd = _bash_path(dest, cwd)
-+                if _inside_corpus(cwd):
-+                    raise Block(SEALED)
-+        elif prog in CODEX_SHELLS:
-+            for k, a in enumerate(args[:-1]):
-+                if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a):
-+                    check_bash_reads(args[k + 1], cwd, depth + 1)
-+                    break
-+        elif prog == "eval":
-+            check_bash_reads(" ".join(args), cwd, depth + 1)
-+        elif prog in SEARCH_KIND:
-+            _check_search_cmd(SEARCH_KIND[prog], args, cwd)
-+        elif prog == "git":
-+            _check_git_grep(args, cwd)
-+        elif prog == "find":
-+            _check_find(args, cwd, piped)
++        for cwd in active:
++            if prog in CODEX_SHELLS:
++                for k, a in enumerate(args[:-1]):
++                    if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a):
++                        _reads(args[k + 1], [cwd], depth + 1)
++                        break
++            elif prog == "eval":
++                _reads(" ".join(args), [cwd], depth + 1)
++            elif prog in SEARCH_KIND:
++                _check_search_cmd(SEARCH_KIND[prog], args, cwd, via_xargs)
++            elif prog == "git":
++                if via_xargs:
++                    raise Block(XARGS_SEARCH)
++                _check_git_grep(args, cwd)
++            elif prog == "find":
++                if via_xargs and (piped or FIND_READERS & set(args)):
++                    raise Block(XARGS_SEARCH)
++                _check_find(args, cwd, piped)
++        if sep != "&&":
++            active = list(seen)
 +
 +
  def check_bash(cmd, cwd):
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -692,6 +1067,12 @@
+@@ -692,6 +1196,12 @@
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
@@ -447,7 +580,7 @@
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
      for seg in _SEGMENT_SPLIT.split(cmd):
-@@ -862,6 +1243,8 @@
+@@ -862,6 +1372,8 @@
  
  # ---------------------------------------------------------------- dispatch
  def check(event):
@@ -456,7 +589,7 @@
      tool = event.get("tool_name", "")
      ti = event.get("tool_input") or {}
      cwd = event.get("cwd") or os.getcwd()
-@@ -981,8 +1364,8 @@
+@@ -981,8 +1493,8 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),
@@ -467,7 +600,7 @@
          ("Bash", {"command": "echo \"codex is fine\""}, False),
          ("Bash", {"command": "echo a=b codex"}, False),
          ("Bash", {"command": "x=\"a=b codex\""}, False),
-@@ -1190,6 +1573,199 @@
+@@ -1190,6 +1702,260 @@
          ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
@@ -492,6 +625,14 @@
 +        ("Bash", {"command": "cat ~/.config/git/config ~/.config/gh-x"}, False),
 +        ("Bash", {"command": "cat .config/nextest.toml"}, False),
 +        ("Bash", {"command": "cat ~/.codex.json"}, False),
++        ("Bash", {"command": "cat ~/.ss?/id_ed25519"}, True),
++        ("Bash", {"command": "cat ~/.s[s]h/id_ed25519"}, True),
++        ("Bash", {"command": "cat ~/.co*/auth.json"}, True),
++        ("Bash", {"command": "cat ~/.config/g?/hosts.yml"}, True),
++        ("Bash", {"command": "cat $HOME/.(s)sh/id"}, True),
++        ("Bash", {"command": "cat ~/.{s,x}sh/id"}, True),
++        ("Bash", {"command": "cat ~/**/id_rsa"}, True),
++        ("Bash", {"command": "cat ~/.cargo/* ~/*.md ~/.config/git/*"}, False),
 +        # #960: recursive searches from a root that reaches the corpus or a credential directory.
 +        ("Bash", {"command": "grep -rn codex ."}, True),
 +        ("Bash", {"command": "grep -r x"}, True),
@@ -534,6 +675,12 @@
 +        ("Bash", {"command": "grep -r x /"}, True),
 +        ("Bash", {"command": "grep -r x $HOME"}, True),
 +        ("Bash", {"command": "rg x ${HOME}/"}, True),
++        ("Bash", {"command": "grep -r x ~" + os.path.basename(os.path.expanduser("~"))}, True),
++        ("Bash", {"command": "grep -r x ~+"}, True),
++        ("Bash", {"command": "grep -r x $PWD"}, True),
++        ("Bash", {"command": "grep -r x ${PWD}/crates"}, False),
++        ("Bash", {"command": "grep -r x ~-/crates"}, True),
++        ("Bash", {"command": "grep -r x ~nosuchuser960/x"}, False),
 +        ("Bash", {"command": "grep -nr x ."}, True),
 +        ("Bash", {"command": "rg WORD"}, True),
 +        ("Bash", {"command": "rg -n WORD ."}, True),
@@ -591,6 +738,8 @@
 +        ("Bash", {"command": "git -C ops grep WORD"}, True),
 +        ("Bash", {"command": "git -c core.x=1 grep WORD"}, True),
 +        ("Bash", {"command": "git log --grep WORD"}, False),
++        ("Bash", {"command": "git -c alias.s=grep s WORD"}, True),
++        ("Bash", {"command": "git -c core.pager=cat log -1"}, False),
 +        ("Bash", {"command": "find . -name '*.rs' -exec grep -l x {} +"}, True),
 +        ("Bash", {"command": "find -L . -type f -ok cat {} \\;"}, True),
 +        ("Bash", {"command": "find crates -name '*.rs' -exec grep x {} +"}, False),
@@ -599,6 +748,12 @@
 +        ("Bash", {"command": "find . -name '*.rs'"}, False),
 +        ("Bash", {"command": "find . -name x | xargs grep y"}, True),
 +        ("Bash", {"command": "find crates -name x | xargs grep y"}, False),
++        ("Bash", {"command": "cd crates && find -f .. -exec cat {} +"}, True),
++        ("Bash", {"command": "find -f crates -exec cat {} +"}, False),
++        ("Bash", {"command": "find . -type f | sudo xargs cat"}, True),
++        ("Bash", {"command": "cd crates && echo ../ops | xargs grep -r x"}, True),
++        ("Bash", {"command": "echo crates | xargs -n1 git grep x --"}, True),
++        ("Bash", {"command": "ls crates | xargs grep -n x"}, False),
 +        # #960: globs and cd into the corpus; ls and named non-manifest files stay allowed.
 +        ("Bash", {"command": "cat ops/judge/corpus/*"}, True),
 +        ("Bash", {"command": "awk 1 ops/judge/corpus/[a-z]*"}, True),
@@ -620,6 +775,35 @@
 +        ("Bash", {"command": "cd ops/judge/corp*"}, True),
 +        ("Bash", {"command": "cd o*/j*/c*/"}, True),
 +        ("Bash", {"command": "cd o*/j*"}, False),
++        ("Bash", {"command": "cat ops/judge/corpus/(e)*"}, True),
++        ("Bash", {"command": "cat ops/judge/corpus/(e)"}, True),
++        ("Bash", {"command": "cat ops/(j|x)udge/corpus/e*"}, True),
++        ("Bash", {"command": "cd -L ops/judge/corpus"}, True),
++        ("Bash", {"command": "popd && grep -r x " + HOME.split("/")[1]}, True),
++        ("Bash", {"command": "cd - && grep -r x " + HOME.split("/")[1]}, True),
++        ("Bash", {"command": "cat ops/judge/(c)orpus/*"}, True),
++        ("Bash", {"command": "cat (o)ps/judge/corpus/e*"}, True),
++        ("Bash", {"command": "cat ops/judge/(c|x)orpus/s(m)oke.tsv"}, False),
++        ("Bash", {"command": "x=(a b); echo $((1+2)) $(date) \"(a)\"; f() { ls; }"}, False),
++        ("Bash", {"command": "(cd crates); grep -r x ."}, True),
++        ("Bash", {"command": "cd crates | true; grep -r x ."}, True),
++        ("Bash", {"command": "cd crates && cd - && grep -r x ."}, True),
++        ("Bash", {"command": "pushd crates && popd && grep -r x ."}, True),
++        ("Bash", {"command": "cd zzz-none; grep -r x ."}, True),
++        ("Bash", {"command": "cd crates || grep -r x ."}, True),
++        ("Bash", {"command": "cd crates && ls ; grep -r x ."}, True),
++        ("Bash", {"command": "cd $OLDPWD && grep -r x ."}, True),
++        ("Bash", {"command": "popd; rg x crates"}, False),
++        ("Bash", {"command": "(cd crates && grep -r x .)"}, False),
++        ("Bash", {"command": "cd crates && grep -r x . && cd tools && rg x"}, False),
++        ("Bash", {"command": "cd -P crates && grep -r x ."}, False),
++        # R1.1: at most 8 directories per command, each at most 1024 characters
++        ("Bash", {"command": "cd a && " * 7 + "grep -r x ."}, False),
++        ("Bash", {"command": "cd a && " * 8 + "grep -r x ."}, True),
++        ("Bash", {"command": "cd a ; " * 7 + "ls"}, False),
++        ("Bash", {"command": "cd a ; " * 8 + "ls"}, True),
++        ("Bash", {"command": "cd crates/" + "a/" * 400 + " && ls"}, False),
++        ("Bash", {"command": "cd crates/" + "a/" * 520 + " && ls"}, True),
 +        ("Bash", {"command": "cat **/e*.tsv"}, True),
 +        ("Bash", {"command": "cat */**/e*"}, True),
 +        ("Bash", {"command": "cat **/x a**/e* ops/{}/y"}, False),
@@ -655,6 +839,16 @@
 +        ("Bash", {"command": "grep -rn 'a|b' crates"}, False),
 +        ("Bash", {"command": "grep -rn a\\|b crates"}, False),
 +        ("Bash", {"command": "grep -rn 'a;b' crates && cargo fmt"}, False),
++        ("Bash", {"command": "grep -r x crates '|' ops"}, True),
++        ("Bash", {"command": "grep -r x crates \\; ops"}, True),
++        ("Bash", {"command": "grep -r x crates '>' ops"}, True),
++        ("Bash", {"command": "grep -r x crates \"&&\" ops"}, True),
++        ("Bash", {"command": "grep -rn ';' crates"}, False),
++        ("Bash", {"command": "rg -n '|' crates"}, False),
++        ("Bash", {"command": "rg -n '(' crates/jpdf-engine"}, False),
++        ("Bash", {"command": "grep -rn \"a)b\" crates; grep -rn a\\>b crates"}, False),
++        ("Bash", {"command": "eval eval eval eval rg x"}, True),  # depth 4: read
++        ("Bash", {"command": "eval eval eval eval eval rg x"}, False),  # depth 5: not read (documented)
 +        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x ."}, True),
 +        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x crates"}, False),
 +        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x \".\""}, True),
@@ -667,7 +861,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1232,7 +1808,20 @@
+@@ -1232,7 +1998,28 @@
                  ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
                            "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
                  # no git tree above the session's directory: no working-tree corpus to protect
@@ -675,6 +869,14 @@
 +                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub")),
 +                # #960: the same roots for Bash searches, and cd's directory as the root
 +                ("Bash", {"command": "grep -r x " + os.path.join(tmp, "link")}, True, root),
++                ("Bash", {"command": "grep -r x ~/link"}, True, root),
++                ("Bash", {"command": "cat %s/*" % os.path.join(tmp, "link")}, True, root),
++                ("Bash", {"command": "cat %s/{r,x}eal/*" % tmp}, True, root),
++                ("Bash", {"command": "echo x | xargs grep -r y"}, True, os.path.join(tmp, "nogit", "sub")),
++                ("Bash", {"command": "echo x | xargs rg y"}, True, os.path.join(tmp, "nogit", "sub")),
++                ("Bash", {"command": "echo x | xargs git grep y"}, True, os.path.join(tmp, "nogit", "sub")),
++                ("Bash", {"command": "echo x | xargs find . -exec cat {} +"}, True, os.path.join(tmp, "nogit", "sub")),
++                ("Bash", {"command": "echo x | xargs grep y; rg y"}, False, os.path.join(tmp, "nogit", "sub")),
 +                ("Bash", {"command": "rg x " + os.path.join(tmp, "real")}, True, root),
 +                ("Bash", {"command": "cat " + os.path.join(tmp, ".config") + "/"}, True, root),
 +                ("Bash", {"command": "grep -r x " + clone}, True, root),
@@ -689,13 +891,14 @@
              cases.append((tool, ti, should))
              try:
                  check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
-@@ -1289,6 +1878,20 @@
+@@ -1289,6 +2076,21 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
 +    # #960: the reads check stays linear on 100 kB inputs (each nesting level reads its text once;
 +    # under 1 s for the slowest on the Mac mini, so 3 s catches a quadratic step).
 +    for unit in ("$(", "`", "\"$(", "a ", "'", "bash -c ", "eval ", "-rn ", "cd .. ; ",
++                 "cd a ; ", "cd a && ", "(e)", "x(", "\\; ", "~/.s?/ ", "cd " + "a/" * 500 + " ; ",
 +                 "grep -r x crates; ", "cat ops/judge/x* ", "-g '*.rs' ", "':!a' ", "~/.ss "):
 +        pad = unit * (100000 // len(unit))
 +        t0 = time.monotonic()
