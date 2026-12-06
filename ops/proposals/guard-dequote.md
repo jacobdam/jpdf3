@@ -1,6 +1,7 @@
 # Proposal: the guard's text rules also read the command without quotes; Grep and Glob reach the guard (#182)
 
-Status: proposed for #182 (`ops-security`, `ops-sev:high`), 2026-12-05. Two diffs, against
+Status: **applied** by the owner for #853 (part 2 of #182), 2026-12-06, in one signed commit
+on main cee0dca. Proposed 2026-12-05 (`ops-security`, `ops-sev:high`). Two diffs, against
 main 07fd73b (`guard.diff` refreshed 2026-12-06 against ca6e812: one context line now carries
 #949's `cargo vet` message; patched self-test 310/310, protected tests ok):
 [`guard-dequote/guard.diff`](guard-dequote/guard.diff) for

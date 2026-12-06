@@ -11,12 +11,15 @@ because hooks inherit the Claude process environment, not a Bash command's envir
 Self-test: python3 -I .claude/hooks/guard.py --selftest
 Compatible with Python 3.9 (macOS system python).
 """
+import fnmatch
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = "jacobdam/jpdf3"
@@ -316,6 +319,67 @@ def is_home_claude(path, cwd):
     return p == base or p.startswith(base + os.sep)
 
 
+def _overlaps(root, target):
+    """True if root is target, lies inside it, or contains it."""
+    root, target = root.rstrip("/") or "/", target.rstrip("/")
+    return root == target or root.startswith(target + "/") or target.startswith(root.rstrip("/") + "/")
+
+
+FIRMLINK = "/system/volumes/data"  # macOS: the data volume, where /Users really lives
+
+
+def _canon(p):
+    """A path to compare: symlinks resolved and lower-cased (the home and system volumes are
+    case-insensitive; on a case-sensitive one it only blocks more)."""
+    return os.path.realpath(os.path.normpath(p)).lower()
+
+
+def _reaches(root, target):
+    """_overlaps for a canonical target, also at its data-volume path (the firmlink): a root
+    at, inside or above /system/volumes/data<target> reaches the same directory."""
+    return _overlaps(root, target) or _overlaps(root, FIRMLINK + target)
+
+
+def _git_root(d):
+    """The nearest directory at or above d holding a .git entry (a worktree's file counts), or
+    None."""
+    p = d
+    while not os.path.exists(os.path.join(p, ".git")):
+        if os.path.dirname(p) == p:
+            return None
+        p = os.path.dirname(p)
+    return p
+
+
+def check_search(tool, ti, cwd):
+    """Grep and Glob (#182). Their search root is the `path` input, for Glob joined with the
+    directories its pattern names before the first wildcard (an absolute or ~ pattern replaces
+    it). Block a root that is, lies inside or contains a credential directory (so ~ and / too),
+    and a Grep of the sealed corpus: a root at or inside ops/judge/corpus, or a root that
+    contains one (the working tree's, or one at <root>/ops/judge/corpus, <root>/judge/corpus or
+    <root>/corpus, as in another checkout) with a `glob` that can select the manifest."""
+    real = os.path.join(cwd, os.path.expanduser(str(ti.get("path") or ".")))
+    if tool == "Glob":
+        pat = os.path.expanduser(str(ti.get("pattern") or ""))
+        m = re.search(r"[*?\[{]", pat)
+        real = os.path.join(real, os.path.dirname(pat[:m.start()] if m else pat))
+    real = os.path.normpath(real)
+    root = _canon(real)
+    for s in SECRET_READ:
+        if _reaches(root, _canon(os.path.join(HOME, s.strip("/")))):
+            raise Block("reading credentials is not allowed")
+    if tool == "Grep":
+        if "/ops/judge/corpus/" in root + "/":
+            raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+        near = [os.path.join(real, s) for s in ("ops/judge/corpus", "judge/corpus", "corpus")]
+        holds = any(os.path.isdir(p) and _canon(p).endswith("/ops/judge/corpus") for p in near)
+        git = _git_root(cwd)
+        if holds or (git is not None and _reaches(root, _canon(os.path.join(git, "ops/judge/corpus")))):
+            g = str(ti.get("glob") or "").lower()
+            if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
+                raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+
+
 def check_write_path(path, cwd):
     if is_home_claude(path, cwd):
         raise Block("writing under ~/.claude is not allowed for agents (CONSTITUTION 12)")
@@ -543,8 +607,17 @@ def protected_tokens(tokens, cwd):
     return out
 
 
-def check_bash(cmd, cwd):
-    c = " ".join(cmd.split())
+def flat_view(cmd):
+    """The command with backslash-newlines, quotes and backslashes removed and whitespace
+    collapsed (#182). The shell drops them from a word, so `"gh"`, `g\\h` and `g''h` read as gh
+    here, where the raw view missed them."""
+    t = cmd.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
+    return " ".join(t.split())
+
+
+def check_text_rules(c, cmd):
+    """The rules that match command text, on one view of the command: c is the raw command
+    collapsed, or its flat view (#182); cmd is the raw command."""
     low = c.lower()
     if "exam.tsv" in low:
         raise Block("the exam corpus is sealed (CONSTITUTION 13)")
@@ -554,19 +627,6 @@ def check_bash(cmd, cwd):
         raise Block("credential commands are not allowed")
     if re.search(r"(api|uploads)\.github\.com", low):
         raise Block("call GitHub only through `gh` (no direct API URLs)")
-    post_text = check_gh_posts(cmd)
-    inert_c = inert_view(cmd, post_text)
-    # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
-    # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
-    # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
-    # The word may appear only as quoted, inert title/body text of a gh post; anywhere else
-    # (incl. bash -c, $(...), grep) it is blocked.
-    if re.search(r"\bcmux\b", inert_c.lower()):
-        raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
-    # The full command, not the inert view: quoted gh text is never a command word to the
-    # tokenizer, and stripping it can be fooled (#130).
-    if codex_command(cmd):
-        raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
     if re.search(r"\bosascript\b", low) and re.search(r"keystroke|key code|do script|system events", low):
         raise Block("scripting keystrokes into other apps is not allowed")
     if re.search(r"\bsecurity\s+(find-|dump-keychain|export)", c):
@@ -609,6 +669,29 @@ def check_bash(cmd, cwd):
                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
         raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
+
+
+def check_bash(cmd, cwd):
+    c = " ".join(cmd.split())
+    # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+    # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
+    # a variable (x=gh; $x ...), `g$()h`, $'...' quotes and aliases still pass; CI and the
+    # CONSTITUTION stay the enforcement.
+    for view in (c, flat_view(cmd)):
+        check_text_rules(view, cmd)
+    post_text = check_gh_posts(cmd)
+    inert_c = inert_view(cmd, post_text)
+    # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
+    # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
+    # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
+    # The word may appear only as quoted, inert title/body text of a gh post; anywhere else
+    # (incl. bash -c, $(...), grep) it is blocked.
+    if re.search(r"\bcmux\b", inert_c.lower()):
+        raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
+    # The full command, not the inert view: quoted gh text is never a command word to the
+    # tokenizer, and stripping it can be fooled (#130).
+    if codex_command(cmd):
+        raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
     if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
         raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
     for seg in _SEGMENT_SPLIT.split(cmd):
@@ -810,6 +893,8 @@ def check(event):
         return
     if tool == "Bash":
         check_bash(ti.get("command", ""), cwd)
+    if tool in ("Grep", "Glob"):
+        check_search(tool, ti, cwd)
 
 
 def main():
@@ -1035,6 +1120,74 @@ def selftest():
         ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes -f body=x"}, True),
         ("Bash", {"command": "gh api -X POST repos/jacobdam/jpdf3/issues/5/reactions -f content=eyes\nls"}, True),
         ("Bash", {"command": "gh pr merge 5 --auto --squash --body 'x'"}, False),
+        # #182: the text rules also run on the flat view (quotes and backslashes removed).
+        ("Bash", {"command": "\"gh\" repo delete jacobdam/jpdf3 --yes"}, True),
+        ("Bash", {"command": "g\\h repo delete x"}, True),
+        ("Bash", {"command": "g\\\nh repo delete x"}, True),
+        ("Bash", {"command": "bash -c '\"gh\" repo delete x'"}, True),
+        ("Bash", {"command": "\\gh auth token"}, True),
+        ("Bash", {"command": "'gh' pr list -R other/repo"}, True),
+        ("Bash", {"command": "\"gh\" api -X POST repos/other/x/issues -f title=x"}, True),
+        ("Bash", {"command": "gh api -X \"POST\" repos/other/x/issues/1/comments -f body=x"}, True),
+        ("Bash", {"command": "\"gh\" pr merge 5 --admin"}, True),
+        ("Bash", {"command": "\"git\" push --force origin t/x"}, True),
+        ("Bash", {"command": "git push origin \"main\""}, True),
+        ("Bash", {"command": "g''it config credential.helper x"}, True),
+        ("Bash", {"command": "\"security\" find-generic-password -s x"}, True),
+        ("Bash", {"command": "cargo \"vet\" certify x"}, True),
+        ("Bash", {"command": "head ops/judge/corpus/exam''.tsv"}, True),
+        ("Bash", {"command": "curl https://api.github\\.com/x"}, True),
+        ("Bash", {"command": "echo a'gh repo delete x'"}, True),  # the raw view still runs
+        ("Bash", {"command": "\"gh\" pr list --repo jacobdam/jpdf3"}, False),
+        ("Bash", {"command": "git push -u origin \"t/182-x\""}, False),
+        ("Bash", {"command": "gh issue comment 5 --body '%s \"gh\" is quoted'" % TAG}, False),
+        # #182: Grep and Glob get the credential check, and Grep the sealed-corpus one.
+        ("Grep", {"pattern": "x", "path": os.path.join(HOME, ".ssh")}, True),
+        ("Grep", {"pattern": "x", "path": "~/.codex/auth.json"}, True),
+        ("Grep", {"pattern": "x", "path": HOME}, True),
+        ("Grep", {"pattern": "x", "path": "/"}, True),
+        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus")}, True),
+        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus/exam.tsv")}, True),
+        ("Grep", {"pattern": "x", "glob": "exam.tsv"}, True),
+        ("Grep", {"pattern": "x", "glob": "*.tsv"}, True),
+        ("Grep", {"pattern": "x", "path": R("ops"), "glob": "**/exam*"}, True),
+        ("Grep", {"pattern": "x", "glob": "{exam,x}.tsv"}, True),
+        ("Grep", {"pattern": "x", "glob": "e?am.tsv"}, True),
+        ("Grep", {"pattern": "x", "glob": "ops/*/corpus/e?am.tsv"}, True),
+        ("Glob", {"pattern": "~/.ss*"}, True),
+        ("Grep", {"pattern": "x", "path": "~/.ss"}, False),
+        ("Glob", {"pattern": "~/.ssh/*"}, True),
+        ("Glob", {"pattern": os.path.join(HOME, ".config/gh/hosts.yml")}, True),
+        ("Glob", {"pattern": "**/id_*", "path": HOME}, True),
+        ("Glob", {"pattern": "../" * 12 + "*"}, True),
+        ("Grep", {"pattern": "fn main"}, False),
+        ("Grep", {"pattern": "x", "path": R("crates"), "glob": "*.rs"}, False),
+        ("Grep", {"pattern": "x", "path": os.path.join(HOME, ".sshx")}, False),
+        ("Glob", {"pattern": "**/*.rs"}, False),
+        ("Glob", {"pattern": "*.py", "path": R("ops/judge")}, False),
+        ("Glob", {"pattern": os.path.join(HOME, ".sshx/*")}, False),
+        ("Grep", {"pattern": "x", "path": "~/.SSH"}, True),
+        ("Glob", {"pattern": "~/.SSH/*"}, True),
+        ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.join(HOME, ".ssh")}, True),
+        ("Glob", {"pattern": "/System/Volumes/Data" + os.path.join(HOME, ".config/gh/*")}, True),
+        ("Grep", {"pattern": "x", "path": "/system/volumes/data" + os.path.join(HOME, ".ssh")}, True),
+        ("Glob", {"pattern": "/system/volumes/data" + os.path.join(HOME, ".ssh/*")}, True),
+        ("Grep", {"pattern": "x", "path": "/System/Volumes/Data"}, True),
+        ("Grep", {"pattern": "x", "path": "/system/volumes/data/"}, True),
+        ("Grep", {"pattern": "x", "path": "/System/Volumes"}, True),
+        ("Grep", {"pattern": "x", "path": "/System"}, True),
+        ("Glob", {"pattern": "/System/Volumes/Data/**/id_*"}, True),
+        ("Grep", {"pattern": "x", "path": "/System/Library"}, False),
+        ("Grep", {"pattern": "x", "path": R("ops/judge/CORPUS")}, True),
+        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus/sub")}, True),
+        ("Grep", {"pattern": "x", "glob": "EXAM.tsv"}, True),
+        ("Grep", {"pattern": "x", "glob": "*"}, True),  # from an ancestor of the corpus: may select it
+        ("Grep", {"pattern": "x", "path": R("tools/arlington/data/tsv"), "glob": "*.tsv"}, False),
+        ("Grep", {"pattern": "x", "path": R("tools"), "glob": "**/*.tsv"}, False),
+        ("Grep", {"pattern": "x", "path": R("crates"), "glob": "*example*.rs"}, False),
+        ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
+        ("Grep", {"pattern": "x", "path": ["a"]}, False),
+        ("Glob", {"pattern": ["*"]}, False),
     ]
     failures = 0
     for tool, ti, should in cases:
@@ -1046,6 +1199,50 @@ def selftest():
         if blocked != should:
             failures += 1
             print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
+    # #182: symlinks on either side of the credential check, and a corpus directory right under
+    # a Grep root, in a temp tree with HOME pointed at it for these cases only.
+    tmp = tempfile.mkdtemp()
+    saved_home = HOME
+    try:
+        os.mkdir(os.path.join(tmp, "real"))
+        os.symlink(os.path.join(tmp, "real"), os.path.join(tmp, ".ssh"))
+        os.symlink(os.path.join(tmp, ".ssh"), os.path.join(tmp, "link"))
+        os.makedirs(os.path.join(tmp, "clone", "ops", "judge", "corpus"))
+        globals()["HOME"] = tmp
+        os.makedirs(os.path.join(tmp, "nogit", "sub"))
+        os.makedirs(os.path.join(tmp, "data", "corpus"))
+        os.makedirs(os.path.join(tmp, "repo", ".git"))
+        os.makedirs(os.path.join(tmp, "repo", "a", "b"))
+        clone = os.path.join(tmp, "clone")
+        for tool, ti, should, cwd in [
+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "real")}, True, root),
+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "link")}, True, root),
+                ("Grep", {"pattern": "x", "path": clone, "glob": "*.tsv"}, True, root),
+                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops"), "glob": "*"}, True, root),
+                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops", "judge"), "glob": "*"}, True, root),
+                ("Grep", {"pattern": "x", "path": os.path.join(clone, "ops", "x"), "glob": "*.tsv"}, False, root),
+                ("Grep", {"pattern": "x", "path": os.path.join(tmp, "data"), "glob": "*.tsv"}, False, root),
+                # the working tree's corpus (not created here), found from a subdirectory of the
+                # tree up to its .git, so the result doesn't depend on the checkout's corpus
+                ("Grep", {"pattern": "x", "path": "../..", "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
+                ("Grep", {"pattern": "x", "path": "../..", "glob": "*.rs"}, False, os.path.join(tmp, "repo", "a", "b")),
+                # the same tree's root through the data-volume firmlink
+                ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
+                          "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
+                # no git tree above the session's directory: no working-tree corpus to protect
+                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub"))]:
+            cases.append((tool, ti, should))
+            try:
+                check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
+                blocked = False
+            except Block:
+                blocked = True
+            if blocked != should:
+                failures += 1
+                print("FAIL: %s %s -> blocked=%s, expected %s" % (tool, json.dumps(ti)[:100], blocked, should))
+    finally:
+        globals()["HOME"] = saved_home
+        shutil.rmtree(tmp)
     # inert_view keeps the full view unless the remainder is one plain gh post (each barrier alone).
     views = [
         ("gh pr comment 5 --body 'x y'", ["x y"], "gh pr comment 5 --body ''"),
