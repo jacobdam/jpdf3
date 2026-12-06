@@ -32,6 +32,8 @@ const TAKEN: &str = "
     --format terse => run
     --format=terse => run
     --format=terse counted => run
+    --exact --format=terse counted => none
+    --list other counted => list
     --exact => run
     --ignored => none
     --ignored --list => none
@@ -150,6 +152,7 @@ fn every_argument_outside_the_set_is_refused() {
         ("--help --quiet", "--help"),
         ("-q -Z", "-q"),
         ("-- --help", "--"),
+        ("--help --format json", "--help"),
     ] {
         assert_eq!(
             read(line),

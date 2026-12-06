@@ -152,14 +152,17 @@ once, only when asked for.
   large. Those sizes depend on the process's history, so the same methods then run for fixed
   sizes: every power of two from 16 bytes to 1 MiB, one byte less and one more, and the three
   sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
-  four times as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and
+  five times as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and
   only the argument's error on stderr; with `--list --format terse` print exactly the line above
-  and exit 0 with nothing on stderr; with `--ignored` added print nothing and exit 0; and with
-  `--list --format terse` and a stdout whose reader is closed exit 1 with nothing on stderr (its
-  output goes through writes that can fail, so a failed write to stdout makes it exit 1, not
-  panic; a listing that selects nothing writes nothing and exits 0). What `--list` prints comes
-  from `Args::listing`, which the table checks, so a listing of ignored tests that named the
-  test (nextest would then skip it as ignored) fails there even when the run is skipped. The
+  and exit 0 with nothing on stderr; with `--ignored` added print nothing and exit 0; and with a
+  stdout whose reader is closed, `--list --format terse` must exit 1 with nothing on stderr and
+  `--exact every_method_is_counted_exactly` exit 1 with its failure line on stderr (its output
+  goes through writes that can fail, so a failed write to stdout makes it exit 1, not panic; a
+  listing that selects nothing writes nothing and exits 0; the write of the final `ok` line is
+  not tested). What `--list` prints comes from `Args::listing`, which the table checks, so a
+  regression inside it that lists the test under `--ignored` (nextest would then skip it as
+  ignored) fails there even when the run is skipped; that `main` writes exactly what it
+  returns is reviewer vigilance (P21). The
   checks print `running 1 test` before their first read, so the `-Z` child's empty stdout shows
   that `main` refused the argument before calling `checks`; that every counter read is reached
   only through `checks`, after the arguments, is reviewer vigilance (P21). The children run with
