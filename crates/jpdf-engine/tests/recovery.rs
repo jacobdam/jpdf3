@@ -584,6 +584,43 @@ fn the_report_reads_never_fail_the_open() {
     }
 }
 
+/// Item 4: a limit met by a report read fails the open, never sets the kind. The catalog's
+/// `/Type` (object 5, `/Catalog`) is the last object the open builds, so the smallest
+/// `max_objects_per_document` that opens the file, minus one, stops at that resolve.
+#[test]
+fn a_limit_in_a_report_read_fails_the_open() {
+    let data = file(with(vec![
+        "<< /Type 5 0 R /Pages 2 0 R >>",
+        PAGES,
+        PAGE,
+        PAGE,
+        "/Catalog",
+    ]));
+    let open = |n: usize| {
+        let limits = Limits {
+            max_objects_per_document: n,
+            ..Limits::default()
+        };
+        Document::open(&data, &limits).map(|d| d.recovery())
+    };
+    let n = (1..1000).find(|n| open(*n).is_ok()).expect("opens");
+    assert_eq!(open(n), Ok(Recovery::with_tolerances(Tolerances::NONE)));
+    assert_eq!(
+        open(n - 1),
+        Err(jpdf_engine::EngineError::LimitExceeded(
+            "objects per document"
+        ))
+    );
+    // Without the indirect `/Type`, the same limit opens the file: the failure is the report
+    // read's.
+    let direct = file(with(vec![CATALOG, PAGES, PAGE, PAGE, "/Catalog"]));
+    let limits = Limits {
+        max_objects_per_document: n - 1,
+        ..Limits::default()
+    };
+    assert!(Document::open(&direct, &limits).is_ok());
+}
+
 /// Every kind the open can set has a fixture that sets it, so a kind no reader sets fails
 /// here. jpdf-crypt's kind is not on the open's path until #581 wires the handler in; its own
 /// test (`permissions_are_the_low_32_bits`) sets it.

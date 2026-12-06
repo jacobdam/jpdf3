@@ -38,8 +38,8 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
      walk's kinds added, fixed when `open` returns.
    - `jpdf_crypt`'s `Scheme::tolerances` holds its kind; no open calls the handler yet (#581
      wires it in and adds the kind to the document's report).
-   - `jpdf-cli`'s output and exit codes don't change for any file (ops/judge/CONTRACT.md §1;
-     item 4).
+   - `jpdf-cli`'s output doesn't change (ops/judge/CONTRACT.md §1), nor its exit code, except
+     for a file whose open item 4's resolves take over a limit (exit 2, as for any limit).
 3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
    view, an entry overridden by a newer section's entry for the same number is not read
    (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
@@ -47,11 +47,13 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
    reads a kid's `/Type`. They are read after the kids have been walked, so a malformed tree
-   fails with the error it gave before. These reads never fail the open: a reference among
-   them whose resolve fails (any error: a header that doesn't match its entry, overlapping
-   objects, a limit) is read as a value that is not the expected one, so it sets the entry's
-   kind, and a reference to a free or missing object is null, which sets it too. So every file
-   opens, or fails, exactly as before this report existed.
+   fails with the error it gave before. A reference among them whose object is malformed (a
+   header that doesn't match its entry, overlapping objects, a body that fails to parse) is read
+   as a value that is not the expected one, so it sets the entry's kind and the open goes on,
+   and a reference to a free or missing object is null, which sets it too. A limit met by one
+   of these resolves (the lexing budget, objects per document, the memory limit) fails the
+   open, as a limit met by the walk does (ADR 0017: a refused charge is never ignored); that is
+   the only way these reads change an open's result.
 
 ### The tolerances
 Engines: qpdf 12.4.2 (`qpdf --show-pages`, counting `page` lines, and `qpdf --check` for
@@ -106,7 +108,8 @@ future callers 2 to 4 say what writers, redaction and signature verification mus
 Not applicable.
 
 ## Errors
-None new: the three entries item 4 adds to the walk never fail the open.
+None new. The three entries item 4 adds to the walk fail the open only with a limit their
+resolve meets (`limit exceeded: …`, exit 2).
 
 ## Limits
 No new `Limits` field. The report is a 16-bit set plus one enum value: constant size, no
