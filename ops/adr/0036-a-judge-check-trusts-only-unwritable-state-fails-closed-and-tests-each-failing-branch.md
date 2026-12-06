@@ -81,16 +81,16 @@ For every check whose result reaches a judge verdict (a policy violation, a gate
 ratchet regression, the fast path's skip):
 
 1. **Trusted inputs.** Every input that decides the result is the judge's copy of the base
-   commit, a protected file, GitHub data read with the judge's token, the PR's own commits as
-   the full check reads them, or an output under test. Outputs under test are what PR code
-   produces for grading (the `untrusted` job's CLI results and nextest JUnit, the `e2e-*`
-   journey results of a project job): they are written by PR code by nature, so the judge
-   reads each only from a job that ran in this run and is expected to produce it on this event,
-   grades it against the inputs above, and never uses it as a reference, baseline, threshold,
-   plan or set of what to grade (its platforms, its ids). Anything else that code of the run's PR-code jobs could
-   have written (a cache entry, another artifact, a file in a shared directory) is used only
-   after it is checked against one of the inputs above (a hash in a protected manifest), or is
-   recomputed in the trusted job.
+   commit, a protected file, GitHub data read with the judge's token, the PR's own commits as the
+   full check reads them, or an output under test. Outputs under test are what PR code produces
+   for grading (the `untrusted` job's CLI results and nextest JUnit, the `e2e-*` journey results
+   of a project job): they are written by PR code by nature, so the judge reads each only from a
+   job that ran in this run and is expected to produce it on this event, grades it against the
+   inputs above, and never uses it as a reference, baseline, threshold, plan or set of what to
+   grade (its platforms, its ids). Anything else that code of the run's PR-code jobs could have
+   written (a cache entry, another artifact, a file in a shared directory) is used only after it
+   is checked against one of the inputs above (a hash in a protected manifest), or is recomputed
+   in the trusted job.
 2. **Closed classification.** The check sorts what it reads into a named, finite set of cases.
    A value outside the set (an unknown label, an unreadable or undecodable path, a missing
    tool, an id the base plan doesn't know) fails the check, or is reported by name and fails
@@ -191,15 +191,15 @@ P24, added to ops/PRINCIPLES.md:
 > - **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a
 >   gate criterion, a ratchet regression, the records fast path's skip): (1) each input that
 >   decides it is the judge's copy of the base commit, a protected file, GitHub data read with
->   the judge's token, the PR's own commits as the full check reads them, or an output under
->   test (CLI results, test and journey reports), read only from a job that ran in this run
->   and is expected on this event, and never used as a reference, baseline, threshold, plan or set of what to grade;
->   anything else PR code in the run could have written is checked against one of those or
->   recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name
->   and fails the result, and a skip, prune or fast path applies only when every view the full
->   check reads also qualifies; (3) each place that can turn the result to fail has a case run
->   by CI on every PR that runs the judge, with otherwise valid input, asserting the published
->   result; a case that skips in CI doesn't count.
+>   the judge's token, the PR's own commits as the full check reads them, or an output under test
+>   (CLI results, test and journey reports), read only from a job that ran in this run and is
+>   expected on this event, and never used as a reference, baseline, threshold, plan or set of
+>   what to grade; anything else PR code in the run could have written is checked against one of
+>   those or recomputed in the trusted job; (2) a value outside the check's named cases fails it
+>   or is reported by name and fails the result, and a skip, prune or fast path applies only when
+>   every view the full check reads also qualifies; (3) each place that can turn the result to
+>   fail has a case run by CI on every PR that runs the judge, with otherwise valid input,
+>   asserting the published result; a case that skips in CI doesn't count.
 
 with its Decided in, Enforced by, Reviewers check and Paths lines (`ops/judge/`,
 `.github/workflows/ci.yml`, `ops/proposals/`, `ops/protected-tests/`). Reviewers of a PR on those

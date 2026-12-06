@@ -408,18 +408,18 @@ the highest in either file or in an open PR (P18).
   `ops/PRINCIPLES.md`, `ops/sweep-slices.md`, `xtask/src/instructions.rs`.
 
 ## P24. A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a CI-run test that reaches each failing branch
-- **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a
-  gate criterion, a ratchet regression, the records fast path's skip): (1) each input that
-  decides it is the judge's copy of the base commit, a protected file, GitHub data read with
-  the judge's token, the PR's own commits as the full check reads them, or an output under
-  test (CLI results, test and journey reports), read only from a job that ran in this run
-  and is expected on this event, and never used as a reference, baseline, threshold, plan or set of what to grade;
+- **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a gate
+  criterion, a ratchet regression, the records fast path's skip): (1) each input that decides it
+  is the judge's copy of the base commit, a protected file, GitHub data read with the judge's
+  token, the PR's own commits as the full check reads them, or an output under test (CLI results,
+  test and journey reports), read only from a job that ran in this run and is expected on this
+  event, and never used as a reference, baseline, threshold, plan or set of what to grade;
   anything else PR code in the run could have written is checked against one of those or
-  recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name and
-  fails the result, and a skip, prune or fast path applies only when every view the full check
-  reads also qualifies; (3) each place that can turn the result to fail has a case run by CI on
-  every PR that runs the judge, with otherwise valid input, asserting the published result; a
-  case that skips in CI doesn't count.
+  recomputed in the trusted job; (2) a value outside the check's named cases fails it or is
+  reported by name and fails the result, and a skip, prune or fast path applies only when every
+  view the full check reads also qualifies; (3) each place that can turn the result to fail has a
+  case run by CI on every PR that runs the judge, with otherwise valid input, asserting the
+  published result; a case that skips in CI doesn't count.
 - **Decided in:** ADR 0036.
 - **Enforced by:** for clause 3, once ADR 0036's task 1 lands, the `judge-failing-lines` entry
   of `ops/protected-tests/` (a line recorder over the deciding lines of `policy.py`, `gate.py` and
