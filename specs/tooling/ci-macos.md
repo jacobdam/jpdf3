@@ -43,8 +43,8 @@ task 9, #518). Since #426 the order is decided by one driver,
    2 GiB − 64 MiB ceiling and its baseline, and `re-resolve` (#165) runs (limits.md items 4 to
    6). It is `Finding` when a case fails (exit 4) and `Failed` on a tool failure, as `ci
    linux`'s step 7 (`ci_linux::limits_outcome`). It needs nothing the earlier steps write and
-   runs whatever failed before, so it comes last; it is the longest step after the app's
-   (about 15 s of runs plus the release build of `jpdf-cli`). Like the rest of `ci macos` it
+   runs whatever failed before, so it comes last (about 13 s on the Mac mini, writing the
+   files included, plus the release build of `jpdf-cli`). Like the rest of `ci macos` it
    runs on pushes to main, nightly and `workflow_dispatch`, not on pull requests, so a
    macOS-only regression is found after its merge (ADR 0017 §4). On a Linux host it runs the
    Linux rules against the `linux` entry, as `ci linux` does.

@@ -656,8 +656,8 @@ pub struct Resolve {
 /// - The object is a string of 16 MiB + 64 KiB, whose buffer grows by doubling to 32 MiB while
 ///   it is parsed: the buffer #165's 2^20-slot object grew to (2^20 slots of 32 bytes). A
 ///   string, since 64 parses of 2^20 objects would pass the 20 M objects per document; half
-///   full, since 64 parses of a 32 MiB string would pass the lexing budget of the largest file
-///   `jpdf-cli` reads.
+///   full, since 64 parses of a 32 MiB string and the fillers would pass the lexing budget of
+///   the largest file `jpdf-cli` reads (2049 MiB for 512 MiB).
 /// - 64 resolves: ADR 0017 §4's "at least 64", where #165's 34 MB per resolve would pass
 ///   [`OS_CEILING`].
 /// - 136 fillers of 1 MiB − 4 KiB (a 1 MiB buffer each): 136 MiB, past the 128 MiB retained

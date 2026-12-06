@@ -61,16 +61,22 @@ Status: implemented
    64 resolves, where #165's growth of about 34 MB per resolve would pass the 2 GiB − 64 MiB
    ceiling. Two engine limits shape it. 64 parses of #165's 2^20-slot object would make 67 M
    objects, past the 20 M objects per document, so the object is a string (one object a
-   parse). 64 parses of a 32 MiB string would lex 2 GiB, past the lexing budget (4 × file +
-   1 MiB) of the largest file `jpdf-cli` reads, so the string is half that and its buffer still
-   grows to 32 MiB. It lexes about 1164 MiB, under the budget of its 320 MiB minimum (1281 MiB).
+   parse). 64 parses of a 32 MiB string and the fillers would lex about 2184 MiB, past the
+   lexing budget (4 × file + 1 MiB) of the largest file `jpdf-cli` reads (2049 MiB for
+   512 MiB), so the string is half that and its buffer still grows to 32 MiB (`jpdf-mem` grows
+   a vector by doubling). It lexes about 1164 MiB, under the budget of its 320 MiB minimum
+   (1281 MiB).
    `jpdf-cli` can't lower the retained budget (#165's probe set it to 0), so the fillers fill
    it first (specs/core/resolve-cache.md item 2: an object is cached only while it fits, with
    no eviction). The object pages are untyped pages to the walk (a `/Type` that is not a name
    and no `/Kids`, specs/core/recovery.md), which the run doesn't check; the engine test does
    (item "Limits"). It runs on macOS only: on Linux the counted peak already covers what it
    measures, and #165 is about macOS libmalloc keeping freed buffers, which only the footprint
-   shows.
+   shows. Measured for #518 on the Mac mini (macOS 26.5.1): a footprint of 1554 MB at 64
+   against a counted peak of 502 MB, and 1743 MB at 500 against 691 MB, both under the ceiling,
+   so the case passes. A one-off probe with 110 resolves in a 511 MiB file (the most its lexing
+   budget allows) reached 1771 MB: the memory kept stayed about 1 GB over the counted peak
+   instead of growing about 34 MB a resolve as #165's probe (10 resolves) measured.
 
    Not a case yet: #517's harness case for a moving reallocation (PR #551 R1.4,
    specs/core/memory-charging.md item 5), one vector that doubles past 128 MiB while the counted
@@ -102,9 +108,10 @@ Status: implemented
    `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, then nothing, `, VmPeak <K> kB` or
    `, VmPeak unknown`, the numbers ASCII digits that fit a `u64` (`K` × 1024 too); any other
    shape is no report. The counted peak is `P`; the OS peak, on Linux, is `K` × 1024. On macOS
-   the footprint is the last stderr line that is spaces, ASCII digits that fit a `u64`, and
-   `  peak memory footprint` (two spaces), nothing else: the line `/usr/bin/time -l` writes
-   after the run, in bytes; any other shape is no footprint.
+   the footprint is the last stderr line that ends with `  peak memory footprint` (two spaces),
+   read exactly: spaces, then ASCII digits that fit a `u64`, then those words, nothing else
+   (the line `/usr/bin/time -l` writes after the run, in bytes); any other shape is no
+   footprint.
    **The baseline** `ops/metrics/limits-peaks.json` (in the repository the command runs from;
    at most 1 MiB):
    ```json
