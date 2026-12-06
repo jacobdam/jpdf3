@@ -42,7 +42,9 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
 
    Page 3 is 103 wide, page 4 104, and an update rewrites page 3 at 113, so a reading names
    the entry an engine took: it is the page widths in page order, `e` (the engine asks for a
-   password) or `x` (an error, or no page).
+   password), `x` (an error, or no page), or a width of `0` where pdfinfo reports a page of
+   0 x 0 pts that it couldn't read (it takes the page count from `/Count`: `pages.Kids` `-`,
+   `page.Kids` `n`, `pages.Count` `b` as `103,0`).
 3. **What the table shows** (`crates/jpdf-cos/tests/repeated_keys.rs` asserts each):
    - Each engine reads every repeat (the 8 shapes with two or more entries, 14 keys, 336
      readings) as it reads the file with the last entry alone, a null included. The engines
@@ -65,8 +67,9 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      `update.Prev:na` and `:nn` fail as `/Prev` `/N` does ("/Prev is not an integer");
    - `fill_from` keeps the first `/Root` that is a reference and the first `/Size` that is an
      integer, skipping a null or another type with `TrailerEntryFallback`;
-   - the newest trailer's `/Encrypt` check refuses any trailer where `Dict::get` answers
-     something, so `an`, `nn` and `abn` are refused although every engine opens them.
+   - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
+     first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
+     (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
    #976 changes these 79 rows on purpose, from this table.
 5. **Not this table's question:** how jpdf reads one entry (an update without `/Root`, a lone
    null, a missing object), where jpdf and the engines also differ on some rows (`update.Root`
@@ -80,6 +83,11 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      with the rule's own test;
    - a cross-reference stream dictionary's `/Type` (`is_xref_stream`): jpdf refuses every
      cross-reference stream for now (#78), so either answer is a refusal;
+   - the newest trailer's `/Root` entries as the trailer `/Encrypt` check counts them (one
+     reference qualifies a lone `/Encrypt null` over an older `/Encrypt`): a repeat matters
+     only with that combination, which needs two revisions with `/Encrypt`, and
+     crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv measures it (its `ref-null` and
+     `null-ref` `/Root` rows); #976 makes it one rule with `Dict::get`;
    - the keys jpdf-crypt reads (the encryption dictionary, its `/CF` and a `/CF` entry): #975;
    - `XrefDocument::open`'s selected `/Encrypt` value and first `/ID` element (`take_value`,
      `take_first_id`), which `jpdf_cos::flat_page_tree`'s path (`parse`) doesn't call: #975
@@ -145,4 +153,6 @@ None.
 - `table_has_this_tests_rows_each_tied_to_its_file`
 - `every_engine_reads_a_repeated_key_as_its_last_entry`
 - `every_engine_reads_a_lone_null_as_no_entry_but_one`
+- `jpdf_tells_a_from_b_on_the_keys_it_reads` (the 12 keys where jpdf's own reading of `a`
+  and `b` differs, so the row test above shows which entry jpdf took there)
 - `jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes`

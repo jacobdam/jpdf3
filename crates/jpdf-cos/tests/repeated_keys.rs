@@ -363,6 +363,30 @@ fn like(key: &str, reading: &str) -> String {
     }
 }
 
+/// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds or
+/// error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
+/// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
+/// files (a nested page tree), so a repeat of those two keys shows nothing about jpdf.
+const JPDF_DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Size update.Root \
+    update.Root~str update.Prev catalog.Pages catalog.Type pages.Kids pages.Count pages.Type \
+    page.Type";
+
+#[test]
+fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
+    let distinguished: Vec<&str> = KEYS
+        .iter()
+        .map(|(k, _, _)| *k)
+        .filter(|k| jpdf(&build(k, "a")) != jpdf(&build(k, "b")))
+        .collect();
+    assert_eq!(
+        distinguished.join(" "),
+        JPDF_DISTINGUISHED
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+}
+
 #[test]
 fn jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes() {
     let mut differ = Vec::new();

@@ -244,7 +244,8 @@ def controls_in(d):
 
 
 def version(cmd):
-    return run(cmd)[1].splitlines()[0].strip() if run(cmd)[1] else run(cmd)[2].splitlines()[0].strip()
+    _, out, err = run(cmd)
+    return (out or err).splitlines()[0].strip()
 
 
 def main():
