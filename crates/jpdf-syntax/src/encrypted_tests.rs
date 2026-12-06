@@ -423,7 +423,10 @@ fn the_locked_documents_data_is_retained_bytes() {
         };
         let doc = open_with(&data, &with(cost)).expect("at the limit");
         assert_eq!(doc.retained_bytes(), cost, "{trailer}");
-        for max in [cost - 1, id_cost + 64 * exempt, 0] {
+        // S4.1: one byte below the dictionary's cache cost, the most at which the cache
+        // declines it, an uncached dictionary is still charged in full.
+        let declined = parsed_cost(dict) - 1;
+        for max in [cost - 1, declined, id_cost + 64 * exempt, 0] {
             assert_eq!(
                 XrefDocument::open(&data, &with(max)).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("retained bytes")),
@@ -446,46 +449,51 @@ fn string_cost(hex: &str) -> u64 {
     }
 }
 
-/// R2.2, R3.1: the stream check's token is read under the document's lexing budget, and a limit
-/// there is the open's: with the slack that just reaches past the `stream` keyword the stream
-/// object is refused as no dictionary, and one byte less is the budget's error, not an
-/// encrypted document.
+/// R2.2, R3.1, S4.2: the stream check's token is read under the document's lexing budget, and
+/// a limit there is the open's. With `stream` after the dictionary, the least slack that reads
+/// the keyword refuses the object as no dictionary; with `endobj`, it opens the document; one
+/// byte less is the budget's error either way. That slack is `base`, the bytes the same reads
+/// lex without the check (a same-length twin, `/Encrypu`, read by `parse` and a plain resolve
+/// of object 4), plus the token's 7 (`\nstream`, `\nendobj`), so a check under a budget of
+/// its own, or charged only for a stream, fails.
 #[test]
 fn the_stream_check_passes_the_lexing_limit_through() {
-    let mut objects = OBJECTS;
-    objects[3] = "<< /Filter /Standard >>\nstream\nx\nendstream";
-    let (data, sections) = file(
-        &objects,
-        &[&format!("/Size 8 /Root 1 0 R {ID} /Encrypt 4 0 R")],
-    );
     let with = |lex_budget_slack| Limits {
         lex_budget_factor: 0,
         lex_budget_slack,
         ..Limits::default()
     };
     let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
-    let at = sections.first().copied().unwrap_or_default();
-    let n = (0..data.len())
-        .find(|n| XrefDocument::open(&data, &with(*n)).map(|_| ()) != spent)
-        .expect("a slack that reads it");
-    assert_eq!(
-        XrefDocument::open(&data, &with(n)).map(|_| ()),
-        Err(malformed("/Encrypt is not a dictionary", at))
-    );
-    assert_eq!(XrefDocument::open(&data, &with(n - 1)).map(|_| ()), spent);
-    // R3.1: `n` is the bytes the same reads lex without the stream check, plus the token's:
-    // a twin of the same length (`/Encrypu`, so nothing selects) read by `parse` and a plain
-    // resolve of object 4 lexes `base` bytes, and the check adds `\nstream`. A check under a budget of its own would make `n` equal `base`.
-    let twin = String::from_utf8(data.clone())
-        .expect("ascii")
-        .replace("/Encrypt 4 0 R", "/Encrypu 4 0 R");
-    let doc = XrefDocument::parse(twin.as_bytes(), &Limits::default()).expect("parses");
-    assert!(doc.resolve(obj(4)).is_ok());
-    let base = doc.read_state().0;
-    assert_eq!(n, base + TOKEN, "{n} {base}");
+    for (tail, stream) in [("\nstream\nx\nendstream", true), ("", false)] {
+        let mut objects = OBJECTS;
+        let body = format!("<< /Filter /Standard >>{tail}");
+        objects[3] = &body;
+        let trailer = format!("/Size 8 /Root 1 0 R {ID} /Encrypt 4 0 R");
+        let (data, sections) = file(&objects, &[&trailer]);
+        let twin = String::from_utf8(data.clone())
+            .expect("ascii")
+            .replace("/Encrypt 4 0 R", "/Encrypu 4 0 R");
+        let doc = XrefDocument::parse(twin.as_bytes(), &Limits::default()).expect("parses");
+        assert!(doc.resolve(obj(4)).is_ok());
+        let n = doc.read_state().0 + TOKEN;
+        let at = sections.first().copied().unwrap_or_default();
+        let opened = XrefDocument::open(&data, &with(n));
+        if stream {
+            let want = Err(malformed("/Encrypt is not a dictionary", at));
+            assert_eq!(opened.map(|_| ()), want, "{tail:?}");
+        } else {
+            assert!(matches!(opened, Ok(Opened::Encrypted(_))), "{tail:?}");
+        }
+        assert_eq!(
+            XrefDocument::open(&data, &with(n - 1)).map(|_| ()),
+            spent,
+            "{tail:?}"
+        );
+    }
 }
 
-/// The bytes the stream check lexes after the dictionary, as measured: `\nstream`.
+/// The bytes the stream check lexes after the dictionary, as measured: `\nstream` or
+/// `\nendobj` (`file` ends every object with `\nendobj`).
 const TOKEN: usize = 7;
 
 /// S1.10: the dictionary's resolve shares the document's budgets with the chain read: the
