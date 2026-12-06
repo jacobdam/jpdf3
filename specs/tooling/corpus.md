@@ -116,9 +116,10 @@ are planned (ADR 0023, issues #652 to #654; see Planned)
      and `--range <data>-<data + csize - 1>` before `--url`, the URL without its fragment. The
      body is copied into a buffer reserved at exactly `csize + 1` bytes, at most `csize + 1`
      bytes. A server that ignores the range and sends the whole archive is refused by curl
-     when it announces the length (`--max-filesize`, curl exit 63), else cut there:
+     (`--max-filesize`, curl exit 63) when it announces the length, or, from curl 8.4, once
+     the transfer passes `csize`; otherwise the copy cuts it at `csize + 1` bytes:
      `compressed size is more than <csize>, expected <csize> (stopped after <csize + 1>
-     bytes)`; both are integrity failures. A range that starts past the archive's end gets
+     bytes)`. Either way it is an integrity failure. A range that starts past the archive's end gets
      HTTP 416, which curl reports as exit 22: a download failure, retried and counted like a
      404 on a git row. The body must be exactly `csize` bytes. Then
      `method=0`: `csize` must equal `size`, and the bytes are the file; `method=8`: the bytes
