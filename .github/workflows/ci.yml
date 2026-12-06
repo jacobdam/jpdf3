@@ -578,6 +578,35 @@ jobs:
           sys.exit("judge-verdict: no full verdict success and not records only")
           GATE
 
+  # ---------------------------------------------------------------- trusted: records PRs need no review
+  # ADR 0020, the records fast path: a records-only PR has nothing to review, so once
+  # `judge-verdict` passed it as records only, CI posts the `ai-review` success the ruleset
+  # requires on the PR's head, and no session is spent posting it (#902 waited for one). It
+  # runs no PR code: one status write. A separate job, so a failed write (a fork PR's read-only
+  # token) can't fail `judge-verdict`; the PR then waits for a session as before.
+  records-review:
+    name: records-only ai-review
+    needs: [classify, verdict-gate]
+    if: >-
+      github.event_name == 'pull_request' &&
+      needs.classify.outputs.records_only == 'true' &&
+      needs.verdict-gate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Post ai-review success (records only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state=success -f context=ai-review -f target_url="$RUN_URL" \
+            -f description="records only (ADR 0020): CI records fast path, no review needed"
+
   # ---------------------------------------------------------------- deploy the web app + dashboard
   pages:
     needs: verdict
