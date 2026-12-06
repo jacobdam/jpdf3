@@ -294,15 +294,21 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   this second sentence: it keeps libtest and doesn't read both values after every call (it reads
   the peak once, at the cap), measured stable under load (ADR 0032, Requirements on future callers).
 - **Decided in:** ADR 0032.
-- **Enforced by:** nothing yet; ADR 0032 task 1 adds the argument reader's table test and the
-  binary's self-check of its own child runs (a gate: both run in CI's nextest run), and the
-  one helper every step of `count.rs` goes through (types, in part). `cargo mutants` on
-  jpdf-alloc is the measurement. That no allocator call is made outside the helper, and that
-  `main` reads its arguments before any check, is reviewer vigilance.
+- **Enforced by:** a gate: `crates/jpdf-alloc/tests/args_table.rs` checks the argument reader
+  (`tests/args/mod.rs`) table-driven, and `count.rs` checks its own command line by running
+  itself as a child after its last counter read (`-Z unstable-options` must exit 101 before
+  entering `checks`, whose first line prints, `--list --format terse` must list its one test,
+  with `--ignored` added nothing, and with a closed stdout the listing and a run exit 1 without a
+  panic); both run in CI's nextest run (#892). Types, in part: every step of `count.rs` goes
+  through one helper, `Meter::call`. `cargo mutants` on jpdf-alloc is the measurement. That no
+  allocator call is made outside the helper, and that no counter read comes before `main` reads
+  its arguments (outside `checks`, which prints first), is reviewer vigilance.
 - **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
   101 before a check runs (`main` reads the arguments first); a difference from libtest outside
   the set is not a finding unless the binary exits 0 for it; a failed check exits non-zero;
   every allocator call in `count.rs`'s checks (setup calls included) is followed by a read of
   both values before the next call, each checked exactly against values from the reads before
-  it; no retry of a counter check.
+  it; no retry of a counter check; `main`'s `--list` writes exactly what `Args::listing` returns
+  for the arguments `main` parsed (#892: a test listed under `--ignored` too is skipped by
+  nextest as ignored).
 - **Paths:** `crates/jpdf-alloc/tests/`, `specs/core/allocator.md`, `**/Cargo.toml`.

@@ -132,19 +132,54 @@ once, only when asked for.
 
 ## Tests
 - `crates/jpdf-alloc/tests/count.rs` and `tests/cap.rs`: each installs `CappedAlloc` as the test
-  binary's global allocator and holds exactly one test, so that nothing else in the process
-  allocates while it reads the counter (a second test would run beside it under `cargo test`).
-  `count.rs`: alloc, alloc_zeroed, realloc up and down and dealloc each change the count by
-  exactly the block's size, and the peak by an exact amount (each step that sets a new peak
-  asks for the room below the old peak plus a few bytes). `cap.rs`: the cap is `H`; the
-  gauge's two values and jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and
-  `H + 1` (a refusal charges nothing and leaves the block); alloc_zeroed up to the cap and one
-  byte past it in two child processes of the same test (at `H`, and at a cap lowered to 64 MiB
-  above the count), each of which must abort with std's message naming the refused size
-  (`SIGABRT` on Unix); `lower_cap` above the cap changes nothing; a cap lowered below the
-  count refuses one byte, lets a shrink pass (a refused shrink would abort) and then passes
-  exactly up to the new cap, for alloc and for realloc. The steps at `H` reserve address space
-  and never write it.
+  binary's global allocator and holds exactly one test, so that no second test allocates beside
+  it while it reads the counter. Another thread (most likely libtest's) still can: under load, 5
+  runs of `count.rs` under libtest in 19 000 failed that way (#883). So `count.rs` has no libtest
+  (`harness = false`; ADR 0032, P21). Its `main` reads its arguments first, through
+  `tests/args/mod.rs`: filters, `--list`, `--format terse` (or `--format=terse`), `--ignored`,
+  `--exact` and `--nocapture`, in any order and number, and nothing else (any other argument, a
+  `--format` other than `terse`, or one that isn't UTF-8, exits 101 before any check). `--list`
+  prints `every_method_is_counted_exactly: test` when the test is selected (not under
+  `--ignored`; with filters, only when one matches, as a substring or exactly under `--exact`).
+  Then it runs the checks on the process's only thread, and exits 0 only if every one passed (1,
+  the check named on stderr, otherwise; 0 when it selects nothing). Every allocator call of the
+  checks, setup calls included, goes through one helper (`Meter::call`) that reads the count and
+  the peak right after the call and compares them exactly with the count read before plus the
+  call's change, and the larger of the peak read before and that count. The steps: alloc,
+  dealloc, alloc_zeroed, an alloc under the peak, realloc up and down, each that sets a new peak
+  asking for the room below the old peak plus 100, 200 or 300 bytes; run three times, after a
+  setup block of 0, 8 KiB and 64 KiB allocated and freed, so the blocks are at least that
+  large. Those sizes depend on the process's history, so the same methods then run for fixed
+  sizes: every power of two from 16 bytes to 1 MiB, one byte less and one more, and the three
+  sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
+  five times as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and
+  only the argument's error on stderr; with `--list --format terse` print exactly the line above
+  and exit 0 with nothing on stderr; with `--ignored` added print nothing and exit 0; and with a
+  stdout whose reader is closed, `--list --format terse` must exit 1 with nothing on stderr and
+  `--exact every_method_is_counted_exactly` exit 1 with its failure line on stderr (its output
+  goes through writes that can fail, so a failed write to stdout makes it exit 1, not panic; a
+  listing that selects nothing writes nothing and exits 0; the write of the final `ok` line is
+  not tested). What `--list` prints comes from `Args::listing`, which the table checks, so a
+  regression inside it that lists the test under `--ignored` (nextest would then skip it as
+  ignored) fails there even when the run is skipped; that `main` writes exactly what it
+  returns for the parsed arguments is reviewer vigilance (P21). The checks print `running 1 test`
+  before their first read, so the `-Z` child's empty stdout shows that `main` refused the argument
+  before calling `checks`; that every counter read is reached only through `checks`, after the
+  arguments, is reviewer vigilance (P21). The children run with `JPDF_ALLOC_COUNT_CHILD` set and
+  skip their own self-check, so a `main` that ran the checks first can't spawn without end.
+  `tests/args_table.rs` (libtest, no counter) checks the argument reader, table-driven: each
+  argument alone and combined, nextest's four argument lists exactly, filters with and without
+  `--exact`, the listing of each `--list` line, and arguments outside the set (each alone, before
+  and after a taken one, with exactly the error naming it; of two, the first). `cap.rs` keeps
+  libtest (ADR 0032, Requirements on future callers): its exact reads come after its child
+  processes, and no run failed at the load that failed `count.rs` (0 in 1 500). `cap.rs`: the cap
+  is `H`; the gauge's two values and jpdf-mem's `S` and `S + 1` through it; alloc and realloc at
+  `H` and `H + 1` (a refusal charges nothing and leaves the block); alloc_zeroed up to the cap and
+  one byte past it in two child processes of the same test (at `H`, and at a cap lowered to 64 MiB
+  above the count), each of which must abort with std's message naming the refused size (`SIGABRT`
+  on Unix); `lower_cap` above the cap changes nothing; a cap lowered below the count refuses one
+  byte, lets a shrink pass (a refused shrink would abort) and then passes exactly up to the new
+  cap, for alloc and for realloc. The steps at `H` reserve address space and never write it.
 - `crates/jpdf-alloc/src/safe.rs`: `H` is 1536 MiB.
 - `tools/jpdf-cli/src/mem.rs` unit tests: the cap's clamp and floor, every malformed shape
   (also not UTF-8), the report variable, the cap read first (the report variable unread after
