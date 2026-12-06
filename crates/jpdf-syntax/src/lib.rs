@@ -15,6 +15,7 @@ mod mem;
 #[cfg(test)]
 mod mem_tests;
 mod object;
+mod recovery;
 mod xref;
 
 pub use budget::{
@@ -24,4 +25,5 @@ pub use budget::{
 pub use error::SyntaxError;
 pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object};
+pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::XrefDocument;

@@ -6,6 +6,7 @@ use crate::Limits;
 use crate::error::{SyntaxError, malformed};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
+use crate::recovery::{Tolerance, Tolerances};
 
 /// ISO 32000-2 §7.2.3, Table 1: white-space characters.
 pub(crate) fn is_whitespace(b: u8) -> bool {
@@ -73,6 +74,10 @@ pub(crate) struct LexBudget {
     max: usize,
     objects: Cell<usize>,
     max_objects: usize,
+    /// Tolerance kinds the lexer and the resolves applied (specs/core/recovery.md). Kept here
+    /// because every parse of the document shares the budget; it is a report, not part of the
+    /// document's view.
+    noted: Cell<Tolerances>,
 }
 
 impl LexBudget {
@@ -82,7 +87,21 @@ impl LexBudget {
             max: limits.lex_budget(data_len),
             objects: Cell::new(0),
             max_objects: limits.max_objects_per_document,
+            noted: Cell::new(Tolerances::NONE),
         }
+    }
+
+    pub(crate) fn note(&self, kind: Tolerance) {
+        self.noted.set(self.noted.get().with(kind));
+    }
+
+    pub(crate) fn noted(&self) -> Tolerances {
+        self.noted.get()
+    }
+
+    /// Sets the noted kinds back to `kinds`: a resolve that fails takes back what it noted.
+    pub(crate) fn restore(&self, kinds: Tolerances) {
+        self.noted.set(kinds);
     }
 
     fn charge_object(&self) -> Result<(), SyntaxError> {
@@ -379,9 +398,17 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 if let (Some(hi), Some(lo)) = (hi, lo) {
                     self.bump();
                     self.bump();
+                    // §7.3.5: a name holds no 0 byte; `#00` is read as one (a tolerance,
+                    // specs/core/recovery.md).
+                    if hi == 0 && lo == 0 {
+                        self.budget.note(Tolerance::NameEscape);
+                    }
                     mem::push(&mut out, hi << 4 | lo)?;
                     continue;
                 }
+                // §7.3.5: `#` introduces two hexadecimal digits; a stray one is kept as itself
+                // (a tolerance, specs/core/recovery.md).
+                self.budget.note(Tolerance::NameEscape);
             }
             mem::push(&mut out, b)?;
         }
