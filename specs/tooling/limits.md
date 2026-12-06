@@ -152,8 +152,13 @@ Status: implemented
    26.5.1), where the other cases' counted peaks matched #517's to the byte. The counted peak
    of this single-threaded run is the same on every run of one build with one work-file path
    (the Linux reruns measured matched to the byte), and three runs of each footprint at 64
-   differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is like weakening an assertion, so the PR says
-   why (CONSTITUTION 14).
+   differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is
+   like weakening an assertion, so the PR says why (CONSTITUTION 14). The hosted `macos-15`
+   runner, where `ci macos` checks them, keeps much less after a free: its footprints at 64
+   (run 47713636957) were from 70 % below the Mac mini's (`many-small` 220 MB, `re-resolve`
+   498 MB) to 2 % above (`memory-cap`), with counted peaks within 57 bytes. So on that runner
+   the footprint baseline catches only growth past the Mac mini's numbers, and the ceiling is
+   the check that matters; a baseline keyed by macOS version is #983.
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
