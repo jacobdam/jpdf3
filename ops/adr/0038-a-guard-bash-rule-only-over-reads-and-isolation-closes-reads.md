@@ -170,8 +170,8 @@ P25, added to ops/PRINCIPLES.md:
 >   words, after it, and with any word requoted or a character escaped; a search's roots are
 >   every word after its tool to the end of the command, whatever separators or quotes lie
 >   between, and a search blocks when any one of its roots reaches a target; it
->   keeps no working-directory, quote, command-structure or option-credit state that turns a block into a pass (a single plain
->   tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
+>   keeps no working-directory, quote, command-structure or option-credit state that
+>   turns a block into a pass (a single plain tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
 >   the event's `cwd` only when no word of the command can change the directory, else a search
 >   with a relative or missing root blocks, and so does a relative word ending in a target's
 >   tail; (3) its time is linear in the command's length with a fixed number of file-system
