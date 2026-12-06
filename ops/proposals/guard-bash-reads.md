@@ -151,12 +151,12 @@ test, and `grep -rn codex .` is a new case expected to block.
 
 ## 5. Test plan
 The owner's signed commit applies `guard.diff` (after #959), then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 499/499 passed` (312
-   with #959 on main, plus 187 new cases: 18 credential-word cases, 92 search cases, 30 glob
-   and `cd` cases, 34 parser cases (nesting, wrappers, separators, redirections, the coarse
-   fallback, the 64-root cap) and 13 in the temporary tree with symlinks and clones), and a
-   timing check: 14 adversarial 100 kB inputs, each under 3 s (the slowest takes about 1 s on
-   the Mac mini). The whole self-test takes about 6 s (2 s before).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 513/513 passed` (312
+   with #959 on main, plus 201 new cases: 20 credential-word cases, 106 search cases, 27 glob
+   and `cd` cases, 36 parser cases (nesting, wrappers, separators, redirections, the coarse
+   fallback, the 64-root cap) and 12 in the temporary tree with symlinks and clones), and a
+   timing check: 14 adversarial 100 kB inputs, each under 3 s (the slowest takes 0.7 s on the
+   Mac mini). The whole self-test takes about 7 s (2 s before).
 2. `cargo xtask protected-tests` passes (its `rust-lexer-strip-guard` and `guard-reactions`
    entries run the guard).
 3. In a session started after the commit: `grep -rn WORD .` from the repo root is blocked with
@@ -165,9 +165,20 @@ The owner's signed commit applies `guard.diff` (after #959), then:
 
 How it was checked before proposing: the patched copy at `target/scratch/guard.py` (a path the
 guard doesn't protect; the self-test resolves its root from the file's depth, so the copy runs
-against the worktree): 499/499 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
+against the worktree): 513/513 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
 merged with main) 312/312. `cargo xtask protected-tests --copy
-.claude/hooks/guard.py=target/scratch/guard.py`: all 15 entries ok. MUTANTS_LINE
+.claude/hooks/guard.py=target/scratch/guard.py`: all 15 entries ok; no entry fails on purpose (ops/PRINCIPLES.md P5). The new cases live in the
+guard's own self-test, which the `guard-reactions` entry runs from its copy.
+Ninety-two hand mutants of the patch, each a copy at the same depth run through its own
+self-test, all fail it (`target/scratch/mutants.py`, not committed; the list is in the PR
+description). Eleven survived the full run, and one more (the skip for an inert post) an
+earlier partial run; each got the case that kills it (`grep -nr`, `grep -r x $HOME`, `rg -g '{*.tsv}'`, `rg -t rust -t csv`,
+`git grep crates`, `':!ops/ju'`, `git grep WORD -- crates '*.tsv'`, `find -L crates -exec`,
+`find -name x -exec`, `cd crates && cd && grep -r x .`, a quoted root after a heredoc the
+coarse split reads, and a tagged post whose code span holds `grep -r x .`). One weakening has
+no killing case on purpose: dropping the memo clear at the start of `check`. The hook runs
+one event per process, so the clear only keeps the self-test's own cases apart, and none of
+them depends on it.
 
 ## 6. Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
 - **Owner text (CONSTITUTION 1), tag.** `check_gh_posts` and `inert_view` are not touched. The
@@ -184,11 +195,13 @@ merged with main) 312/312. `cargo xtask protected-tests --copy
   segment match of length times the manifest path's 4 segments. The self-test's timing check
   covers 14 adversarial shapes; doubling an input doubled the time for the four slowest. Inputs
   read through `str` methods only; the coarse fallback catches `shlex`'s `ValueError`.
-- **What broken guard still passes the self-test:** one that blocks more passes. MUTANTS_SELF
+- **What broken guard still passes the self-test:** one that blocks more passes. Each of the 92
+  mutants above, which drop or weaken one test, fails it; a weakening none of them names may
+  still pass.
 
 ## 7. Risk if not applied
-A session can read a credential through an interpreter (`python3 -c`, `node -e`, `ruby -e`),
-which the permission layer lets through, and any session that searches from the repo root
+A session can read a credential through an interpreter's code (measured: `python3 -c`), which
+the permission layer lets through, or through a recursive search from the home, and any session that searches from the repo root
 (`grep -rn WORD .`, `rg WORD`, `git grep WORD`) reads the sealed manifest and may print its
 lines into the transcript, which is sent to the model provider (CONSTITUTION 1.2 and 13). The
 second happens in ordinary work, without any injection.

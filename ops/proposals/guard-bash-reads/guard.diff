@@ -74,12 +74,10 @@
              g = str(ti.get("glob") or "").lower()
              if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
                  raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -669,8 +691,361 @@
-                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
-     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
+@@ -671,6 +693,359 @@
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
-+
-+
+ 
+ 
 +# ---------------------------------------------------------------- bash reads (#960)
 +# Claude Code's Read deny rules already stop a Bash command that names a credential file as an
 +# operand (measured in ops/proposals/guard-bash-reads.md), but not an interpreter's code naming
@@ -203,8 +201,8 @@
 +        if _segments_match(rest, want):
 +            return True
 +    return False
- 
- 
++
++
 +def _segments_match(pat, path):
 +    """fnmatch segment by segment; a segment that is exactly ** matches any number of segments
 +    (zsh, bash globstar). Takes len(pat) times len(path) steps."""
@@ -469,7 +467,7 @@
          ("Bash", {"command": "echo \"codex is fine\""}, False),
          ("Bash", {"command": "echo a=b codex"}, False),
          ("Bash", {"command": "x=\"a=b codex\""}, False),
-@@ -1190,6 +1573,185 @@
+@@ -1190,6 +1573,199 @@
          ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
@@ -488,6 +486,8 @@
 +        ("Bash", {"command": "git commit -m 'note: ~/.ssh'"}, True),  # a message too (documented)
 +        ("Bash", {"command": "gh issue comment 5 --body \"%s ~/.ssh\"; cat ~/.ssh/id" % TAG}, True),
 +        ("Bash", {"command": "gh issue comment 5 --body '%s cat ~/.ssh/id; grep -r x .'" % TAG}, False),
++        ("Bash", {"command": "gh issue comment 5 --body '%s run `grep -r x .` from the root'" % TAG}, False),
++        ("Bash", {"command": "gh issue comment 5 --body '%s x'; echo `grep -r x .`" % TAG}, True),
 +        ("Bash", {"command": "cat ~/.sshx/a ~/.ssh-notes ops/x.ssh"}, False),
 +        ("Bash", {"command": "cat ~/.config/git/config ~/.config/gh-x"}, False),
 +        ("Bash", {"command": "cat .config/nextest.toml"}, False),
@@ -532,6 +532,9 @@
 +        ("Bash", {"command": "grep -r x ~"}, True),
 +        ("Bash", {"command": "grep -r x %s" % os.path.dirname(HOME)}, True),
 +        ("Bash", {"command": "grep -r x /"}, True),
++        ("Bash", {"command": "grep -r x $HOME"}, True),
++        ("Bash", {"command": "rg x ${HOME}/"}, True),
++        ("Bash", {"command": "grep -nr x ."}, True),
 +        ("Bash", {"command": "rg WORD"}, True),
 +        ("Bash", {"command": "rg -n WORD ."}, True),
 +        ("Bash", {"command": "rg WORD crates"}, False),
@@ -555,6 +558,8 @@
 +        ("Bash", {"command": "rg -t rust WORD"}, False),
 +        ("Bash", {"command": "rg --type=rust -tpy WORD"}, False),
 +        ("Bash", {"command": "rg -t csv WORD"}, True),
++        ("Bash", {"command": "rg -t rust -t csv WORD"}, True),
++        ("Bash", {"command": "rg -g '{*.tsv}' WORD"}, True),
 +        ("Bash", {"command": "rg -t rust -g '*' WORD"}, True),
 +        ("Bash", {"command": "rg --type-add 'rust:*.tsv' -t rust WORD"}, True),
 +        ("Bash", {"command": "rg -T rust WORD"}, True),
@@ -566,6 +571,9 @@
 +        ("Bash", {"command": "ack --match ops crates"}, False),
 +        ("Bash", {"command": "git grep WORD"}, True),
 +        ("Bash", {"command": "git grep WORD HEAD"}, True),
++        ("Bash", {"command": "git grep crates"}, True),
++        ("Bash", {"command": "git grep WORD -- . ':!ops/ju'"}, True),
++        ("Bash", {"command": "git grep WORD -- crates '*.tsv'"}, True),
 +        ("Bash", {"command": "git grep -n WORD -- crates"}, False),
 +        ("Bash", {"command": "git grep -e ops -- crates"}, False),
 +        ("Bash", {"command": "git grep WORD -- crates ops"}, True),
@@ -586,6 +594,8 @@
 +        ("Bash", {"command": "find . -name '*.rs' -exec grep -l x {} +"}, True),
 +        ("Bash", {"command": "find -L . -type f -ok cat {} \\;"}, True),
 +        ("Bash", {"command": "find crates -name '*.rs' -exec grep x {} +"}, False),
++        ("Bash", {"command": "find -L crates -exec cat {} +"}, False),
++        ("Bash", {"command": "find -name x -exec cat {} +"}, True),
 +        ("Bash", {"command": "find . -name '*.rs'"}, False),
 +        ("Bash", {"command": "find . -name x | xargs grep y"}, True),
 +        ("Bash", {"command": "find crates -name x | xargs grep y"}, False),
@@ -616,6 +626,7 @@
 +        ("Bash", {"command": "cd crates && grep -r x ."}, False),
 +        ("Bash", {"command": "cd crates; cd .. && grep -r x ."}, True),
 +        ("Bash", {"command": "cd ~ && grep -r x ."}, True),
++        ("Bash", {"command": "cd crates && cd && grep -r x ."}, True),
 +        # #960: nesting, wrappers, separators, redirections and the coarse fallback.
 +        ("Bash", {"command": "bash -c 'grep -r x .'"}, True),
 +        ("Bash", {"command": "bash -lc 'cd ops && rg x'"}, True),
@@ -646,6 +657,7 @@
 +        ("Bash", {"command": "grep -rn 'a;b' crates && cargo fmt"}, False),
 +        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x ."}, True),
 +        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x crates"}, False),
++        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x \".\""}, True),
 +        ("Bash", {"command": "echo \"open ; rg x"}, True),
 +        ("Bash", {"command": "echo \"open ; rg x crates"}, False),
 +        ("Bash", {"command": "echo 'it' ; ''"}, False),
@@ -655,7 +667,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1232,7 +1794,20 @@
+@@ -1232,7 +1808,20 @@
                  ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
                            "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
                  # no git tree above the session's directory: no working-tree corpus to protect
@@ -677,7 +689,7 @@
              cases.append((tool, ti, should))
              try:
                  check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
-@@ -1289,6 +1864,20 @@
+@@ -1289,6 +1878,20 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
