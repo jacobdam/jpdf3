@@ -49,8 +49,8 @@ runtime crates would ship. The facts on #953:
 - The shape of each export (its signature, the buffer discipline) is reviewed by the owner when
   the file is written; the judge checks where the `unsafe` is, not what it does. The judge reads
   only the file's own text, and a macro defined elsewhere could change after that review
-  without a signature and expand to code no scan reads, so `abi.rs` calls only a fixed set of
-  std macros (`assert*!`, `debug_assert*!`, `matches!`, `cfg!`), unqualified.
+  without a signature and expand to code no scan reads (an import can even give it a std
+  name), so `abi.rs` calls no macro at all.
 
 ## Consequences
 - PLAN §2's binding crates are `bindings/jpdf-ffi` and `bindings/jpdf-wasm`; R1's iOS and Android

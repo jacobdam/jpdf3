@@ -76,11 +76,10 @@ BINDING_ABI = {"bindings/jpdf-ffi": "bindings/jpdf-ffi/src/abi.rs",
 ABI_MAX_LINES = 150
 ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
 # A macro abi.rs calls could be defined in a file the owner doesn't sign (safe.rs) and expand
-# to code no scan reads (R2.2 of PR #961), so abi.rs calls only these, unqualified: lib.rs has
-# no #[macro_use] and mounts safe.rs after abi.rs, so the bare names resolve to std's.
-ABI_MACROS = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne",
-              "matches", "cfg"}
-_ABI_MACRO_CALL = re.compile(rf"(::{_ALLOC_WS})?\b([A-Za-z_]\w*){_ALLOC_WS}!{_ALLOC_WS}[(\[{{]")
+# to code no scan reads, and an import can give a crate macro a std name (R2.2, R3.1, R3.2 of
+# PR #961), so abi.rs calls no macro at all: any identifier, raw (`r#return`) or not, before a
+# `!` and a bracket is a call, except a plain keyword (`return !(x)` is a negation).
+_ABI_MACRO_CALL = re.compile(rf"(r#)?\b([A-Za-z_]\w*){_ALLOC_WS}!{_ALLOC_WS}[(\[{{]")
 _RUST_KEYWORDS = {"return", "if", "while", "match", "in", "else", "let", "break", "yield", "move", "mut"}
 _ABI_BAD = re.compile(rf"\b(?:global_|naked_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
                       rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
@@ -454,12 +453,11 @@ def check_abi_unsafe(rel: str, src: str, r: Report) -> None:
             i = code.count("\n", 0, m.start()) + 1
             msgs.append(f"{rel}:{i}: `{' '.join(m.group(0).split())}` is not allowed in a binding's ABI file")
         for m in _ABI_MACRO_CALL.finditer(code):
-            if m.group(2) in _RUST_KEYWORDS:
+            if m.group(2) in _RUST_KEYWORDS and not m.group(1):
                 continue  # `return !(x)` is a negation, not a call
-            if m.group(1) or m.group(2) not in ABI_MACROS:
-                i = code.count("\n", 0, m.start()) + 1
-                msgs.append(f"{rel}:{i}: the macro call `{' '.join(m.group(0).split())}` is not one of the "
-                            f"unqualified std macros a binding's ABI file may call")
+            i = code.count("\n", 0, m.start()) + 1
+            msgs.append(f"{rel}:{i}: the macro call `{' '.join(m.group(0).split())}`: a binding's ABI file "
+                        f"calls no macro")
         most = max(most, sum(1 for line in code.split("\n") if line.strip()))
     if most > ABI_MAX_LINES:
         msgs.append(f"{rel}: {most} lines of code, over the bindings exception's {ABI_MAX_LINES}")

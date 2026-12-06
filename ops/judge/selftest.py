@@ -297,11 +297,12 @@ def bindings_unit(tmp: Path) -> None:
                        ("macro_rules! m { () => {} }", "macro_rules"),
                        (f'{kw} extern "C" {{ fn system(); }}', "extern"), ("extern crate alloc;", "extern crate")]:
         expect(refused(run(base + bad + "\n"), f"abi.rs:4: `{token}"), f"policy, bindings: `{token}` refused in an ABI file")
-    # Macro calls (R2.2, S2.1): only the unqualified std ones of ABI_MACROS.
-    expect(run(base + "pub fn d(x: bool) -> bool { debug_assert!(x); return !(x) }\n") == (0, []),
-           "policy, bindings: an unqualified std macro and a negation pass in an ABI file")
-    for call in ("crate::safe::helper!()", "helper!()", "core::assert!(true)"):
-        expect(refused(run(base + f"pub fn c() {{ {call}; }}\n"), "is not one of the unqualified std macros"),
+    # Macro calls (R2.2, S2.1, R3.1, R3.2): none at all; a negation after a keyword passes.
+    expect(run(base + "pub fn d(x: bool) -> bool { if !x { return !(x) } x != x }\n") == (0, []),
+           "policy, bindings: negations and != pass in an ABI file")
+    for call in ("crate::safe::helper!()", "helper!()", "core::assert!(true)", "assert!(true)",
+                 "debug_assert!(true)", "crate::safe::r#return!()", "r#match!{}"):
+        expect(refused(run(base + f"pub fn c() {{ {call}; }}\n"), "a binding's ABI file calls no macro"),
                f"policy, bindings: `{call}` refused in an ABI file")
     # A proc-macro in each manifest spelling (S1.4, R2.1), a target `path`, and a crate directory
     # that is a symlink (S1.2).
