@@ -4,6 +4,8 @@ Status: proposed (design issue #420; queued by the Planner 2026-11-28, ops/TICK.
 A design ADR merges 24 hours after the latest of: its PR marked ready, its last `ai-review`
 success, the owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7;
 ops/TICK.md §8 step 5).
+Amended 2026-12-06 (the owner's ruling on #958, option 2): invariant 5 stands as the one
+exception to ADR 0034 invariant 1 (applied proposals are records); ADR 0034 carries the note.
 
 ## The problem class
 Agents can't change protected paths (CONSTITUTION 12), so a change to `ops/driver/`,

@@ -69,10 +69,18 @@ def workspace(root: Path, members: dict, third: dict, edges: dict, files: dict |
             "resolve": {"nodes": nodes}}
 
 
-def run_deps(mod, root: Path, meta: dict) -> list[str]:
+METADATA = ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"]
+
+
+def run_deps(mod, root: Path, meta: dict, calls: list | None = None) -> list[str]:
+    """check_deps with `cargo metadata` faked; each command it runs is appended to `calls`."""
     out = json.dumps(meta)
-    mod.subprocess = types.SimpleNamespace(
-        run=lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=out, stderr=""))
+
+    def fake(cmd, *a, **k):
+        if calls is not None:
+            calls.append(list(cmd))
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+    mod.subprocess = types.SimpleNamespace(run=fake)
     r = mod.Report()
     mod.check_deps(root, r)
     return r.v
@@ -158,9 +166,46 @@ def main() -> int:
         got = mod.product_reach(tmp / "ws4", meta4)
         check("product_reach: a member under the shipped CLI's directory is product", got is not None and {"sub", "toolonly", "deep"} <= got, got)
 
+        # A member outside crates/, bindings/, tools/ and xtask/ is product (#951 G1): tooling is
+        # the closed set of tools/ (but the shipped CLI) and xtask/.
+        for rel, product_member in [("apps/macos/core", True), ("crates/jpdf-maccore", True),
+                                    ("tools/maccore", False), ("maccore", True)]:
+            mm = workspace(tmp / ("ws-" + rel.replace("/", "-")), {**MEMBERS, rel: "jpdf-maccore"},
+                           {**THIRD, "macdep": True}, {**EDGES, "jpdf-maccore": [("macdep", None)]})
+            got = mod.product_reach(tmp / ("ws-" + rel.replace("/", "-")), mm)
+            isprod = got is not None and {"jpdf-maccore", "macdep"} <= got
+            check(f"product_reach: a member at {rel} is {'product' if product_member else 'tooling'} (#951)",
+                  isprod == product_member and got is not None, got)
+        root5 = tmp / "ws-apps-macos-core"
+        write(root5, "supply-chain/config.toml", CFG)
+        v = run_deps(mod, root5, workspace(root5, {**MEMBERS, "apps/macos/core": "jpdf-maccore"},
+                                           {**THIRD, "macdep": True}, {**EDGES, "jpdf-maccore": [("macdep", None)]}))
+        check("check_deps: the keyword in a dep of a member under apps/ is flagged (#951)",
+              any(x.startswith("dependency macdep") and "contains" in x for x in v), v)
+
+        # deny_args (#954): the strict deny.toml run excludes dev edges and the tooling members only.
+        if hasattr(mod, "deny_args"):
+            got = mod.deny_args(root, meta)
+            want = ["--exclude-dev", "--exclude", "jpdf-arlington", "--exclude", "jpdf-bench",
+                    "--exclude", "jpdf-corpus", "--exclude", "xtask"]
+            check("deny_args: tooling members excluded; tools/fsio, which the CLI reaches, kept", got == want, got)
+            m = json.loads(json.dumps(meta))
+            m.pop("resolve")
+            got = mod.deny_args(root, m)
+            check("deny_args fails closed: no graph, nothing excluded", got == [], got)
+            m = json.loads(json.dumps(meta))
+            [p.update(name="--all") for p in m["packages"] if p["name"] == "jpdf-bench"]
+            got = mod.deny_args(root, m)
+            check("deny_args fails closed: a member name that isn't a plain package name", got == [], got)
+        else:
+            check("policy has deny_args (#954)", False, None)
+
         # check_deps: rule 8 only for product reach
         write(root, "supply-chain/config.toml", CFG)
-        v = run_deps(mod, root, meta)
+        calls: list = []
+        v = run_deps(mod, root, meta, calls)
+        check("check_deps: runs cargo metadata --locked --all-features, exactly (#951 G2)",
+              calls == [METADATA], calls)
         flagged = {m.split()[1] for m in v if m.startswith("dependency ") and "contains" in m}
         check("check_deps: keyword flagged in product deps only (build dep, the CLI's dep; not the corpus tool's)",
               flagged == {"builddep", "clidep"}, v)

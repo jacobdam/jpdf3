@@ -64,6 +64,19 @@ ALLOC_FORBID = "#![forbid(unsafe_code)]"
 ALLOC_SAFE = "crates/jpdf-alloc/src/safe.rs"
 ALLOC_LIB_CODE = [ALLOC_DENY, "mod safe;", "mod sys;", "pub use sys::CappedAlloc;"]
 _ALLOC_REEXPORT = re.compile(r"pub use safe::[\w:{}, *]+;")
+# CONSTITUTION 3's bindings exception (ADR 0037): each binding crate's protected src/abi.rs holds
+# the byte ABI the native side calls, at most ABI_MAX_LINES lines of code, accepted only while
+# protected.txt lists it. Its exports need `extern`, `no_mangle` and `export_name`, so of
+# _ALLOC_BAD only the code-loading and macro forms are banned there. The rest of the crate is kept
+# safe as jpdf-alloc's is: lib.rs is fixed code mounting abi.rs and safe.rs, and every other .rs
+# file starts with #![forbid(unsafe_code)]. Every other bindings/ crate is an ordinary crate.
+BINDING_ABI = {"bindings/jpdf-ffi": "bindings/jpdf-ffi/src/abi.rs",
+               "bindings/jpdf-wasm": "bindings/jpdf-wasm/src/abi.rs"}
+ABI_MAX_LINES = 150
+ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
+_ABI_BAD = re.compile(rf"\b(?:global_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
+                      rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
+                      rf"|\bmacro_rules\b|\bmod\b")
 
 
 # One-pass Rust lexer for the `unsafe` scans (Rust Reference, Tokens; #554). Comments and
@@ -297,38 +310,32 @@ def check_packages(root: Path, wlints: dict, r: Report):
             continue
         pdir = man.parent
         in_fuzz = rel.startswith("fuzz/")
-        in_bindings = rel.startswith("bindings/")
+        in_abi = pdir.relative_to(root).as_posix() in BINDING_ABI
         in_alloc = rel == ALLOC_PKG
         lints = t.get("lints")
         if in_fuzz:
             pass  # cargo-fuzz crate: not a workspace member; source scan still applies
-        elif in_alloc:
-            # CONSTITUTION 3: unsafe_code lowered to exactly "deny", so that only sys.rs can allow it.
+        elif in_alloc or in_abi:
+            # CONSTITUTION 3: unsafe_code lowered to exactly "deny", so that only sys.rs (abi.rs)
+            # can allow it.
             want = json.loads(json.dumps(wlints))
             got = json.loads(json.dumps(lints if isinstance(lints, dict) else {}))
             uc = got.get("rust", {}).pop("unsafe_code", None)
             want.get("rust", {}).pop("unsafe_code", None)
+            what = "jpdf-alloc" if in_alloc else pdir.name
             if uc != "deny" or got != want:
-                r.add(f"{rel}: jpdf-alloc lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
+                r.add(f"{rel}: {what} lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
             targets = [t.get("lib", {}), *(x for k in ("bin", "test", "example", "bench") for x in t.get(k, []))]
             if "build" in t["package"] or (pdir / "build.rs").exists() or "proc-macro" in t.get("lib", {}) \
                     or any(not isinstance(x, dict) or "path" in x for x in targets):
-                r.add(f"{rel}: jpdf-alloc has no build script, no proc-macro and no target `path`")
-        elif in_bindings and lints and lints != {"workspace": True}:
-            # Binding generators emit unsafe glue; only unsafe_code may be lowered to deny/allow.
-            want = json.loads(json.dumps(wlints))
-            got = json.loads(json.dumps(lints))
-            uc = got.get("rust", {}).pop("unsafe_code", None)
-            want.get("rust", {}).pop("unsafe_code", None)
-            if uc not in ("deny", "allow") or got != want:
-                r.add(f"{rel}: bindings lints must equal the workspace lints except rust.unsafe_code")
+                r.add(f"{rel}: {what} has no build script, no proc-macro and no target `path`")
         elif lints != {"workspace": True}:
             r.add(f"{rel}: must contain exactly `[lints] workspace = true`")
-        if in_fuzz or in_bindings:
+        if in_fuzz:
             continue
         roots = [pdir / "src/lib.rs", pdir / "src/main.rs", *sorted((pdir / "src/bin").glob("*.rs"))]
         for cr in roots:
-            attr = ALLOC_DENY if cr.relative_to(root).as_posix() == ALLOC_LIB and in_alloc \
+            attr = ALLOC_DENY if cr == pdir / "src/lib.rs" and (in_alloc or in_abi) \
                 else "#![forbid(unsafe_code)]"
             if cr.exists() and attr not in cr.read_text():
                 r.add(f"{cr.relative_to(root)}: missing {attr}")
@@ -352,8 +359,12 @@ def check_sources(root: Path, r: Report):
         rel = f.relative_to(root).as_posix()
         src = read_rust(f)
         alloc = rel == ALLOC_UNSAFE and is_protected(rel, protected_list())
+        abi = rel in BINDING_ABI.values() and is_protected(rel, protected_list())
         if alloc:
             check_alloc_unsafe(src, r)
+        if abi:
+            check_abi_unsafe(rel, src, r)
+        alloc = alloc or abi  # both may hold `unsafe` and allow unsafe_code
         seen: set[str] = set()
         for code in rust_views(src):
             for i, line in enumerate(code.split("\n"), 1):  # rustc counts lines at LF only
@@ -417,6 +428,23 @@ def check_alloc_unsafe(src: str, r: Report) -> None:
         r.add(msg)
 
 
+def check_abi_unsafe(rel: str, src: str, r: Report) -> None:
+    """A binding's ABI file (CONSTITUTION 3, ADR 0037): none of _ABI_BAD and at most ABI_MAX_LINES
+    non-blank lines of code in every view rust_views gives. What each export does is the owner's
+    review, not this check's."""
+    msgs: list[str] = []
+    most = 0
+    for code in rust_views(src):
+        for m in _ABI_BAD.finditer(code):
+            i = code.count("\n", 0, m.start()) + 1
+            msgs.append(f"{rel}:{i}: `{' '.join(m.group(0).split())}` is not allowed in a binding's ABI file")
+        most = max(most, sum(1 for line in code.split("\n") if line.strip()))
+    if most > ABI_MAX_LINES:
+        msgs.append(f"{rel}: {most} lines of code, over the bindings exception's {ABI_MAX_LINES}")
+    for msg in dict.fromkeys(msgs):
+        r.add(msg)
+
+
 def code_lines(text: str) -> list[str]:
     """The stripped lines of `text` that are neither blank nor `//` comments. Lines end at "\n" only,
     as a Rust `//` comment does: splitlines() also breaks at \r, \f, U+2028 and others, which would
@@ -429,18 +457,26 @@ def check_alloc_crate(root: Path, r: Report) -> None:
     forbid: lib.rs's code is exactly ALLOC_LIB_CODE plus `pub use safe::...;` re-exports;
     src/safe.rs exists (not src/safe/mod.rs); every other .rs file in the crate, in any directory
     but the crate's own target/, starts with #![forbid(unsafe_code)] (after `//` comment lines);
-    no symlinks."""
-    top = root / ALLOC_DIR
+    no symlinks. The bindings with an ABI file (ADR 0037) are held the same way, with abi.rs in
+    sys.rs's place and ABI_LIB_CODE as lib.rs's fixed code."""
+    _check_exception_crate(root, ALLOC_DIR, ALLOC_LIB_CODE, ALLOC_UNSAFE, r)
+    for d, abi in BINDING_ABI.items():
+        _check_exception_crate(root, d, ABI_LIB_CODE, abi, r)
+
+
+def _check_exception_crate(root: Path, crate: str, lib_code: list[str], unsafe_file: str, r: Report) -> None:
+    top = root / crate
     if not top.exists():
         return
-    lib = root / ALLOC_LIB
+    lib_rel, safe_rel = f"{crate}/src/lib.rs", f"{crate}/src/safe.rs"
+    lib = root / lib_rel
     code = code_lines(lib.read_bytes().decode("utf-8", "replace")) if lib.is_file() and not lib.is_symlink() else []
-    n = len(ALLOC_LIB_CODE)
-    if code[:n] != ALLOC_LIB_CODE or not all(_ALLOC_REEXPORT.fullmatch(line) for line in code[n:]):
-        r.add(f"{ALLOC_LIB}: its code must be exactly {' '.join(ALLOC_LIB_CODE)} and then only "
+    n = len(lib_code)
+    if code[:n] != lib_code or not all(_ALLOC_REEXPORT.fullmatch(line) for line in code[n:]):
+        r.add(f"{lib_rel}: its code must be exactly {' '.join(lib_code)} and then only "
               f"`pub use safe::...;` lines")
-    if not (root / ALLOC_SAFE).is_file() or (top / "src/safe/mod.rs").exists():
-        r.add(f"{ALLOC_SAFE}: must exist, and src/safe/mod.rs must not")
+    if not (root / safe_rel).is_file() or (top / "src/safe/mod.rs").exists():
+        r.add(f"{safe_rel}: must exist, and src/safe/mod.rs must not")
     for dp, dns, fns in os.walk(top):
         if Path(dp) == top:
             dns[:] = [d for d in dns if d != "target"]
@@ -448,9 +484,9 @@ def check_alloc_crate(root: Path, r: Report) -> None:
             p = Path(dp) / name
             rel = p.relative_to(root).as_posix()
             if p.is_symlink():
-                r.add(f"{rel}: symlinks are not allowed in {ALLOC_DIR}")
+                r.add(f"{rel}: symlinks are not allowed in {crate}")
                 continue
-            if name in fns and name.endswith(".rs") and rel not in (ALLOC_LIB, ALLOC_UNSAFE):
+            if name in fns and name.endswith(".rs") and rel not in (lib_rel, unsafe_file):
                 first = next(iter(code_lines(p.read_bytes().decode("utf-8", "replace"))), "")
                 if first != ALLOC_FORBID:
                     r.add(f"{rel}: must start with {ALLOC_FORBID} (after `//` comment lines)")
@@ -558,17 +594,20 @@ def check_supply_chain(root: Path, r: Report):
 # CONSTITUTION 8 and 9: the product is the code that runs on users' machines: the members under
 # PRODUCT_DIRS, plus the tools that will ship to users, pinned by package name and directory.
 # Each pinned tool must be a workspace member at its directory, or the graph counts as
-# unreadable (fail closed), so a rename or a move can't turn it into tooling. Every package these
-# members reach through normal or build edges is product too.
+# unreadable (fail closed), so a rename or a move can't turn it into tooling. Tooling is a closed
+# set: a member under TOOLING_DIRS that is not a shipped tool. A member in neither set is product
+# (ADR 0036 clause 2: what the check can't classify fails closed; #951). Every package the
+# product members reach through normal or build edges is product too.
 PRODUCT_DIRS = ("crates/", "bindings/")
 SHIPPED_TOOLS = {"jpdf-cli": "tools/jpdf-cli/"}
+TOOLING_DIRS = ("tools/", "xtask/")
 VET_CRITERIA = {"safe-to-run", "safe-to-deploy"}  # each implies safe-to-run
 
 
 def product_reach(root: Path, meta: dict) -> set[str] | None:
     """Package ids under the product rules: the members under PRODUCT_DIRS or a SHIPPED_TOOLS
-    directory, or named in SHIPPED_TOOLS, and all they reach through normal or build edges, never
-    dev edges. None when the graph can't be read, has no seed, or a SHIPPED_TOOLS package isn't a
+    directory, named in SHIPPED_TOOLS, or outside TOOLING_DIRS, and all they reach through normal
+    or build edges, never dev edges. None when the graph can't be read, has no seed, or a SHIPPED_TOOLS package isn't a
     member under its directory; callers then treat every package as product (fail closed)."""
     try:
         rootr = root.resolve()
@@ -580,7 +619,8 @@ def product_reach(root: Path, meta: dict) -> set[str] | None:
         for name, d in SHIPPED_TOOLS.items():
             if not any(by_id[pid]["name"] == name and rel[pid] == d + "Cargo.toml" for pid in rel):
                 return None
-        seeds = [pid for pid in rel if rel[pid].startswith(dirs) or by_id[pid]["name"] in SHIPPED_TOOLS]
+        seeds = [pid for pid in rel if rel[pid].startswith(dirs) or by_id[pid]["name"] in SHIPPED_TOOLS
+                 or not rel[pid].startswith(TOOLING_DIRS)]
         seen, stack = set(seeds), list(seeds)
         while stack:
             for d in nodes[stack.pop()]["deps"]:
@@ -590,6 +630,36 @@ def product_reach(root: Path, meta: dict) -> set[str] | None:
         return seen if seeds else None
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def deny_args(root: Path, meta: dict) -> list[str]:
+    """The `cargo deny` arguments that confine a run with the strict `deny.toml` to the product
+    graph (CONSTITUTION 10, #954): no dev-dependencies, and every workspace member outside product
+    reach excluded as a root (a package the product reaches stays in the graph). CI runs the whole
+    graph a second time with ops/judge/deny-tooling.toml, the wider list for tools. Empty when the
+    graph can't be read: then the strict list covers everything (fail closed)."""
+    product = product_reach(root, meta)
+    if product is None:
+        return []
+    try:
+        by_id = {p["id"]: p for p in meta["packages"]}
+        tooling = sorted({by_id[i]["name"] for i in meta["workspace_members"] if i not in product})
+    except (KeyError, TypeError):
+        return []
+    if any(not isinstance(n, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", n) for n in tooling):
+        return []
+    return ["--exclude-dev", *(x for n in tooling for x in ("--exclude", n))]
+
+
+def cargo_metadata(root: Path) -> tuple[dict | None, str]:
+    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"], cwd=root,
+                       capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        return None, p.stderr[-500:]
+    try:
+        return json.loads(p.stdout), ""
+    except ValueError as e:
+        return None, f"unreadable output: {e}"
 
 
 def _criteria_ok(v) -> bool:
@@ -731,11 +801,9 @@ def check_deps(root: Path, r: Report):
         parts = line.split("#")[0].split()
         if parts:
             allow[parts[0]] = (parts[1] if len(parts) > 1 else "github.com/rustcrypto/").lower()
-    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"], cwd=root,
-                       capture_output=True, text=True, check=False)
-    if p.returncode != 0:
-        return r.add(f"cargo metadata failed: {p.stderr[-500:]}")
-    meta = json.loads(p.stdout)
+    meta, err = cargo_metadata(root)
+    if meta is None:
+        return r.add(f"cargo metadata failed: {err}")
     product = product_reach(root, meta)
     check_vet_policy(root, meta, product, r)
     for pkg in meta["packages"]:
@@ -802,7 +870,13 @@ def main():
     ap.add_argument("--deps", action="store_true")
     ap.add_argument("--summary", type=Path)
     ap.add_argument("--signed-range", nargs=2, metavar=("BASE", "HEAD"))
+    ap.add_argument("--deny-args", action="store_true",
+                    help="print, one per line, the cargo deny arguments of the product-only run (#954) and exit")
     a = ap.parse_args()
+    if a.deny_args:
+        meta, _ = cargo_metadata(a.root)
+        print("\n".join(deny_args(a.root, meta) if meta is not None else []))
+        return
     r = Report()
     check_toolchain(a.root, r)
     wl = check_workspace(a.root, r)

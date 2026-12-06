@@ -200,7 +200,52 @@ def policy_unit(tmp: Path) -> None:
                    "lib.rs:9: relaxing denied lint(s) ['arithmetic_side_effects']"):
         expect(needle in out, f"policy detects: {needle}")
     expect("lib.rs:7" not in out, "policy ignores `unsafe` in strings/comments")
+    bindings_unit(tmp)
     signed_unit(tmp)
+
+
+def bindings_unit(tmp: Path) -> None:
+    """CONSTITUTION 3's bindings exception (ADR 0037): `unsafe` only in a binding's protected
+    abi.rs, under the crate's `deny`; each failing branch of the check is reached once."""
+    root = tmp / "btree"
+    kw = "un" + "safe"
+    lints = '[workspace.lints.rust]\nunsafe_code="forbid"\n[workspace.lints.clippy]\n' + \
+        "".join(f'{l}="deny"\n' for l in ("unwrap_used", "expect_used", "panic", "indexing_slicing", "unimplemented",
+                                           "todo", "unreachable", "arithmetic_side_effects"))
+    files = {
+        "Cargo.toml": '[workspace]\nmembers=["bindings/*"]\n' + lints,
+        "bindings/jpdf-ffi/Cargo.toml": '[package]\nname="jpdf-ffi"\nversion="0.0.0"\n'
+                                        '[lints.rust]\nunsafe_code="deny"\n[lints.clippy]\n' + lints.split("clippy]\n")[1],
+        "bindings/jpdf-ffi/src/lib.rs": "#![deny(unsafe_code)]\nmod abi;\nmod safe;\n",
+        "bindings/jpdf-ffi/src/safe.rs": "#![forbid(unsafe_code)]\npub fn f() {}\n",
+        "bindings/jpdf-ffi/src/abi.rs": f"#[allow(unsafe_code)]\n#[{kw}(no_mangle)]\npub extern \"C\" fn jpdf_free() {{}}\n",
+        "bindings/jpdf-wasm/Cargo.toml": '[package]\nname="jpdf-wasm"\nversion="0.0.0"\nbuild="b.rs"\n'
+                                         '[lints.rust]\nunsafe_code="allow"\n',
+        "bindings/jpdf-wasm/src/lib.rs": "#![deny(unsafe_code)]\nmod abi;\nmod safe;\nmod extra;\n",
+        "bindings/jpdf-wasm/src/safe.rs": "#![forbid(unsafe_code)]\n",
+        "bindings/jpdf-wasm/src/extra.rs": "pub fn g() {}\n",
+        "bindings/jpdf-wasm/src/abi.rs": "macro_rules! m { () => {} }\n" + "pub fn x() {}\n" * 151,
+        "bindings/other/Cargo.toml": '[package]\nname="other"\nversion="0.0.0"\n[lints.rust]\nunsafe_code="deny"\n',
+        "bindings/other/src/lib.rs": f"#![deny(unsafe_code)]\npub fn h() {{ {kw} {{ }} }}\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    p = subprocess.run([sys.executable, str(HERE / "policy.py"), "--root", str(root)], capture_output=True, text=True)
+    out = p.stdout
+    for needle, what in [
+        ("bindings/other/Cargo.toml: must contain exactly `[lints] workspace = true`", "another bindings crate can't lower unsafe_code"),
+        ("bindings/other/src/lib.rs: missing #![forbid(unsafe_code)]", "another bindings crate's root forbids"),
+        ("bindings/other/src/lib.rs:2: `unsafe` is forbidden", "`unsafe` outside an ABI file"),
+        ("bindings/jpdf-wasm/Cargo.toml: jpdf-wasm lints must equal", "an ABI crate lowers unsafe_code to deny only"),
+        ("bindings/jpdf-wasm/Cargo.toml: jpdf-wasm has no build script", "an ABI crate has no build script"),
+        ("bindings/jpdf-wasm/src/lib.rs: its code must be exactly", "an ABI crate's lib.rs is fixed"),
+        ("bindings/jpdf-wasm/src/extra.rs: must start with #![forbid(unsafe_code)]", "an ABI crate's other files forbid"),
+        ("bindings/jpdf-wasm/src/abi.rs:1: `macro_rules` is not allowed", "an ABI file defines no macro"),
+        ("bindings/jpdf-wasm/src/abi.rs: 152 lines of code, over", "an ABI file's line cap"),
+    ]:
+        expect(needle in out, f"policy, bindings: {what}")
+    expect("bindings/jpdf-ffi/" not in out, "policy, bindings: a well-formed ABI crate passes")
 
 
 def signed_unit(tmp: Path) -> None:

@@ -1,6 +1,7 @@
-// JPDFHelper XPC service (PLAN §2): the process that will host jpdf-engine through the UniFFI
-// bindings. It is sandboxed with no file entitlements: it will receive document bytes from the
-// app, never paths. It holds no PDF logic in Swift (CONSTITUTION 6).
+// JPDFHelper XPC service (PLAN §2): the process that will host jpdf-engine through the C byte
+// ABI of bindings/jpdf-ffi (ADR 0037). It is sandboxed with no file entitlements: it will
+// receive document bytes from the app, never paths. It holds no PDF logic in Swift
+// (CONSTITUTION 6).
 // Spec: specs/ui-macos/app-skeleton.md.
 import Foundation
 

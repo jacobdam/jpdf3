@@ -166,17 +166,23 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
    SHA-1 (`sha1.rs`) is our own implementation of FIPS 180-4 §6.1, `std` only.
 10. **Use** (owner condition on #60): tests and tools only. A test enforces it:
     - in the resolved graph (`cargo tree --workspace --target all --all-features -e
-      normal,build -i jpdf-arlington`), no package under `crates/` or `bindings/` depends on
-      `jpdf-arlington`, directly or transitively, on any target or feature; a positive control
-      requires `xtask` (a known dependent) to appear with the same path prefix;
-    - scanned: every file under each `crates/*` directory except its own top-level `tests`
-      and `target` directories (so `build.rs`, `benches/`, data directories and a `src/tests/`
-      module count), and every file under `bindings/`, `apps/web` and `apps/macos` outside
+      normal,build -i jpdf-arlington`), no package in the shipped set depends on
+      `jpdf-arlington`, directly or transitively, on any target or feature. The shipped set is
+      the packages under `crates/`, `bindings/` and each tool that ships to users, today
+      `tools/jpdf-cli` (the test's `SHIPPED_TOOLS`, which follows the judge's in
+      `ops/judge/policy.py`; CONSTITUTION 8, #952); a tool matches at its own directory or
+      below (`tools/jpdf-cli2` doesn't). A positive control requires `xtask` (a known
+      dependent) to appear with the same path prefix;
+    - scanned: every file under each `crates/*` directory and under `tools/jpdf-cli`, except
+      the crate's own top-level `tests` and `target` directories (so `build.rs`, `benches/`,
+      data directories and a `src/tests/` module count), and every file under `bindings/`,
+      `apps/web` and `apps/macos` outside
       `tests`, `Tests`, `JPDFUITests`, `e2e`, `scripts`, `node_modules`, `dist` and `target`
       directories (at any depth) and the Playwright output directories `apps/web/test-results`
       and `apps/web/playwright-report` (at exactly those paths: `apps/web/src/test-results/`
       is scanned). Each root except `bindings/` must exist (only NotFound counts as absent
-      for `bindings/`), and every root (and `apps` above two of them) must be a real
+      for `bindings/`), and every root (and `apps` above two of them, `tools` above the
+      shipped tools) must be a real
       directory, not a file or a symlink (#115 item 1): one that is something else is
       `<path>: not a directory (symlinks are refused)`, and a metadata error on one is
       `<path>: <OS error>`;
@@ -458,13 +464,18 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   the checkout), exits 1 with a `vendored:`
   message on a copy that doesn't match the pins, and `vendor` refuses an existing target
   without creating the cache; no shipped crate depends on the tool or its data (item 10);
-  the item 10 scan on a fixture tree: clean, then each of a symlinked file in a crate's
+  item 10's line check on synthetic `cargo tree` output reports `jpdf-cli`, a member below
+  it, a `crates/` and a `bindings/` package, and not `xtask`, `tools/corpus` or
+  `tools/jpdf-cli2`; the item 10 scan on a fixture tree: clean (the word in
+  `tools/jpdf-cli/tests`, `tools/jpdf-cli/target` and `tools/corpus` unseen), then the word
+  in `tools/jpdf-cli/src`, then each of a symlinked file in a crate's
   `src/`, a symlinked crate directory, a renamed TSV copy in a crate's `data/` and in
   `apps/web`, the word in `benches/` and in a `src/tests/` module, an unreadable (mode 000)
   directory and file (skipped as root), an unsearchable (mode 600) fixture root (skipped as
-  root) and a scan root that is a regular file, where `crates`, `bindings` and `apps` are
-  each a finding with the OS error (PermissionDenied, then NotADirectory), a regular file in
-  place of `crates`, `apps`, `apps/web`, `apps/macos` or `bindings`, a symlink to a clean
+  root) and a scan root that is a regular file, where `crates`, `bindings`, `tools` and `apps`
+  are each a finding with the OS error (PermissionDenied, then NotADirectory), a regular file
+  in place of `crates`, `tools`, `tools/jpdf-cli`, `apps`, `apps/web`, `apps/macos` or
+  `bindings`, a symlink to a clean
   directory in place of each of them, the word under `apps/web/src/test-results`,
   `apps/web/src/playwright-report`, `apps/web/public/test-results`,
   `apps/web/public/playwright-report`, and `apps/web/public/archive/apps/web/test-results` and

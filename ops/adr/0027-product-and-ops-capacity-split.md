@@ -16,6 +16,12 @@ before the loop resumes (Tasks, Bootstrap).
 Amended 2026-12-06 (#944, #946): neither of clause 7's lists names CONSTITUTION 9, which now has
 a product part (`safe-to-deploy`, required by CI's `cargo vet`) and a tooling part (`safe-to-run`,
 owner-recorded trust). Which track a rule 9 bypass takes is #955.
+Amended 2026-12-06 (the owner's ruling on #955, option 1): clause 7 splits CONSTITUTION 9 the
+way #946 split rules 8 and 11. A check of rule 9's product part (`safe-to-deploy` for what
+ships: CI's `cargo vet`, `check_vet_policy`) is on the product `security` list; a check of its
+tooling part (`safe-to-run`, the owner-only trust entries, no own audits or exemptions for
+tooling) is on the `ops-security` list, since it decides what code the agent runs on the Mac
+mini and in CI. An issue whose fix touches both is split, as clause 7 says.
 
 ## The problem class
 M1 is not closing fast enough, and the sessions show why. #800 counts it from the issue side;

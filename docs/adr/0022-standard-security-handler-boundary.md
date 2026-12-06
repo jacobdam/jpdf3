@@ -11,6 +11,9 @@ Corrected 2026-12-05 (#579): point 11 no longer reads an `/O` or `/U` longer tha
 of revisions 2 to 4 by its leading bytes: qpdf 12.4.2 and mutool 1.28.6 both refuse 33 and 48
 bytes, so P14 rules that tolerance out, and any other length is `Malformed`
 (specs/core/security-handler.md item 7; #881 measures the short `/U` both engines open).
+Amended 2026-12-06 (ADR 0037, the owner's ruling on #953): no wasm-bindgen. Point 1's JS
+`string` reaches the engine as UTF-8 bytes made by `TextEncoder`, which also turns a lone
+surrogate into U+FFFD; the rest of point 1 is unchanged.
 
 ## The problem class
 PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our own `Hasher` and

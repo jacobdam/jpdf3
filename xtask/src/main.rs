@@ -34,7 +34,7 @@ const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
      | metrics --instructions [--checkout DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD] \
      | next-session [--from DIR | --outcome noop] | status [--from DIR] | issue-lint [--from DIR] \
      | protected-tests [--copy TARGET=PATH]... [--test ENTRY=PATH]... \
-     | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]";
+     | admit <crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH] [--tooling]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
