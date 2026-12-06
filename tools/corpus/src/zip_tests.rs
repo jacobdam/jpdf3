@@ -824,12 +824,15 @@ fn each_flag_bit_alone() {
             3 => want.data_descriptor = 1,
             _ => want.flags = 1,
         }
-        assert_eq!(dir.skipped, want, "bit {bit}");
-        assert_eq!(
-            dir.members.len(),
-            usize::from(want == Skips::default()),
-            "bit {bit}"
-        );
+        assert_eq!(dir.skipped, want, "method {method} bit {bit}");
+        let kept = usize::from(want == Skips::default());
+        assert_eq!(dir.members.len(), kept, "method {method} bit {bit}");
+        // A kept member keeps its flags: its local header still matches (S4.3).
+        for entry in &dir.members {
+            let h = &z.bytes[..usize::try_from(local_header_len(entry)).unwrap()];
+            let mm = member(h, entry, &e).unwrap();
+            assert_eq!((mm.data, mm.csize), (35, 2), "method {method} bit {bit}");
+        }
     }
 }
 
@@ -905,13 +908,22 @@ fn data_descriptor_with_a_forbidden_flag() {
     x.method = 8;
     x.flags = 1 << 3 | 1 << 5;
     let z = build(0, &[x], b"");
-    let dir = parse_central_directory(z.cd(), &z.eocd().unwrap()).unwrap();
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
     assert_eq!(
         dir.skipped,
         Skips {
             data_descriptor: 1,
             ..Skips::default()
         }
+    );
+    // Its 2 compressed bytes end exactly at the directory; a declared csize of 3 runs past
+    // it, before any skip (S4.4).
+    let mut cd = z.cd().to_vec();
+    put32(&mut cd, 20, 3);
+    err(
+        parse_central_directory(&cd, &e),
+        "entry 0: member runs past",
     );
 }
 
