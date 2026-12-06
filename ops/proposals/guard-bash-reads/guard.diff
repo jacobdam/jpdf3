@@ -1,0 +1,700 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -12,6 +12,7 @@
+ Compatible with Python 3.9 (macOS system python).
+ """
+ import fnmatch
++import functools
+ import json
+ import os
+ import re
+@@ -328,6 +329,7 @@
+ FIRMLINK = "/system/volumes/data"  # macOS: the data volume, where /Users really lives
+ 
+ 
++@functools.lru_cache(maxsize=4096)
+ def _canon(p):
+     """A path to compare: symlinks resolved and lower-cased (the home and system volumes are
+     case-insensitive; on a case-sensitive one it only blocks more)."""
+@@ -340,6 +342,7 @@
+     return _overlaps(root, target) or _overlaps(root, FIRMLINK + target)
+ 
+ 
++@functools.lru_cache(maxsize=256)
+ def _git_root(d):
+     """The nearest directory at or above d holding a .git entry (a worktree's file counts), or
+     None."""
+@@ -349,6 +352,30 @@
+             return None
+         p = os.path.dirname(p)
+     return p
++
++
++def _check_secret_root(root):
++    """Block a canonical search root that is, lies inside or contains a credential directory."""
++    for s in SECRET_READ:
++        if _reaches(root, _canon(os.path.join(HOME, s.strip("/")))):
++            raise Block("reading credentials is not allowed")
++
++
++@functools.lru_cache(maxsize=4096)
++def _corpus_dirs(real, cwd):
++    """The corpus directories a search from the root real (not canonical) reaches, canonical:
++    the working tree's (found from cwd up to its .git) when the root reaches it, and an
++    existing one at <root>/ops/judge/corpus, <root>/judge/corpus or <root>/corpus (another
++    checkout's root, ops/ or ops/judge/)."""
++    near = [_canon(os.path.join(real, s)) for s in ("ops/judge/corpus", "judge/corpus", "corpus")
++            if os.path.isdir(os.path.join(real, s))]
++    out = [p for p in near if p.endswith("/ops/judge/corpus")]
++    git = _git_root(cwd)
++    if git is not None:
++        own = _canon(os.path.join(git, "ops/judge/corpus"))
++        if _reaches(_canon(real), own):
++            out.append(own)
++    return tuple(out)
+ 
+ 
+ def check_search(tool, ti, cwd):
+@@ -365,16 +392,11 @@
+         real = os.path.join(real, os.path.dirname(pat[:m.start()] if m else pat))
+     real = os.path.normpath(real)
+     root = _canon(real)
+-    for s in SECRET_READ:
+-        if _reaches(root, _canon(os.path.join(HOME, s.strip("/")))):
+-            raise Block("reading credentials is not allowed")
++    _check_secret_root(root)
+     if tool == "Grep":
+         if "/ops/judge/corpus/" in root + "/":
+             raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+-        near = [os.path.join(real, s) for s in ("ops/judge/corpus", "judge/corpus", "corpus")]
+-        holds = any(os.path.isdir(p) and _canon(p).endswith("/ops/judge/corpus") for p in near)
+-        git = _git_root(cwd)
+-        if holds or (git is not None and _reaches(root, _canon(os.path.join(git, "ops/judge/corpus")))):
++        if _corpus_dirs(real, cwd):
+             g = str(ti.get("glob") or "").lower()
+             if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
+                 raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+@@ -669,8 +691,361 @@
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
+         raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
++
++
++# ---------------------------------------------------------------- bash reads (#960)
++# Claude Code's Read deny rules already stop a Bash command that names a credential file as an
++# operand (measured in ops/proposals/guard-bash-reads.md), but not an interpreter's code naming
++# it, nor a recursive search from a directory that contains it; and the sealed manifest's rules
++# match its name only. These rules cover the commands a session reads with. Not a sandbox
++# (AUTOMATION.md §6.6): a word built at run time, a copy (cp -r, tar) and an interpreter that
++# walks a tree still pass.
++SEALED = "the exam corpus is sealed (CONSTITUTION 13)"
++SEARCH_KIND = {"grep": "grep", "egrep": "grep", "fgrep": "grep", "rg": "rg", "ag": "ag", "ack": "ack"}
++SEARCH_SHORT_ARGS = {"grep": "efmABCdD", "rg": "efgjmrtTABCEMd", "ag": "ABCGgm", "ack": "ABCgm",
++                     "git-grep": "efmABC"}  # short options that take an argument
++SEARCH_LONG_ARGS = {  # long options that may take their argument as the next word
++    "grep": {"regexp", "file", "max-count", "after-context", "before-context", "context", "directories",
++             "devices", "include", "exclude", "exclude-dir", "exclude-from", "label", "binary-files",
++             "group-separator"},
++    "rg": {"regexp", "file", "glob", "iglob", "type", "type-not", "type-add", "type-clear", "threads",
++           "max-count", "after-context", "before-context", "context", "encoding", "max-columns",
++           "replace", "max-depth", "max-filesize", "ignore-file", "pre", "pre-glob", "sort", "sortr",
++           "colors", "color", "context-separator", "field-context-separator", "field-match-separator",
++           "path-separator", "dfa-size-limit", "regex-size-limit", "engine", "hostname-bin",
++           "hyperlink-format"},
++    "ag": {"after", "before", "context", "max-count", "depth", "pager", "ignore", "ignore-dir"},
++    "ack": {"after-context", "before-context", "context", "max-count", "match", "type", "ignore-dir"},
++    "git-grep": {"max-depth", "threads", "after-context", "before-context", "context", "max-count"},
++}
++SEARCH_PATTERN_OPTS = {"e", "f", "regexp", "file", "match"}  # the pattern given by an option
++READ_WRAPPERS = {"sudo", "env", "command", "nohup", "time", "nice", "xargs", "exec", "builtin",
++                 "timeout", "caffeinate", "stdbuf"}
++FIND_READERS = {"-exec", "-execdir", "-ok", "-okdir"}
++RG_TEXT_TYPES = {"rust", "py", "js", "ts", "md", "markdown", "toml", "json", "sh", "swift", "yaml",
++                 "html", "css", "c", "cpp", "go", "java", "kotlin", "ruby", "lua", "xml"}  # no .tsv
++MANIFEST_PATHS = ("exam.tsv", "corpus/exam.tsv", "judge/corpus/exam.tsv", "ops/judge/corpus/exam.tsv",
++                  "corpus", "judge", "ops", "judge/corpus", "ops/judge", "ops/judge/corpus")
++_GLOB = re.compile(r"[*?\[{]")
++_BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")  # a brace bash expands
++_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
++_PUNCT = ";&|()<>`\n"
++READ_MAX_DEPTH = 4  # nested bash -c, eval, $( ) and backquotes looked into
++READ_MAX_ROOTS = 64  # roots checked per search command; more is blocked, not skipped
++
++
++def check_secret_words(view):
++    """Block a command view that names a credential directory: a path component .ssh, .codex or
++    .config/gh in any case, or the home's .config itself (a cd or search root from which gh/ is a
++    relative path)."""
++    home = "|".join(re.escape(h) for h in {HOME, _canon(HOME)})
++    if re.search(r"(?<![\w.-])\.(?:ssh|codex|config/gh)(?![\w.-])"
++                 r"|(?:~|\$HOME|\$\{HOME\}|" + home + r")/\.config/?(?![\w.-]|/[\w.-])", view, re.I):
++        raise Block("reading credentials is not allowed")
++
++
++def _simple_commands(cmd):
++    """A Bash command's simple commands as word lists, shlex's way: quotes removed, split at
++    ; & | ( ) ` and newlines outside quotes, a redirection and its target dropped. A command shlex
++    can't read (an open quote, as in a heredoc body) is split the coarse way instead: at those
++    characters, words by whitespace with quotes removed. Either way every word stays in a list."""
++    text = cmd.replace("\\\n", "")
++    try:
++        lex = shlex.shlex(text, posix=True, punctuation_chars=_PUNCT)
++        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
++        toks = list(lex)
++    except ValueError:
++        segs = [[w.replace("'", "").replace('"', "") for w in seg.split()]
++                for seg in re.split(r"[;&|()`\n<>]", text)]
++        return [c for c in segs if c]
++    out, cur, target = [], [], False
++    for t in toks:
++        if t and all(ch in _PUNCT for ch in t):
++            if any(ch in t for ch in ";|()`\n") or t in ("&", "&&"):
++                out.append(cur)
++                cur = []
++            target = not any(ch in t for ch in ";|()`\n") and t not in ("&", "&&")
++            continue
++        if not target:
++            cur.append(t)
++        target = False
++    out.append(cur)
++    return [c for c in out if c]
++
++
++def _home(word):
++    """A word with a leading ~, $HOME or ${HOME} expanded."""
++    for h in ("${HOME}", "$HOME", "~"):
++        if word == h or word.startswith(h + "/"):
++            return HOME + word[len(h):]
++    return word
++
++
++def _bash_path(word, cwd):
++    """The directory a word names, joined to cwd: ~ and $HOME expanded, and a glob cut to the
++    directory before its first wildcard (`*/` is cwd, `ops/judge/corpus/*` the corpus)."""
++    w = _home(word)
++    m = _GLOB.search(w)
++    if m:
++        w = os.path.dirname(w[:m.start()])
++    return os.path.normpath(os.path.join(cwd, w))
++
++
++def _inside_corpus(real):
++    return "/ops/judge/corpus/" in _canon(real) + "/"
++
++
++def _glob_reaches(word, cwd, directory):
++    """True if a shell glob word can expand to the sealed manifest (directory: to a corpus
++    directory). Its fixed head is joined to cwd; the rest is matched segment by segment against
++    the target's path from there. A head in the corpus, a ** or a brace counts as a match."""
++    w = _home(word)
++    m = _GLOB.search(w)
++    if not m:
++        return False
++    head = os.path.dirname(w[:m.start()])
++    base = os.path.normpath(os.path.join(cwd, head))
++    rest = w[len(head):].strip("/").lower().split("/")
++    if _inside_corpus(base):
++        return True
++    for c in _corpus_dirs(base, cwd):
++        rel = os.path.relpath(c, _canon(base))
++        if _BRACE.search(w):
++            return True  # bash expands it: any path
++        want = rel.split("/") + ([] if directory else ["exam.tsv"])
++        if _segments_match(rest, want):
++            return True
++    return False
+ 
+ 
++def _segments_match(pat, path):
++    """fnmatch segment by segment; a segment that is exactly ** matches any number of segments
++    (zsh, bash globstar). Takes len(pat) times len(path) steps."""
++    ok = [True] + [False] * len(path)  # ok[j]: the segments so far match path[:j]
++    for p in pat:
++        if p == "**":
++            ok = [any(ok[:j + 1]) for j in range(len(path) + 1)]
++        else:
++            ok = [False] + [ok[j] and fnmatch.fnmatchcase(path[j], p) for j in range(len(path))]
++    return ok[-1]
++
++
++def _search_words(kind, args):
++    """(operands, options, operands before --) of a search command's words after its name;
++    options as (name, value) pairs, a short one by its letter."""
++    short, long_ = SEARCH_SHORT_ARGS[kind], SEARCH_LONG_ARGS[kind]
++    ops, opts, before, i = [], [], None, 0
++    while i < len(args):
++        a = args[i]
++        i += 1
++        if a == "--":
++            before = len(ops)
++            ops += args[i:]
++            break
++        if a.startswith("--"):
++            name, eq, val = a[2:].partition("=")
++            if not eq and name in long_ and i < len(args):
++                val, i = args[i], i + 1
++            opts.append((name, val))
++        elif a.startswith("-") and len(a) > 1:
++            for j, ch in enumerate(a[1:], 1):
++                if ch in short:
++                    val = a[j + 1:]
++                    if not val and i < len(args):
++                        val, i = args[i], i + 1
++                    opts.append((ch, val))
++                    break
++                opts.append((ch, ""))
++        else:
++            ops.append(a)
++    return ops, opts, before
++
++
++def _manifest_glob(g):
++    """True if a search's include glob may select the sealed manifest or a directory above it."""
++    g = g.lower()
++    return "{" in g or any(fnmatch.fnmatchcase(p, g) or fnmatch.fnmatchcase(p, g.lstrip("/"))
++                           for p in MANIFEST_PATHS)
++
++
++def _excludes_corpus(g):
++    """True if a negated rg glob (without its !) leaves out every corpus directory or the manifest."""
++    g = g.lower()
++    while g.startswith("**/"):
++        g = g[3:]
++    for end in ("/**", "/*", "/"):
++        if g.endswith(end):
++            g = g[:-len(end)]
++    return g == "corpus" or ("/" not in g and fnmatch.fnmatchcase("exam.tsv", g))
++
++
++def _check_read_roots(roots, cwd, leaves_out):
++    """_check_read_root for each distinct root; a search with more roots than READ_MAX_ROOTS is
++    blocked (each costs a realpath and a walk to .git; no session needs that many)."""
++    roots = sorted(set(roots))
++    if len(roots) > READ_MAX_ROOTS:
++        raise Block("a recursive read with more than %d paths: split it so the guard can check each "
++                    "(#960)" % READ_MAX_ROOTS)
++    for r in roots:
++        _check_read_root(r, cwd, leaves_out)
++
++
++def _check_read_root(real, cwd, leaves_out):
++    """A recursive read from real: block credentials, a root in the corpus, and a root above a
++    corpus unless leaves_out(corpus_dirs) says the command's own filters leave each out."""
++    _check_secret_root(_canon(real))
++    if _inside_corpus(real):
++        raise Block(SEALED)
++    dirs = _corpus_dirs(real, cwd)
++    if dirs and not leaves_out(dirs):
++        raise Block("%s: a recursive read from %s reaches ops/judge/corpus. Narrow the path or leave "
++                    "the corpus out: grep --exclude-dir=corpus, rg -g '!corpus', git grep ... -- "
++                    "':!ops/judge/corpus'" % (SEALED, real))
++
++
++def _check_search_cmd(kind, args, cwd):
++    """grep -r (egrep, fgrep), rg, ag and ack: every root they read."""
++    ops, opts, _ = _search_words(kind, args)
++    names = {n for n, _ in opts}
++    if kind == "grep" and not (names & {"r", "R", "recursive", "dereference-recursive"} or any(
++            n in ("d", "directories") and v == "recurse" for n, v in opts)):
++        return
++    if kind == "rg" and names & {"files", "type-list", "help", "h", "version", "V"}:
++        return  # lists names or prints help: reads no file
++    if not names & SEARCH_PATTERN_OPTS:
++        ops = ops[1:]
++    vals = lambda *keys: [v for n, v in opts if n in keys]  # noqa: E731
++    if kind == "grep":
++        inc = vals("include")
++        leaves_out = lambda dirs: (  # noqa: E731
++            any(fnmatch.fnmatchcase("corpus", v) for v in vals("exclude-dir"))
++            or any(fnmatch.fnmatchcase("exam.tsv", v) for v in vals("exclude"))
++            or bool(inc) and not any(_manifest_glob(v) for v in inc))
++    elif kind == "rg":
++        globs = vals("g", "glob", "iglob")
++        pos = [g for g in globs if not g.startswith("!")]
++        types = vals("t", "type")
++        leaves_out = lambda dirs: not any(_manifest_glob(g) for g in pos) and (  # noqa: E731
++            bool(pos) or any(_excludes_corpus(g[1:]) for g in globs if g.startswith("!"))
++            or bool(types) and not vals("type-add") and all(t in RG_TEXT_TYPES for t in types))
++    else:
++        leaves_out = lambda dirs: False  # noqa: E731
++    _check_read_roots([_bash_path(w, cwd) for w in ops or ["."]], cwd, leaves_out)
++
++
++def _check_git_grep(args, cwd):
++    """git [-C dir] grep: the directory it runs from, or its pathspecs, as roots."""
++    i = 0
++    while i < len(args) and args[i].startswith("-"):
++        if args[i] == "-C" and i + 1 < len(args):
++            cwd = _bash_path(args[i + 1], cwd)
++            i += 1
++        elif args[i] in ("-c", "--git-dir", "--work-tree", "--namespace") and i + 1 < len(args):
++            i += 1
++        i += 1
++    if args[i:i + 1] != ["grep"]:
++        return
++    ops, opts, before = _search_words("git-grep", args[i + 1:])
++    if not {n for n, _ in opts} & SEARCH_PATTERN_OPTS and ops:
++        ops, before = ops[1:], (None if before is None else max(before - 1, 0))
++    specs = ops[before:] if before is not None else [
++        o for o in ops if o.startswith(":") or os.path.exists(_bash_path(o, cwd))]
++    excl, globs, roots = [], [], []
++    for s in specs:
++        top = s.startswith(":/")
++        if s.startswith((":!", ":^")):
++            excl.append(s[2:])
++            continue
++        if s.startswith(":("):
++            magic, _, s = s[2:].partition(")")
++            if "exclude" in magic.split(","):
++                excl.append(s)
++                continue
++            top = "top" in magic.split(",")
++        s = s.lstrip(":/") if s.startswith(":") else s
++        if top:
++            roots.append(os.path.join(_git_root(cwd) or cwd, s))
++        elif _GLOB.search(s):
++            globs.append(s)
++        else:
++            roots.append(_bash_path(s, cwd))
++
++    def leaves_out(dirs):
++        for d in dirs:
++            rel = os.path.relpath(d, _canon(cwd))
++            if globs and not any(fnmatch.fnmatchcase(rel + "/exam.tsv", g.lower()) for g in globs):
++                continue
++            if any(rel == x.lower().rstrip("/*") or rel.startswith(x.lower().rstrip("/*") + "/")
++                   or fnmatch.fnmatchcase(rel + "/exam.tsv", x.lower()) for x in excl):
++                continue
++            return False
++        return True
++    if globs or not roots:
++        roots.append(cwd)
++    _check_read_roots(roots, cwd, leaves_out)
++
++
++def _check_find(args, cwd, piped):
++    """find with -exec or -ok (or piped into xargs) reads what it finds: its roots."""
++    if not piped and not FIND_READERS & set(args):
++        return
++    i = 0
++    while i < len(args) and args[i] in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x"):
++        i += 1
++    roots = []
++    for a in args[i:]:
++        if a.startswith(("-", "(", "!")):
++            break
++        roots.append(a)
++    _check_read_roots([_bash_path(r, cwd) for r in roots or ["."]], cwd, lambda dirs: False)
++
++
++def check_bash_reads(cmd, cwd, depth=0):
++    """Each simple command's reads (#960): cd and globs into the corpus, and recursive searches
++    from a root that reaches a credential directory or the corpus. Follows cd, and looks into
++    bash -c, eval, $( ) and backquotes up to READ_MAX_DEPTH levels."""
++    if depth > READ_MAX_DEPTH:
++        return
++    cmds = _simple_commands(cmd)
++    piped = any(os.path.basename(w[0]) == "xargs" for w in cmds)
++    for words in cmds:
++        for w in words:
++            for mark in ("$(", "`"):
++                if mark in w:
++                    check_bash_reads(w[w.index(mark) + len(mark):], cwd, depth + 1)
++            if _glob_reaches(w, cwd, False):
++                raise Block(SEALED)
++        while words and _ASSIGN.match(words[0]):
++            words = words[1:]
++        if words and os.path.basename(words[0]) in READ_WRAPPERS:
++            known = set(SEARCH_KIND) | set(CODEX_SHELLS) | {"git", "find", "eval", "cd"}
++            words = next((words[k:] for k in range(1, len(words)) if os.path.basename(words[k]) in known), [])
++        if not words:
++            continue
++        prog, args = os.path.basename(words[0]), words[1:]
++        if prog in ("cd", "pushd"):
++            dest = next((a for a in args if not a.startswith("-")), "~" if not args else None)
++            if dest is not None:
++                if _glob_reaches(dest, cwd, True):
++                    raise Block(SEALED)
++                cwd = _bash_path(dest, cwd)
++                if _inside_corpus(cwd):
++                    raise Block(SEALED)
++        elif prog in CODEX_SHELLS:
++            for k, a in enumerate(args[:-1]):
++                if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a):
++                    check_bash_reads(args[k + 1], cwd, depth + 1)
++                    break
++        elif prog == "eval":
++            check_bash_reads(" ".join(args), cwd, depth + 1)
++        elif prog in SEARCH_KIND:
++            _check_search_cmd(SEARCH_KIND[prog], args, cwd)
++        elif prog == "git":
++            _check_git_grep(args, cwd)
++        elif prog == "find":
++            _check_find(args, cwd, piped)
++
++
+ def check_bash(cmd, cwd):
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+@@ -692,6 +1067,12 @@
+     # tokenizer, and stripping it can be fooled (#130).
+     if codex_command(cmd):
+         raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
++    # #960: credential paths named anywhere (an interpreter's code too) and the reads of each
++    # simple command. A view the inert rule stripped is one plain gh post: its text runs nothing.
++    for view in (inert_c, flat_view(inert_c)):
++        check_secret_words(view)
++    if inert_c == c:
++        check_bash_reads(cmd, cwd)
+     if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
+         raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
+     for seg in _SEGMENT_SPLIT.split(cmd):
+@@ -862,6 +1243,8 @@
+ 
+ # ---------------------------------------------------------------- dispatch
+ def check(event):
++    for memo in (_canon, _git_root, _corpus_dirs):  # one event's file system view (#960)
++        memo.cache_clear()
+     tool = event.get("tool_name", "")
+     ti = event.get("tool_input") or {}
+     cwd = event.get("cwd") or os.getcwd()
+@@ -981,8 +1364,8 @@
+         ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
+         ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
+         ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),
+-        ("Bash", {"command": "grep -rn codex ."}, False),
+-        ("Bash", {"command": "grep -rn 'codex' ."}, False),
++        ("Bash", {"command": "grep -rn codex ops/tick"}, False),
++        ("Bash", {"command": "grep -rn 'codex' ops/tick"}, False),
+         ("Bash", {"command": "echo \"codex is fine\""}, False),
+         ("Bash", {"command": "echo a=b codex"}, False),
+         ("Bash", {"command": "x=\"a=b codex\""}, False),
+@@ -1190,6 +1573,185 @@
+         ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
+         ("Grep", {"pattern": "x", "path": ["a"]}, False),
+         ("Glob", {"pattern": ["*"]}, False),
++        # #960: a Bash command naming a credential directory, in any spelling the views read.
++        ("Bash", {"command": "cat ~/.ssh/id_ed25519"}, True),
++        ("Bash", {"command": "grep x ~/.ssh/config"}, True),
++        ("Bash", {"command": "head ~/.config/gh/hosts.yml"}, True),
++        ("Bash", {"command": "cat ~/.codex/auth.json"}, True),
++        ("Bash", {"command": "cat $HOME/.s''sh/id_ed25519"}, True),
++        ("Bash", {"command": "cat \"${HOME}/.SSH/id_rsa\""}, True),
++        ("Bash", {"command": "python3 -I -c \"print(open('%s/.ssh/id_ed25519').read())\"" % HOME}, True),
++        ("Bash", {"command": "cd ~/.config && cat gh/hosts.yml"}, True),
++        ("Bash", {"command": "ls %s/.config/" % HOME}, True),
++        ("Bash", {"command": "ls $HOME/.config"}, True),
++        ("Bash", {"command": "cd && cat .ssh/config"}, True),
++        ("Bash", {"command": "git commit -m 'note: ~/.ssh'"}, True),  # a message too (documented)
++        ("Bash", {"command": "gh issue comment 5 --body \"%s ~/.ssh\"; cat ~/.ssh/id" % TAG}, True),
++        ("Bash", {"command": "gh issue comment 5 --body '%s cat ~/.ssh/id; grep -r x .'" % TAG}, False),
++        ("Bash", {"command": "cat ~/.sshx/a ~/.ssh-notes ops/x.ssh"}, False),
++        ("Bash", {"command": "cat ~/.config/git/config ~/.config/gh-x"}, False),
++        ("Bash", {"command": "cat .config/nextest.toml"}, False),
++        ("Bash", {"command": "cat ~/.codex.json"}, False),
++        # #960: recursive searches from a root that reaches the corpus or a credential directory.
++        ("Bash", {"command": "grep -rn codex ."}, True),
++        ("Bash", {"command": "grep -r x"}, True),
++        ("Bash", {"command": "grep -R x ops/judge"}, True),
++        ("Bash", {"command": "grep --recursive x ."}, True),
++        ("Bash", {"command": "grep --dereference-recursive x ops"}, True),
++        ("Bash", {"command": "grep -d recurse x ."}, True),
++        ("Bash", {"command": "grep --directories=recurse x ."}, True),
++        ("Bash", {"command": "egrep -r x ."}, True),
++        ("Bash", {"command": "fgrep -r x crates"}, False),
++        ("Bash", {"command": "grep -rnA3 x ."}, True),
++        ("Bash", {"command": "grep -rnA 3 x crates"}, False),
++        ("Bash", {"command": "grep -rn ops crates"}, False),
++        ("Bash", {"command": "grep -rn -e ops crates"}, False),
++        ("Bash", {"command": "grep -rn --regexp ops crates"}, False),
++        ("Bash", {"command": "grep -r -e x ops"}, True),
++        ("Bash", {"command": "grep -r --regexp=x ops"}, True),
++        ("Bash", {"command": "grep -rn x */"}, True),
++        ("Bash", {"command": "grep -rn x ops/judge/corp*"}, True),
++        ("Bash", {"command": "grep -rn x crates tools"}, False),
++        ("Bash", {"command": "grep -rn x crates ops"}, True),
++        ("Bash", {"command": "grep -rn x .."}, True),
++        ("Bash", {"command": "grep -rn x -- -e ."}, True),
++        ("Bash", {"command": "grep -n x ops/judge/README.md ops/*.md"}, False),
++        ("Bash", {"command": "grep -rn --exclude-dir=corpus x ops/judge/corpus"}, True),
++        ("Bash", {"command": "grep -rn --exclude-dir=corpus x ."}, False),
++        ("Bash", {"command": "grep -rn --exclude-dir corpus x ."}, False),
++        ("Bash", {"command": "grep -rn --exclude-dir='corp*' x ."}, False),
++        ("Bash", {"command": "grep -rn --exclude-dir=ops/judge/corpus x ."}, True),
++        ("Bash", {"command": "grep -rn --exclude-dir=judge x ."}, True),
++        ("Bash", {"command": "grep -rn --include='*.rs' x ."}, False),
++        ("Bash", {"command": "grep -rn --include '*.rs' x ."}, False),
++        ("Bash", {"command": "grep -rn --include='*.tsv' x ."}, True),
++        ("Bash", {"command": "grep -rn --include='*.rs' --include='e*' x ."}, True),
++        ("Bash", {"command": "grep -rn --include='{*.rs,x}' x ."}, True),
++        ("Bash", {"command": "grep -rn --exclude='*.tsv' x ."}, False),
++        ("Bash", {"command": "grep -rn --exclude='*.rs' x ."}, True),
++        ("Bash", {"command": "grep -r x ~"}, True),
++        ("Bash", {"command": "grep -r x %s" % os.path.dirname(HOME)}, True),
++        ("Bash", {"command": "grep -r x /"}, True),
++        ("Bash", {"command": "rg WORD"}, True),
++        ("Bash", {"command": "rg -n WORD ."}, True),
++        ("Bash", {"command": "rg WORD crates"}, False),
++        ("Bash", {"command": "rg -l WORD ops/judge"}, True),
++        ("Bash", {"command": "rg -e x"}, True),
++        ("Bash", {"command": "rg -e x crates"}, False),
++        ("Bash", {"command": "rg -e ops crates"}, False),
++        ("Bash", {"command": "rg -g '!corpus' WORD"}, False),
++        ("Bash", {"command": "rg --glob='!**/corpus/**' WORD"}, False),
++        ("Bash", {"command": "rg -g '!/corpus' WORD"}, True),
++        ("Bash", {"command": "rg -g '!judge' WORD"}, True),
++        ("Bash", {"command": "rg -g '!*.tsv' WORD"}, False),
++        ("Bash", {"command": "rg -g '*.rs' WORD"}, False),
++        ("Bash", {"command": "rg -g'*.rs' WORD"}, False),
++        ("Bash", {"command": "rg -g '*' WORD"}, True),
++        ("Bash", {"command": "rg -g 'ops/**' WORD"}, True),
++        ("Bash", {"command": "rg -g ops WORD"}, True),
++        ("Bash", {"command": "rg -g '*.rs' -g '*.tsv' WORD"}, True),
++        ("Bash", {"command": "rg -g '!corpus' -g '*' WORD"}, True),
++        ("Bash", {"command": "rg --iglob '*.TSV' WORD"}, True),
++        ("Bash", {"command": "rg -t rust WORD"}, False),
++        ("Bash", {"command": "rg --type=rust -tpy WORD"}, False),
++        ("Bash", {"command": "rg -t csv WORD"}, True),
++        ("Bash", {"command": "rg -t rust -g '*' WORD"}, True),
++        ("Bash", {"command": "rg --type-add 'rust:*.tsv' -t rust WORD"}, True),
++        ("Bash", {"command": "rg -T rust WORD"}, True),
++        ("Bash", {"command": "rg --files"}, False),
++        ("Bash", {"command": "rg x /"}, True),
++        ("Bash", {"command": "ag WORD"}, True),
++        ("Bash", {"command": "ag WORD crates"}, False),
++        ("Bash", {"command": "ack WORD ."}, True),
++        ("Bash", {"command": "ack --match ops crates"}, False),
++        ("Bash", {"command": "git grep WORD"}, True),
++        ("Bash", {"command": "git grep WORD HEAD"}, True),
++        ("Bash", {"command": "git grep -n WORD -- crates"}, False),
++        ("Bash", {"command": "git grep -e ops -- crates"}, False),
++        ("Bash", {"command": "git grep WORD -- crates ops"}, True),
++        ("Bash", {"command": "git grep WORD -- . ':!ops/judge/corpus'"}, False),
++        ("Bash", {"command": "git grep WORD -- . ':(exclude)ops/judge/corpus/'"}, False),
++        ("Bash", {"command": "git grep WORD -- . ':^ops/judge'"}, False),
++        ("Bash", {"command": "git grep WORD -- . ':!*.tsv'"}, False),
++        ("Bash", {"command": "git grep WORD -- . ':!crates'"}, True),
++        ("Bash", {"command": "git grep WORD -- . ':!ops/judge/corpusx'"}, True),
++        ("Bash", {"command": "git grep WORD -- '*.rs'"}, False),
++        ("Bash", {"command": "git grep WORD -- '*.tsv'"}, True),
++        ("Bash", {"command": "git grep WORD -- ':/'"}, True),
++        ("Bash", {"command": "git grep WORD -- ':(top)crates'"}, False),
++        ("Bash", {"command": "git -C crates grep WORD"}, False),
++        ("Bash", {"command": "git -C ops grep WORD"}, True),
++        ("Bash", {"command": "git -c core.x=1 grep WORD"}, True),
++        ("Bash", {"command": "git log --grep WORD"}, False),
++        ("Bash", {"command": "find . -name '*.rs' -exec grep -l x {} +"}, True),
++        ("Bash", {"command": "find -L . -type f -ok cat {} \\;"}, True),
++        ("Bash", {"command": "find crates -name '*.rs' -exec grep x {} +"}, False),
++        ("Bash", {"command": "find . -name '*.rs'"}, False),
++        ("Bash", {"command": "find . -name x | xargs grep y"}, True),
++        ("Bash", {"command": "find crates -name x | xargs grep y"}, False),
++        # #960: globs and cd into the corpus; ls and named non-manifest files stay allowed.
++        ("Bash", {"command": "cat ops/judge/corpus/*"}, True),
++        ("Bash", {"command": "awk 1 ops/judge/corpus/[a-z]*"}, True),
++        ("Bash", {"command": "cat ops/judge/CORPUS/*"}, True),
++        ("Bash", {"command": "cd ops/judge/corpus && cat *"}, True),
++        ("Bash", {"command": "pushd ops/judge/corpus"}, True),
++        ("Bash", {"command": "cd ops/judge && grep -r x ."}, True),
++        ("Bash", {"command": "cd ops/judge; ls"}, False),
++        ("Bash", {"command": "ls ops/judge/corpus"}, False),
++        ("Bash", {"command": "cat ops/judge/corpus/smoke.tsv"}, False),
++        ("Bash", {"command": "cat ops/judge/corp*/*"}, True),
++        ("Bash", {"command": "cat o*/j*/c*/e*"}, True),
++        ("Bash", {"command": "cat ops/**/e*"}, True),
++        ("Bash", {"command": "cat ops/**/x"}, False),
++        ("Bash", {"command": "cat ops/judge/{corpus,x}/y"}, True),
++        ("Bash", {"command": "cat ~/w/x/ops/judge/corpus/*"}, True),  # any such path, existing or not
++        ("Bash", {"command": "cat ops/*.md ops/* ops/judge/corp*"}, False),
++        ("Bash", {"command": "cat o*/j*/c*/*.rs crates/{a,b}"}, False),
++        ("Bash", {"command": "cd ops/judge/corp*"}, True),
++        ("Bash", {"command": "cd o*/j*/c*/"}, True),
++        ("Bash", {"command": "cd o*/j*"}, False),
++        ("Bash", {"command": "cat **/e*.tsv"}, True),
++        ("Bash", {"command": "cat */**/e*"}, True),
++        ("Bash", {"command": "cat **/x a**/e* ops/{}/y"}, False),
++        ("Bash", {"command": "cd crates && grep -r x ."}, False),
++        ("Bash", {"command": "cd crates; cd .. && grep -r x ."}, True),
++        ("Bash", {"command": "cd ~ && grep -r x ."}, True),
++        # #960: nesting, wrappers, separators, redirections and the coarse fallback.
++        ("Bash", {"command": "bash -c 'grep -r x .'"}, True),
++        ("Bash", {"command": "bash -lc 'cd ops && rg x'"}, True),
++        ("Bash", {"command": "eval 'rg x'"}, True),
++        ("Bash", {"command": "echo $(rg x)"}, True),
++        ("Bash", {"command": "x=\"$(rg x)\""}, True),
++        ("Bash", {"command": "echo `rg x`"}, True),
++        ("Bash", {"command": "echo \"a `rg x`\""}, True),
++        ("Bash", {"command": "diff <(rg x) y"}, True),
++        ("Bash", {"command": "bash -c \"bash -c 'bash -c \\\"rg x\\\"'\""}, True),
++        ("Bash", {"command": "echo 'grep -r x .'"}, False),
++        ("Bash", {"command": "echo hi\ngrep -r x ."}, True),
++        ("Bash", {"command": "echo a#b; grep -r x ."}, True),
++        ("Bash", {"command": "ls # grep -r x ."}, False),  # one ls command: # is a word, never a cut
++        ("Bash", {"command": "ls #\ngrep -r x ."}, True),
++        ("Bash", {"command": "ls &grep -r x ."}, True),
++        ("Bash", {"command": "timeout 5 rg x"}, True),
++        ("Bash", {"command": "xargs -0 rg x"}, True),
++        ("Bash", {"command": "sudo -u me grep -r x ."}, True),
++        ("Bash", {"command": "FOO=1 BAR=2 rg x"}, True),
++        ("Bash", {"command": "/usr/bin/grep -r x ."}, True),
++        ("Bash", {"command": "grep -rn x crates > out.txt"}, False),
++        ("Bash", {"command": "grep -rn x crates 2>&1 | head"}, False),
++        ("Bash", {"command": "grep -rn x crates &>/dev/null"}, False),
++        ("Bash", {"command": "grep -rn x crates <<< ."}, False),
++        ("Bash", {"command": "grep -rn 'a|b' crates"}, False),
++        ("Bash", {"command": "grep -rn a\\|b crates"}, False),
++        ("Bash", {"command": "grep -rn 'a;b' crates && cargo fmt"}, False),
++        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x ."}, True),
++        ("Bash", {"command": "cat <<'EOF' > f\ndon't\nEOF\ngrep -r x crates"}, False),
++        ("Bash", {"command": "echo \"open ; rg x"}, True),
++        ("Bash", {"command": "echo \"open ; rg x crates"}, False),
++        ("Bash", {"command": "echo 'it' ; ''"}, False),
++        ("Bash", {"command": "grep -r x " + " ".join("crates/a%d" % i for i in range(64))}, False),
++        ("Bash", {"command": "grep -r x " + " ".join("crates/a%d" % i for i in range(65))}, True),
++        ("Bash", {"command": "grep -r x " + " ".join(["crates"] * 200)}, False),  # distinct roots count
+     ]
+     failures = 0
+     for tool, ti, should in cases:
+@@ -1232,7 +1794,20 @@
+                 ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
+                           "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
+                 # no git tree above the session's directory: no working-tree corpus to protect
+-                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub"))]:
++                ("Grep", {"pattern": "x", "path": ".", "glob": "*.tsv"}, False, os.path.join(tmp, "nogit", "sub")),
++                # #960: the same roots for Bash searches, and cd's directory as the root
++                ("Bash", {"command": "grep -r x " + os.path.join(tmp, "link")}, True, root),
++                ("Bash", {"command": "rg x " + os.path.join(tmp, "real")}, True, root),
++                ("Bash", {"command": "cat " + os.path.join(tmp, ".config") + "/"}, True, root),
++                ("Bash", {"command": "grep -r x " + clone}, True, root),
++                ("Bash", {"command": "rg x " + os.path.join(clone, "ops")}, True, root),
++                ("Bash", {"command": "cd %s && git grep x" % os.path.join(clone, "ops", "judge")}, True, root),
++                ("Bash", {"command": "grep -r x " + os.path.join(tmp, "data")}, False, root),
++                ("Bash", {"command": "grep -r x ../.."}, True, os.path.join(tmp, "repo", "a", "b")),
++                ("Bash", {"command": "grep -r x ."}, False, os.path.join(tmp, "repo", "a", "b")),
++                ("Bash", {"command": "git grep x"}, False, os.path.join(tmp, "repo", "a", "b")),
++                ("Bash", {"command": "git grep x -- ':/'"}, True, os.path.join(tmp, "repo", "a", "b")),
++                ("Bash", {"command": "grep -r x ."}, False, os.path.join(tmp, "nogit", "sub"))]:
+             cases.append((tool, ti, should))
+             try:
+                 check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
+@@ -1289,6 +1864,20 @@
+         if time.monotonic() - t0 > 2.0:
+             failures += 1
+             print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
++    # #960: the reads check stays linear on 100 kB inputs (each nesting level reads its text once;
++    # under 1 s for the slowest on the Mac mini, so 3 s catches a quadratic step).
++    for unit in ("$(", "`", "\"$(", "a ", "'", "bash -c ", "eval ", "-rn ", "cd .. ; ",
++                 "grep -r x crates; ", "cat ops/judge/x* ", "-g '*.rs' ", "':!a' ", "~/.ss "):
++        pad = unit * (100000 // len(unit))
++        t0 = time.monotonic()
++        for head in ("echo ", "grep -r x crates "):
++            try:
++                check_bash_reads(head + pad, root)
++            except Block:
++                pass  # the time counts either way
++        if time.monotonic() - t0 > 3.0:
++            failures += 1
++            print("FAIL: check_bash_reads took %.1fs on %r * %d" % (time.monotonic() - t0, unit, len(pad) // len(unit)))
+     listed = os.path.join(root, "ops/judge/protected.txt")
+     if os.path.isfile(listed):
+         want = sorted(l.strip() for l in open(listed) if l.strip() and not l.startswith("#"))
