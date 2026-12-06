@@ -154,12 +154,13 @@ once, only when asked for.
   sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
   twice as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and only
   the argument's error on stderr, and with `--list --format terse` print exactly the line above
-  and exit 0 (the children run with `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so
-  a `main` that ran the checks first can't spawn without end; a run with it set skips the
-  self-check). `tests/args_table.rs` (libtest, no counter) checks the argument reader,
+  and exit 0 with nothing on stderr. The checks print `running 1 test` before their first read,
+  so the `-Z` child's empty stdout shows that `main` refused the argument before any check. The
+  children run with `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that
+  ran the checks first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the argument reader,
   table-driven: each argument alone and combined, nextest's four argument lists exactly, filters
   with and without `--exact`, and arguments outside the set (each alone, before and after a
-  taken one, its error naming it). `cap.rs` keeps libtest (ADR 0032, Requirements on future
+  taken one, with exactly the error naming it). `cap.rs` keeps libtest (ADR 0032, Requirements on future
   callers): its exact reads come after its child processes, and no run failed at the load that
   failed `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
   jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges

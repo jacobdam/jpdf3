@@ -106,8 +106,8 @@ fn nextest_lists_and_runs_read_exactly() {
     }
 }
 
-/// Arguments outside the set: each refused alone, before a taken one and after it, with an error
-/// that names it.
+/// Arguments outside the set: each refused alone, before a taken one and after it, with exactly
+/// the error that names it.
 const REFUSED: &str = "-Z -Zunstable-options --format=json --format=pretty --test-threads=1 \
                        --test-threads --skip --include-ignored -- - --help -h -q --quiet \
                        --show-output --no-capture --color=never --list= --exact= --nocapture=x \
@@ -122,7 +122,11 @@ fn every_argument_outside_the_set_is_refused() {
             format!("{arg} --list"),
         ] {
             match read(&line) {
-                Err(error) => assert!(error.contains(arg), "{line:?}: {error}"),
+                Err(error) => assert_eq!(
+                    error,
+                    format!("argument {arg} is not taken (ADR 0032)"),
+                    "{line:?}"
+                ),
                 Ok(args) => panic!("{line:?} was taken: {args:?}"),
             }
         }

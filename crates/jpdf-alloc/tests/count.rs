@@ -74,7 +74,11 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Runs every check. Its first line prints `running 1 test`, before the first read of the counter
+/// (printing allocates), so any call of it shows on stdout: `self_check`'s `-Z` child, which must
+/// print nothing there, then shows that `main` refused its arguments before calling it.
 fn checks() -> Result<(), String> {
+    println!("running 1 test");
     let mut m = Meter::start();
     for floor in PEAK_FLOORS {
         steps(&mut m, floor).map_err(|failure| format!("floor {floor}: {failure}"))?;
@@ -243,8 +247,9 @@ fn fixed_size(m: &mut Meter, size: usize) -> Result<(), String> {
 
 /// Runs this binary as a child twice, after the last read of the counter (ADR 0032
 /// Verification): with `-Z unstable-options`, outside the set, it must exit 101 with nothing on
-/// stdout and only the argument's error on stderr (so no check ran); with `--list --format
-/// terse`, as nextest lists, it must print exactly `<name>: test` and exit 0.
+/// stdout (so `checks`, whose first line prints, never ran) and only the argument's error on
+/// stderr; with `--list --format terse`, as nextest lists, it must print exactly `<name>: test`,
+/// nothing on stderr, and exit 0.
 fn self_check() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let run = |args: &[&str]| {
@@ -270,11 +275,15 @@ fn self_check() -> Result<(), String> {
     }
 
     let listed = run(&["--list", "--format", "terse"])?;
-    if !listed.status.success() || listed.stdout != format!("{NAME}: test\n").as_bytes() {
+    if !listed.status.success()
+        || listed.stdout != format!("{NAME}: test\n").as_bytes()
+        || !listed.stderr.is_empty()
+    {
         return Err(format!(
-            "--list --format terse: {}, stdout {:?}",
+            "--list --format terse: {}, stdout {:?}, stderr {:?}",
             listed.status,
-            String::from_utf8_lossy(&listed.stdout)
+            String::from_utf8_lossy(&listed.stdout),
+            String::from_utf8_lossy(&listed.stderr)
         ));
     }
     Ok(())
