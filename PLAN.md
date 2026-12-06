@@ -124,7 +124,7 @@ apps/
   macos/           # SwiftUI app + XPC helper target
   web/             # Vite + React + MUI + TypeScript
 tools/
-  jpdf-cli         # headless: info, render, text, check, write (used by tests)
+  jpdf-cli         # headless: info, render, text, check, write (used by tests; will ship to users, so product: CONSTITUTION 8)
   corpus           # fetch/manifest/dedupe/triage scripts
   oracle           # reference-engine renderers + image diff
   bench            # benchmark harness + comparison with PDFium/MuPDF
@@ -165,12 +165,12 @@ a **conformance test suite** that any implementation must pass, so swapping one 
 of every candidate above (2026-11-28). Only `miniz_oxide` (0.8.9) passes; every other trait
 gets our own implementation, and `Signer` stays the platform's.
 
-**Admission rules for any third-party crate** (enforced by the protected judge, no human step;
-full rules in AUTOMATION.md §6.4):
+**Admission rules for any third-party crate in the product** (enforced by the protected judge,
+no human step; full rules, and the looser ones for tooling, in AUTOMATION.md §6.4):
 1. License in the allowlist (MIT, Apache-2.0, BSD-2/3-Clause, Zlib, ISC, Unicode-3.0, OFL-1.1 for fonts).
-2. **No `unsafe` anywhere in the dependency tree.** Sole exception: RustCrypto cryptographic
+2. **No `unsafe` anywhere in the product's dependency tree.** Sole exception: RustCrypto cryptographic
    primitives that carry an imported audit (listed in the protected `ops/judge/unsafe-allowlist.txt`).
-3. `cargo vet` with **imported audits only** (Google, Mozilla, Bytecode Alliance, Zcash).
+3. `cargo vet` at `safe-to-deploy` with **imported audits only** (Google, Mozilla, Bytecode Alliance, Zcash).
 4. No build scripts / proc-macros unless audited; fuzzed through our trait before becoming default.
 5. Pinned version; updates go through the same gates.
 

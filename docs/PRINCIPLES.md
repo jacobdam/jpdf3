@@ -49,10 +49,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   per-call structs and charge the budget: `crates/jpdf-engine/`, `crates/jpdf-filters/`,
   `crates/jpdf-crypt/`, `crates/jpdf-font/`, `crates/jpdf-render/`.
 
-## P3. Third-party code enters only through `jpdf-backends`
-- **Invariant:** root workspace members other than `jpdf-backends` depend on no third-party
-  crate in their normal or build dependencies; third-party functionality is reached through a
-  `jpdf-traits` trait implemented in `jpdf-backends` (CONSTITUTION 11). The fuzz project is
+## P3. Third-party code enters the product only through `jpdf-backends`
+- **Invariant:** product members (CONSTITUTION 8: `crates/`, `bindings/` and the shipped tools)
+  other than `jpdf-backends` depend on no third-party crate in their normal or build
+  dependencies; third-party functionality is reached through a `jpdf-traits` trait implemented
+  in `jpdf-backends` (CONSTITUTION 11). Tooling members (`tools/*` that don't ship, `xtask`) may
+  depend directly on crates that pass rules 9 and 10 at the tooling criterion. The fuzz project is
   outside the root workspace with its own lockfile, so `libfuzzer-sys` never enters the root
   lockfile.
 - **Decided in:** CONSTITUTION 11; ADR 0005 (fuzz).
@@ -61,8 +63,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   audits and `unsafe` of whatever is added, not which crate adds it; the jpdf-cli dependency
   gate (specs/tooling/cli-dependency-gate.md) checks only the `jpdf-cli` graph. The root
   `Cargo.toml` has `exclude = ["fuzz"]`.
-- **Reviewers check:** a `Cargo.toml` change outside `crates/jpdf-backends/` adds no
-  third-party normal or build dependency; `fuzz/` stays excluded.
+- **Reviewers check:** a `Cargo.toml` change to a product member outside
+  `crates/jpdf-backends/` adds no third-party normal or build dependency; a tooling member that
+  takes one isn't reached by the product (`product_reach`) and has a `safe-to-run` `policy`
+  entry; `fuzz/` stays excluded.
 - **Paths:** `**/Cargo.toml`.
 
 ## P4. A multi-step tool reports each step; one driver decides the order

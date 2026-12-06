@@ -347,16 +347,28 @@ main whose whole diff is record files (ADR 0020, the records fast path,
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies
+**Product and tooling** (CONSTITUTION 8): the *product* is the code that runs on users'
+machines: the members under `crates/` and `bindings/` and the tools that ship to users
+(`SHIPPED_TOOLS` in `ops/judge/policy.py`, today `jpdf-cli`), with everything they reach through
+normal or build dependencies. Everything else (`tools/*` that don't ship, `xtask`,
+dev-dependencies) is *tooling*. The judge computes the split from `cargo metadata` and treats
+every package as product when it can't.
 - **License:** allowlist only (MIT, Apache-2.0, BSD-2/3, Zlib, ISC, Unicode-3.0, OFL-1.1 for fonts).
-- **Audit:** `cargo vet` accepts **imported audits only** (Google, Mozilla, Bytecode Alliance,
-  Zcash). The agent cannot record its own audits.
-- **No `unsafe`, anywhere in the dependency tree.** The single exception is **cryptographic
+- **Audit (everything):** `cargo vet` accepts **imported audits only** (Google, Mozilla, Bytecode
+  Alliance, Zcash): `safe-to-deploy` for the product, `safe-to-run` for tooling (a `policy`
+  entry per tooling member that takes a third-party dependency). The owner alone may record
+  trusted-publisher entries, at `safe-to-run` only, for publishers that at least two imported
+  organisations trust. The agent records no audits, trust or exemptions.
+- **No `unsafe` in the product's dependency tree.** The single exception is **cryptographic
   primitives** maintained by the RustCrypto org that also carry an imported audit, because
   writing our own crypto would be less safe. This exception is listed in
-  `ops/judge/unsafe-allowlist.txt` (protected).
-- **Build-time code:** no build scripts or proc-macros in dependencies unless they have an imported audit.
-- **Fallback:** if a needed library fails any rule, the agent writes its own implementation
-  behind the same trait.
+  `ops/judge/unsafe-allowlist.txt` (protected). Tooling may depend on crates with `unsafe`.
+- **Build-time code:** no build scripts or proc-macros in dependencies unless they have an
+  imported audit (or trust, for tooling).
+- **Adapters (product only, CONSTITUTION 11):** the product reaches third-party crates only
+  through `jpdf-traits` adapters in `jpdf-backends`; if a needed library fails any rule, the
+  agent writes its own implementation behind the same trait. Tooling depends on admitted crates
+  directly.
 
 ### 6.5 Session guard hooks (`.claude/hooks`, a first layer only; CI is the real enforcement)
 Block (a summary; ops/TICK.md §0 lists what sessions must do, and `.claude/hooks/` is the

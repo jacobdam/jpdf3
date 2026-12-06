@@ -482,6 +482,26 @@ def _toml(path: Path, r: Report) -> dict | None:
 # audits.toml keys cargo vet reads. Only `trusted` may hold entries: the owner's trust at
 # safe-to-run (CONSTITUTION 9); `audits`, `wildcard-audits` and `criteria` stay empty.
 AUDITS_KEYS = {"audits", "wildcard-audits", "criteria", "trusted"}
+# config.toml: only these top-level keys, and `imports` only the four organisations of
+# CONSTITUTION 9 at these exact URLs, each with no key but `url` (no criteria-map, no exclude).
+CONFIG_KEYS = {"cargo-vet", "imports", "policy", "exemptions"}
+IMPORTS = {
+    "bytecode-alliance": "https://raw.githubusercontent.com/bytecodealliance/wasmtime/main/supply-chain/audits.toml",
+    "google": "https://raw.githubusercontent.com/google/supply-chain/main/audits.toml",
+    "mozilla": "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml",
+    "zcash": "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml",
+}
+
+
+def check_vet_config(c: dict, r: Report):
+    for k in sorted(set(c) - CONFIG_KEYS):
+        r.add(f"supply-chain/config.toml: unknown key {k!r} is not allowed")
+    imports = c.get("imports", {})
+    if not isinstance(imports, dict):
+        return r.add("supply-chain/config.toml: imports is not a table")
+    for name, e in sorted(imports.items()):
+        if IMPORTS.get(name) is None or not isinstance(e, dict) or e != {"url": IMPORTS[name]}:
+            r.add(f"supply-chain/config.toml: import {name!r} is not one of CONSTITUTION 9's four at its URL")
 
 
 def check_supply_chain(root: Path, r: Report):
@@ -492,6 +512,8 @@ def check_supply_chain(root: Path, r: Report):
     c = _toml(cfg, r)
     if c is not None and (c.get("exemptions") or "[[exemptions." in cfg.read_text()):
         r.add("supply-chain/config.toml: exemptions are not allowed (imported audits only)")
+    if c is not None:
+        check_vet_config(c, r)
     if not aud.exists():
         return
     a = _toml(aud, r)

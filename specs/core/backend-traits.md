@@ -14,8 +14,8 @@ flate and crypto suites tightened in #80).
 Text shaping: #66. ICC: #70. Signatures: #55.
 
 ## Behavior
-`jpdf-traits` defines the replaceable-backend boundary of PLAN §3. Third-party crates are
-used only through these traits (CONSTITUTION 11), via adapters in `jpdf-backends`. The crate
+`jpdf-traits` defines the replaceable-backend boundary of PLAN §3. The product uses third-party
+crates only through these traits (CONSTITUTION 11), via adapters in `jpdf-backends`. The crate
 has no implementations; its one dependency is `jpdf-mem`, through which its runtime modules
 allocate (ADR 0017 §2, specs/core/runtime-memory.md). ADR 0004 records where `Limits` lives and why
 the error type is hand-written.
