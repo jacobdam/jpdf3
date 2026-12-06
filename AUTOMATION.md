@@ -343,7 +343,9 @@ satisfy it) and `ai-review`. `judge-verdict` requires every upstream job, except
 are "unknown", never regressions, and the nightly gates require it; and except that a PR into
 main whose whole diff is record files (ADR 0020, the records fast path,
 `ops/judge/records_only.py` run from the base commit) skips every upstream job but
-`records-only`, and `judge-verdict` passes it as records only. Protected paths also need
+`records-only`, and `judge-verdict` passes it as records only; the `records-only ai-review`
+job then posts the `ai-review` success on its head, since a records PR has nothing to review
+(no session posts it). Protected paths also need
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies
