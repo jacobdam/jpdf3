@@ -36,23 +36,32 @@ is wrong, it writes `ops/proposals/<topic>.md` and keeps following the rule.
 7. **Never execute PDF JavaScript** or Launch actions; never open embedded files.
 
 ## 3. Dependencies
-8. **No `unsafe` anywhere in the dependency tree.** Exceptions: the crates listed in
+8. **No `unsafe` in the product's dependency tree.** The product is the code that runs on
+   users' machines: the workspace members under `crates/` and `bindings/` and the tools that
+   ship to users (`SHIPPED_TOOLS` in `ops/judge/policy.py`), with everything they reach
+   through normal or build dependencies. Test and build tools and dev-dependencies may depend
+   on crates with `unsafe`; a tool that starts shipping joins `SHIPPED_TOOLS` first.
+   Exceptions to the product rule: the crates listed in
    `ops/judge/unsafe-allowlist.txt`: RustCrypto cryptographic primitives and the RustCrypto
    trait, encoding and utility crates they depend on, plus `subtle` (dalek-cryptography), each
    pinned to its repository; and the dependency tree of the cargo-fuzz project `fuzz/`, which
    is outside the root workspace, has its own lockfile and never ends up in a shipped artifact
    (ADR 0005). Its own source has no `unsafe` (rule 3).
-9. **Audits are imported only** (`cargo vet` imports from Google, Mozilla, Bytecode Alliance,
-   Zcash). Agents never record their own audits or exemptions.
+9. **Audits are imported, never our own** (`cargo vet` imports from Google, Mozilla, Bytecode
+   Alliance, Zcash). Agents never record audits, trust or exemptions. The product (rule 8)
+   needs `safe-to-deploy`; other tools need `safe-to-run`. For `safe-to-run` only, the owner
+   may record trusted-publisher entries for publishers that at least two of the imported
+   organisations trust.
 10. **Licenses:** MIT, Apache-2.0, BSD-2/3-Clause, Zlib, ISC, Unicode-3.0; OFL-1.1 for fonts only.
     The project is MIT.
     For test and build tools whose code never ends up in a shipped artifact (web bundle,
     macOS app, crates), MPL-2.0, BlueOak-1.0.0, CC-BY-4.0 (data only), CC0-1.0, 0BSD and NCSA are
     also allowed; `apps/web` checks its production dependency tree against the strict list
     and the full tree against the strict list plus these.
-11. Third-party crates are used only through `jpdf-traits` adapters in `jpdf-backends`. If a
-    crate fails admission, write our own implementation behind the trait. Exception: `fuzz/`
-    uses `libfuzzer-sys` directly (rule 8's exception).
+11. The product (rule 8) uses third-party crates only through `jpdf-traits` adapters in
+    `jpdf-backends`. If a crate fails admission, write our own implementation behind the
+    trait. Other tools may depend directly on a crate that passes rules 9 and 10 at their
+    criterion. Exception: `fuzz/` uses `libfuzzer-sys` directly (rule 8's exception).
 
 ## 4. Honesty of grading
 12. **Never edit protected paths:**

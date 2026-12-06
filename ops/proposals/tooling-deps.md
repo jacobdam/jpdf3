@@ -1,11 +1,10 @@
 # Proposal: scope the dependency rules (CONSTITUTION 8, 9, 11) by what ships
 
-Status: **proposed** for #944 by the owner's interactive session, 2026-12-06. Not applied. It touches
-`CONSTITUTION.md`, `ops/judge/policy.py`, `supply-chain/` and `ops/protected-tests/` (all
-protected, CONSTITUTION 12), and, after the apply, AUTOMATION.md §6.4, PLAN.md §3 and
-specs/tooling/admit.md (not protected). Files: this text, `tooling-deps/policy.diff` (the exact
-change to `ops/judge/policy.py`), `tooling-deps/policy.py` (main's file with the diff applied) and
-`tooling-deps/test-tooling-deps.py` (its test).
+Status: **applied** by the owner for #944, 2026-12-06, in one signed commit (option A; the owner
+accepts the corpus risk under "Not covered", no extra rule 8 clause): sections 1 and 2, the test
+moved to `ops/protected-tests/tooling-deps/` with its manifest entry. Step 3 (trust and `policy`
+entries) waits for the first tooling crate that needs it. `tooling-deps/` keeps only
+`policy.diff`.
 
 ## Problem
 

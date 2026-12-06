@@ -470,15 +470,128 @@ def check_specs(root: Path, r: Report):
             r.add(f"specs/{rel}: missing checklist section(s) {missing} (see specs/_TEMPLATE.md)")
 
 
+def _toml(path: Path, r: Report) -> dict | None:
+    """The file parsed as TOML, or None after reporting it by name (CONSTITUTION 9)."""
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        r.add(f"{path.parent.name}/{path.name}: unreadable ({type(e).__name__})")
+        return None
+
+
+# audits.toml keys cargo vet reads. Only `trusted` may hold entries: the owner's trust at
+# safe-to-run (CONSTITUTION 9); `audits`, `wildcard-audits` and `criteria` stay empty.
+AUDITS_KEYS = {"audits", "wildcard-audits", "criteria", "trusted"}
+
+
 def check_supply_chain(root: Path, r: Report):
     cfg = root / "supply-chain/config.toml"
     aud = root / "supply-chain/audits.toml"
     if not cfg.exists():
         return r.add("supply-chain/config.toml missing (cargo vet)")
-    if "[[exemptions." in cfg.read_text():
+    c = _toml(cfg, r)
+    if c is not None and (c.get("exemptions") or "[[exemptions." in cfg.read_text()):
         r.add("supply-chain/config.toml: exemptions are not allowed (imported audits only)")
-    if aud.exists() and re.search(r"^\[\[(audits|trusted)\.", aud.read_text(), re.M):
-        r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
+    if not aud.exists():
+        return
+    a = _toml(aud, r)
+    if a is None:
+        return
+    for k in sorted(set(a) - AUDITS_KEYS):
+        r.add(f"supply-chain/audits.toml: unknown key {k!r} is not allowed")
+    for k in ("audits", "wildcard-audits", "criteria"):
+        if a.get(k):
+            r.add(f"supply-chain/audits.toml: own {k} entries are not allowed (CONSTITUTION 9)")
+    trusted = a.get("trusted", {})
+    if not isinstance(trusted, dict):
+        return r.add("supply-chain/audits.toml: trusted is not a table")
+    for crate, entries in sorted(trusted.items()):
+        for e in entries if isinstance(entries, list) else [entries]:
+            crit = e.get("criteria") if isinstance(e, dict) else None
+            if crit not in ("safe-to-run", ["safe-to-run"]):
+                r.add(f"supply-chain/audits.toml: trust for {crate} must be criteria = \"safe-to-run\" only (CONSTITUTION 9)")
+
+
+# CONSTITUTION 8 and 9: the product is the code that runs on users' machines: the members under
+# PRODUCT_DIRS, plus the tools that will ship to users, pinned by package name and directory.
+# Each pinned tool must be a workspace member at its directory, or the graph counts as
+# unreadable (fail closed), so a rename or a move can't turn it into tooling. Every package these
+# members reach through normal or build edges is product too.
+PRODUCT_DIRS = ("crates/", "bindings/")
+SHIPPED_TOOLS = {"jpdf-cli": "tools/jpdf-cli/"}
+VET_CRITERIA = {"safe-to-run", "safe-to-deploy"}  # each implies safe-to-run
+
+
+def product_reach(root: Path, meta: dict) -> set[str] | None:
+    """Package ids under the product rules: the members under PRODUCT_DIRS or a SHIPPED_TOOLS
+    directory, or named in SHIPPED_TOOLS, and all they reach through normal or build edges, never
+    dev edges. None when the graph can't be read, has no seed, or a SHIPPED_TOOLS package isn't a
+    member under its directory; callers then treat every package as product (fail closed)."""
+    try:
+        rootr = root.resolve()
+        by_id = {p["id"]: p for p in meta["packages"]}
+        nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+        rel = {pid: Path(by_id[pid]["manifest_path"]).resolve().relative_to(rootr).as_posix()
+               for pid in meta["workspace_members"]}
+        dirs = PRODUCT_DIRS + tuple(SHIPPED_TOOLS.values())
+        for name, d in SHIPPED_TOOLS.items():
+            if not any(by_id[pid]["name"] == name and rel[pid] == d + "Cargo.toml" for pid in rel):
+                return None
+        seeds = [pid for pid in rel if rel[pid].startswith(dirs) or by_id[pid]["name"] in SHIPPED_TOOLS]
+        seen, stack = set(seeds), list(seeds)
+        while stack:
+            for d in nodes[stack.pop()]["deps"]:
+                if any(k.get("kind") != "dev" for k in d["dep_kinds"]) and d["pkg"] not in seen:
+                    seen.add(d["pkg"])
+                    stack.append(d["pkg"])
+        return seen if seeds else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _criteria_ok(v) -> bool:
+    if isinstance(v, str):
+        return v in VET_CRITERIA
+    return isinstance(v, list) and all(isinstance(x, str) for x in v) and any(x in VET_CRITERIA for x in v)
+
+
+def check_vet_policy(root: Path, meta: dict, product: set[str] | None, r: Report):
+    """A cargo vet `policy` entry overrides what reverse dependencies require, so one is allowed
+    only on a tooling workspace member (outside product reach), and only to keep it at
+    safe-to-run or above (CONSTITUTION 9). Keys may be `name` or `name:version`."""
+    cfg = root / "supply-chain/config.toml"
+    if not cfg.exists():
+        return  # check_supply_chain reports it
+    try:
+        c = tomllib.loads(cfg.read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return  # check_supply_chain reports it
+    pol = c.get("policy", {})
+    if not isinstance(pol, dict):
+        return r.add("supply-chain/config.toml: policy is not a table")
+    if not pol:
+        return
+    try:
+        by_id = {p["id"]: p for p in meta["packages"]}
+        members = {by_id[i]["name"] for i in meta["workspace_members"] if product is None or i not in product}
+        prod_names = {p["name"] for p in meta["packages"] if product is None or p["id"] in product}
+    except (KeyError, TypeError):
+        members, prod_names = set(), set()
+    if product is None:
+        members = set()
+    for key, ent in sorted(pol.items()):
+        name = key.split(":", 1)[0]
+        if name not in members or name in prod_names:
+            r.add(f"supply-chain/config.toml: policy for {key} is not allowed: only a tooling workspace member may have one (CONSTITUTION 9)")
+            continue
+        if not isinstance(ent, dict):
+            r.add(f"supply-chain/config.toml: policy for {key} is not a table")
+            continue
+        for k in sorted(set(ent) - {"criteria", "dev-criteria", "notes"}):
+            r.add(f"supply-chain/config.toml: policy for {key}: {k} is not allowed")
+        for k in ("criteria", "dev-criteria"):
+            if k in ent and not _criteria_ok(ent[k]):
+                r.add(f"supply-chain/config.toml: policy for {key}: {k} must include safe-to-run or safe-to-deploy")
 
 
 # Dependency packages (#629): rustc reads more than the `.rs` files `walk` yields. `mod build;`
@@ -575,18 +688,20 @@ def check_deps(root: Path, r: Report):
         parts = line.split("#")[0].split()
         if parts:
             allow[parts[0]] = (parts[1] if len(parts) > 1 else "github.com/rustcrypto/").lower()
-    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=root,
+    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"], cwd=root,
                        capture_output=True, text=True, check=False)
     if p.returncode != 0:
         return r.add(f"cargo metadata failed: {p.stderr[-500:]}")
     meta = json.loads(p.stdout)
+    product = product_reach(root, meta)
+    check_vet_policy(root, meta, product, r)
     for pkg in meta["packages"]:
         if pkg.get("source") is None:
             continue  # first-party, scanned above
         hits, bad = scan_dep(Path(pkg["manifest_path"]).parent)
         for b in bad:
             r.add(f"dependency {pkg['name']} {pkg['version']}: {safe_path(b)} can't be scanned (a symlink, not a regular file, or unreadable)")
-        if hits:
+        if hits and (product is None or pkg.get("id") in product):  # tooling: CONSTITUTION 8
             repo = (pkg.get("repository") or "").lower()
             if pkg["name"] in allow and allow[pkg["name"]] in repo:
                 continue
