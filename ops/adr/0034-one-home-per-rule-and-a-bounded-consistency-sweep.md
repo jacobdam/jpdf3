@@ -121,11 +121,12 @@ found; the next rule change starts the next drift, because:
      a bare `P<n>` defined in neither principles file; `ADR <four digits>` held by neither ADR
      folder. Misreads: a step number of another file named earlier in the sentence (only the
      path immediately before `step` decides), a `P<n>` that means something else (a phase, a
-     priority). It catches only targets that don't exist: a citation of a target that exists
-     but is the wrong one (CONSTITUTION §4 cited for rule 5, in Cargo.toml) needs the meaning,
-     so it is the sweep's. So are TICK rule letters: rules a to k all exist, and "TICK rule j"
-     for what now lives in ops/tick/planner.md step 4a was wrong by meaning; a moved `§2` rule
-     cited by TICK section is already P17's check;
+     priority). It catches only targets that don't exist: a citation of a target that exists but
+     is the wrong one needs the meaning, so it is no lint's: the sweep finds it in the Markdown
+     files it reads, and one outside them (CONSTITUTION §4 cited for rule 5, in Cargo.toml) is
+     not covered (Consequences). So are TICK rule letters: rules a to k all exist, and "TICK
+     rule j" for what now lives in ops/tick/planner.md step 4a was wrong by meaning; a moved
+     `§2` rule cited by TICK section is already P17's check;
    - **amendments:** an ADR X whose Status paragraph has a sentence starting `Amends` that
      names ADR Y (up to the sentence's end), while Y's Status paragraph doesn't name ADR X.
      Only that form states X's own amendments: a sentence with another subject ("ADR 0028
@@ -197,20 +198,22 @@ found; the next rule change starts the next drift, because:
    covers stops appearing in the sweep's findings.
 
 ## Verification
-- Each lint task tests a fixture per misread, and per pattern instance from #857's body that
-  its check can catch (the `ops/driver.sh` path, "takes effect when #807 lands", ADR 0011
-  without ADR 0030 in its Status), plus a made-up reference to a step that doesn't exist for
-  the references check; it fixes every hit on main in the same PR (the mechanical classes) or
-  files it under clause 2. A lint that never fires still passes a clean main; the fixtures
-  catch that. The instances that are wrong by meaning (ops/tick/record.md citing a step 4a
-  deferral that doesn't exist, CONSTITUTION §4 cited for rule 5, "TICK rule j") are no lint's:
-  the replay below counts them.
-- Task 5 replays the sweep once, over one slice of the tree at the parent of PR #850's merge
-  commit (PR #850 merged two minutes before PR #849, so that tree has neither fix), and records
-  in its PR how many of #845's and #846's findings in that slice the sweeper found and the
-  verifier kept, the wrong-by-meaning citations above among them. A sweeper that reports
-  only what the lints find, or a verifier that confirms everything, still passes that replay;
-  the measure (5) shows them over time, as owner-found `drift` issues and verifier rejections.
+- Each lint task tests a fixture per misread, and per pattern instance from #857's body that its
+  check can catch (the `ops/driver.sh` path, "takes effect when #807 lands", ADR 0011 without
+  ADR 0030 in its Status), plus a made-up reference to a step that doesn't exist for the
+  references check; it fixes every hit on main in the same PR (the mechanical classes) or files
+  it under clause 2. A lint that never fires still passes a clean main; the fixtures catch that.
+  The instances that are wrong by meaning are no lint's: two are in Markdown (ops/tick/record.md
+  citing a step 4a deferral that doesn't exist, "TICK rule j" in AUTOMATION.md), and the replay
+  below counts them; the third (CONSTITUTION §4 cited for rule 5) is in Cargo.toml, which no
+  slice holds (Consequences).
+- Task 5 replays the sweep once, over the slices that hold ops/tick/record.md and AUTOMATION.md
+  (one or two), on the tree at the parent of PR #850's merge commit (PR #850 merged two minutes
+  before PR #849, so that tree has neither fix), and records in its PR how many of #845's and
+  #846's findings in the files those slices hold the sweeper found and the verifier kept, the
+  two wrong-by-meaning citations above among them. A sweeper that reports only what the lints
+  find, or a verifier that confirms everything, still passes that replay; the measure (5) shows
+  them over time, as owner-found `drift` issues and verifier rejections.
 - A session that edits a normative side of a normative-against-normative contradiction breaks
   invariant 2; the reviewer of its fix PR checks the class against the verifier's output,
   which the PR quotes.
@@ -281,5 +284,6 @@ Worker's brief doesn't carry it; the sweep covers spec prose.
   sessions keep reading both sides until the owner rules; each audit carries one or two more
   subagents. The measure shows whether widening the mechanical cases would save rulings.
 - Not covered: a contradiction inside one file; a rule that is wrong but stated consistently;
-  records, which keep what they said; drift between two homes that no slice puts together and
-  no rule change touches, until a sweep reads both.
+  records, which keep what they said; a citation or restatement in a file that is not Markdown
+  (a code comment, Cargo.toml), which no slice holds; drift between two homes that no slice puts
+  together and no rule change touches, until a sweep reads both.
