@@ -7,8 +7,9 @@ repeat shape, and records how qpdf, mutool and pdfinfo read it. Each key has two
 and `b`, that lead to different pages, so a reading tells which entry an engine took:
 
 - `trailer.*`: the trailer of a one-revision file; `update.*`: the trailer of an update
-  over a base revision whose trailer is `/Size 10 /Root 1 0 R` (every other row is a
-  one-revision file);
+  over a base revision whose trailer is `/Size 10 /Root 5 0 R` (the second catalog, so a
+  reader that falls back to the base trailer's `/Root` is told from one that takes the
+  update's `1 0 R`; every other row is a one-revision file);
 - `catalog.*`: object 1, the catalog; `pages.*`: object 2, the page tree root;
   `page.*`: object 3, the root's one kid.
 
@@ -17,7 +18,8 @@ catalog, root and page (width 104), none typed. Object 9 is a /Standard R2 encry
 dictionary that no password opens. An update rewrites page 3 with width 113.
 
 A reading is the page widths in page order (`103`, `104,103`), `e` (the engine asks for a
-password) or `x` (an error, or no page). The file is the one
+password) or `x` (an error, or no page). pdfinfo prints a size of 0 x 0 pts for a page it
+could not read (its page count comes from `/Count`), recorded as width `0`. The file is the one
 crates/jpdf-cos/tests/repeated_keys.rs builds from the same texts; the `fnv` column (FNV-1a of
 the file) ties the two.
 
@@ -40,6 +42,8 @@ KEYS = [
     # `fill_from` keeps the first `/Root` that is a reference: `b` here is not one.
     ("trailer.Root~str", "1 0 R", "(x)"),
     ("trailer.Size", "10", "/N"),
+    # Two integers: object 9 is in use, so `/Size 9` is too small (`SizeTooSmall` in jpdf).
+    ("trailer.Size~int", "10", "9"),
     ("trailer.Encrypt", "9 0 R", "99 0 R"),
     ("update.Root", "1 0 R", "5 0 R"),
     ("update.Root~str", "1 0 R", "(x)"),
@@ -50,6 +54,7 @@ KEYS = [
     ("pages.Count", "1", "2"),
     ("pages.Type", "/Pages", "/Foo"),
     ("page.Type", "/Page", "/Foo"),
+    ("page.Type~pages", "/Page", "/Pages"),
     ("page.Kids", "[4 0 R]", "[]"),
 ]
 
@@ -123,7 +128,7 @@ def build(row, shape):
         data += b"trailer\n%s\n" % dict_text(trailer, tkey, entries(shape, a, b))
         data += b"startxref\n%d\n%%%%EOF\n" % base
         return bytes(data)
-    data += b"trailer\n%s\n" % dict_text(trailer, None, [])
+    data += b"trailer\n%s\n" % dict_text([("Size", "10"), ("Root", "5 0 R")], None, [])
     data += b"startxref\n%d\n%%%%EOF\n" % base
     page = len(data)
     data += b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 113 50] >>\nendobj\n"
@@ -224,8 +229,9 @@ def controls(scratch):
 
 
 def controls_in(d):
-    """The plain file (103), the second catalog (104), an update (113), a locked file (e) and
-    a cut file (x)."""
+    """The plain file (103), the second catalog (104), an update (113), a locked file (e), a
+    cut file (x), and a root with no `/Kids`, where pdfinfo prints a page of 0 x 0 pts after
+    "Kids object (page 1) is wrong type" (0, a page it could not read)."""
     os.makedirs(d, exist_ok=True)
     cases = [
         ("plain.pdf", build("trailer.Root", "a"), ["103"] * 3),
@@ -233,6 +239,7 @@ def controls_in(d):
         ("update.pdf", build("update.Root", "a"), ["113"] * 3),
         ("locked.pdf", build("trailer.Encrypt", "a"), ["e"] * 3),
         ("cut.pdf", b"%PDF-1.7\n", ["x"] * 3),
+        ("nokids.pdf", build("pages.Kids", "-"), ["x", "x", "0"]),
     ]
     for name, data, want in cases:
         path = os.path.join(d, name)

@@ -10,9 +10,11 @@
 //! - the table has exactly this test's rows, each tied to its file;
 //! - each engine reads every file whose key has two or more entries as it reads the file with
 //!   one entry, the last (null included), and the table tells the last entry from the first
-//!   for the keys `DISTINGUISHED` names;
+//!   for the keys `DISTINGUISHED` names; where the engines read a repeat differently from each
+//!   other (`SPLIT`), they read its last entry alone so too; byte-identical files of different
+//!   rows read alike;
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
-//!   error) reads each such file as the file with its last entry alone, except the rows
+//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as the file with its last entry alone, except the rows
 //!   `JPDF_TODAY` lists, which part 3 (#976) changes on purpose, with the one-entry files jpdf
 //!   reads each of them as today.
 //!
@@ -28,10 +30,11 @@ const TABLE: &str = include_str!("engines/repeated_keys.tsv");
 
 /// The script's `KEYS`: the row key (`<dictionary>.<key>`, with a `~` suffix for a second pair of
 /// values) and the key's two values (`PREV`: the base section's offset).
-const KEYS: [(&str, &str, &str); 14] = [
+const KEYS: [(&str, &str, &str); 16] = [
     ("trailer.Root", "1 0 R", "5 0 R"),
     ("trailer.Root~str", "1 0 R", "(x)"),
     ("trailer.Size", "10", "/N"),
+    ("trailer.Size~int", "10", "9"),
     ("trailer.Encrypt", "9 0 R", "99 0 R"),
     ("update.Root", "1 0 R", "5 0 R"),
     ("update.Root~str", "1 0 R", "(x)"),
@@ -42,6 +45,7 @@ const KEYS: [(&str, &str, &str); 14] = [
     ("pages.Count", "1", "2"),
     ("pages.Type", "/Pages", "/Foo"),
     ("page.Type", "/Page", "/Foo"),
+    ("page.Type~pages", "/Page", "/Pages"),
     ("page.Kids", "[4 0 R]", "[]"),
 ];
 
@@ -52,8 +56,18 @@ const SHAPES: &str = "- a b n aa ab ba na an nn anb abn";
 /// the first entry from the last there in all three. On each other key at least one engine
 /// reads `a` and `b` alike (it doesn't read the key, or both values lead to the same page), so
 /// a repeat can't show which entry that engine takes.
-const DISTINGUISHED: &str =
-    "trailer.Root trailer.Root~str trailer.Encrypt update.Root catalog.Pages pages.Kids";
+const DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Encrypt update.Root \
+    update.Root~str catalog.Pages pages.Kids";
+
+/// The repeat rows the engines read differently from each other.
+const SPLIT: &str = "\
+    update.Root:an update.Root:nn update.Root:abn \
+    update.Root~str:ab update.Root~str:an update.Root~str:nn update.Root~str:anb update.Root~str:abn \
+    update.Prev:ab update.Prev:an update.Prev:nn update.Prev:anb update.Prev:abn \
+    pages.Kids:an pages.Kids:nn pages.Kids:abn \
+    pages.Count:ab pages.Count:an pages.Count:nn pages.Count:anb pages.Count:abn \
+    page.Type~pages:ab page.Type~pages:anb \
+    page.Kids:aa page.Kids:ab page.Kids:ba page.Kids:na page.Kids:an page.Kids:nn page.Kids:anb page.Kids:abn";
 
 /// The rows (`<key>:<shape>`) jpdf reads unlike the file with their last entry alone, each with
 /// the one-entry files (`-`, `a`, `b`, `n`) whose reading jpdf gives it today (none: `*`):
@@ -62,9 +76,9 @@ const DISTINGUISHED: &str =
 ///   "/Prev is not an integer", the error `/N` gives;
 /// - `TrailerParts::fill_from` keeps the first usable `/Root` (a reference) and `/Size` (an
 ///   integer), skipping a null or another type with `TrailerEntryFallback`, so
-///   `trailer.Root:na`, `trailer.Root~str:ba` and `:na`, and `trailer.Size:ba` and `:na` read
-///   as no one-entry file does (`*`), and `update.Root~str:ba` and `:na` as the base
-///   trailer's `/Root` (`-`);
+///   the `na` rows of the `/Root` and `/Size` keys and the `ba` rows of the keys whose `b` is
+///   not usable (`trailer.Root~str`, `update.Root~str`, `trailer.Size`) read as `a` with that
+///   kind added, as no one-entry file does (`*`);
 /// - `trailer.Encrypt:an`, `:nn` and `:abn` are refused as encrypted documents, as `a` and `b`
 ///   are (an unresolved reference counts as present): the trailer check asks whether
 ///   `Dict::get` answers anything, and it answers their first entry (for `nn`, the first null).
@@ -72,9 +86,10 @@ const JPDF_TODAY: &str = "\
     trailer.Root:ab=a trailer.Root:ba=b trailer.Root:na=* trailer.Root:an=a trailer.Root:anb=a trailer.Root:abn=a \
     trailer.Root~str:ab=a trailer.Root~str:ba=* trailer.Root~str:na=* trailer.Root~str:an=a trailer.Root~str:anb=a trailer.Root~str:abn=a \
     trailer.Size:ab=a trailer.Size:ba=* trailer.Size:na=* trailer.Size:an=a trailer.Size:anb=a trailer.Size:abn=a \
+    trailer.Size~int:ab=a trailer.Size~int:ba=b trailer.Size~int:na=* trailer.Size~int:an=a trailer.Size~int:anb=a trailer.Size~int:abn=a \
     trailer.Encrypt:an=ab trailer.Encrypt:nn=ab trailer.Encrypt:abn=ab \
-    update.Root:ab=a update.Root:ba=b update.Root:na=-n update.Root:an=a update.Root:anb=a update.Root:abn=a \
-    update.Root~str:ab=a update.Root~str:ba=-bn update.Root~str:na=-bn update.Root~str:an=a update.Root~str:anb=a update.Root~str:abn=a \
+    update.Root:ab=a update.Root:ba=b update.Root:na=* update.Root:an=a update.Root:anb=a update.Root:abn=a \
+    update.Root~str:ab=a update.Root~str:ba=* update.Root~str:na=* update.Root~str:an=a update.Root~str:anb=a update.Root~str:abn=a \
     update.Prev:ab=a update.Prev:ba=b update.Prev:na=b update.Prev:an=a update.Prev:nn=b update.Prev:anb=a update.Prev:abn=a \
     catalog.Pages:ab=a catalog.Pages:ba=b catalog.Pages:na=-n catalog.Pages:an=a catalog.Pages:anb=a catalog.Pages:abn=a \
     catalog.Type:ab=a catalog.Type:ba=-bn catalog.Type:na=-bn catalog.Type:an=a catalog.Type:anb=a catalog.Type:abn=a \
@@ -82,6 +97,7 @@ const JPDF_TODAY: &str = "\
     pages.Count:ab=a pages.Count:ba=-bn pages.Count:na=-bn pages.Count:an=a pages.Count:anb=a pages.Count:abn=a \
     pages.Type:ab=a pages.Type:ba=-bn pages.Type:na=-bn pages.Type:an=a pages.Type:anb=a pages.Type:abn=a \
     page.Type:ab=a page.Type:ba=b page.Type:na=-n page.Type:an=a page.Type:anb=a page.Type:abn=a \
+    page.Type~pages:ab=a page.Type~pages:ba=b page.Type~pages:na=-n page.Type~pages:an=a page.Type~pages:anb=a page.Type~pages:abn=a \
     page.Kids:na=-n page.Kids:an=ab page.Kids:abn=ab";
 
 fn values(shape: &str, a: &str, b: &str) -> Vec<String> {
@@ -193,7 +209,10 @@ fn build(row: &str, shape: &str) -> Vec<u8> {
         section(&mut data, dict, base);
         return data;
     }
-    section(&mut data, dict_text(&trailer, None, &[]), base);
+    // The base trailer names the second catalog, so a fallback to it is told from the
+    // update's `1 0 R` (S1.4 of PR #977).
+    let base_trailer = [("Size", "10"), ("Root", "5 0 R")];
+    section(&mut data, dict_text(&base_trailer, None, &[]), base);
     let page = data.len();
     data.extend_from_slice(
         b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 113 50] >>\nendobj\n",
@@ -284,7 +303,7 @@ fn table_has_this_tests_rows_each_tied_to_its_file() {
     let mut sorted = want.clone();
     sorted.sort();
     assert_eq!(got, sorted);
-    assert_eq!(got.len(), 168);
+    assert_eq!(got.len(), 16 * 12);
 }
 
 /// The one-entry file a row's last entry gives: `-`, `a`, `b` or `n`.
@@ -312,7 +331,7 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
             }
         }
     }
-    assert_eq!(checked, 14 * 8 * 3);
+    assert_eq!(checked, 16 * 8 * 3);
     // Where every engine reads `a` and `b` differently, a repeat shows which entry it takes.
     let distinguished: Vec<&str> = KEYS
         .iter()
@@ -350,6 +369,55 @@ fn every_engine_reads_a_lone_null_as_no_entry_but_one() {
     assert_eq!(differ, ["pdfinfo:page.Kids"]);
 }
 
+/// Where the engines read a repeat differently from each other, it is because they read its
+/// last entry alone differently: every split repeat row's last-entry row splits the same way.
+/// The split rows are pinned, so #976 applies ADR 0033's rule for a split to exactly these.
+/// None of them splits on the repeat itself (`every_engine_reads_a_repeated_key_as_its_last_entry`).
+#[test]
+fn the_engines_split_on_a_repeat_only_where_they_split_on_its_last_entry() {
+    let rows = table();
+    let at = |k: &str, s: &str| &rows[&(k.to_owned(), s.to_owned())];
+    let mut split = Vec::new();
+    for (k, _, _) in KEYS {
+        for s in repeats() {
+            let r = at(k, s);
+            if r.iter().any(|x| *x != r[0]) {
+                assert_eq!(r, at(k, &last(s)), "{k} {s}");
+                split.push(format!("{k}:{s}"));
+            }
+        }
+    }
+    assert_eq!(
+        split.join(" "),
+        SPLIT.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+}
+
+/// Byte-identical files (one `fnv`) have one reading in each engine, and the files every row
+/// key shares are read as the script's controls read them: the base file (`a` of a one-revision
+/// key) as `103` and the second catalog (`trailer.Root` `b`) as `104` (S1.8 of PR #977).
+#[test]
+fn identical_files_read_alike() {
+    let rows = table();
+    let mut by_fnv: BTreeMap<String, &[String; 3]> = BTreeMap::new();
+    let mut shared = 0;
+    for ((k, s), r) in &rows {
+        let fnv = fnv1a64(&build(k, s));
+        if let Some(seen) = by_fnv.insert(fnv, r) {
+            assert_eq!(seen, r, "{k} {s}");
+            shared += 1;
+        }
+    }
+    assert!(
+        shared > 10,
+        "the table has files several rows share: {shared}"
+    );
+    let base = ["103", "103", "103"].map(String::from);
+    assert_eq!(rows[&("catalog.Pages".to_owned(), "a".to_owned())], base);
+    let second = ["104", "104", "104"].map(String::from);
+    assert_eq!(rows[&("trailer.Root".to_owned(), "b".to_owned())], second);
+}
+
 /// Which of the one-entry files (`-`, `a`, `b`, `n`) jpdf reads like `reading`, or `*`.
 fn like(key: &str, reading: &str) -> String {
     let same: String = ["-", "a", "b", "n"]
@@ -367,9 +435,9 @@ fn like(key: &str, reading: &str) -> String {
 /// error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
 /// files (a nested page tree), so a repeat of those two keys shows nothing about jpdf.
-const JPDF_DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Size update.Root \
-    update.Root~str update.Prev catalog.Pages catalog.Type pages.Kids pages.Count pages.Type \
-    page.Type";
+const JPDF_DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Size \
+    trailer.Size~int update.Root update.Root~str update.Prev catalog.Pages catalog.Type \
+    pages.Kids pages.Count pages.Type page.Type page.Type~pages";
 
 #[test]
 fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
