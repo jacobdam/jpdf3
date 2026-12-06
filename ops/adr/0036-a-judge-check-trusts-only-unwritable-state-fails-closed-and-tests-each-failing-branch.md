@@ -1,4 +1,4 @@
-# 0036. A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a self-test that reaches each failing branch
+# 0036. A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a CI-run test that reaches each failing branch
 
 Status: proposed (design issue #919, queued by the Planner of 2026-12-06, ops/tick/planner.md
 step 2a, for the judge policy group retro 0007 saw forming). A process decision: it constrains
@@ -81,11 +81,16 @@ For every check whose result reaches a judge verdict (a policy violation, a gate
 ratchet regression, the fast path's skip):
 
 1. **Trusted inputs.** Every input that decides the result is the judge's copy of the base
-   commit, a protected file, GitHub data read with the judge's token, or the PR's own commits
-   as the full check reads them. Anything else that code of the run's PR-code jobs could have
-   written (a cache entry, an artifact, a file in a shared directory) is used only after it is
-   checked against one of those (a hash in a protected manifest), or is recomputed in the
-   trusted job.
+   commit, a protected file, GitHub data read with the judge's token, the PR's own commits as
+   the full check reads them, or an output under test. Outputs under test are what PR code
+   produces for grading (the `untrusted` job's CLI results and nextest JUnit, the `e2e-*`
+   journey results of a project job): they are written by PR code by nature, so the judge
+   reads each only from a job that ran in this run and is expected to produce it on this event,
+   grades it against the inputs above, and never uses it as a reference, baseline, threshold,
+   plan or count of what to grade. Anything else that code of the run's PR-code jobs could
+   have written (a cache entry, another artifact, a file in a shared directory) is used only
+   after it is checked against one of the inputs above (a hash in a protected manifest), or is
+   recomputed in the trusted job.
 2. **Closed classification.** The check sorts what it reads into a named, finite set of cases.
    A value outside the set (an unknown label, an unreadable or undecodable path, a missing
    tool, an id the base plan doesn't know) fails the check, or is reported by name and fails
@@ -106,42 +111,53 @@ line N" is a violation.
    paths, caches) are strings from outside. A `match` with a failing `case _` is a pattern a
    reviewer checks, not a guarantee.
 2. **A lint or gate:** clause 3 gets one (task 1). An `ops/protected-tests/` entry runs
-   `selftest.py`'s unit checks (no `--e2e`, which needs the corpus) with a line recorder from
-   Python's standard library loaded into every Python process it starts, and fails when a
-   failing line of `ops/judge/*.py` (a `Report.add` call in `policy.py`, a failure or
-   regression append in `gate.py` and `verdict.py`, a non-zero exit) never ran, unless an
-   allowlist file in the entry names that line with the issue or the protected test that
-   covers it. `ops/protected-tests/` is not protected (P5), so this is a strict-lane PR, not a
-   proposal; its Linux entry runs in `cargo xtask ci linux` on every PR (P5). Clauses 1 and 2
+   `selftest.py`'s `gate_unit` and `policy_unit`, which need only the standard library (its
+   other unit checks import Pillow and numpy, which only the trusted judge jobs install, and
+   `--e2e` needs the corpus), with a line recorder from Python's standard library loaded into
+   every Python process they start, over `policy.py`, `gate.py` and `sev_counts.py`. It fails
+   when a deciding line never ran, unless an allowlist file in the entry names that line with
+   the issue that will cover it, or the CI-run protected test that does. A deciding line is
+   the statement that records one failure case: the append of that case's message (a
+   `msgs.append` in `check_sources` or `check_alloc_unsafe`, a `fails.append` in `gate.py`, a counter increment in `sev_counts.py`), a
+   `Report.add` that only one case reaches, or a non-zero exit; a `Report.add` shared by
+   several cases (`check_sources`' `r.add(msg)`) is not one, since any case reaches it.
+   `ops/protected-tests/` is not protected (P5), so this is a strict-lane PR, not a proposal;
+   its Linux entry runs in `cargo xtask ci linux` on every PR (P5). `verdict.py`,
+   `reference.py` and `records_only.py` stay outside it: the first two need Pillow, numpy or
+   the corpus, and `records_only.py`'s failing outcome is a `false` on stdout, which its own
+   protected test (`ci-records-fast-path`) asserts; extending it to them needs a proposal that
+   installs Pillow and numpy in the project jobs (ci.yml is protected). Clauses 1 and 2
    get no general gate: whether an input is trusted, or a set is closed, depends on what the
    check reads, and a text rule over ci.yml or the scripts would be the kind of matcher ADR 0026
    warns about. Each fix in the group brings its own test for its case (clause 3 holds them to
    it), and the measurement shows the branch exists and runs.
-3. **A measurement:** task 1's report is also the measurement: the allowlist's length is the
-   number of failing branches no CI-run test reaches, and each line names the issue that will
-   cover it.
+3. **A measurement:** task 1's report is also the measurement: the allowlist lines that name an
+   issue count the deciding lines of the three files that no CI-run test reaches.
 4. **Reviewer vigilance:** P24 (below) for the rest: clause 1 and 2 in every proposal for a
    judge file or a judge job, and the case each fix adds for clause 3.
 
 ## Verification
 - **Task 1 on main:** before its allowlist is written, a run against main's `ops/judge/` must
-  report the lines #783 CX.13 names (`check_alloc_unsafe`'s and `check_alloc_crate`'s
-  `Report.add` calls in `policy.py`; selftest.py has no jpdf-alloc fixture), which shows it sees
-  a real gap; the allowlist then lists them under #783. A scratch copy of `policy.py` with one
-  first-party `Report.add` (a denied-lint attribute's) deleted, run with a selftest copy whose
-  matching case is also deleted, must fail the entry.
+  report the deciding lines of the three parts #783 CX.13 names (`check_alloc_unsafe`'s
+  appends, `check_alloc_crate`'s `Report.add` calls, and the two `Report.add` calls of
+  `check_packages`' allocator branch; selftest.py has no jpdf-alloc fixture), which shows it
+  sees a real gap; the allowlist then lists them under #783. A scratch copy of `selftest.py`
+  without its denied-lint attribute case (the policy fixture that makes `check_sources`
+  append "relaxing denied lint(s)") must fail the entry, though the shared `r.add(msg)` still
+  runs for the `unsafe` case.
 - **What still passes it:** a test that reaches a failing line but doesn't assert its result
   (#633 CX.11's copy reached every line of `gate.py` and passed); a check that never had the
   failing branch at all (#633 CX.5's missing "unknown label" case and #778 AS.5's pruning are
-  absent branches, not unreached ones); lines reached only by `--e2e`, by a protected test
-  that runs `python3 -I` (the recorder can't load there), or by a workflow step, which the
-  allowlist names. Clause 2's absent branches and clause 1 are reviewer vigilance, checked
+  absent branches, not unreached ones); a case whose deciding line is a shared statement the
+  definition above misses (two cases appending through one helper); lines reached only by
+  `--e2e`, by a protected test that runs `python3 -I` (the recorder can't load there), or by a
+  workflow step, which the allowlist names; and every file outside the three. Clause 2's absent branches and clause 1 are reviewer vigilance, checked
   against P24 in the proposals the group's issues produce.
 
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
-| #252 | kept (its own pick, `ops-sev:high`) | Clause 1's instance. Its proposal checks each restored cache against a protected hash or recomputes it in the trusted job, covering the `exam-${{ github.run_id }}` key too, with a test (clause 3). |
+| #252 | kept (its own pick, `ops-sev:high`) | Clause 1's instance. Its proposal checks each restored cache against a protected hash or recomputes it in the trusted job, covering the `exam-${{ github.run_id }}` key too, with a test (clause 3). The same session found that `judge-verdict` downloads `pattern: e2e-*`, which on a PR run (where `project-macos` doesn't run) also takes an `e2e-macos` artifact PR code might upload with the run's token, the step #252 argues: an output under test from a job that didn't run (clause 1). It is commented on #252, whose proposal covers it. |
 | #817 | kept (its own pick, `ops-sev:high`) | CX.1 is clause 2's instance: its proposal runs the fast path only when the PR's merge-base diff and the test merge's diff are both records only, with a test of the mirrored edit. CX.14 is in the guard, outside this ADR (the guard is not the judge; the judge's signature check is the gate), and stays #817's own fix. |
 | #633 | kept (`ops-sev:medium`, not picked by rule i) | CX.5 is clause 2's instance (a `sev:` label outside the counted names counts as unlabeled), CX.11 clause 3's (assert the published `pass` with a high-issue fixture that fails M4 and every later gate). Its grade is its own (ADR 0027 clause 7); this ADR doesn't change it. |
 | #778 | kept (product `security`, `sev:medium`, M10) | AS.5 is clause 2's instance (a prune wider than the full check). The track and milestone stay ADR 0009's and ADR 0027's. |
@@ -150,6 +166,7 @@ line N" is a violation.
 | #753 | kept (its own pick) | Clause 1 and 2: probe ids are derived from the input's content (its blob hash), not its position; an id may be "not judged" only because its file left the smoke manifest, which is protected (clause 1), and an id the base plan still lists but the run lacks fails (clause 2). |
 | #648 | kept (`ops-tier:3`) | R4.1 already fails closed; naming the path is clause 2's "reported by name". R4.2 strengthens a test, R4.3 is a nit. Independent work. |
 | #759 | kept (`owner-todo`) | The owner's apply; nothing here changes it. #754 and #753 build on it. |
+| #629 | closed | Its fix (`scan_dep` reads every file of a dependency) is the history #778 AS.5 repeats for first-party directories; nothing open. |
 | #105, #547, #747, #745 | closed | Lint-level text matching, decided by ADR 0026 (P15). |
 
 No issue is superseded: each is a concrete fix this ADR only states the rule for. None is
@@ -159,7 +176,7 @@ their PRs from this ADR's merge.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `ops/protected-tests/judge-failing-lines/`: the clause-3 measurement (Enforcement 2), its Linux and macOS manifest entries, the allowlist with an issue or test per line, the manifest count in `the_committed_manifest_passes_its_checks` and specs/tooling/protected-tests.md's "entries on main" paragraph (ops/lessons/judge-ci.md), and the Verification runs recorded in the PR (about 500 lines). Strict lane. It is a stricter check of the judge's own tests, so `ops-tier:3` (ops/tick/record.md Discoveries). | #919 |
+| 1 | `ops/protected-tests/judge-failing-lines/`: the clause-3 measurement over `policy.py`, `gate.py` and `sev_counts.py` through `gate_unit` and `policy_unit` only (Enforcement 2: no Pillow or numpy in the project jobs), its Linux and macOS manifest entries, the allowlist with an issue or test per line, the manifest count in `the_committed_manifest_passes_its_checks` and specs/tooling/protected-tests.md's "entries on main" paragraph (ops/lessons/judge-ci.md), and the Verification runs recorded in the PR (about 500 lines). Strict lane. It is a stricter check of the judge's own tests, so `ops-tier:3` (ops/tick/record.md Discoveries). | #919 |
 
 Each task issue carries `Designed in: #919` and `Depends on:` lines
 (ops/tick/design-technical.md step 5).
@@ -172,9 +189,11 @@ P24, added to ops/PRINCIPLES.md:
 > - **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a
 >   gate criterion, a ratchet regression, the records fast path's skip): (1) each input that
 >   decides it is the judge's copy of the base commit, a protected file, GitHub data read with
->   the judge's token, or the PR's own commits as the full check reads them; anything else PR
->   code in the run could have written is checked against one of those or recomputed in the
->   trusted job; (2) a value outside the check's named cases fails it or is reported by name
+>   the judge's token, the PR's own commits as the full check reads them, or an output under
+>   test (CLI results, test and journey reports), read only from a job that ran in this run
+>   and is expected on this event, and never used as a reference, baseline, threshold or plan;
+>   anything else PR code in the run could have written is checked against one of those or
+>   recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name
 >   and fails the result, and a skip, prune or fast path applies only when every view the full
 >   check reads also qualifies; (3) each place that can turn the result to fail has a case run
 >   by CI on every PR that runs the judge, with otherwise valid input, asserting the published
@@ -194,9 +213,10 @@ source and lint levels; P24 doesn't reopen it.
   shows, with a test, that it passes nothing that check fails.
 - A new protected test of a judge file that needs a tool lists the tool (P5) and runs in CI, or
   says which CI-run test covers the same branches.
-- A proposal that touches `policy.py`, `gate.py`, `verdict.py`, `sev_counts.py`,
-  `reference.py` or `records_only.py` keeps task 1's entry passing once it exists, adding to its
-  allowlist only with an issue or test named.
+- A proposal that touches `policy.py`, `gate.py` or `sev_counts.py` keeps task 1's entry
+  passing once it exists, adding to its allowlist only with an issue or test named; one that
+  touches `verdict.py`, `reference.py` or `records_only.py` meets clause 3 with its own CI-run
+  test.
 
 ## Consequences
 - Easier: a judge proposal has one rule to be reviewed against, so its review rounds stop

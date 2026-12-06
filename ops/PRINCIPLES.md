@@ -411,24 +411,28 @@ the highest in either file or in an open PR (P18).
 - **Invariant:** for every check whose result reaches a judge verdict (a policy violation, a
   gate criterion, a ratchet regression, the records fast path's skip): (1) each input that
   decides it is the judge's copy of the base commit, a protected file, GitHub data read with
-  the judge's token, or the PR's own commits as the full check reads them; anything else PR
-  code in the run could have written is checked against one of those or recomputed in the
-  trusted job; (2) a value outside the check's named cases fails it or is reported by name and
+  the judge's token, the PR's own commits as the full check reads them, or an output under
+  test (CLI results, test and journey reports), read only from a job that ran in this run
+  and is expected on this event, and never used as a reference, baseline, threshold or plan;
+  anything else PR code in the run could have written is checked against one of those or
+  recomputed in the trusted job; (2) a value outside the check's named cases fails it or is reported by name and
   fails the result, and a skip, prune or fast path applies only when every view the full check
   reads also qualifies; (3) each place that can turn the result to fail has a case run by CI on
   every PR that runs the judge, with otherwise valid input, asserting the published result; a
   case that skips in CI doesn't count.
 - **Decided in:** ADR 0036.
 - **Enforced by:** for clause 3, once ADR 0036's task 1 lands, the `judge-failing-lines` entry
-  of `ops/protected-tests/` (a line recorder over `selftest.py`'s unit checks, in `cargo xtask
-  ci linux`), whose allowlist is also the measurement; reviewer vigilance for clauses 1 and 2
+  of `ops/protected-tests/` (a line recorder over the deciding lines of `policy.py`, `gate.py` and
+  `sev_counts.py` while `selftest.py`'s `gate_unit` and `policy_unit` run, in `cargo xtask ci
+  linux`), whose allowlist is also the measurement; reviewer vigilance for clauses 1 and 2
   and until then.
 - **Reviewers check:** a proposal or PR that adds or changes a judge check names its cases and
   what an outside value does, and adds a test for each failing branch it adds or changes and
   for one outside value, asserting `pass` and the failure list; a new input of a trusted job
   names the protected source it is checked against or is recomputed there; a new skip, prune or
   fast path names the full check it stands in for and has a test that it passes nothing that
-  check fails; a test of a judge file that skips in CI is a finding; an allowlist line names an
+  check fails; an output under test is read only from a job that ran and is expected on
+  the event; a test of a judge file that skips in CI is a finding; an allowlist line names an
   issue or a test that covers it. How the judge reads Rust source and lint levels is P15's.
 - **Paths:** `ops/judge/`, `.github/workflows/ci.yml`, `ops/proposals/`,
   `ops/protected-tests/`.
