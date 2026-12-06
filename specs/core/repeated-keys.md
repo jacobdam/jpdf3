@@ -89,10 +89,10 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - with a first null and a repeat, `Dict::get` answers `Some(Null)` (#558 kept it), so
      `update.Prev:na` and `:nn` fail as `/Prev` `/N` does ("/Prev is not an integer");
    - `fill_from` keeps the first `/Root` that is a reference and the first `/Size` that is an
-     integer, skipping a null or another type with `TrailerEntryFallback`, so a repeat whose
-     first entry is skipped reads as its first usable one with that kind added (`*`, no
-     one-entry file reads so; `JPDF_EXACT` pins the whole reading of each `*` row, and of the
-     `trailer.Size~int` rows, where the size kept decides `SizeTooSmall`);
+     integer, skipping a null or another type with `TrailerEntryFallback`, so a repeat whose first
+     entry is skipped reads as its first usable one with that kind added (`*`, no one-entry file
+     reads so; `JPDF_EXACT` pins the whole reading of each `*` row, and of the `trailer.Size~int`
+     `a`, `b`, `ab` and `ba` rows, where the size kept decides `SizeTooSmall`);
    - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
      first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
      (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
