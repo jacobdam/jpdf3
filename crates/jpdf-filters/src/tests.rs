@@ -102,58 +102,52 @@ fn every_standard_filter_is_read_by_its_full_name_only() {
     );
 }
 
+/// A dictionary whose `/Filter` is `f`.
+fn fd(f: Object) -> Dict {
+    dict(vec![("Filter", f)])
+}
+
+/// A dictionary with the named filters and `/DecodeParms` `p`.
+fn pd(filters: &str, p: Object) -> Dict {
+    dict(vec![("Filter", names(filters)), ("DecodeParms", p)])
+}
+
+fn arr(items: &[Object]) -> Object {
+    Object::Array(items.to_vec())
+}
+
 #[test]
 fn filter_entry_shapes() {
     use Filter::{Ascii85, AsciiHex, Flate, RunLength};
+    let (not_name, unknown) = (
+        Err(malformed("/Filter entry is not a name", 0)),
+        Err(malformed("unknown filter name", 0)),
+    );
+    let indirect = Err(FilterError::Unsupported("indirect /Filter"));
+    let external = Err(FilterError::Unsupported(
+        "stream data in an external file (/F)",
+    ));
+    let three = names("ASCII85Decode RunLengthDecode ASCIIHexDecode");
     let cases: Vec<(Dict, Result<Vec<Filter>, FilterError>)> = vec![
         (dict(vec![]), Ok(vec![])),
-        (dict(vec![("Filter", Object::Null)]), Ok(vec![])),
-        (dict(vec![("Filter", names(""))]), Ok(vec![])),
-        (dict(vec![("Filter", name("FlateDecode"))]), Ok(vec![Flate])),
+        (fd(Object::Null), Ok(vec![])),
+        (fd(names("")), Ok(vec![])),
+        (fd(name("FlateDecode")), Ok(vec![Flate])),
+        (fd(three), Ok(vec![Ascii85, RunLength, AsciiHex])),
+        (fd(name("AHx")), unknown.clone()),
+        (fd(names("ASCIIHexDecode Bogus")), unknown),
+        (fd(Object::Integer(1)), not_name.clone()),
         (
-            dict(vec![(
-                "Filter",
-                names("ASCII85Decode RunLengthDecode ASCIIHexDecode"),
-            )]),
-            Ok(vec![Ascii85, RunLength, AsciiHex]),
+            fd(arr(&[name("ASCIIHexDecode"), Object::Null])),
+            not_name.clone(),
         ),
-        (
-            dict(vec![("Filter", name("AHx"))]),
-            Err(malformed("unknown filter name", 0)),
-        ),
-        (
-            dict(vec![("Filter", names("ASCIIHexDecode Bogus"))]),
-            Err(malformed("unknown filter name", 0)),
-        ),
-        (
-            dict(vec![("Filter", Object::Integer(1))]),
-            Err(malformed("/Filter entry is not a name", 0)),
-        ),
-        (
-            dict(vec![(
-                "Filter",
-                Object::Array(vec![name("ASCIIHexDecode"), Object::Null]),
-            )]),
-            Err(malformed("/Filter entry is not a name", 0)),
-        ),
-        (
-            dict(vec![("Filter", Object::String(b"FlateDecode".to_vec()))]),
-            Err(malformed("/Filter entry is not a name", 0)),
-        ),
-        (
-            dict(vec![("Filter", reference())]),
-            Err(FilterError::Unsupported("indirect /Filter")),
-        ),
-        (
-            dict(vec![("Filter", Object::Array(vec![reference()]))]),
-            Err(FilterError::Unsupported("indirect /Filter")),
-        ),
+        (fd(Object::String(b"FlateDecode".to_vec())), not_name),
+        (fd(reference()), indirect.clone()),
+        (fd(arr(&[reference()])), indirect),
         // External stream data is never read; `/F null` is no entry (§7.3.7).
         (
             dict(vec![("F", name("x")), ("Filter", name("FlateDecode"))]),
-            Err(FilterError::Unsupported(
-                "stream data in an external file (/F)",
-            )),
+            external,
         ),
         (
             dict(vec![("F", Object::Null), ("Filter", name("FlateDecode"))]),
@@ -168,113 +162,53 @@ fn filter_entry_shapes() {
 #[test]
 fn chain_length_at_the_bound_and_one_past() {
     let at = vec!["RunLengthDecode"; MAX_FILTERS].join(" ");
-    let d = dict(vec![("Filter", names(&at))]);
-    assert_eq!(filters(&d).map(|f| f.len()), Ok(MAX_FILTERS));
-    let past = format!("{at} RunLengthDecode");
-    let d = dict(vec![("Filter", names(&past))]);
+    assert_eq!(filters(&fd(names(&at))).map(|f| f.len()), Ok(MAX_FILTERS));
+    let past = fd(names(&format!("{at} RunLengthDecode")));
     assert_eq!(
-        filters(&d),
+        filters(&past),
         Err(FilterError::LimitExceeded("filters per stream"))
     );
 }
 
 #[test]
 fn decode_parms_shapes() {
-    let two = || ("Filter", names("ASCIIHexDecode RunLengthDecode"));
-    let one = || ("Filter", name("ASCIIHexDecode"));
+    let two = "ASCIIHexDecode RunLengthDecode";
+    let one = "ASCIIHexDecode";
     let keys = |k: &str| Ok(k.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+    let several = Err(malformed(
+        "one /DecodeParms dictionary for several filters",
+        0,
+    ));
+    let length = Err(malformed("/DecodeParms length differs from /Filter's", 0));
+    let not_dict = Err(malformed(
+        "/DecodeParms entry is not a dictionary or null",
+        0,
+    ));
+    let indirect = Err(FilterError::Unsupported("indirect /DecodeParms"));
+    let null = || Object::Null;
     let cases: Vec<(Dict, Result<Vec<String>, FilterError>)> = vec![
-        (dict(vec![two()]), keys("- -")),
+        (fd(names(two)), keys("- -")),
+        (pd(two, null()), keys("- -")),
         (
-            dict(vec![two(), ("DecodeParms", Object::Null)]),
-            keys("- -"),
-        ),
-        (dict(vec![one(), ("DecodeParms", parms("A"))]), keys("A")),
-        (
-            dict(vec![
-                ("Filter", names("ASCIIHexDecode")),
-                ("DecodeParms", parms("A")),
-            ]),
+            dict(vec![("Filter", name(one)), ("DecodeParms", parms("A"))]),
             keys("A"),
         ),
+        (pd(one, parms("A")), keys("A")),
+        (pd(two, parms("A")), several),
+        (pd(two, arr(&[null(), parms("B")])), keys("- B")),
+        (pd(two, arr(&[parms("A"), null()])), keys("A -")),
+        (pd(two, arr(&[parms("A")])), length.clone()),
+        (pd(one, arr(&[null(), null()])), length),
         (
-            dict(vec![two(), ("DecodeParms", parms("A"))]),
-            Err(malformed(
-                "one /DecodeParms dictionary for several filters",
-                0,
-            )),
+            pd(two, arr(&[Object::Integer(1), null()])),
+            not_dict.clone(),
         ),
-        (
-            dict(vec![
-                two(),
-                ("DecodeParms", Object::Array(vec![Object::Null, parms("B")])),
-            ]),
-            keys("- B"),
-        ),
-        (
-            dict(vec![
-                two(),
-                ("DecodeParms", Object::Array(vec![parms("A"), Object::Null])),
-            ]),
-            keys("A -"),
-        ),
-        (
-            dict(vec![
-                two(),
-                ("DecodeParms", Object::Array(vec![parms("A")])),
-            ]),
-            Err(malformed("/DecodeParms length differs from /Filter's", 0)),
-        ),
-        (
-            dict(vec![
-                one(),
-                (
-                    "DecodeParms",
-                    Object::Array(vec![Object::Null, Object::Null]),
-                ),
-            ]),
-            Err(malformed("/DecodeParms length differs from /Filter's", 0)),
-        ),
-        (
-            dict(vec![
-                two(),
-                (
-                    "DecodeParms",
-                    Object::Array(vec![Object::Integer(1), Object::Null]),
-                ),
-            ]),
-            Err(malformed(
-                "/DecodeParms entry is not a dictionary or null",
-                0,
-            )),
-        ),
-        (
-            dict(vec![one(), ("DecodeParms", Object::Integer(1))]),
-            Err(malformed(
-                "/DecodeParms entry is not a dictionary or null",
-                0,
-            )),
-        ),
-        (
-            dict(vec![one(), ("DecodeParms", reference())]),
-            Err(FilterError::Unsupported("indirect /DecodeParms")),
-        ),
-        (
-            dict(vec![
-                two(),
-                (
-                    "DecodeParms",
-                    Object::Array(vec![Object::Null, reference()]),
-                ),
-            ]),
-            Err(FilterError::Unsupported("indirect /DecodeParms")),
-        ),
+        (pd(one, Object::Integer(1)), not_dict),
+        (pd(one, reference()), indirect.clone()),
+        (pd(two, arr(&[null(), reference()])), indirect),
         // With no filter, /DecodeParms is not read.
         (dict(vec![("DecodeParms", Object::Integer(1))]), keys("")),
-        (
-            dict(vec![("Filter", names("")), ("DecodeParms", parms("A"))]),
-            keys(""),
-        ),
+        (pd("", parms("A")), keys("")),
     ];
     for (d, expected) in &cases {
         assert_eq!(parm_keys(d), *expected, "{d:?}");
