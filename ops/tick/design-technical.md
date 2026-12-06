@@ -95,8 +95,9 @@ specs/tooling/design-technical.md.
    links when that is a triage comment on this PR (`🤖 jpdf-agent **AI review triage`), else
    from the status itself (#373). Once the window has passed, with `ai-review` success on the head and no
    `/hold` after the last `/release`, `cargo xtask next-session` picks `worker design-window #N`
-   (§2 step 3), and that session files the tasks (below), then enables auto-merge and removes
-   `owner-todo` (ADR 0011 §7).
+   (§2 step 3; one pick lists every such PR, oldest first, #896), and that session files the
+   tasks (below), then enables auto-merge and removes `owner-todo` (ADR 0011 §7), for each
+   listed PR.
    **The tasks are filed when the design is accepted** (owner, #478), not when it is reviewed, so
    a revised or rejected ADR leaves no stale tasks. The session that enables auto-merge on a
    `design` PR (the `design-window` pick, or a record-only update below) first files the tasks
@@ -145,7 +146,8 @@ specs/tooling/design-technical.md.
    time the head's `ai-review` success counts from (above): it covers only the content it saw.
    The scheduler then picks `worker design-window #N` as if the window had passed (the PR not a
    draft, no `/hold` after the last `/release`, the same label terms), and its `Rule:` line
-   names the approval. A `/release` or `/hold` after it ends it; it never releases a `/hold`.
+   names the approval (when the pick lists several due PRs, #896: the first line names the
+   lowest, and the PR's own `Notes:` line names the approval). A `/release` or `/hold` after it ends it; it never releases a `/hold`.
    It gets §0's replies: while it counts, the scheduler leaves it out of rule a (#372), so the
    `design-window` session posts "picked up" and, once auto-merge is on, "done:". Any other
    `/approve` stays rule a's; that session never enables auto-merge for it, and its "done:"

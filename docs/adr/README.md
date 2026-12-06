@@ -26,6 +26,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0023 | product | [0023-archive-member-corpus-rows.md](0023-archive-member-corpus-rows.md): Corpus rows for PDFs inside zip archives, and the `wide` shards |
 | 0024 | product | [0024-compiled-read-gate-cells-and-coverage-fixtures.md](0024-compiled-read-gate-cells-and-coverage-fixtures.md): A compiled-read gate pins each configuration cell and each coverage clause with a fixture |
 | 0025 | product | [0025-tolerance-shapes-are-enumerated.md](0025-tolerance-shapes-are-enumerated.md): A tolerance accepts a closed set of shapes, measured against the engines on all its neighbors |
+| 0032 | product | [0032-a-test-without-libtest-takes-a-closed-argument-set.md](0032-a-test-without-libtest-takes-a-closed-argument-set.md): A test binary without libtest takes a closed argument set, and every allocator call in a counter test is checked by the next read |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 

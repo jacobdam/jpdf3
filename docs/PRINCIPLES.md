@@ -280,3 +280,35 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
+
+## P21. A test binary without libtest takes a closed argument set; the counter test checks a read after every allocator call
+- **Invariant:** a test target declared with `harness = false` takes only filters, `--list`,
+  `--format terse` (or `--format=terse`), `--ignored`, `--exact` and `--nocapture` (what `cargo
+  test` and `cargo nextest` pass on their own), refuses any other argument with exit 101 before
+  any check runs, and exits 0 only when every check of every selected test passed or no test
+  was selected. In `crates/jpdf-alloc/tests/count.rs` (and any test that later moves under ADR
+  0032), every allocator call between the first and last read of the process-wide allocation
+  counter is followed, before the next call, by a read of the count and the peak, each
+  compared exactly with the count read before the call plus the call's change, and the larger
+  of the peak read before the call and that count. `crates/jpdf-alloc/tests/cap.rs` is outside
+  this second sentence: it keeps libtest and doesn't read both values after every call (it reads
+  the peak once, at the cap), measured stable under load (ADR 0032, Requirements on future callers).
+- **Decided in:** ADR 0032.
+- **Enforced by:** a gate: `crates/jpdf-alloc/tests/args_table.rs` checks the argument reader
+  (`tests/args/mod.rs`) table-driven, and `count.rs` checks its own command line by running
+  itself as a child after its last counter read (`-Z unstable-options` must exit 101 before
+  entering `checks`, whose first line prints, `--list --format terse` must list its one test,
+  with `--ignored` added nothing, and with a closed stdout the listing and a run exit 1 without a
+  panic); both run in CI's nextest run (#892). Types, in part: every step of `count.rs` goes
+  through one helper, `Meter::call`. `cargo mutants` on jpdf-alloc is the measurement. That no
+  allocator call is made outside the helper, and that no counter read comes before `main` reads
+  its arguments (outside `checks`, which prints first), is reviewer vigilance.
+- **Reviewers check:** no argument outside the set is accepted, and every one outside it exits
+  101 before a check runs (`main` reads the arguments first); a difference from libtest outside
+  the set is not a finding unless the binary exits 0 for it; a failed check exits non-zero;
+  every allocator call in `count.rs`'s checks (setup calls included) is followed by a read of
+  both values before the next call, each checked exactly against values from the reads before
+  it; no retry of a counter check; `main`'s `--list` writes exactly what `Args::listing` returns
+  for the arguments `main` parsed (#892: a test listed under `--ignored` too is skipped by
+  nextest as ignored).
+- **Paths:** `crates/jpdf-alloc/tests/`, `specs/core/allocator.md`, `**/Cargo.toml`.

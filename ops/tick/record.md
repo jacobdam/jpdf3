@@ -15,8 +15,9 @@ Lessons: ops/lessons/record.md
   on this commit, auto-merge on", "parked for the owner"). Only a session without a work PR (a
   Planner run with nothing to change in `ops/QUEUE.md`, a "done:" reply, an `owner-todo` update,
   a discovery issue closed by a comment, ops/tick/planner.md step 6), and a
-  `worker design-window #N` pick (§2 rule c, so the design PR keeps its reviewed head), opens a
-  **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an
+  `worker design-window #N` pick (§2 rule c, so the design PR keeps its reviewed head; one
+  entry and one records PR however many design PRs it lists, naming each handled and each
+  left, #896), opens a **records PR** holding nothing but record files; it is never a product merge. An `idle` pick, an
   `owner-repeat` pick (§2 rule a; its pick log line is its record) or a scheduler exit 2 writes
   no record at all.
 - **A session that changed nothing writes no record** (owner, #668; ADR 0020's journal rule, for

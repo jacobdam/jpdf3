@@ -7,7 +7,9 @@ its last `ai-review` success, the owner's last `/release`, unless the owner comm
 (ADR 0011 §7; ops/TICK.md §8 step 5).
 Amended by #526 (owner issue #508: the Planner "even after the day's Planner run" for an
 empty milestone): step 8's close term is outside the 3-a-day cap; it is bounded per event
-instead (specs/tooling/next-session.md, step 8).
+instead (specs/tooling/next-session.md, step 8). Amended again by #859 (owner ruling on #840): the
+owner closes the milestone, so the close term picks no close stage; with a close notice open it
+holds only for an issue of the milestone closed since the notice (the Planner's re-check).
 Amended by ADR 0027 clause 8 (through ADR 0011 §3): the work mix is read over work records only (Planner records are
 left out) and orders nothing in step 10.
 
