@@ -19,6 +19,9 @@ mod mem;
 mod mem_tests;
 mod object;
 mod recovery;
+mod stream;
+#[cfg(test)]
+mod stream_tests;
 mod xref;
 
 pub use budget::{
@@ -28,6 +31,6 @@ pub use budget::{
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use jpdf_traits::Limits;
-pub use object::{Dict, ObjRef, Object};
+pub use object::{Dict, ObjRef, Object, Stream};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::{Opened, XrefDocument};
