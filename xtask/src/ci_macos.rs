@@ -1,6 +1,7 @@
 //! `cargo xtask ci macos --out DIR` (specs/tooling/ci-macos.md, ops/judge/CONTRACT.md §2):
-//! the macOS app's checks (specs/ui-macos/app-skeleton.md Behavior 5) and the macOS entries of
-//! the protected-tests manifest (ADR 0014 task 4), in the order [`drive`] fixes (ADR 0013,
+//! the macOS app's checks (specs/ui-macos/app-skeleton.md Behavior 5), the macOS entries of
+//! the protected-tests manifest (ADR 0014 task 4) and the limits harness with the macOS
+//! footprint (ADR 0017 §4, task 9), in the order [`drive`] fixes (ADR 0013,
 //! docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::macos::{check_release, graded, read_results, run_tests};
@@ -26,12 +27,15 @@ pub trait Steps {
     /// specs/tooling/protected-tests.md: the manifest checks and the macOS entries (ADR 0014
     /// task 4).
     fn protected_tests(&mut self) -> Outcome;
+    /// specs/tooling/limits.md at `--mib 64` against its baseline, with the footprint rules on
+    /// a macOS host (ADR 0017 §4): `Finding` when a case fails, `Failed` on a tool failure.
+    fn limits(&mut self) -> Outcome;
 }
 
 /// The order (specs/tooling/ci-macos.md): `xcuitest` and `release` run only after `prepare`
 /// (they write where it cleared); `release` runs even when `xcuitest` failed; `e2e-json`
 /// after both, since their results grade it, and even when `prepare` failed, so `DIR` gets
-/// (empty) results; `protected-tests` last, whatever failed before.
+/// (empty) results; then `protected-tests` and `limits`, whatever failed before.
 pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     if log.proceed("prepare", s.prepare()) {
         log.push("xcuitest", s.xcuitest());
@@ -39,6 +43,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     }
     log.push("e2e-json", s.e2e_json());
     log.push("protected-tests", s.protected_tests());
+    log.push("limits", s.limits());
     log
 }
 
@@ -200,6 +205,17 @@ impl Steps for Real {
             &self.repo,
             crate::protected_tests::Platform::Macos,
             &crate::protected_tests::Opts::default(),
+        ))
+    }
+
+    fn limits(&mut self) -> Outcome {
+        // `DIR` as given: the harness creates `DIR/limits` itself, so it runs (and fails on
+        // its own) when `prepare` couldn't resolve `DIR`. It prints a line per case and a
+        // summary; a tool failure prints through the log as `xtask: macos: limits: …`.
+        crate::ci_linux::limits_outcome(crate::limits::run_at(
+            &self.repo,
+            &self.out.join("limits"),
+            crate::ci_linux::LIMITS_MIB,
         ))
     }
 }

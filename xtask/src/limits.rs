@@ -37,6 +37,8 @@ pub struct Case {
     generate: fn(&mut Out, u64) -> io::Result<()>,
     /// `JPDF_MEM_CAP_MIB` for the run; `None` runs at the full cap `H` (spec item 5).
     pub cap_mib: Option<u64>,
+    /// Run on a macOS host only (`re-resolve`, spec item 4).
+    pub macos_only: bool,
 }
 
 /// The lowered cap of `memory-cap`: `jpdf-cli`'s floor, where the soft cap `S` is 1 MiB
@@ -45,67 +47,84 @@ pub const MEMORY_CAP_MIB: u64 = 129;
 /// `jpdf-cli`'s hard cap `H` when nothing lowers it (specs/core/allocator.md item 1).
 pub const HARD_CAP_MIB: u64 = 1536;
 
-/// The ten classes, in run order.
-pub const CASES: [Case; 10] = [
+/// The eleven classes, in run order.
+pub const CASES: [Case; 11] = [
     Case {
         id: "nested-strings",
         expect: Expect::Refused("malformed PDF: indirect objects overlap"),
         generate: nested_strings,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "shared-body",
         expect: Expect::Refused("malformed PDF: indirect objects overlap"),
         generate: shared_body,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "stacked-prev",
         expect: Expect::Refused("malformed PDF: cross-reference sections overlap"),
         generate: stacked_prev,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "xref-entries",
         expect: Expect::Refused("limit exceeded: cross-reference entries"),
         generate: xref_entries,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "max-per-object",
         expect: Expect::Opens,
         generate: max_per_object,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "dense-kids",
         expect: Expect::Opens,
         generate: dense_kids,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "long-comment",
         expect: Expect::Opens,
         generate: long_comment,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "memory-cap",
         expect: Expect::Refused("limit exceeded: memory"),
         generate: long_comment,
         cap_mib: Some(MEMORY_CAP_MIB),
+        macos_only: false,
     },
     Case {
         id: "cache-history",
         expect: Expect::Opens,
         generate: cache_history,
         cap_mib: None,
+        macos_only: false,
     },
     Case {
         id: "many-small",
         expect: Expect::Opens,
         generate: many_small,
         cap_mib: None,
+        macos_only: false,
+    },
+    Case {
+        id: "re-resolve",
+        expect: Expect::Opens,
+        generate: re_resolve,
+        cap_mib: None,
+        macos_only: true,
     },
 ];
 
@@ -618,6 +637,93 @@ fn many_small(o: &mut Out, target: u64) -> io::Result<()> {
     })
 }
 
+/// The sizes of a `re-resolve` file: the case's are [`RE_RESOLVE`]; the engine test scales
+/// them down together with the retained budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resolve {
+    /// Filler pages, each holding a string of `filler_len` bytes, resolved before the object.
+    pub fillers: u64,
+    pub filler_len: u64,
+    /// Pages whose `/Type` refers to the object, so the page walk resolves it once each.
+    pub resolves: u64,
+    /// The object: a literal string of this many bytes.
+    pub resolved_len: u64,
+    /// The smallest file: the header comment pads it to at least this.
+    pub min_size: u64,
+}
+
+/// `re-resolve`'s sizes (#165, ADR 0017 §4).
+/// - The object is a string of 16 MiB + 64 KiB, whose buffer grows by doubling to 32 MiB while
+///   it is parsed: the buffer #165's 2^20-slot object grew to (2^20 slots of 32 bytes). A
+///   string, since 64 parses of 2^20 objects would pass the 20 M objects per document; half
+///   full, since 64 parses of a 32 MiB string would pass the lexing budget of the largest file
+///   `jpdf-cli` reads.
+/// - 64 resolves: ADR 0017 §4's "at least 64", where #165's 34 MB per resolve would pass
+///   [`OS_CEILING`].
+/// - 136 fillers of 1 MiB − 4 KiB (a 1 MiB buffer each): 136 MiB, past the 128 MiB retained
+///   budget, so the cache is full before the object is first resolved and less than one
+///   filler of room is left, far under the object's 32 MiB (specs/core/resolve-cache.md
+///   item 2).
+/// - 320 MiB at least: what the file lexes (the fillers once, the object 64 times, about
+///   1164 MiB) stays under the lexing budget of 4 × file + 1 MiB.
+pub const RE_RESOLVE: Resolve = Resolve {
+    fillers: 136,
+    filler_len: MIB - 4096,
+    resolves: 64,
+    resolved_len: 16 * MIB + 64 * 1024,
+    min_size: 320 * MIB,
+};
+
+/// Class 11, `re-resolve` (#165, ADR 0017 §4; macOS only): one object resolved
+/// `resolves` times and never cached, so it is parsed again each time ([`RE_RESOLVE`]).
+fn re_resolve(o: &mut Out, target: u64) -> io::Result<()> {
+    resolve_file(o, target, RE_RESOLVE)
+}
+
+/// A `re-resolve` file of about `max(target, r.min_size)` bytes: `r.fillers` pages fill the
+/// resolve cache first; then each of `r.resolves` pages has `/Type` as a reference to the
+/// object (a string, so the page is read as an untyped page, specs/core/recovery.md), which
+/// the page walk resolves once per page. A valid file: it must open.
+fn resolve_file(o: &mut Out, target: u64, r: Resolve) -> io::Result<()> {
+    let pages = r.fillers.saturating_add(r.resolves);
+    // The object comes after the pages, so each page's /Type points forward.
+    let object = pages.saturating_add(3);
+    let body = r
+        .fillers
+        .saturating_mul(r.filler_len.saturating_add(PAGE_OVERHEAD))
+        .saturating_add(r.resolves.saturating_mul(PAGE_OVERHEAD))
+        .saturating_add(r.resolved_len.saturating_add(PAGE_OVERHEAD));
+    padded_header(o, target.max(r.min_size), body)?;
+    let mut offsets = vec![o.pos];
+    o.text("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")?;
+    offsets.push(o.pos);
+    let kids: Vec<String> = (0..pages)
+        .map(|i| format!("{} 0 R", i.saturating_add(3)))
+        .collect();
+    o.text(&format!(
+        "2 0 obj << /Type /Pages /Kids [{}] /Count {pages} >> endobj\n",
+        kids.join(" ")
+    ))?;
+    for i in 0..pages {
+        offsets.push(o.pos);
+        let n = i.saturating_add(3);
+        if i < r.fillers {
+            o.text(&format!("{n} 0 obj << /Type /Page /Parent 2 0 R /S ("))?;
+            o.fill(b'f', r.filler_len)?;
+            o.text(") >> endobj\n")?;
+        } else {
+            o.text(&format!(
+                "{n} 0 obj << /Type {object} 0 R /Parent 2 0 R >> endobj\n"
+            ))?;
+        }
+    }
+    offsets.push(o.pos);
+    o.text(&format!("{object} 0 obj ("))?;
+    o.fill(b'r', r.resolved_len)?;
+    o.text(") endobj\n")?;
+    o.xref(&offsets, "")
+}
+
 /// A page's bytes besides its entry's payload (object header, kid reference, xref entry),
 /// an upper bound used to size the padding.
 const PAGE_OVERHEAD: u64 = 128;
@@ -673,6 +779,11 @@ pub struct CaseResult {
     pub report: Option<Report>,
     /// The case's baseline counted peak, when the baseline has its platform and target.
     pub baseline: Option<u64>,
+    /// On macOS, the run's `peak memory footprint` from `/usr/bin/time -l`, when its stderr
+    /// has one ([`parse_footprint`]).
+    pub footprint: Option<u64>,
+    /// The case's baseline footprint (macOS), when the baseline has its platform and target.
+    pub footprint_baseline: Option<u64>,
     /// Kept for every status but `pass`.
     pub stderr: Option<String>,
 }
@@ -743,8 +854,19 @@ fn digits(s: &str) -> Option<u64> {
     s.parse().ok()
 }
 
-/// The OS peak a case may reach on Linux: 2 GiB − 64 MiB, under the judge's 2 GiB
-/// `RLIMIT_AS` (ADR 0017 §4). Exactly this passes.
+const FOOTPRINT_SUFFIX: &str = "  peak memory footprint";
+
+/// The `peak memory footprint` in bytes that macOS `/usr/bin/time -l` writes last on stderr
+/// (spec item 6): the last line that is spaces, ASCII digits and `  peak memory footprint`,
+/// nothing else. A line of any other shape, or none, is `None`.
+pub fn parse_footprint(stderr: &[u8]) -> Option<u64> {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().rev().find(|l| l.ends_with(FOOTPRINT_SUFFIX))?;
+    digits(line.strip_suffix(FOOTPRINT_SUFFIX)?.trim_start_matches(' '))
+}
+
+/// The OS peak a case may reach (ADR 0017 §4): 2 GiB − 64 MiB, under the judge's 2 GiB
+/// `RLIMIT_AS`; on Linux the `VmPeak`, on macOS the footprint. Exactly this passes.
 pub const OS_CEILING: u64 = 2048 * MIB - 64 * MIB;
 
 /// The most a counted peak may reach over its baseline `b`: `b + b / 10 + 1 MiB`, the
@@ -753,30 +875,82 @@ pub fn counted_limit(b: u64) -> u64 {
     b.saturating_add(b / 10).saturating_add(MIB)
 }
 
+/// The most a macOS footprint may reach over its baseline `b`: `b + b / 4 + 16 MiB`, the
+/// division rounding down (ADR 0017 §4). Exactly this passes.
+pub fn footprint_limit(b: u64) -> u64 {
+    b.saturating_add(b / 4).saturating_add(16 * MIB)
+}
+
+/// The host a run measures on (spec item 6): which OS peak is read and which baseline key
+/// applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    /// `VmPeak` from the report line, under the 2 GiB limit.
+    Linux,
+    /// The footprint from `/usr/bin/time -l`; the `macos_only` cases run.
+    Macos,
+    /// No OS peak; the baseline holds no entry for it.
+    Other,
+}
+
+impl Host {
+    /// This build's host.
+    pub fn current() -> Host {
+        if cfg!(target_os = "linux") {
+            Host::Linux
+        } else if cfg!(target_os = "macos") {
+            Host::Macos
+        } else {
+            Host::Other
+        }
+    }
+
+    /// The host's key in the baseline: `linux`, `macos`, or `other` (which the file never
+    /// holds).
+    pub fn key(self) -> &'static str {
+        match self {
+            Host::Linux => "linux",
+            Host::Macos => "macos",
+            Host::Other => "other",
+        }
+    }
+}
+
+/// One case's baseline: its counted peak and, on macOS, its footprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peaks {
+    pub counted: u64,
+    /// `Some` exactly under `macos` (the parser requires it there and refuses it elsewhere).
+    pub footprint: Option<u64>,
+}
+
 /// The baseline for one run: `None` when the baseline file has no entry for the platform and
-/// target, else the case's counted peak (`None` inside when the entry lacks the case).
-pub type Baselines = Option<std::collections::BTreeMap<String, u64>>;
+/// target, else the case's peaks (`None` inside when the entry lacks the case).
+pub type Baselines = Option<std::collections::BTreeMap<String, Peaks>>;
 
 /// The memory status of a run whose verdict is `pass` (spec item 6), `None` when it passes.
-/// In this order: no report line (or, on Linux, `VmPeak unknown` or missing) is `no_report`;
-/// a reported cap other than `cap` (the case's `JPDF_MEM_CAP_MIB`, else `H`, in bytes) is
-/// `wrong_cap`; a counted peak of 0 is `no_allocator`; on Linux an OS peak over
-/// [`OS_CEILING`] is `over_ceiling`; with the platform's entry present, a case it lacks is
-/// `no_baseline` and a counted peak over [`counted_limit`] is `over_baseline`.
+/// In this order: no report line (or, on Linux, `VmPeak unknown` or missing; on macOS, no
+/// footprint) is `no_report`; a reported cap other than `cap` (the case's `JPDF_MEM_CAP_MIB`,
+/// else `H`, in bytes) is `wrong_cap`; a counted peak of 0 is `no_allocator`; an OS peak (the
+/// Linux `VmPeak`, the macOS footprint) over [`OS_CEILING`] is `over_ceiling`; with the
+/// platform's entry present, a case it lacks is `no_baseline`, a counted peak over
+/// [`counted_limit`] is `over_baseline`, and a footprint over [`footprint_limit`] of its
+/// baseline is `over_footprint`.
 pub fn memory_status(
     report: Option<&Report>,
+    footprint: Option<u64>,
     cap: u64,
-    linux: bool,
+    host: Host,
     entry_present: bool,
-    baseline: Option<u64>,
+    baseline: Option<Peaks>,
 ) -> Option<&'static str> {
     let Some(r) = report else {
         return Some("no_report");
     };
-    let os = match (linux, r.vm_peak) {
-        (true, Some(Some(bytes))) => Some(bytes),
-        (true, _) => return Some("no_report"),
-        (false, _) => None,
+    let os = match (host, r.vm_peak, footprint) {
+        (Host::Linux, Some(Some(bytes)), _) | (Host::Macos, _, Some(bytes)) => Some(bytes),
+        (Host::Linux | Host::Macos, _, _) => return Some("no_report"),
+        (Host::Other, _, _) => None,
     };
     if r.cap != cap {
         return Some("wrong_cap");
@@ -788,10 +962,16 @@ pub fn memory_status(
         return Some("over_ceiling");
     }
     if entry_present {
-        match baseline {
-            None => return Some("no_baseline"),
-            Some(b) if r.peak > counted_limit(b) => return Some("over_baseline"),
-            Some(_) => {}
+        let Some(b) = baseline else {
+            return Some("no_baseline");
+        };
+        if r.peak > counted_limit(b.counted) {
+            return Some("over_baseline");
+        }
+        if let (Host::Macos, Some(f), Some(fb)) = (host, footprint, b.footprint)
+            && f > footprint_limit(fb)
+        {
+            return Some("over_footprint");
         }
     }
     None
@@ -802,22 +982,16 @@ pub const BASELINE: &str = "ops/metrics/limits-peaks.json";
 /// Largest baseline file read.
 const MAX_BASELINE_BYTES: u64 = 1 << 20;
 
-/// The platform key of this build's host in the baseline: `linux`, `macos`, or `other`
-/// (which the file never holds).
+/// The platform key of this build's host in the baseline ([`Host::key`]).
 pub fn platform() -> &'static str {
-    if cfg!(target_os = "linux") {
-        "linux"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "other"
-    }
+    Host::current().key()
 }
 
-/// The counted peaks of `platform` at `mib` from the baseline file's text:
-/// `{"schema":1,"<platform>":{"<mib>":{"<case>":{"counted":N},…},…},…}` (spec item 6).
-/// `Ok(None)`: no entry for that platform and `mib`. `Err`: the text is not that shape (a
-/// number that is not a plain `u64`, a case without `counted`, an unknown member).
+/// The peaks of `platform` at `mib` from the baseline file's text:
+/// `{"schema":2,"<platform>":{"<mib>":{"<case>":{"counted":N},…},…},…}`, each `macos` case
+/// `{"counted":N,"footprint":F}` (spec item 6). `Ok(None)`: no entry for that platform and
+/// `mib`. `Err`: the text is not that shape (a number that is not a plain `u64`, a case without
+/// `counted`, a `macos` case without `footprint` or a `linux` one with it, an unknown member).
 pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, String> {
     use jpdf_testgen::json::{self, Value};
     let root = json::parse(text)?;
@@ -827,8 +1001,8 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
     let mut found = None;
     for (key, v) in members {
         if key == "schema" {
-            if *v != Value::Number("1".into()) {
-                return Err("schema is not 1".into());
+            if *v != Value::Number("2".into()) {
+                return Err("schema is not 2".into());
             }
             continue;
         }
@@ -848,15 +1022,15 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
             };
             let mut peaks = std::collections::BTreeMap::new();
             for (id, c) in cases {
-                let n = match c {
-                    Value::Object(f) if f.len() == 1 => match f.first() {
-                        Some((k, Value::Number(n))) if k == "counted" => digits(n),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let n = n.ok_or_else(|| format!("{key}.{m}.{id}: expected {{\"counted\":N}}"))?;
-                peaks.insert(id.clone(), n);
+                let p = case_peaks(c, key == "macos").ok_or_else(|| {
+                    let want = if key == "macos" {
+                        "{\"counted\":N,\"footprint\":F}"
+                    } else {
+                        "{\"counted\":N}"
+                    };
+                    format!("{key}.{m}.{id}: expected {want}")
+                })?;
+                peaks.insert(id.clone(), p);
             }
             if key == platform && digits(m) == Some(mib) {
                 found = Some(peaks);
@@ -867,6 +1041,29 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
         return Err("no schema".into());
     }
     Ok(found)
+}
+
+/// One case's entry: exactly `{"counted":N}`, or with `macos` exactly
+/// `{"counted":N,"footprint":F}` in that order, each a plain `u64`.
+fn case_peaks(c: &jpdf_testgen::json::Value, macos: bool) -> Option<Peaks> {
+    use jpdf_testgen::json::Value;
+    let Value::Object(f) = c else { return None };
+    let number = |i: usize, name: &str| match f.get(i) {
+        Some((k, Value::Number(n))) if k == name => digits(n),
+        _ => None,
+    };
+    let want = if macos { 2 } else { 1 };
+    if f.len() != want {
+        return None;
+    }
+    Some(Peaks {
+        counted: number(0, "counted")?,
+        footprint: if macos {
+            Some(number(1, "footprint")?)
+        } else {
+            None
+        },
+    })
 }
 
 /// Reads [`BASELINE`] under `root` and returns `platform`'s entry at `mib`. `Err`: missing or
@@ -888,17 +1085,20 @@ pub fn read_baselines(root: &Path, platform: &str, mib: u64) -> Result<Baselines
 
 /// Builds each case's file at `file` (removed afterwards), checks its size, runs
 /// `exec(file, cap_mib)` once and checks the run's memory report against `base` (spec items
-/// 2–6; `linux`: the OS peak is required and checked). `Err`: a file could not be written or
-/// missed its size, a tool failure.
+/// 2–6; `host`: which OS peak is required and checked, and whether the `macos_only` cases
+/// run). `Err`: a file could not be written or missed its size, a tool failure.
 pub fn run_cases(
     target: u64,
     file: &Path,
-    linux: bool,
+    host: Host,
     base: &Baselines,
     exec: &mut dyn FnMut(&Path, Option<u64>) -> Option<Outcome>,
 ) -> Result<Vec<CaseResult>, String> {
     let mut results = Vec::with_capacity(CASES.len());
     for case in CASES {
+        if case.macos_only && host != Host::Macos {
+            continue;
+        }
         let bytes = generate(case, target, file);
         let result = bytes.and_then(|bytes| {
             if !size_ok(bytes, target) {
@@ -910,15 +1110,20 @@ pub fn run_cases(
             }
             let o = exec(file, case.cap_mib);
             let report = o.as_ref().and_then(|o| parse_report(&o.stderr));
-            let baseline = base.as_ref().and_then(|b| b.get(case.id).copied());
+            let footprint = match host {
+                Host::Macos => o.as_ref().and_then(|o| parse_footprint(&o.stderr)),
+                Host::Linux | Host::Other => None,
+            };
+            let peaks = base.as_ref().and_then(|b| b.get(case.id).copied());
             let mut status = verdict(case.expect, o.as_ref());
             if status == "pass"
                 && let Some(m) = memory_status(
                     report.as_ref(),
+                    footprint,
                     case.cap_mib.unwrap_or(HARD_CAP_MIB).saturating_mul(MIB),
-                    linux,
+                    host,
                     base.is_some(),
-                    baseline,
+                    peaks,
                 )
             {
                 status = m;
@@ -931,7 +1136,9 @@ pub fn run_cases(
                 signal: o.as_ref().and_then(|o| o.signal),
                 ms: o.as_ref().map(|o| o.took.as_millis()),
                 report,
-                baseline,
+                baseline: peaks.map(|p| p.counted),
+                footprint,
+                footprint_baseline: peaks.and_then(|p| p.footprint),
                 stderr: (status != "pass").then(|| {
                     o.as_ref().map_or("cannot start jpdf-cli".into(), |o| {
                         String::from_utf8_lossy(&o.stderr).into_owned()
@@ -979,7 +1186,7 @@ pub fn results_json(
 ) -> String {
     let failed = results.iter().filter(|r| r.status != "pass").count();
     let mut s = format!(
-        "{{\"schema\":2,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"platform\":\"{platform}\",\"baseline\":{based},\"failed\":{failed},\"cases\":[",
+        "{{\"schema\":3,\"target_bytes\":{target},\"memory_limit_kib\":{},\"time_limit_ms\":{},\"platform\":\"{platform}\",\"baseline\":{based},\"failed\":{failed},\"cases\":[",
         if mem {
             crate::nightly::MEM_KIB.to_string()
         } else {
@@ -994,7 +1201,7 @@ pub fn results_json(
         let opt = |v: Option<String>| v.unwrap_or_else(|| "null".into());
         let report = r.report.as_ref();
         s.push_str(&format!(
-            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{},\"counted_peak\":{},\"os_peak\":{},\"baseline\":{}",
+            "{{\"id\":\"{}\",\"bytes\":{},\"status\":\"{}\",\"exit\":{},\"signal\":{},\"ms\":{},\"counted_peak\":{},\"os_peak\":{},\"baseline\":{},\"footprint\":{},\"footprint_baseline\":{}",
             r.id,
             r.bytes,
             r.status,
@@ -1004,6 +1211,8 @@ pub fn results_json(
             opt(report.map(|r| r.peak.to_string())),
             opt(report.and_then(|r| r.vm_peak.flatten()).map(|x| x.to_string())),
             opt(r.baseline.map(|x| x.to_string())),
+            opt(r.footprint.map(|x| x.to_string())),
+            opt(r.footprint_baseline.map(|x| x.to_string())),
         ));
         if let Some(e) = &r.stderr {
             s.push_str(",\"stderr\":");
@@ -1042,24 +1251,34 @@ pub fn run_results(
     let work = out.join("work");
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot write {}: {e}", work.display()))?;
     let file = std::path::absolute(work.join("limits.pdf")).map_err(|e| e.to_string())?;
-    let linux = cfg!(target_os = "linux");
-    let results = run_cases(target, &file, linux, &base, &mut |f, cap| {
+    let host = Host::current();
+    let results = run_cases(target, &file, host, &base, &mut |f, cap| {
         let cap = cap.map(|c| c.to_string());
         let env = [
             ("JPDF_MEM_REPORT", Some("1")),
             ("JPDF_MEM_CAP_MIB", cap.as_deref()),
         ];
-        crate::nightly::exec_env(cli, mem, &["info".into(), f.into()], &env, INFO_LIMIT)
+        let (program, args) = command(host, cli, f);
+        crate::nightly::exec_env(&program, mem, &args, &env, INFO_LIMIT)
     })?;
+    let shown = |v: Option<u64>| v.map_or("-".into(), |m| m.to_string());
     for r in &results {
+        let footprint = match host {
+            Host::Macos => format!(
+                ", footprint {}, baseline {}",
+                shown(r.footprint),
+                shown(r.footprint_baseline)
+            ),
+            Host::Linux | Host::Other => String::new(),
+        };
         eprintln!(
-            "xtask: limits: {}: {} ({} bytes, {} ms, counted peak {}, baseline {})",
+            "xtask: limits: {}: {} ({} bytes, {} ms, counted peak {}, baseline {}{footprint})",
             r.id,
             r.status,
             r.bytes,
             r.ms.map_or("-".into(), |m| m.to_string()),
-            r.report.map_or("-".into(), |m| m.peak.to_string()),
-            r.baseline.map_or("-".into(), |m| m.to_string()),
+            shown(r.report.map(|m| m.peak)),
+            shown(r.baseline),
         );
     }
     let path = out.join("limits.json");
@@ -1073,6 +1292,24 @@ pub fn run_results(
     );
     Ok(results)
 }
+
+/// The program and arguments of one run (spec item 5): `jpdf-cli info FILE`, and on macOS
+/// under `/usr/bin/time -l`, which writes the run's footprint to stderr after it ends and
+/// exits with `jpdf-cli`'s code (128 + the signal when a signal ended it).
+pub fn command(host: Host, cli: &Path, file: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
+    let run = vec!["info".into(), file.into()];
+    match host {
+        Host::Macos => {
+            let mut a: Vec<std::ffi::OsString> = vec!["-l".into(), cli.into()];
+            a.extend(run);
+            (PathBuf::from(TIME), a)
+        }
+        Host::Linux | Host::Other => (cli.to_path_buf(), run),
+    }
+}
+
+/// macOS `time`, whose `-l` reports the peak memory footprint.
+const TIME: &str = "/usr/bin/time";
 
 /// `cargo xtask limits` (spec item 8): 0 when every case passed, 4 when one failed;
 /// `Err` is a tool failure (exit 1).

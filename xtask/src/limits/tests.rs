@@ -81,10 +81,13 @@ fn usage_errors() {
 fn every_case_ends_as_expected_on_the_engine() {
     let d = scratch("engine");
     let file = d.join("limits.pdf");
-    let results = run_cases(MIN_MIB * MIB, &file, true, &None, &mut engine_exec).unwrap();
+    let results = run_cases(MIN_MIB * MIB, &file, Host::Linux, &None, &mut engine_exec).unwrap();
     let got: Vec<(&str, &str)> = results.iter().map(|r| (r.id, r.status)).collect();
+    // re-resolve runs on macOS only (its own engine test is
+    // `re_resolve_parses_its_object_once_per_page`).
     let want: Vec<(&str, &str)> = CASES
         .iter()
+        .filter(|c| !c.macos_only)
         .map(|c| {
             let status = if c.cap_mib.is_some() {
                 "wrong_exit"
@@ -127,8 +130,14 @@ fn the_cases_are_the_spec_list() {
     assert_eq!(
         ids.join(" "),
         "nested-strings shared-body stacked-prev xref-entries max-per-object dense-kids \
-         long-comment memory-cap cache-history many-small"
+         long-comment memory-cap cache-history many-small re-resolve"
     );
+    let macos: Vec<&str> = CASES
+        .iter()
+        .filter(|c| c.macos_only)
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(macos, ["re-resolve"]);
     let capped: Vec<(&str, Option<u64>)> = CASES
         .iter()
         .filter(|c| c.cap_mib.is_some())
@@ -284,7 +293,7 @@ fn each_file_is_fresh_and_removed_after_its_run() {
     let d = scratch("fresh");
     let file = d.join("limits.pdf");
     let mut seen = Vec::new();
-    let results = run_cases(MIN_MIB * MIB, &file, false, &None, &mut |f, _| {
+    let results = run_cases(MIN_MIB * MIB, &file, Host::Other, &None, &mut |f, _| {
         seen.push(std::fs::metadata(f).unwrap().len());
         None
     })
@@ -308,7 +317,7 @@ fn an_unwritable_file_is_a_tool_failure() {
     let e = run_cases(
         MIN_MIB * MIB,
         &d.join("no/such/dir/x.pdf"),
-        false,
+        Host::Other,
         &None,
         &mut |_, _| None,
     )
@@ -333,6 +342,8 @@ fn results_json_has_the_spec_shape() {
                 vm_peak: Some(Some(4096)),
             }),
             baseline: Some(6),
+            footprint: Some(3),
+            footprint_baseline: Some(2),
             stderr: None,
         },
         CaseResult {
@@ -344,14 +355,16 @@ fn results_json_has_the_spec_shape() {
             ms: Some(9),
             report: None,
             baseline: None,
+            footprint: None,
+            footprint_baseline: None,
             stderr: Some("boom \"x\"\n".into()),
         },
     ];
     assert_eq!(
         results_json(&results, 500, true, "linux", true),
-        "{\"schema\":2,\"target_bytes\":500,\"memory_limit_kib\":2097152,\"time_limit_ms\":20000,\"platform\":\"linux\",\"baseline\":true,\"failed\":1,\"cases\":[\
-         {\"id\":\"a\",\"bytes\":10,\"status\":\"pass\",\"exit\":2,\"signal\":null,\"ms\":5,\"counted_peak\":7,\"os_peak\":4096,\"baseline\":6},\
-         {\"id\":\"b\",\"bytes\":11,\"status\":\"crash\",\"exit\":null,\"signal\":6,\"ms\":9,\"counted_peak\":null,\"os_peak\":null,\"baseline\":null,\"stderr\":\"boom \\\"x\\\"\\n\"}]}\n"
+        "{\"schema\":3,\"target_bytes\":500,\"memory_limit_kib\":2097152,\"time_limit_ms\":20000,\"platform\":\"linux\",\"baseline\":true,\"failed\":1,\"cases\":[\
+         {\"id\":\"a\",\"bytes\":10,\"status\":\"pass\",\"exit\":2,\"signal\":null,\"ms\":5,\"counted_peak\":7,\"os_peak\":4096,\"baseline\":6,\"footprint\":3,\"footprint_baseline\":2},\
+         {\"id\":\"b\",\"bytes\":11,\"status\":\"crash\",\"exit\":null,\"signal\":6,\"ms\":9,\"counted_peak\":null,\"os_peak\":null,\"baseline\":null,\"footprint\":null,\"footprint_baseline\":null,\"stderr\":\"boom \\\"x\\\"\\n\"}]}\n"
     );
     let empty = results_json(&[], 1, false, "macos", false);
     assert!(empty.contains("\"memory_limit_kib\":null,"), "{empty}");
@@ -361,11 +374,12 @@ fn results_json_has_the_spec_shape() {
     );
 }
 
-/// End to end through the memory wrapper with a fake `jpdf-cli` that checks the variables the
-/// harness sets, writes a report line and refuses every file as overlapping (or, under
-/// `JPDF_MEM_CAP_MIB=129`, as over the memory limit), against a baseline under a scratch root:
-/// `nested-strings` is within its baseline, `shared-body` is missing from the platform's entry,
-/// `memory-cap` passes its baseline, and the rest fail their verdicts.
+/// End to end through the memory wrapper (on macOS, `/usr/bin/time -l`) with a fake `jpdf-cli`
+/// that checks the variables the harness sets, writes a report line and refuses every file as
+/// overlapping (or, under `JPDF_MEM_CAP_MIB=129`, as over the memory limit, after Perl holds
+/// 64 MB), against a baseline under a scratch root: `nested-strings` is within its baseline,
+/// `shared-body` is missing from the platform's entry, `memory-cap` passes its baseline, and
+/// the rest fail their verdicts; on macOS `memory-cap`'s footprint then fails a baseline of 1.
 #[cfg(unix)]
 #[test]
 fn run_with_a_fake_cli_writes_the_results() {
@@ -379,7 +393,7 @@ fn run_with_a_fake_cli_writes_the_results() {
          if [ \"${JPDF_MEM_CAP_MIB-unset}\" = 129 ]; then\n\
            echo 'jpdf-cli: limit exceeded: memory' >&2\n\
            echo 'jpdf-cli: memory: peak 2097152 bytes, cap 135266304 bytes, VmPeak 4 kB' >&2\n\
-           exit 2\n\
+           exec perl -e '$x = \"a\" x 64000000; exit 2'\n\
          fi\n\
          [ \"${JPDF_MEM_CAP_MIB-unset}\" = unset ] || exit 9\n\
          echo 'jpdf-cli: malformed PDF: indirect objects overlap at byte 1' >&2\n\
@@ -392,16 +406,28 @@ fn run_with_a_fake_cli_writes_the_results() {
     let root = d.join("root");
     std::fs::create_dir_all(root.join("ops/metrics")).unwrap();
     // memory-cap's peak (2 MiB) is exactly its limit for a baseline of 953 251:
-    // 953 251 + 95 325 + 1 MiB = 2 097 152.
-    std::fs::write(
-        root.join(BASELINE),
-        format!(
-            "{{\"schema\":1,\"{}\":{{\"64\":{{\"nested-strings\":{{\"counted\":5}},\
-             \"memory-cap\":{{\"counted\":953251}}}}}}}}",
-            platform()
-        ),
-    )
-    .unwrap();
+    // 953 251 + 95 325 + 1 MiB = 2 097 152. On macOS each entry also has a footprint, here
+    // 1 GB (the fake's runs stay far under its limit) unless `footprint` says otherwise.
+    let macos = Host::current() == Host::Macos;
+    let entry = |counted: u64, footprint: u64| {
+        if macos {
+            format!("{{\"counted\":{counted},\"footprint\":{footprint}}}")
+        } else {
+            format!("{{\"counted\":{counted}}}")
+        }
+    };
+    let write_base = |cases: &str| {
+        std::fs::write(
+            root.join(BASELINE),
+            format!("{{\"schema\":2,\"{}\":{{\"64\":{{{cases}}}}}}}", platform()),
+        )
+        .unwrap();
+    };
+    write_base(&format!(
+        "\"nested-strings\":{},\"memory-cap\":{}",
+        entry(5, 1_000_000_000),
+        entry(953_251, 1_000_000_000)
+    ));
     assert_eq!(counted_limit(953_251), 2_097_152);
     let mem = crate::nightly::memory_limit_applies();
     let out = d.join("out");
@@ -409,7 +435,8 @@ fn run_with_a_fake_cli_writes_the_results() {
     let text = std::fs::read_to_string(out.join("limits.json")).unwrap();
     let v = jpdf_testgen::json::parse(&text).unwrap();
     use jpdf_testgen::json::Value;
-    assert_eq!(v.get("failed"), Some(&Value::Number("8".into())));
+    let failed = if macos { "9" } else { "8" };
+    assert_eq!(v.get("failed"), Some(&Value::Number(failed.into())));
     assert_eq!(v.get("baseline"), Some(&Value::Bool(true)));
     let cases = v.get("cases").and_then(|c| c.as_array()).unwrap();
     let field = |c: &Value, k: &str| match c.get(k).unwrap() {
@@ -429,29 +456,45 @@ fn run_with_a_fake_cli_writes_the_results() {
             )
         })
         .collect();
-    assert_eq!(
-        got.join(" "),
-        "nested-strings:pass:5:5 shared-body:no_baseline:5:null \
+    let mut want = "nested-strings:pass:5:5 shared-body:no_baseline:5:null \
          stacked-prev:wrong_error:5:null xref-entries:wrong_error:5:null \
          max-per-object:wrong_exit:5:null dense-kids:wrong_exit:5:null \
          long-comment:wrong_exit:5:null memory-cap:pass:2097152:953251 \
          cache-history:wrong_exit:5:null many-small:wrong_exit:5:null"
-    );
+        .to_owned();
+    if macos {
+        want.push_str(" re-resolve:wrong_exit:5:null");
+    }
+    assert_eq!(got.join(" "), want);
     assert!(cases.iter().all(|c| field(c, "os_peak") == "4096"));
+    // On macOS every run has `time`'s footprint, and the entry's footprint is reported.
+    for c in cases {
+        let (f, fb) = (field(c, "footprint"), field(c, "footprint_baseline"));
+        if macos {
+            assert!(f.parse::<u64>().is_ok_and(|n| n > 0), "{f}");
+            let id = field(c, "id");
+            let base = ["nested-strings", "memory-cap"].contains(&id.as_str());
+            assert_eq!(fb, if base { "1000000000" } else { "null" }, "{id}");
+        } else {
+            assert_eq!((f.as_str(), fb.as_str()), ("null", "null"));
+        }
+    }
     assert!(!out.join("work/limits.pdf").exists());
     // One byte lower, memory-cap's limit is under its peak.
-    std::fs::write(
-        root.join(BASELINE),
-        format!(
-            "{{\"schema\":1,\"{}\":{{\"64\":{{\"memory-cap\":{{\"counted\":953250}}}}}}}}",
-            platform()
-        ),
-    )
-    .unwrap();
+    write_base(&format!("\"memory-cap\":{}", entry(953_250, 1_000_000_000)));
     assert_eq!(counted_limit(953_250), 2_097_151);
     let results = run_results(&root, &cli, mem, &out, MIN_MIB).unwrap();
     let memory = results.iter().find(|r| r.id == "memory-cap").unwrap();
     assert_eq!(memory.status, "over_baseline");
+    if macos {
+        // The counted peak within its baseline, the footprint (Perl's 64 MB) over a baseline
+        // of 1, whose limit is 16 MiB + 1.
+        write_base(&format!("\"memory-cap\":{}", entry(953_251, 1)));
+        let results = run_results(&root, &cli, mem, &out, MIN_MIB).unwrap();
+        let memory = results.iter().find(|r| r.id == "memory-cap").unwrap();
+        assert_eq!(memory.status, "over_footprint", "{memory:?}");
+        assert!(memory.footprint > Some(footprint_limit(1)), "{memory:?}");
+    }
     // With no entry for the platform at this target, nothing is checked against a baseline.
     let results = run_results(&root, &cli, mem, &out, MIN_MIB + 1).unwrap();
     let statuses: Vec<&str> = results.iter().map(|r| r.status).collect();
@@ -515,124 +558,401 @@ fn memory_rules_hold_at_their_exact_boundaries() {
         cap: 1,
         vm_peak: vm,
     };
-    let st = |r: &Report, linux, present, base| memory_status(Some(r), 1, linux, present, base);
+    let counted = |b| {
+        Some(Peaks {
+            counted: b,
+            footprint: None,
+        })
+    };
+    let st = |r: &Report, host, present, base| memory_status(Some(r), None, 1, host, present, base);
     // Counted peak against its baseline, with baselines not divisible by 10: 19 + 1 + 1 MiB.
     assert_eq!(counted_limit(19), 20 + MIB);
     assert_eq!(counted_limit(1_000_000_009), 1_100_000_009 + MIB);
     for b in [19, 1_000_000_009] {
         let at = counted_limit(b);
-        assert_eq!(st(&rep(at, None), false, true, Some(b)), None, "{b}");
+        assert_eq!(st(&rep(at, None), Host::Other, true, counted(b)), None);
         assert_eq!(
-            st(&rep(at + 1, None), false, true, Some(b)),
+            st(&rep(at + 1, None), Host::Other, true, counted(b)),
             Some("over_baseline"),
             "{b}"
         );
     }
-    // The Linux OS peak: exactly 2 GiB − 64 MiB passes, one byte more fails; off Linux it is
-    // not checked.
+    // The Linux OS peak: exactly 2 GiB − 64 MiB passes, one byte more fails; on another host
+    // it is not checked.
     assert_eq!(OS_CEILING, 2_080_374_784);
     let ok = Some(Some(OS_CEILING));
     let over = Some(Some(OS_CEILING + 1));
-    assert_eq!(st(&rep(5, ok), true, false, None), None);
-    assert_eq!(st(&rep(5, over), true, false, None), Some("over_ceiling"));
-    assert_eq!(st(&rep(5, over), false, false, None), None);
+    assert_eq!(st(&rep(5, ok), Host::Linux, false, None), None);
+    assert_eq!(
+        st(&rep(5, over), Host::Linux, false, None),
+        Some("over_ceiling")
+    );
+    assert_eq!(st(&rep(5, over), Host::Other, false, None), None);
     // A counted peak of 0 fails, 1 byte passes.
-    assert_eq!(st(&rep(0, ok), true, false, None), Some("no_allocator"));
-    assert_eq!(st(&rep(1, ok), true, false, None), None);
+    assert_eq!(
+        st(&rep(0, ok), Host::Linux, false, None),
+        Some("no_allocator")
+    );
+    assert_eq!(st(&rep(1, ok), Host::Linux, false, None), None);
     // No report, or on Linux no VmPeak.
     assert_eq!(
-        memory_status(None, 1, false, false, None),
+        memory_status(None, Some(1), 1, Host::Macos, false, None),
         Some("no_report")
     );
     // The reported cap must be the one the case runs at: one byte either way is `wrong_cap`,
     // which comes before the peaks and after a missing report.
     let r = rep(5, ok);
-    assert_eq!(memory_status(Some(&r), 1, true, false, None), None);
+    let capped = |r: &Report, cap| memory_status(Some(r), None, cap, Host::Linux, false, None);
+    assert_eq!(capped(&r, 1), None);
+    assert_eq!(capped(&r, 0), Some("wrong_cap"));
+    assert_eq!(capped(&r, 2), Some("wrong_cap"));
+    assert_eq!(capped(&rep(0, over), 2), Some("wrong_cap"));
+    assert_eq!(capped(&rep(5, None), 2), Some("no_report"));
     assert_eq!(
-        memory_status(Some(&r), 0, true, false, None),
-        Some("wrong_cap")
-    );
-    assert_eq!(
-        memory_status(Some(&r), 2, true, false, None),
-        Some("wrong_cap")
-    );
-    let zero = rep(0, over);
-    assert_eq!(
-        memory_status(Some(&zero), 2, true, false, None),
-        Some("wrong_cap")
-    );
-    assert_eq!(
-        memory_status(Some(&rep(5, None)), 2, true, false, None),
+        st(&rep(5, None), Host::Linux, false, None),
         Some("no_report")
     );
-    assert_eq!(st(&rep(5, None), true, false, None), Some("no_report"));
     assert_eq!(
-        st(&rep(5, Some(None)), true, false, None),
+        st(&rep(5, Some(None)), Host::Linux, false, None),
         Some("no_report")
     );
-    assert_eq!(st(&rep(5, Some(None)), false, false, None), None);
+    assert_eq!(st(&rep(5, Some(None)), Host::Other, false, None), None);
     // A platform entry without the case; no entry at all checks nothing.
-    assert_eq!(st(&rep(5, None), false, true, None), Some("no_baseline"));
-    assert_eq!(st(&rep(u64::MAX, None), false, false, None), None);
+    assert_eq!(
+        st(&rep(5, None), Host::Other, true, None),
+        Some("no_baseline")
+    );
+    assert_eq!(st(&rep(u64::MAX, None), Host::Other, false, None), None);
     // The order: no_allocator before over_ceiling before the baseline.
-    assert_eq!(st(&rep(0, over), true, true, None), Some("no_allocator"));
-    assert_eq!(st(&rep(5, over), true, true, None), Some("over_ceiling"));
+    assert_eq!(
+        st(&rep(0, over), Host::Linux, true, None),
+        Some("no_allocator")
+    );
+    assert_eq!(
+        st(&rep(5, over), Host::Linux, true, None),
+        Some("over_ceiling")
+    );
+}
+
+/// The macOS rules (ADR 0017 §4, task 9): the footprint is required, has the 2 GiB − 64 MiB
+/// ceiling and its own baseline at `b + b / 4 + 16 MiB`; neither is read on another host.
+#[test]
+fn macos_footprint_rules_hold_at_their_exact_boundaries() {
+    let r = Report {
+        peak: 5,
+        cap: 1,
+        vm_peak: None,
+    };
+    let mac = |f, present, base| memory_status(Some(&r), f, 1, Host::Macos, present, base);
+    let peaks = |c, f| {
+        Some(Peaks {
+            counted: c,
+            footprint: Some(f),
+        })
+    };
+    // The ceiling: exactly passes, one byte more fails; on Linux a footprint is not read.
+    assert_eq!(mac(Some(OS_CEILING), false, None), None);
+    assert_eq!(mac(Some(OS_CEILING + 1), false, None), Some("over_ceiling"));
+    let linux = Report {
+        vm_peak: Some(Some(5)),
+        ..r
+    };
+    assert_eq!(
+        memory_status(
+            Some(&linux),
+            Some(OS_CEILING + 1),
+            1,
+            Host::Linux,
+            true,
+            peaks(5, 0)
+        ),
+        None
+    );
+    // No footprint on macOS is `no_report`, whatever else the line has.
+    assert_eq!(mac(None, false, None), Some("no_report"));
+    assert_eq!(
+        memory_status(Some(&linux), None, 1, Host::Macos, false, None),
+        Some("no_report")
+    );
+    // The footprint baseline, with baselines not divisible by 4: 19 + 4 + 16 MiB.
+    assert_eq!(footprint_limit(19), 23 + 16 * MIB);
+    assert_eq!(footprint_limit(1_000_000_003), 1_250_000_003 + 16 * MIB);
+    for b in [19, 1_000_000_003] {
+        let at = footprint_limit(b);
+        assert_eq!(mac(Some(at), true, peaks(5, b)), None, "{b}");
+        assert_eq!(
+            mac(Some(at + 1), true, peaks(5, b)),
+            Some("over_footprint"),
+            "{b}"
+        );
+    }
+    // The order: over_ceiling before the baselines, the counted baseline before the
+    // footprint's; a missing case is `no_baseline`; without the platform's entry nothing is
+    // checked against a baseline.
+    assert_eq!(
+        mac(Some(OS_CEILING + 1), true, peaks(5, 0)),
+        Some("over_ceiling")
+    );
+    let big = Report { peak: MIB + 1, ..r };
+    assert_eq!(
+        memory_status(
+            Some(&big),
+            Some(17 * MIB),
+            1,
+            Host::Macos,
+            true,
+            peaks(0, 0)
+        ),
+        Some("over_baseline")
+    );
+    assert_eq!(
+        memory_status(
+            Some(&big),
+            Some(16 * MIB),
+            1,
+            Host::Macos,
+            true,
+            peaks(0, 0)
+        ),
+        Some("over_baseline")
+    );
+    assert_eq!(
+        mac(Some(17 * MIB), true, peaks(0, 0)),
+        Some("over_footprint")
+    );
+    assert_eq!(mac(Some(17 * MIB), true, None), Some("no_baseline"));
+    assert_eq!(mac(Some(17 * MIB), false, None), None);
+}
+
+/// The footprint line of macOS `/usr/bin/time -l` (spec item 6), parsed exactly; the last one
+/// wins.
+#[test]
+fn the_footprint_line_is_parsed_exactly() {
+    let f = |s: &str| parse_footprint(s.as_bytes());
+    let real = "jpdf-cli: memory: peak 5 bytes, cap 9 bytes\n\
+        \x20       0.00 real         0.00 user         0.00 sys\n\
+        \x20            1998848  maximum resident set size\n\
+        \x20            1212728  peak memory footprint\n";
+    assert_eq!(f(real), Some(1_212_728));
+    assert_eq!(f("1  peak memory footprint"), Some(1));
+    assert_eq!(
+        f("  7  peak memory footprint\n  8  peak memory footprint\n"),
+        Some(8)
+    );
+    for bad in [
+        "",
+        "  1998848  maximum resident set size\n",
+        "  1212728 peak memory footprint",
+        "  1212728  peak memory footprint ",
+        "  1212728  peak memory footprint kB",
+        "  -5  peak memory footprint",
+        "  +5  peak memory footprint",
+        "  1 212 728  peak memory footprint",
+        "\t5  peak memory footprint",
+        "x 5  peak memory footprint",
+        "  peak memory footprint",
+        "  18446744073709551616  peak memory footprint",
+    ] {
+        assert_eq!(f(bad), None, "{bad:?}");
+    }
+}
+
+/// On macOS each run goes through `/usr/bin/time -l`; elsewhere `jpdf-cli` runs directly.
+#[test]
+fn runs_go_through_time_on_macos_only() {
+    let (cli, file) = (Path::new("/c/jpdf-cli"), Path::new("/w/limits.pdf"));
+    let shown = |(p, a): (PathBuf, Vec<std::ffi::OsString>)| {
+        let mut v = vec![p.display().to_string()];
+        v.extend(a.iter().map(|s| s.to_string_lossy().into_owned()));
+        v.join(" ")
+    };
+    assert_eq!(
+        shown(command(Host::Macos, cli, file)),
+        "/usr/bin/time -l /c/jpdf-cli info /w/limits.pdf"
+    );
+    for host in [Host::Linux, Host::Other] {
+        assert_eq!(
+            shown(command(host, cli, file)),
+            "/c/jpdf-cli info /w/limits.pdf"
+        );
+    }
+}
+
+/// The re-resolve structure on the engine, scaled down with the retained budget (the release
+/// sizes are too slow for an unoptimized engine; their arithmetic is
+/// `re_resolve_sizes_sit_where_the_spec_says`): the file opens with every page, the object
+/// pages read as untyped, and the object is parsed once per page. The proof is the lexing
+/// budget: every other object is resolved once (the walk resolves each kid once, and the
+/// padding comment is never lexed), so with `k` parses the open lexes at most
+/// `L − n + k × (n + 4096)` bytes (`L` the unpadded file, `n` the object's string, 4096 a
+/// bound on its header and `endobj`). A budget of `L + (resolves − 2) × n + resolves × 4096`
+/// is enough for `resolves − 1` parses, so an open that passes it parsed at least `resolves`.
+#[test]
+fn re_resolve_parses_its_object_once_per_page() {
+    let small = Resolve {
+        fillers: 72,
+        filler_len: 64 * 1024 - 4096,
+        resolves: RE_RESOLVE.resolves,
+        resolved_len: MIB + 4096,
+        min_size: 0,
+    };
+    let retained = 4 * MIB;
+    let generate = |target| {
+        let mut v = Vec::new();
+        resolve_file(&mut Out::new(&mut v), target, small).unwrap();
+        v
+    };
+    let unpadded = len(&generate(0));
+    let (n, k) = (small.resolved_len, small.resolves);
+    let budget = unpadded + (k - 2) * n + k * 4096;
+    // A file whose default factor of 4 leaves about 512 KiB of slack under `budget`; the
+    // header comment is the only thing that grows with the target, so one more pass makes
+    // the length exact.
+    let want = (budget - 512 * 1024) / 4;
+    let first = len(&generate(want));
+    let file = generate(want + (want - first));
+    assert_eq!(len(&file), want);
+    let limits = |slack: u64| Limits {
+        max_retained_bytes_per_document: retained,
+        lex_budget_factor: 4,
+        lex_budget_slack: usize::try_from(slack).unwrap(),
+        ..Limits::default()
+    };
+    // Under `budget`: refused for the bytes it lexed, so the object was parsed `k` times.
+    let at = |slack| Document::open(&file, &limits(slack)).map(|d| d.page_count());
+    let slack = budget - 4 * want;
+    assert!(slack <= MIB, "{slack}");
+    assert_eq!(
+        at(slack).map_err(|e| e.to_string()),
+        Err("limit exceeded: bytes lexed per document".into())
+    );
+    // In a file 1 MiB longer (4 MiB more budget, and `k` parses lex about `k` × 4 KiB more than
+    // `budget`) it opens: every page, the object pages untyped.
+    let pages = usize::try_from(small.fillers + k).unwrap();
+    let longer = generate(want + (want - first) + MIB);
+    let doc = Document::open(&longer, &limits(slack)).unwrap();
+    assert_eq!(doc.page_count(), pages);
+    let kinds: Vec<_> = doc.recovery().tolerances().iter().collect();
+    assert_eq!(kinds, [jpdf_engine::Tolerance::UntypedPage]);
+    // The control: with room in the cache for the object, it is parsed once and the same
+    // budget is enough.
+    let roomy = Limits {
+        max_retained_bytes_per_document: 64 * MIB,
+        ..limits(slack)
+    };
+    assert_eq!(
+        Document::open(&file, &roomy).map(|d| d.page_count()),
+        Ok(pages)
+    );
+}
+
+/// The release sizes of re-resolve (spec item 4): the fillers fill the 128 MiB retained budget
+/// leaving less than one filler of room, under the object's 32 MiB buffer; the object grows to
+/// 32 MiB; what it lexes fits the budget of its smallest file, and every size stays under the
+/// 512 MiB file limit and the object limits.
+#[test]
+fn re_resolve_sizes_sit_where_the_spec_says() {
+    let l = Limits::default();
+    let r = RE_RESOLVE;
+    let retained = l.max_retained_bytes_per_document;
+    assert_eq!(retained, 128 * MIB);
+    assert!(r.fillers * r.filler_len > retained);
+    // One filler's buffer (1 MiB) plus its page is the most room left, far under the object.
+    assert!(r.filler_len < MIB && r.filler_len + 4096 <= MIB);
+    assert!(r.resolved_len > 16 * MIB && r.resolved_len < 32 * MIB);
+    assert_eq!(r.resolves, 64);
+    // Lexed: the fillers once and the object `resolves` times, plus 4 KiB per object for
+    // headers, under 4 × the smallest file + 1 MiB, the default budget.
+    let lexed = r.fillers * (r.filler_len + 4096) + r.resolves * (r.resolved_len + 4096);
+    let factor = u64::try_from(l.lex_budget_factor).unwrap();
+    let slack = u64::try_from(l.lex_budget_slack).unwrap();
+    assert!(lexed <= factor * r.min_size + slack, "{lexed}");
+    // ...and the minimum is not far above what that needs (within 10 %).
+    assert!(r.min_size * 9 / 10 <= lexed / factor, "{lexed}");
+    // Objects: each page dictionary and the object, far under the per-document limit even
+    // counted once per resolve.
+    let objects = 8 * (r.fillers + r.resolves) + r.resolves;
+    assert!(objects < u64::try_from(l.max_objects_per_document).unwrap() / 1000);
+    // Size: at least the minimum at the smallest target, the target itself past it.
+    for mib in [MIN_MIB, 319, 320, 321, DEFAULT_MIB, MAX_MIB] {
+        let t = mib * MIB;
+        let mut sink = io::sink();
+        let mut o = Out::new(&mut sink);
+        re_resolve(&mut o, t).unwrap();
+        let want = t.max(r.min_size);
+        assert!(o.pos <= want && o.pos + MIB > want, "{mib}: {}", o.pos);
+        assert!(size_ok(o.pos, t), "{mib}");
+    }
 }
 
 /// The baseline lookup takes the platform and `--mib` keys it is given, and nothing else.
 #[test]
 fn baselines_are_keyed_by_platform_and_target() {
-    let text = "{\"schema\":1,\
+    let text = "{\"schema\":2,\
         \"linux\":{\"64\":{\"a\":{\"counted\":100}},\"500\":{\"a\":{\"counted\":200}}},\
-        \"macos\":{\"64\":{\"a\":{\"counted\":300},\"b\":{\"counted\":7}}}}";
+        \"macos\":{\"64\":{\"a\":{\"counted\":300,\"footprint\":30},\
+                           \"b\":{\"counted\":7,\"footprint\":8}}}}";
     let get = |p: &str, m: u64| {
-        baselines(text, p, m)
-            .unwrap()
-            .map(|b| b.into_iter().collect::<Vec<_>>())
+        baselines(text, p, m).unwrap().map(|b| {
+            b.into_iter()
+                .map(|(id, p)| (id, p.counted, p.footprint))
+                .collect::<Vec<_>>()
+        })
     };
-    let one = |id: &str, n: u64| Some(vec![(id.to_owned(), n)]);
+    let one = |id: &str, n: u64| Some(vec![(id.to_owned(), n, None)]);
     assert_eq!(get("linux", 64), one("a", 100));
     assert_eq!(get("linux", 500), one("a", 200));
     assert_eq!(
         get("macos", 64),
-        Some(vec![("a".to_owned(), 300), ("b".to_owned(), 7)])
+        Some(vec![
+            ("a".to_owned(), 300, Some(30)),
+            ("b".to_owned(), 7, Some(8))
+        ])
     );
     assert_eq!(get("linux", 65), None);
     assert_eq!(get("macos", 500), None);
     assert_eq!(get("other", 64), None);
-    assert_eq!(baselines("{\"schema\":1}", "linux", 64), Ok(None));
+    assert_eq!(baselines("{\"schema\":2}", "linux", 64), Ok(None));
     // A lone `0` is a value with one spelling; `00` and `064` are refused below.
     assert_eq!(
-        baselines("{\"schema\":1,\"linux\":{\"0\":{}}}", "linux", 64),
+        baselines("{\"schema\":2,\"linux\":{\"0\":{}}}", "linux", 64),
         Ok(None)
     );
     for bad in [
         "",
         "[]",
         "{}",
-        "{\"schema\":2}",
-        "{\"schema\":1,\"linux\":[]}",
-        "{\"schema\":1,\"linux\":{\"64\":[]}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":5}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":\"5\"}}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":-5}}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5.5}}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"x\":1}}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"peak\":5}}}}",
-        "{\"schema\":1,\"windows\":{\"64\":{}}}",
-        "{\"schema\":1,\"Linux\":{\"64\":{}}}",
-        "{\"schema\":1,\"linux\":{\"sixty-four\":{}}}",
-        "{\"schema\":1,\"linux\":{\" 64\":{}}}",
-        "{\"schema\":1,\"linux\":{\"\":{}}}",
-        "{\"schema\":1,\"linux\":{\"64\":{},\"064\":{}}}",
-        "{\"schema\":1,\"linux\":{\"0\":{},\"00\":{}}}",
+        "{\"schema\":1}",
+        "{\"schema\":3}",
+        "{\"schema\":2,\"linux\":[]}",
+        "{\"schema\":2,\"linux\":{\"64\":[]}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":5}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":\"5\"}}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":-5}}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5.5}}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"x\":1}}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"peak\":5}}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":6}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"footprint\":6,\"counted\":5}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":\"6\"}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":-6}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":6,\"x\":1}}}}",
+        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"os\":6}}}}",
+        "{\"schema\":2,\"windows\":{\"64\":{}}}",
+        "{\"schema\":2,\"Linux\":{\"64\":{}}}",
+        "{\"schema\":2,\"linux\":{\"sixty-four\":{}}}",
+        "{\"schema\":2,\"linux\":{\" 64\":{}}}",
+        "{\"schema\":2,\"linux\":{\"\":{}}}",
+        "{\"schema\":2,\"linux\":{\"64\":{},\"064\":{}}}",
+        "{\"schema\":2,\"linux\":{\"0\":{},\"00\":{}}}",
     ] {
         assert!(baselines(bad, "linux", 64).is_err(), "{bad:?}");
     }
     // A bad entry under another key still fails: the whole file is checked.
     assert!(
         baselines(
-            "{\"schema\":1,\"macos\":{\"64\":{\"a\":{\"counted\":\"x\"}}},\"linux\":{\"64\":{}}}",
+            "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5}}},\"linux\":{\"64\":{}}}",
             "linux",
             64
         )
@@ -641,20 +961,32 @@ fn baselines_are_keyed_by_platform_and_target() {
 }
 
 /// The committed baseline holds every case for the runs that check it: `ci linux` (64) and the
-/// nightly (500) on Linux, and the same on macOS.
+/// nightly (500) on Linux, `ci macos` (64) and the same sizes on macOS, with the macOS-only
+/// cases on macOS alone and a footprint for every macOS case.
 #[test]
 fn the_committed_baseline_covers_every_case() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for platform in ["linux", "macos"] {
+    for host in [Host::Linux, Host::Macos] {
         for mib in [MIN_MIB, DEFAULT_MIB] {
+            let platform = host.key();
             let base = read_baselines(&root, platform, mib)
                 .unwrap()
                 .unwrap_or_else(|| panic!("{BASELINE}: no entry for {platform} at {mib}"));
             let ids: Vec<&str> = base.keys().map(String::as_str).collect();
-            let mut want: Vec<&str> = CASES.iter().map(|c| c.id).collect();
+            let mut want: Vec<&str> = CASES
+                .iter()
+                .filter(|c| host == Host::Macos || !c.macos_only)
+                .map(|c| c.id)
+                .collect();
             want.sort_unstable();
             assert_eq!(ids, want, "{platform} {mib}");
-            assert!(base.values().all(|&n| n > 0), "{platform} {mib}");
+            for (id, p) in &base {
+                assert!(p.counted > 0, "{platform} {mib} {id}");
+                match host {
+                    Host::Macos => assert!(p.footprint > Some(0), "{platform} {mib} {id}"),
+                    _ => assert_eq!(p.footprint, None, "{platform} {mib} {id}"),
+                }
+            }
         }
     }
 }
@@ -667,12 +999,12 @@ fn the_baseline_file_is_capped_at_one_mib_and_required() {
     std::fs::create_dir_all(root.join("ops/metrics")).unwrap();
     let e = read_baselines(&root, "linux", 64).unwrap_err();
     assert!(e.starts_with("cannot read "), "{e}");
-    let body = "{\"schema\":1,\"linux\":{\"64\":{\"a\":{\"counted\":5}}}}";
+    let body = "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5}}}}";
     let mib = usize::try_from(MIB).unwrap();
     let padded = |n: usize| format!("{body}{}", " ".repeat(n - body.len()));
     std::fs::write(root.join(BASELINE), padded(mib)).unwrap();
     let got = read_baselines(&root, "linux", 64).unwrap().unwrap();
-    assert_eq!(got.get("a"), Some(&5));
+    assert_eq!(got.get("a").map(|p| p.counted), Some(5));
     std::fs::write(root.join(BASELINE), padded(mib + 1)).unwrap();
     let e = read_baselines(&root, "linux", 64).unwrap_err();
     assert!(e.ends_with("larger than 1 MiB"), "{e}");

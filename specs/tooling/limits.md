@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: §7.3.4.2 (literal strings), §7.3.10 (indirect objects), §7.5.4–§7.5.6 (xref tables, trailer, incremental updates), §7.7.3 (page tree); the files are hostile, so most of them break these clauses on purpose
-Journeys: none (development tool; issues #25 and #517, ADR 0017 §4, specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1)
+Journeys: none (development tool; issues #25, #517 and #518, ADR 0017 §4, specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1)
 Status: implemented
 
 ## Behavior
@@ -17,12 +17,14 @@ Status: implemented
    - Each flag at most once; an unknown flag, a missing value, a value out of range or not a
      plain decimal number is a usage error (exit 2) before anything runs.
    `cargo xtask nightly` runs the same cases at the default size (specs/tooling/nightly.md
-   item 11), and `cargo xtask ci linux` at 64 (specs/tooling/ci-linux.md step 7).
+   item 11), and `cargo xtask ci linux` and `cargo xtask ci macos` at 64
+   (specs/tooling/ci-linux.md step 7, specs/tooling/ci-macos.md step 6).
 2. **Build and limits.** `jpdf-cli` is built and checked exactly as the nightly does it
    (specs/tooling/nightly.md items 2 and 10: release, `--locked`, an executable file). The
    memory probe and wrapper are the nightly's (its item 6): on Linux every run is under
    `ulimit -v 2097152` (the judge's 2 GiB `RLIMIT_AS`), and a probe that fails there is a tool
    failure; elsewhere the runs go without it and `limits.json` says `"memory_limit_kib":null`.
+   On macOS each run goes through `/usr/bin/time -l` instead (item 5), for its footprint.
    The bench watchdog is started before the runs (specs/tooling/bench.md item 7).
 3. **Files.** For each case in item 4's order the generator streams one file to
    `DIR/work/limits.pdf` (through a 1 MiB buffer; the largest piece held in xtask's memory is
@@ -33,7 +35,7 @@ Status: implemented
 4. **Cases** (T = the target size in bytes). Each hostile class is the scaled form of an
    engine test in crates/jpdf-engine/tests/open.rs; its counts stay under every limit except the
    one it is built to reach, so the expected error names the defence it checks. The last
-   three are ADR 0017 §4's memory cases (#517).
+   four are ADR 0017 §4's memory cases (#517; `re-resolve`, macOS only, #518).
 
    | id | file | expected |
    |---|---|---|
@@ -47,11 +49,28 @@ Status: implemented
    | `memory-cap` | `long-comment`'s file, run under `JPDF_MEM_CAP_MIB=129` (jpdf-cli's floor: the soft cap is 1 MiB, so the read of a 64 MiB file is already refused) | exit 2, `limit exceeded: memory` |
    | `cache-history` | #146's history: 16 array pages whose integer arrays double from 1024 items to 2^20 − 2048 (ten pages) and stay there (six), each array's vector growing by doubling while it is parsed and the page then held in the resolve cache; then string pages that double from 1 MiB to 32 MiB − 4096 bytes and stay there while they fit in T; a header comment pads the rest (about 7.3 M objects, under the 20 M per document) | exit 0 |
    | `many-small` | 19 pages, each one array of 2^20 − 2048 one-byte names (`/a`, two file bytes and one heap block each): about 19.9 M objects, the most whole pages under the 20 M objects-per-document limit, so the C allocator's per-block overhead, which the counter doesn't see, is largest per counted byte; a header comment pads to T | exit 0 |
+   | `re-resolve` (macOS only) | #165's re-resolve probe (ADR 0017 §4): 136 filler pages, each holding a string of 1 MiB − 4096 bytes (136 MiB, past the 128 MiB retained budget, so the resolve cache is full with less than one filler of room left), then 64 pages whose `/Type` is a reference to one string of 16 MiB + 64 KiB, which the page walk resolves once per page and, not fitting the cache, parses again each time; its buffer grows by doubling to 32 MiB, the buffer of #165's 2^20-slot object; a header comment pads to max(T, 320 MiB) | exit 0 |
 
-   `nested-strings`, `shared-body`, `stacked-prev`, `cache-history` and `many-small` reach their
-   target through a comment line after the header that the engine never lexes (objects are found
-   through the xref): there the size stresses reading and holding the file, while the attack
-   itself is the structure after it. The other five classes are their target size.
+   `nested-strings`, `shared-body`, `stacked-prev`, `cache-history`, `many-small` and
+   `re-resolve` reach their target through a comment line after the header that the engine
+   never lexes (objects are found through the xref): there the size stresses reading and
+   holding the file, while the attack itself is the structure after it. The other five classes
+   are their target size.
+
+   `re-resolve` is built to #165's measured profile whatever `--mib` is (ADR 0017 §4): at least
+   64 resolves, where #165's growth of about 34 MB per resolve would pass the 2 GiB − 64 MiB
+   ceiling. Two engine limits shape it. 64 parses of #165's 2^20-slot object would make 67 M
+   objects, past the 20 M objects per document, so the object is a string (one object a
+   parse). 64 parses of a 32 MiB string would lex 2 GiB, past the lexing budget (4 × file +
+   1 MiB) of the largest file `jpdf-cli` reads, so the string is half that and its buffer still
+   grows to 32 MiB. It lexes about 1164 MiB, under the budget of its 320 MiB minimum (1281 MiB).
+   `jpdf-cli` can't lower the retained budget (#165's probe set it to 0), so the fillers fill
+   it first (specs/core/resolve-cache.md item 2: an object is cached only while it fits, with
+   no eviction). The object pages are untyped pages to the walk (a `/Type` that is not a name
+   and no `/Kids`, specs/core/recovery.md), which the run doesn't check; the engine test does
+   (item "Limits"). It runs on macOS only: on Linux the counted peak already covers what it
+   measures, and #165 is about macOS libmalloc keeping freed buffers, which only the footprint
+   shows.
 
    Not a case yet: #517's harness case for a moving reallocation (PR #551 R1.4,
    specs/core/memory-charging.md item 5), one vector that doubles past 128 MiB while the counted
@@ -63,8 +82,10 @@ Status: implemented
    reallocation's growth only, so the copy's overlap shows only in the OS peak, which every
    case checks. The case is #839, deferred until the first code that grows such a buffer
    (ADR 0017, Requirements on future callers 3).
-5. **Runs and verdicts.** Each file gets one run, `jpdf-cli info <absolute path>`, with the
-   judge's 20 s `info` limit, through `jpdf_bench::engine::run_child_env` as in the nightly (its
+5. **Runs and verdicts.** Each file gets one run, `jpdf-cli info <absolute path>` (on macOS
+   `/usr/bin/time -l jpdf-cli info <absolute path>`: `time` exits with `jpdf-cli`'s code, or
+   128 + the signal when a signal ended it, which is not 0, 2 or 3, so still a `crash`), with
+   the judge's 20 s `info` limit, through `jpdf_bench::engine::run_child_env` as in the nightly (its
    own process group, killed at the limit; stdin and stdout on the null device; the last 4 KiB
    of stderr kept, specs/tooling/nightly.md item 5), with `JPDF_MEM_REPORT=1` and, for
    `memory-cap`, `JPDF_MEM_CAP_MIB=129`; every other case runs with `JPDF_MEM_CAP_MIB` removed
@@ -80,52 +101,68 @@ Status: implemented
    `jpdf-cli: memory: peak ` (specs/core/allocator.md item 5), read exactly:
    `jpdf-cli: memory: peak <P> bytes, cap <C> bytes`, then nothing, `, VmPeak <K> kB` or
    `, VmPeak unknown`, the numbers ASCII digits that fit a `u64` (`K` × 1024 too); any other
-   shape is no report. The counted peak is `P`; the OS peak, on Linux, is `K` × 1024.
+   shape is no report. The counted peak is `P`; the OS peak, on Linux, is `K` × 1024. On macOS
+   the footprint is the last stderr line that is spaces, ASCII digits that fit a `u64`, and
+   `  peak memory footprint` (two spaces), nothing else: the line `/usr/bin/time -l` writes
+   after the run, in bytes; any other shape is no footprint.
    **The baseline** `ops/metrics/limits-peaks.json` (in the repository the command runs from;
    at most 1 MiB):
    ```json
-   {"schema": 1, "linux": {"64": {"nested-strings": {"counted": 105383936}, …}, "500": {…}},
-    "macos": {…}}
+   {"schema": 2, "linux": {"64": {"nested-strings": {"counted": 105383936}, …}, "500": {…}},
+    "macos": {"64": {"nested-strings": {"counted": 105384119, "footprint": 96649648}, …}, …}}
    ```
-   The top-level members are `schema` (1) and the platforms `linux` and `macos`; a platform's
+   The top-level members are `schema` (2) and the platforms `linux` and `macos`; a platform's
    members are `--mib` values in ASCII digits without a leading zero; every member under one is a
-   case with exactly `{"counted": N}`, `N` a plain `u64`. Anything else anywhere in the file
+   case with exactly `{"counted": N}` under `linux` and exactly `{"counted": N, "footprint": F}`
+   (in that order) under `macos`, each a plain `u64`. Anything else anywhere in the file
    (another schema, a missing one, another platform key, a `--mib` key that isn't digits or has a
-   leading zero (`00`, `064`), a string or negative number, another member) is a tool failure,
-   and so is a missing file. The host's platform is `linux` or `macos` (another OS reads no
+   leading zero (`00`, `064`), a string or negative number, another member, a `macos` case
+   without `footprint` or a `linux` one with it) is a tool failure, and so is a missing file.
+   Schema 1 (#517) had no footprint. The host's platform is `linux` or `macos` (another OS reads no
    entry). A case whose verdict is `pass` then gets the first of these that applies, in this
    order, or stays `pass`:
-   - `no_report`: no report line, or on Linux one without a `VmPeak` number;
+   - `no_report`: no report line, on Linux one without a `VmPeak` number, or on macOS no
+     footprint line;
    - `wrong_cap`: the reported cap is not the one the case runs at (129 MiB for `memory-cap`,
      `H` = 1536 MiB for the others), so neither a wrong variable nor a raised default `H`
      passes;
    - `no_allocator`: a counted peak of 0 (the allocator isn't installed);
-   - `over_ceiling`: on Linux, an OS peak over 2 GiB − 64 MiB = 2 080 374 784 bytes (exactly
-     that passes);
+   - `over_ceiling`: an OS peak (on Linux the `VmPeak`, on macOS the footprint) over 2 GiB −
+     64 MiB = 2 080 374 784 bytes (exactly that passes);
    - `no_baseline`: the baseline has an entry for the platform at this `--mib` but not the case;
    - `over_baseline`: a counted peak over `B + B / 10 + 1 MiB` for the case's baseline `B`
-     (integer bytes, the division rounding down; exactly that passes).
-   With no entry for the platform at this `--mib` (a local run at another size), the last two
+     (integer bytes, the division rounding down; exactly that passes);
+   - `over_footprint`: on macOS, a footprint over `F + F / 4 + 16 MiB` for the case's baseline
+     footprint `F` (the same integer rule): the counter sees only live bytes, and memory
+     libmalloc keeps after a free (#165) shows only in the footprint, so it gets a wide
+     tolerance of its own (ADR 0017 §4).
+   With no entry for the platform at this `--mib` (a local run at another size), the last three
    are not checked and stderr says so first. The committed file holds `linux` and `macos` at 64
-   and 500 for every case, measured for #517 on Linux in a `rust:1.100.0` container (with the
-   pinned 1.100.1 toolchain) and on the Mac mini (macOS 26). The counted peak of this
-   single-threaded run is the same on every run of one build with one work-file path (the
-   Linux reruns measured matched to the byte); raising a baseline is like weakening an assertion, so the PR says why (CONSTITUTION 14). The macOS footprint and its rules are ADR
-   0017 task 9's.
+   and 500 for every case (`re-resolve` under `macos` only), measured for #517 on Linux in a
+   `rust:1.100.0` container (with the pinned 1.100.1 toolchain) and on the Mac mini (macOS
+   26); the footprints, and `re-resolve`'s counted peaks, for #518 on the Mac mini (macOS
+   26.5.1), where the other cases' counted peaks matched #517's to the byte. The counted peak
+   of this single-threaded run is the same on every run of one build with one work-file path
+   (the Linux reruns measured matched to the byte), and three runs of each footprint at 64
+   differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is like weakening an assertion, so the PR says
+   why (CONSTITUTION 14).
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
-   {"schema":2,"target_bytes":524288000,"memory_limit_kib":2097152,"time_limit_ms":20000,
+   {"schema":3,"target_bytes":524288000,"memory_limit_kib":2097152,"time_limit_ms":20000,
     "platform":"linux","baseline":true,"failed":0,
     "cases":[{"id":"nested-strings","bytes":524288000,"status":"pass","exit":2,"signal":null,"ms":444,
-              "counted_peak":618219009,"os_peak":627470336,"baseline":618219009}, …]}
+              "counted_peak":618219009,"os_peak":627470336,"baseline":618219009,
+              "footprint":null,"footprint_baseline":null}, …]}
    ```
    `baseline` (top level) says whether the baseline had the platform's entry at this size;
    `counted_peak` and `os_peak` are null without a report (or, for `os_peak`, without a
-   `VmPeak` number), and a case's `baseline` is null when there is none for it. `failed`
+   `VmPeak` number), and a case's `baseline` is null when there is none for it. `footprint` is
+   the macOS footprint (null without one, and off macOS) and `footprint_baseline` its baseline
+   (null without one). Schema 2 (#517) had neither. `failed`
    counts cases whose status isn't `pass`; those cases also carry `stderr` (lossy UTF-8, or
    `cannot start jpdf-cli`). stderr gets one line per case (with its counted peak and
-   baseline) and a summary line.
+   baseline, and on macOS its footprint and footprint baseline) and a summary line.
 8. **Exit codes:** 2 usage; 1 a tool failure (no `tools/jpdf-cli/Cargo.toml` under the
    working directory, build, probe, watchdog, the baseline file missing, unreadable, over
    1 MiB or malformed, work directory, a file write
@@ -164,11 +201,37 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   `over_ceiling`, which off Linux is not checked; a counted peak of 0 is `no_allocator` and 1
   passes; and end to end through the fake `jpdf-cli` (`run_with_a_fake_cli_writes_the_results`),
   `memory-cap`'s peak at exactly its baseline's limit passes and with the baseline one byte
-  lower is `over_baseline`. The lookup under the wrong platform or `--mib` key
-  (`baselines_are_keyed_by_platform_and_target`, which also refuses another platform key and a
-  `--mib` key that isn't digits). The baseline file: exactly 1 MiB is read, one byte more is a
-  tool failure, and so is no file (`the_baseline_file_is_capped_at_one_mib_and_required`). The
-  reported cap: exactly the case's passes, one byte either way is `wrong_cap`.
+  lower is `over_baseline`. The macOS rules (`macos_footprint_rules_hold_at_their_exact_boundaries`):
+  a footprint of exactly 2 GiB − 64 MiB passes and one byte more is `over_ceiling`; a
+  footprint of exactly `F + F / 4 + 16 MiB` passes and one byte more is `over_footprint`, for
+  `F` = 19 and 1 000 000 003 (not divisible by 4); no footprint is `no_report`; neither is read
+  on Linux; and the order (`over_ceiling`, then `over_baseline`, then `over_footprint`). End to
+  end on macOS through the real `/usr/bin/time -l`, `run_with_a_fake_cli_writes_the_results`
+  reads a footprint for every run and makes `memory-cap` (Perl holding 64 MB) `over_footprint`
+  against a footprint baseline of 1. The footprint line
+  (`the_footprint_line_is_parsed_exactly`): the real `time -l` block parses, one space
+  before the words, a tab, a sign, a group separator, a trailing word or space, or 2^64 is no
+  footprint. The lookup under the wrong platform or `--mib` key
+  (`baselines_are_keyed_by_platform_and_target`, which also refuses another platform key, a
+  `--mib` key that isn't digits, schema 1, a `macos` case without a footprint or with its
+  members swapped, and a `linux` case with one). The baseline file: exactly 1 MiB is read, one
+  byte more is a tool failure, and so is no file
+  (`the_baseline_file_is_capped_at_one_mib_and_required`). The reported cap: exactly the
+  case's passes, one byte either way is `wrong_cap`.
+- `re-resolve` (item 4): `re_resolve_sizes_sit_where_the_spec_says` checks the sizes against
+  the defaults (the fillers past the 128 MiB retained budget, the object between 16 and 32 MiB,
+  what the file lexes under the budget of its 320 MiB minimum and within 10 % of it, the object
+  count far under the document limit, and the file at max(T, 320 MiB) at 64, 319, 320, 321,
+  500 and 511 MiB). `re_resolve_parses_its_object_once_per_page` builds the same structure
+  scaled down (72 fillers of 60 KiB, an object of 1 MiB + 4 KiB, 64 resolves) and opens it on
+  the engine with the retained budget lowered to 4 MiB (an unoptimized engine would take
+  minutes on the release sizes): with a lexing budget of `L + 62 × n + 64 × 4096` (`L` the
+  unpadded file, `n` the object's string) the open is refused for the bytes it lexed, which
+  63 parses can't do, since every other object is lexed once; in a file 1 MiB longer it opens
+  with every page and the one tolerance `untyped-page`; with a retained budget of 64 MiB the
+  object is cached and the tight budget is enough. The release sizes on the release engine
+  are the run's: its counted peak (502 MB at 64 on the Mac mini: the 320 MiB file, the 128 MiB
+  cache and the object) shows the cache full and the object parsed.
 - Loops: the generators loop over counts derived from T (at most about 26 M xref entries,
   written 4096 at a time) and over fixed counts; none reads input. The report parser reads the
   kept 4 KiB of stderr; the baseline parser is `jpdf_testgen::json`'s (depth-bounded).
@@ -178,7 +241,8 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
 
 ## Security
 - Inputs: the two flags, the baseline file (a repository file, parsed strictly: item 6) and
-  `jpdf-cli`'s stderr (its report line, parsed exactly). The files are generated, never read from the corpus, so the
+  `jpdf-cli`'s stderr (its report line, parsed exactly; on macOS `time`'s footprint line,
+  parsed exactly, the last one in the kept 4 KiB, after `jpdf-cli`'s own lines). The files are generated, never read from the corpus, so the
   sealed corpus is never touched (CONSTITUTION 13). `DIR` is the caller's; the work file's path
   is absolute, so it never starts with `-` as an argument.
 - Arithmetic: the sizes are `u64` from `--mib` ≤ 511 times 1 MiB (≤ 2^29), products of small
@@ -194,8 +258,9 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
     `the_valid_classes_have_their_page_counts` checks that the generated files have them.
   - A generator that stops building its attack (for example kids that no longer overlap) is
     caught at 64 MiB by `every_case_ends_as_expected_on_the_engine`, which runs the engine
-    in-process on every case's file and needs every verdict to be `pass`; a generator that
-    writes a small file fails the size check.
+    in-process on every case's file (`re-resolve`'s structure has its own engine test, item
+    "Limits") and needs every verdict to be `pass`; a generator that writes a small file fails
+    the size check.
   - A run where nothing was checked: every case must produce a verdict, and a case that can't
     be generated is a tool failure, never a pass.
   - A `jpdf-cli` without the allocator (a counted peak of 0) or without the report fails every
@@ -209,26 +274,37 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   - A baseline lookup that ignores the platform or the `--mib` key fails
     `baselines_are_keyed_by_platform_and_target`; a committed file that loses a case or an entry
     the CI runs need fails `the_committed_baseline_covers_every_case` (linux and macos at 64 and
-    500).
+    500, `re-resolve` under macos only, and a footprint for every macos case).
   - Still passing: a hostile allocation history that no case reproduces (ADR 0017
     Verification), and a counted peak that grows by less than 10 % + 1 MiB.
+  - On macOS, a `time` that writes no footprint line makes every case `no_report`; a
+    footprint parsed from another line (the maximum resident set size) fails
+    `the_footprint_line_is_parsed_exactly`. A `re-resolve` whose object came to fit the cache
+    (fewer fillers, a smaller object) fails `re_resolve_parses_its_object_once_per_page` at the
+    scaled sizes and `re_resolve_sizes_sit_where_the_spec_says` at the release ones.
+  - Still passing on macOS: a footprint that grows by less than a quarter + 16 MiB, and
+    libmalloc retention on a path no case takes.
 - What the tests can't see: the real peaks and times under the release build. The `ci linux`
   run at 64 MiB on each PR and the nightly at 500 MiB (both on Linux under the 2 GiB limit)
-  measure them against the baseline and the ceiling.
+  measure them against the baseline and the ceiling; `ci macos` at 64 MiB on pushes to main
+  measures the macOS counted peaks and footprints, on the hosted `macos-15` runner, whose
+  macOS differs from the Mac mini's where the baseline was measured.
 
 ## Accessibility
 Not applicable (developer tool).
 
 ## Platforms
 Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go without it
-(item 2) and the OS peak is not read (`jpdf-cli`'s report has no `VmPeak` there; the footprint
-is ADR 0017 task 9's). The judge runs on Linux. The baseline is per platform: the counted peaks
+(item 2) and the OS peak is the footprint from `/usr/bin/time -l` (`jpdf-cli`'s report has no
+`VmPeak` there; ADR 0017 task 9, #518), and `re-resolve` runs. Another host reads no OS peak
+and has no baseline entry. The judge runs on Linux. The baseline is per platform: the counted peaks
 of the two differ by a few hundred bytes (the work file's path and the platform's runtime:
 183 bytes for nine cases and 234 for `memory-cap` in the committed file), which the 1 MiB term
 covers.
 
 ## Performance
-About 16 s at 500 MiB, about 5 s at 64 (item "Limits"). Disk: one file of ≤ 512 MiB at a time.
+About 16 s at 500 MiB, about 5 s at 64 (item "Limits"). On macOS `re-resolve` adds about 4 s
+of run and the writing of a 320 MiB file: about 13 s at 64 on the Mac mini, all eleven cases. Disk: one file of ≤ 512 MiB at a time.
 
 ## Tests
 `xtask/src/limits/tests.rs`: `parses_flags_and_defaults`, `usage_errors`,
@@ -240,7 +316,11 @@ About 16 s at 500 MiB, about 5 s at 64 (item "Limits"). Disk: one file of ≤ 51
 `results_json_has_the_spec_shape`, `run_with_a_fake_cli_writes_the_results`,
 `the_cases_are_the_spec_list`, `the_small_object_classes_sit_under_the_object_limits`,
 `the_report_line_is_parsed_exactly`, `memory_rules_hold_at_their_exact_boundaries`,
+`macos_footprint_rules_hold_at_their_exact_boundaries`, `the_footprint_line_is_parsed_exactly`,
+`runs_go_through_time_on_macos_only`, `re_resolve_parses_its_object_once_per_page`,
+`re_resolve_sizes_sit_where_the_spec_says`,
 `baselines_are_keyed_by_platform_and_target`, `the_committed_baseline_covers_every_case`. The
-`ci linux` step: `xtask/src/ci_linux.rs` `limits_outcomes` and the step order tests. The nightly's exit
+`ci linux` step: `xtask/src/ci_linux.rs` `limits_outcomes` and the step order tests; the
+`ci macos` step: `xtask/src/ci_macos/tests.rs` (specs/tooling/ci-macos.md, Tests). The nightly's exit
 codes with the limits cases: `xtask/src/nightly/tests/driver.rs`
 `exit_codes_with_the_limits_cases` (specs/tooling/nightly.md items 10 and 15).
