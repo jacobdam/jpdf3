@@ -50,7 +50,10 @@ runtime crates would ship. The facts on #953:
   the file is written; the judge checks where the `unsafe` is, not what it does. The judge reads
   only the file's own text, and a macro defined elsewhere could change after that review
   without a signature and expand to code no scan reads (an import can even give it a std
-  name), so `abi.rs` calls no macro at all.
+  name), so `abi.rs` calls no macro at all. Attribute and derive macros are not checked: the
+  crate can't define one (no proc-macro target, and attribute `macro_rules!` is unstable on the
+  pinned toolchain), a dependency's would have to pass admission, and every attribute in the
+  file is the owner's review.
 
 ## Consequences
 - PLAN §2's binding crates are `bindings/jpdf-ffi` and `bindings/jpdf-wasm`; R1's iOS and Android

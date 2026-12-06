@@ -77,9 +77,14 @@ ABI_MAX_LINES = 150
 ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
 # A macro abi.rs calls could be defined in a file the owner doesn't sign (safe.rs) and expand
 # to code no scan reads, and an import can give a crate macro a std name (R2.2, R3.1, R3.2 of
-# PR #961), so abi.rs calls no macro at all: any identifier, raw (`r#return`) or not, before a
-# `!` and a bracket is a call, except a plain keyword (`return !(x)` is a negation).
-_ABI_MACRO_CALL = re.compile(rf"(r#)?\b([A-Za-z_]\w*){_ALLOC_WS}!{_ALLOC_WS}[(\[{{]")
+# PR #961), so abi.rs calls no macro at all. Identifiers may be non-ASCII (R4.1), so a call is
+# told by what stands before a `!` that a bracket follows, not by an identifier pattern: it is a
+# call unless that is nothing, punctuation that can precede a negation (`#` for `#![`), or a
+# plain ASCII keyword that itself follows whitespace or such punctuation (`return !(x)`), or
+# an ASCII loop label (`break 'a !(x)`).
+_ABI_BANG = re.compile(rf"!{_ALLOC_WS}[(\[{{]")
+_ABI_WS = set("\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029")
+_ABI_NOT_CALL = set("([{,;=&|!<>+-*/%^?:#")
 _RUST_KEYWORDS = {"return", "if", "while", "match", "in", "else", "let", "break", "yield", "move", "mut"}
 _ABI_BAD = re.compile(rf"\b(?:global_|naked_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
                       rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
@@ -442,6 +447,22 @@ def check_alloc_unsafe(src: str, r: Report) -> None:
         r.add(msg)
 
 
+def _abi_is_call(code: str, bang: int) -> bool:
+    """Whether the `!` at `bang` (a bracket follows it) ends a macro name; see _ABI_BANG."""
+    j = bang - 1
+    while j >= 0 and code[j] in _ABI_WS:
+        j -= 1
+    if j < 0 or code[j] in _ABI_NOT_CALL:
+        return False
+    k = j
+    while k >= 0 and (code[k].isascii() and (code[k].isalnum() or code[k] == "_")):
+        k -= 1
+    if k >= 0 and code[k] == "'" and k < j:
+        return False  # a loop label or lifetime (`break 'a !(x)`, S4.2), never a macro name
+    word = code[k + 1:j + 1]
+    return not (word in _RUST_KEYWORDS and (k < 0 or code[k] in _ABI_WS or code[k] in _ABI_NOT_CALL - {"#"}))
+
+
 def check_abi_unsafe(rel: str, src: str, r: Report) -> None:
     """A binding's ABI file (CONSTITUTION 3, ADR 0037): none of _ABI_BAD and at most ABI_MAX_LINES
     non-blank lines of code in every view rust_views gives. What each export does is the owner's
@@ -452,11 +473,11 @@ def check_abi_unsafe(rel: str, src: str, r: Report) -> None:
         for m in _ABI_BAD.finditer(code):
             i = code.count("\n", 0, m.start()) + 1
             msgs.append(f"{rel}:{i}: `{' '.join(m.group(0).split())}` is not allowed in a binding's ABI file")
-        for m in _ABI_MACRO_CALL.finditer(code):
-            if m.group(2) in _RUST_KEYWORDS and not m.group(1):
-                continue  # `return !(x)` is a negation, not a call
+        for m in _ABI_BANG.finditer(code):
+            if not _abi_is_call(code, m.start()):
+                continue
             i = code.count("\n", 0, m.start()) + 1
-            msgs.append(f"{rel}:{i}: the macro call `{' '.join(m.group(0).split())}`: a binding's ABI file "
+            msgs.append(f"{rel}:{i}: a macro call (a `!` and a bracket after a name): a binding's ABI file "
                         f"calls no macro")
         most = max(most, sum(1 for line in code.split("\n") if line.strip()))
     if most > ABI_MAX_LINES:
