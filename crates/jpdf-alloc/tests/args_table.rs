@@ -29,6 +29,7 @@ const TAKEN: &str = "
     --exact every_method_is_counted_exactly --nocapture --ignored => none
     --nocapture => run
     --format terse => run
+    --format=terse => run
     --exact => run
     --ignored => none
     --ignored --list => none

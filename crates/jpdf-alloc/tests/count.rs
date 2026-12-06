@@ -18,7 +18,9 @@
 
 mod args;
 
+use std::fmt::Arguments;
 use std::hint::black_box;
+use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use jpdf_alloc::{CappedAlloc, HARD_CAP};
@@ -46,13 +48,13 @@ fn main() -> ExitCode {
     let args = match args::parse(std::env::args_os().skip(1)) {
         Ok(args) => args,
         Err(error) => {
-            eprintln!("error: {error}");
+            warn(format_args!("error: {error}"));
             return ExitCode::from(BAD_ARGUMENTS);
         }
     };
     if args.list {
-        if args.selects(NAME) {
-            println!("{NAME}: test");
+        if args.selects(NAME) && !say(format_args!("{NAME}: test")) {
+            return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
     }
@@ -61,24 +63,43 @@ fn main() -> ExitCode {
     }
     // Every read of the counter happens in `checks`; printing and the children come after it.
     if let Err(failure) = checks() {
-        eprintln!("test {NAME} ... FAILED: {failure}");
+        warn(format_args!("test {NAME} ... FAILED: {failure}"));
         return ExitCode::FAILURE;
     }
     if std::env::var_os(CHILD).is_none()
         && let Err(failure) = self_check()
     {
-        eprintln!("test {NAME} ... FAILED: self-check: {failure}");
+        warn(format_args!(
+            "test {NAME} ... FAILED: self-check: {failure}"
+        ));
         return ExitCode::FAILURE;
     }
-    println!("test {NAME} ... ok");
-    ExitCode::SUCCESS
+    if say(format_args!("test {NAME} ... ok")) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Writes a line on stdout; false if it can't (a closed pipe), which the caller turns into a
+/// failure instead of `println!`'s panic.
+fn say(line: Arguments) -> bool {
+    writeln!(std::io::stdout(), "{line}").is_ok()
+}
+
+/// Writes a line on stderr. If that fails there is nowhere left to report it, and the exit code
+/// still says what happened.
+fn warn(line: Arguments) {
+    let _unreported = writeln!(std::io::stderr(), "{line}");
 }
 
 /// Runs every check. Its first line prints `running 1 test`, before the first read of the counter
 /// (printing allocates), so any call of it shows on stdout: `self_check`'s `-Z` child, which must
 /// print nothing there, then shows that `main` refused its arguments before calling it.
 fn checks() -> Result<(), String> {
-    println!("running 1 test");
+    if !say(format_args!("running 1 test")) {
+        return Err("stdout can't be written".to_string());
+    }
     let mut m = Meter::start();
     for floor in PEAK_FLOORS {
         steps(&mut m, floor).map_err(|failure| format!("floor {floor}: {failure}"))?;
@@ -249,7 +270,7 @@ fn fixed_size(m: &mut Meter, size: usize) -> Result<(), String> {
 /// Verification): with `-Z unstable-options`, outside the set, it must exit 101 with nothing on
 /// stdout (so `checks`, whose first line prints, never ran) and only the argument's error on
 /// stderr; with `--list --format terse`, as nextest lists, it must print exactly `<name>: test`,
-/// nothing on stderr, and exit 0.
+/// nothing on stderr, and exit 0, and with `--ignored` added, print nothing and exit 0.
 fn self_check() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let run = |args: &[&str]| {
@@ -274,17 +295,22 @@ fn self_check() -> Result<(), String> {
         ));
     }
 
-    let listed = run(&["--list", "--format", "terse"])?;
-    if !listed.status.success()
-        || listed.stdout != format!("{NAME}: test\n").as_bytes()
-        || !listed.stderr.is_empty()
-    {
-        return Err(format!(
-            "--list --format terse: {}, stdout {:?}, stderr {:?}",
-            listed.status,
-            String::from_utf8_lossy(&listed.stdout),
-            String::from_utf8_lossy(&listed.stderr)
-        ));
+    // nextest's two listings: the test, and no ignored test.
+    let listing = format!("{NAME}: test\n");
+    for (args, want) in [
+        (&["--list", "--format", "terse"][..], listing.as_str()),
+        (&["--list", "--format", "terse", "--ignored"][..], ""),
+    ] {
+        let listed = run(args)?;
+        if !listed.status.success() || listed.stdout != want.as_bytes() || !listed.stderr.is_empty()
+        {
+            return Err(format!(
+                "{args:?}: {}, stdout {:?}, stderr {:?}",
+                listed.status,
+                String::from_utf8_lossy(&listed.stdout),
+                String::from_utf8_lossy(&listed.stderr)
+            ));
+        }
     }
     Ok(())
 }

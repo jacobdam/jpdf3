@@ -154,7 +154,8 @@ once, only when asked for.
   sizes seen under libtest (6 706, 10 645, 10 725). After its last read, the binary runs itself
   twice as a child: with `-Z unstable-options` it must exit 101 with nothing on stdout and only
   the argument's error on stderr, and with `--list --format terse` print exactly the line above
-  and exit 0 with nothing on stderr. The checks print `running 1 test` before their first read,
+  and exit 0 with nothing on stderr, and with `--ignored` added print nothing and exit 0. Its
+  output goes through writes that can fail: a closed stdout makes it exit 1, not panic. The checks print `running 1 test` before their first read,
   so the `-Z` child's empty stdout shows that `main` refused the argument before any check. The
   children run with `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that
   ran the checks first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the argument reader,
