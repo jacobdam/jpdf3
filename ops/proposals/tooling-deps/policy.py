@@ -512,24 +512,34 @@ def check_supply_chain(root: Path, r: Report):
                 r.add(f"supply-chain/audits.toml: trust for {crate} must be criteria = \"safe-to-run\" only (CONSTITUTION 9)")
 
 
-# CONSTITUTION 8 and 9: the product is what a shipped artifact can contain, plus the tools
-# that read hostile input (downloaded archives, corpus PDFs, the downloaded Arlington model).
-# Every package these members reach through normal or build edges is product too.
-PRODUCT_SEEDS = ("crates/", "bindings/", "tools/corpus/", "tools/jpdf-cli/", "tools/arlington/")
+# CONSTITUTION 8 and 9: the product is what a shipped artifact can contain (the members under
+# PRODUCT_DIRS), plus the tools that read hostile input (downloaded archives, corpus PDFs, the
+# downloaded Arlington model), pinned by package name and directory: each must be a workspace
+# member under its directory, or the graph counts as unreadable (fail closed), so a rename or a
+# move can't turn one into tooling. Every package these members reach through normal or build
+# edges is product too.
+PRODUCT_DIRS = ("crates/", "bindings/")
+HOSTILE_TOOLS = {"jpdf-corpus": "tools/corpus/", "jpdf-cli": "tools/jpdf-cli/",
+                 "jpdf-arlington": "tools/arlington/"}
 VET_CRITERIA = {"safe-to-run", "safe-to-deploy"}  # each implies safe-to-run
 
 
 def product_reach(root: Path, meta: dict) -> set[str] | None:
-    """Package ids under the product rules: the members under PRODUCT_SEEDS and all they reach
-    through normal or build edges, never dev edges. None when the graph can't be read or has no
-    seed; callers then treat every package as product (fail closed)."""
+    """Package ids under the product rules: the members under PRODUCT_DIRS or a HOSTILE_TOOLS
+    directory, or named in HOSTILE_TOOLS, and all they reach through normal or build edges, never
+    dev edges. None when the graph can't be read, has no seed, or a HOSTILE_TOOLS package isn't a
+    member under its directory; callers then treat every package as product (fail closed)."""
     try:
         rootr = root.resolve()
         by_id = {p["id"]: p for p in meta["packages"]}
         nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-        seeds = [pid for pid in meta["workspace_members"]
-                 if Path(by_id[pid]["manifest_path"]).resolve().relative_to(rootr)
-                 .as_posix().startswith(PRODUCT_SEEDS)]
+        rel = {pid: Path(by_id[pid]["manifest_path"]).resolve().relative_to(rootr).as_posix()
+               for pid in meta["workspace_members"]}
+        dirs = PRODUCT_DIRS + tuple(HOSTILE_TOOLS.values())
+        for name, d in HOSTILE_TOOLS.items():
+            if not any(by_id[pid]["name"] == name and rel[pid] == d + "Cargo.toml" for pid in rel):
+                return None
+        seeds = [pid for pid in rel if rel[pid].startswith(dirs) or by_id[pid]["name"] in HOSTILE_TOOLS]
         seen, stack = set(seeds), list(seeds)
         while stack:
             for d in nodes[stack.pop()]["deps"]:
@@ -554,9 +564,10 @@ def check_vet_policy(root: Path, meta: dict, product: set[str] | None, r: Report
     cfg = root / "supply-chain/config.toml"
     if not cfg.exists():
         return  # check_supply_chain reports it
-    c = _toml(cfg, r)
-    if c is None:
-        return
+    try:
+        c = tomllib.loads(cfg.read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return  # check_supply_chain reports it
     pol = c.get("policy", {})
     if not isinstance(pol, dict):
         return r.add("supply-chain/config.toml: policy is not a table")

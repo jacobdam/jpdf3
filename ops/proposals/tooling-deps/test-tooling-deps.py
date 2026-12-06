@@ -85,7 +85,8 @@ def write(root: Path, rel: str, text) -> None:
 
 
 MEMBERS = {"crates/jpdf-engine": "jpdf-engine", "crates/jpdf-backends": "jpdf-backends",
-           "tools/corpus": "jpdf-corpus", "tools/jpdf-cli": "jpdf-cli", "tools/bench": "jpdf-bench",
+           "tools/corpus": "jpdf-corpus", "tools/jpdf-cli": "jpdf-cli", "tools/arlington": "jpdf-arlington",
+           "tools/bench": "jpdf-bench",
            "tools/fsio": "jpdf-fsio", "xtask": "xtask"}
 THIRD = {"miniz": False, "shared": False, "toolonly": True, "devonly": True, "builddep": True,
          "parserdep": True, "deep": True}
@@ -126,7 +127,7 @@ def main() -> int:
         meta = workspace(root, MEMBERS, THIRD, EDGES)
         got = mod.product_reach(root, meta)
         want = {"jpdf-engine", "jpdf-backends", "miniz", "shared", "builddep", "jpdf-corpus",
-                "parserdep", "jpdf-cli", "jpdf-fsio"}
+                "parserdep", "jpdf-cli", "jpdf-fsio", "jpdf-arlington"}
         check("product_reach: crates/ and hostile-input tools, normal and build edges, no dev edges", got == want, got)
         for name, broken in [
             ("no resolve", lambda m: m.pop("resolve")),
@@ -134,11 +135,28 @@ def main() -> int:
             ("a member outside the root", lambda m: m["packages"][0].update(manifest_path="/elsewhere/Cargo.toml")),
             ("no product member", lambda m: [p.update(manifest_path=str(root / "tools/bench/Cargo.toml")) for p in m["packages"] if p["source"] is None]),
             ("dep_kinds not a list", lambda m: m["resolve"]["nodes"][0]["deps"][0].update(dep_kinds=3)),
+            ("a hostile-input tool moved (R2.1)", lambda m: [p.update(manifest_path=str(root / "tools/fetch/Cargo.toml")) for p in m["packages"] if p["name"] == "jpdf-corpus"]),
+            ("a hostile-input tool renamed (R2.1)", lambda m: [p.update(name="jpdf-fetch") for p in m["packages"] if p["name"] == "jpdf-corpus"]),
+            ("a hostile-input tool removed (R2.1)", lambda m: m["workspace_members"].remove("jpdf-arlington")),
         ]:
             m = json.loads(json.dumps(meta))
             broken(m)
             got = mod.product_reach(root, m)
             check(f"product_reach fails closed: {name}", got is None, got)
+
+        # A symlinked seed directory resolves elsewhere (R2.1).
+        root3 = tmp / "ws3"
+        meta3 = workspace(root3, {**{k: v for k, v in MEMBERS.items() if k != "tools/corpus"}, "tools/fetch": "jpdf-corpus"}, THIRD, EDGES)
+        os.symlink("fetch", root3 / "tools/corpus")
+        for p in meta3["packages"]:
+            if p["name"] == "jpdf-corpus":
+                p["manifest_path"] = str(root3 / "tools/corpus/Cargo.toml")
+        got = mod.product_reach(root3, meta3)
+        check("product_reach fails closed: a hostile-input tool's directory is a symlink (R2.1)", got is None, got)
+        # A new member inside a seed directory is a seed too.
+        meta4 = workspace(tmp / "ws4", {**MEMBERS, "tools/corpus/sub": "sub"}, THIRD, {**EDGES, "sub": [("toolonly", None)]})
+        got = mod.product_reach(tmp / "ws4", meta4)
+        check("product_reach: a member under a hostile-input tool's directory is product", got is not None and {"sub", "toolonly", "deep"} <= got, got)
 
         # check_deps: rule 8 only for product reach
         write(root, "supply-chain/config.toml", CFG)
@@ -185,12 +203,28 @@ def main() -> int:
             ("dependency-criteria (R1.5)", '[policy.jpdf-bench]\ndependency-criteria = { toolonly = [] }\n', True),
             ("not a table", 'policy = 3\n', True),
             ("entry not a table", 'policy = { jpdf-bench = 3 }\n', True),
-            ("unreadable config.toml", '[policy\n', True),
         ]:
             v = pol(text)
             check(f"check_vet_policy: {name} {'refused' if bad else 'accepted'}", bool(v) == bad, v)
         v = pol('[policy.jpdf-bench]\ncriteria = "safe-to-run"\n', prod=None)
         check("check_vet_policy fails closed: no graph, every policy refused", bool(v), v)
+        write(root, "supply-chain/config.toml", CFG + '[policy.jpdf-bench]\ncriteria = "safe-to-run"\n')
+        bad_meta = json.loads(json.dumps(meta))
+        for p in bad_meta["packages"]:
+            p.pop("name")
+        r = mod.Report()
+        mod.check_vet_policy(root, bad_meta, product, r)
+        check("check_vet_policy fails closed: a package without a name, every policy refused (R2.2)", bool(r.v), r.v)
+        (root / "supply-chain/config.toml").unlink()
+        r = mod.Report()
+        mod.check_vet_policy(root, meta, product, r)
+        check("check_vet_policy: no config.toml, nothing reported here (check_supply_chain does) (R2.2)", r.v == [], r.v)
+        write(root, "supply-chain/config.toml", "[policy\n")
+        write(root, "supply-chain/audits.toml", "[audits]\n")
+        r = mod.Report()
+        mod.check_supply_chain(root, r)
+        mod.check_vet_policy(root, meta, product, r)
+        check("an unreadable config.toml is reported once across both checks (R2.3)", len([x for x in r.v if "unreadable" in x]) == 1, r.v)
 
         # check_supply_chain: audits.toml
         def aud(text) -> list[str]:

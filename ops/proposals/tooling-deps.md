@@ -95,7 +95,7 @@ The rest of this proposal is option A.
 `xtask` parses GitHub API output (issue and comment text, which CONSTITUTION 1 treats as hostile),
 which is where a JSON crate would help most. As drafted, `xtask` is tooling: it may depend on an
 `unsafe`-using crate (`serde_json`, say) and feed it that text. To put it under the product rule
-too, add `"xtask/"` to `PRODUCT_SEEDS` in the diff. Then the only tooling left is `tools/bench`,
+too, add `"xtask": "xtask/"` to `HOSTILE_TOOLS` in the diff. Then the only tooling left is `tools/bench`,
 `tools/jpdf-testgen` and dev-dependencies, and the proposal unlocks little beyond them.
 
 ## The change (option A)
@@ -114,9 +114,9 @@ own exception (rule 8).
 -8. **No `unsafe` anywhere in the dependency tree.** Exceptions: the crates listed in
 +8. **No `unsafe` in the product's dependency tree.** The product is the workspace members under
 +   `crates/` and `bindings/` and the tools that read hostile input (downloaded or corpus bytes;
-+   `PRODUCT_SEEDS` in `ops/judge/policy.py`), with everything they reach through normal or
++   `HOSTILE_TOOLS` in `ops/judge/policy.py`), with everything they reach through normal or
 +   build dependencies. Other test and build tools and dev-dependencies may depend on crates
-+   with `unsafe`; a tool that starts reading hostile input joins `PRODUCT_SEEDS` first.
++   with `unsafe`; a tool that starts reading hostile input joins `HOSTILE_TOOLS` first.
 +   Exceptions to the product rule: the crates listed in
     `ops/judge/unsafe-allowlist.txt`: RustCrypto cryptographic primitives and the RustCrypto
     trait, encoding and utility crates they depend on, plus `subtle` (dalek-cryptography), each
@@ -143,10 +143,15 @@ own exception (rule 8).
 ### 2. `ops/judge/policy.py` (`tooling-deps/policy.diff`)
 
 The diff applies to main's file at the time of writing (`git apply --check`). It adds:
-- `PRODUCT_SEEDS` and `product_reach`: the product's package ids from `cargo metadata
-  --all-features` (the resolve graph, normal and build edges only). It returns `None` when the
-  graph can't be read, a node is missing, a member is outside the root, or no member is a seed.
-  Callers then treat every package as product (fail closed).
+- `PRODUCT_DIRS`, `HOSTILE_TOOLS` and `product_reach`: the product's package ids from `cargo
+  metadata --all-features` (the resolve graph, normal and build edges only). `HOSTILE_TOOLS` pins
+  each hostile-input tool by package name and directory (`jpdf-corpus` at `tools/corpus/`, and so
+  on). A member is a seed when it's under a product or hostile-tool directory or has a
+  hostile-tool name. `product_reach` returns `None` when the graph can't be read, a node is
+  missing, a member is outside the root, no member is a seed, or a `HOSTILE_TOOLS` package isn't
+  a member at its directory (moved, renamed, removed, or behind a symlink, since paths are
+  resolved). An unprotected PR therefore can't turn a hostile-input tool into tooling by moving or
+  renaming it. Callers treat every package as product on `None` (fail closed).
 - `check_deps`: the `unsafe` finding only for packages in product reach (all of them when
   `None`). An unscannable file is still reported for every package.
 - `check_vet_policy`, run from `check_deps` on the same graph: a cargo vet `policy` entry
@@ -162,7 +167,7 @@ The diff applies to main's file at the time of writing (`git apply --check`). It
   `wildcard-audits` and `criteria` must be empty, any other unknown key is refused, and every
   `trusted` entry must be a table with `criteria = "safe-to-run"` (or `["safe-to-run"]`).
 - `check_supply_chain` no longer reads `crates/*/Cargo.toml`: the policy check moved to the
-  graph.
+  graph. An unreadable `config.toml` is reported once, by `check_supply_chain`.
 
 `check_vet_policy` runs only with `--deps`, as `check_deps` does. CI runs the judge's policy
 step with `--deps` on every PR (`.github/workflows/ci.yml`).
@@ -184,18 +189,20 @@ anything but tooling members.
 
 ### 4. Tests (`tooling-deps/test-tooling-deps.py`)
 
-43 cases, run by hand with Python 3.14: every case passes against `tooling-deps/policy.py`. Against
+50 cases, run by hand with Python 3.14: every case passes against `tooling-deps/policy.py`. Against
 main's `ops/judge/policy.py` the test fails at once on purpose (no `product_reach`). They cover:
 - `product_reach`: a product member's normal, build and transitive deps, a hostile-input tool's
   deps and a `tools/` member the product reaches are product; a tool's deps and dev-deps aren't.
-  Each fail-closed branch returns `None`: no `resolve`, a dep with no node, a member outside the
-  root, no seed member, and `dep_kinds` of the wrong type.
+  A member inside a hostile-tool directory is a seed. Each fail-closed branch returns `None`: no
+  `resolve`, a dep with no node, a member outside the root, no seed member, `dep_kinds` of the
+  wrong type, and a hostile-input tool moved, renamed, removed or reached through a symlink.
 - `check_deps`: the keyword flagged in product deps only; every dep flagged without a graph; an
   unscannable file reported for a tooling-only dep.
-- `check_vet_policy`: 16 entries accepted or refused, among them the three forms of R1.1
+- `check_vet_policy`: 15 entries accepted or refused, among them the three forms of R1.1
   (versioned key, a third-party crate in the product, a `tools/` member the product reaches),
-  R1.5's weakened criteria, a non-table policy or entry, an unreadable file, and every entry
-  refused without a graph.
+  R1.5's weakened criteria and a non-table policy or entry. Every entry is refused without a
+  graph or when a package has no name; a missing `config.toml` is left to `check_supply_chain`;
+  an unreadable one is reported once across both checks.
 - `check_supply_chain`: 14 `audits.toml` forms (trust accepted at `safe-to-run` only; own audits,
   inline audits, wildcard audits, own criteria, unknown keys, `trusted = 1`, a non-table trust
   entry, an unreadable file refused), exemptions refused, an unreadable `config.toml` reported,
@@ -235,10 +242,13 @@ patched judge passes `--deps` on today's tree.
 - Whether the product itself should use trusted-publisher entries at `safe-to-deploy`. The
   product's own-implementation choice (ADR 0016) is deliberate, and this proposal leaves it as
   it is.
-- Derived data: a tool outside `PRODUCT_SEEDS` that receives values derived from hostile input
+- Derived data: a tool outside `HOSTILE_TOOLS` that receives values derived from hostile input
   (for example, a report `jpdf-cli` wrote) is tooling. The judge can't see data flow. A tool
-  that reads hostile bytes itself joins `PRODUCT_SEEDS` through an owner-signed change, and
+  that reads hostile bytes itself joins `HOSTILE_TOOLS` through an owner-signed change, and
   reviewers check that a PR making a tooling member read downloaded or corpus bytes moves it.
+  The same review covers a PR that moves hostile-input code out of a pinned tool into a tooling
+  member (say, a decoy `jpdf-corpus` left at `tools/corpus/` while the real code moves): the
+  judge sees packages, not where code goes.
 
 ## Risk if not applied
 
