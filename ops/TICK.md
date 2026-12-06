@@ -41,7 +41,8 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
     window (ops/tick/design-technical.md step 5), a `docs/PRODUCT.md` PR waiting for the owner
     (ops/tick/design-product.md step 6: v1's approval, or a later change's 24-hour window). A
     milestone close notice (ops/tick/planner.md step 4) carries it from its filing until the
-    session that tags the milestone, or stops its close, closes the notice.
+    owner closes the milestone and the notice (owner ruling on #840, #859), or a Planner stops
+    the close and closes the notice.
   - Remove it once the owner's part is done (a merge on main applying it, owner-signed for a
     protected path, or the owner comment it waited for), or, for a design ADR PR, once its window
     has passed with no `/hold` or the owner's `/approve` on it stands

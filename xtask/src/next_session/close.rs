@@ -1,33 +1,27 @@
 //! Step 8's close term (#526, part 2 of 3 of #508; ops/tick/planner.md step 4;
 //! specs/tooling/next-session.md, step 8). When the current milestone has no open issue, the
-//! milestone close runs in stages, each a Planner session: the pre-close checklist (which may
-//! start a nightly and stop until it finishes), the owner close notice once the checklist's PR
-//! merges, and the close once the notice's 24-hour window ends or the owner's `/approve`
-//! counts. Before this term, step 8 ran at most once a day and step 11 only when nothing else
-//! applied, so a stage waited for the next day's Planner (on 2026-11-28 about 13.5 h with M0
-//! empty).
+//! sessions' part of its close runs in stages, each a Planner session: the pre-close checklist
+//! (which may start a nightly and stop until it finishes), then the owner close notice once
+//! the checklist's PR merges. The close itself (the `mN` tag, closing the GitHub milestone) is
+//! the owner's (owner ruling on #840, #859): while the notice is open it is the owner's turn,
+//! and only an issue of the milestone closed since the notice was filed (work no checklist
+//! judged) makes the Planner due, to re-check and stop the close. Before this term, step 8 ran
+//! at most once a day and step 11 only when nothing else applied, so a stage waited for the
+//! next day's Planner (on 2026-11-28 about 13.5 h with M0 empty).
 //!
 //! The term is bounded by *events*: each event that can move a stage (an issue of the
-//! milestone closed, a nightly finished, `docs/milestones/<m>.md` changed on main, the
-//! notice's window ended, an `/approve` given) makes the Planner due until a Planner record
-//! *covers* it: a `- Session: planner…` record whose journal file's minute starts after the
-//! event (the start of its day when the name has no valid `HHMM-`). A Planner that starts in
-//! the event's own minute may have read the state before it, so it covers nothing then. Each
-//! event costs at most two Planner runs (the second when the first started in its minute), and
-//! a stage the Planner can't move (a hold, a window still open) picks nothing.
+//! milestone closed, a nightly finished, `docs/milestones/<m>.md` changed on main; with a
+//! notice, an issue of the milestone closed at or after its creation) makes the Planner due
+//! until a Planner record *covers* it: a `- Session: planner…` record whose journal file's
+//! minute starts after the event (the start of its day when the name has no valid `HHMM-`). A
+//! Planner that starts in the event's own minute may have read the state before it, so it
+//! covers nothing then. Each event costs at most two Planner runs (the second when the first
+//! started in its minute).
 
 use super::{
-    Commit, Issue, OWNER, field, iso, list, number, parse_list, record_minute, tagged, text,
-    valid_floor,
+    Commit, Issue, field, iso, list, number, parse_list, record_minute, tagged, text, valid_floor,
 };
 use jpdf_testgen::json::Value;
-
-/// The notice's window (ops/tick/planner.md step 4), in seconds.
-const NOTICE_WINDOW: i64 = 86_400;
-/// Milestones that close only on the owner's `/approve` (ops/tick/planner.md step 4: M4, the owner
-/// preview, PLAN §8). A milestone the owner adds by a comment is not read here: its window's
-/// end picks one Planner run, which reads the comment and leaves the notice (Limits).
-const APPROVAL_ONLY: [&str; 1] = ["M4"];
 
 /// The title of the owner close notice for milestone `m` (ops/tick/planner.md step 4).
 fn notice_title(m: &str) -> String {
@@ -102,68 +96,16 @@ pub(super) fn nightlies(text_: &str) -> Result<Vec<(u64, i64)>, String> {
     Ok(out)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Cmd {
-    Approve,
-    Hold,
-    Release,
-}
-
-/// An owner command (ops/tick/planner.md step 4): a body starting with `/approve`, `/hold` or `/release`
-/// in any ASCII case, then ASCII whitespace or the end. Such a body is never tagged.
-fn command(body: &str) -> Option<Cmd> {
-    let lower = body.to_ascii_lowercase();
-    [
-        ("/approve", Cmd::Approve),
-        ("/hold", Cmd::Hold),
-        ("/release", Cmd::Release),
-    ]
-    .into_iter()
-    .find(|(word, _)| {
-        lower
-            .strip_prefix(word)
-            .is_some_and(|rest| rest.chars().next().is_none_or(|c| c.is_ascii_whitespace()))
-    })
-    .map(|(_, c)| c)
-}
-
-/// An owner command on an issue: `(issue, createdAt, command)`.
-type Command = (u64, i64, Cmd);
-/// An issue of `owner-open.json`: its number, and whether its comment list may be cut off.
-type OwnerIssue = (u64, bool);
-
-/// The comments `gh issue list --json comments` returns per issue: the first (oldest) 100
-/// (its GraphQL query reads `comments(first: 100)`). An entry with this many may have more.
-const COMMENT_PAGE: usize = 100;
-
-/// The issues of `owner-open.json` (the shared account's open issues, `--author jacobdam`,
-/// which hold the agent's notices) and the owner commands on each: each issue number with
-/// whether its comment list may be cut off (`COMMENT_PAGE` or more listed), and
-/// `(issue, createdAt, command)` in list order. Each command comment by `jacobdam`, on any
-/// issue, needs a valid `createdAt`; other comments need none.
-fn commands(text_: &str) -> Result<(Vec<OwnerIssue>, Vec<Command>), String> {
+/// The issue numbers of `owner-open.json` (the shared account's open issues, `--author
+/// jacobdam`, which hold the agent's notices; #774). Comments are not read here: the close
+/// term reads no owner command since the owner closes the milestone (#859).
+fn owners(text_: &str) -> Result<Vec<u64>, String> {
     let what = "owner-open.json";
     let v = parse_list(text_, what)?;
-    let mut nums = Vec::new();
-    let mut out = Vec::new();
-    for i in list(&v, what)? {
-        let n = number(i, "number", what)?;
-        let comments = list(field(i, "comments", what)?, what)?;
-        nums.push((n, comments.len() >= COMMENT_PAGE));
-        for c in comments {
-            let login = match field(c, "author", what)? {
-                Value::Null => None,
-                a => Some(text(a, "login", what)?),
-            };
-            if login != Some(OWNER) {
-                continue;
-            }
-            if let Some(cmd) = command(text(c, "body", what)?) {
-                out.push((n, time_of(c, "createdAt", what)?, cmd));
-            }
-        }
-    }
-    Ok((nums, out))
+    list(&v, what)?
+        .iter()
+        .map(|i| number(i, "number", what))
+        .collect()
 }
 
 /// The instant before which a Planner record covers an event: the start of the minute in its
@@ -187,14 +129,13 @@ pub(super) struct Inputs<'a> {
     pub(super) log: &'a [Commit],
     pub(super) owner_open: &'a str,
     pub(super) records: &'a [(&'a str, i64, &'a str)],
-    pub(super) now: i64,
 }
 
 /// Step 8's close term: `Some((reason, notice))` when the Planner is due for a stage of the
-/// milestone close, with the notice's number when there is one; `None` otherwise. Owner
-/// commands are parsed whatever is picked.
+/// milestone close, with the notice's number when there is one; `None` otherwise.
+/// `owner-open.json` is parsed whatever is picked.
 pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, String> {
-    let (owners, cmds) = commands(inp.owner_open)?;
+    let owners = owners(inp.owner_open)?;
     let m = inp.milestone;
     if inp.issues.iter().any(|i| i.milestone.as_deref() == Some(m)) {
         return Ok(None);
@@ -204,73 +145,51 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
     // can file one with this title and a tagged body. Only an issue `owner-open.json` lists
     // (`--author jacobdam`) counts; any other is data (CONSTITUTION 1) and is passed over,
     // whatever its number. The lowest-numbered owner-account notice decides.
-    let notice = inp.issues.iter().find(|i| {
-        i.title == title && tagged(&i.body) && owners.iter().any(|(n, _)| *n == i.number)
-    });
-    // A notice whose comment list may be cut off (S1.1, PR #785): a `/hold` past the first
-    // 100 comments isn't read, and anyone can comment on a public issue to push it there. It
-    // has no event, as under a standing `/hold` (fail closed; Limits).
-    let cut_off = notice.is_some_and(|n| owners.iter().any(|(m, cut)| *m == n.number && *cut));
-    // The notice's `createdAt` is checked whether or not it is cut off (S2.1, PR #785).
+    let notice = inp
+        .issues
+        .iter()
+        .find(|i| i.title == title && tagged(&i.body) && owners.contains(&i.number));
     let created = match notice {
         Some(n) => Some(
             secs(&n.created).ok_or_else(|| format!("issues.json: createdAt {:?}", n.created))?,
         ),
         None => None,
     };
+    // An issue of the milestone closed (at or after `since`, when given).
+    let closed_events = |since: Option<i64>| {
+        inp.closes
+            .iter()
+            .filter_map(|(n, mm, at)| match (at, mm.as_deref() == Some(m)) {
+                (Some(at), true) if since.is_none_or(|s| *at >= s) => {
+                    Some((*at, format!("#{n} closed at {}", iso(*at))))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The newest; on a tie, the first listed.
+    let newest = |events: Vec<(i64, String)>| {
+        events
+            .into_iter()
+            .reduce(|a, b| if b.0 > a.0 { b } else { a })
+    };
     let event: Option<(i64, String)> = match (notice, created) {
-        (Some(_), _) if cut_off => None,
-        (Some(n), Some(created)) => {
-            // Newest last: by time, a tie keeps list order (the later wins).
-            let mut own: Vec<(i64, Cmd)> = cmds
-                .iter()
-                .filter(|(i, _, _)| *i == n.number)
-                .map(|(_, t, c)| (*t, *c))
-                .collect();
-            own.sort_by_key(|(t, _)| *t);
-            let held = own
-                .iter()
-                .rev()
-                .find(|(_, c)| *c != Cmd::Approve)
-                .is_some_and(|(_, c)| *c == Cmd::Hold);
-            let start = own
-                .iter()
-                .filter(|(_, c)| *c == Cmd::Release)
-                .map(|(t, _)| *t)
-                .fold(created, i64::max);
-            match own.last() {
-                Some((t, Cmd::Approve)) if !held => Some((
-                    *t,
-                    format!(
-                        "the owner's /approve of {} on close notice #{} counts",
-                        iso(*t),
-                        n.number
-                    ),
-                )),
-                _ if held || APPROVAL_ONLY.contains(&m) => None,
-                _ => start
-                    .checked_add(NOTICE_WINDOW)
-                    .filter(|end| inp.now >= *end)
-                    .map(|end| {
-                        (
-                            end,
-                            format!(
-                                "the 24-hour window of close notice #{} ended at {}",
-                                n.number,
-                                iso(end)
-                            ),
-                        )
-                    }),
-            }
-        }
+        // The owner's turn (#859): only work no checklist judged moves a stage, the Planner's
+        // re-check, which stops the close (ops/tick/planner.md step 4). The session that files
+        // the notice re-checks once more after filing it, which judges every close before the
+        // notice's `createdAt`; a close in that second counts too (the safe side).
+        (Some(n), Some(created)) => newest(closed_events(Some(created))).map(|(at, why)| {
+            (
+                at,
+                format!(
+                    "the current milestone {m} has no open issue, and {why}, after close notice #{} was filed",
+                    n.number
+                ),
+            )
+        }),
         _ => {
             let doc = format!("docs/milestones/{}.md", m.to_ascii_lowercase());
-            let mut events: Vec<(i64, String)> = Vec::new();
-            for (n, mm, at) in inp.closes {
-                if let (Some(at), true) = (at, mm.as_deref() == Some(m)) {
-                    events.push((*at, format!("#{n} closed at {}", iso(*at))));
-                }
-            }
+            let mut events = closed_events(None);
             for (id, at) in inp.nightlies {
                 events.push((*at, format!("nightly run {id} finished at {}", iso(*at))));
             }
@@ -288,16 +207,13 @@ pub(super) fn due(inp: &Inputs<'_>) -> Result<Option<(String, Option<u64>)>, Str
                     ),
                 ));
             }
-            // The newest; on a tie, the first listed (an issue before a run before the file).
-            events
-                .into_iter()
-                .reduce(|a, b| if b.0 > a.0 { b } else { a })
-                .map(|(at, why)| {
-                    (
-                        at,
-                        format!("the current milestone {m} has no open issue and no close notice, and {why}"),
-                    )
-                })
+            // An issue before a run before the file on a tie.
+            newest(events).map(|(at, why)| {
+                (
+                    at,
+                    format!("the current milestone {m} has no open issue and no close notice, and {why}"),
+                )
+            })
         }
     };
     let Some((at, why)) = event else {
@@ -333,20 +249,17 @@ mod tests {
         }
     }
 
+    /// #859: `owners` reads only each entry's number, never its comments.
     #[test]
-    fn owner_commands() {
-        for (body, want) in [
-            ("/approve", Some(Cmd::Approve)),
-            ("/APPROVE now", Some(Cmd::Approve)),
-            ("/hold\nwait", Some(Cmd::Hold)),
-            ("/Release", Some(Cmd::Release)),
-            ("/approved", None),
-            ("/holds", None),
-            (" /hold", None),
-            ("🤖 jpdf-agent /hold", None),
-            ("please /approve", None),
-        ] {
-            assert!(command(body) == want, "{body:?}");
+    fn owners_reads_only_the_numbers() {
+        assert_eq!(
+            owners(r#"[{"number":900,"comments":[]},{"number":7,"comments":[{"x":1}]}]"#),
+            Ok(vec![900, 7])
+        );
+        assert_eq!(owners(r#"[{"number":900,"comments":"x"}]"#), Ok(vec![900]));
+        assert_eq!(owners("[]"), Ok(vec![]));
+        for bad in [r#"[{"comments":[]}]"#, r#"[{"number":"900"}]"#, "{}", "x"] {
+            assert!(owners(bad).is_err(), "{bad}");
         }
     }
 

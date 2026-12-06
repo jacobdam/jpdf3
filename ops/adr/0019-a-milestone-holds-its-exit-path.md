@@ -10,6 +10,8 @@ owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7; ops/TI
 Amended by ADR 0027 (#800): clause 1's term 2 and term 5 are gone (both go to `Ops` with `ops-
 tier:1`), term 6 is only an audit's or a retro's ask, and clause 4's overlap pull and term-2
 pull are gone.
+Amended by #859 (owner ruling on #840): the owner closes a milestone, so clause 5's issue is
+filed by the first Planner run that finds no listed `M<n>` open (ops/tick/planner.md step 4).
 
 ## The problem class
 A milestone closes only when its backlog is empty (ops/TICK.md §9 step 4). M0's exit (PLAN.md

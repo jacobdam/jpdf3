@@ -9228,7 +9228,8 @@ fn step8_close_term_a_nightly_finished_or_the_record_merged() {
     assert_eq!(close_pick(&[doc("docs/milestones/M0.md")]), "idle");
 }
 
-/// A tagged close notice #900 for `m`, created at `at`, with these owner-open comments.
+/// A tagged close notice #900 for `m`, created at `at`, listed in owner-open.json with these
+/// comments.
 fn notice(m: &str, at: &str, comments: &[String]) -> [(&'static str, Option<String>); 2] {
     [
         set(
@@ -9257,48 +9258,88 @@ fn notice(m: &str, at: &str, comments: &[String]) -> [(&'static str, Option<Stri
     ]
 }
 
+/// #859 (owner ruling on #840): the owner closes the milestone. With the notice open, its age,
+/// the owner's comments on it, a nightly and the milestone's record make nothing due; only an
+/// issue of the milestone closed at or after the notice's creation does (the Planner's
+/// re-check, ops/tick/planner.md step 4).
 #[test]
-fn step8_close_term_the_notice_window() {
+fn step8_close_term_with_a_notice_the_owner_closes() {
     let n = |at: &str, c: &[String]| close_pick(&notice("M0", at, c));
-    // The window ends 24 h after the notice: at exactly now it has ended.
-    assert_eq!(n("2026-11-23T06:00:00Z", &[]), "planner due");
-    assert_eq!(n("2026-11-23T06:00:01Z", &[]), "idle");
-    // Ended before the newest record's minute: covered.
-    assert_eq!(n("2026-11-23T04:59:30Z", &[]), "idle");
-    // A `/release` restarts it; a standing `/hold` stops it.
+    // Before #859 these were due: a window ended after the record, an `/approve`.
+    assert_eq!(n("2026-11-23T05:30:00Z", &[]), "idle");
+    assert_eq!(n("2026-11-23T06:00:00Z", &[]), "idle");
     let c = |body: &str, at: &str| cmd("jacobdam", body, at);
     assert_eq!(
         n(
-            "2026-11-22T00:00:00Z",
-            &[
-                c("/hold", "2026-11-22T01:00:00Z"),
-                c("/release", "2026-11-23T06:30:00Z")
-            ]
+            "2026-11-24T01:00:00Z",
+            &[c("/approve", "2026-11-24T05:30:00Z")]
         ),
         "idle"
     );
+    let with = |created: &str, extra: (&'static str, Option<String>)| {
+        let [i, o] = notice("M0", created, &[]);
+        close_pick(&[i, o, extra])
+    };
+    // An issue of M0 closed in the notice's own second, and after it: due.
+    let created = "2026-11-24T05:30:00Z";
     assert_eq!(
-        n(
-            "2026-11-22T00:00:00Z",
-            &[
-                c("/hold", "2026-11-22T01:00:00Z"),
-                c("/release", "2026-11-23T05:30:00Z")
-            ]
-        ),
+        with(created, closed_301("M0", "2026-11-24T05:30:00Z")),
         "planner due"
     );
     assert_eq!(
-        n(
-            "2026-11-22T00:00:00Z",
-            &[c("/hold", "2026-11-22T01:00:00Z")]
+        with(created, closed_301("M0", "2026-11-24T05:40:00Z")),
+        "planner due"
+    );
+    // Near misses: one second before the notice (the re-check after filing judged it), in M1,
+    // still open, and after the notice but covered by the record.
+    assert_eq!(
+        with(created, closed_301("M0", "2026-11-24T05:29:59Z")),
+        "idle"
+    );
+    assert_eq!(
+        with(created, closed_301("M1", "2026-11-24T05:40:00Z")),
+        "idle"
+    );
+    assert_eq!(
+        with(
+            created,
+            set(
+                "all-issues.json",
+                r#"[{"number":301,"milestone":{"title":"M0"},"labels":[],"closedAt":null}]"#
+                    .to_owned()
+            )
         ),
         "idle"
     );
-    // Not the notice: untagged, or for another milestone (then the no-notice events, none),
-    // though as the notice its window would have ended after the record (the tagged M0 one
-    // created then is due).
-    assert_eq!(n("2026-11-23T05:30:00Z", &[]), "planner due");
-    let mut untagged = notice("M0", "2026-11-23T05:30:00Z", &[]);
+    assert_eq!(
+        with(
+            "2026-11-24T04:00:00Z",
+            closed_301("M0", "2026-11-24T04:30:00Z")
+        ),
+        "idle"
+    );
+    // The no-notice events are not read with a notice: a nightly and the milestone's record
+    // after the record's minute (each due without a notice, below).
+    let run = set(
+        "runs.json",
+        format!(
+            "[{}]",
+            nightly(30, "completed", "schedule", "2026-11-24T05:40:00Z")
+        ),
+    );
+    let doc = log_with(&[commit(
+        106,
+        NOW - 20 * 60,
+        "Planner (#5)",
+        &[("A", "docs/milestones/m0.md")],
+    )]);
+    for e in [run.clone(), doc.clone()] {
+        assert_eq!(with(created, e.clone()), "idle");
+        assert_eq!(close_pick(&[e]), "planner due");
+    }
+    // Not the notice: untagged, or for another milestone; then the no-notice events apply and
+    // the close one second before it is due.
+    let mut untagged = notice("M0", created, &[]);
     untagged[0] = set(
         "issues.json",
         format!(
@@ -9311,14 +9352,112 @@ fn step8_close_term_the_notice_window() {
                     "ready",
                     "null"
                 ),
-                r#""2026-11-23T05:30:00Z""#
+                &format!("{created:?}")
             )
         ),
     );
-    assert_eq!(close_pick(&untagged), "idle");
+    let [i, o] = untagged;
     assert_eq!(
-        close_pick(&notice("M1", "2026-11-23T05:30:00Z", &[])),
+        close_pick(&[i, o, closed_301("M0", "2026-11-24T05:29:59Z")]),
+        "planner due"
+    );
+    let [i, o] = notice("M1", created, &[]);
+    assert_eq!(
+        close_pick(&[i, o, closed_301("M0", "2026-11-24T05:29:59Z")]),
+        "planner due"
+    );
+}
+
+/// Notice #900 for M0 created at 05:30, `all-issues.json` with these `(number, milestone,
+/// closedAt)`, and base_records() plus these Planner records.
+fn with_notice(closes: &[(u64, &str, &str)], recs: &[&str]) -> Changes {
+    with_notice_at("2026-11-24T05:30:00Z", closes, recs)
+}
+
+/// with_notice(), the notice created at `created`.
+fn with_notice_at(created: &str, closes: &[(u64, &str, &str)], recs: &[&str]) -> Changes {
+    let [i, o] = notice("M0", created, &[]);
+    let e = |(n, m, at): &(u64, &str, &str)| {
+        format!(r#"{{"number":{n},"milestone":{m},"labels":[],"closedAt":{at:?}}}"#)
+    };
+    let es: Vec<String> = closes.iter().map(e).collect();
+    let rs: Vec<(&str, &str)> = recs.iter().map(|p| (*p, "- Session: planner")).collect();
+    let r = set("records.txt", format!("{}{}", base_records(), records(&rs)));
+    let a = set("all-issues.json", format!("[{}]", es.join(",")));
+    vec![i, o, a, r]
+}
+
+const IN_M0: &str = r#"{"title":"M0"}"#;
+
+/// #859: with the notice open, a close after it is covered only by a Planner record whose
+/// minute starts after the close (one in its own minute may have read the state before it).
+#[test]
+fn step8_close_term_with_a_notice_the_records_minute() {
+    let at = |t: &str, rec: &str| close_pick(&with_notice(&[(301, IN_M0, t)], &[rec]));
+    let day = "ops/journal/2026-11-24/";
+    assert_eq!(
+        at("2026-11-24T05:40:30Z", &format!("{day}0540-p.md")),
+        "planner due"
+    );
+    assert_eq!(
+        at("2026-11-24T05:40:30Z", &format!("{day}0541-p.md")),
         "idle"
+    );
+}
+
+/// #859: with the notice open, a Planner record whose name has no valid `HHMM-` starts at its
+/// day's start: it covers no close of its day, and covers one the day before. With a notice
+/// created at 23:00 the day before, a close at 23:55 or 23:59:59 is after the notice and after
+/// base_records()'s 23:50 Planner, so only the undated record covers it; a close at 00:00:00
+/// of its day is not covered.
+#[test]
+fn step8_close_term_with_a_notice_an_undated_record() {
+    let undated = ["ops/journal/2026-11-24/planner.md"];
+    let at =
+        |created: &str, t: &str| close_pick(&with_notice_at(created, &[(301, IN_M0, t)], &undated));
+    let (late, early) = ("2026-11-24T05:30:00Z", "2026-11-23T23:00:00Z");
+    assert_eq!(at(late, "2026-11-24T05:40:30Z"), "planner due");
+    assert_eq!(at(early, "2026-11-23T23:55:00Z"), "idle");
+    assert_eq!(at(early, "2026-11-23T23:59:59Z"), "idle");
+    assert_eq!(at(early, "2026-11-24T00:00:00Z"), "planner due");
+    // Without the undated record, the 23:55 close is due.
+    let none = with_notice_at(early, &[(301, IN_M0, "2026-11-23T23:55:00Z")], &[]);
+    assert_eq!(close_pick(&none), "planner due");
+}
+
+/// #859: with the notice open, the reason names the newest close after it, in either order of
+/// the inputs; a close before it alone makes nothing due, and one in its second is due.
+#[test]
+fn step8_close_term_with_a_notice_the_newest_close_is_named() {
+    let (a, b) = (
+        (301, IN_M0, "2026-11-24T05:35:00Z"),
+        (302, IN_M0, "2026-11-24T05:45:00Z"),
+    );
+    for cs in [[a, b], [b, a]] {
+        let o = close_out(&with_notice(&cs, &[]));
+        assert!(
+            o.contains("and #302 closed at 2026-11-24T05:45:00Z, after close notice #900"),
+            "{o}"
+        );
+        assert!(!o.contains("#301"), "{o}");
+    }
+    // A 05:00 Planner record keeps the day's first Planner (step 11) off and starts before
+    // both closes, so it covers neither.
+    let rec = ["ops/journal/2026-11-24/0500-p.md"];
+    let before = with_notice(&[(303, IN_M0, "2026-11-24T05:20:00Z")], &rec);
+    assert_eq!(close_pick(&before), "idle");
+    let after = with_notice(&[(303, IN_M0, "2026-11-24T05:30:00Z")], &rec);
+    assert_eq!(close_pick(&after), "planner due");
+}
+
+/// #859: with the notice open, an issue with no milestone closed after it makes nothing due.
+#[test]
+fn step8_close_term_with_a_notice_a_close_without_milestone() {
+    let (t, rec) = ("2026-11-24T05:40:00Z", ["ops/journal/2026-11-24/0500-p.md"]);
+    assert_eq!(close_pick(&with_notice(&[(301, "null", t)], &rec)), "idle");
+    assert_eq!(
+        close_pick(&with_notice(&[(301, IN_M0, t)], &rec)),
+        "planner due"
     );
 }
 
@@ -9385,94 +9524,77 @@ fn step8_close_term_the_newest_event_decides() {
 }
 
 #[test]
-fn step8_close_term_the_owners_approve() {
-    let c = |body: &str, at: &str| cmd("jacobdam", body, at);
-    let n = |cm: &[String]| close_pick(&notice("M0", "2026-11-24T01:00:00Z", cm));
-    assert_eq!(n(&[]), "idle");
-    assert_eq!(n(&[c("/approve", "2026-11-24T05:30:00Z")]), "planner due");
-    assert_eq!(
-        n(&[c("/APPROVE ok", "2026-11-24T05:30:00Z")]),
-        "planner due"
-    );
-    // Near misses: covered by the record, ended by a later `/hold`, under a standing `/hold`,
-    // not the owner, not a command.
-    assert_eq!(n(&[c("/approve", "2026-11-24T04:30:00Z")]), "idle");
-    assert_eq!(
-        n(&[
-            c("/approve", "2026-11-24T05:30:00Z"),
-            c("/hold", "2026-11-24T05:40:00Z")
-        ]),
-        "idle"
-    );
-    assert_eq!(
-        n(&[
-            c("/hold", "2026-11-24T05:20:00Z"),
-            c("/approve", "2026-11-24T05:30:00Z")
-        ]),
-        "idle"
-    );
-    assert_eq!(
-        n(&[cmd("someone", "/approve", "2026-11-24T05:30:00Z")]),
-        "idle"
-    );
-    assert_eq!(n(&[c("/approved", "2026-11-24T05:30:00Z")]), "idle");
-    // A `/release` after it ends the approval and restarts the window (still open).
-    assert_eq!(
-        n(&[
-            c("/approve", "2026-11-24T05:30:00Z"),
-            c("/release", "2026-11-24T05:40:00Z")
-        ]),
-        "idle"
-    );
-}
-
-#[test]
-fn step8_close_term_m4_closes_only_on_approve() {
-    let m4 = set(
-        "milestones.json",
-        r#"[{"title":"M4","number":5}]"#.to_owned(),
-    );
-    let queue = set("queue.md", "Milestone: M4\n".to_owned());
-    let with = |cm: &[String]| {
-        let [i, o] = notice("M4", "2026-11-23T05:30:00Z", cm);
-        close_pick(&[i, o, m4.clone(), queue.clone()])
-    };
-    assert_eq!(with(&[]), "idle");
-    assert_eq!(
-        with(&[cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z")]),
-        "planner due"
-    );
-    // The same notice for M5, its window ended after the record: due (the rule is M4's).
-    let m5 = |cm: &[String]| {
-        let [i, o] = notice("M5", "2026-11-23T05:30:00Z", cm);
-        close_pick(&[
-            i,
-            o,
-            set(
-                "milestones.json",
-                r#"[{"title":"M5","number":6}]"#.to_owned(),
-            ),
-            set("queue.md", "Milestone: M5\n".to_owned()),
-        ])
-    };
-    assert_eq!(m5(&[]), "planner due");
-}
-
-#[test]
 fn step8_close_term_inputs_malformed_exit_1() {
+    let [notice_bad, notice_owner] = notice("M0", "2026-11-23T25:30:00Z", &[]);
+    let base_with = |extra: &[(&'static str, Option<String>)]| {
+        let mut all = vec![
+            set("issues.json", "[]".to_owned()),
+            set(
+                "records.txt",
+                format!(
+                    "{}{}",
+                    base_records(),
+                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+                ),
+            ),
+        ];
+        for (name, text) in extra {
+            all.retain(|(n, _)| n != name);
+            all.push((name, text.clone()));
+        }
+        run_with(&all).unwrap().status.code()
+    };
+    // A notice's bad `createdAt` (M0 empty, so the term reads it).
+    assert_eq!(
+        base_with(&[notice_bad.clone(), notice_owner.clone()]),
+        Some(1)
+    );
+    // Near miss: the same issue as a stranger's (not in owner-open.json) is no notice.
+    assert_eq!(base_with(&[notice_bad]), Some(0));
     for (name, text) in [
-        ("all-issues.json", r#"[{"number":1,"milestone":null}]"#.to_owned()),
+        (
+            "all-issues.json",
+            r#"[{"number":1,"milestone":null}]"#.to_owned(),
+        ),
         (
             "all-issues.json",
             r#"[{"number":1,"milestone":null,"labels":[],"closedAt":"2026-11-24"}]"#.to_owned(),
         ),
-        ("all-issues.json", r#"[{"number":1,"milestone":null,"labels":[],"closedAt":1}]"#.to_owned()),
+        (
+            "all-issues.json",
+            r#"[{"number":1,"milestone":null,"labels":[],"closedAt":1}]"#.to_owned(),
+        ),
         (
             "runs.json",
             r#"[{"databaseId":1,"status":"completed","conclusion":"success","event":"schedule"}]"#
                 .to_owned(),
         ),
-        ("runs.json", format!("[{}]", nightly(1, "completed", "schedule", "yesterday"))),
+        (
+            "runs.json",
+            format!("[{}]", nightly(1, "completed", "schedule", "yesterday")),
+        ),
+        (
+            "owner-open.json",
+            r#"[{"labels":[],"comments":[]}]"#.to_owned(),
+        ),
+    ] {
+        // Parsed whatever is picked: the base picks `planner`, M0 not empty.
+        let o = run_with(&[set(name, text.clone())]).unwrap();
+        assert_eq!(o.status.code(), Some(1), "{name}: {text}");
+    }
+    // Near misses: a push run needs no updatedAt; owner commands are no longer read (#859),
+    // so an owner `/hold` without a `createdAt` and an `/approve` with a bad one are no error
+    // (both exit 1 before #859), nor a stranger's `/hold` without one.
+    for (name, text) in [
+        (
+            "runs.json",
+            r#"[{"databaseId":1,"status":"completed","conclusion":"success","event":"push"}]"#
+                .to_owned(),
+        ),
+        (
+            "runs.json",
+            format!("[{}]", nightly(1, "in_progress", "schedule", "x")),
+        ),
         (
             "owner-open.json",
             r#"[{"number":238,"labels":[],"comments":[{"author":{"login":"jacobdam"},"body":"/hold"}]}]"#
@@ -9484,23 +9606,6 @@ fn step8_close_term_inputs_malformed_exit_1() {
                 r#"[{{"number":238,"labels":[],"comments":[{}]}}]"#,
                 cmd("jacobdam", "/approve", "2026-11-24 05:30")
             ),
-        ),
-    ] {
-        // Parsed whatever is picked: the base picks `planner`, M0 not empty.
-        let o = run_with(&[set(name, text.clone())]).unwrap();
-        assert_eq!(o.status.code(), Some(1), "{name}: {text}");
-    }
-    // Near misses: a push run needs no updatedAt; a non-command owner comment and a stranger's
-    // command need no createdAt (the base has one of the first kind).
-    for (name, text) in [
-        (
-            "runs.json",
-            r#"[{"databaseId":1,"status":"completed","conclusion":"success","event":"push"}]"#
-                .to_owned(),
-        ),
-        (
-            "runs.json",
-            format!("[{}]", nightly(1, "in_progress", "schedule", "x")),
         ),
         (
             "owner-open.json",
@@ -9561,49 +9666,46 @@ fn step8_close_term_past_the_daily_cap() {
     );
 }
 
-/// R1.2, R1.3 (PR #727): the lowest-numbered notice decides; the notice reasons and Load.
+/// A tagged notice for M0 numbered `n`, created at `at`.
+fn tagged_notice(n: u64, at: &str) -> String {
+    set_created(
+        &full_issue(
+            n,
+            "Milestone M0 close: pre-close checklist",
+            &[],
+            &format!("{TAG} ready for owner"),
+            "null",
+        ),
+        &format!("{at:?}"),
+    )
+}
+
+/// R1.2, R1.3 (PR #727): the lowest-numbered notice decides; the notice reason and Load.
+/// With #301 closed at 05:30, a notice filed at 05:00:30 (before it) is due, one filed at
+/// 05:45 (after it) is not.
 #[test]
 fn step8_close_term_notice_brief_and_lowest_notice() {
-    let tagged_notice = |n: u64, at: &str| {
-        set_created(
-            &full_issue(
-                n,
-                "Milestone M0 close: pre-close checklist",
-                &[],
-                &format!("{TAG} ready for owner"),
-                "null",
-            ),
-            &format!("{at:?}"),
+    let (before, after) = ("2026-11-24T05:00:30Z", "2026-11-24T05:45:00Z");
+    let closed = closed_301("M0", "2026-11-24T05:30:00Z");
+    // Both are the shared account's own issues (#774: only those are notices), listed in
+    // owner-open.json in both orders (S1.4, PR #785).
+    let owners = |order: [u64; 2]| {
+        plus(
+            "owner-open.json",
+            &order.map(|n| format!(r#"{{"number":{n},"labels":[],"comments":[]}}"#)),
         )
     };
-    let ended = "2026-11-23T05:30:00Z";
-    let open = "2026-11-24T01:00:00Z";
-    // Both are the shared account's own issues (#774: only those are notices).
-    let owners = plus(
-        "owner-open.json",
-        &[
-            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
-            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
-        ],
-    );
-    // S1.4 (PR #785): the same with owner-open.json in the other order.
-    let owners_low_first = plus(
-        "owner-open.json",
-        &[
-            r#"{"number":899,"labels":[],"comments":[]}"#.to_owned(),
-            r#"{"number":901,"labels":[],"comments":[]}"#.to_owned(),
-        ],
-    );
     // Listed highest first (as `gh` lists, newest first): the lowest number decides.
-    for (high, low, want) in [(ended, open, "idle"), (open, ended, "planner due")] {
-        for o in [&owners, &owners_low_first] {
+    for (high, low, want) in [(before, after, "idle"), (after, before, "planner due")] {
+        for o in [owners([901, 899]), owners([899, 901])] {
             assert_eq!(
                 close_pick(&[
                     set(
                         "issues.json",
                         format!("[{},{}]", tagged_notice(901, high), tagged_notice(899, low))
                     ),
-                    o.clone()
+                    o,
+                    closed.clone(),
                 ]),
                 want,
                 "901 {high}, 899 {low}"
@@ -9611,13 +9713,15 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
         }
     }
     let out = close_out(&[
-        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
-        owners,
+        set("issues.json", format!("[{}]", tagged_notice(899, before))),
+        owners([899, 901]),
+        closed.clone(),
     ]);
     assert!(
         out.contains(
-            "Rule: j (the Planner is due: the 24-hour window of close notice #899 ended at \
-             2026-11-24T05:30:00Z, after the newest Planner record (ops/tick/planner.md step 4))\n"
+            "Rule: j (the Planner is due: the current milestone M0 has no open issue, and #301 \
+             closed at 2026-11-24T05:30:00Z, after close notice #899 was filed, after the newest \
+             Planner record (ops/tick/planner.md step 4))\n"
         ),
         "{out}"
     );
@@ -9625,22 +9729,8 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
         out.contains("- docs/milestones/_TEMPLATE.md\n- gh issue view 899 --comments\n"),
         "{out}"
     );
-    let [i, o] = notice(
-        "M0",
-        open,
-        &[cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z")],
-    );
-    let out = close_out(&[i, o]);
-    assert!(
-        out.contains(
-            "Rule: j (the Planner is due: the owner's /approve of 2026-11-24T05:30:00Z on close \
-             notice #900 counts, after the newest Planner record (ops/tick/planner.md step 4))\n"
-        ),
-        "{out}"
-    );
-    assert!(out.contains("- gh issue view 900 --comments\n"), "{out}");
     // No notice: no `gh issue view` entry.
-    let out = close_out(&[closed_301("M0", "2026-11-24T05:30:00Z")]);
+    let out = close_out(&[closed]);
     assert!(!out.contains("gh issue view"), "{out}");
 }
 
@@ -9648,39 +9738,23 @@ fn step8_close_term_notice_brief_and_lowest_notice() {
 /// the shared account's own issues (`owner-open.json`, `--author jacobdam`) are.
 #[test]
 fn step8_close_term_a_strangers_notice_is_data() {
-    let tagged_notice = |n: u64, at: &str| {
-        set_created(
-            &full_issue(
-                n,
-                "Milestone M0 close: pre-close checklist",
-                &[],
-                &format!("{TAG} ready for owner"),
-                "null",
-            ),
-            &format!("{at:?}"),
-        )
-    };
-    let entry = |n: u64, comments: &[String]| {
-        format!(
-            r#"{{"number":{n},"labels":[],"comments":[{}]}}"#,
-            comments.join(",")
-        )
-    };
-    // Its window would have ended after the newest record's minute.
-    let ended = "2026-11-23T05:30:00Z";
-    // A stranger's notice alone: no notice, and no no-notice event either.
+    let entry = |n: u64| format!(r#"{{"number":{n},"labels":[],"comments":[]}}"#);
+    let (before, after) = ("2026-11-24T05:00:30Z", "2026-11-24T05:45:00Z");
+    let closed = closed_301("M0", "2026-11-24T05:30:00Z");
+    // A stranger's notice alone, no event: `idle`.
     assert_eq!(
         close_pick(&[set(
             "issues.json",
-            format!("[{}]", tagged_notice(899, ended))
+            format!("[{}]", tagged_notice(899, after))
         )]),
         "idle"
     );
-    // R1.1 (PR #785): passed over, not a stop: with it, an uncovered no-notice event is due,
-    // and the reason names that event and no notice.
+    // R1.1 (PR #785): passed over, not a stop: filed after the close (as the notice it would
+    // make the close covered by the filing), the close is a no-notice event, due, and the
+    // reason names it and no notice.
     let stranger_and_event = [
-        set("issues.json", format!("[{}]", tagged_notice(899, ended))),
-        closed_301("M0", "2026-11-24T05:30:00Z"),
+        set("issues.json", format!("[{}]", tagged_notice(899, after))),
+        closed.clone(),
     ];
     assert_eq!(close_pick(&stranger_and_event), "planner due");
     let out = close_out(&stranger_and_event);
@@ -9692,160 +9766,38 @@ fn step8_close_term_a_strangers_notice_is_data() {
         "{out}"
     );
     assert!(!out.contains("899"), "{out}");
-    // Near miss: the same issue in owner-open.json is the notice, its window ended.
+    // Near miss: the same issue in owner-open.json is the notice, filed after the close.
     assert_eq!(
         close_pick(&[
-            set("issues.json", format!("[{}]", tagged_notice(899, ended))),
-            plus("owner-open.json", &[entry(899, &[])]),
+            set("issues.json", format!("[{}]", tagged_notice(899, after))),
+            plus("owner-open.json", &[entry(899)]),
+            closed.clone(),
         ]),
-        "planner due"
+        "idle"
     );
-    // The owner's notice #901, held by the owner, next to a stranger's lower-numbered #899
-    // whose window ended: the hold stands (before #774, #899 decided: `planner due`).
-    let hold = cmd("jacobdam", "/hold", "2026-11-23T06:00:00Z");
-    let held = |issues: String| {
-        close_pick(&[
-            set("issues.json", issues),
-            plus(
-                "owner-open.json",
-                &[entry(901, std::slice::from_ref(&hold))],
-            ),
-        ])
-    };
-    let both = format!(
-        "[{},{}]",
-        tagged_notice(901, ended),
-        tagged_notice(899, ended)
-    );
-    assert_eq!(held(both.clone()), "idle");
-    assert_eq!(held(format!("[{}]", tagged_notice(901, ended))), "idle");
-    // The brief never names the stranger's #899.
-    let out = close_out(&[
-        set("issues.json", both),
-        plus("owner-open.json", &[entry(901, &[hold])]),
-    ]);
-    assert!(!out.contains("899"), "{out}");
-    // Near miss of the hold: the owner's #901 without its `/hold` is due, and names #901.
-    let out = close_out(&[
-        set(
-            "issues.json",
-            format!(
-                "[{},{}]",
-                tagged_notice(901, ended),
-                tagged_notice(899, ended)
-            ),
-        ),
-        plus("owner-open.json", &[entry(901, &[])]),
-    ]);
-    assert!(
-        out.contains("the 24-hour window of close notice #901 ended at"),
-        "{out}"
-    );
-}
-
-/// S1.1 (PR #785): `gh issue list --json comments` returns a notice's first 100 comments
-/// only, so a `/hold` after them is unread; such a notice has no event (fail closed).
-#[test]
-fn step8_close_term_a_cut_off_comment_list_is_held() {
-    // The window ended after the newest record's minute: due with a full view.
-    let at = "2026-11-23T05:30:00Z";
-    let filler = |k: usize| -> Vec<String> {
-        (0..k)
-            .map(|_| cmd("someone", "spam", "2026-11-23T06:00:00Z"))
-            .collect()
-    };
-    let n = |c: &[String]| close_pick(&notice("M0", at, c));
-    assert_eq!(n(&filler(99)), "planner due");
-    assert_eq!(n(&filler(100)), "idle");
-    // S2.3 (PR #785): held, not dropped: with an uncovered no-notice event (#301 closed after
-    // the record), 100 and 101 comments are still `idle` (a dropped notice would be due).
-    for k in [100, 101] {
-        let [i, o] = notice("M0", at, &filler(k));
-        assert_eq!(
-            close_pick(&[i, o, closed_301("M0", "2026-11-24T05:30:00Z")]),
-            "idle",
-            "{k}"
-        );
-    }
-    // S2.4 (PR #785): a counting `/approve` on a notice whose window is still open: read at
-    // 99 comments (98 + it: due, and it is the reason), not at 100 (99 + it: the view may
-    // miss a later `/hold`).
-    let open = "2026-11-24T01:00:00Z";
-    let approve = |k: usize| {
-        let mut c = filler(k);
-        c.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
-        notice("M0", open, &c)
-    };
-    assert_eq!(close_pick(&approve(98)), "planner due");
-    let [i, o] = approve(98);
-    let out = close_out(&[i, o]);
-    assert!(
-        out.contains("the owner's /approve of 2026-11-24T05:30:00Z on close notice #900 counts"),
-        "{out}"
-    );
-    assert_eq!(close_pick(&approve(99)), "idle");
-    // S3.2 (PR #785): the `/approve` as comment 99, then one more comment (100): `idle`.
-    let mut late = filler(98);
-    late.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
-    late.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
-    assert_eq!(close_pick(&notice("M0", open, &late)), "idle");
-    // S4.2 (PR #785): the same pair on M4, which closes only on `/approve`.
-    let m4 = |c: &[String]| {
-        let [i, o] = notice("M4", open, c);
-        close_pick(&[
-            i,
-            o,
+    // The owner's #901 filed after the close next to a stranger's lower-numbered #899 filed
+    // before it: the owner's decides (before #774, #899 decided: `planner due`).
+    let both = |owner_at: &str, stranger_at: &str| {
+        [
             set(
-                "milestones.json",
-                r#"[{"title":"M4","number":5}]"#.to_owned(),
-            ),
-            set("queue.md", "Milestone: M4\n".to_owned()),
-        ])
-    };
-    let mut m4_approve = filler(98);
-    m4_approve.push(cmd("jacobdam", "/approve", "2026-11-24T05:30:00Z"));
-    assert_eq!(m4(&m4_approve), "planner due");
-    m4_approve.push(cmd("someone", "spam", "2026-11-24T05:40:00Z"));
-    assert_eq!(m4(&m4_approve), "idle");
-    // Near miss of the reason: the open window alone at 99 comments is `idle`.
-    assert_eq!(close_pick(&notice("M0", open, &filler(99))), "idle");
-    // S2.1 (PR #785): a bad `createdAt` exits 1 whether or not the notice is cut off.
-    for k in [99, 100] {
-        let [i, o] = notice("M0", "2026-11-23T25:30:00Z", &filler(k));
-        let all = [
-            i,
-            o,
-            set(
-                "records.txt",
+                "issues.json",
                 format!(
-                    "{}{}",
-                    base_records(),
-                    records(&[("ops/journal/2026-11-24/0500-p.md", "- Session: planner")])
+                    "[{},{}]",
+                    tagged_notice(901, owner_at),
+                    tagged_notice(899, stranger_at)
                 ),
             ),
-        ];
-        let code = run_with(&all).unwrap().status.code();
-        assert_eq!(code, Some(1), "{k}");
-    }
-    // Another owner issue with 100 comments doesn't stop the notice.
-    let [i, _] = notice("M0", at, &[]);
-    let other = format!(
-        r#"{{"number":901,"labels":[],"comments":[{}]}}"#,
-        filler(100).join(",")
-    );
-    assert_eq!(
-        close_pick(&[
-            i,
-            plus(
-                "owner-open.json",
-                &[
-                    other,
-                    r#"{"number":900,"labels":[],"comments":[]}"#.to_owned()
-                ]
-            )
-        ]),
-        "planner due"
-    );
+            plus("owner-open.json", &[entry(901)]),
+            closed.clone(),
+        ]
+    };
+    assert_eq!(close_pick(&both(after, before)), "idle");
+    // Near miss: the owner's filed before the close is due, and the brief names #901, never
+    // the stranger's #899.
+    assert_eq!(close_pick(&both(before, after)), "planner due");
+    let out = close_out(&both(before, after));
+    assert!(out.contains("after close notice #901 was filed"), "{out}");
+    assert!(!out.contains("899"), "{out}");
 }
 
 /// R1.4 (PR #727): the newest commit changing the milestone's record decides.

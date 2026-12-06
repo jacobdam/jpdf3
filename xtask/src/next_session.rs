@@ -3018,7 +3018,6 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             log: &log,
             owner_open: &inp.owner_open,
             records: &records,
-            now,
         })?,
         None => None,
     };
