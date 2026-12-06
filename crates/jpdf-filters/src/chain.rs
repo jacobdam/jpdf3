@@ -6,7 +6,7 @@ use jpdf_syntax::{Dict, Object};
 use crate::error::{FilterError, malformed};
 
 /// Most filters one stream may name. Real files use one to three; the bound keeps the chain in
-/// a fixed array (no allocation) and every stage's work is also charged to the document's
+/// a fixed array (no allocation) and every stage's output is also charged to the document's
 /// decode budget ([`crate::DecodeBudget`]).
 pub const MAX_FILTERS: usize = 16;
 

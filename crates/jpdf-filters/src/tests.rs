@@ -469,6 +469,25 @@ fn each_decoder_at_the_output_caps_and_one_past() {
     }
 }
 
+/// The second stage of a chain: hex gives 5 bytes of run-length data that expand to 256. At a
+/// per-stream cap of 256 it decodes, at 255 the second stage fails; the document budget is far
+/// above both.
+#[test]
+fn a_later_stage_has_the_per_stream_cap_too() {
+    let d = dict(vec![("Filter", names("ASCIIHexDecode RunLengthDecode"))]);
+    let input = b"81788178 80>";
+    let go = |cap: usize| {
+        let l = limits(cap, 1 << 30);
+        let mut budget = DecodeBudget::new(&l);
+        chain(&d).and_then(|c| crate::decode(&c, input, &l, &mut budget).map(|o| o.data.len()))
+    };
+    assert_eq!(go(256), Ok(256));
+    assert_eq!(
+        go(255),
+        Err(FilterError::LimitExceeded("decoded bytes per stream"))
+    );
+}
+
 #[test]
 fn the_count_stops_at_the_cap_before_reading_further() {
     // Over the cap after 2 runs, malformed only later: the limit is what fails, so the count

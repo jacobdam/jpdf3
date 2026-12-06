@@ -60,9 +60,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
    - **ASCII85Decode** (§7.4.3): five characters `!` (0) to `u` (84) give four bytes, base 85
      with the first character most significant; `z` in place of a whole group gives four zero
      bytes; white space ignored; `~>` ends the data. A final partial group of n characters (2 to
-     4) is padded with `u` and gives its first n − 1 bytes. `Malformed`: any other byte (a
-     leading `<~` included), `z` inside a group, a group or padded final group above
-     2³² − 1, a final group of one character, `~` not followed at once by `>`, or no `~>`.
+     4) is padded with `u` and gives its first n − 1 bytes. `Malformed`: any other byte, `z`
+     inside a group, a group or padded final group above
+     2³² − 1, a final group of one character, `~` not followed at once by `>`, or no `~>`. A
+     leading `<~` is refused by these rules: `<` is a base-85 digit, so `<~5l~>` is "~ not
+     followed by >" at offset 1.
    - **RunLengthDecode** (§7.4.5): a length byte L; for L in 0–127 the next L + 1 bytes are
      copied; for L in 129–255 the next byte is repeated 257 − L times; L = 128 ends the data.
    `Malformed`: a run cut short by the end of the input, or no 128.
@@ -104,28 +106,35 @@ pipeline (not yet).
   read only up to the byte that passes it), and the error names the limit that set the cap: the
   per-stream one when it is the smaller or equal, else the document's. Tests:
   `each_decoder_at_the_output_caps_and_one_past` (each decoder at n and n − 1 for both limits,
-  and the tie), `the_count_stops_at_the_cap_before_reading_further`.
+  and the tie), `a_later_stage_has_the_per_stream_cap_too` (the second stage of a chain at n and
+  n − 1), `the_count_stops_at_the_cap_before_reading_further`.
 - **Per document:** every stage's output is charged to `DecodeBudget` before its buffer is
-  allocated, so `max_decoded_bytes_per_document` bounds the decode work of the document across
-  calls and stages. A stage that fails after its count keeps its charge (a refused allocation)
-  and the stages before it keep theirs. Tests: `the_document_budget_spans_stages_and_calls`,
+  allocated, so `max_decoded_bytes_per_document` bounds the bytes all of the document's stages
+  produce, across calls and stages. It charges output only: input a stage reads without output
+  (white space) costs nothing, so the input read across calls is bounded only by how often the
+  caller decodes (each call reads at most `MAX_FILTERS` × 2 passes of input, Time). A stage
+  that fails after its count keeps its charge (a refused allocation) and the stages before it
+  keep theirs. Tests: `the_document_budget_spans_stages_and_calls`,
   `a_malformed_stage_keeps_the_charges_before_it`,
   `a_refused_allocation_is_the_memory_limit_after_the_charge`.
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
-  and each stage's work is already charged to the document budget.
+  and each stage's output is already charged to the document budget.
 - **Memory (P8, ADR 0017):** the one runtime-sized allocation is each stage's output buffer,
   through `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with
   `LimitExceeded("memory")`. It never grows (no reallocation, specs/core/memory-budget.md's
   requirement on jpdf-filters) and its capacity equals its length (checked in
   `stages_run_in_order_and_each_output_is_charged`). At most two stage buffers are alive at
-  once (a stage's input and its output), each within the per-stream cap: 256 MiB at the
-  defaults, inside the decode phase's 384 MiB term. The decoder loops allocate nothing (the
-  filling pass writes into the buffer), so they need no `checkpoint()`. The raw bytes are
-  borrowed from the file.
+  once (a stage's input and its output), each within the per-stream cap (128 MiB at the
+  defaults), so 256 MiB together. That fits the decode phase's 384 MiB term only because no
+  image decoder runs during the pipeline; the image path keeps every input within the shared
+  128 MiB allowance instead (Requirements on future callers). The decoder loops allocate
+  nothing (the filling pass writes into the buffer), so they need no `checkpoint()`. The raw
+  bytes are borrowed from the file.
 - **Time:** each pass is linear in its input (a repeat run is counted, not looped byte by byte,
-  in the counting pass), and each stage's input is at most the file or the per-stream cap; the
-  document budget bounds the total.
+  in the counting pass), and each stage's input is at most the file or the per-stream cap, so
+  one call is linear in the file times `MAX_FILTERS`; the document budget bounds the output
+  across calls, not the input read (Per document).
 - **Arithmetic:** the crate denies `clippy::arithmetic_side_effects`; counts use
   `checked_add`, offsets `saturating_add` within the input's length, and an ASCII85 group is
   computed in `u64` (at most 85⁵ − 1 < 2³³).
@@ -155,8 +164,7 @@ pipeline (not yet).
   - A decoder that ignores its end-of-data marker and reads on: caught by the "what follows is
     not read" rows (`41>zz`, `5l~>garbage`, `\x01ab\xfec\x80rest`).
   - Counting and filling that disagree (one pass skipping a byte): impossible by construction
-    (one function, two sinks); a disagreement would end in `Fill`'s error, never a short
-    buffer, and every accepted row compares the whole output.
+    (one function, two sinks), and every accepted row compares the whole output.
   - A cap checked after allocating, or on the wrong side by one: each decoder has an at-cap
     and a one-below row for both limits; the early-stop test fails if the count reads past the
     cap (it would report the later `Malformed`).
