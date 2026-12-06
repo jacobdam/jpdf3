@@ -220,8 +220,8 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         }
     }
     // Every row whose newest /Root is not `1 0 R` (S5.3): `2 0 R` answers as the same row with
-    // `1 0 R`, which the checks above pin to the engines; any other /Root opens exactly when no
-    // trailer has a non-null /Encrypt.
+    // `1 0 R`, which the checks above pin to the engines; any other /Root opens exactly when
+    // each trailer has no /Encrypt key or exactly one, whose value is null.
     for (&(old, mid, new, root_name), &opened_row) in &answers {
         let at = format!("{old} | {mid} | {new} | /Root {root_name}");
         let want = match root_name {

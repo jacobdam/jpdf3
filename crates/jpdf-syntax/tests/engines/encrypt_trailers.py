@@ -14,6 +14,7 @@ Run from the repository root, with a scratch directory outside the git tree:
 """
 
 import itertools
+import shutil
 import os
 import subprocess
 import sys
@@ -121,12 +122,18 @@ def qpdf(path):
     return "e" if any(line.endswith("invalid password") for line in lines) else "x"
 
 
+# mutool runs from each file's directory (below), so it is found on PATH once, from the
+# script's own working directory, and run by that absolute path (S6.1 of PR #870).
+MUTOOL = shutil.which("mutool")
+MUTOOL = MUTOOL and os.path.abspath(MUTOOL)
+
+
 def mutool(path):
     # Run from the file's directory with its base name: mutool 1.28.6 cuts its diagnostic line
     # at 255 bytes, so a long path would lose its end (S5.1 of PR #870). The base names are the
     # script's own, none starting with "-".
     name = os.path.basename(path)
-    p = subprocess.run(["mutool", "info", name], capture_output=True, text=True, errors="replace",
+    p = subprocess.run([MUTOOL, "info", name], capture_output=True, text=True, errors="replace",
                        cwd=os.path.dirname(path) or ".")
     rc, lines = p.returncode, (p.stdout + p.stderr).splitlines()
     # Its diagnostic line on stderr, exactly, on a failing exit: the file name heading, on both
@@ -185,8 +192,10 @@ def version(cmd):
 
 def main():
     scratch = sys.argv[1]
+    if MUTOOL is None:
+        sys.exit("mutool not found on PATH")
     os.makedirs(scratch, exist_ok=True)
-    print("# " + "; ".join(version(c) for c in (["qpdf", "--version"], ["mutool", "-v"], ["pdfinfo", "-v"])))
+    print("# " + "; ".join(version(c) for c in (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])))
     controls(scratch)
     print("old\tmid\tnew\troot\tfnv\tqpdf\tmutool\tpdfinfo")
     rows = [(o, ("none", None), n, r) for o, n, r in itertools.product(SHAPES, SHAPES, ROOTS)]
