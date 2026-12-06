@@ -15,8 +15,9 @@ use crate::recovery::{Recovery, Tolerance, Tolerances};
 /// in the last lines; real files often carry trailing junk, so read leniently.
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
-/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes (`past_end` fits in the padding)
-/// so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the table's growth; specs/core/memory-budget.md).
+/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes (`past_end` fits in the
+/// padding) so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the
+/// table's growth; specs/core/memory-budget.md).
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {

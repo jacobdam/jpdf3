@@ -38,8 +38,8 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
      walk's kinds added, fixed when `open` returns.
    - `jpdf_crypt`'s `Scheme::tolerances` holds its kind; no open calls the handler yet (#581
      wires it in and adds the kind to the document's report).
-   - `jpdf-cli`'s output doesn't change (ops/judge/CONTRACT.md §1), and neither does its exit
-     code for any file, except those item 4 makes fail.
+   - `jpdf-cli`'s output and exit codes don't change for any file (ops/judge/CONTRACT.md §1;
+     item 4).
 3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
    view, an entry overridden by a newer section's entry for the same number is not read
    (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
@@ -47,9 +47,11 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
    reads a kid's `/Type`. They are read after the kids have been walked, so a malformed tree
-   fails with the error it gave before. A reference among them that doesn't resolve (a header
-   that doesn't match its entry, a limit) now fails the open; a reference to a free or missing
-   object is null.
+   fails with the error it gave before. These reads never fail the open: a reference among
+   them whose resolve fails (any error: a header that doesn't match its entry, overlapping
+   objects, a limit) is read as a value that is not the expected one, so it sets the entry's
+   kind, and a reference to a free or missing object is null, which sets it too. So every file
+   opens, or fails, exactly as before this report existed.
 
 ### The tolerances
 Engines: qpdf 12.4.2 (`qpdf --show-pages`, counting `page` lines, and `qpdf --check` for
@@ -58,13 +60,17 @@ warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
 engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. All of these were on main before ADR 0025, so they are listed without an enumeration
-(ADR 0025 Requirements on future callers 1); a change to one's pattern adds its table.
+2 pages. Every row but two was on main before ADR 0025 merged (2026-12-05), so it is listed
+without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
+adds its table. The two later rows carry their own evidence: `EncryptNullOverOlder` (#870) its
+committed engine table `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test
+that reads it, and `PermissionsOutOfRange` (#882) the probe table of
+specs/core/security-handler.md item 7, whose script and output are not committed yet (#881).
 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
-| `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr` → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
+| `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr`, `entry-last-bare-lf` (only the last entry) → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
 | `OffsetBeforeToken` (syntax) | A `startxref`, `/Prev` or in-use entry offset at white space or a `%` before the `xref` keyword or the `N G obj` header it leads to, which the reader skips as it skips white space between tokens. | `startxref-offset-at-eol` → 2 (qpdf warns "extraneous whitespace seen before xref"), 2, 2; `object-offset-at-eol` → 2, 2, 2 | `intact` |
 | `OffsetPastEnd` (syntax) | An in-use entry whose offset is at or past the end of the file (or past `u32`) is read as free, so a reference to it is null (#78; #577 removes this tolerance). Set when such an entry is the newest for its number. | `past-end-unused` (object 5, unused) → 2 (qpdf warns), 2 (mutool repairs), 2 | `past-end-replaced` (an update's entry replaces it) |
 | `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: the newest has none, or its first one is not usable, and a later entry of that trailer or an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first` |
@@ -100,9 +106,7 @@ future callers 2 to 4 say what writers, redaction and signature verification mus
 Not applicable.
 
 ## Errors
-None new. The three entries item 4 adds to the walk can fail the open when they are references
-that don't resolve (a header mismatch, overlapping objects, a limit), with the error the
-resolve gives (exit 2).
+None new: the three entries item 4 adds to the walk never fail the open.
 
 ## Limits
 No new `Limits` field. The report is a 16-bit set plus one enum value: constant size, no
@@ -148,7 +152,7 @@ escape; no measurable change.
 ## Tests
 - `crates/jpdf-engine/tests/recovery.rs`: `each_tolerance_sets_exactly_its_kind` (every fixture
   of the table, with its page count and its whole `Recovery`), `every_kind_has_a_fixture`,
-  `the_report_reads_come_after_the_walk` (item 4).
+  `the_report_reads_never_fail_the_open` (item 4).
 - `crates/jpdf-syntax/src/xref.rs`: `a_failed_resolve_reports_no_tolerance`,
   `startxref_must_point_inside_the_file` (the layout answer).
 - `crates/jpdf-syntax/src/recovery.rs`: `every_kind_has_its_own_bit`.

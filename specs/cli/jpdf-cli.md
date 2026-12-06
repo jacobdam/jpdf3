@@ -72,7 +72,7 @@ After validation every command except `info` exits **3** (not implemented) witho
   kids found wins; a missing or non-integer `/Count` is ignored the same way. The catalog's
   `/Type` and the root's `/Type` and `/Count` are read, after the kids, for the recovery report
   only (specs/core/recovery.md, Behavior item 4): a reference among them is resolved one hop,
-  and one that fails to resolve fails the open with its error.
+  and one that fails to resolve sets its kind and never fails the open.
 - **Indirect values in the page tree** (§7.3.10, #555). The root's `/Kids` may be a reference to
   an array object, and each kid's `/Type` a reference to a name; each is resolved one hop (an
   object whose value is itself a reference is not followed again, so a `/Kids` that resolves to

@@ -141,19 +141,19 @@ pub fn flat_page_tree(
             NodeType::Other => return Err(CosError::Malformed("page tree kid has no valid /Type")),
         }
     }
-    // Tolerances (specs/core/recovery.md), read once the walk has succeeded so that a
-    // malformed tree fails as it did before they were reported: §7.7.2 and §7.7.3.2 require
-    // the catalog's /Type /Catalog and the root's /Type /Pages, and neither decides anything
-    // here. §7.7.3.2 requires /Count to equal the number of leaves. Real files get it wrong;
-    // read leniently (CONSTITUTION 17) and trust the kids we actually found.
-    if !catalog_type.read(doc, is_catalog)? {
+    // Tolerances (specs/core/recovery.md), read once the walk has succeeded and never failing
+    // the open, so every file opens as it did before they were reported: §7.7.2 and §7.7.3.2
+    // require the catalog's /Type /Catalog and the root's /Type /Pages, and neither decides
+    // anything here. §7.7.3.2 requires /Count to equal the number of leaves. Real files get it
+    // wrong; read leniently (CONSTITUTION 17) and trust the kids we actually found.
+    if !catalog_type.read_for_report(doc, is_catalog, false) {
         tolerances = tolerances.with(Tolerance::CatalogType);
     }
-    if !root_type.read(doc, is_pages)? {
+    if !root_type.read_for_report(doc, is_pages, false) {
         tolerances = tolerances.with(Tolerance::PageTreeRootType);
     }
     if count
-        .read(doc, count_of)?
+        .read_for_report(doc, count_of, None)
         .and_then(|c| usize::try_from(c).ok())
         != Some(kids.len())
     {
@@ -274,6 +274,21 @@ impl<T> Entry<T> {
         match self {
             Self::Value(t) => Ok(t),
             Self::Indirect(r) => Ok(read(Some(&*doc.resolve(r)?))),
+        }
+    }
+
+    /// The answer for the recovery report only, which never fails the open: a reference that
+    /// fails to resolve (any error) answers `unread`, the answer of a value that is not the
+    /// expected one (specs/core/recovery.md, Behavior item 4).
+    fn read_for_report(
+        self,
+        doc: &XrefDocument<'_>,
+        read: fn(Option<&Object>) -> T,
+        unread: T,
+    ) -> T {
+        match self {
+            Self::Value(t) => t,
+            Self::Indirect(r) => doc.resolve(r).map_or(unread, |v| read(Some(&*v))),
         }
     }
 }

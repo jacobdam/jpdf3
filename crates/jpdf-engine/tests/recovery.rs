@@ -113,6 +113,20 @@ fn trailer(t: &str) -> Shape<'_> {
     }
 }
 
+/// `data` with its last xref entry ended by a bare LF: only the end-of-line check of the
+/// record layout sees it (no entry follows it).
+fn last_entry_bare_lf(data: Vec<u8>) -> Option<Vec<u8>> {
+    let at = data.windows(10).position(|w| w == b"n\r\ntrailer")?;
+    Some(
+        [
+            data.get(..=at)?,
+            b"\ntrailer",
+            data.get(at.checked_add(10)?..)?,
+        ]
+        .concat(),
+    )
+}
+
 /// A fixture: its name (as in specs/core/recovery.md), the file, the kinds it sets.
 type Case = (&'static str, Vec<u8>, Vec<Tolerance>);
 
@@ -212,6 +226,11 @@ fn cases() -> Option<Vec<Case>> {
                 entry: |o| format!("{o:010} 00000 n\r"),
                 ..Shape::default()
             }),
+            vec![XrefEntryLayout],
+        ),
+        (
+            "entry-last-bare-lf",
+            last_entry_bare_lf(file(Shape::default()))?,
             vec![XrefEntryLayout],
         ),
         (
@@ -518,45 +537,49 @@ fn each_tolerance_sets_exactly_its_kind() {
     }
 }
 
+/// `data` with object 5's header naming object 6, so its entry doesn't hold it.
+fn break_object_5(mut data: Vec<u8>) -> Option<Vec<u8>> {
+    let at = data.windows(7).position(|w| w == b"5 0 obj")?;
+    *data.get_mut(at)? = b'6';
+    Some(data)
+}
+
 /// Item 4 of specs/core/recovery.md: the catalog's `/Type` and the root's `/Type` and `/Count`
 /// are read after the kids, so a malformed tree fails with the walk's own error; a reference
-/// among them that doesn't hold its object then fails the open with the resolve's error.
+/// among them that doesn't hold its object (object 5 here) never fails the open: it reads as
+/// a value that is not the expected one, and sets the kind.
 #[test]
-fn the_report_reads_come_after_the_walk() {
-    let bad_kid = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 5 0 R >>";
-    for (catalog, root, page, what) in [
-        (
-            "<< /Type 5 0 R /Pages 2 0 R >>",
-            PAGES,
-            "7",
-            "page tree kid is not a dictionary",
-        ),
-        (CATALOG, bad_kid, "7", "page tree kid is not a dictionary"),
-        (
-            "<< /Type 5 0 R /Pages 2 0 R >>",
-            PAGES,
-            PAGE,
-            "object header does not match xref",
-        ),
-        (
-            CATALOG,
-            "<< /Type 5 0 R /Kids [3 0 R 4 0 R] /Count 2 >>",
-            PAGE,
-            "object header does not match xref",
-        ),
-        (CATALOG, bad_kid, PAGE, "object header does not match xref"),
+fn the_report_reads_never_fail_the_open() {
+    let catalog_ref = "<< /Type 5 0 R /Pages 2 0 R >>";
+    let root_ref = "<< /Type 5 0 R /Kids [3 0 R 4 0 R] /Count 2 >>";
+    let count_ref = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 5 0 R >>";
+    for (catalog, root) in [
+        (catalog_ref, PAGES),
+        (CATALOG, root_ref),
+        (CATALOG, count_ref),
     ] {
-        let mut data = file(with(vec![catalog, root, PAGE, page, "/Catalog"]));
-        // Object 5's header names object 6, so its entry doesn't hold it.
-        let at = data
-            .windows(7)
-            .position(|w| w == b"5 0 obj")
-            .expect("object 5");
-        data[at] = b'6';
-        let err = Document::open(&data, &Limits::default()).map(|d| d.page_count());
+        let data = break_object_5(file(with(vec![catalog, root, PAGE, "7", "/Catalog"])));
+        let err = Document::open(&data.expect("fixture"), &Limits::default()).map(|_| ());
         assert!(
-            matches!(err, Err(jpdf_engine::EngineError::Malformed { what: w, .. }) if w == what),
-            "{catalog} {root} {page}: {err:?}"
+            matches!(err, Err(jpdf_engine::EngineError::Malformed { what, .. })
+                if what == "page tree kid is not a dictionary"),
+            "{catalog} {root}: {err:?}"
+        );
+    }
+    use Tolerance::*;
+    for (catalog, root, kind) in [
+        (catalog_ref, PAGES, CatalogType),
+        (CATALOG, root_ref, PageTreeRootType),
+        (CATALOG, count_ref, PageCountMismatch),
+    ] {
+        let data = break_object_5(file(with(vec![catalog, root, PAGE, PAGE, "/Catalog"])));
+        let doc = Document::open(&data.expect("fixture"), &Limits::default())
+            .unwrap_or_else(|e| panic!("{catalog} {root}: {e}"));
+        assert_eq!(doc.page_count(), 2);
+        assert_eq!(
+            doc.recovery(),
+            Recovery::with_tolerances(Tolerances::of(&[kind])),
+            "{catalog} {root}"
         );
     }
 }
