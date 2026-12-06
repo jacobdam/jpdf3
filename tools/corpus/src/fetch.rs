@@ -293,12 +293,25 @@ fn download_member(opts: &Options, e: &Entry, m: &Member, part: &Path) -> Result
         what: "compressed size",
         range: Some(m.range()),
     };
-    let mut body = Vec::new();
+    let mut body = body_buffer(m.csize.saturating_add(1))?;
     run_curl(opts, &req, &mut body)?;
     let bytes = decode_member(&MinizFlate, e, m, body).map_err(Fail::Integrity)?;
     let mut file = create_part(part)?;
     file.write_all(&bytes)
         .map_err(|x| Fail::Download(format!("writing {}: {x}", part.display())))
+}
+
+/// The buffer for an archive member's body: room for exactly `cap` bytes (`csize + 1`, the
+/// copy cap), reserved before the copy, so it never grows past them (a `Vec` grown by the
+/// copy would double its capacity, up to 32 MiB for a body at the cap). A refused reservation
+/// is a download failure: it says nothing about the bytes.
+fn body_buffer(cap: u64) -> Result<Vec<u8>, Fail> {
+    let mut body = Vec::new();
+    usize::try_from(cap)
+        .ok()
+        .and_then(|n| body.try_reserve_exact(n).ok())
+        .ok_or_else(|| Fail::Download(format!("cannot reserve {cap} bytes for the body")))?;
+    Ok(body)
 }
 
 /// Turns an archive member's compressed bytes into the file (ADR 0023 item 2), or says why
@@ -481,6 +494,19 @@ mod tests {
     fn decode(size: u64, csize: u64, method: Method, body: &[u8]) -> Result<Vec<u8>, String> {
         let (e, m) = entry(size, csize, method);
         decode_member(&MinizFlate, &e, &m, body.to_vec())
+    }
+
+    /// A body at the copy cap fills the reserved buffer without growing it (R1.1 of PR #936).
+    #[test]
+    fn the_body_buffer_never_grows_past_the_cap() {
+        let cap = crate::manifest::MAX_MEMBER_CSIZE + 1;
+        let Ok(mut body) = body_buffer(cap) else {
+            panic!("reserve")
+        };
+        let want = usize::try_from(cap).unwrap();
+        assert_eq!(body.capacity(), want);
+        let copied = std::io::copy(&mut std::io::repeat(7).take(cap), &mut body).unwrap();
+        assert_eq!((copied, body.len(), body.capacity()), (cap, want, want));
     }
 
     #[test]

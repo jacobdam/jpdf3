@@ -259,9 +259,10 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   little output, a malformed stream;
 - archive fetch with the curl stand-in: argv has `--max-filesize <csize> --range <a>-<b>` and
   the URL without its fragment; a stored and a deflated member land and are cached on the next
-  run; a wrong blob id, a range past the archive's end, a server ignoring the range (cut at
-  `csize + 1` bytes) and a truncated deflate range are integrity failures, not retried, nothing
-  left;
+  run; a wrong blob id, a range that starts inside the archive and runs past its end (a short
+  body), a server ignoring the range (cut at `csize + 1` bytes) and a truncated deflate range
+  are integrity failures, not retried, nothing left; the body buffer, reserved at exactly
+  `csize + 1` bytes, holds a body at the cap without growing;
 - URL encoding: spaces, `%`, non-ASCII, `#`, `?` against the judge's quoting;
 - tree listing: selection (case, mode, size bounds, dedupe order) on a crafted `ls-tree -z`
   listing; malformed entries rejected;
