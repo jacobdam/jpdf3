@@ -58,9 +58,10 @@ by both Mozilla and Bytecode Alliance (and `kennykerr` also by Zcash).
   in a dependency of `jpdf-engine` becomes a vulnerability for users opening hostile PDFs. The
   same bug in a tool that reads downloaded archives or corpus PDFs reaches the Mac mini and CI,
   which hold the GitHub token. So the tools that read hostile input stay under the product
-  rule, and the judge enforces this: `tools/corpus` (downloaded archives and manifests),
-  `tools/jpdf-cli` (corpus PDFs; the binary the judge grades) and `tools/arlington` (the
-  downloaded Arlington model), plus everything they reach. Only tools that don't read hostile
+  rule: `tools/corpus` (downloaded archives and manifests), `tools/jpdf-cli` (corpus PDFs; the
+  binary the judge grades) and `tools/arlington` (the downloaded Arlington model), plus
+  everything they reach. The judge enforces this by package name and directory; code moved out
+  of those packages is a reviewer check (see Not covered). Only tools that don't read hostile
   bytes are exempt.
 - **Rule 9 (audits) is about trusting code at all, and that has nothing to do with shipping.**
   Build scripts and proc-macros run at compile time. Tooling and test binaries run on the Mac
