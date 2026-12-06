@@ -11,9 +11,6 @@ applies it in #512 (ADR 0017 task 3), in two signed PRs (Apply steps). It touche
 `ops/judge/protected.txt`, `.claude/hooks/guard.py` and `.github/CODEOWNERS`, all protected
 (CONSTITUTION 12), and non-protected files (the crate's skeleton, three doc passages). The
 recommendation is option A.
-`allocator-exception/policy.py` is the judge as of a16014c, before #946 (2026-12-06): it has no
-`product_reach`, `check_vet_policy` or supply-chain config checks. `ops/judge/policy.py` is
-current; never copy this one.
 
 ## Problem
 

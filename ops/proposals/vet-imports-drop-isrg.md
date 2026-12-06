@@ -1,14 +1,9 @@
 # Proposal: drop the `isrg` audit import from `supply-chain/` (or list ISRG in CONSTITUTION 9)
 
-Status: **applied** (option A) in 3e4da5d (PR #671, 2026-11-29).
-Proposed for #442 (found in review of PR #441, R1.4), 2026-11-28. Option A touches
+Status: proposed for #442 (found in review of PR #441, R1.4), 2026-11-28. Option A touches
 `supply-chain/config.toml` and `supply-chain/imports.lock`; option B touches `CONSTITUTION.md`.
 All three are protected (CONSTITUTION 12), so the owner chooses and applies with signed commits.
 The recommendation is option A.
-Since #946 (2026-12-06, #944), `check_vet_config` in `ops/judge/policy.py` admits only the four
-CONSTITUTION 9 imports at their exact URLs: the judge check this file lists under "Not
-proposed" exists, and option B would now also need a judge change. The rule 9 text quoted
-below is history.
 
 ## Problem
 

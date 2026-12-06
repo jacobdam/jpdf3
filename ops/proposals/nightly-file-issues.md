@@ -1,7 +1,6 @@
 # Proposal: the nightly job files its issues (`--file-issues`)
 
-Status: **applied** in 7fb877e (PR #404, 2026-11-28).
-Proposed for #302 (PR for #302 part 1), 2026-11-27. Touches `.github/workflows/ci.yml`
+Status: proposed for #302 (PR for #302 part 1), 2026-11-27. Touches `.github/workflows/ci.yml`
 (protected), so the owner applies it with signed commits.
 
 ## Problem
