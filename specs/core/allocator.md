@@ -156,14 +156,19 @@ once, only when asked for.
   only the argument's error on stderr; with `--list --format terse` print exactly the line above
   and exit 0 with nothing on stderr; with `--ignored` added print nothing and exit 0; and with
   `--list --format terse` and a stdout whose reader is closed exit 1 with nothing on stderr (its
-  output goes through writes that can fail, so a closed stdout is a failure, not a panic). The
+  output goes through writes that can fail, so a failed write to stdout makes it exit 1, not
+  panic; a listing that selects nothing writes nothing and exits 0). What `--list` prints comes
+  from `Args::listing`, which the table checks, so a listing of ignored tests that named the
+  test (nextest would then skip it as ignored) fails there even when the run is skipped. The
   checks print `running 1 test` before their first read, so the `-Z` child's empty stdout shows
-  that `main` refused the argument before calling them. The children run with
+  that `main` refused the argument before calling `checks`; that every counter read is reached
+  only through `checks`, after the arguments, is reviewer vigilance (P21). The children run with
   `JPDF_ALLOC_COUNT_CHILD` set and skip their own self-check, so a `main` that ran the checks
   first can't spawn without end. `tests/args_table.rs` (libtest, no counter) checks the
   argument reader, table-driven: each argument alone and combined, nextest's four argument lists
-  exactly, filters with and without `--exact`, and arguments outside the set (each alone, before
-  and after a taken one, with exactly the error naming it). `cap.rs` keeps libtest (ADR 0032,
+  exactly, filters with and without `--exact`, the listing of each `--list` line, and arguments
+  outside the set (each alone, before and after a taken one, with exactly the error naming it;
+  of two, the first). `cap.rs` keeps libtest (ADR 0032,
   Requirements on future callers): its exact reads come after its child processes, and no run failed at the load that
   failed `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
   jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges

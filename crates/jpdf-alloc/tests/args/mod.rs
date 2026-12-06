@@ -38,6 +38,17 @@ impl Args {
                     }
                 }))
     }
+
+    /// What `--list` prints for the one test `name`: `<name>: test` and a newline when it is
+    /// selected, else nothing (as nextest's listing of ignored tests expects: a test listed there
+    /// too would be taken as ignored and skipped).
+    pub fn listing(&self, name: &str) -> String {
+        if self.selects(name) {
+            format!("{name}: test\n")
+        } else {
+            String::new()
+        }
+    }
 }
 
 /// Reads the arguments (without the program's name). The error names the first argument outside

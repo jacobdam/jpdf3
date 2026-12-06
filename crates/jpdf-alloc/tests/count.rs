@@ -53,7 +53,8 @@ fn main() -> ExitCode {
         }
     };
     if args.list {
-        if args.selects(NAME) && !say(format_args!("{NAME}: test")) {
+        let listing = args.listing(NAME);
+        if !listing.is_empty() && write!(std::io::stdout(), "{listing}").is_err() {
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;

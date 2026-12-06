@@ -30,6 +30,7 @@ const TAKEN: &str = "
     --nocapture => run
     --format terse => run
     --format=terse => run
+    --format=terse counted => run
     --exact => run
     --ignored => none
     --ignored --list => none
@@ -54,6 +55,15 @@ fn every_taken_line_reads_as_its_action() {
             .split_once("=>")
             .map_or(("", ""), |(g, w)| (g, w.trim()));
         let args = read(given);
+        let listing = args.as_ref().map(|a| a.listing(NAME)).unwrap_or_default();
+        let want_listing = if want == "list" {
+            format!("{NAME}: test\n")
+        } else {
+            String::new()
+        };
+        if args.as_ref().is_ok_and(|a| a.list) {
+            assert_eq!(listing, want_listing, "{given:?}: the listing");
+        }
         let got = match &args {
             Ok(a) if !a.selects(NAME) => "none",
             Ok(a) if a.list => "list",
@@ -101,6 +111,8 @@ fn nextest_lists_and_runs_read_exactly() {
             },
         ),
         ("", Args::default()),
+        ("--format=terse", Args::default()),
+        ("--format terse --nocapture", Args::default()),
     ];
     for (given, want) in cases {
         assert_eq!(read(given), Ok(want), "{given:?}");
@@ -131,6 +143,17 @@ fn every_argument_outside_the_set_is_refused() {
                 Ok(args) => panic!("{line:?} was taken: {args:?}"),
             }
         }
+    }
+    // Two refused arguments: the error names the first.
+    for (line, first) in [
+        ("--help --quiet", "--help"),
+        ("-q -Z", "-q"),
+        ("-- --help", "--"),
+    ] {
+        assert_eq!(
+            read(line),
+            Err(format!("argument {first} is not taken (ADR 0032)"))
+        );
     }
     for line in [
         "-Z unstable-options",
