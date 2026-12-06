@@ -22,8 +22,15 @@ ADR 0025 task 1), the head of the filter, xref-stream and repair chains, was nev
 nothing on the open-rate path was workable. It is now ready and labelled `exit-path`.
 
 ## Design queue (step 6, before the ready list)
-None: no issue is labelled `design` and `ready`. #865 and #901 are worked in PR #903 (ADR
-0034, in its design window); #857 and #803 (`human`) wait for the owner.
+Labelled `design` and `ready` in this run, lowest number first:
+1. #813 P9's pull sentence (`Ops`, `ops-tier:2`): ops/PRINCIPLES.md changes only through a
+   design ADR (ADR 0029), so it is design work; its area is now `area:process`.
+2. #919 Design: the judge policy issue group (step 2a, filed in this run): #252, #633, #648,
+   #753, #754, #783 and #817 under ops/judge/, with no design covering them (retro 0007 saw
+   the group forming; its 7 days end 2026-12-11).
+
+#865, #901 and #857 are worked in PR #903 (ADR 0034, in its design window). #803 (`human`)
+waits for the owner.
 
 ## Override (rule i, ADR 0027 clause 5: before the capacity split)
 None: no ready process-area issue is in M1.
@@ -37,7 +44,7 @@ Exit path, workable now:
 
 Then the other product issues, lowest number first:
 5. #518 Memory 9/11: macOS memory measurement (#517 closed).
-6. #519 Memory 10/11: fuzz targets under the allocator cap (#517 closed).
+6. #519 Memory 10/11: fuzz targets under the allocator cap (#516 closed).
 7. #591 Arlington 2/2 part 2: COS object generator.
 8. #636 Arlington values: name rule and split_items depth tests.
 9. #637 jpdf-mem: estimates, spec wording, wrapper tests.
@@ -90,7 +97,7 @@ Then the other product issues, lowest number first:
   waits for #865, whose PR #903 adds the file it edits.
 
 ## In flight
-- PR #903 (ADR 0034, Closes #865 and #901; `design`, in its window).
+- PR #903 (ADR 0034, Closes #865, #857 and #901; `design`, in its window).
 
 ## Not workable now
 - #869 (M1): an update trailer without `/Encrypt` over an older one; a scope question for the
@@ -100,8 +107,6 @@ Then the other product issues, lowest number first:
 - #22 Corpus tiers umbrella and #64 (Corpus tiers 2/2): close after #651 to #654.
 - #455 Own Hasher and Cipher: umbrella of #569 and #570, both closed; nothing left to pick.
 - #508 Milestone close (owner-endorsed, `Ops`): umbrella of #527.
-- #813 (`Ops`, `ops-tier:2`): P9's pull sentence; docs/PRINCIPLES.md changes only through a
-  design ADR, so it is not Worker work as filed.
 - #748 (`Ops`): CLAUDE.md's `thiserror` convention, `owner-todo` (the owner's question).
 - #700 to #703 and #705 (`stall`, `Ops`, `ops-tier:1`): retro 0004's diagnoses, no fix scope.
 - `owner-todo` in `Ops`, the owner's turn: #263, #668, #853.
@@ -139,6 +144,9 @@ no longer gates this path. PLAN.md §8's `wide` criteria need the shards and a r
 then #581 (also after #574 and #576). The decrypt gate also needs the owner's apply of the
 m1-decrypt-probe proposal (#759).
 
+## Issue groups (step 2a)
+- #919 filed for the judge policy group (above).
+
 ## Design ahead (ADR 0011 §6)
 M1 has a plan on main, so this run files no design-ahead issue. Repair is covered by ADR 0021
 (P11), encryption by ADR 0022 and ADR 0033 (P12), decompression by P8 (ADR 0017) and P2,
@@ -164,7 +172,7 @@ Step 4a adds no issue: every deliverable of M1's PLAN.md §8 row already has one
 table done; streams #796; xref and hybrid streams #575; object streams #576; repair #587, #577,
 #578; filters #572 to #574 and #581; security handler R2 to R4 done in #579, R5 and R6 #910 to
 #912; the `wide` run #583). What put the mix below budget: 12 of the last 20 work records were
-not milestone work (process issues, the ADR 0027 bootstrap of 2026-12-05 and owner-routed design
-work among them; owner sessions count too), while the product queue's exit-path head #796 was
-never readied. This run readied #796 and seven more product issues (#798, #802, #871, #881,
+not milestone work, mostly owner-routed and own-PR Worker sessions on process and design PRs
+(#866 three times, #875, #896, #860, #859, #862, #902, #917, and #182), while the product
+queue's exit-path head #796 was never readied. This run readied #796 and seven more product issues (#798, #802, #871, #881,
 #910, #911, #912).
