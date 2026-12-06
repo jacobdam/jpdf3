@@ -1,6 +1,7 @@
 //! The argument reader of `count.rs` (`args`, ADR 0032 invariant 1, P21), table-driven: every
 //! argument of the set alone and combined, nextest's four argument lists exactly, filters with
-//! and without `--exact`, and arguments outside the set, each refused. This binary keeps libtest
+//! and without `--exact`, what `--list` prints for each line (`Args::listing`), and arguments
+//! outside the set, each refused with exactly the error naming it (of two, the first). This binary keeps libtest
 //! and the system allocator: it reads no counter. What `count.rs`'s `main` does with the result
 //! is checked by that binary itself (its `self_check`). Spec: specs/core/allocator.md, Tests.
 #![forbid(unsafe_code)]

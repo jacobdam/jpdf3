@@ -168,9 +168,9 @@ once, only when asked for.
   argument reader, table-driven: each argument alone and combined, nextest's four argument lists
   exactly, filters with and without `--exact`, the listing of each `--list` line, and arguments
   outside the set (each alone, before and after a taken one, with exactly the error naming it;
-  of two, the first). `cap.rs` keeps libtest (ADR 0032,
-  Requirements on future callers): its exact reads come after its child processes, and no run failed at the load that
-  failed `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
+  of two, the first). `cap.rs` keeps libtest (ADR 0032, Requirements on future callers): its
+  exact reads come after its child processes, and no run failed at the load that failed
+  `count.rs` (0 in 1 500). `cap.rs`: the cap is `H`; the gauge's two values and
   jpdf-mem's `S` and `S + 1` through it; alloc and realloc at `H` and `H + 1` (a refusal charges
   nothing and leaves the block); alloc_zeroed up to the cap and one byte past it in two child
   processes of the same test (at `H`, and at a cap lowered to 64 MiB above the count), each of
