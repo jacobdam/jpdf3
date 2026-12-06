@@ -69,7 +69,11 @@ After validation every command except `info` exits **3** (not implemented) witho
   `/Encrypt null` are still read and checked the same way;
 - a catalog `/Pages` node whose `/Kids` are all distinct `/Page` leaves (§7.7.3). A
   `/Count` that disagrees with the kids is read leniently (CONSTITUTION 17): the number of
-  kids found wins; a missing or non-integer `/Count` is ignored the same way.
+  kids found wins; a missing or non-integer `/Count` is ignored the same way. The catalog's
+  `/Type` and the root's `/Type` and `/Count` are read, after the kids, for the recovery report
+  only (specs/core/recovery.md, Behavior item 4): a reference among them is resolved one hop,
+  one whose object is malformed sets its kind and the open goes on, and a limit met by that
+  resolve fails the open as any limit does.
 - **Indirect values in the page tree** (§7.3.10, #555). The root's `/Kids` may be a reference to
   an array object, and each kid's `/Type` a reference to a name; each is resolved one hop (an
   object whose value is itself a reference is not followed again, so a `/Kids` that resolves to
@@ -82,15 +86,23 @@ After validation every command except `info` exits **3** (not implemented) witho
   `catalog is its own page tree root`, and a kid that is the catalog is `page tree kid is the
   catalog` (both malformed, exit 2). qpdf and pdfinfo count 0 pages for these files and mutool
   reports an error, so no reference engine counts the catalog as a page. The catalog's own
-  `/Type` is not checked: qpdf, mutool and pdfinfo all open a catalog typed `/Foo` or untyped
+  `/Type` is not required (a tolerance, `CatalogType` in specs/core/recovery.md): qpdf,
+  mutool and pdfinfo all open a catalog typed `/Foo` or untyped
   (qpdf with a warning), so reading it leniently loses nothing (CONSTITUTION 17).
-- **The page tree root's `/Type` is not read** (§7.7.3.2 requires `/Pages`): the root is
-  read as an intermediate node because it has `/Kids`, whatever its `/Type`. qpdf, mutool
+- **The page tree root's `/Type` decides nothing** (§7.7.3.2 requires `/Pages`; a tolerance,
+  `PageTreeRootType` in specs/core/recovery.md): the root is read as an intermediate node
+  because it has `/Kids`, whatever its `/Type`. qpdf, mutool
   and pdfinfo all count the kids of a root typed `/Page`, `/Catalog` or `/Foo` (mutool with a
   warning for the last two), so rejecting them would not read leniently (CONSTITUTION 17,
   PR #734 R1.1).
 
-Lenient reads (CONSTITUTION 17, #78; audit 0001):
+Lenient reads (CONSTITUTION 17, #78; audit 0001). specs/core/recovery.md lists every
+tolerance the reader applies, with its kind in `Document::recovery()`, its fixture, its near
+miss and how qpdf, mutool and pdfinfo read it (ADR 0021 points 1 and 7); this list explains
+those a user of the CLI meets. The report changes no output. It changes no exit code either,
+except for a file whose open the report's own resolves (the catalog's `/Type` and the root's
+`/Type` and `/Count` as references, above) take over a limit: that file exits 2 with
+`limit exceeded: …`, as for any limit (specs/core/recovery.md, Behavior item 4).
 - **Update trailers that omit entries.** §7.5.6 says an update's trailer should repeat the
   previous trailer's entries, and real writers often leave `/Root` or `/Size` out. While
   walking `/Prev`, the engine keeps, for each of `/Root` (a reference) and `/Size` (an

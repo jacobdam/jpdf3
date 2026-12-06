@@ -6,16 +6,18 @@ use std::sync::Arc;
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
-use crate::lexer::{LexBudget, Parser, Token};
+use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
+use crate::recovery::{Recovery, Tolerance, Tolerances};
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
 /// in the last lines; real files often carry trailing junk, so read leniently.
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
-/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes so the default 2^21 entries take
-/// 24 MiB (the memory model allows 72 MiB for the table's growth; specs/core/memory-budget.md).
+/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes (`past_end` fits in the
+/// padding) so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the
+/// table's growth; specs/core/memory-budget.md).
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -23,6 +25,9 @@ pub(crate) struct Entry {
     offset: u32,
     generation: u16,
     in_use: bool,
+    /// An in-use entry whose offset is at or past the end of the file, read as free
+    /// ([`Tolerance::OffsetPastEnd`]).
+    past_end: bool,
 }
 
 /// A file whose cross-reference information has been read.
@@ -33,6 +38,9 @@ pub struct XrefDocument<'a> {
     /// Sorted by object number, one entry per number (the newest).
     entries: Vec<Entry>,
     trailer: Dict,
+    /// Tolerance kinds applied while the cross-reference was read; the lexer and the resolves
+    /// note theirs in `budget`.
+    tolerances: Tolerances,
     budget: LexBudget,
     /// Byte spans (start → end) of xref sections and indirect objects parsed so far. Objects in a well-formed
     /// file never overlap (ISO 32000-2 §7.3.10, §7.5.3); hostile files overlap them so that
@@ -55,7 +63,11 @@ impl<'a> XrefDocument<'a> {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
         let budget = LexBudget::new(data.len(), limits);
-        let mut offset = find_startxref(data, limits, &budget)?;
+        let (mut offset, startxref_intact) = find_startxref(data, limits, &budget)?;
+        let mut seen = Tolerances::NONE;
+        if !startxref_intact {
+            seen = seen.with(Tolerance::StartxrefLayout);
+        }
         let mut entries: Vec<Entry> = Vec::new();
         let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
         let mut trailer = TrailerParts::default();
@@ -87,6 +99,7 @@ impl<'a> XrefDocument<'a> {
                 &budget,
                 &mut entries,
                 &mut total_entries,
+                &mut seen,
             )?;
             if overlaps(&spans, offset, Some(end)) {
                 return Err(malformed("cross-reference sections overlap", offset));
@@ -117,6 +130,12 @@ impl<'a> XrefDocument<'a> {
                     return Err(SyntaxError::Unsupported("encrypted documents"));
                 }
                 encrypt_decided = root_ok;
+            } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
+                // Without the lone null's reading, this older value would have been refused.
+                seen = seen.with(Tolerance::EncryptNullOverOlder);
+            }
+            if section_trailer.get(b"XRefStm").is_some() {
+                seen = seen.with(Tolerance::XRefStmIgnored);
             }
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it.
@@ -128,10 +147,18 @@ impl<'a> XrefDocument<'a> {
                 Some(_) => return Err(malformed("/Prev is not an integer", offset)),
             };
             trailer.fill_from(section_trailer)?;
+            trailer.newest = false;
             match prev {
                 None => break,
                 Some(p) => offset = p,
             }
+        }
+        if trailer.fallback {
+            seen = seen.with(Tolerance::TrailerEntryFallback);
+        }
+        let size = trailer.size.as_ref().and_then(|(_, v)| v.as_integer());
+        if size.is_none() {
+            seen = seen.with(Tolerance::SizeMissing);
         }
         let trailer = trailer.into_dict()?;
         // ISO 32000-2 §7.5.6: sections were read newest first; the stable sort keeps that order
@@ -146,11 +173,27 @@ impl<'a> XrefDocument<'a> {
         entries.sort_by_key(|e| e.num);
         drop(held);
         entries.dedup_by_key(|e| e.num);
+        // Over the newest entry of each number only: an older entry an update replaced is not
+        // read.
+        if entries.iter().any(|e| e.past_end) {
+            seen = seen.with(Tolerance::OffsetPastEnd);
+        }
+        let top_in_use = entries
+            .iter()
+            .rev()
+            .find(|e| e.in_use)
+            .map(|e| i64::from(e.num));
+        if let (Some(size), Some(top)) = (size, top_in_use)
+            && top >= size
+        {
+            seen = seen.with(Tolerance::SizeTooSmall);
+        }
         Ok(Self {
             data,
             limits: limits.clone(),
             entries,
             trailer,
+            tolerances: seen,
             budget,
             spans: RefCell::new(spans),
             cache: RefCell::new(BTreeMap::new()),
@@ -162,6 +205,13 @@ impl<'a> XrefDocument<'a> {
     /// from the newest trailer in the `/Prev` chain that has a usable one.
     pub fn trailer(&self) -> &Dict {
         &self.trailer
+    }
+
+    /// What this reader recovered from (ADR 0021 point 6; specs/core/recovery.md): the
+    /// tolerances applied while the cross-reference was read, and those the resolves so far
+    /// applied (a resolve that fails adds none). No rebuild runs yet (#577).
+    pub fn recovery(&self) -> Recovery {
+        Recovery::with_tolerances(self.tolerances.union(self.budget.noted()))
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
@@ -204,6 +254,17 @@ impl<'a> XrefDocument<'a> {
         }
         let offset = usize::try_from(offset).unwrap_or(usize::MAX);
         self.check_no_overlap(offset, None)?;
+        let noted = self.budget.noted();
+        let parsed = self.parse_at(r, offset);
+        if parsed.is_err() {
+            self.budget.restore(noted);
+        }
+        parsed
+    }
+
+    /// The object `r` whose entry gives `offset`: its header, its value, then the span and
+    /// the cache.
+    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
         let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
         let header = (
             p.lexer.next_token()?,
@@ -214,6 +275,9 @@ impl<'a> XrefDocument<'a> {
             (Some(Token::Integer(n)), Some(Token::Integer(g)), Some(Token::Keyword(b"obj")))
                 if n == i64::from(r.num) && g == i64::from(r.generation) => {}
             _ => return Err(malformed("object header does not match xref", offset)),
+        }
+        if starts_before_token(self.data, offset) {
+            self.budget.note(Tolerance::OffsetBeforeToken);
         }
         // `endobj` (or `stream`) is not required: the value is all we need.
         let value = p.parse_object()?;
@@ -328,10 +392,25 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
 
 /// The trailer entries the engine reads (ISO 32000-2 §7.5.5, Table 15), so a hostile trailer full
 /// of junk does not stay in memory while the rest of the document is parsed.
-#[derive(Default)]
 pub(crate) struct TrailerParts {
     root: Option<(Vec<u8>, Object)>,
     size: Option<(Vec<u8>, Object)>,
+    /// Whether the next trailer given to `fill_from` is the newest of the chain.
+    newest: bool,
+    /// Whether a kept entry is not the newest trailer's first entry for its key
+    /// ([`Tolerance::TrailerEntryFallback`]).
+    fallback: bool,
+}
+
+impl Default for TrailerParts {
+    fn default() -> Self {
+        Self {
+            root: None,
+            size: None,
+            newest: true,
+            fallback: false,
+        }
+    }
 }
 
 impl TrailerParts {
@@ -343,15 +422,28 @@ impl TrailerParts {
     /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
     /// its bytes, and the parsed key is dropped.
     pub(crate) fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
+        // Whether this trailer had an unusable `/Root` or `/Size` before a usable one.
+        let (mut skipped_root, mut skipped_size) = (false, false);
         for (k, v) in trailer.0 {
             // An input loop that allocates (P8), though it copies at most two keys.
             mem::checkpoint()?;
-            let slot = match (k.as_slice(), &v) {
-                (b"Root", Object::Ref(_)) => &mut self.root,
-                (b"Size", Object::Integer(_)) => &mut self.size,
+            let (slot, skipped) = match (k.as_slice(), &v) {
+                (b"Root", Object::Ref(_)) => (&mut self.root, skipped_root),
+                (b"Size", Object::Integer(_)) => (&mut self.size, skipped_size),
+                (b"Root", _) => {
+                    skipped_root = true;
+                    continue;
+                }
+                (b"Size", _) => {
+                    skipped_size = true;
+                    continue;
+                }
                 _ => continue,
             };
             if slot.is_none() {
+                if skipped || !self.newest {
+                    self.fallback = true;
+                }
                 let mut exact = mem::with_capacity(k.len())?;
                 mem::extend_from_slice(&mut exact, &k)?;
                 *slot = Some((exact, v));
@@ -371,8 +463,49 @@ impl TrailerParts {
     }
 }
 
-/// ISO 32000-2 §7.5.5: the last `startxref` keyword and the byte offset after it.
-fn find_startxref(data: &[u8], limits: &Limits, budget: &LexBudget) -> Result<usize, SyntaxError> {
+/// Whether the byte at `offset` is white space or starts a comment: the token an offset points to
+/// comes later ([`Tolerance::OffsetBeforeToken`]).
+fn starts_before_token(data: &[u8], offset: usize) -> bool {
+    data.get(offset)
+        .is_some_and(|b| is_whitespace(*b) || *b == b'%')
+}
+
+/// ISO 32000-2 §7.5.5: the file's last three lines are `startxref`, the offset and `%%EOF`.
+/// Whether the bytes from the keyword at `at` are laid out so: an end-of-line marker (or the
+/// start of the file) before the keyword, one between each line, the offset in decimal digits,
+/// and at most one after `%%EOF`. These bytes are in the window `find_startxref` searched.
+fn startxref_intact(data: &[u8], at: usize) -> bool {
+    fn eol(b: &[u8]) -> Option<&[u8]> {
+        b.strip_prefix(b"\r\n")
+            .or_else(|| b.strip_prefix(b"\r"))
+            .or_else(|| b.strip_prefix(b"\n"))
+    }
+    let line_start = at
+        .checked_sub(1)
+        .is_none_or(|i| matches!(data.get(i), Some(b'\r' | b'\n')));
+    let rest = data
+        .get(at..)
+        .and_then(|b| b.strip_prefix(b"startxref"))
+        .and_then(eol);
+    let Some(rest) = rest else {
+        return false;
+    };
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let rest = rest
+        .get(digits..)
+        .filter(|_| digits > 0)
+        .and_then(eol)
+        .and_then(|b| b.strip_prefix(b"%%EOF"));
+    line_start && rest.is_some_and(|b| b.is_empty() || eol(b).is_some_and(<[u8]>::is_empty))
+}
+
+/// ISO 32000-2 §7.5.5: the last `startxref` keyword and the byte offset after it, and whether
+/// the last lines are laid out as §7.5.5 says ([`startxref_intact`]).
+fn find_startxref(
+    data: &[u8],
+    limits: &Limits,
+    budget: &LexBudget,
+) -> Result<(usize, bool), SyntaxError> {
     const KEY: &[u8] = b"startxref";
     let from = data.len().saturating_sub(STARTXREF_WINDOW);
     let tail = data.get(from..).unwrap_or_default();
@@ -387,14 +520,14 @@ fn find_startxref(data: &[u8], limits: &Limits, budget: &LexBudget) -> Result<us
         _ => None,
     };
     match offset {
-        Some(o) if o < data.len() => Ok(o),
+        Some(o) if o < data.len() => Ok((o, startxref_intact(data, at))),
         _ => Err(malformed("invalid startxref offset", at)),
     }
 }
 
 /// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`.
 /// Entries are appended to `entries` in file order (deduplicated by the caller). Returns the
-/// trailer dictionary and the offset just past it.
+/// trailer dictionary and the offset just past it; the layout tolerances it meets go in `seen`.
 fn parse_section(
     data: &[u8],
     offset: usize,
@@ -402,6 +535,7 @@ fn parse_section(
     budget: &LexBudget,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
+    seen: &mut Tolerances,
 ) -> Result<(Dict, usize), SyntaxError> {
     let mut p = Parser::new(data, offset, limits, budget);
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
@@ -411,7 +545,11 @@ fn parse_section(
         other => other?,
     };
     match first {
-        Some(Token::Keyword(b"xref")) => {}
+        Some(Token::Keyword(b"xref")) => {
+            if starts_before_token(data, offset) {
+                *seen = seen.with(Tolerance::OffsetBeforeToken);
+            }
+        }
         not_xref => {
             let stream = matches!(not_xref, Some(Token::Integer(_))) && is_xref_stream(&mut p)?;
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
@@ -447,6 +585,8 @@ fn parse_section(
             .filter(|t| *t <= limits.max_xref_entries)
             .ok_or(SyntaxError::LimitExceeded("cross-reference entries"))?;
         let mut num = start;
+        // The end of the previous entry's keyword, for the record layout check.
+        let mut previous: Option<usize> = None;
         for i in 0..count {
             let at = p.lexer.pos();
             let entry = (
@@ -465,6 +605,7 @@ fn parse_section(
                                 offset,
                                 generation,
                                 in_use: true,
+                                past_end: false,
                             })
                         }
                         // An offset at or past the end of the file cannot resolve either: read it
@@ -474,6 +615,7 @@ fn parse_section(
                             offset: 0,
                             generation,
                             in_use: false,
+                            past_end: true,
                         }),
                         // An offset beyond any accepted file cannot resolve: read it as free
                         // (a reference to it is null, ISO 32000-2 §7.3.10) instead of failing.
@@ -482,12 +624,14 @@ fn parse_section(
                             offset: 0,
                             generation,
                             in_use: false,
+                            past_end: true,
                         }),
                         (_, Ok(generation), b"f") => Some(Entry {
                             num,
                             offset: 0,
                             generation,
                             in_use: false,
+                            past_end: false,
                         }),
                         _ => None,
                     }
@@ -497,6 +641,11 @@ fn parse_section(
             let Some(parsed) = parsed else {
                 return Err(malformed("invalid xref entry", at));
             };
+            let end = p.lexer.pos();
+            if !entry_is_record(data, end, previous) {
+                *seen = seen.with(Tolerance::XrefEntryLayout);
+            }
+            previous = Some(end);
             mem::push(entries, parsed)?;
             if i.saturating_add(1) < count {
                 num = num
@@ -510,6 +659,37 @@ fn parse_section(
         Object::Dict(d) => Ok((d, p.lexer.pos())),
         _ => Err(malformed("trailer is not a dictionary", at)),
     }
+}
+
+/// ISO 32000-2 §7.5.4: whether the entry whose keyword ends at `end` is a 20-byte record:
+/// a 10-digit offset, a space, a 5-digit generation, a space, the keyword and a 2-byte
+/// end-of-line (`SP CR`, `SP LF` or `CR LF`), right after the previous entry's record (whose
+/// keyword ended at `previous`) or, for a subsection's first entry, after an end-of-line marker.
+/// It reads the 18 bytes before `end` (the entry's tokens, when it is a record), the 2 after it
+/// and, for a first entry, the byte before those 18: constant work per entry, not charged to
+/// the lexing budget.
+fn entry_is_record(data: &[u8], end: usize, previous: Option<usize>) -> bool {
+    let Some(start) = end.checked_sub(18) else {
+        return false;
+    };
+    let fields = data.get(start..end).is_some_and(|r| {
+        r.iter().enumerate().all(|(i, b)| match i {
+            10 | 16 => *b == b' ',
+            17 => true,
+            _ => b.is_ascii_digit(),
+        })
+    });
+    let eol = matches!(
+        data.get(end..end.saturating_add(2)),
+        Some(b" \r" | b" \n" | b"\r\n")
+    );
+    let placed = match previous {
+        Some(p) => p.checked_add(2) == Some(start),
+        None => start
+            .checked_sub(1)
+            .is_some_and(|i| matches!(data.get(i), Some(b'\r' | b'\n'))),
+    };
+    fields && eol && placed
 }
 
 /// After the integer at a section offset: whether `G obj << … /Type /XRef … >>` follows, the
@@ -545,7 +725,14 @@ mod tests {
         assert!(find_startxref(b"startxref\n999\n%%EOF", &l, &b).is_err());
         assert!(find_startxref(b"startxref\n-1\n%%EOF", &l, &b).is_err());
         assert!(find_startxref(b"nothing here", &l, &b).is_err());
-        assert_eq!(find_startxref(b"xref startxref 0 %%EOF", &l, &b), Ok(0));
+        assert_eq!(
+            find_startxref(b"xref startxref 0 %%EOF", &l, &b),
+            Ok((0, false))
+        );
+        assert_eq!(
+            find_startxref(b"xref\nstartxref\n0\n%%EOF", &l, &b),
+            Ok((0, true))
+        );
     }
 
     #[test]
@@ -1074,6 +1261,33 @@ mod tests {
         let mut name = Vec::with_capacity(40);
         name.push(b'N');
         assert_eq!(retained_cost(&Object::Name(name)), base + 48);
+    }
+
+    /// specs/core/recovery.md: a resolve that fails takes back the tolerances it noted (a name
+    /// escape, an offset before its header), so `recovery()` reports only reads that succeeded;
+    /// a resolve that succeeds keeps them, and a cached one adds nothing.
+    #[test]
+    fn a_failed_resolve_reports_no_tolerance() {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (num, body) in [(1, "<< /X# 1 endobj"), (2, "<< /X# 1 >>"), (3, "[1 endobj")] {
+            out.extend(b"\n");
+            offsets.push(out.len() - 1);
+            out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let data = with_xref(out, &offsets);
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let none = Recovery::with_tolerances(Tolerances::NONE);
+        assert_eq!(doc.recovery(), none);
+        for r in [obj(1), obj(3)] {
+            assert!(doc.resolve(r).is_err());
+            assert_eq!(doc.recovery(), none, "{r:?}");
+        }
+        doc.resolve(obj(2)).expect("resolves");
+        let both = Tolerances::of(&[Tolerance::NameEscape, Tolerance::OffsetBeforeToken]);
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(both));
+        assert!(doc.resolve(obj(3)).is_err());
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(both));
     }
 
     #[test]

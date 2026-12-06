@@ -128,11 +128,15 @@ the highest in either file or in an open PR (P18).
   the Planner has read the linked comment and found it so, and statements are ordered by the
   owner comment's `created_at`, never the marker's. No ops/tick/planner.md step 2 move takes a pick out; ADR
   0009's latent-high moves still apply, naming the pick for the owner. An `Ops` issue enters a
-  numbered milestone only by term 1 starting to hold, an owner pick, or an audit's or a retro's
-  request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a tagged
-  `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there.
+  numbered milestone only by term 1 starting to hold, held by term 1 alone (the Planner's move
+  posts a plain tagged comment naming the gate or step, and the issue goes back to `Ops` once
+  nothing needs it); by an owner pick, held by the owner's statement above; or by an audit's or
+  a retro's request (ADR 0027 removed the overlap pull and the term 2 pull), recorded in a
+  tagged `jacobdam` comment `🤖 jpdf-agent Pulled from Ops: <Mn> (<why>)` that keeps it there
+  (ADR 0035).
 - **Decided in:** ADR 0019 (amending ADR 0012 §2); terms 2 and 5 and the overlap pull removed by
-  ADR 0027 clause 6.
+  ADR 0027 clause 6; the `Pulled from Ops:` marker kept for an audit's or a retro's ask only by
+  ADR 0035.
 - **Enforced by:** the Planner's ops/tick/planner.md step 2 on every run (ADR 0019 task 1); the
   audit's list of strict-list `Ops` issues (ops/tick/audit.md) and the weekly retro's `Ops` count (ops/tick/retro.md step 5);
   the rest is reviewer vigilance. ADR 0018 task 3 (#482) measures the moves once it lands.
@@ -141,7 +145,9 @@ the highest in either file or in an open PR (P18).
   numbered milestone on its subject alone; a rule that reads an owner pick reads it only from
   `jacobdam` comments, untagged as the owner feed tests it, or from the `Owner pick:` marker
   after reading its link, ordered by the owner comment's `created_at`; no Planner text moves an
-  owner pick or pulls an `Ops` issue into a milestone by overlap.
+  owner pick or pulls an `Ops` issue into a milestone by overlap; a rule that records a pull
+  from `Ops` posts the `Pulled from Ops:` marker only for an audit's or a retro's ask, never for
+  a term 1 move or an owner pick.
 - **Paths:** `ops/TICK.md`, `ops/tick/`, `AUTOMATION.md`, `ops/QUEUE.md`.
 
 ## P10. Owner items move through text states; one session routes them; reactions are display
