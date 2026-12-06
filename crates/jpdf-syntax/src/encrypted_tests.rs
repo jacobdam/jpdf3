@@ -422,9 +422,10 @@ fn the_locked_documents_data_is_retained_bytes() {
     }
 }
 
-/// R2.2: the stream check's token is read under the lexing budget, and a limit there is the
-/// open's: with the slack that just reaches the `stream` keyword the stream object is refused
-/// as no dictionary, and one byte less is the budget's error, not an encrypted document.
+/// R2.2, R3.1: the stream check's token is read under the document's lexing budget, and a limit
+/// there is the open's: with the slack that just reaches past the `stream` keyword the stream
+/// object is refused as no dictionary, and one byte less is the budget's error, not an
+/// encrypted document.
 #[test]
 fn the_stream_check_passes_the_lexing_limit_through() {
     let mut objects = OBJECTS;
@@ -448,7 +449,20 @@ fn the_stream_check_passes_the_lexing_limit_through() {
         Err(malformed("/Encrypt is not a dictionary", at))
     );
     assert_eq!(XrefDocument::open(&data, &with(n - 1)).map(|_| ()), spent);
+    // R3.1: `n` is the bytes the same reads lex without the stream check, plus the token's:
+    // a twin of the same length (`/Encrypu`, so nothing selects) read by `parse` and a plain
+    // resolve of object 4 lexes `base` bytes, and the check adds `\nstream`. A check under a budget of its own would make `n` equal `base`.
+    let twin = String::from_utf8(data.clone())
+        .expect("ascii")
+        .replace("/Encrypt 4 0 R", "/Encrypu 4 0 R");
+    let doc = XrefDocument::parse(twin.as_bytes(), &Limits::default()).expect("parses");
+    assert!(doc.resolve(obj(4)).is_ok());
+    let base = doc.read_state().0;
+    assert_eq!(n, base + TOKEN, "{n} {base}");
 }
+
+/// The bytes the stream check lexes after the dictionary, as measured: `\nstream`.
+const TOKEN: usize = 7;
 
 /// S1.10: the dictionary's resolve shares the document's budgets with the chain read: the
 /// smallest `max_objects_per_document` that opens the file is the one `parse` of the same file

@@ -243,8 +243,9 @@ The encrypted open (item 8) reads the chain under the limits `parse` reads it un
 one resolve and one token: the dictionary's object counts against `max_objects_per_document`
 (`the_dictionarys_resolve_counts_against_the_documents_objects`, at the least that opens and
 one less), and the stream check's token against the lexing budget, whose limit it passes
-through (`the_stream_check_passes_the_lexing_limit_through`, at the least slack that reads
-the `stream` keyword and one byte less). It also walks the dictionary's value, whose depth the
+through (`the_stream_check_passes_the_lexing_limit_through`: the least slack that reads the
+`stream` keyword is the bytes the same reads lex without the check plus the 7 of `\nstream`,
+and one byte less is the budget's error). It also walks the dictionary's value, whose depth the
 parser already bounded (`Limits::max_nesting_depth`), putting its references into a charged
 map with a memory checkpoint per reference (P8; `the_encrypted_open_propagates_a_refusal`),
 and charges item 8's retained bytes (`the_locked_documents_data_is_retained_bytes`, each term
