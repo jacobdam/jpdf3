@@ -446,9 +446,10 @@ the highest in either file or in an open PR (P18).
 ## P25. A guard Bash rule only over-reads, stays bounded and fails closed; isolation closes reads
 - **Invariant:** for every guard rule that reads a Bash command to stop a read (a read
   rule): (1) if it blocks a command, it blocks that command with any text before it (a
-  separator, a keyword, a wrapper or any word), with a separator and any text, or option words,
-  after it, and with any word requoted or a character escaped; a search's roots are every word after its tool to the end of the command,
-  whatever separators or quotes lie between; it keeps no working-directory, quote,
+  separator, a keyword, a wrapper or any word), with a separator and any text, or option
+  words, after it, and with any word requoted or a character escaped; a search's roots are
+  every word after its tool to the end of the command, whatever separators or quotes lie
+  between, and a search blocks when any one of its roots reaches a target; it keeps no working-directory, quote,
   command-structure or option-credit state that turns a block into a pass (a single plain
   tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
   the event's `cwd` only when no word of the command can change the directory, else a search

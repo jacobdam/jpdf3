@@ -70,10 +70,11 @@ of the sealed manifest; a "read rule"):
    text with any text before it (S C, for any S: a separator, a keyword, a wrapper such as
    `!`, `noglob` or `sudo`, or any other word, so the rule finds a search tool in any
    position), every command that adds after C a separator and any text, or option words (words
-   starting with `-`, such as an exclusion), since those can't take a root away from C, and
-   every command that differs from C only in quoting or escaping (quotes
-   or backslashes added or removed). A search's roots are every word after its tool, to the
-   end of the command, whatever separators or quotes lie between (so
+   starting with `-`, such as an exclusion; they add no root word and remove none, so the
+   block stays an over-read), and every command that differs from C only in quoting or
+   escaping (quotes or backslashes added or removed). A search's roots are every word after
+   its tool, to the end of the command, whatever separators or quotes lie between, and a
+   search blocks when any one of its roots reaches a target (so
    `grep -r x crates '|' ops` and `grep -r x crates; ls ops` both block). The rule keeps no
    state that turns a block into a pass: no working directory, quote context, compound-command
    structure or credit for an option (an exclusion) another word could fake. The one exception
@@ -151,7 +152,7 @@ case names, and everything clause 4 lists. Those are reviewer vigilance and task
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Proposal: the guard's Bash read rules under P25. Rewrite `ops/proposals/guard-bash-reads.md` and its diff for `.claude/hooks/guard.py` (on top of PR #959's guard, as PR #965 was): credential directories and the sealed manifest named in any view, recursive searches (the tools PR #965 named) whose root reaches the corpus or a credential directory, with no directory model and no quote-aware split; the variant generator and timing units of Enforcement 2; every command of PR #965's ledger as a case or a residual line, and the cases of round 1 of PR #967 (`cd ~/.config && cat gh/hosts.yml`, `cd ~/.config; cd gh; cat hosts.yml`); the hook's whole Bash path failing closed (clause 3: an unreadable event, an exception in any check); the false positives it adds, listed. Reuses PR #965's section 1 measurement (branch `t/960-guard-bash-reads`). About 600 lines of diff and tests plus the proposal text. | #966 |
+| 1 | Proposal: the guard's Bash read rules under P25. Rewrite `ops/proposals/guard-bash-reads.md` and its diff for `.claude/hooks/guard.py` (on top of PR #959's guard, as PR #965 was): credential directories and the sealed manifest named in any view, recursive searches (the tools PR #965 named) any one of whose roots reaches the corpus or a credential directory, with no directory model and no quote-aware split; the variant generator and timing units of Enforcement 2; every command of PR #965's ledger as a case or a residual line, and the cases of round 1 of PR #967 (`cd ~/.config && cat gh/hosts.yml`, `cd ~/.config; cd gh; cat hosts.yml`); the hook's whole Bash path failing closed (clause 3: an unreadable event, an exception in any check); the false positives it adds, listed. Reuses PR #965's section 1 measurement (branch `t/960-guard-bash-reads`). About 600 lines of diff and tests plus the proposal text. | #966 |
 | 2 | Measure and propose read isolation for driver sessions: run the commands PR #965's section 1 found allowed (an interpreter's `open`, `grep -r` from the home, a repo-wide `grep -r`, `rg`, `git grep`) in a Claude Code session with the sandbox on and read denies for `~/.ssh`, `~/.codex`, `~/.config/gh` and `ops/judge/corpus/exam.tsv` in every checkout, with a scratch `HOME` whose credential directories hold canaries and a scratch repository whose manifest path holds a canary (never the real home or a checkout of this repository, so a deny that doesn't hold opens nothing secret or sealed), and a settings file passed with `--settings` (never `.claude/settings.local.json` or `~/.claude/`); record what it stops and what it breaks (`git worktree add` and checkouts of the manifest, `gh`, `cargo`, `xcodebuild`); write `ops/proposals/sandbox-reads.md` with the settings change, or the measured reason it can't be on yet and what would let it. Links #223. | #966 |
 
 Each task issue carries `Designed in: #960` and `Depends on: #966` lines
@@ -165,9 +166,10 @@ P25, added to ops/PRINCIPLES.md:
 > **P25. A guard Bash rule only over-reads, stays bounded and fails closed; isolation closes reads**
 > - **Invariant:** for every guard rule that reads a Bash command to stop a read (a read
 >   rule): (1) if it blocks a command, it blocks that command with any text before it (a
->   separator, a keyword, a wrapper or any word), with a separator and any text, or option words,
->   after it, and with any word requoted or a character escaped; a search's roots are every word after its tool to the end of the command,
->   whatever separators or quotes lie between; it keeps no working-directory, quote,
+>   separator, a keyword, a wrapper or any word), with a separator and any text, or option
+>   words, after it, and with any word requoted or a character escaped; a search's roots are
+>   every word after its tool to the end of the command, whatever separators or quotes lie
+>   between, and a search blocks when any one of its roots reaches a target; it keeps no working-directory, quote,
 >   command-structure or option-credit state that turns a block into a pass (a single plain
 >   tagged gh post's inert view aside); (2) a relative path word it judges is resolved against
 >   the event's `cwd` only when no word of the command can change the directory, else a search
