@@ -1,0 +1,243 @@
+//! The file key and the password checks of revisions 2 to 4 (ISO 32000-2 §7.6.4.3.2,
+//! §7.6.4.4: Algorithms 2 to 7), on the `Hasher` and `Cipher` traits (P2, P3).
+
+use std::fmt;
+
+use jpdf_syntax::Dict;
+use jpdf_traits::{BackendError, Cipher, DecodeLimits, HashAlgorithm, Hasher};
+
+use crate::CryptError;
+use crate::dict::{self, Scheme};
+use crate::password::{self, Candidate};
+use crate::secret::Secret;
+
+/// The longest first `/ID` element read, in bytes (ADR 0022 point 5). Revisions 2 to 4 hash
+/// it; a longer one is [`CryptError::Malformed`].
+pub const MAX_ID_BYTES: usize = 1024;
+
+/// The 32-byte padding string of Algorithm 2 step (a).
+const PAD: [u8; 32] = [
+    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
+    0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+];
+
+/// The file key: at most 16 bytes for revisions 2 to 4.
+type FileKey = Secret<16>;
+/// One MD5 output.
+type Digest = Secret<16>;
+/// A padded password, or an RC4 output of up to 32 bytes.
+type Block = Secret<32>;
+
+/// Which password unlocked the document (ADR 0022 point 2). The password itself is never
+/// kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlock {
+    User,
+    Owner,
+}
+
+/// An unlocked standard security handler: the validated scheme and the file key, which stays
+/// inside this crate (P12).
+pub struct StandardHandler {
+    scheme: Scheme,
+    unlocked_by: Unlock,
+    // Read by the decryption of strings and streams (#581); the tests read it now.
+    _file_key: FileKey,
+}
+
+impl StandardHandler {
+    pub fn scheme(&self) -> &Scheme {
+        &self.scheme
+    }
+
+    pub fn unlocked_by(&self) -> Unlock {
+        self.unlocked_by
+    }
+
+    #[cfg(test)]
+    pub(crate) fn file_key(&self) -> &[u8] {
+        self._file_key.as_slice()
+    }
+}
+
+impl fmt::Debug for StandardHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StandardHandler")
+            .field("scheme", &self.scheme)
+            .field("unlocked_by", &self.unlocked_by)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reads `encrypt` (its read values direct, ADR 0022 point 5) and unlocks it with `password`
+/// (`None`: the empty password), tried as user password and then as owner password, each with
+/// its candidates (ADR 0022 points 1 and 2). `first_id` is the first element of the `/ID` the
+/// caller selected (point 5): the empty string for a document without one.
+///
+/// Work is bounded whatever the dictionary holds (point 11): at most two candidates, each
+/// checked as user password (52 MD5 runs and 20 RC4 passes for revisions 3 and 4, 1 and 1 for
+/// revision 2) and as owner password (51 more MD5 runs and 20 RC4 passes, 1 and 1, then a user
+/// check).
+pub fn unlock(
+    encrypt: &Dict,
+    first_id: &[u8],
+    password: Option<&str>,
+    hasher: &dyn Hasher,
+    cipher: &dyn Cipher,
+) -> Result<StandardHandler, CryptError> {
+    let candidates = password::candidates(password)?;
+    let scheme = dict::parse(encrypt)?;
+    if first_id.len() > MAX_ID_BYTES {
+        return Err(CryptError::Malformed(
+            "first /ID element longer than 1024 bytes",
+        ));
+    }
+    let ctx = Ctx {
+        scheme: &scheme,
+        id: first_id,
+        hasher,
+        cipher,
+    };
+    let mut found = None;
+    for c in candidates.iter() {
+        if let Some(key) = ctx.check_user(&pad(c))? {
+            found = Some((key, Unlock::User));
+            break;
+        }
+    }
+    if found.is_none() {
+        for c in candidates.iter() {
+            if let Some(key) = ctx.check_owner(c)? {
+                found = Some((key, Unlock::Owner));
+                break;
+            }
+        }
+    }
+    match found {
+        Some((file_key, unlocked_by)) => Ok(StandardHandler {
+            scheme,
+            unlocked_by,
+            _file_key: file_key,
+        }),
+        None if password.is_some() => Err(CryptError::IncorrectPassword),
+        None => Err(CryptError::PasswordRequired),
+    }
+}
+
+/// Algorithm 2 step (a): the first 32 bytes of the candidate followed by `PAD`.
+pub(crate) fn pad(c: &Candidate) -> Block {
+    let p = c.as_slice();
+    let mut buf = [0u8; 32];
+    for (i, slot) in buf.iter_mut().enumerate() {
+        *slot = match p.get(i) {
+            Some(b) => *b,
+            None => PAD.get(i.saturating_sub(p.len())).copied().unwrap_or(0),
+        };
+    }
+    let out = Secret::from_prefix(&buf);
+    buf = [0u8; 32];
+    std::hint::black_box(&mut buf);
+    out
+}
+
+struct Ctx<'a> {
+    scheme: &'a Scheme,
+    id: &'a [u8],
+    hasher: &'a dyn Hasher,
+    cipher: &'a dyn Cipher,
+}
+
+impl Ctx<'_> {
+    fn md5(&self, parts: &[&[u8]]) -> Result<Digest, CryptError> {
+        let mut state = self.hasher.start(HashAlgorithm::Md5)?;
+        for p in parts {
+            state.update(p);
+        }
+        Secret::from_vec(&mut state.finish())
+            .filter(|d| d.as_slice().len() == 16)
+            .ok_or(CryptError::Backend(BackendError::InvalidArgument(
+                "MD5 digest length",
+            )))
+    }
+
+    fn rc4(&self, key: &[u8], data: &[u8]) -> Result<Block, CryptError> {
+        let limits = DecodeLimits {
+            max_output_bytes: 32,
+            max_image_pixels: 0,
+            max_image_dimension: 0,
+            max_image_components: 0,
+            max_working_bytes: 0,
+            max_ops: 0,
+        };
+        // RC4's output is as long as its input (the `Cipher` contract); another length is the
+        // backend's error, never a wrong password.
+        Secret::from_vec(&mut self.cipher.rc4(key, data, &limits)?)
+            .filter(|x| x.as_slice().len() == data.len())
+            .ok_or(CryptError::Backend(BackendError::InvalidArgument(
+                "RC4 output length",
+            )))
+    }
+
+    /// Algorithm 2: the file key from a padded password.
+    fn file_key(&self, padded: &Block) -> Result<FileKey, CryptError> {
+        let s = self.scheme;
+        let p = s.permissions.to_le_bytes();
+        let no_metadata: &[u8] = if s.revision >= 4 && !s.encrypt_metadata {
+            &[0xFF; 4]
+        } else {
+            &[]
+        };
+        let mut d = self.md5(&[padded.as_slice(), &s.owner, &p, self.id, no_metadata])?;
+        if s.revision >= 3 {
+            for _ in 0..50 {
+                d = self.md5(&[d.prefix(s.key_len)])?;
+            }
+        }
+        Ok(Secret::from_prefix(d.prefix(s.key_len)))
+    }
+
+    /// Algorithms 4 and 5 compute `/U` from a file key; Algorithm 6 compares it with the
+    /// file's: all 32 bytes for revision 2, the first 16 for revisions 3 and 4. A plain
+    /// comparison (ADR 0022 point 4).
+    fn check_user(&self, padded: &Block) -> Result<Option<FileKey>, CryptError> {
+        let s = self.scheme;
+        let key = self.file_key(padded)?;
+        let matches = if s.revision == 2 {
+            self.rc4(key.as_slice(), &PAD)?.as_slice() == s.user.as_slice()
+        } else {
+            let h = self.md5(&[&PAD, self.id])?;
+            let mut x = self.rc4(key.as_slice(), h.as_slice())?;
+            for i in 1..=19u8 {
+                x = self.rc4(key.xor_each(i).as_slice(), x.as_slice())?;
+            }
+            Some(x.as_slice()) == s.user.get(..16)
+        };
+        Ok(matches.then_some(key))
+    }
+
+    /// Algorithm 7: the RC4 key of Algorithm 3 steps (a) to (d) from the owner candidate
+    /// decrypts `/O` into the user password, which Algorithm 6 then checks. Step (c)'s 50 MD5
+    /// runs hash the first n bytes of each digest, as qpdf 12.4.2 and mutool 1.28.6 both read
+    /// it (P14); ISO 32000-2's text hashes the whole digest, which is the same bytes for a
+    /// 16-byte key and differs only for a shorter one (specs/core/security-handler.md item 7).
+    fn check_owner(&self, candidate: &Candidate) -> Result<Option<FileKey>, CryptError> {
+        let s = self.scheme;
+        let mut d = self.md5(&[pad(candidate).as_slice()])?;
+        if s.revision >= 3 {
+            for _ in 0..50 {
+                d = self.md5(&[d.prefix(s.key_len)])?;
+            }
+        }
+        let key: FileKey = Secret::from_prefix(d.prefix(s.key_len));
+        let user = if s.revision == 2 {
+            self.rc4(key.as_slice(), &s.owner)?
+        } else {
+            let mut x = self.rc4(key.xor_each(19).as_slice(), &s.owner)?;
+            for i in (0..19u8).rev() {
+                x = self.rc4(key.xor_each(i).as_slice(), x.as_slice())?;
+            }
+            x
+        };
+        self.check_user(&user)
+    }
+}

@@ -196,7 +196,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   created (a file that has one keeps it through an incremental save); malformed AES data is
   read by point 9's listed tolerances, never longer than its input.
 - **Decided in:** ADR 0022.
-- **Enforced by:** nothing yet; ADR 0022's tasks and #579 to #581 add it. Then: jpdf-syntax's
+- **Enforced by:** in part: #579 added the secret types' missing derives and jpdf-crypt's
+  leak test for revisions 2 to 4 (crates/jpdf-crypt); ADR 0022's tasks, #580 and #581 add the
+  rest. Once they merge: jpdf-syntax's
   encrypted-document typestate, which resolves nothing but the encryption dictionary and the
   objects its values reference until a handler is attached (types, task 1); the secret types'
   missing derives (types, #579); a leak test that formats every error variant and secret type

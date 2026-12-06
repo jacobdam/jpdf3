@@ -7,6 +7,10 @@ its last `ai-review` success, the owner's last `/release`, unless the owner comm
 Corrected 2026-12-05 (#846): signature verification is M9, as PLAN §8 says; the text said M8.
 Amended 2026-12-05 (#861, the owner's ruling on #842, option 1): point 5, an update trailer's
 `/Encrypt null` makes the document unencrypted from that revision.
+Corrected 2026-12-05 (#579): point 11 no longer reads an `/O` or `/U` longer than 32 bytes
+of revisions 2 to 4 by its leading bytes: qpdf 12.4.2 and mutool 1.28.6 both refuse 33 and 48
+bytes, so P14 rules that tolerance out, and any other length is `Malformed`
+(specs/core/security-handler.md item 7; #881 measures the short `/U` both engines open).
 
 ## The problem class
 PLAN.md §8 puts the standard security handler, revisions 2 to 6, in M1, on our own `Hasher` and
@@ -243,7 +247,8 @@ scheme), and the one place where the decryption rule is applied.
     runs at
     most four candidate checks (point 2), each at most two derivations. Field lengths are
     checked before any work: `/O` and `/U` of 32 bytes for revisions 2 to 4 and 48 for 5 and 6
-    (longer values read by their leading bytes, a tolerance kind; shorter ones `Malformed`),
+    (for 2 to 4 any other length is `Malformed`; for 5 and 6 longer values read by their
+    leading bytes, a tolerance kind, and shorter ones `Malformed`),
     `/OE` and `/UE` 32, `/Perms` 16. Each length bound of this ADR has an exact-boundary test in
     its task (at the bound passes, one past fails): the 1024-byte password input, the 127-byte
     prepared password on write, the 1024-byte `/ID` element, and each field length (and one
