@@ -58,9 +58,10 @@ by both Mozilla and Bytecode Alliance (and `kennykerr` also by Zcash).
   that runs there: the apps' engine (`crates/`, `bindings/`) and `jpdf-cli`, which will ship to
   users later. A memory bug in one of its dependencies becomes a vulnerability for users
   opening hostile PDFs. A tool that never reaches users is tooling, even when it reads
-  downloaded data (`tools/corpus`, `tools/arlington`): the corpus bytes are pinned by hash, the
-  PDF parsing those tools trigger runs in our own engine, and rule 9 still guards the build
-  machine against untrusted crates. The judge pins `jpdf-cli` by package name and directory,
+  downloaded data (`tools/corpus`, `tools/arlington`). A bug there reaches the build machine,
+  not users. That risk is accepted and stated under "Not covered": the PDF parsing those tools
+  trigger runs in our own engine, and rule 9 still guards the build machine against untrusted
+  crates. The judge pins `jpdf-cli` by package name and directory,
   so moving or renaming it can't turn it into tooling.
 - **Rule 9 (audits) is about trusting code at all, and that has nothing to do with shipping.**
   Build scripts and proc-macros run at compile time. Tooling and test binaries run on the Mac
@@ -235,14 +236,24 @@ patched judge passes `--deps` on today's tree.
 
 - Rule 10's wider list for tools isn't implemented: `deny.toml` applies the strict list to the
   whole graph. A tooling dependency under MPL-2.0 (say) would still fail. That gap is separate
-  from this proposal.
+  from this proposal. When the wider list lands, `jpdf-cli` takes the strict list, since it
+  will ship; rule 10's "shipped artifact (web bundle, macOS app, crates)" then gains the CLI.
 - Whether the product itself should use trusted-publisher entries at `safe-to-deploy`. The
   product's own-implementation choice (ADR 0016) is deliberate, and this proposal leaves it as
   it is.
 - Tools that read downloaded data (`tools/corpus`, `tools/arlington`) are tooling and may hand
   it to an `unsafe`-using crate. A memory bug there reaches the Mac mini and CI, not users. The
-  risk is accepted: corpus bytes are pinned by hash, so a crafted file must already be in a
-  public corpus when it's pinned, and rule 9 still keeps unaudited crates out.
+  blob-id pin doesn't close this: it checks a file after decoding. For archive rows,
+  `tools/corpus/src/fetch.rs` inflates the compressed member bytes the server sends
+  (`download_member`, `decode_member`) and checks the blob id afterwards, so bytes the server
+  sends at fetch time reach the decoder unverified. Today that decoder is the product's
+  `miniz_oxide` adapter. Under this proposal the corpus tool could switch to an `unsafe`-using
+  inflate or zip crate and the judge would pass it. The risk accepted: the hosts are a fixed
+  HTTPS list (ADR 0023), the decoder would be an imported-audit or trusted-publisher crate
+  (rule 9), and the worst case is code running on the build machine. If the owner doesn't
+  accept it, the alternative is one more clause in rule 8: archive and PDF bytes from the
+  network are decoded only through `jpdf-backends` adapters, which is a reviewer check (the
+  judge can't see data flow).
 - Code moved out of `jpdf-cli` into a tooling member (say, a decoy `jpdf-cli` left at
   `tools/jpdf-cli/` while the shipped binary is built elsewhere): the judge sees packages, not
   where code goes, so this is a reviewer check.
