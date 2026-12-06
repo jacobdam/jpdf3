@@ -86,7 +86,8 @@ After validation every command except `info` exits **3** (not implemented) witho
   `catalog is its own page tree root`, and a kid that is the catalog is `page tree kid is the
   catalog` (both malformed, exit 2). qpdf and pdfinfo count 0 pages for these files and mutool
   reports an error, so no reference engine counts the catalog as a page. The catalog's own
-  `/Type` is not required (a tolerance, `CatalogType` in specs/core/recovery.md): qpdf, mutool and pdfinfo all open a catalog typed `/Foo` or untyped
+  `/Type` is not required (a tolerance, `CatalogType` in specs/core/recovery.md): qpdf,
+  mutool and pdfinfo all open a catalog typed `/Foo` or untyped
   (qpdf with a warning), so reading it leniently loses nothing (CONSTITUTION 17).
 - **The page tree root's `/Type` decides nothing** (§7.7.3.2 requires `/Pages`; a tolerance,
   `PageTreeRootType` in specs/core/recovery.md): the root is read as an intermediate node
