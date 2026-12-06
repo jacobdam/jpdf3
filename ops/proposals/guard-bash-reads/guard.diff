@@ -76,7 +76,7 @@
              g = str(ti.get("glob") or "").lower()
              if "exam" in g or fnmatch.fnmatch("exam.tsv", g) or fnmatch.fnmatch("ops/judge/corpus/exam.tsv", g):
                  raise Block("the exam corpus is sealed (CONSTITUTION 13)")
-@@ -669,8 +691,525 @@
+@@ -669,8 +691,532 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -168,7 +168,7 @@
 +            out.append(_SHIELD.get(ch, ch) if quote else ch)
 +        elif text.startswith("$'", i):
 +            raise ValueError("ANSI-C quoting: read the coarse way (#960 R2.4)")
-+        elif text.startswith("<<", i) or ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
++        elif text.startswith("<<", i) or ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|()`<>"):
 +            raise ValueError("a heredoc or a comment: read the coarse way (#960 R3.2)")
 +        elif ch in "'\"":
 +            quote = ch
@@ -193,25 +193,32 @@
 +            out.append(ch)
 +        i += 1
 +    return "".join(out)
- 
- 
++
++
 +def _simple_commands(cmd):
 +    """A Bash command's simple commands as (words, separator) pairs, shlex's way: quotes removed,
 +    split at ; & | ( ) ` and newlines the shell reads as operators (_shield keeps quoted and
 +    escaped ones, and zsh glob groups, in their words), a redirection and its target dropped;
 +    the separator is the operator after the command (None at the end). A command shlex can't
 +    read (an open quote, as in a heredoc body) is split the coarse way instead: at those
-+    characters, words by whitespace with quotes removed, each separator kept (&& among them). Either way every word
-+    stays in a list."""
++    characters, words by whitespace with quotes removed, each separator kept, an && only when no
++    backslash, quote or # comes before it on its line (#960 R4.2), and the whole split twice, with
++    and without joining backslash-newlines, which a comment doesn't continue (R4.4). Either way
++    every word stays in a list."""
 +    text = cmd.replace("\\\n", "")
 +    try:
 +        lex = shlex.shlex(_shield(text), posix=True, punctuation_chars=_PUNCT)
 +        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
 +        toks = list(lex)
 +    except ValueError:
-+        parts = re.split(r"(&&|[;&|()`\n<>])", text)
-+        segs = [([w.replace("'", "").replace('"', "") for w in parts[k].split()],
-+                 parts[k + 1] if k + 1 < len(parts) else None) for k in range(0, len(parts), 2)]
++        segs = []
++        for t in dict.fromkeys((text, cmd)):
++            parts = re.split(r"(&&|[;&|()`\n<>])", t)
++            for k in range(0, len(parts), 2):
++                sep = parts[k + 1] if k + 1 < len(parts) else ";"
++                if sep == "&&" and re.search(r"[\\'\"#][^\n]*$", "".join(parts[:k + 1])):
++                    sep = ";"
++                segs.append(([w.replace("'", "").replace('"', "") for w in parts[k].split()], sep))
 +        return [(c, sep) for c, sep in segs if c]
 +    out, cur, target = [], [], False
 +    for t in toks:
@@ -277,8 +284,8 @@
 +
 +def _inside_corpus(real):
 +    return "/ops/judge/corpus/" in _canon(real) + "/"
-+
-+
+ 
+ 
 +def _glob_reaches(word, cwd, directory):
 +    """True if a shell glob word can expand to the sealed manifest (directory: to a corpus
 +    directory). Its fixed head is joined to cwd; the rest is matched segment by segment against
@@ -527,7 +534,7 @@
 +    seen = list(active)
 +    for words, sep in cmds:
 +        for w in words:
-+            if re.match(r"cdpath(\+?=|$)", w, re.I):
++            if re.match(r"cdpath(\[[^]]*\])?(\+?=|$)", w, re.I):
 +                raise Block("setting CDPATH changes where cd goes, which the guard can't follow (#960)")
 +            for cwd in active if _GLOB.search(w) else ():
 +                _spend()
@@ -602,7 +609,7 @@
  def check_bash(cmd, cwd):
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -692,6 +1231,15 @@
+@@ -692,6 +1238,17 @@
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
@@ -613,12 +620,14 @@
 +    if inert_c == c:
 +        try:
 +            check_bash_reads(cmd, cwd)
-+        except re.error:  # a glob fnmatch can't compile ([z-a] on Python 3.9): never a pass (#960 R3.1)
-+            raise Block("a glob pattern the guard can't read; write it another way (#960)")
++        except Block:
++            raise
++        except Exception:  # [z-a] on Python 3.9 (re.error), ~<surrogate> (UnicodeError): never a pass (#960 R3.1, R4.1)
++            raise Block("a word the guard can't read; write it another way (#960)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
      for seg in _SEGMENT_SPLIT.split(cmd):
-@@ -862,6 +1410,8 @@
+@@ -862,6 +1419,8 @@
  
  # ---------------------------------------------------------------- dispatch
  def check(event):
@@ -627,7 +636,7 @@
      tool = event.get("tool_name", "")
      ti = event.get("tool_input") or {}
      cwd = event.get("cwd") or os.getcwd()
-@@ -915,6 +1465,15 @@
+@@ -915,6 +1474,15 @@
  
  
  # ---------------------------------------------------------------- self-test
@@ -643,7 +652,7 @@
  def selftest():
      root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
      R = lambda p: os.path.join(root, p)  # noqa: E731
-@@ -981,8 +1540,8 @@
+@@ -981,8 +1549,8 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),
@@ -654,7 +663,7 @@
          ("Bash", {"command": "echo \"codex is fine\""}, False),
          ("Bash", {"command": "echo a=b codex"}, False),
          ("Bash", {"command": "x=\"a=b codex\""}, False),
-@@ -1190,6 +1749,312 @@
+@@ -1190,6 +1758,329 @@
          ("Grep", {"pattern": "x", "path": R("ops/judge/corpus-notes")}, False),
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
@@ -925,6 +934,7 @@
 +        ("Bash", {"command": "grep -rn x crates 2>&1 | head"}, False),
 +        ("Bash", {"command": "grep -rn x crates &>/dev/null"}, False),
 +        ("Bash", {"command": "grep -rn x crates <<< ."}, False),
++        ("Bash", {"command": "grep -rn x crates < ."}, False),  # R4: a redirection target is no root
 +        ("Bash", {"command": "grep -rn 'a|b' crates"}, False),
 +        ("Bash", {"command": "grep -rn a\\|b crates"}, False),
 +        ("Bash", {"command": "grep -rn 'a;b' crates && cargo fmt"}, False),
@@ -941,6 +951,22 @@
 +        ("Bash", {"command": "cd crates && grep -rn $'\\t' ."}, False),
 +        ("Bash", {"command": "cd crates && grep -rn \"$(git config user.name)\" ."}, False),
 +        ("Bash", {"command": "cd crates; grep -rn $'\\t' ."}, True),
++        # R4.1: a word Python can't encode; R4.2 to R4.4: the coarse split; R4.5: CDPATH elements
++        ("Bash", {"command": "cd ~\ud800; grep -r x ."}, True),
++        ("Bash", {"command": "echo ~\ud800/* ; grep -r x ."}, True),
++        ("Bash", {"command": "cd ~\x00x; grep -r x ."}, True),
++        ("Bash", {"command": "cd crates \\&& grep -r x . # x"}, True),
++        ("Bash", {"command": "cd crates $'' \\&& grep -r x ."}, True),
++        ("Bash", {"command": "cd zzz-none # &&\ngrep -r x ."}, True),
++        ("Bash", {"command": "cd crates && grep -rn x . # \\"}, False),
++        ("Bash", {"command": "echo `#'`\ngrep -r x .\n#'"}, True),
++        ("Bash", {"command": "echo `#'`\ncd ops\n#'\ngrep -r x judge"}, True),
++        ("Bash", {"command": "echo hi # \\\ngrep -r x ."}, True),
++        ("Bash", {"command": "grep -r x \\\n~ # c"}, True),
++        ("Bash", {"command": "cd crates '&&'grep -r x . # x"}, True),  # cd fails; read the cautious way
++        ("Bash", {"command": "echo \"a\" # c\ncd crates && grep -rn x ."}, False),
++        ("Bash", {"command": "CDPATH[0]=ops; cd judge; grep -r x corpus"}, True),
++        ("Bash", {"command": "cdpath[1]=ops; cd judge; grep -r x corpus"}, True),
 +        # R2.4: quoting the shield doesn't follow is split the coarse way
 +        ("Bash", {"command": "echo $'\\'' ; grep -r x . ; echo '\\'"}, True),
 +        ("Bash", {"command": "echo \"$(echo \")\" ; grep -r x .)\""}, True),
@@ -967,7 +993,7 @@
      ]
      failures = 0
      for tool, ti, should in cases:
-@@ -1232,7 +2097,28 @@
+@@ -1232,7 +2123,28 @@
                  ("Grep", {"pattern": "x", "path": "/System/Volumes/Data" + os.path.realpath(os.path.join(tmp, "repo")),
                            "glob": "e*"}, True, os.path.join(tmp, "repo", "a", "b")),
                  # no git tree above the session's directory: no working-tree corpus to protect
@@ -997,7 +1023,7 @@
              cases.append((tool, ti, should))
              try:
                  check({"tool_name": tool, "tool_input": ti, "cwd": cwd})
-@@ -1289,6 +2175,31 @@
+@@ -1289,6 +2201,31 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))

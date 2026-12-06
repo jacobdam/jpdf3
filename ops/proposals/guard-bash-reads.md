@@ -80,11 +80,14 @@ the glob tests read as `*`. A command `shlex` can't read (an open quote, such as
 in a heredoc body), or whose quoting the scan doesn't follow (`$'...'`; a `$(` or backquote inside
 double quotes, where quotes start a new context; a heredoc, whose body's quotes are not quotes;
 a `#` that starts a word, a comment the shell skips quotes in), is split the coarse way: at
-those characters wherever they are, words by whitespace, quotes removed, each separator kept
-(`&&` among them); it reads every command the shell could run, a comment's words included. A
-glob that Python's `fnmatch` can't compile (a reversed range `[z-a]` on Python 3.9, which the
-hook runs) blocks the command instead of failing open. Directories: `cd`, `pushd` and `popd` are followed. A `cd` keeps its result alone only
-for the next command joined by `&&`; after any other separator (`;`, a newline, `|`, `||`, `&`,
+those characters wherever they are, words by whitespace, quotes removed, each separator kept,
+an `&&` read as one only when no backslash, quote or `#` comes before it on its line, and the
+whole split made twice, with backslash-newlines joined and as written (a comment ends at its
+newline). A word Python can't read (a reversed range `[z-a]` that `fnmatch` can't compile on
+Python 3.9, which the hook runs; a `~user` name with a NUL or a lone surrogate) blocks the
+command instead of failing open. Directories: `cd`, `pushd` and `popd` are followed. A `cd`
+keeps its result alone only for the next command joined by `&&`; after any other separator
+(`;`, a newline, `|`, `||`, `&`,
 a subshell's parentheses), where it may have failed or not lasted, every directory the command
 reached so far stays possible and each search is checked from each of them; `popd`, `cd -` and
 `$OLDPWD` bring them all back, plus `/` for the directory before the command. A bare `cd` is
@@ -92,7 +95,8 @@ the home. A command may reach at most 8 directories, each at most 1024 character
 macOS); more is blocked. Words starting `~`, `$HOME`, `${HOME}` or `~user` are the home (or that
 user's), `~+`, `$PWD`, `${PWD}` the current directory, and `~-`, `$OLDPWD`, `${OLDPWD}` (with
 anything after them) are read as `/`. A command with a word naming `CDPATH` or zsh's `cdpath`, in any case, alone or
-as an assignment (`CDPATH=…`, `cdpath+=…`, `export CDPATH=…`, `set -A cdpath …`, `read CDPATH`),
+as an assignment (`CDPATH=…`, `cdpath+=…`, `CDPATH[0]=…`, `export CDPATH=…`,
+`set -A cdpath …`, `read CDPATH`),
 is blocked, since it changes where a relative `cd` goes. An `eval` runs in the shell itself, so the directories
 its words reach join the command's. At most 1024 path checks (a search root, or a glob word
 from one directory) are made per event; more is blocked, which bounds the work whatever the
@@ -189,10 +193,11 @@ test, and `grep -rn codex .` is a new case expected to block.
 
 ## 5. Test plan
 The owner's signed commit applies `guard.diff` (after #959), then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 629/629 passed` (312
-   with #959 on main, plus 317 new cases: 28 credential cases (names and globs), 120 search
-   cases, 88 glob, `cd`, directory, keyword, `eval` and `CDPATH` cases (with the 8-directory,
-   1024-character and 1024-check limits at and past the limit), 61 parser cases (quoting, comments, heredocs, invalid globs, nesting with depth 4 read and 5 not,
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 645/645 passed` (312
+   with #959 on main, plus 333 new cases: 28 credential cases (names and globs), 120 search
+   cases, 90 glob, `cd`, directory, keyword, `eval` and `CDPATH` cases (with the 8-directory,
+   1024-character and 1024-check limits at and past the limit), 75 parser cases (quoting, comments,
+   heredocs, invalid globs and names, nesting with depth 4 read and 5 not,
    wrappers, separators, redirections, the coarse fallback, the 64-root cap) and 20 in the
    temporary tree with symlinks, clones and a directory outside any checkout), and a timing
    check: 21 adversarial 100 kB inputs, each under 3 s (the slowest takes 1.8 s on the Mac
@@ -206,21 +211,23 @@ The owner's signed commit applies `guard.diff` (after #959), then:
 
 How it was checked before proposing: the patched copy at `target/scratch/guard.py` (a path the
 guard doesn't protect; the self-test resolves its root from the file's depth, so the copy runs
-against the worktree): 629/629 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
+against the worktree): 645/645 under `/usr/bin/python3` (3.9.6) and python3.14; the base (#959
 merged with main) 312/312. `cargo xtask protected-tests --copy
 .claude/hooks/guard.py=target/scratch/guard.py`: all 15 entries ok; no entry fails on purpose (ops/PRINCIPLES.md P5). The new cases live in the
 guard's own self-test, which the `guard-reactions` entry runs from its copy.
-151 hand mutants of the patch, each a copy at the same depth run through its own self-test
-(`target/scratch/mutants.py`, not committed; the PR description groups them). Each mutant that
-survived a run got the case that kills it before the next, or, where it showed dead code, the
+164 hand mutants of the patch, each a copy at the same depth run through its own self-test
+(`target/scratch/mutants.py`, not committed; the PR description names the first 92 by group).
+Each mutant that survived a run got the case that kills it before the next, or, where it
+showed dead code, the
 code was removed (round 2: reading `$(` and backquotes inside single-quoted words, and a skip of
 `for` word lists). Two are equivalent and survive: letting `$(` open a zsh group in `_shield`
 (the restored word keeps its `$(`, and an unquoted `$(` is cut either way), and dropping the
 skip of the reads check for an inert gh post (what it skips is one plain post, whose quoted text
-the reads check reads as one word anyway; the skip saves work). One more weakening has no
+the reads check reads as one word anyway; the skip saves work). Two more weakenings have no
 killing case on purpose: dropping the memo clear at the start of `check` (the hook runs one
 event per process, so the clear only keeps the self-test's own cases apart, and none of them
-depends on it).
+depends on it), and dropping the re-raise of a block before the reads check's catch-all (the
+command is blocked either way; only its message changes, and the self-test checks decisions).
 
 ## 6. Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
 - **Owner text (CONSTITUTION 1), tag.** `check_gh_posts` and `inert_view` are not touched. The
@@ -239,11 +246,11 @@ depends on it).
   round 2 distinct globs after long directories, R1.1 and R2.1), at most 64 roots per search,
   and a segment match of length times the target path's segments. The self-test's timing check covers 21
   adversarial shapes, `cd a ; ` and `cd a && ` chains included; doubling an input doubled the
-  time for the slowest two. Inputs
-  read through `str` methods only; the coarse fallback catches `shlex`'s `ValueError`, and an
-  `re.error` from a glob `fnmatch` can't compile is a block (round 3 found it failing open on
-  Python 3.9, R3.1).
-- **What broken guard still passes the self-test:** one that blocks more passes. Each of the 151
+  time for the slowest two. The coarse fallback, which splits the text at most twice, catches
+  `shlex`'s `ValueError`, and any other exception of the reads check is a block: an `re.error`
+  from a glob `fnmatch` can't compile, a `UnicodeError` or `ValueError` from a `~user` name
+  (rounds 3 and 4 found them failing open on Python 3.9, R3.1 and R4.1).
+- **What broken guard still passes the self-test:** one that blocks more passes. Each of the 164
   mutants above, which drop or weaken one test, fails it, except the two equivalent ones; a weakening none of them names may
   still pass.
 
