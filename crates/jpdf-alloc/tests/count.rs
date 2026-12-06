@@ -3,75 +3,279 @@
 //! specs/core/allocator.md, Tests.
 //!
 //! The allocator is this test binary's global allocator, so it counts every allocation of the
-//! process. The binary holds one test on purpose: while its only test runs, libtest's main
-//! thread waits and doesn't allocate, so each difference read below is exactly the test's own
-//! allocation. A second test here would run beside it under `cargo test` and break that.
+//! process, and every difference read below must be the test's own. Under libtest another thread
+//! (most likely libtest's main one) sometimes moved the counter between two reads: 5 runs in
+//! 19 000 failed on macOS with 32 to 48 runs at once (#883). So this binary has no libtest
+//! (`harness = false` in Cargo.toml, ADR 0032, P21): `main` reads its arguments first (`args`,
+//! a closed set; anything else exits 101 before any check), then runs the checks on the
+//! process's only thread, and only after the last read of the counter prints, and runs itself as
+//! a child to check its own command line (`self_check`).
+//!
+//! Every allocator call between the first and the last read goes through `Meter::call`, which
+//! reads the count and the peak right after the call and compares both exactly with the values
+//! computed from the reads before it (ADR 0032 invariant 2).
 #![forbid(unsafe_code)]
 
+mod args;
+
 use std::hint::black_box;
+use std::process::{Command, ExitCode};
 
 use jpdf_alloc::{CappedAlloc, HARD_CAP};
 
 #[global_allocator]
 static ALLOC: CappedAlloc = CappedAlloc::new(HARD_CAP);
 
-/// Each step reads the counter, makes one allocator call through a safe std API, and reads it
-/// again; nothing in between allocates (the sums are checked arithmetic, `black_box` keeps the
-/// optimizer from removing an unused allocation). Every step that should set a new peak first
-/// asks for the room between the count and the old peak plus a few bytes, so the peak's exact
-/// value is pinned too, not only that it grew.
-#[test]
-fn every_method_is_counted_exactly() {
-    let start = ALLOC.used();
+/// The one test's name, as `--list` prints it and filters match it.
+const NAME: &str = "every_method_is_counted_exactly";
 
-    // alloc: a new peak, `room + 100` bytes above the count.
-    let (u, p) = (ALLOC.used(), ALLOC.peak());
-    let n = p.checked_sub(u).unwrap().checked_add(100).unwrap();
-    let a: Vec<u8> = black_box(Vec::with_capacity(n));
-    let (u1, p1) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(u1, u.checked_add(n).unwrap(), "alloc");
-    assert_eq!(p1, p.checked_add(100).unwrap(), "alloc's peak");
-    assert_eq!(p1, u1);
+/// The exit code for arguments outside the set (`args`), libtest's for arguments it can't read.
+const BAD_ARGUMENTS: u8 = 101;
 
-    // dealloc: the count drops by exactly the block's size; the peak stays.
-    drop(black_box(a));
-    let (u2, p2) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(u2, u, "dealloc");
-    assert_eq!(p2, p1, "a dealloc keeps the peak");
+/// Set in the environment of `self_check`'s children, which then skip their own self-check, so a
+/// `main` that ran the checks before reading its arguments can't spawn children without end.
+const CHILD: &str = "JPDF_ALLOC_COUNT_CHILD";
+
+/// The steps run once per floor, in this rising order: each run starts by allocating and freeing
+/// a block of the floor's size, so that each of the run's blocks that sets a new peak is at least
+/// that large (`steps`). Those sizes also depend on the process's history (its arguments, for
+/// one), so `fixed_size` checks sizes that don't.
+const PEAK_FLOORS: [usize; 3] = [0, 8_192, 65_536];
+
+fn main() -> ExitCode {
+    let args = match args::parse(std::env::args_os().skip(1)) {
+        Ok(args) => args,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(BAD_ARGUMENTS);
+        }
+    };
+    if args.list {
+        if args.selects(NAME) {
+            println!("{NAME}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    if !args.selects(NAME) {
+        return ExitCode::SUCCESS;
+    }
+    // Every read of the counter happens in `checks`; printing and the children come after it.
+    if let Err(failure) = checks() {
+        eprintln!("test {NAME} ... FAILED: {failure}");
+        return ExitCode::FAILURE;
+    }
+    if std::env::var_os(CHILD).is_none()
+        && let Err(failure) = self_check()
+    {
+        eprintln!("test {NAME} ... FAILED: self-check: {failure}");
+        return ExitCode::FAILURE;
+    }
+    println!("test {NAME} ... ok");
+    ExitCode::SUCCESS
+}
+
+fn checks() -> Result<(), String> {
+    let mut m = Meter::start();
+    for floor in PEAK_FLOORS {
+        steps(&mut m, floor).map_err(|failure| format!("floor {floor}: {failure}"))?;
+    }
+    // Every power of two from 16 bytes to 1 MiB, one byte less and one more, and the sizes the
+    // reviewers saw `steps` use under libtest (6 706 or about 10 650 bytes; #885 S2.2, S4.1).
+    for k in 4..=20 {
+        let power = 1_usize.checked_shl(k).ok_or("2^k overflows")?;
+        for size in [sub(power, 1)?, power, add(power, 1)?, 6_706, 10_645, 10_725] {
+            fixed_size(&mut m, size).map_err(|failure| format!("size {size}: {failure}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// What one allocator call must do to the count.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Up(usize),
+    Down(usize),
+}
+use Change::{Down, Up};
+
+/// The count and the peak from the latest read.
+#[derive(Debug)]
+struct Meter {
+    used: usize,
+    peak: usize,
+}
+
+impl Meter {
+    /// The first read.
+    fn start() -> Self {
+        Self {
+            used: ALLOC.used(),
+            peak: ALLOC.peak(),
+        }
+    }
+
+    /// Makes exactly one allocator call (`call`), then reads the count and the peak and checks
+    /// them exactly: the count must be the count read before plus `change`, the peak the larger
+    /// of the peak read before and that count. Both expected values come only from the reads
+    /// before the call. Nothing else here allocates, except a failure's message after the call's
+    /// read, and a failure ends the checks.
+    fn call<T>(
+        &mut self,
+        step: &str,
+        change: Change,
+        call: impl FnOnce() -> T,
+    ) -> Result<T, String> {
+        let want_used = match change {
+            Up(n) => add(self.used, n),
+            Down(n) => sub(self.used, n),
+        }
+        .map_err(|failure| format!("{step}: {failure}"))?;
+        let want_peak = self.peak.max(want_used);
+        let out = call();
+        let (used, peak) = (ALLOC.used(), ALLOC.peak());
+        if used != want_used {
+            return Err(format!(
+                "{step} ({change:?}): the count is {used}, not {want_used}"
+            ));
+        }
+        if peak != want_peak {
+            return Err(format!(
+                "{step} ({change:?}): the peak is {peak}, not {want_peak}"
+            ));
+        }
+        (self.used, self.peak) = (used, peak);
+        Ok(out)
+    }
+}
+
+/// A check that reads no counter (a capacity, a call's result); its message is built only on a
+/// failure.
+fn check(ok: bool, what: &str) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{what} failed"))
+    }
+}
+
+fn add(a: usize, b: usize) -> Result<usize, String> {
+    a.checked_add(b)
+        .ok_or_else(|| format!("{a} + {b} overflows"))
+}
+
+fn sub(a: usize, b: usize) -> Result<usize, String> {
+    a.checked_sub(b)
+        .ok_or_else(|| format!("{a} - {b} underflows"))
+}
+
+/// Each method once, with the steps that set a new peak asking for the room between the count
+/// and the peak plus a few bytes, so that the peak's exact value is pinned at a fresh peak, not
+/// only kept (`black_box` keeps the optimizer from removing an unused allocation).
+fn steps(m: &mut Meter, floor: usize) -> Result<(), String> {
+    // Setup: raise the peak to at least the floor (no call at all for a floor of 0).
+    let block = m.call("the floor's alloc", Up(floor), || {
+        black_box(Vec::<u8>::with_capacity(floor))
+    })?;
+    m.call("the floor's dealloc", Down(floor), || {
+        drop(black_box(block))
+    })?;
+    let start = m.used;
+
+    // alloc: a new peak, 100 bytes above the old one.
+    let n = add(sub(m.peak, m.used)?, 100)?;
+    let a = m.call("alloc", Up(n), || black_box(Vec::<u8>::with_capacity(n)))?;
+    // dealloc: the peak stays.
+    m.call("dealloc", Down(n), || drop(black_box(a)))?;
 
     // alloc_zeroed (`vec![0; n]`): a new peak 200 bytes above the old one, from below it.
-    let n = p2.checked_sub(u2).unwrap().checked_add(200).unwrap();
-    let z: Vec<u8> = black_box(vec![0; n]);
-    let (u3, p3) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(u3, u2.checked_add(n).unwrap(), "alloc_zeroed");
-    assert_eq!(p3, p2.checked_add(200).unwrap(), "alloc_zeroed's peak");
+    let n = add(sub(m.peak, m.used)?, 200)?;
+    let z = m.call("alloc_zeroed", Up(n), || black_box(vec![0_u8; n]))?;
+    m.call("alloc_zeroed's dealloc", Down(n), || drop(black_box(z)))?;
 
-    // An allocation that stays under the peak leaves the peak alone.
-    drop(black_box(z));
-    let mut w: Vec<u8> = black_box(Vec::with_capacity(64));
-    let (u4, p4) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(u4, u2.checked_add(64).unwrap(), "alloc under the peak");
-    assert_eq!(p4, p3, "an allocation under the peak keeps it");
+    // An allocation at least 200 bytes under the peak leaves the peak alone.
+    let mut w = m.call("alloc under the peak", Up(64), || {
+        black_box(Vec::<u8>::with_capacity(64))
+    })?;
 
-    // realloc up (`try_reserve_exact` past the capacity of an empty `Vec`): the count grows by
-    // the difference, to a new peak 300 bytes above the old one.
-    let grow = p4.checked_sub(u4).unwrap().checked_add(300).unwrap();
-    let to = grow.checked_add(64).unwrap();
-    let grown = w.try_reserve_exact(to);
-    let (u5, p5) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(grown, Ok(()));
-    assert_eq!(w.capacity(), to);
-    assert_eq!(u5, u4.checked_add(grow).unwrap(), "realloc up");
-    assert_eq!(p5, p4.checked_add(300).unwrap(), "realloc's peak");
+    // realloc up (`try_reserve_exact` past the capacity of an empty `Vec`): a new peak 300 bytes
+    // above the old one.
+    let grow = add(sub(m.peak, m.used)?, 300)?;
+    let to = add(grow, 64)?;
+    let grown = m.call("realloc up", Up(grow), || w.try_reserve_exact(to))?;
+    check(grown.is_ok() && w.capacity() == to, "realloc up's capacity")?;
 
-    // realloc down (`shrink_to`): the count drops by the difference; the peak stays.
-    w.shrink_to(10);
-    let (u6, p6) = (ALLOC.used(), ALLOC.peak());
-    assert_eq!(w.capacity(), 10);
-    assert_eq!(u6, u4.checked_sub(54).unwrap(), "realloc down");
-    assert_eq!(p6, p5, "a shrink keeps the peak");
+    // realloc down (`shrink_to`): the peak stays.
+    m.call("realloc down", Down(sub(to, 10)?), || w.shrink_to(10))?;
+    check(w.capacity() == 10, "realloc down's capacity")?;
 
-    drop(black_box(w));
-    assert_eq!(ALLOC.used(), start, "every block was given back");
-    assert!(ALLOC.peak() >= ALLOC.used());
+    m.call("realloc's dealloc", Down(10), || drop(black_box(w)))?;
+    check(m.used == start, "every block was given back")
+}
+
+/// The methods for blocks of a fixed size, which no history of the process moves.
+fn fixed_size(m: &mut Meter, size: usize) -> Result<(), String> {
+    let start = m.used;
+
+    // realloc up from 10 bytes to `size`, then down to 10.
+    let mut w = m.call("alloc of 10", Up(10), || {
+        black_box(Vec::<u8>::with_capacity(10))
+    })?;
+    let grown = m.call("realloc up", Up(sub(size, 10)?), || {
+        w.try_reserve_exact(size)
+    })?;
+    check(
+        grown.is_ok() && w.capacity() == size,
+        "realloc up's capacity",
+    )?;
+    m.call("realloc down", Down(sub(size, 10)?), || w.shrink_to(10))?;
+    check(w.capacity() == 10, "realloc down's capacity")?;
+    m.call("dealloc of 10", Down(10), || drop(black_box(w)))?;
+
+    // alloc and alloc_zeroed of `size`, each then freed.
+    let a = m.call("alloc", Up(size), || {
+        black_box(Vec::<u8>::with_capacity(size))
+    })?;
+    m.call("dealloc", Down(size), || drop(black_box(a)))?;
+    let z = m.call("alloc_zeroed", Up(size), || black_box(vec![0_u8; size]))?;
+    m.call("alloc_zeroed's dealloc", Down(size), || drop(black_box(z)))?;
+    check(m.used == start, "every block was given back")
+}
+
+/// Runs this binary as a child twice, after the last read of the counter (ADR 0032
+/// Verification): with `-Z unstable-options`, outside the set, it must exit 101 with nothing on
+/// stdout and only the argument's error on stderr (so no check ran); with `--list --format
+/// terse`, as nextest lists, it must print exactly `<name>: test` and exit 0.
+fn self_check() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let run = |args: &[&str]| {
+        Command::new(&exe)
+            .args(args)
+            .env(CHILD, "1")
+            .output()
+            .map_err(|e| format!("{args:?}: {e}"))
+    };
+
+    let refused = run(&["-Z", "unstable-options"])?;
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    if refused.status.code() != Some(i32::from(BAD_ARGUMENTS))
+        || !refused.stdout.is_empty()
+        || stderr.lines().count() != 1
+        || !stderr.starts_with("error: argument -Z ")
+    {
+        return Err(format!(
+            "-Z unstable-options: {}, stdout {:?}, stderr {stderr:?}",
+            refused.status,
+            String::from_utf8_lossy(&refused.stdout)
+        ));
+    }
+
+    let listed = run(&["--list", "--format", "terse"])?;
+    if !listed.status.success() || listed.stdout != format!("{NAME}: test\n").as_bytes() {
+        return Err(format!(
+            "--list --format terse: {}, stdout {:?}",
+            listed.status,
+            String::from_utf8_lossy(&listed.stdout)
+        ));
+    }
+    Ok(())
 }
