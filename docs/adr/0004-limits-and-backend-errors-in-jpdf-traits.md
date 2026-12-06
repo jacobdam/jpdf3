@@ -1,6 +1,10 @@
 # 4. `Limits` and the backend error type live in jpdf-traits
 
 Status: accepted (#14)
+Amended 2026-12-06 (#949): CLAUDE.md no longer asks for `thiserror`. It asks for typed error
+enums per crate, with `Display` and `Error` written by hand in the product (as decided here)
+and `thiserror` allowed in tooling once admitted at `safe-to-run` (CONSTITUTION 9). The last
+Consequence is history.
 
 ## Context
 PLAN §2.2 says one `Limits` value is passed to every operation, and #14 requires every
