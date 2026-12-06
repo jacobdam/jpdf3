@@ -1,8 +1,11 @@
 # Proposal: scope the dependency rules (CONSTITUTION 8, 9, 11) by what ships
 
 Status: **proposed** for #944 by the owner's interactive session, 2026-12-06. Not applied. It touches
-`CONSTITUTION.md`, `ops/judge/policy.py` and `supply-chain/` (all protected, CONSTITUTION 12),
-and, after the apply, AUTOMATION.md §6.4, PLAN.md §3 and specs/tooling/admit.md (not protected).
+`CONSTITUTION.md`, `ops/judge/policy.py`, `supply-chain/` and `ops/protected-tests/` (all
+protected, CONSTITUTION 12), and, after the apply, AUTOMATION.md §6.4, PLAN.md §3 and
+specs/tooling/admit.md (not protected). Files: this text, `tooling-deps/policy.diff` (the exact
+change to `ops/judge/policy.py`), `tooling-deps/policy.py` (main's file with the diff applied) and
+`tooling-deps/test-tooling-deps.py` (its test).
 
 ## Problem
 
@@ -51,15 +54,19 @@ by both Mozilla and Bytecode Alliance (and `kennykerr` also by Zcash).
 
 ## Why the rules differ
 
-- **Rule 8 (no `unsafe`) is about memory safety in what ships.** A memory bug in a dependency
-  of `jpdf-engine` becomes a vulnerability for users opening hostile PDFs. A tool's dependency
-  doesn't reach users. The one real risk is a tool that hands hostile bytes (corpus files,
-  downloads) to third-party code. The new rule text forbids that outside the product adapters.
+- **Rule 8 (no `unsafe`) is about memory safety where hostile input meets code.** A memory bug
+  in a dependency of `jpdf-engine` becomes a vulnerability for users opening hostile PDFs. The
+  same bug in a tool that reads downloaded archives or corpus PDFs reaches the Mac mini and CI,
+  which hold the GitHub token. So the tools that read hostile input stay under the product
+  rule, and the judge enforces this: `tools/corpus` (downloaded archives and manifests),
+  `tools/jpdf-cli` (corpus PDFs; the binary the judge grades) and `tools/arlington` (the
+  downloaded Arlington model), plus everything they reach. Only tools that don't read hostile
+  bytes are exempt.
 - **Rule 9 (audits) is about trusting code at all, and that has nothing to do with shipping.**
   Build scripts and proc-macros run at compile time. Tooling and test binaries run on the Mac
   mini and in CI, next to the GitHub token and push rights, with no sandbox yet (AUTOMATION
   §6.6). An unguarded tooling graph would also be the easiest target for a prompt injection
-  ("just add crate X to the corpus tool"; CONSTITUTION 1). So rule 9 keeps covering
+  ("just add crate X to the bench tool"; CONSTITUTION 1). So rule 9 keeps covering
   everything, and only its *criterion* changes for tooling: cargo vet's own split is
   `safe-to-deploy` for what ships and `safe-to-run` for code that is only built and run
   locally (cargo vet already applies `safe-to-run` to dev-dependencies by default).
@@ -70,9 +77,9 @@ by both Mozilla and Bytecode Alliance (and `kennykerr` also by Zcash).
 
 ## Options
 
-**A (recommended): scope all three.** Rule 8 and rule 11 apply to product code only. Rule 9
-applies everywhere, with `safe-to-run` for tooling and owner-recorded trust entries allowed at
-that criterion only.
+**A (recommended): scope all three.** Rules 8 and 11 apply to the product and to the tools that
+read hostile input. Rule 9 applies everywhere, with `safe-to-run` for the remaining tooling and
+owner-recorded trust entries allowed at that criterion only.
 
 **B: scope rule 11 only.** This is a text fix that unlocks nothing, because every candidate
 above still fails rules 8 and 9. Tooling stays hand-written, but agents stop citing rule 11 for
@@ -83,139 +90,82 @@ zip reader, error impls, argument parsing, JSON).
 
 The rest of this proposal is option A.
 
+### Decision for the owner within A: `xtask`
+
+`xtask` parses GitHub API output (issue and comment text, which CONSTITUTION 1 treats as hostile),
+which is where a JSON crate would help most. As drafted, `xtask` is tooling: it may depend on an
+`unsafe`-using crate (`serde_json`, say) and feed it that text. To put it under the product rule
+too, add `"xtask/"` to `PRODUCT_SEEDS` in the diff. Then the only tooling left is `tools/bench`,
+`tools/jpdf-testgen` and dev-dependencies, and the proposal unlocks little beyond them.
+
 ## The change (option A)
 
-"Product" means the packages that a shipped artifact can contain: the workspace members under
-`crates/` and `bindings/`, plus every package they reach through normal or build edges (not
-dev edges), with all features enabled. Everything else in the graph is "tooling": `tools/`,
-`xtask`, and the dev-dependencies of any member. `fuzz/` keeps its own exception (rule 8).
+"Product" means the workspace members under `crates/` and `bindings/` and the tools that read
+hostile input (`tools/corpus`, `tools/jpdf-cli`, `tools/arlington`), plus every package they
+reach through normal or build edges (not dev edges), with all features enabled. Everything else in
+the graph is "tooling". On today's workspace (checked with `product_reach` on `cargo metadata
+--all-features`), the tooling is `tools/bench`, `tools/jpdf-testgen`, `xtask` and every member's
+dev-dependencies; `tools/fsio` is product because `jpdf-cli` and `corpus` use it. `fuzz/` keeps its
+own exception (rule 8).
 
 ### 1. `CONSTITUTION.md`
 
 ```diff
 -8. **No `unsafe` anywhere in the dependency tree.** Exceptions: the crates listed in
-+8. **No `unsafe` anywhere in the product's dependency tree**: the packages a shipped artifact
-+   can contain (the workspace members under `crates/` and `bindings/` and everything they
-+   reach through normal or build dependencies). Test and build tools (`tools/`, `xtask`,
-+   dev-dependencies) may depend on crates with `unsafe`, but never hand them hostile input
-+   (corpus files, downloaded bytes, PDF bytes): that goes through `jpdf-backends` adapters
-+   only. Exceptions to the product rule: the crates listed in
++8. **No `unsafe` in the product's dependency tree.** The product is the workspace members under
++   `crates/` and `bindings/` and the tools that read hostile input (downloaded or corpus bytes;
++   `PRODUCT_SEEDS` in `ops/judge/policy.py`), with everything they reach through normal or
++   build dependencies. Other test and build tools and dev-dependencies may depend on crates
++   with `unsafe`; a tool that starts reading hostile input joins `PRODUCT_SEEDS` first.
++   Exceptions to the product rule: the crates listed in
     `ops/judge/unsafe-allowlist.txt`: RustCrypto cryptographic primitives and the RustCrypto
     trait, encoding and utility crates they depend on, plus `subtle` (dalek-cryptography), each
     pinned to its repository; and the dependency tree of the cargo-fuzz project `fuzz/`, which
     is outside the root workspace, has its own lockfile and never ends up in a shipped artifact
     (ADR 0005). Its own source has no `unsafe` (rule 3).
- 9. **Audits are imported only** (`cargo vet` imports from Google, Mozilla, Bytecode Alliance,
-    Zcash). Agents never record their own audits or exemptions.
-+   The product needs `safe-to-deploy`; test and build tools need `safe-to-run`. For
-+   `safe-to-run` only, the owner may record trusted-publisher entries for publishers that at
-+   least two of the imported organisations trust.
+-9. **Audits are imported only** (`cargo vet` imports from Google, Mozilla, Bytecode Alliance,
+-   Zcash). Agents never record their own audits or exemptions.
++9. **Audits are imported, never our own** (`cargo vet` imports from Google, Mozilla, Bytecode
++   Alliance, Zcash). Agents never record audits, trust or exemptions. The product (rule 8)
++   needs `safe-to-deploy`; other tools need `safe-to-run`. For `safe-to-run` only, the owner
++   may record trusted-publisher entries for publishers that at least two of the imported
++   organisations trust.
  ...
 -11. Third-party crates are used only through `jpdf-traits` adapters in `jpdf-backends`. If a
 -    crate fails admission, write our own implementation behind the trait. Exception: `fuzz/`
 -    uses `libfuzzer-sys` directly (rule 8's exception).
 +11. The product (rule 8) uses third-party crates only through `jpdf-traits` adapters in
 +    `jpdf-backends`. If a crate fails admission, write our own implementation behind the
-+    trait. Test and build tools may depend on an admitted crate directly. Exception: `fuzz/`
-+    uses `libfuzzer-sys` directly (rule 8's exception).
++    trait. Other tools may depend directly on a crate that passes rules 9 and 10 at their
++    criterion. Exception: `fuzz/` uses `libfuzzer-sys` directly (rule 8's exception).
 ```
 
-### 2. `ops/judge/policy.py`
+### 2. `ops/judge/policy.py` (`tooling-deps/policy.diff`)
 
-Rule 8: `check_deps` skips the `unsafe` finding for packages that the product doesn't reach.
-Where the graph can't be read, it fails closed and treats every package as product.
+The diff applies to main's file at the time of writing (`git apply --check`). It adds:
+- `PRODUCT_SEEDS` and `product_reach`: the product's package ids from `cargo metadata
+  --all-features` (the resolve graph, normal and build edges only). It returns `None` when the
+  graph can't be read, a node is missing, a member is outside the root, or no member is a seed.
+  Callers then treat every package as product (fail closed).
+- `check_deps`: the `unsafe` finding only for packages in product reach (all of them when
+  `None`). An unscannable file is still reported for every package.
+- `check_vet_policy`, run from `check_deps` on the same graph: a cargo vet `policy` entry
+  replaces what reverse dependencies require (cargo-vet's resolver), so the judge refuses any
+  entry, keyed `name` or `name:version`, unless its name is a tooling workspace member outside
+  product reach. That refuses a product crate, a third-party crate (shared or not), and a
+  `tools/` member the product reaches. An allowed entry may hold only `criteria`, `dev-criteria`
+  and `notes`, and each criteria value must include `safe-to-run` or `safe-to-deploy`, so
+  `criteria = []`, a custom criterion alone and `dependency-criteria` are refused. With no
+  graph, every policy entry is refused.
+- `check_supply_chain` parses both files with `tomllib` instead of matching lines. An unreadable
+  file is reported by name. `config.toml` exemptions are refused. In `audits.toml`, `audits`,
+  `wildcard-audits` and `criteria` must be empty, any other unknown key is refused, and every
+  `trusted` entry must be a table with `criteria = "safe-to-run"` (or `["safe-to-run"]`).
+- `check_supply_chain` no longer reads `crates/*/Cargo.toml`: the policy check moved to the
+  graph.
 
-```diff
-+PRODUCT_DIRS = ("crates/", "bindings/")
-+
-+
-+def product_reach(root: Path, meta: dict) -> set[str] | None:
-+    """Package ids a shipped artifact can contain (CONSTITUTION 8): the members under
-+    PRODUCT_DIRS and all they reach through normal or build edges, never dev edges. None when
-+    the graph can't be read, and the caller then treats every package as product."""
-+    try:
-+        rootr = root.resolve()
-+        by_id = {p["id"]: p for p in meta["packages"]}
-+        nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-+        seeds = [pid for pid in meta["workspace_members"]
-+                 if Path(by_id[pid]["manifest_path"]).resolve().relative_to(rootr)
-+                 .as_posix().startswith(PRODUCT_DIRS)]
-+        seen, stack = set(seeds), list(seeds)
-+        while stack:
-+            for d in nodes[stack.pop()]["deps"]:
-+                kinds = [k.get("kind") for k in d["dep_kinds"]]
-+                if any(k != "dev" for k in kinds) and d["pkg"] not in seen:
-+                    seen.add(d["pkg"])
-+                    stack.append(d["pkg"])
-+        return seen if seeds else None
-+    except (KeyError, TypeError, ValueError):
-+        return None
-+
-+
- def check_deps(root: Path, r: Report):
- ...
--    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=root,
-+    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"], cwd=root,
-                        capture_output=True, text=True, check=False)
-     if p.returncode != 0:
-         return r.add(f"cargo metadata failed: {p.stderr[-500:]}")
-     meta = json.loads(p.stdout)
-+    product = product_reach(root, meta)
-     for pkg in meta["packages"]:
-         if pkg.get("source") is None:
-             continue  # first-party, scanned above
-         hits, bad = scan_dep(Path(pkg["manifest_path"]).parent)
-         for b in bad:
-             r.add(...)
--        if hits:
-+        if hits and (product is None or pkg["id"] in product):
-             repo = (pkg.get("repository") or "").lower()
-```
-
-`bad` (a file that can't be scanned) is still reported for every package: a tooling
-dependency the scan can't read is suspicious in its own right.
-
-Rule 9: `check_supply_chain` allows the owner's trust entries at `safe-to-run` only, still
-refuses own audits, and refuses any `policy` entry that changes a product crate's criteria.
-
-```diff
- def check_supply_chain(root: Path, r: Report):
-     cfg = root / "supply-chain/config.toml"
-     aud = root / "supply-chain/audits.toml"
-     if not cfg.exists():
-         return r.add("supply-chain/config.toml missing (cargo vet)")
--    if "[[exemptions." in cfg.read_text():
-+    cfg_text = cfg.read_text()
-+    if "[[exemptions." in cfg_text:
-         r.add("supply-chain/config.toml: exemptions are not allowed (imported audits only)")
--    if aud.exists() and re.search(r"^\[\[(audits|trusted)\.", aud.read_text(), re.M):
--        r.add("supply-chain/audits.toml: own audits/trust entries are not allowed")
-+    product_names = {tomllib.loads(m.read_text()).get("package", {}).get("name")
-+                     for d in PRODUCT_DIRS for m in (root / d).glob("*/Cargo.toml")}
-+    try:
-+        pol = tomllib.loads(cfg_text).get("policy", {})
-+    except tomllib.TOMLDecodeError as e:
-+        return r.add(f"supply-chain/config.toml: unreadable ({e})")
-+    for name in sorted(set(pol) & product_names):
-+        r.add(f"supply-chain/config.toml: policy for product crate {name} is not allowed (safe-to-deploy, CONSTITUTION 9)")
-+    if not aud.exists():
-+        return
-+    if re.search(r"^\[\[audits\.", aud.read_text(), re.M):
-+        r.add("supply-chain/audits.toml: own audits are not allowed")
-+    try:
-+        trusted = tomllib.loads(aud.read_text()).get("trusted", {})
-+    except tomllib.TOMLDecodeError as e:
-+        return r.add(f"supply-chain/audits.toml: unreadable ({e})")
-+    for crate, entries in trusted.items():
-+        for e in entries if isinstance(entries, list) else [entries]:
-+            c = e.get("criteria") if isinstance(e, dict) else None
-+            if c not in ("safe-to-run", ["safe-to-run"]):
-+                r.add(f"supply-chain/audits.toml: trust for {crate} must be criteria = \"safe-to-run\" only (CONSTITUTION 9)")
-```
-
-The judge doesn't check the "at least two imported organisations" condition: `supply-chain/`
-is protected, so only owner-signed commits add trust, and the owner checks the condition (the
-`NOTE:` lines of `cargo vet suggest` name the organisations).
+`check_vet_policy` runs only with `--deps`, as `check_deps` does. CI runs the judge's policy
+step with `--deps` on every PR (`.github/workflows/ci.yml`).
 
 ### 3. `supply-chain/config.toml`
 
@@ -223,25 +173,49 @@ There is one `policy` entry per tooling member that takes a direct third-party d
 added when it first does, for example:
 
 ```toml
-[policy.jpdf-corpus]
+[policy.jpdf-bench]
 criteria = "safe-to-run"
 ```
 
-A dependency shared with the product still needs `safe-to-deploy`, because cargo vet applies
-the strictest criterion of every crate that uses it.
+A third-party crate's requirement is the union of what the crates that use it require, so a
+dependency shared with the product still needs `safe-to-deploy`. A `policy` entry on the
+crate itself would override that union, which is why the judge refuses policy entries on
+anything but tooling members.
 
-### 4. Tests (`ops/protected-tests/tooling-deps/`, written in the apply PR)
+### 4. Tests (`tooling-deps/test-tooling-deps.py`)
 
-- `product_reach`: a product member's normal, build and transitive deps are product; a tool's
-  deps and a product member's dev-deps aren't; a dep reached from both is product; a missing
-  `resolve`, an unknown id or a member outside the root returns `None`.
-- `check_deps`: `unsafe` in a tooling-only dep passes; in a product dep, or in any dep with
-  `product is None`, it's a violation; an unscannable file is reported for both.
-- `check_supply_chain`: `[[audits.x]]` refused; `[[trusted.x]]` with `safe-to-run` (string or
-  one-element list) accepted, with `safe-to-deploy`, a list of two or no criteria refused;
-  `[policy.jpdf-engine]` refused, `[policy.jpdf-corpus]` accepted.
-- The existing `dep-scan-every-file` cases still pass (their fake metadata has no `resolve`, so
-  every package counts as product).
+43 cases, run by hand with Python 3.14: every case passes against `tooling-deps/policy.py`. Against
+main's `ops/judge/policy.py` the test fails at once on purpose (no `product_reach`). They cover:
+- `product_reach`: a product member's normal, build and transitive deps, a hostile-input tool's
+  deps and a `tools/` member the product reaches are product; a tool's deps and dev-deps aren't.
+  Each fail-closed branch returns `None`: no `resolve`, a dep with no node, a member outside the
+  root, no seed member, and `dep_kinds` of the wrong type.
+- `check_deps`: the keyword flagged in product deps only; every dep flagged without a graph; an
+  unscannable file reported for a tooling-only dep.
+- `check_vet_policy`: 16 entries accepted or refused, among them the three forms of R1.1
+  (versioned key, a third-party crate in the product, a `tools/` member the product reaches),
+  R1.5's weakened criteria, a non-table policy or entry, an unreadable file, and every entry
+  refused without a graph.
+- `check_supply_chain`: 14 `audits.toml` forms (trust accepted at `safe-to-run` only; own audits,
+  inline audits, wildcard audits, own criteria, unknown keys, `trusted = 1`, a non-table trust
+  entry, an unreadable file refused), exemptions refused, an unreadable `config.toml` reported,
+  and a malformed product manifest no longer reached.
+
+The existing `ops/protected-tests/dep-scan-every-file/test-dep-scan.py` passes against the patched
+copy (63 of 63; its fake metadata has no `resolve`, so every package counts as product). The
+patched judge passes `--deps` on today's tree.
+
+## Apply steps (owner, signed)
+
+1. Apply rule 8, 9 and 11 text (section 1) and `tooling-deps/policy.diff`.
+2. Move `tooling-deps/test-tooling-deps.py` to `ops/protected-tests/tooling-deps/` with a manifest
+   entry: targets `["ops/judge/policy.py"]`, platforms `["linux", "macos"]`, tools
+   `["python=python3.14|python3.13|python3.12|python3.11"]`. Delete `tooling-deps/policy.py`
+   and the test from this directory (P5: an applied proposal's directory holds no test and no
+   copy of a protected file).
+3. Record trust when a tooling crate first needs it: `cargo vet trust --all <publisher>
+   --criteria safe-to-run`, only for publishers that at least two imported organisations trust
+   (the `NOTE:` lines of `cargo vet suggest` name them), plus `policy` entries per section 3.
 
 ## Follow-ups after the apply (agent PRs, not protected)
 
@@ -250,8 +224,8 @@ the strictest criterion of every crate that uses it.
   `safe-to-run` probe policy (specs/tooling/admit.md).
 - CLAUDE.md's "`thiserror` enums per crate" either becomes true for tooling or is reworded for
   the product, which still can't admit `thiserror`.
-- #942 stands: the zip crates fail rule 10 (`libbz2-rs-sys`, `ppmd-rust`) and need a large
-  trust list. Its ranged-read design also fits them badly. A later tool can reconsider it.
+- #942 stands: `tools/corpus` reads hostile input and stays under the product rule, and the zip
+  crates also fail rule 10 (`libbz2-rs-sys`, `ppmd-rust`).
 
 ## Not covered
 
@@ -261,9 +235,13 @@ the strictest criterion of every crate that uses it.
 - Whether the product itself should use trusted-publisher entries at `safe-to-deploy`. The
   product's own-implementation choice (ADR 0016) is deliberate, and this proposal leaves it as
   it is.
+- Derived data: a tool outside `PRODUCT_SEEDS` that receives values derived from hostile input
+  (for example, a report `jpdf-cli` wrote) is tooling. The judge can't see data flow. A tool
+  that reads hostile bytes itself joins `PRODUCT_SEEDS` through an owner-signed change, and
+  reviewers check that a PR making a tooling member read downloaded or corpus bytes moves it.
 
 ## Risk if not applied
 
 Tooling keeps hand-writing what common, audited-by-trust crates provide. Each such piece is
-more code to review, and more hostile-input code written from scratch in tools that read
-internet data. Agents keep citing rule 11 for tooling decisions that it wasn't written for.
+more code to review. Agents keep citing rule 11 for tooling decisions that it wasn't written
+for.
