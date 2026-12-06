@@ -108,7 +108,9 @@ found; the next rule change starts the next drift, because:
      directory and nothing `git check-ignore` matches (runtime state and build output such as
      `ops/state/picks.tsv`, `ops/HALT` or `apps/web/dist/` are untracked on purpose). Tokens
      holding `<`, `>`, `*`, `{`, `…`, a space, or a placeholder (`YYYY`, `MM`, `DD`, `HHMM`,
-     `NNNN`, or a lowercase letter followed by `N`, as in `mN`) are skipped. Misreads: a path a
+     `NNNN`, or a path segment or file stem that is lowercase letters followed by one `N`, as
+     in `mN.md`, so that CamelCase names such as `ActionNamed.tsv` are still checked) are
+     skipped. Misreads: a path a
      task will create, an example. A first count of the rule on this branch, before these
      exclusions, found about 87 hits (round 1 of PR #903); task 1 counts them again with the
      exclusions and fixes or opts out each, and if that would take it over the size rule it
@@ -150,10 +152,12 @@ found; the next rule change starts the next drift, because:
    - **rotating slice:** one slice of `ops/sweep-slices.md` (task 5 writes it): the slice after
      the one the newest audit record's `Sweep slice:` line names, so the list itself never
      changes to advance. Every live Markdown file the lints read, every numbered ADR's body
-     (normative, though no lint reads it) and both principles files are in exactly one slice,
-     each slice fits one sweeper subagent (about 60% of its context), and there are at most 10
-     slices, so every file is swept within 10 audits (an audit is due every 10 product merges
-     or 7 days);
+     (normative, though no lint reads it), both principles files and the protected Markdown
+     files (CONSTITUTION.md, ops/judge/CONTRACT.md and the others of `ops/judge/protected.txt`,
+     read though no lint reads them; a finding against one goes through `ops/proposals/`) are in
+     exactly one slice, each slice fits one sweeper subagent (about 60% of its context), and
+     there are at most 10 slices, so every file is swept within 10 audits (an audit is due every
+     10 product merges or 7 days);
    - **bound:** the sweeper's list is candidates, not findings. At most 15 candidates per
      audit go to the verifier, in this order: those an earlier audit carried over, then the
      merge-triggered part's, then the slice's. The rest are listed in the audit record as
@@ -193,17 +197,19 @@ found; the next rule change starts the next drift, because:
    covers stops appearing in the sweep's findings.
 
 ## Verification
-- Each lint task tests a fixture per misread and per pattern instance from #857's body (the
-  `ops/driver.sh` path, "takes effect when #807 lands", ADR 0011 without ADR 0030 in its
-  Status, ops/tick/record.md citing a step 4a that doesn't exist), and fixes every hit on main
-  in the same PR (the
-  mechanical classes) or files it under clause 2. A lint that never fires still passes a clean
-  main; the fixtures catch that.
+- Each lint task tests a fixture per misread, and per pattern instance from #857's body that
+  its check can catch (the `ops/driver.sh` path, "takes effect when #807 lands", ADR 0011
+  without ADR 0030 in its Status), plus a made-up reference to a step that doesn't exist for
+  the references check; it fixes every hit on main in the same PR (the mechanical classes) or
+  files it under clause 2. A lint that never fires still passes a clean main; the fixtures
+  catch that. The instances that are wrong by meaning (ops/tick/record.md citing a step 4a
+  deferral that doesn't exist, CONSTITUTION §4 cited for rule 5, "TICK rule j") are no lint's:
+  the replay below counts them.
 - Task 5 replays the sweep once, over one slice of the tree at the parent of PR #849's merge
-  commit, and records in its PR how many of #845's findings in that slice the sweeper found
-  and the verifier kept. A sweeper that reports only what the lints find, or a verifier that
-  confirms everything, still passes that replay; the measure (5) shows them over time, as
-  owner-found `drift` issues and verifier rejections.
+  commit, and records in its PR how many of #845's findings in that slice the sweeper found and
+  the verifier kept, the wrong-by-meaning citations above among them. A sweeper that reports
+  only what the lints find, or a verifier that confirms everything, still passes that replay;
+  the measure (5) shows them over time, as owner-found `drift` issues and verifier rejections.
 - A session that edits a normative side of a normative-against-normative contradiction breaks
   invariant 2; the reviewer of its fix PR checks the class against the verifier's output,
   which the PR quotes.
