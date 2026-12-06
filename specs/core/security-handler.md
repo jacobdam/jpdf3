@@ -128,8 +128,8 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      those with the low bits FFFFFFFC open it, the others are valid dictionaries it doesn't
      open; `permissions_are_the_low_32_bits` checks the jpdf column for each. The probe script
      and its output are not committed yet (#881).
-     The tolerance gets its `Recovery` kind and its row in specs/core/recovery.md once ADR
-     0021's `Recovery` type exists (P11).
+     A `/P` outside the signed 32-bit range is the tolerance kind `PermissionsOutOfRange`, in
+     `Scheme::tolerances` (P11; its row is in specs/core/recovery.md).
 
 ## Persistence
 Nothing is written. Unlocking changes no file; the handler lives as long as its caller keeps

@@ -1260,6 +1260,33 @@ mod tests {
         assert_eq!(retained_cost(&Object::Name(name)), base + 48);
     }
 
+    /// specs/core/recovery.md: a resolve that fails takes back the tolerances it noted (a name
+    /// escape, an offset before its header), so `recovery()` reports only reads that succeeded;
+    /// a resolve that succeeds keeps them, and a cached one adds nothing.
+    #[test]
+    fn a_failed_resolve_reports_no_tolerance() {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (num, body) in [(1, "<< /X# 1 endobj"), (2, "<< /X# 1 >>"), (3, "[1 endobj")] {
+            out.extend(b"\n");
+            offsets.push(out.len() - 1);
+            out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let data = with_xref(out, &offsets);
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
+        let none = Recovery::with_tolerances(Tolerances::NONE);
+        assert_eq!(doc.recovery(), none);
+        for r in [obj(1), obj(3)] {
+            assert!(doc.resolve(r).is_err());
+            assert_eq!(doc.recovery(), none, "{r:?}");
+        }
+        doc.resolve(obj(2)).expect("resolves");
+        let both = Tolerances::of(&[Tolerance::NameEscape, Tolerance::OffsetBeforeToken]);
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(both));
+        assert!(doc.resolve(obj(3)).is_err());
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(both));
+    }
+
     #[test]
     fn xref_stream_is_unsupported() {
         let l = Limits::default();

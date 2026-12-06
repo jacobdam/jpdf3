@@ -1,7 +1,7 @@
 //! The standard handler's encryption dictionary, revisions 2 to 4 (ISO 32000-2 §7.6.2
 //! Table 20, §7.6.4.2 Table 21, §7.6.5 Table 25; ADR 0022 point 6).
 
-use jpdf_syntax::{Dict, Object};
+use jpdf_syntax::{Dict, Object, Tolerance, Tolerances};
 
 use crate::CryptError;
 
@@ -37,6 +37,8 @@ pub struct Scheme {
     pub embedded_files: CryptFilter,
     pub(crate) owner: [u8; 32],
     pub(crate) user: [u8; 32],
+    /// The tolerance kinds reading the dictionary applied (specs/core/recovery.md).
+    pub tolerances: Tolerances,
 }
 
 /// Reads and validates `encrypt`. Every value it reads must be direct: the caller resolves
@@ -93,9 +95,16 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     // Any integer, read by its low 32 bits (two's complement): -4, 4294967292 and 8589934588
     // are the same flags, as qpdf 12.4.2 and mutool 1.28.6 both read them (P14; the probe is
     // in specs/core/security-handler.md item 7).
-    let permissions = match int(encrypt, b"P")? {
+    let (permissions, tolerances) = match int(encrypt, b"P")? {
         None => return Err(CryptError::Malformed("/P missing")),
-        Some(p) => u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
+        Some(p) => (
+            u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
+            if i32::try_from(p).is_ok() {
+                Tolerances::NONE
+            } else {
+                Tolerances::NONE.with(Tolerance::PermissionsOutOfRange)
+            },
+        ),
     };
     let owner = field32(encrypt, b"O", "/O missing", "/O not 32 bytes")?;
     let user = field32(encrypt, b"U", "/U missing", "/U not 32 bytes")?;
@@ -126,6 +135,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         embedded_files,
         owner,
         user,
+        tolerances,
     })
 }
 

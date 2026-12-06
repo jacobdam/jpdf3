@@ -1,0 +1,152 @@
+# Recovery report
+
+Area: syntax (`crates/jpdf-syntax`, with kinds from `crates/jpdf-cos` and `crates/jpdf-crypt`)
+ISO 32000-2 clauses: §7.3.5 (names), §7.5.4 (cross-reference table), §7.5.5 (trailer),
+§7.5.6 (incremental updates), §7.5.8.4 (hybrid files), §7.6.4.2 (Table 21), §7.7.2
+(catalog), §7.7.3 (page tree)
+Journeys: none (no UI yet; ADR 0021 Requirements on future callers 5 leaves how the apps show a
+repaired document to the first save flow)
+Status: implemented (#587, ADR 0021 task 1); no rebuild yet (#577)
+
+Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
+the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
+
+## Behavior
+1. **Admission rule** (ADR 0021 point 1). Every deviation from ISO 32000-2 the reader accepts
+   is a **tolerance** listed in the table below, or the **rebuild** (#577). Anything else is
+   `Malformed`. A tolerance has one reading given the file's own cross-reference data: it never
+   chooses between two objects for one reference. Bytes and entries the reader never looks at
+   are not tolerances: what follows an object's value (a missing `endobj`), the file header
+   (§7.5.2), and the entries no reader reads yet (a page's `/Parent`, `/MediaBox` or
+   `/Resources`, the trailer's `/ID`). A value ISO 32000-2 defines is not one either: a `null`
+   entry is no entry (§7.3.7), an integer with leading zeros or a sign (§7.3.3), an unknown
+   escape in a literal string (§7.3.4.2: the backslash is ignored), an odd final digit of a
+   hexadecimal string (§7.3.4.3), white space and comments between tokens (§7.2.3, §7.2.4).
+2. **The report.** `jpdf_syntax::Recovery` holds the rebuild's cause (`RebuildCause`, the causes
+   of ADR 0021 point 2; always `None` until #577) and a `Tolerances` set: one bit per kind of
+   the exhaustive enum `Tolerance` (15 kinds, `Tolerance::ALL`), so the report is bounded and
+   logs no object. `Recovery::is_intact()` is true when there is neither.
+   - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
+     the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`). A resolve
+     that fails takes back what it noted, so only reads that succeeded report (test
+     `a_failed_resolve_reports_no_tolerance`). The kinds noted by resolves are kept with the
+     lexing budget (`LexBudget`), which every parse of the document shares; the view (entries,
+     trailer) doesn't change.
+   - `jpdf_cos::flat_page_tree(doc, limits)` returns the page count and the kinds its walk
+     applied; `flat_page_count` returns the count alone, as before.
+   - `jpdf_engine::Document::recovery()`: the syntax report taken after the page walk, with the
+     walk's kinds added, fixed when `open` returns.
+   - `jpdf_crypt`'s `Scheme::tolerances` holds its kind; no open calls the handler yet (#581
+     wires it in and adds the kind to the document's report).
+   - `jpdf-cli`'s output and exit codes don't change (ops/judge/CONTRACT.md §1).
+3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
+   view, an entry overridden by a newer section's entry for the same number is not read
+   (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
+   number, `/XRefStm null`) sets nothing.
+4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
+   tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
+   reads a kid's `/Type`. They are read after the kids have been walked, so a malformed tree
+   fails with the error it gave before. A reference among them that doesn't resolve (a header
+   that doesn't match its entry, a limit) now fails the open; a reference to a free or missing
+   object is null.
+
+### The tolerances
+Engines: qpdf 12.4.2 (`qpdf --show-pages`, counting `page` lines, and `qpdf --check` for
+warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11.0
+(`pdfinfo -l 100 -box`, counting `MediaBox` lines), run on 2026-12-06 on the fixtures of
+`crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
+committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
+engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
+2 pages. All of these were on main before ADR 0025, so they are listed without an enumeration
+(ADR 0025 Requirements on future callers 1); a change to one's pattern adds its table.
+
+| Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
+|---|---|---|---|
+| `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
+| `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr` → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
+| `OffsetBeforeToken` (syntax) | A `startxref`, `/Prev` or in-use entry offset at white space or a `%` before the `xref` keyword or the `N G obj` header it leads to, which the reader skips as it skips white space between tokens. | `startxref-offset-at-eol` → 2 (qpdf warns "extraneous whitespace seen before xref"), 2, 2; `object-offset-at-eol` → 2, 2, 2 | `intact` |
+| `OffsetPastEnd` (syntax) | An in-use entry whose offset is at or past the end of the file (or past `u32`) is read as free, so a reference to it is null (#78; #577 removes this tolerance). Set when such an entry is the newest for its number. | `past-end-unused` (object 5, unused) → 2 (qpdf warns), 2 (mutool repairs), 2 | `past-end-replaced` (an update's entry replaces it) |
+| `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: the newest has none, or its first one is not usable, and a later entry of that trailer or an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first` |
+| `SizeMissing` (syntax) | No trailer of the chain has an integer `/Size` (Table 15: required); nothing reads `/Size`. | `no-size`, `size-not-integer` → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `intact` |
+| `SizeTooSmall` (syntax) | An in-use entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
+| `EncryptNullOverOlder` (syntax) | The newest trailer with an `/Encrypt` key holds a lone `null` and has one `/Root` reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
+| `XRefStmIgnored` (syntax) | A trailer has a non-null `/XRefStm`; the table is read alone (§7.5.8.4; #575 merges the stream). | `xrefstm` (an offset that holds no stream) → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `xrefstm-null` |
+| `NameEscape` (syntax) | §7.3.5: `#` introduces two hexadecimal digits, and a name holds no 0 byte. A `#` not followed by two hexadecimal digits is kept as `#`; `#00` is read as a 0 byte. Set by the lexer, in any object or trailer read. | `name-stray-hash` (`/X#`), `name-one-hex-digit` (`/X#4`), `name-hash-non-hex` (`/X#zz`), `name-hash-00`, `name-in-trailer` → 2 (qpdf warns), 2, 2 (pdfinfo prints syntax errors for `/X#4`) | `name-escape` (`/X#23`), `name-hash-01` |
+| `CatalogType` (cos) | The catalog's `/Type` is not the name `Catalog` (§7.7.2); it decides nothing. | `catalog-untyped`, `catalog-typed-foo` → 2 (qpdf warns), 2, 2 | `catalog-type-indirect` (`/Type 5 0 R`, object 5 `/Catalog`) |
+| `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |
+| `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
+| `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). | `count-wrong` (`/Count 5`) → 2, an error ("Invalid number of pages"), 2; `count-missing` and `count-indirect-free` (a reference to a free object) → 2, 1 (error), 0; `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
+| `PermissionsOutOfRange` (crypt) | `/P` outside the signed 32-bit range is read by its low 32 bits (§7.6.4.2; the table and probe in specs/core/security-handler.md item 7). Not on the open's path until #581. | `permissions_are_the_low_32_bits` rows marked `t` | its rows without `t` (`-4`, `2147483647`) |
+
+Two fixtures set two kinds or none on purpose: `two-kinds` sets `StartxrefLayout` and
+`CatalogType` together, and `intact` (the generator's own shape, `jpdf_testgen`'s layout) sets
+none.
+
+The rows where fewer than two engines read the fixture as jpdf does (`update-no-root`,
+`update-root-integer`, `count-missing`, `count-indirect-free`, and `count-wrong` for mutool) are
+older decisions (#78, PR #734) kept as they are; #932 asks whether to keep them.
+
+A repeated key is read by P22's rule (`Dict::get`'s first entry, and `fill_from`'s first usable
+entry for `/Root` and `/Size`), not by a tolerance here: the engines keep the last entry, so
+`duplicate-root-usable-first` (`/Root 1 0 R /Root 7`) opens in jpdf and in none of them. #739
+decides that reading.
+
+## Persistence
+Nothing is written. The report lives with the opened `Document`. ADR 0021 Requirements on
+future callers 2 to 4 say what writers, redaction and signature verification must do with it.
+
+## Undo
+Not applicable.
+
+## Errors
+None new. The three entries item 4 adds to the walk can fail the open when they are references
+that don't resolve (a header mismatch, overlapping objects, a limit), with the error the
+resolve gives (exit 2).
+
+## Limits
+No new `Limits` field. The report is a 16-bit set plus one enum value: constant size, no
+allocation. The layout checks read bytes the reader already read: `startxref_intact` the
+bytes from the keyword to the end, inside the 64 KiB window `find_startxref` searches (that
+search is not charged to the lexing budget, as before); `entry_is_record` the 18 bytes of an
+entry's tokens and the 2 after them, which the next token read charges. The past-end and
+`/Size` checks are one pass each over the deduplicated entries (at most `max_xref_entries`),
+after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
+budget, objects per document, retained bytes, `jpdf-mem`).
+
+## Security
+- **What could be abused:** the report is information for later layers (ADR 0021
+  Requirements 2 to 5); nothing reads it to decide anything yet, so a wrong bit misleads no
+  code today. A reader that applied a tolerance without its bit would hide a deviation from a
+  future writer or verifier; the fixture test asserts the whole report for every fixture.
+- Arithmetic: `entry_is_record` uses `checked_sub`, `checked_add` and `saturating_add`;
+  `startxref_intact` `checked_sub`; no other arithmetic on input values.
+- **What broken implementation still passes?** A tolerance applied on an input no fixture has
+  (reviewer vigilance, P11); a layout check that accepts a record shape no fixture covers
+  (each of the 18 positions is checked by the same rule, and the fixtures cover the bare and
+  padded shapes); a kind set by a resolve after `open` returns is in `XrefDocument::recovery()`
+  but not in the document's report, which is fixed (by design, ADR 0021 point 5).
+- Each kind is pinned both ways: `each_tolerance_sets_exactly_its_kind` compares the whole
+  `Recovery`, so a check replaced by `true` sets its kind on its near miss and the intact file,
+  and one replaced by `false` misses its fixture; `every_kind_has_a_fixture` fails for a kind
+  no fixture sets.
+- A run where nothing was checked: `intact` must report nothing and every listed fixture must
+  open as 2 pages, so a fixture that fails earlier than its tolerance fails the test.
+
+## Accessibility
+Not applicable (no UI).
+
+## Platforms
+The same on every platform: the report comes from `jpdf-engine`. Bindings expose it when they
+expose an opened document (ADR 0021 Requirements on future callers 5).
+
+## Performance
+Two linear passes over the entries after the sort, and constant work per entry and per name
+escape; no measurable change.
+
+## Tests
+- `crates/jpdf-engine/tests/recovery.rs`: `each_tolerance_sets_exactly_its_kind` (every fixture
+  of the table, with its page count and its whole `Recovery`), `every_kind_has_a_fixture`.
+- `crates/jpdf-syntax/src/xref.rs`: `a_failed_resolve_reports_no_tolerance`,
+  `startxref_must_point_inside_the_file` (the layout answer).
+- `crates/jpdf-syntax/src/recovery.rs`: `every_kind_has_its_own_bit`.
+- `crates/jpdf-crypt/src/tests.rs`: `permissions_are_the_low_32_bits` (the `t` column).

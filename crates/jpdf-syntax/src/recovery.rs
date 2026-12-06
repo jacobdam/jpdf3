@@ -60,11 +60,15 @@ pub enum Tolerance {
     UntypedPage,
     /// The page tree root's `/Count` is not an integer equal to the number of kids (§7.7.3.2).
     PageCountMismatch,
+    // jpdf-crypt
+    /// An encryption dictionary's `/P` outside the signed 32-bit range, read by its low 32 bits
+    /// (§7.6.4.2, Table 21; specs/core/security-handler.md item 7).
+    PermissionsOutOfRange,
 }
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -79,6 +83,7 @@ impl Tolerance {
         Self::PageTreeRootType,
         Self::UntypedPage,
         Self::PageCountMismatch,
+        Self::PermissionsOutOfRange,
     ];
 
     const fn bit(self) -> u16 {
@@ -97,6 +102,7 @@ impl Tolerance {
             Self::PageTreeRootType => 11,
             Self::UntypedPage => 12,
             Self::PageCountMismatch => 13,
+            Self::PermissionsOutOfRange => 14,
         }
     }
 }
