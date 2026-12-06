@@ -98,8 +98,10 @@ After validation every command except `info` exits **3** (not implemented) witho
 Lenient reads (CONSTITUTION 17, #78; audit 0001). specs/core/recovery.md lists every
 tolerance the reader applies, with its kind in `Document::recovery()`, its fixture, its near
 miss and how qpdf, mutool and pdfinfo read it (ADR 0021 points 1 and 7); this list explains
-those a user of the CLI meets. The report changes no output or exit code: a file read through
-a tolerance exits 0 as before.
+those a user of the CLI meets. The report changes no output. It changes no exit code either,
+except for a file whose open the report's own resolves (the catalog's `/Type` and the root's
+`/Type` and `/Count` as references, above) take over a limit: that file exits 2 with
+`limit exceeded: …`, as for any limit (specs/core/recovery.md, Behavior item 4).
 - **Update trailers that omit entries.** §7.5.6 says an update's trailer should repeat the
   previous trailer's entries, and real writers often leave `/Root` or `/Size` out. While
   walking `/Prev`, the engine keeps, for each of `/Root` (a reference) and `/Size` (an

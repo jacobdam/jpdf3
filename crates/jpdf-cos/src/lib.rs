@@ -279,9 +279,9 @@ impl<T> Entry<T> {
 
     /// The answer for the recovery report only: a reference whose object is malformed (its
     /// header doesn't match its entry, it overlaps another object, it fails to parse) answers
-    /// `unread`, the answer of a value that is not the expected one, so the open goes on; a
-    /// limit (the memory limit included, ADR 0017) or an unsupported feature is returned as it
-    /// is (specs/core/recovery.md, Behavior item 4).
+    /// `unread`, the answer of a value that is not the expected one, so the open goes on; any
+    /// other error, a limit (the memory limit included, ADR 0017), is returned as it is
+    /// (specs/core/recovery.md, Behavior item 4).
     fn read_for_report(
         self,
         doc: &XrefDocument<'_>,
