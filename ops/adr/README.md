@@ -30,6 +30,7 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 | 0029 | process; also product: its lint `xtask/src/decisions.rs` is `tooling` code, and it sets what `docs/adr/` holds | [0029-decisions-are-filed-by-kind.md](0029-decisions-are-filed-by-kind.md): Decisions are filed by the kind of what they constrain: product or process |
 | 0030 | process | [0030-audit-findings-are-filed-by-the-change-that-fixes-them.md](0030-audit-findings-are-filed-by-the-change-that-fixes-them.md): Audit findings are filed by the change that fixes them; a root-cause group goes to design by the Planner's group test |
 | 0031 | process | [0031-an-issue-no-longer-wanted-is-pruned-by-a-named-authority.md](0031-an-issue-no-longer-wanted-is-pruned-by-a-named-authority.md): An issue that is no longer wanted is pruned, and only by an authority the close names |
+| 0034 | process; also product: its lints and sweep read and fix the product's descriptive docs (PLAN.md, `specs/`) | [0034-one-home-per-rule-and-a-bounded-consistency-sweep.md](0034-one-home-per-rule-and-a-bounded-consistency-sweep.md): Each rule has one normative home; drift is caught by lints, a write-time line and a bounded sweep, and only mechanical cases are fixed without the owner |
 | 0035 | process | [0035-a-pull-from-ops-is-held-by-its-term.md](0035-a-pull-from-ops-is-held-by-its-term.md): A pull from `Ops` is held by its own term; only an audit's or a retro's ask gets a `Pulled from Ops:` marker |
 
 ## Product ADRs that also constrain the process

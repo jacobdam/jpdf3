@@ -384,3 +384,31 @@ the highest in either file or in an open PR (P18).
   age, size or tier.
 - **Paths:** `ops/tick/planner.md`, `ops/tick/audit.md`, `ops/tick/retro.md`,
   `ops/tick/record.md`, `ops/QUEUE.md`, `docs/audits/`, `docs/retros/`, `AUTOMATION.md`.
+
+## P23. A rule has one normative home; a session fixes a contradiction by itself only in the mechanical cases
+- **Invariant:** each rule is decided in one normative file (the CONSTITUTION, an owner
+  instruction, a numbered ADR, a principle, an instruction file or docs/PRODUCT.md);
+  descriptive docs (AUTOMATION.md, PLAN.md, README files, spec prose) point to it or match it.
+  When two homes disagree, a session changes one by itself only when the case is mechanical (a
+  descriptive doc against a normative file or the code, a stale condition, a wrong path or
+  citation, a missing amendment note) and the line it edits carries out no owner ruling; a
+  disagreement between two normative files goes to the owner as one issue with options; a doc
+  against code that may be wrong is a `bug` issue; a protected file changes through
+  `ops/proposals/`. A fresh verifier confirms each sweep finding and its class first. A PR that
+  changes a rule in a normative file names its other homes in an `Other homes:` line.
+- **Decided in:** ADR 0034 (the owner's ruling on #865, option 3; amending ADR 0011 §1's Audit
+  row).
+- **Enforced by:** `cargo xtask check-instructions` (the paths, references and amendments
+  checks, in `cargo xtask ci linux`; the conditions check with `--issues`, run by each sweep;
+  ADR 0034 tasks 1 to 4); the audit's consistency sweep (ops/tick/audit.md) and its `##
+  Consistency sweep` table, with `cargo xtask metrics`' weekly `drift` counts by origin, as the
+  measurement; the `Other homes:` line, the class of each fix and whether a restatement should
+  be a link are reviewer vigilance.
+- **Reviewers check:** a PR that changes a rule in a normative file has an `Other homes:` line,
+  and no file that states the rule is missing from it or left contradicting the change; a fix
+  of a contradiction is in a mechanical case, quotes its verifier's finding, and edits no line
+  that carries out an owner ruling; a fix between two normative files has an owner ruling it
+  links; a `lint-ok` opt-out gives a reason that holds.
+- **Paths:** `ops/TICK.md`, `ops/tick/`, `ops/lessons/`, `CLAUDE.md`, `AUTOMATION.md`,
+  `PLAN.md`, `docs/PRODUCT.md`, `docs/adr/`, `ops/adr/`, `docs/PRINCIPLES.md`,
+  `ops/PRINCIPLES.md`, `ops/sweep-slices.md`, `xtask/src/instructions.rs`.
