@@ -48,14 +48,6 @@ pub enum Tolerance {
     EncryptNullOverOlder,
     /// A trailer has `/XRefStm`, which this reader doesn't read (§7.5.8.4; #575).
     XRefStmIgnored,
-    /// An encrypted document's `/Encrypt` comes from an older trailer: every newer one has no
-    /// `/Encrypt` key, or a lone `null` that decides nothing, since the newest trailer has no
-    /// single `/Root` reference (§7.5.6 asks an update to repeat it; ADR 0022 point 5, #869).
-    EncryptFromOlderTrailer,
-    /// The trailer an encrypted document's `/Encrypt` comes from has no first `/ID` string
-    /// (Table 15 requires `/ID` with `/Encrypt`): it comes from the newest trailer with one, or
-    /// is the empty string (ADR 0022 point 5).
-    IdMissing,
     /// A `#` in a name not followed by two hexadecimal digits, kept as `#`, or a `#00`, read as
     /// a 0 byte (§7.3.5).
     NameEscape,
@@ -76,7 +68,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 15] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -86,8 +78,6 @@ impl Tolerance {
         Self::SizeTooSmall,
         Self::EncryptNullOverOlder,
         Self::XRefStmIgnored,
-        Self::EncryptFromOlderTrailer,
-        Self::IdMissing,
         Self::NameEscape,
         Self::CatalogType,
         Self::PageTreeRootType,
@@ -96,8 +86,8 @@ impl Tolerance {
         Self::PermissionsOutOfRange,
     ];
 
-    const fn bit(self) -> u32 {
-        1u32 << match self {
+    const fn bit(self) -> u16 {
+        1u16 << match self {
             Self::StartxrefLayout => 0,
             Self::XrefEntryLayout => 1,
             Self::OffsetBeforeToken => 2,
@@ -113,15 +103,13 @@ impl Tolerance {
             Self::UntypedPage => 12,
             Self::PageCountMismatch => 13,
             Self::PermissionsOutOfRange => 14,
-            Self::EncryptFromOlderTrailer => 15,
-            Self::IdMissing => 16,
         }
     }
 }
 
 /// A set of [`Tolerance`] kinds, one bit each: bounded, with no per-object log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Tolerances(u32);
+pub struct Tolerances(u16);
 
 impl Tolerances {
     /// The empty set.

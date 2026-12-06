@@ -683,34 +683,66 @@ fn the_xref_stream_probe_propagates_a_refusal() {
 }
 
 /// #720: the encrypted open (`XrefDocument::open`: the chain read, the encryption dictionary's
-/// resolve, the set of its references) passes every refused charge through as the memory
-/// limit: each gauge read refused in turn, alone, ends the open there with the memory error.
+/// resolve or its direct `Arc`, the set of its references) passes every refused charge through
+/// as the memory limit: each gauge read refused in turn, alone, ends the open there with the
+/// memory error. The reads beyond the same file's plain open (the key renamed) are pinned, so a
+/// charge or checkpoint dropped from the new sites fails (S1.11 of PR #947).
 #[test]
 fn the_encrypted_open_propagates_a_refusal() {
     let gauge = fake();
-    let mut data = file(&[
-        b"<< /Type /Catalog >>",
-        b"<< /Filter /Standard /CF << /StdCF 3 0 R >> /O [3 0 R 1 0 R] >>",
-        b"<< /CFM /V2 >>",
-    ]);
-    let at = data
-        .windows(14)
-        .position(|w| w == b"/Root 1 0 R >>")
-        .expect("trailer");
-    // Into the trailer, after every offset `file` wrote, so they all still hold.
-    data.splice(at..at, b"/Encrypt 2 0 R /ID [<01> <02>] ".iter().copied());
-    gauge.set_room(usize::MAX);
     let open = |data: &[u8]| match XrefDocument::open(data, &Limits::default()) {
         Ok(Opened::Encrypted(doc)) => Ok(doc.exempt().count()),
         Ok(Opened::Plain(_)) => Ok(0),
         Err(e) => Err(e),
     };
-    assert_eq!(open(&data), Ok(3));
-    let total = gauge.reads();
-    assert!(total > 20, "{total} reads");
-    for k in 0..total {
-        gauge.refuse_only(k);
-        assert_eq!(open(&data), Err(MEMORY), "read {k} refused");
-        assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
+    let refs = "/CF << /StdCF 3 0 R >> /O [3 0 R 1 0 R]";
+    let direct = format!("/Encrypt << /Filter /Standard {refs} >>");
+    for (encrypt, exempt, extra) in [
+        ("/Encrypt 2 0 R", 3, EXTRA_INDIRECT),
+        (&direct, 2, EXTRA_DIRECT),
+    ] {
+        let with = |encrypt: &str| {
+            let mut data = file(&[
+                b"<< /Type /Catalog >>",
+                format!("<< /Filter /Standard {refs} >>").as_bytes(),
+                b"<< /CFM /V2 >>",
+            ]);
+            let at = data
+                .windows(14)
+                .position(|w| w == b"/Root 1 0 R >>")
+                .expect("trailer");
+            // Into the trailer, after every offset `file` wrote, so they all still hold.
+            let text = format!("{encrypt} /ID [<01> <02>] ");
+            data.splice(at..at, text.bytes());
+            data
+        };
+        let data = with(encrypt);
+        gauge.set_room(usize::MAX);
+        assert_eq!(
+            open(&with(&encrypt.replace("/Encrypt", "/EncryptX"))),
+            Ok(0)
+        );
+        let plain = gauge.reads();
+        gauge.set_room(usize::MAX);
+        assert_eq!(open(&data), Ok(exempt), "{encrypt}");
+        let total = gauge.reads();
+        assert_eq!(total.saturating_sub(plain), extra, "{encrypt}");
+        for k in 0..total {
+            gauge.refuse_only(k);
+            assert_eq!(open(&data), Err(MEMORY), "{encrypt}: read {k} refused");
+            assert_eq!(
+                gauge.reads(),
+                k.saturating_add(1),
+                "{encrypt}: ended at read {k}"
+            );
+        }
     }
 }
+
+/// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
+/// for the indirect dictionary its resolve (the lexing budget's checks, the `Arc`, the span and
+/// the cache entry), the stream check's token and the exempt set; for the direct one its `Arc`
+/// and the exempt set (a checkpoint and an insert per reference). Removing the direct `Arc`'s
+/// charge or the walk's checkpoint changes them.
+const EXTRA_INDIRECT: usize = 140;
+const EXTRA_DIRECT: usize = 6;

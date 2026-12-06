@@ -143,47 +143,58 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      `/Encrypt 9 0 R /Encrypt null` as the reference, the engines the null, #739: refused on
      the safe side); a lone `null` there is read as before (#861: with the newest trailer's one
      `/Root` reference it makes the document plain, `EncryptNullOverOlder` when an older trailer
-     has a value; without it, it decides nothing). Once a value is selected, the older trailers'
-     `/Encrypt` are not looked at, but their sections are still read and checked, as for any
-     document (a malformed older `/Prev` fails the open, where `parse` has already refused).
-     ADR 0022 point 5 calls its two kinds jpdf-crypt's; they are set where the selection is
-     made, so they are jpdf-syntax's (`Tolerance`, specs/core/recovery.md) and reported by
-     `recovery()`, and after `attach` by the document's.
-     A value taken from a trailer other than the newest (every newer one without the key, or
-     with a lone null that decides nothing) sets `EncryptFromOlderTrailer`: ISO
-     32000-2 §7.5.6 has an update repeat the trailer's entries. qpdf, mutool and pdfinfo read
-     such a file as unencrypted (#869, an owner question): the kind stays as ADR 0022 point 5
-     has it until the owner's pick there, and no file opens through it before #581.
+     has a value; without it, it decides nothing). Once a value is selected, the older
+     trailers' `/Encrypt` are not looked at, but their sections are still read and checked, as
+     for any document (a malformed older `/Prev` fails the open, where `parse` has already
+     refused).
+   - *Only the newest trailer's.* A value that the rule would take from an older trailer (every
+     newer one without the key, or with a lone null that decides nothing) is
+     `Unsupported("/Encrypt only in an older trailer")` at that trailer, after its duplicate
+     key check. ADR 0022 point 5 reads it as the encryption dictionary, a tolerance kind;
+     qpdf, mutool and pdfinfo read such a file as unencrypted (#869, the owner's question), and
+     P14 admits no tolerance without its engine table, so `open` refuses it, as `parse` always
+     has, until #869 and #948 decide it. In the committed `/Encrypt` engine table, 334 of 2899
+     rows are this refusal.
    - *Where the dictionary is* (point 5's location checks): a direct dictionary in that trailer
      (`encryption_ref()` is `None`), or a reference whose object resolves, undecrypted, to a
-     dictionary (`encryption_ref()` is the reference). Any other value (a boolean, number,
-     string, name or array), a reference to a free or missing object or to another generation
-     (null, §7.3.10), or to an object that is not a dictionary, is `Malformed("/Encrypt is not a
-     dictionary")` at the trailer's section; an error of that resolve (a header that doesn't
-     match, a limit) is the open's. Point 5's object-stream checks (the dictionary, or an
-     object referenced in it, in an object stream is `Malformed`) have no input yet: a classic
-     table has only type 0 and 1 entries, and type 2 entries come with cross-reference streams
-     (#575, #576), whose task adds both checks and their tests.
+     dictionary that is not a stream's (`encryption_ref()` is the reference). Any other value (a
+     boolean, number, string, name or array), a reference to a free or missing object or to
+     another generation (null, §7.3.10), to an object that is not a dictionary, or to a stream
+     (the token after the dictionary is `stream`, §7.3.8.1; one token read under the lexing
+     budget, bytes that don't lex there read as no stream, a limit passed through), is
+     `Malformed("/Encrypt is not a dictionary")` at the trailer's section; an error of that
+     resolve (a header that doesn't match, a limit) is the open's. Point 5's object-stream
+     checks (the dictionary, or an object referenced in it, in an object stream is `Malformed`)
+     have no input yet: a classic table has only type 0 and 1 entries, and type 2 entries come
+     with cross-reference streams (#575, #576), whose task adds both checks and their tests.
    - *Which `/ID`* (point 5): `first_id()` is the first element of the `/ID` of the trailer the
-     `/Encrypt` came from; when that trailer has none, of the newest other trailer that has one
-     (newer or older), and the empty string when none has. Either fallback sets `IdMissing`
-     (Table 15 requires `/ID` with `/Encrypt`). A trailer "has" an `/ID` when `Dict::get(ID)`
-     (P22) reads an array whose first element is a direct string; any other value (a string, an
-     empty array, a first element that is a number, a reference or an array, a lone or first
-     `null`) is no `/ID`, so the fallback applies, a reading that can only fail a password check
-     (the key derivation hashes it), never decrypt with a key the file didn't use. Its length is
-     jpdf-crypt's check (item 2: at most 1024 bytes for revisions 2 to 4). The engine tables of
-     these two kinds and of the shapes read as no `/ID` (P14) are #948's, once #581 makes them
-     reachable.
+     `/Encrypt` came from, the newest: a trailer "has" one when `Dict::get(ID)` (P22) reads an
+     array whose first element is a direct string. Any other value (none, a string, an empty
+     array, a first element that is a number, a reference or an array, a lone or first `null`)
+     is no `/ID`. ADR 0022 point 5 reads that as the newest other trailer's `/ID`, else the
+     empty string, a tolerance kind with no engine table yet (P14), so `open` refuses it with
+     `Unsupported("encrypted document without a first /ID string")` until #948 measures it;
+     Table 15 requires `/ID` with `/Encrypt`. Its length is jpdf-crypt's check (item 2: at most
+     1024 bytes for revisions 2 to 4). The open sets no tolerance kind.
    - *What it resolves* (Enforcement 1): `exempt()` lists the encryption dictionary's reference
      (when indirect) and every reference in the dictionary's value, at any depth of its direct
      arrays and dictionaries (`/CF << /StdCF 5 0 R >>`, `/O [6 0 R]`), in object order, each
      once. `resolve(r)` returns those objects as parsed, undecrypted; every other reference (a
-     reference inside a resolved object, another generation of an exempt number, a free or
-     missing number) is `LOCKED`, `Unsupported("an encrypted document's object before its
-     handler is attached")`. `encryption()` is the dictionary as written, references left in it.
-     No other method reads the document: the type has no `trailer()` and no other resolve;
-     `recovery()` reports the open's kinds.
+     reference inside a resolved object that the dictionary doesn't name, another generation
+     of an exempt number, a free or missing number) is `LOCKED`, `Unsupported("an encrypted
+     document's object before its handler is attached")`, with nothing read (no byte lexed,
+     nothing cached). Resolving never adds to the set. `encryption()` is the dictionary as
+     written, references left in it. No other method reads the document: the type has no
+     `trailer()` and no other resolve, and its `Debug` prints the dictionary's reference and
+     two counts, none of the file (`XrefDocument`'s own `Debug` prints the file's bytes, so it
+     is not used); `recovery()` is the chain read's report.
+   - *Retained bytes* (ADR 0017 requirement 5): until `attach`, the document keeps the
+     dictionary, the `/ID` string and the exempt set. They are charged to
+     `Limits::max_retained_bytes_per_document` with the cache, by the cache's measure (the
+     dictionary's retained cost unless the cache already holds it, the string's allocation, 64
+     bytes per exempt entry); past it the open fails with `LimitExceeded("retained bytes")`.
+     `retained_bytes()` reports the total; `attach` drops all three and resets the count with
+     the cache.
 9. **The seam** (point 7). `EncryptedDocument::attach(decryptor)` returns the `XrefDocument`,
    which from then on passes every indirect object it parses, with its reference, to
    `Decryptor::decrypt_object` before caching it, the encryption dictionary and the objects
@@ -211,7 +222,10 @@ Not applicable.
 | Error | When | Exit (CLI, #581) |
 |---|---|---|
 | `SyntaxError::Unsupported("duplicate /Encrypt key")` | item 8: the deciding trailer has two `/Encrypt` keys | 3 |
-| `SyntaxError::Malformed("/Encrypt is not a dictionary")` | item 8: the selected value is not a dictionary or a reference to one | 2 |
+| `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the `/Encrypt` value would come from an older trailer (#869, #948) | 3 |
+| `SyntaxError::Unsupported("encrypted document without a first /ID string")` | item 8: the `/Encrypt` trailer has no first `/ID` string (#948) | 3 |
+| `SyntaxError::Malformed("/Encrypt is not a dictionary")` | item 8: the selected value is not a dictionary, a stream, or a reference to neither | 2 |
+| `SyntaxError::LimitExceeded("retained bytes")` | item 8: the dictionary, `/ID` and exempt set pass `max_retained_bytes_per_document` | 2 |
 | `SyntaxError::Unsupported` (`LOCKED`) | item 8: a resolve of a non-exempt object before `attach` (a caller's error, not the file's) | 3 |
 | `PasswordInputTooLong` | the text has more than 1024 bytes of UTF-8 | 2 |
 | `Malformed(what)` | item 3's rejections; a first `/ID` element longer than 1024 bytes | 2 |
@@ -226,12 +240,15 @@ or a decrypted byte: the payloads are static texts.
 
 ## Limits
 The encrypted open (item 8) reads the chain under the limits `parse` reads it under, and adds
-one resolve (the dictionary's object, under the lexing budget and the per-parse limits) and a
-walk of the dictionary's value, whose depth the parser already bounded
-(`Limits::max_nesting_depth`) and whose references go into a charged map, with a memory
-checkpoint per reference (P8; `the_encrypted_open_propagates_a_refusal`). The two `/ID`
-strings it keeps and the `/Encrypt` value are moved out of their trailers, not copied. No new
-limit.
+one resolve and one token (the dictionary's object and the stream check, under the lexing
+budget and the per-parse limits, so `max_objects_per_document` counts them:
+`the_dictionarys_resolve_counts_against_the_documents_objects`, at the least that opens and
+one less), a walk of the dictionary's value, whose depth the parser already bounded
+(`Limits::max_nesting_depth`) and whose references go into a charged map with a memory
+checkpoint per reference (P8; `the_encrypted_open_propagates_a_refusal`), and the retained
+bytes of item 8 (`the_locked_documents_data_is_retained_bytes`, at the exact cost and one
+byte less). The `/ID` string and the `/Encrypt` value are moved out of their trailer, not
+copied. No new `Limits` field.
 
 For unlocking, no `Limits` field applies: the work doesn't depend on the document's size. The
 bounds (ADR 0022 point 11), each with its exact-boundary test:
@@ -262,23 +279,24 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   (point 7: the encryption dictionary and everything in it) and the trailer's `/ID`; no secret
   passes through jpdf-syntax before #581, and `Decryptor` gets objects, never a key. The
   self-check:
-  - Arithmetic on input-derived values: none new (the reference walk recurses over parsed
-    values and inserts into a map).
+  - Arithmetic on input-derived values: the retained cost, by `saturating_add` and
+    `saturating_mul` as the cache's (an overflow can only refuse); nothing else new.
   - What broken implementation still passes? A typestate that resolved every object would
     fail `an_encrypted_open_resolves_only_the_dictionary_and_its_references` (seven refused
-    references, one per way of not being exempt); a walk that stopped at the top level fails on
-    `/CF << /StdCF 5 0 R >>` and `/O [6 0 R]`; a selection that kept reading older `/Encrypt`
-    values fails on `/Encrypt (x)` and a duplicate key in an older trailer; an `attach` that
-    kept the cache fails on object 6 (resolved before, handed over after) and on
-    `retained_bytes`; `open` and `parse` disagreeing on any row of the `/Encrypt` engine table
-    fails `trailer_encrypt_reading_matches_the_engine_table`, whose count of each answer is
-    pinned (192 plain, 441 object 9, 206 direct, 1442 not a dictionary, 618 duplicate). Not
-    seen: object-stream entries (none exist yet, item 8).
-  - Filters, gates, parsers: each refused `/Encrypt` value and `/ID` shape has an accepted
-    neighbour (`the_encryption_dictionary_is_direct_or_an_indirect_dictionary`,
-    `an_id_that_is_not_an_array_starting_with_a_string_is_missing`), and each term of the `/ID`
-    choice (the trailer's own, a newer one, an older one, none) a case in
-    `encrypt_and_id_come_from_the_trailers_point_5_names`.
+    references, one per way of not being exempt, each with the lexed bytes and retained bytes
+    unchanged), and a `Debug` that printed the file fails it on the pinned text; a walk that
+    stopped at the top level fails on `/CF << /StdCF 5 0 R >>` and `/O [6 0 R]`; a selection
+    that kept reading older `/Encrypt` values fails on `/Encrypt (x)` and a duplicate key in
+    an older trailer; a selection from an older trailer fails four chains; an `attach` that kept
+    the cache fails on objects 4 and 6 (resolved before, handed over after) and on
+    `retained_bytes`; `open` answering any row of the `/Encrypt` engine table otherwise than
+    the newest trailer's shape gives fails `trailer_encrypt_reading_matches_the_engine_table`
+    row by row, with the count of each answer pinned. Not seen: object-stream entries (none
+    exist yet, item 8).
+  - Filters, gates, parsers: each refused `/Encrypt` value, stream ending and `/ID` shape has
+    an accepted neighbour (`the_encryption_dictionary_is_direct_or_an_indirect_dictionary`,
+    `the_id_is_the_encrypt_trailers_first_string`), and the newest-trailer rule has its
+    nearest misses (`encrypt_comes_from_the_newest_trailer`).
 - **Secrets** (point 3, P12): the candidates, padded passwords, file key, RC4 keys and MD5
   outputs are `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug` that
   prints `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
@@ -340,8 +358,9 @@ The encrypted open (items 8 and 9): `crates/jpdf-syntax/src/encrypted_tests.rs`
 (`an_encrypted_open_resolves_only_the_dictionary_and_its_references`,
 `a_file_without_encrypt_opens_as_parse_reads_it`,
 `the_encryption_dictionary_is_direct_or_an_indirect_dictionary`,
-`an_id_that_is_not_an_array_starting_with_a_string_is_missing`,
-`encrypt_and_id_come_from_the_trailers_point_5_names`,
+`the_id_is_the_encrypt_trailers_first_string`, `encrypt_comes_from_the_newest_trailer`,
+`the_locked_documents_data_is_retained_bytes`,
+`the_dictionarys_resolve_counts_against_the_documents_objects`,
 `an_attached_handler_sees_every_parsed_object`), `the_encrypted_open_propagates_a_refusal` in
 `crates/jpdf-syntax/src/mem_tests.rs`, and `open` against every row of
 `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` in

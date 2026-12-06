@@ -52,6 +52,8 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    | a kept trailer key (`/Root`, `/Size`): an exact copy instead of `shrink_to_fit` | `with_capacity` + `extend_from_slice` |
    | the kept trailer dictionary | `with_capacity` + `push` |
    | the stable sort of the xref entries | `admit` of `len × 12` bytes, held for the sort |
+   | the encrypted open's direct encryption dictionary (#720) | `arc` |
+   | the encrypted open's exempt set, one entry per reference (#720) | `btree_insert`, after a `checkpoint` |
 
    The sort allocates its own scratch buffer, of at most `len` entries
    (specs/core/memory-budget.md: "its scratch buffer is at most one length"), so it runs inside

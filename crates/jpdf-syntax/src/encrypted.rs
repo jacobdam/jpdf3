@@ -13,8 +13,8 @@ use std::sync::Arc;
 use crate::error::{SyntaxError, malformed};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
-use crate::recovery::{Recovery, Tolerance};
-use crate::xref::{EncryptEntry, XrefDocument};
+use crate::recovery::Recovery;
+use crate::xref::{EncryptEntry, XrefDocument, alloc_bytes, retained_cost, size_u64};
 
 /// The error of [`EncryptedDocument::resolve`] for an object that is not the encryption
 /// dictionary or referenced in it.
@@ -35,7 +35,6 @@ pub trait Decryptor: fmt::Debug + Send {
 }
 
 /// An encrypted document before its handler is attached (ADR 0022 Enforcement 1).
-#[derive(Debug)]
 pub struct EncryptedDocument<'a> {
     doc: XrefDocument<'a>,
     /// The encryption dictionary, as written (an `Object::Dict`).
@@ -47,25 +46,56 @@ pub struct EncryptedDocument<'a> {
     first_id: Vec<u8>,
 }
 
+/// Names the reference and counts only: the document's bytes and objects are not printed, so
+/// `Debug` reads nothing `resolve` refuses (S1.1).
+impl fmt::Debug for EncryptedDocument<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptedDocument")
+            .field("encryption_ref", &self.dict_ref)
+            .field("exempt", &self.exempt.len())
+            .field("first_id_bytes", &self.first_id.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What [`EncryptedDocument::encryption`] returns if the dictionary were not one (never: `new`
 /// checks it).
 static NO_DICT: Dict = Dict(Vec::new());
 
+/// The retained cost of one entry of the exempt set: a map entry, as a cache entry is counted.
+const EXEMPT_ENTRY_BYTES: u64 = 64;
+
 impl<'a> EncryptedDocument<'a> {
-    /// The typestate of `doc`, whose chain read selected `entry` (ADR 0022 point 5).
-    pub(crate) fn new(mut doc: XrefDocument<'a>, entry: EncryptEntry) -> Result<Self, SyntaxError> {
+    /// The typestate of `doc`, whose chain read selected `entry` in its newest trailer (ADR 0022
+    /// point 5).
+    pub(crate) fn new(doc: XrefDocument<'a>, entry: EncryptEntry) -> Result<Self, SyntaxError> {
         let offset = entry.offset;
+        let not_a_dict = || malformed("/Encrypt is not a dictionary", offset);
         let (dict, dict_ref) = match entry.value {
             Object::Dict(d) => (mem::arc(Object::Dict(d))?, None),
             // Point 5: an indirect encryption dictionary is at a type 1 (uncompressed) entry,
             // and every entry of a classic table is one. Type 2 entries (an object stream's
             // members) come with cross-reference streams (#575, #576), which add the check that
             // one there, or referenced in it, is `Malformed`.
-            Object::Ref(r) => (doc.resolve(r)?, Some(r)),
-            _ => return Err(malformed("/Encrypt is not a dictionary", offset)),
+            Object::Ref(r) => {
+                let value = doc.resolve(r)?;
+                // A stream's dictionary is not a dictionary object (§7.3.8.1).
+                if doc.is_stream(r)? {
+                    return Err(not_a_dict());
+                }
+                (value, Some(r))
+            }
+            _ => return Err(not_a_dict()),
         };
         let Object::Dict(d) = &*dict else {
-            return Err(malformed("/Encrypt is not a dictionary", offset));
+            return Err(not_a_dict());
+        };
+        // ADR 0022 point 5 reads a missing `/ID` as the empty string, a tolerance with no engine
+        // table yet (P14): refused until #948 measures it.
+        let Some(first_id) = entry.id else {
+            return Err(SyntaxError::Unsupported(
+                "encrypted document without a first /ID string",
+            ));
         };
         let mut exempt = BTreeMap::new();
         if let Some(r) = dict_ref {
@@ -74,16 +104,18 @@ impl<'a> EncryptedDocument<'a> {
         for (_, v) in &d.0 {
             collect_refs(v, &mut exempt)?;
         }
-        if !entry.newest {
-            doc.note(Tolerance::EncryptFromOlderTrailer);
-        }
-        let first_id = match entry.id {
-            Some(id) => id,
-            None => {
-                doc.note(Tolerance::IdMissing);
-                entry.fallback_id.unwrap_or_default()
-            }
+        // Kept until `attach` (ADR 0017 requirement 5): the dictionary unless the cache already
+        // holds and charges it, the `/ID` string and the exempt set.
+        let dict_cost = match dict_ref {
+            Some(r) if doc.is_cached(r) => 0,
+            _ => retained_cost(&dict),
         };
+        let exempt_cost = EXEMPT_ENTRY_BYTES.saturating_mul(size_u64(exempt.len()));
+        doc.retain(
+            dict_cost
+                .saturating_add(alloc_bytes(size_u64(first_id.capacity())))
+                .saturating_add(exempt_cost),
+        )?;
         Ok(Self {
             doc,
             dict,
@@ -107,8 +139,8 @@ impl<'a> EncryptedDocument<'a> {
         self.dict_ref
     }
 
-    /// The first element of the selected `/ID` (ADR 0022 point 5); empty when no trailer has
-    /// one.
+    /// The first element of the `/ID` of the trailer the `/Encrypt` comes from (ADR 0022 point
+    /// 5).
     pub fn first_id(&self) -> &[u8] {
         &self.first_id
     }
@@ -121,7 +153,8 @@ impl<'a> EncryptedDocument<'a> {
     }
 
     /// Resolves `r`, undecrypted, when it is one of [`EncryptedDocument::exempt`]; any other
-    /// object is [`LOCKED`]. A reference within a resolved object is not in the set.
+    /// object is [`LOCKED`], with nothing read. Resolving never adds to the set: a reference
+    /// within a resolved object is exempt only if the dictionary itself names it.
     pub fn resolve(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
         if self.exempt.contains_key(&r) {
             self.doc.resolve(r)
@@ -130,9 +163,22 @@ impl<'a> EncryptedDocument<'a> {
         }
     }
 
-    /// What the reader recovered from, the open's `/Encrypt` and `/ID` kinds included.
+    /// What the reader recovered from while reading the cross-reference and the exempt
+    /// objects.
     pub fn recovery(&self) -> Recovery {
         self.doc.recovery()
+    }
+
+    /// Bytes charged to `Limits::max_retained_bytes_per_document`: the cache, the dictionary,
+    /// the `/ID` string and the exempt set.
+    pub fn retained_bytes(&self) -> u64 {
+        self.doc.retained_bytes()
+    }
+
+    /// Bytes lexed so far (tests).
+    #[cfg(test)]
+    pub(crate) fn lexed(&self) -> usize {
+        self.doc.lexed()
     }
 
     /// The document, which from now on gives every object it parses to `decryptor` (ADR 0022

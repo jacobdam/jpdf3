@@ -32,6 +32,7 @@ pub(crate) struct Entry {
 }
 
 /// A file whose cross-reference information has been read.
+/// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
 #[derive(Debug)]
 pub struct XrefDocument<'a> {
     data: &'a [u8],
@@ -77,12 +78,8 @@ pub(crate) struct EncryptEntry {
     pub(crate) value: Object,
     /// Where that trailer's section starts, for the errors about the value.
     pub(crate) offset: usize,
-    /// Whether that trailer is the newest of the chain.
-    pub(crate) newest: bool,
     /// The first `/ID` string of that trailer, if it has one.
     pub(crate) id: Option<Vec<u8>>,
-    /// The first `/ID` string of the newest other trailer that has one.
-    pub(crate) fallback_id: Option<Vec<u8>>,
 }
 
 /// How far [`XrefDocument::read`] goes once it finds an `/Encrypt` value.
@@ -141,10 +138,8 @@ impl<'a> XrefDocument<'a> {
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
         // first section is read.
         let mut newest_root_is_one_ref: Option<bool> = None;
-        // `Mode::Select`: the selected `/Encrypt` entry, and the newest other trailer's first
-        // `/ID` string.
+        // `Mode::Select`: the selected `/Encrypt` entry.
         let mut selected: Option<EncryptEntry> = None;
-        let mut fallback_id: Option<Vec<u8>> = None;
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
@@ -211,6 +206,14 @@ impl<'a> XrefDocument<'a> {
                         // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
                         return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
                     }
+                    if !trailer.newest {
+                        // ADR 0022 point 5 reads it from this older trailer, a tolerance the
+                        // engines don't share (they read the file unencrypted, #869): refused
+                        // until #869 and #948 decide it (P14).
+                        return Err(SyntaxError::Unsupported(
+                            "/Encrypt only in an older trailer",
+                        ));
+                    }
                     selects_here = true;
                 } else {
                     encrypt_decided = root_ok;
@@ -219,20 +222,13 @@ impl<'a> XrefDocument<'a> {
                 // Without the lone null's reading, this older value would have been refused.
                 seen = seen.with(Tolerance::EncryptNullOverOlder);
             }
-            if mode == Mode::Select {
-                let id = take_first_id(&mut section_trailer);
-                if selects_here {
-                    let value = take_value(&mut section_trailer, b"Encrypt");
-                    selected = Some(EncryptEntry {
-                        value,
-                        offset,
-                        newest: trailer.newest,
-                        id,
-                        fallback_id: None,
-                    });
-                } else if fallback_id.is_none() {
-                    fallback_id = id;
-                }
+            if selects_here {
+                let value = take_value(&mut section_trailer, b"Encrypt");
+                selected = Some(EncryptEntry {
+                    value,
+                    offset,
+                    id: take_first_id(&mut section_trailer),
+                });
             }
             if section_trailer.get(b"XRefStm").is_some() {
                 seen = seen.with(Tolerance::XRefStmIgnored);
@@ -300,15 +296,55 @@ impl<'a> XrefDocument<'a> {
             retained: Cell::new(0),
             decryptor: None,
         };
-        if let Some(entry) = &mut selected {
-            entry.fallback_id = fallback_id;
-        }
         Ok((doc, selected))
     }
 
-    /// Adds `kind` to the kinds the open applied (the encrypted open's, ADR 0022 point 5).
-    pub(crate) fn note(&mut self, kind: Tolerance) {
-        self.tolerances = self.tolerances.with(kind);
+    /// Charges `cost` bytes, kept for as long as this document, to
+    /// `Limits::max_retained_bytes_per_document` (the encrypted open's dictionary, `/ID` and
+    /// exempt set, ADR 0017 requirement 5): past it, `LimitExceeded("retained bytes")`.
+    pub(crate) fn retain(&self, cost: u64) -> Result<(), SyntaxError> {
+        let total = self.retained.get().saturating_add(cost);
+        if total > self.limits.max_retained_bytes_per_document {
+            return Err(SyntaxError::LimitExceeded("retained bytes"));
+        }
+        self.retained.set(total);
+        Ok(())
+    }
+
+    /// Whether `r`, a parsed object, is cached (so its `Arc` is already charged).
+    pub(crate) fn is_cached(&self, r: ObjRef) -> bool {
+        self.cache.borrow().contains_key(&r)
+    }
+
+    /// Whether the object `r`, which `resolve` has parsed, is a stream: the token after its
+    /// value is `stream` (§7.3.8.1). One token, under the lexing budget.
+    pub(crate) fn is_stream(&self, r: ObjRef) -> Result<bool, SyntaxError> {
+        let entry = self
+            .entries
+            .binary_search_by_key(&r.num, |e| e.num)
+            .ok()
+            .and_then(|i| self.entries.get(i));
+        let Some(entry) = entry else {
+            return Ok(false);
+        };
+        let offset = usize::try_from(entry.offset).unwrap_or(usize::MAX);
+        let Some(&end) = self.spans.borrow().get(&offset) else {
+            return Ok(false);
+        };
+        let mut p = Parser::new(self.data, end, &self.limits, &self.budget);
+        match p.lexer.next_token() {
+            Ok(token) => Ok(matches!(token, Some(Token::Keyword(b"stream")))),
+            // What follows the value is not read otherwise (a missing `endobj` is accepted), so
+            // bytes that don't lex are no stream; a limit is never swallowed.
+            Err(SyntaxError::Malformed { .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Bytes lexed so far, for the encrypted open's tests.
+    #[cfg(test)]
+    pub(crate) fn lexed(&self) -> usize {
+        self.budget.used()
     }
 
     /// Makes every later parse go through `decryptor`. The cache is emptied, so an object
@@ -450,7 +486,7 @@ const CACHE_ENTRY_OVERHEAD: u64 = 64;
 /// Bytes the allocator really holds for a heap allocation of `n` bytes. This is glibc's
 /// malloc on 64-bit Linux, where the judge runs: an 8-byte header, rounded up to 16, at least
 /// 32 bytes. A 1-byte name costs 32, not 1 (specs/core/memory-budget.md, #109).
-fn alloc_bytes(n: u64) -> u64 {
+pub(crate) fn alloc_bytes(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -460,7 +496,7 @@ fn alloc_bytes(n: u64) -> u64 {
 /// Bytes a cached object keeps alive: the entry overhead, the `Arc` allocation holding the
 /// root `Object` and its two counters, and every heap allocation below it, by capacity, as
 /// allocator chunks.
-fn retained_cost(o: &Object) -> u64 {
+pub(crate) fn retained_cost(o: &Object) -> u64 {
     let arc = size_u64(size_of::<Object>()).saturating_add(16);
     CACHE_ENTRY_OVERHEAD
         .saturating_add(alloc_bytes(arc))
@@ -490,7 +526,7 @@ fn heap_bytes(o: &Object) -> u64 {
     }
 }
 
-fn size_u64(n: usize) -> u64 {
+pub(crate) fn size_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
