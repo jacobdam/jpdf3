@@ -270,6 +270,8 @@ fn case(id: &'static str, status: &'static str) -> CaseResult {
         ms: None,
         report: None,
         baseline: None,
+        footprint: None,
+        footprint_baseline: None,
         stderr: None,
     }
 }

@@ -203,7 +203,7 @@ impl Steps for Real {
 }
 
 /// The limits step's outcome from the harness's result (specs/tooling/limits.md item 8).
-fn limits_outcome(r: Result<bool, String>) -> Outcome {
+pub(crate) fn limits_outcome(r: Result<bool, String>) -> Outcome {
     match r {
         Ok(true) => Outcome::Ok,
         Ok(false) => Outcome::Finding,

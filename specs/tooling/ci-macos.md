@@ -7,8 +7,9 @@ Status: implemented
 
 ## Behavior
 `cargo xtask ci macos --out DIR` (ops/judge/CONTRACT.md §2) runs the macOS app's checks
-(specs/ui-macos/app-skeleton.md Behavior 5) and the macOS entries of the protected-tests
-manifest (ADR 0014 task 4, #426). Since #426 the order is decided by one driver,
+(specs/ui-macos/app-skeleton.md Behavior 5), the macOS entries of the protected-tests
+manifest (ADR 0014 task 4, #426) and the limits harness with the macOS footprint (ADR 0017 §4,
+task 9, #518). Since #426 the order is decided by one driver,
 `ci_macos::drive` in `xtask/src/ci_macos.rs`, which records each step's result as a
 `steps::Outcome` under its name; the exit code is `steps::exit_code` of that log
 (docs/PRINCIPLES.md P4, ADR 0013). The steps, and why the order is fixed:
@@ -34,11 +35,24 @@ manifest (ADR 0014 task 4, #426). Since #426 the order is decided by one driver,
    task 4): the runner's manifest checks for every entry, and the entries listed for `macos`
    run against their targets on the checked-out tree (`protected_tests::run_for` with
    `Platform::Macos`). It runs the macOS entries whatever the host, as `ci linux` runs the
-   Linux ones. It needs nothing the app's steps write and runs whatever failed before them, so
-   it comes last ("after the app tests", ADR 0014 task 4).
+   Linux ones. It needs nothing the app's steps write and runs whatever failed before them
+   ("after the app tests", ADR 0014 task 4).
+6. `limits`: `cargo xtask limits` at `--mib 64` into `DIR/limits` (specs/tooling/limits.md,
+   `limits::run_at`), against the `macos` entry of `ops/metrics/limits-peaks.json`: on a macOS
+   host each run goes through `/usr/bin/time -l`, its footprint is checked against the
+   2 GiB − 64 MiB ceiling and its baseline, and `re-resolve` (#165) runs (limits.md items 4 to
+   6). It is `Finding` when a case fails (exit 4) and `Failed` on a tool failure, as `ci
+   linux`'s step 7 (`ci_linux::limits_outcome`). It needs nothing the earlier steps write and
+   runs whatever failed before, so it comes last (about 13 s on the Mac mini, writing the
+   files included, plus the release build of `jpdf-cli`). Like the rest of `ci macos` it
+   runs on pushes to main, nightly and `workflow_dispatch`, not on pull requests, so a
+   macOS-only regression is found after its merge (ADR 0017 §4). On a Linux host it runs the
+   Linux rules against the `linux` entry, as `ci linux` does.
 
 Each step's `Failed` reason prints on stderr as `xtask: macos: <reason>` when the step ends
-(`Log::printing`), and a run whose every step is `Ok` ends with `xtask: macos: ok`. The app's
+(`Log::printing`), and a run whose every step is `Ok` ends with `xtask: macos: ok`. The limits
+step prints the harness's lines (`xtask: limits: <case>: <status> (…, footprint F, baseline
+B)` and its summary); a tool failure prints as `xtask: macos: limits: <reason>`. The app's
 own lines (`xtask: Xcode …`, the step headers, `xtask: macos: jpdf.app: hardened runtime, …`,
 `xtask: wrote DIR/e2e.json (N macos test ids)`) are unchanged. `protected-tests` prints the
 runner's lines (`xtask: protected-tests: <entry>: ok`, `… not run (not listed for macos)`, or
@@ -62,13 +76,15 @@ Not applicable.
 
 ## Errors
 Every step's failure is `Failed` (exit 1; `protected-tests failed` for the protected-tests
-step, whose runner exit code is anything but 0); no step of `ci macos` is an infrastructure
-failure (75) or a finding (4). A failed step doesn't stop the later ones, except `prepare`,
+step, whose runner exit code is anything but 0), except a failed limits case, which is a
+finding (exit 4, unless another step failed: then 1). No step of `ci macos` is an
+infrastructure failure (75). Before #518 no step was a finding. A failed step doesn't stop the later ones, except `prepare`,
 which stops `xcuitest` and `release` only. The app's errors are app-skeleton's (Errors).
 
 ## Limits
 No new limit. The app's steps keep theirs (app-skeleton Limits: the 16 MiB tool-output cap,
-boundary-tested in `xtask/src/macos.rs`). The driver runs at most five steps, no loop (the
+boundary-tested in `xtask/src/macos.rs`); the limits step keeps the harness's
+(specs/tooling/limits.md Limits). The driver runs at most six steps, no loop (the
 protected-tests runner loops over the manifest's entries, within its own limits,
 specs/tooling/protected-tests.md).
 
@@ -82,7 +98,9 @@ runner opens no target for writing). Self-check:
 - What broken implementation still passes? A driver that skips a step after a failure (other
   than the two `prepare` stops), runs `xcuitest` or `release` after a failed `prepare`, or
   swaps two steps fails the recording-fake tests (the full order with every step `Ok`, and
-  each step failing alone, five runs). A `grade` that repeats an earlier step's error, drops
+  each step failing alone, six runs). One that drops the limits step's finding or ranks it over
+  a failure fails `a_limits_finding_exits_4_unless_a_step_failed`; a real limits adapter that
+  maps a tool failure to `Ok` fails the real driver test (a repository without jpdf-cli). A `grade` that repeats an earlier step's error, drops
   an unknown ID or the first non-pass, or reports nothing for an empty run fails its table
   test. A protected-tests adapter that runs the Linux entries fails its adapter test on any
   host (the fixture's Linux-only script exits 1); one that runs the host's entries fails it
@@ -95,11 +113,12 @@ runner opens no target for writing). Self-check:
   wiring is reviewer vigilance (P4, "Enforced by"), and the PR's hosted runs show it once.
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order, except
   `xcuitest` and `release` after a failed `prepare`"; it has the should-run cases above and
-  the near miss (`prepare` failing alone runs `e2e-json` and `protected-tests`).
+  the near miss (`prepare` failing alone runs `e2e-json`, `protected-tests` and `limits`). The
+  limits rules are the harness's (specs/tooling/limits.md Security).
 - What the tests can't see: the app's real checks (app-skeleton Tests and the XCUITest
   suite), and that the hosted `macos-15` runner finds every macOS entry's tools (`bash`,
-  `git`, `jq`, `perl`, `ps`, a `python3.11` or later): shown by the PR's dispatched run, not a
-  test.
+  `git`, `jq`, `perl`, `ps`, a `python3.11` or later), and the limits step's footprints there
+  against the Mac mini's baseline: shown by the PR's dispatched run, not a test.
 
 ## Accessibility
 Not applicable (a command-line tool).
@@ -111,16 +130,18 @@ unlocked console). The driver has no platform code.
 
 ## Performance
 The app's steps as before; the protected-tests step adds the macOS entries' scripts, about
-2.5 minutes on the Mac mini (specs/tooling/protected-tests.md Performance).
+2.5 minutes on the Mac mini (specs/tooling/protected-tests.md Performance); the limits step
+the release build of `jpdf-cli` and about 13 s of cases on the Mac mini.
 
 ## Tests
 `xtask/src/ci_macos/tests.rs`: the order with every step `Ok` (exit 0); each step failing
-alone: a failed `prepare` runs `e2e-json` and `protected-tests` only, any other runs all five
-in order, each exit 1; `grade`'s table (a clean run, earlier errors not repeated, an unknown
+alone: a failed `prepare` runs `e2e-json`, `protected-tests` and `limits` only, any other runs
+all six in order, each exit 1; a limits finding alone exits 4, and 1 with a failed
+`protected-tests` or `prepare`; `grade`'s table (a clean run, earlier errors not repeated, an unknown
 ID with and without an earlier error, unreadable journeys, no ID, a skip); the xcuitest and
 protected-tests mappings; the real driver and adapter with stale output that can't be
 removed and then an unresolvable root (both write empty `e2e.json`, exit 1, the app steps
-not run); the real e2e-json adapter (the harness ID and a fixture journey's ID pass, a
+not run, the real limits step `Failed` for the missing jpdf-cli); the real e2e-json adapter (the harness ID and a fixture journey's ID pass, a
 Release failure downgrades them, unreadable journeys fail the step, the recorded results are
 taken, an unwritable `e2e.json` fails first); and the real
 protected-tests adapter in a fixture repo (a macOS-only entry that writes a marker and a
