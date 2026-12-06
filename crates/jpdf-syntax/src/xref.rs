@@ -467,10 +467,12 @@ impl<'a> XrefDocument<'a> {
     /// §7.3.8.2). Only an integer is usable. The object's value is parsed without looking for
     /// a stream body after it, so reading a length never reads another stream, and a length
     /// that is the stream itself, or a stream whose length leads back to it, can't recurse
-    /// (specs/core/streams.md). An integer is recorded and cached as `resolve` does; any other
-    /// value is neither (it may be a stream's dictionary, whose full resolve comes later). A
+    /// (specs/core/streams.md item 6). The value goes through the handler, as every parsed
+    /// object does (ADR 0022 point 7), and is neither recorded nor cached: the stream's resolve
+    /// may still fail, and a failed resolve leaves no span and no cache entry
+    /// (specs/core/syntax-memory.md item 5); a later resolve of `l` parses it again. A
     /// `Malformed` object is unusable, so the stream's length is recovered, and what its read
-    /// noted is taken back; a limit is final.
+    /// noted is taken back; a limit, and any other handler error, is final.
     fn indirect_length(&self, l: ObjRef, stream: ObjRef) -> Result<stream::Length, SyntaxError> {
         let unusable = Ok(stream::Length::Unusable);
         if l == stream {
@@ -487,15 +489,15 @@ impl<'a> XrefDocument<'a> {
         let noted = self.budget.noted();
         let read = self.check_no_overlap(offset, None).and_then(|()| {
             let mut p = self.open_object(l, offset)?;
-            let value = p.parse_object()?;
-            let end = p.lexer.pos();
-            self.check_no_overlap(offset, Some(end))?;
-            Ok((value, end))
+            let mut value = p.parse_object()?;
+            self.check_no_overlap(offset, Some(p.lexer.pos()))?;
+            if let Some(decryptor) = &self.decryptor {
+                decryptor.decrypt_object(l, &mut value)?;
+            }
+            Ok(value)
         });
         let length = match read {
-            Ok((Object::Integer(n), end)) => mem::arc(Object::Integer(n))
-                .and_then(|value| self.finish(l, offset, end, &value))
-                .map(|()| stream::Length::Value(n)),
+            Ok(Object::Integer(n)) => Ok(stream::Length::Value(n)),
             Ok(_) => Ok(stream::Length::Unusable),
             Err(e) => Err(e),
         };

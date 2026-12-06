@@ -189,9 +189,10 @@ fn an_unusable_length_is_recovered_by_searching_for_endstream() {
     assert_eq!(bytes, [DATA, b"\n"].concat());
 }
 
-/// An indirect `/Length` (§7.3.8.2) that is an integer is used, and its object is cached like
-/// any resolved object. One that isn't an integer (a dictionary, a string, a stream, a
-/// reference, a malformed object) is unusable, so the length is recovered.
+/// An indirect `/Length` (§7.3.8.2) that is an integer is used; its object is not cached by
+/// the stream's resolve (#796 R1.1), so resolving it later parses it. One that isn't an
+/// integer (a dictionary, a string, a stream, a reference, a malformed object) is unusable, so
+/// the length is recovered.
 #[test]
 fn an_indirect_length_is_used_when_it_is_an_integer() {
     let mut data = b"endstream ".to_vec();
@@ -208,7 +209,10 @@ fn an_indirect_length_is_used_when_it_is_an_integer() {
     let before = doc.read_state();
     let length = doc.resolve(obj(2)).expect("resolves");
     assert_eq!(*length, Object::Integer(i64::try_from(data.len()).unwrap()));
-    assert_eq!(doc.read_state(), before, "the length object was cached");
+    assert!(
+        doc.read_state().0 > before.0,
+        "the length object was parsed again"
+    );
 
     // A cached length is used too: resolve the length first, then the stream.
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
@@ -551,4 +555,45 @@ fn a_vertical_tab_needs_a_space_before_it() {
         assert_eq!(p.lexer.skip_stream_eol(), Ok(found), "{data:?}");
         assert_eq!(p.lexer.pos(), pos, "{data:?}");
     }
+}
+
+/// #796 R1.1: a stream whose resolve fails after its indirect length was read leaves nothing of
+/// the length behind (no cache entry, no retained bytes), and the length object's own resolve
+/// then reports the tolerance it applies (`OffsetBeforeToken`: its offset is one space before
+/// its header), whatever the order.
+#[test]
+fn a_failed_stream_leaves_its_length_object_unread() {
+    let mut f = file(&[b"<< /Length 2 0 R >>\nstream\nabcdefghij", b"5"]);
+    // Move object 2's entry one byte back, onto the LF before its header.
+    let header = f.windows(8).position(|w| w == b"2 0 obj\n").expect("obj 2");
+    let entry = format!("{header:010} 00000 n");
+    let earlier = format!("{:010} 00000 n", header.saturating_sub(1));
+    let at = f
+        .windows(entry.len())
+        .position(|w| w == entry.as_bytes())
+        .expect("entry");
+    f.splice(at..at.saturating_add(entry.len()), earlier.bytes());
+    let alone = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    assert!(alone.resolve(obj(2)).is_ok());
+    let want = alone.recovery();
+    assert!(
+        want.tolerances()
+            .contains(crate::Tolerance::OffsetBeforeToken)
+    );
+    let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+    assert!(matches!(
+        doc.resolve(obj(1)),
+        Err(SyntaxError::Malformed {
+            what: "stream without endstream",
+            ..
+        })
+    ));
+    assert_eq!(doc.retained_bytes(), 0);
+    assert!(
+        !doc.recovery()
+            .tolerances()
+            .contains(crate::Tolerance::OffsetBeforeToken)
+    );
+    assert_eq!(*doc.resolve(obj(2)).expect("resolves"), Object::Integer(5));
+    assert_eq!(doc.recovery(), want);
 }

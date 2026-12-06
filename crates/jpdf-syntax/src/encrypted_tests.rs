@@ -607,3 +607,39 @@ fn an_attached_handler_sees_every_parsed_object() {
     assert_eq!(*doc.resolve(obj(9)).expect("null"), Object::Null);
     assert_eq!(seen.lock().expect("not poisoned").len(), 2);
 }
+
+/// #796 R1.2: a stream's indirect `/Length` is a parsed object too, so the handler sees it
+/// (after the stream's own dictionary is parsed, before the stream is), and a handler error
+/// there fails the stream's resolve.
+#[test]
+fn the_handler_sees_a_streams_indirect_length() {
+    let mut objects = OBJECTS;
+    objects[2] = "<< /Length 8 0 R >>\nstream\nabc\nendstream";
+    let mut objects = objects.to_vec();
+    objects.push("3");
+    let (data, _) = file(
+        &objects,
+        &[&format!("/Size 9 /Root 1 0 R {ID} /Encrypt 4 0 R")],
+    );
+    for fail in [false, true] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let doc = encrypted(&data);
+        let handler = Stars {
+            exempt: doc.exempt().collect(),
+            seen: Arc::clone(&seen),
+            fail,
+        };
+        let doc = doc.attach(Box::new(handler));
+        let got = doc
+            .resolve(obj(3))
+            .map(|o| o.as_stream().map(|s| s.data.len()));
+        if fail {
+            assert_eq!(got, Err(SyntaxError::LimitExceeded("test")));
+            assert_eq!(*seen.lock().expect("not poisoned"), [obj(8)]);
+            assert_eq!(doc.retained_bytes(), 0);
+        } else {
+            assert_eq!(got, Ok(Some(3)));
+            assert_eq!(*seen.lock().expect("not poisoned"), [obj(8), obj(3)]);
+        }
+    }
+}

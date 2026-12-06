@@ -294,15 +294,21 @@ fn every_site() -> (Vec<u8>, u32) {
     data.extend(b"trailer\n<< /Size 2 /Root 1 0 R /Junk [1 2 3] >>\n");
     let obj2 = data.len();
     data.extend(b"2 0 obj\n[<< /A true /B null >> [false] 1 0 R (x)]\nendobj\n");
+    // Object 5 is a stream whose length is object 6 (#796: the `Box`, the length's read).
+    let obj5 = data.len();
+    data.extend(b"5 0 obj\n<< /Length 6 0 R >>\nstream\nabc\nendstream\nendobj\n");
+    let obj6 = data.len();
+    data.extend(b"6 0 obj\n3\nendobj\n");
     let xref2 = data.len();
-    data.extend(b"xref\n0 1\n0000000000 65535 f\r\n2 3\n");
+    data.extend(b"xref\n0 1\n0000000000 65535 f\r\n2 5\n");
     data.extend(format!("{obj2:010} 00000 n\r\n").as_bytes());
     // Object 3 is free; object 4 has generation 7, so `4 0 R` is null.
     data.extend(b"0000000000 00001 f\r\n0000000009 00007 n\r\n");
+    data.extend(format!("{obj5:010} 00000 n\r\n{obj6:010} 00000 n\r\n").as_bytes());
     data.extend(
-        format!("trailer\n<< /Size 5 /Prev {xref1} >>\nstartxref\n{xref2}\n%%EOF\n").as_bytes(),
+        format!("trailer\n<< /Size 7 /Prev {xref1} >>\nstartxref\n{xref2}\n%%EOF\n").as_bytes(),
     );
-    (data, 5)
+    (data, 7)
 }
 
 /// A refusal of any one gauge read, from the first to the last, with every other read passing,
@@ -741,8 +747,8 @@ fn the_encrypted_open_propagates_a_refusal() {
 
 /// The gauge reads the encrypted open adds to the plain open of the same file, as measured:
 /// for the indirect dictionary its resolve (the lexing budget's checks, the token after the
-/// value that tells a stream, the `Arc`, the span and the cache entry) and the exempt set; for the direct one its `Arc`
-/// and the exempt set (a checkpoint and an insert per reference). Removing the direct `Arc`'s
-/// charge or the walk's checkpoint changes them.
+/// value that tells a stream, the `Arc`, the span and the cache entry) and the exempt set; for
+/// the direct one its `Arc` and the exempt set (a checkpoint and an insert per reference).
+/// Removing the direct `Arc`'s charge or the walk's checkpoint changes them.
 const EXTRA_INDIRECT: usize = 139;
 const EXTRA_DIRECT: usize = 6;

@@ -50,9 +50,14 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    overlap checked) **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own
    length names the first, can't recurse: each is a dictionary, not an integer, so it is
-   unusable. A reference to the stream itself is answered without parsing anything. An integer
-   value is recorded (its span) and cached exactly as `resolve` would; any other value is
-   neither (it may be a stream's dictionary, whose full resolve comes later). A free, missing or
+   unusable. A reference to the stream itself is answered without parsing anything. In an
+   encrypted document the value goes through the handler (`Decryptor::decrypt_object`, ADR
+   0022 point 7) as any parsed object does, and a handler error other than `Malformed` fails
+   the stream's resolve. The value is neither recorded (its span) nor cached, an integer
+   included: the stream's resolve may still fail, and a failed resolve leaves no span and no
+   cache entry (specs/core/syntax-memory.md item 5); what the read noted (`OffsetBeforeToken`)
+   is taken back with the stream's notes if it fails, and when the value is unusable. A later
+   resolve of the length object parses it again. A free, missing or
    generation-mismatched reference (null, §7.3.10), a value that is not an integer (a real, a
    string, a reference, a dictionary), and a `Malformed` object (a header that doesn't match,
    an overlap) are unusable. A `LimitExceeded` error while reading it is returned for the
@@ -102,9 +107,10 @@ by an end-of-line marker after `stream` (after spaces), the end by `endstream`, 
 after a usable `/Length` or, when the length is unusable, the first one after the start
 (item 7); a tab or form feed, or a VT after a space, before the data counts as the start's
 mark where both engines read it so (item 4). A shape that lacks either mark (one of item 4's
-refused starts, or no `endstream` after the data) is `Malformed`: for each one tested, the engines read it differently (the
-table's rows), so there is no consensus to follow (CONSTITUTION 17), and refusing reads
-nothing wrong. Where the engines differ on a marked shape, we take the
+refused starts, or no `endstream` after the data) is `Malformed`: for each one tested, the
+engines read it differently (the table's rows), so there is no consensus to follow
+(CONSTITUTION 17), and refusing reads nothing wrong. Where the engines differ on a marked
+shape, we take the
 reading that keeps to those marks:
 - In the recovered rows, qpdf stops at the same `endstream` we do and keeps the end-of-line
   marker before it; we remove the marker, as §7.3.8.1 says (it is not data) and as mutool does
@@ -178,8 +184,8 @@ No new `Limits` field (ADR 0021 point 4: the search is charged to the one lexing
   full; the per-document budget bounds the total (a hostile file ends with `LimitExceeded`,
   never a hang).
 - **Length lookups.** Each stream parses at most one other object for its length, without
-  that object's body. A length object that is not an integer is not cached, so many streams
-  naming one large dictionary re-parse it, each charged to the lexing budget (as any uncached
+  that object's body. A length object is never cached by that read, so many streams naming
+  one large object re-parse it, each charged to the lexing budget (as any uncached
   resolve is, specs/core/resolve-cache.md).
 - **Retained bytes** (`max_retained_bytes_per_document`): a cached stream costs its box
   (`size_of::<Stream>()` = 40 bytes, a 48-byte chunk) and its dictionary's buffers; the data is
@@ -216,7 +222,8 @@ Self-check:
 - After a trusted length, `endstream` may have `endobj` glued to it (the data, which holds the
   bytes `endstream`, is kept whole), and item 4 refuses a missing marker:
   `a_length_followed_by_endstream_is_trusted`, `data_starts_after_each_end_of_line_marker`.
-  The look-ahead's bound and the self-reference's zero parse are pinned by charge: `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
+  The look-ahead's bound and the self-reference's zero parse are pinned by charge:
+  `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
   `a_length_naming_its_own_stream_parses_nothing`,
   `a_missing_marker_is_found_before_the_length_is_read`,
   `spaces_after_the_stream_keyword_are_charged`.
@@ -249,10 +256,14 @@ skipped). A recovered one costs one pass over its data. Measured by the budget t
 `stream_data_out_of_range_is_empty`, `the_stream_look_ahead_reads_a_bounded_part_of_the_next_token`,
 `a_length_naming_its_own_stream_parses_nothing`,
 `a_missing_marker_is_found_before_the_length_is_read`,
-`spaces_after_the_stream_keyword_are_charged`, `a_vertical_tab_needs_a_space_before_it` (the VT
+`spaces_after_the_stream_keyword_are_charged`, `a_failed_stream_leaves_its_length_object_unread`,
+`a_tab_then_nul_starts_the_data_at_the_nul`, `a_vertical_tab_needs_a_space_before_it` (the VT
 guard on the lexer: through `resolve` a VT right after `stream` continues the keyword).
 `crates/jpdf-syntax/tests/stream_start.rs`: `the_data_starts_where_both_engines_start_it`
-(the engine table). `crates/jpdf-syntax/src/stream.rs`:
+(the engine table). `crates/jpdf-syntax/src/encrypted_tests.rs`:
+`the_handler_sees_a_streams_indirect_length`. `crates/jpdf-syntax/src/mem_tests.rs`:
+`a_refusal_at_any_check_is_the_memory_limit` (its fixture has a stream with an indirect length:
+the `Box` and the length's read). `crates/jpdf-syntax/src/stream.rs`:
 `strip_eol_removes_one_marker_inside_the_data_only`. `crates/jpdf-syntax/src/xref.rs`:
 `retained_cost_counts_every_allocation` (the stream case). Fuzz: `syntax_resolve`
 (specs/tooling/fuzz.md).
