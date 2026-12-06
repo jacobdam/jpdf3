@@ -8,6 +8,8 @@ whose final check reports anything, or whose post-cap diff is too large for one,
 Design: technical session; the owner decides only once the design step is spent).
 Point 5's deferral reads with ADR 0009's 2026-12-05 amendment (owner ruling on #843): in the
 light lane a deferrable security minor is dropped, not deferred.
+Amended 2026-12-06 (owner, interactive session, after PR #870 spent rounds on majors in a probe
+script and test comments): point 1 adds the audience cap.
 
 ## Context
 TICK §4 step 5 asked for a fresh re-review whenever a round found a blocker or major, with no
@@ -52,6 +54,12 @@ Root causes (5 whys, short):
      an estimate, a bypass of best-effort or heuristic tooling, a test that could be stronger, a
      pre-existing problem the PR doesn't cause;
    - nit: wording and style.
+
+   **Audience caps the grade** (2026-12-06 amendment): a defect only the team meets, in a
+   dev-only script or tool (an engine probe, a fixture generator, an xtask helper) or in a test's
+   comment or doc, is at most minor; a wrong test comment is a nit. It keeps the full grade only
+   when it makes committed evidence wrong (a table that doesn't match what the engines print) or
+   lets a broken implementation pass a test, and then it is graded as that.
 2. **Round 1 is a full review; rounds 2 and later are delta reviews.** The brief adds a
    ledger (every earlier finding with its triage line) and the fix diff since the last reviewed
    commit. The delta reviewer checks that each fix works, that the fixes added no blocker or

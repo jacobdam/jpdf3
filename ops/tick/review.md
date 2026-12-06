@@ -63,6 +63,12 @@ whose behavior it changes):
   pre-existing problem the PR doesn't cause;
 - **nit:** wording, style.
 
+**Audience caps the grade** (ADR 0010 point 1): a defect only the team meets, in a dev-only
+script or tool (an engine probe, a fixture generator, an xtask helper) or in a test's comment or
+doc, is at most minor; a wrong test comment is a nit. It keeps the full grade only when it makes
+committed evidence wrong (a table that doesn't match what the engines print) or lets a broken
+implementation pass a test, and then it is graded as that.
+
 **Round 1 is a full review; rounds 2 and later are delta reviews.** Tell a delta reviewer to check
 that each fix in the ledger works, that the fix diff adds no blocker or major, and whether each
 dispute or regrade holds. On lines the fix diff doesn't touch, it reports blockers only.
