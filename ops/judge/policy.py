@@ -75,6 +75,13 @@ BINDING_ABI = {"bindings/jpdf-ffi": "bindings/jpdf-ffi/src/abi.rs",
                "bindings/jpdf-wasm": "bindings/jpdf-wasm/src/abi.rs"}
 ABI_MAX_LINES = 150
 ABI_LIB_CODE = [ALLOC_DENY, "mod abi;", "mod safe;"]
+# A macro abi.rs calls could be defined in a file the owner doesn't sign (safe.rs) and expand
+# to code no scan reads (R2.2 of PR #961), so abi.rs calls only these, unqualified: lib.rs has
+# no #[macro_use] and mounts safe.rs after abi.rs, so the bare names resolve to std's.
+ABI_MACROS = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne",
+              "matches", "cfg"}
+_ABI_MACRO_CALL = re.compile(rf"(::{_ALLOC_WS})?\b([A-Za-z_]\w*){_ALLOC_WS}!{_ALLOC_WS}[(\[{{]")
+_RUST_KEYWORDS = {"return", "if", "while", "match", "in", "else", "let", "break", "yield", "move", "mut"}
 _ABI_BAD = re.compile(rf"\b(?:global_|naked_)?asm\b|\blink_section\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}link\b"
                       rf"|\binclude(?:_str|_bytes)?\b|#{_ALLOC_WS}!?{_ALLOC_WS}\[{_ALLOC_WS}path\b"
                       rf"|\bmacro_rules\b|\bmod\b|\bextern{_ALLOC_WS}crate\b"
@@ -329,9 +336,12 @@ def check_packages(root: Path, wlints: dict, r: Report):
                 r.add(f"{rel}: {what} lints must equal the workspace lints except rust.unsafe_code = \"deny\"")
             targets = [t.get("lib", {}), *(x for k in ("bin", "test", "example", "bench") for x in t.get(k, []))]
             lib = t.get("lib", {})
-            kinds = lib.get("crate-type", []) if isinstance(lib, dict) else []
-            if "build" in t["package"] or (pdir / "build.rs").exists() or "proc-macro" in t.get("lib", {}) \
-                    or not isinstance(kinds, list) or "proc-macro" in kinds \
+            lib = lib if isinstance(lib, dict) else {}
+            # Cargo reads `crate_type` and `proc_macro` too, in editions before 2024 (R2.1).
+            kinds = [lib.get(k, []) for k in ("crate-type", "crate_type")]
+            if "build" in t["package"] or (pdir / "build.rs").exists() \
+                    or any(k in lib for k in ("proc-macro", "proc_macro")) \
+                    or any(not isinstance(k, list) or "proc-macro" in k for k in kinds) \
                     or any(not isinstance(x, dict) or "path" in x for x in targets):
                 r.add(f"{rel}: {what} has no build script, no proc-macro and no target `path`")
         elif lints != {"workspace": True}:
@@ -443,6 +453,13 @@ def check_abi_unsafe(rel: str, src: str, r: Report) -> None:
         for m in _ABI_BAD.finditer(code):
             i = code.count("\n", 0, m.start()) + 1
             msgs.append(f"{rel}:{i}: `{' '.join(m.group(0).split())}` is not allowed in a binding's ABI file")
+        for m in _ABI_MACRO_CALL.finditer(code):
+            if m.group(2) in _RUST_KEYWORDS:
+                continue  # `return !(x)` is a negation, not a call
+            if m.group(1) or m.group(2) not in ABI_MACROS:
+                i = code.count("\n", 0, m.start()) + 1
+                msgs.append(f"{rel}:{i}: the macro call `{' '.join(m.group(0).split())}` is not one of the "
+                            f"unqualified std macros a binding's ABI file may call")
         most = max(most, sum(1 for line in code.split("\n") if line.strip()))
     if most > ABI_MAX_LINES:
         msgs.append(f"{rel}: {most} lines of code, over the bindings exception's {ABI_MAX_LINES}")

@@ -206,10 +206,17 @@ def main() -> int:
                       got == [], got)
             # The entry point prints nothing at all when the list is empty (R1.2): CI's mapfile
             # would turn an empty line into an empty argument.
+            # A stub `cargo` that fails as `cargo metadata` does outside a workspace, so the case
+            # needs no real cargo (the manifest declares Python only).
             empty = tmp / "no-workspace"
+            stub = tmp / "stub-bin"
             empty.mkdir()
+            stub.mkdir()
+            (stub / "cargo").write_text("#!/bin/sh\necho 'error: could not find Cargo.toml' >&2\nexit 101\n")
+            (stub / "cargo").chmod(0o755)
             out = subprocess.run([sys.executable, "-I", str(tmp / "judge/policy.py"), "--root", str(empty),
-                                  "--deny-args"], capture_output=True, text=True)
+                                  "--deny-args"], capture_output=True, text=True,
+                                 env={**os.environ, "PATH": str(stub)})
             check("--deny-args prints nothing when the graph can't be read (R1.2)",
                   out.returncode == 0 and out.stdout == "", (out.returncode, out.stdout, out.stderr[-300:]))
         else:

@@ -1005,22 +1005,44 @@ const SHIPPED_TOOLS: [&str; 1] = ["tools/jpdf-cli"];
 /// [`SHIPPED_TOOLS`] directory. Every other member is product, `apps/` included (#951).
 const TOOLING_DIRS: [&str; 2] = ["tools", "xtask"];
 
+/// The path of the package a `cargo tree --prefix none` line names, relative to `root` (`""`
+/// for `root` itself), or `None` when the line names no package under `root` (a registry
+/// package, or a path under a sibling such as `/rx` for `/r`).
+fn rel_path<'a>(line: &'a str, root: &str) -> Option<&'a str> {
+    line.split_once(&format!("({root}"))
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(path, _)| path)
+        .and_then(|path| path.strip_prefix('/').or(path.is_empty().then_some("")))
+}
+
+/// The workspace members of `cargo tree --workspace --depth 0 --prefix none` output: their
+/// paths relative to `root`.
+fn workspace_members(listing: &str, root: &Path) -> std::collections::BTreeSet<String> {
+    let root = root.display().to_string();
+    listing
+        .lines()
+        .filter_map(|line| rel_path(line, &root))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package
-/// in the shipped set: a workspace package of `root` (printed with its path as `(<dir>)`) that
+/// in the shipped set: a workspace member (one of `members`, paths relative to `root`) that
 /// is under a [`SHIPPED_TOOLS`] directory or not under a [`TOOLING_DIRS`] one, as the judge
 /// classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2` is
-/// not `tools/jpdf-cli`). A line without a path under `root` (a registry package) is not one.
-fn shipped_dependents<'a>(tree: &'a str, root: &Path) -> Vec<&'a str> {
+/// not `tools/jpdf-cli`). Any other package is not classified: a registry package, or a path
+/// package outside the workspace (a shipped member that reaches Arlington through it is printed
+/// on its own line).
+fn shipped_dependents<'a>(
+    tree: &'a str,
+    root: &Path,
+    members: &std::collections::BTreeSet<String>,
+) -> Vec<&'a str> {
     let root = root.display().to_string();
     let under = |rel: &str, d: &str| rel == d || rel.starts_with(&format!("{d}/"));
     tree.lines()
         .filter(|line| {
-            let Some(rel) = line
-                .split_once(&format!("({root}"))
-                .and_then(|(_, rest)| rest.split_once(')'))
-                .map(|(path, _)| path)
-                .and_then(|path| path.strip_prefix('/').or(path.is_empty().then_some("")))
-            else {
+            let Some(rel) = rel_path(line, &root).filter(|rel| members.contains(*rel)) else {
                 return false;
             };
             SHIPPED_TOOLS.iter().any(|d| under(rel, d))
@@ -1065,7 +1087,28 @@ fn no_shipped_crate_uses_the_arlington_data() {
         tree.contains(&format!("({})", root.join("xtask").display())),
         "{tree}"
     );
-    let found = shipped_dependents(&tree, &root);
+    let listing = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--workspace",
+            "--depth",
+            "0",
+            "--locked",
+            "--offline",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let members = workspace_members(&String::from_utf8(listing.stdout).unwrap(), &root);
+    // Positive control: the members include a shipped one and a tooling one.
+    assert!(
+        members.contains("tools/jpdf-cli") && members.contains("xtask"),
+        "{members:?}"
+    );
+    let found = shipped_dependents(&tree, &root, &members);
     assert!(
         found.is_empty(),
         "shipped package depends on jpdf-arlington: {found:#?}"
@@ -1107,9 +1150,28 @@ fn shipped_dependents_names_the_shipped_set() {
                 top v0.0.0 (/r)\n\
                 xtask-helper v0.0.0 (/r/xtask/helper) (*)\n\
                 rooted v0.0.0 (/rx/crates/a)\n\
-                regdep v1.0.0\n";
+                regdep v1.0.0\n\
+                helper v0.0.0 (/r/fuzz/helper)\n";
+    // The members as `cargo tree --workspace --depth 0` lists them; `fuzz/helper` is a path
+    // package outside the workspace (S2.4), so it isn't classified.
+    let listing = "jpdf-arlington v0.0.0 (/r/tools/arlington)\n\n\
+                   xtask v0.0.0 (/r/xtask)\n\n\
+                   jpdf-corpus v0.0.0 (/r/tools/corpus)\n\
+                   jpdf-cli2 v0.0.0 (/r/tools/jpdf-cli2)\n\
+                   jpdf-cli v0.0.0 (/r/tools/jpdf-cli)\n\
+                   sub v0.0.0 (/r/tools/jpdf-cli/sub)\n\
+                   jpdf-engine v0.0.0 (/r/crates/jpdf-engine)\n\
+                   jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)\n\
+                   jpdf-maccore v0.0.0 (/r/apps/macos/core)\n\
+                   top v0.0.0 (/r)\n\
+                   xtask-helper v0.0.0 (/r/xtask/helper)\n";
+    let members = workspace_members(listing, root);
+    assert!(
+        !members.contains("fuzz/helper") && members.contains(""),
+        "{members:?}"
+    );
     assert_eq!(
-        shipped_dependents(tree, root),
+        shipped_dependents(tree, root, &members),
         [
             "jpdf-cli v0.0.0 (/r/tools/jpdf-cli)",
             "sub v0.0.0 (/r/tools/jpdf-cli/sub)",

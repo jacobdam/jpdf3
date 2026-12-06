@@ -169,7 +169,8 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       normal,build -i jpdf-arlington`), no package in the shipped set depends on
       `jpdf-arlington`, directly or transitively, on any target or feature. The shipped set is
       classified as the judge classifies workspace members (`ops/judge/policy.py`, CONSTITUTION
-      8): every workspace package except those under `tools/` or `xtask/` (the test's
+      8): every workspace member (from `cargo tree --workspace --depth 0`; a path package
+      outside the workspace isn't classified) except those under `tools/` or `xtask/` (the test's
       `TOOLING_DIRS`), with each tool that ships to users, today `tools/jpdf-cli` (the test's
       `SHIPPED_TOOLS`), back in it (#951, #952). So `crates/`, `bindings/`, `apps/` and the
       workspace root count; a directory matches at itself or below (`tools/jpdf-cli2` is not
