@@ -63,11 +63,22 @@ whose behavior it changes):
   pre-existing problem the PR doesn't cause;
 - **nit:** wording, style.
 
-**Audience caps the grade** (ADR 0010 point 1): a defect only the team meets, in a dev-only
-script or tool (an engine probe, a fixture generator, an xtask helper) or in a test's comment or
-doc, is at most minor; a wrong test comment is a nit. It keeps the full grade only when it makes
-committed evidence wrong (a table that doesn't match what the engines print) or lets a broken
-implementation pass a test, and then it is graded as that.
+**Audience caps the grade** (ADR 0010 point 1): a defect in a dev-only script (an engine probe,
+a fixture or corpus generator, a one-off measurement script) is at most minor, and a wrong
+comment or doc in a test or in such a script is a nit. Dev-only never covers what checks,
+gates, schedules or feeds the judge: any `cargo xtask` command, anything ops/judge/CONTRACT.md
+names, any tool a PRINCIPLES entry lists under "Enforced by:", CI, the guard or the driver.
+The cap never lowers:
+- a blocker (a CONSTITUTION violation or a security hole in such a script stays a blocker, and
+  ADR 0009 grades its security severity as before);
+- a defect that makes committed evidence wrong (a table that doesn't match what the engines
+  print): a false statement, major;
+- a defect that lets a broken implementation pass a test, or keeps a test, fuzz target or
+  fixture from reaching the path it claims to cover: graded as if the defect were in the product
+  code or claim it hides.
+
+Triage marks each capped finding `regraded minor (audience cap)` or `regraded nit (audience
+cap)`, so the retro can count them.
 
 **Round 1 is a full review; rounds 2 and later are delta reviews.** Tell a delta reviewer to check
 that each fix in the ledger works, that the fix diff adds no blocker or major, and whether each

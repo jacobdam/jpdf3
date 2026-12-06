@@ -9,7 +9,7 @@ Design: technical session; the owner decides only once the design step is spent)
 Point 5's deferral reads with ADR 0009's 2026-12-05 amendment (owner ruling on #843): in the
 light lane a deferrable security minor is dropped, not deferred.
 Amended 2026-12-06 (owner, interactive session, after PR #870 spent rounds on majors in a probe
-script and test comments): point 1 adds the audience cap.
+script and test comments; owner comment on PR #900): point 1 adds the audience cap.
 
 ## Context
 TICK §4 step 5 asked for a fresh re-review whenever a round found a blocker or major, with no
@@ -42,7 +42,7 @@ Root causes (5 whys, short):
 4. **No exit.** Nothing said what happens when findings keep coming, so the only exit was the
    owner.
 
-## Decision (applied in ops/TICK.md §2 rule c, §4, the §5 journal template and §7)
+## Decision (applied in ops/TICK.md §2 rule c and ops/tick/review.md, record.md and retro.md)
 1. **Severity rubric**, given to every reviewer in the brief and applied again by the author at
    triage. Blocker and major need a concrete failing input or scenario caused by the PR (in what
    it adds or changes, or in untouched code whose behavior it changes):
@@ -55,11 +55,22 @@ Root causes (5 whys, short):
      pre-existing problem the PR doesn't cause;
    - nit: wording and style.
 
-   **Audience caps the grade** (2026-12-06 amendment): a defect only the team meets, in a
-   dev-only script or tool (an engine probe, a fixture generator, an xtask helper) or in a test's
-   comment or doc, is at most minor; a wrong test comment is a nit. It keeps the full grade only
-   when it makes committed evidence wrong (a table that doesn't match what the engines print) or
-   lets a broken implementation pass a test, and then it is graded as that.
+   **Audience caps the grade** (2026-12-06 amendment): a defect in a dev-only script (an engine
+   probe, a fixture or corpus generator, a one-off measurement script) is at most minor, and a
+   wrong comment or doc in a test or in such a script is a nit. Dev-only never covers what checks,
+   gates, schedules or feeds the judge: any `cargo xtask` command, anything ops/judge/CONTRACT.md
+   names, any tool a PRINCIPLES entry lists under "Enforced by:", CI, the guard or the driver.
+   The cap never lowers:
+   - a blocker (a CONSTITUTION violation or a security hole in such a script stays a blocker,
+     and ADR 0009 grades its security severity as before);
+   - a defect that makes committed evidence wrong (a table that doesn't match what the engines
+     print): a false statement, major;
+   - a defect that lets a broken implementation pass a test, or keeps a test, fuzz target or
+     fixture from reaching the path it claims to cover: graded as if the defect were in the
+     product code or claim it hides.
+
+   Triage marks each capped finding `regraded minor (audience cap)` or `regraded nit (audience
+   cap)`, so the retro can count them (Success check).
 2. **Round 1 is a full review; rounds 2 and later are delta reviews.** The brief adds a
    ledger (every earlier finding with its triage line) and the fix diff since the last reviewed
    commit. The delta reviewer checks that each fix works, that the fixes added no blocker or
@@ -131,4 +142,5 @@ Root causes (5 whys, short):
   rubric needs tightening.
 - The retro re-reads every issue deferred from a review since the last retro and counts the ones
   that were real bugs that should have blocked their merge (target: 0). If any were, tighten the
-  rubric instead of raising the cap.
+  rubric instead of raising the cap. It also re-reads every finding triaged `(audience cap)`
+  (point 1) and every light-lane drop, which leave no issue, and counts them the same way.
