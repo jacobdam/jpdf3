@@ -218,11 +218,12 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   config (specs/tooling/arlington.md item 2).
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
-- **CONSTITUTION 8–11:** no third-party crate of its own: `std` plus the workspace's
-  `jpdf-arlington`, `jpdf-fsio`, `jpdf-traits` and `jpdf-backends`; inflate comes from
-  `miniz_oxide` only through the `jpdf_backends::MinizFlate` adapter of `jpdf_traits::Inflate`
-  (ADR 0016), and this tool writes no inflate of its own. `git` and `curl` are external
-  programs.
+- **CONSTITUTION 8–11:** `tools/corpus` is tooling, so rules 8 and 11 don't bind it and rule 9
+  asks `safe-to-run` (#944). It takes no third-party crate of its own, by choice: `std` plus
+  the workspace's `jpdf-arlington`, `jpdf-fsio`, `jpdf-traits` and `jpdf-backends`; inflate
+  comes from `miniz_oxide` only through the `jpdf_backends::MinizFlate` adapter of
+  `jpdf_traits::Inflate` (ADR 0016), and this tool writes no inflate of its own. A zip crate
+  fails rule 10 (ADR 0023's note of 2026-12-06). `git` and `curl` are external programs.
 - **Licenses:** the files are not redistributed: only URLs and hashes are committed. Each
   source's header line notes the repository license; individual test files may carry their
   own terms.

@@ -1,6 +1,9 @@
 # 7. The Arlington TSVs are vendored and checked against the pin offline
 
 Status: accepted (#60). Supersedes [ADR 0006](0006-arlington-model-fetched-by-pin-not-committed.md).
+Amended 2026-12-06 (#944, #946): `tools/jpdf-cli` ships (`SHIPPED_TOOLS` in
+`ops/judge/policy.py`, CONSTITUTION 8), so item 5's shipped set includes it; the test still
+seeds only `crates` and `bindings` (#952).
 
 ## Context
 ADR 0006 fetched the Arlington model by pinned commit and tree id at build/test time and
