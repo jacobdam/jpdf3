@@ -284,11 +284,16 @@ c. **Your own open PR** failing CI or review, or in conflict with its base (merg
    on its issue, §0) only when the next step needs the owner (a decision, a protected change, an
    infra fix only the owner can make). Review rounds follow ops/tick/review.md's cap (4 rounds,
    2 in the light lane; ADR 0010, ADR 0012).
-   **`worker design-window #N`**: your own design PR past its 24-hour window or approved by the
-   owner's `/approve` (ops/tick/design-technical.md step 5; the `Rule:` line says which). File
-   the ADR's tasks (ops/tick/design-technical.md step 5; none for a `docs/PRODUCT.md` PR), then
-   `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and record the session
-   (ops/tick/record.md) in a records PR.
+   **`worker design-window #N`**: every one of your own design PRs past its 24-hour window or
+   approved by the owner's `/approve` (ops/tick/design-technical.md step 5), oldest first, at
+   most 25: #N is the first, and the Load list names each (with several, a `Notes:` line per PR
+   says which case; with one, the `Rule:` line). For each listed PR, file the ADR's tasks
+   (ops/tick/design-technical.md step 5; none for a `docs/PRODUCT.md` PR), then
+   `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and post the replies
+   ops/tick/design-technical.md step 5 gives an `/approve`. A listed PR that needs more than
+   that (a conflict, a failing check, a new review round) is left as it is, for its own rule-c
+   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. Record the session (ops/tick/record.md) in one records PR: one
+   journal entry naming each PR handled and each left (#896).
 d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and `ops-security`
    issues labeled `ops-sev:critical`** (not `owner-todo`). Until graded, rule d also takes an
    `ops-security` issue with no or several `ops-sev:*` labels, and an issue with an `ops-sev:*`

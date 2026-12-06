@@ -10581,3 +10581,141 @@ fn every_pick_loads_its_lesson_files() {
         assert_eq!(lessons, files.len(), "{want}: Load:\n{out}");
     }
 }
+
+// #896 (owner instruction on #894, items 1-4): one `worker design-window` pick lists every due
+// design PR, lowest number first, at most 25; the first line names the first.
+#[test]
+fn step3_design_window_batch() {
+    let issue_todo = plus(
+        "issues.json",
+        &[issue(321, "adr", &["design", "owner-todo"])],
+    );
+    let p320 = design_pr(320, EARLY, &reviewed(EARLY), &[]);
+    let p318 = design_pr(318, EARLY, &reviewed(EARLY), &[]).replace("Closes #321", "Closes #319");
+    let brief = |changes: &[(&'static str, Option<String>)]| {
+        String::from_utf8(run_with(changes).unwrap().stdout).unwrap()
+    };
+    // Two due, each closing its own issue, in reversed list order: the whole brief.
+    assert_eq!(
+        brief(&[
+            plus("prs.json", &[p320.clone(), p318.clone()]),
+            design_ready(&[(320, &[]), (318, &[])]),
+            issue_todo.clone(),
+        ]),
+        "worker design-window #318\n\nRule: c (own design PRs past their 24-hour window or approved by the owner's /approve, ADR 0011 §7: for each listed PR, enable auto-merge, remove owner-todo from its issue; one records PR, #896)\n\
+         Load:\n- gh pr view 318 --comments\n- gh issue view 319 --comments\n- gh pr view 320 --comments\n- gh issue view 321 --comments\n- ops/tick/design-technical.md step 5\n- ops/tick/record.md\n\
+         Notes:\n- design window due: PR #318 (past its 24-hour window)\n- design window due: PR #320 (past its 24-hour window)\n- worktree on t/298-x: its PRs (#299) are merged or closed; remove it\n"
+    );
+    // Two closing one issue: it is listed once, after the first PR.
+    let same = design_pr(318, EARLY, &reviewed(EARLY), &[]);
+    assert!(
+        brief(&[
+            plus("prs.json", &[p320.clone(), same]),
+            design_ready(&[(320, &[]), (318, &[])]),
+            issue_todo.clone(),
+        ])
+        .contains(
+            "Load:\n- gh pr view 318 --comments\n- gh issue view 321 --comments\n- gh pr view 320 --comments\n- ops/tick/design-technical.md step 5\n"
+        ),
+        "two closing one issue"
+    );
+    // One approved, one past its window: each note says which.
+    let fresh = design_pr(320, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
+    let got = brief(&[
+        plus("prs.json", &[fresh.clone(), p318.clone()]),
+        design_ready(&[(320, &[REVIEW_AT]), (318, &[])]),
+        issue_todo.clone(),
+        holds(&[(
+            320,
+            &[comment("jacobdam", "/approve", AFTER_REVIEW, APPROVE_URL)],
+        )]),
+    ]);
+    assert!(
+        got.contains(
+            "- design window due: PR #318 (past its 24-hour window)\n- design window due: PR #320 (approved by the owner's /approve)\n"
+        ),
+        "{got}"
+    );
+    // Near miss: the second still in its window. The single-PR brief, no batch note.
+    let got = brief(&[
+        plus("prs.json", &[fresh, p318]),
+        design_ready(&[(320, &[REVIEW_AT]), (318, &[])]),
+        issue_todo.clone(),
+    ]);
+    assert!(
+        got.starts_with(
+            "worker design-window #318\n\nRule: c (own design PR past its 24-hour window, ADR 0011 §7: enable auto-merge, remove owner-todo from its issue)\n\
+             Load:\n- gh pr view 318 --comments\n- gh issue view 319 --comments\n- ops/tick/design-technical.md step 5\n"
+        ),
+        "{got}"
+    );
+    assert!(!got.contains("design window"), "{got}");
+
+    // The cap: 26 due list the lowest 25 and note the rest; 27 note two; 25 due note nothing
+    // more.
+    let many = |n: u64, extra: &[(&'static str, Option<String>)]| {
+        let nums: Vec<u64> = (1000..1000 + n).rev().collect();
+        let prs: Vec<String> = nums
+            .iter()
+            .map(|k| design_pr(*k, EARLY, &reviewed(EARLY), &[]))
+            .collect();
+        let empty: &[&str] = &[];
+        let ready: Vec<(u64, &[&str])> = nums.iter().map(|k| (*k, empty)).collect();
+        let mut c = vec![
+            plus("prs.json", &prs),
+            design_ready(&ready),
+            issue_todo.clone(),
+        ];
+        c.extend(extra.iter().cloned());
+        brief(&c)
+    };
+    let got = many(26, &[]);
+    assert!(got.starts_with("worker design-window #1000\n"), "{got}");
+    assert!(got.contains("- gh pr view 1024 --comments\n"), "{got}");
+    assert!(!got.contains("gh pr view 1025"), "{got}");
+    assert!(!got.contains("PR #1025"), "{got}");
+    assert!(
+        got.contains("- design window: due design PRs not listed: 1; they wait for the next design-window pick (at most 25 per brief, #896)\n"),
+        "{got}"
+    );
+    let got = many(27, &[]);
+    assert!(
+        got.contains("- design window: due design PRs not listed: 2; they wait for the next design-window pick (at most 25 per brief, #896)\n"),
+        "{got}"
+    );
+    let got = many(25, &[]);
+    assert!(
+        got.contains("- design window due: PR #1024 (past its 24-hour window)\n"),
+        "{got}"
+    );
+    assert!(!got.contains("not listed"), "{got}");
+
+    // An approval that counts on a due PR past the cap is left out of step 1 too (R1.3): the
+    // pick stays the design window's, and the next one lists that PR. Near miss: without the
+    // approval the PR is still in its window, and the feed's comment is step 1's.
+    let late = "https://github.com/jacobdam/jpdf3/pull/1025#issuecomment-78";
+    let late_pr = design_pr(1025, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
+    let past_cap = |cmds: &[String]| {
+        let nums: Vec<u64> = (1000..1025).collect();
+        let mut prs: Vec<String> = nums
+            .iter()
+            .map(|k| design_pr(*k, EARLY, &reviewed(EARLY), &[]))
+            .collect();
+        prs.push(late_pr.clone());
+        let empty: &[&str] = &[];
+        let mut ready: Vec<(u64, &[&str])> = nums.iter().map(|k| (*k, empty)).collect();
+        ready.push((1025, &[REVIEW_AT]));
+        pick(&[
+            plus("prs.json", &prs),
+            design_ready(&ready),
+            issue_todo.clone(),
+            holds(&[(1025, cmds)]),
+            feed_plus(&[feed_comment("comment", late, AFTER_REVIEW)]),
+        ])
+    };
+    assert_eq!(
+        past_cap(&[comment("jacobdam", "/approve", AFTER_REVIEW, late)]),
+        "worker design-window #1000"
+    );
+    assert_eq!(past_cap(&[]), format!("owner-feed {late}"));
+}

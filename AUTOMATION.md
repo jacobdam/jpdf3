@@ -134,7 +134,7 @@ design work. Design ADR PRs merge 24 hours after the latest of: marked ready, th
 `ai-review` success, the owner's last `/release`, unless the owner `/hold`s them, or as soon
 as the owner comments `/approve` on the reviewed content (#372); part 3
 (#314) makes that a scheduler pick, step 3's `worker design-window #N`, which enables
-auto-merge. Reviewer briefs carry the principle entries (both files) for the paths a diff
+auto-merge (one pick for every due design PR, oldest first, at most 25, #896). Reviewer briefs carry the principle entries (both files) for the paths a diff
 touches. Part 2 (#275) adds step 6 to the scheduler: after steps 1–5 it picks
 `design-technical needs-design #N` (an escalated PR, which step 3 no longer takes), else
 `design-technical design-issue #N` (a `design` and `ready` issue).
