@@ -9371,7 +9371,12 @@ fn step8_close_term_with_a_notice_the_owner_closes() {
 /// Notice #900 for M0 created at 05:30, `all-issues.json` with these `(number, milestone,
 /// closedAt)`, and base_records() plus these Planner records.
 fn with_notice(closes: &[(u64, &str, &str)], recs: &[&str]) -> Changes {
-    let [i, o] = notice("M0", "2026-11-24T05:30:00Z", &[]);
+    with_notice_at("2026-11-24T05:30:00Z", closes, recs)
+}
+
+/// with_notice(), the notice created at `created`.
+fn with_notice_at(created: &str, closes: &[(u64, &str, &str)], recs: &[&str]) -> Changes {
+    let [i, o] = notice("M0", created, &[]);
     let e = |(n, m, at): &(u64, &str, &str)| {
         format!(r#"{{"number":{n},"milestone":{m},"labels":[],"closedAt":{at:?}}}"#)
     };
@@ -9401,22 +9406,27 @@ fn step8_close_term_with_a_notice_the_records_minute() {
 }
 
 /// #859: with the notice open, a Planner record whose name has no valid `HHMM-` starts at its
-/// day's start: it covers no close of its day, and covers one at 23:55 the day before (after
-/// base_records()'s 23:50 Planner, so only it covers that close).
+/// day's start: it covers no close of its day, and covers one the day before. With a notice
+/// created at 23:00 that day, a close at 23:55 or 23:59:59 is after the notice and after
+/// base_records()'s 23:50 Planner, so only the undated record covers it; a close at 00:00:00
+/// of its day is not covered.
 #[test]
 fn step8_close_term_with_a_notice_an_undated_record() {
-    let at = |t: &str| {
-        close_pick(&with_notice(
-            &[(301, IN_M0, t)],
-            &["ops/journal/2026-11-24/planner.md"],
-        ))
-    };
-    assert_eq!(at("2026-11-24T05:40:30Z"), "planner due");
-    assert_eq!(at("2026-11-23T23:55:00Z"), "idle");
+    let undated = ["ops/journal/2026-11-24/planner.md"];
+    let at =
+        |created: &str, t: &str| close_pick(&with_notice_at(created, &[(301, IN_M0, t)], &undated));
+    let (late, early) = ("2026-11-24T05:30:00Z", "2026-11-23T23:00:00Z");
+    assert_eq!(at(late, "2026-11-24T05:40:30Z"), "planner due");
+    assert_eq!(at(early, "2026-11-23T23:55:00Z"), "idle");
+    assert_eq!(at(early, "2026-11-23T23:59:59Z"), "idle");
+    assert_eq!(at(early, "2026-11-24T00:00:00Z"), "planner due");
+    // Without the undated record, the 23:55 close is due.
+    let none = with_notice_at(early, &[(301, IN_M0, "2026-11-23T23:55:00Z")], &[]);
+    assert_eq!(close_pick(&none), "planner due");
 }
 
 /// #859: with the notice open, the reason names the newest close after it, in either order of
-/// the inputs, and never one before it.
+/// the inputs; a close before it alone makes nothing due, and one in its second is due.
 #[test]
 fn step8_close_term_with_a_notice_the_newest_close_is_named() {
     let (a, b) = (
@@ -9431,15 +9441,13 @@ fn step8_close_term_with_a_notice_the_newest_close_is_named() {
         );
         assert!(!o.contains("#301"), "{o}");
     }
-    let o = close_out(&with_notice(
-        &[(303, IN_M0, "2026-11-24T05:20:00Z"), a],
-        &[],
-    ));
-    assert!(
-        o.contains("and #301 closed at 2026-11-24T05:35:00Z, after close notice #900"),
-        "{o}"
-    );
-    assert!(!o.contains("#303"), "{o}");
+    // A 05:00 Planner record keeps the weekly Planner off and starts before the close, so it
+    // covers nothing of it.
+    let rec = ["ops/journal/2026-11-24/0500-p.md"];
+    let before = with_notice(&[(303, IN_M0, "2026-11-24T05:20:00Z")], &rec);
+    assert_eq!(close_pick(&before), "idle");
+    let after = with_notice(&[(303, IN_M0, "2026-11-24T05:30:00Z")], &rec);
+    assert_eq!(close_pick(&after), "planner due");
 }
 
 /// #859: with the notice open, an issue with no milestone closed after it makes nothing due.
