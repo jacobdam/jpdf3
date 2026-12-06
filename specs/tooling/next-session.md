@@ -334,7 +334,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        created at or after
        the floor (earlier ones need no reply, TICK §0), whose URL appears in no open PR body
        that isn't failing, is held or needs design, and that isn't the `url` of an owner
-       `/approve` step 3's window term picks its PR by (#372, PR #376 R1.1: else rule a would
+       `/approve` step 3's window term counts for a due PR, listed or past its cap (#372, PR #376 R1.1, #896: else rule a would
        pick it first every run; the design-window session posts both replies), that isn't
        routed (the first term), and that is not *parked* (#667 ask 1, #679). Oldest `created_at` first, then by URL. *Parked:* the
        comment's URL is `https://github.com/jacobdam/jpdf3/issues/<n>#…` or `…/pull/<n>#…`;
@@ -546,11 +546,14 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        remove owner-todo from its issue; one records PR, #896)`, and `Notes:` has one line per
        listed PR, `design window due: PR #N (past its 24-hour window)` or `(approved by the
        owner's /approve)`, in the same order. More than 25 due adds the note `design window: K
-       more due design PRs wait for the next design-window pick (at most 25 per brief, #896)`.
+       due design PRs not listed: K; they wait for the next design-window pick (at most 25 per
+       brief, #896)`.
        The brief loads, per listed PR, `gh pr view N --comments` and the linked issue (when
        there is a `Closes` link; an issue two listed PRs close is listed once, after the first),
-       then `ops/tick/design-technical.md step 5` and `ops/tick/record.md`. Every listed
-       approval is left out of step 1 (above), so the session posts its replies.
+       then `ops/tick/design-technical.md step 5` and `ops/tick/record.md`. Every approval
+       that counts on a due PR is left out of step 1 (above), the listed ones and those past
+       the cap alike (the next design-window pick lists them and its session posts the
+       replies).
 
        The order follows ADR 0011 §2 step 3: a failing PR first (a design PR whose CI fails is
        fixed there when its issue has no skip label), then the scheduler's own bug (a broken
@@ -1481,7 +1484,9 @@ of inputs where no step before 11 applies (→ `planner`):
   their issues in the Load list and one `design window due` note each (the whole brief); two
   closing one issue list it once; an approved PR and one past its window each get their own
   note; near miss: the second PR still in its window gives the one-PR brief with no such
-  note; 26 due list the lowest 25 and note one more, 25 due note nothing more;
+  note; 26 due list the lowest 25 and note one not listed, 27 note two, 25 due note none; an
+  approval that counts on the 26th due PR leaves step 1 (the pick stays the design window's),
+  and without it the feed's comment is the owner feed's;
 - step 3's design window (#314): an agent design PR whose issue carries `owner-todo` is picked
   with its whole brief (and without a `Closes` link, without the issue line); each start time
   being the latest (the newest of two ready events in either list order, `createdAt` with no

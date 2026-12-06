@@ -146,7 +146,8 @@ specs/tooling/design-technical.md.
    time the head's `ai-review` success counts from (above): it covers only the content it saw.
    The scheduler then picks `worker design-window #N` as if the window had passed (the PR not a
    draft, no `/hold` after the last `/release`, the same label terms), and its `Rule:` line
-   names the approval. A `/release` or `/hold` after it ends it; it never releases a `/hold`.
+   names the approval (when the pick lists several due PRs, #896: the first line names the
+   lowest, and the PR's own `Notes:` line names the approval). A `/release` or `/hold` after it ends it; it never releases a `/hold`.
    It gets §0's replies: while it counts, the scheduler leaves it out of rule a (#372), so the
    `design-window` session posts "picked up" and, once auto-merge is on, "done:". Any other
    `/approve` stays rule a's; that session never enables auto-merge for it, and its "done:"

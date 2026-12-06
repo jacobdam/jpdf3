@@ -10616,7 +10616,8 @@ fn step3_design_window_batch() {
         ])
         .contains(
             "Load:\n- gh pr view 318 --comments\n- gh issue view 321 --comments\n- gh pr view 320 --comments\n- ops/tick/design-technical.md step 5\n"
-        )
+        ),
+        "two closing one issue"
     );
     // One approved, one past its window: each note says which.
     let fresh = design_pr(320, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
@@ -10650,8 +10651,9 @@ fn step3_design_window_batch() {
     );
     assert!(!got.contains("design window"), "{got}");
 
-    // The cap: 26 due list the lowest 25 and note the rest; 25 due note nothing more.
-    let many = |n: u64| {
+    // The cap: 26 due list the lowest 25 and note the rest; 27 note two; 25 due note nothing
+    // more.
+    let many = |n: u64, extra: &[(&'static str, Option<String>)]| {
         let nums: Vec<u64> = (1000..1000 + n).rev().collect();
         let prs: Vec<String> = nums
             .iter()
@@ -10659,25 +10661,61 @@ fn step3_design_window_batch() {
             .collect();
         let empty: &[&str] = &[];
         let ready: Vec<(u64, &[&str])> = nums.iter().map(|k| (*k, empty)).collect();
-        brief(&[
+        let mut c = vec![
             plus("prs.json", &prs),
             design_ready(&ready),
             issue_todo.clone(),
-        ])
+        ];
+        c.extend(extra.iter().cloned());
+        brief(&c)
     };
-    let got = many(26);
+    let got = many(26, &[]);
     assert!(got.starts_with("worker design-window #1000\n"), "{got}");
     assert!(got.contains("- gh pr view 1024 --comments\n"), "{got}");
     assert!(!got.contains("gh pr view 1025"), "{got}");
     assert!(!got.contains("PR #1025"), "{got}");
     assert!(
-        got.contains("- design window: 1 more due design PRs wait for the next design-window pick (at most 25 per brief, #896)\n"),
+        got.contains("- design window: due design PRs not listed: 1; they wait for the next design-window pick (at most 25 per brief, #896)\n"),
         "{got}"
     );
-    let got = many(25);
+    let got = many(27, &[]);
+    assert!(
+        got.contains("- design window: due design PRs not listed: 2; they wait for the next design-window pick (at most 25 per brief, #896)\n"),
+        "{got}"
+    );
+    let got = many(25, &[]);
     assert!(
         got.contains("- design window due: PR #1024 (past its 24-hour window)\n"),
         "{got}"
     );
-    assert!(!got.contains("more due design PRs"), "{got}");
+    assert!(!got.contains("not listed"), "{got}");
+
+    // An approval that counts on a due PR past the cap is left out of step 1 too (R1.3): the
+    // pick stays the design window's, and the next one lists that PR. Near miss: without the
+    // approval the PR is still in its window, and the feed's comment is step 1's.
+    let late = "https://github.com/jacobdam/jpdf3/pull/1025#issuecomment-78";
+    let late_pr = design_pr(1025, REVIEW_AT, &reviewed(REVIEW_AT), &[]);
+    let past_cap = |cmds: &[String]| {
+        let nums: Vec<u64> = (1000..1025).collect();
+        let mut prs: Vec<String> = nums
+            .iter()
+            .map(|k| design_pr(*k, EARLY, &reviewed(EARLY), &[]))
+            .collect();
+        prs.push(late_pr.clone());
+        let empty: &[&str] = &[];
+        let mut ready: Vec<(u64, &[&str])> = nums.iter().map(|k| (*k, empty)).collect();
+        ready.push((1025, &[REVIEW_AT]));
+        pick(&[
+            plus("prs.json", &prs),
+            design_ready(&ready),
+            issue_todo.clone(),
+            holds(&[(1025, cmds)]),
+            feed_plus(&[feed_comment("comment", late, AFTER_REVIEW)]),
+        ])
+    };
+    assert_eq!(
+        past_cap(&[comment("jacobdam", "/approve", AFTER_REVIEW, late)]),
+        "worker design-window #1000"
+    );
+    assert_eq!(past_cap(&[]), format!("owner-feed {late}"));
 }

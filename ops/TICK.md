@@ -289,10 +289,10 @@ c. **Your own open PR** failing CI or review, or in conflict with its base (merg
    most 25: #N is the first, and the Load list names each (with several, a `Notes:` line per PR
    says which case; with one, the `Rule:` line). For each listed PR, file the ADR's tasks
    (ops/tick/design-technical.md step 5; none for a `docs/PRODUCT.md` PR), then
-   `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and post the "picked
-   up" and "done:" replies its `/approve` is owed. A listed PR that needs more than that (a
-   conflict, a failing check, a new review round, a `/hold` since the pick) is left as it is,
-   for its own rule-c pick. Record the session (ops/tick/record.md) in one records PR: one
+   `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and post the replies
+   ops/tick/design-technical.md step 5 gives an `/approve`. A listed PR that needs more than
+   that (a conflict, a failing check, a new review round) is left as it is, for its own rule-c
+   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. Record the session (ops/tick/record.md) in one records PR: one
    journal entry naming each PR handled and each left (#896).
 d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and `ops-security`
    issues labeled `ops-sev:critical`** (not `owner-todo`). Until graded, rule d also takes an

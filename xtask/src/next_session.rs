@@ -2778,7 +2778,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
         }
         if window.len() > WINDOW_ITEMS {
             window_notes.push(format!(
-                "design window: {} more due design PRs wait for the next design-window pick (at most {WINDOW_ITEMS} per brief, #896)",
+                "design window: due design PRs not listed: {}; they wait for the next design-window pick (at most {WINDOW_ITEMS} per brief, #896)",
                 window.len().saturating_sub(WINDOW_ITEMS)
             ));
         }
