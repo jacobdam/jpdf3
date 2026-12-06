@@ -19,9 +19,12 @@ arlington, limits), the verdict 1m10s. Of the last 100 merged PRs (2026-11-29 to
 None of those jobs reads that Markdown. The readers are `cargo xtask check-instructions`
 (ADR 0028; it includes the decisions lint, ADR 0029) and `cargo xtask check-specs`, two of the
 eight steps of `cargo xtask ci linux`, and the `policy` job (protected paths, signatures). Rust
-tests read committed text only under `specs/` (`include_str!` in `xtask/src/decisions.rs`,
-`tools/arlington/tests/model.rs`) and non-Markdown files (`ops/areas.toml`, the protected-tests
-manifest, the limits baselines); the web E2E reads `ops/metrics/dashboard.json`. `next-session`
+tests read the text of committed files only under `specs/` (`include_str!` in
+`xtask/src/decisions.rs`, `tools/arlington/tests/model.rs`) and of non-Markdown files
+(`ops/areas.toml`, the protected-tests manifest, the limits baselines); one test,
+`repository_areas_parse_and_name_existing_paths` (`xtask/src/issue_lint.rs`), checks that the
+Markdown paths `ops/areas.toml` names exist, which only a delete or a rename can break, and both
+take the full run. The web E2E reads `ops/metrics/dashboard.json`. `next-session`
 reads `ops/tick/` files and `docs/milestones/` at run time, never in a test: a rename or a delete
 of one takes the full run below.
 
@@ -114,16 +117,20 @@ committed-entry count stay as they are:
    `xtask/`, `.github/`, `.claude/`, `ops-x/` and `docsx/`, non-Markdown under `ops/`, `.MD`, a
    suffix, a space or a leading dot in a segment, a delete, a rename, 100755 new or changed, a
    symlink, a gitlink, the empty diff); 4 more bad inputs exit 2;
-2. the step: 15 new cases (a docs PR into main or `trunk` gives `docs_only=true`; a push, a
+2. the step: 16 new cases (a PR with code next to a journal file gives `false`/`false`; a docs PR into main or `trunk` gives `docs_only=true`; a push, a
    schedule, another base, an unknown default, another head, no merge give `false`; a records PR
    gives `true`/`false`; an old classifier without `--docs`, one printing `true` in both modes, a
-   `--docs` run exiting 1 or printing `TRUE`, a failing records run, and the argument order);
+   `--docs` run exiting 1 or printing `TRUE`, a failing records run, and the argument order).
+   One old case keeps its input and its `records_only=false` but gains `docs_only=true`: "full
+   PR" (a journal file and `ops/TICK.md`) is a docs-only PR now; "full PR with code" takes its
+   old role (CONSTITUTION 14);
 3. the gate: 37 `needs` states (the 19 old ones with `docs_only` added, and 18 new ones: the
    docs states, and records or full states with `docs_only` missing or `true`), each with both
    summary lines checked;
 4. structure: `classify` exports `docs_only` and runs the base classifier with `--docs`; the four
    build jobs and the full verdict skip on `docs_only`, `policy` doesn't; `docs-checks` needs
-   `classify`, runs only on `docs_only`, pins the config and runs both checks in `pr`; the gate
+   `classify`, runs only on `docs_only`, pins the config, runs both checks in `pr` and has no
+   `continue-on-error` (which would leave it green over a failed check); the gate
    needs all four jobs; `docs-checks` is a known job.
 
 Results on 2026-12-06 (macOS, `/usr/bin/python3` 3.9.6 and Homebrew python3):
@@ -131,14 +138,16 @@ Results on 2026-12-06 (macOS, `/usr/bin/python3` 3.9.6 and Homebrew python3):
 | Targets | Result |
 |---|---|
 | the old test, main's classifier and `ci.yml` | 201 checks, 0 failed |
-| the new test, main's classifier and `ci.yml` | 292 checks, 133 failed |
-| the new test, the proposal's classifier, main's `ci.yml` | 292 checks, 50 failed |
-| the new test, the proposal's classifier and `ci.yml` | 409 checks, 0 failed (both pythons) |
+| the new test, main's classifier and `ci.yml` | 298 checks, 138 failed |
+| the new test, the proposal's classifier, main's `ci.yml` | 298 checks, 51 failed |
+| the new test, the proposal's classifier and `ci.yml` | 411 checks, 0 failed (both pythons) |
 
 `actionlint` reports nothing on main's `ci.yml` or the patched one.
 
-`mutants.py TEST CLASSIFIER WORKFLOW` (32 hand mutants in the new code, one exact replacement
-each): all 32 killed. The first run of 34 found one gap (an `ops`/`docs` prefix without the slash
+`mutants.py TEST CLASSIFIER WORKFLOW` (33 hand mutants in the new code, one exact replacement
+each): all killed. The full run covered the first 32; the 33rd (`continue-on-error` on a
+`docs-checks` step, PR #904 R1.2) was added with its check and run on its own (411 checks, 1
+failed), and the test change around it only adds checks. The first run of 34 found one gap (an `ops`/`docs` prefix without the slash
 passed `ops-x/` and `docsx/`; now two near misses) and two equivalent mutants (the classifier
 first checked the records rule, which every docs path already covers, so that branch was removed;
 `--docs` read anywhere, which the usage check refuses either way).
@@ -150,7 +159,7 @@ first checked the records rule, which every docs path already covers, so that br
    rebased diffs).
 2. `git apply ops/proposals/ci-docs-fast-path/ci.diff ops/proposals/ci-docs-fast-path/records_only.diff ops/proposals/ci-docs-fast-path/test-records-only.diff`.
 3. `ops/protected-tests/ci-records-fast-path/test-records-only.py ops/judge/records_only.py
-   .github/workflows/ci.yml` prints `409 checks, 0 failed`, and `python3
+   .github/workflows/ci.yml` prints `411 checks, 0 failed`, and `python3
    ops/judge/selftest.py` passes.
 4. AUTOMATION.md §6.3 (not protected; the same commit or the agent's follow-up): after "…and
    `judge-verdict` passes it as records only" add "; a PR into main whose whole diff is Markdown

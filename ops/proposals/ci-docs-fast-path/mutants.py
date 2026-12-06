@@ -39,6 +39,7 @@ MUTANTS = [  # (file, old, new, what it breaks)
     (W, "    if: needs.classify.outputs.docs_only == 'true'\n", "    if: always()\n", "docs-checks on every run"),
     (W, '        run: cargo xtask check-instructions\n', '        run: "true"\n', "check-instructions not run"),
     (W, '        run: cargo xtask check-specs\n', '        run: "true"\n', "check-specs not run"),
+    (W, '      - name: cargo xtask check-instructions\n', '      - name: cargo xtask check-instructions\n        continue-on-error: true\n', "a failing check-instructions leaves docs-checks green"),
     (W, "  project-linux:\n    needs: classify\n    if: needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'",
      "  project-linux:\n    needs: classify\n    if: needs.classify.outputs.records_only != 'true'", "project-linux runs on docs only (harmless, but the gate never sees it)"),
     (W, "  policy:\n    needs: classify\n    if: needs.classify.outputs.records_only != 'true'",

@@ -135,20 +135,20 @@
      bad = [
          ("short sha", [base[:12], good]),
          ("unknown sha", ["0" * 40, good]),
-@@ -279,10 +364,11 @@
-     if block is None:
+@@ -280,9 +365,12 @@
          return
      rec_head = head_commit(src, base, add(J))
--    full_head = head_commit(src, base, chain(add(J), edit("ops/TICK.md")))
-+    full_head = head_commit(src, base, chain(add(J), edit("crates/a/src/lib.rs")))
+     full_head = head_commit(src, base, chain(add(J), edit("ops/TICK.md")))
++    code_head = head_commit(src, base, chain(add(J), edit("crates/a/src/lib.rs")))
      records = merge(src, [base, rec_head])
      full = merge(src, [base, full_head])
++    code = merge(src, [base, code_head])
      other = head_commit(src, base, edit("ops/TICK.md"))
 +    docs = merge(src, [base, other])  # a docs-only PR (ops/TICK.md)
      octopus = merge(src, [base, rec_head, other], tree_of=rec_head)  # records tree, PR head second
  
      def run(event, sha, head=rec_head, script=None, base_ref="main", default="main"):
-@@ -305,10 +391,10 @@
+@@ -305,15 +393,16 @@
              got = f.read()
          return r.returncode, got
  
@@ -162,7 +162,14 @@
  
      expect("records-only PR into main", "true", "pull_request", records)
      expect("records-only PR, default branch named trunk", "true", "pull_request", records,
-@@ -333,41 +419,93 @@
+            base_ref="trunk", default="trunk")
+-    expect("full PR", "false", "pull_request", full, head=full_head)
++    expect("full PR", "false", "pull_request", full, head=full_head, docs_want="true")  # journal + ops/TICK.md: docs only now
++    expect("full PR with code", "false", "pull_request", code, head=code_head)
+     expect("records diff on a push", "false", "push", records)
+     expect("records diff on a schedule", "false", "schedule", records)
+     expect("records diff, event pull_request_target", "false", "pull_request_target", records)
+@@ -333,41 +422,93 @@
      expect("classifier diffs against the first parent", "true", "pull_request", records,
             script="import sys\nprint('true' if sys.argv[3] == %r and sys.argv[4] == %r else 'false')\n"
             % (base, records))
@@ -281,7 +288,7 @@
          summary = os.path.join(tmp, "summary")
          open(summary, "w").close()
          env = dict(os.environ, NEEDS=json.dumps(needs), EVENT=event, BASE_REF=base_ref, DEFAULT_BRANCH="main",
-@@ -376,8 +514,11 @@
+@@ -376,8 +517,11 @@
          check((r.returncode == 0) == passes, "gate: %s -> exit %d (want %s)" % (name, r.returncode,
                                                                                    "pass" if passes else "fail"))
          with open(summary) as f:
@@ -295,7 +302,7 @@
      for broken in ("{}", "not json"):
          env = dict(os.environ, NEEDS=broken, EVENT="pull_request", BASE_REF="main", DEFAULT_BRANCH="main",
                     GITHUB_STEP_SUMMARY=os.devnull)
-@@ -416,6 +557,7 @@
+@@ -416,6 +560,7 @@
  
  
  SKIP = "needs.classify.outputs.records_only != 'true'"
@@ -303,7 +310,7 @@
  
  
  def part4(workflow_text):
-@@ -428,6 +570,7 @@
+@@ -428,6 +573,7 @@
      check("ref: ${{ env.JUDGE_REF }}" in text and "path: judge" in text, "classify checks out the judge at the base")
      check(key(cl, "needs") is None, "classify depends on no job")
      check("records_only: ${{ steps.classify.outputs.records_only }}" in text, "classify exports the step's output")
@@ -311,7 +318,7 @@
      check("fetch-depth: 2" in text, "classify fetches the merge commit's parents")
      for env_line in ("EVENT: ${{ github.event_name }}", "BASE_REF: ${{ github.event.pull_request.base.ref }}",
                       "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
-@@ -435,6 +578,7 @@
+@@ -435,6 +581,7 @@
          check(re.search(r"(?m)^          %s$" % re.escape(env_line), text) is not None, "classify step env %s" % env_line)
      block = run_block(workflow_text, "Records only?") or ""
      check("judge/ops/judge/records_only.py --repo pr " in block, "the step runs the base commit's classifier")
@@ -319,7 +326,7 @@
      check("pr/ops/judge" not in block and "pr/ops/proposals" not in block, "the step runs no classifier from the PR")
      for job in ("reference", "policy", "untrusted", "project-linux", "project-macos"):
          lines = js.get(job)
-@@ -445,16 +589,30 @@
+@@ -445,16 +592,31 @@
          check(re.fullmatch(r"classify|\[(.*, )?classify(, .*)?\]", needs) is not None, "%s needs classify" % job)
          cond = key(lines, "if") or ""
          check(SKIP in cond and "always()" not in cond and "||" not in cond, "%s skips only on records only: %r" % (job, cond))
@@ -336,6 +343,7 @@
 +        check(re.search(r"(?m)^        %s$" % re.escape(cmd), dtext) is not None, "docs-checks step %s" % cmd)
 +    check(dtext.count("working-directory: pr") == 2, "docs-checks runs both checks in the PR checkout")
 +    check("*pin-config" in dtext, "docs-checks pins the protected config")
++    check("continue-on-error" not in dtext, "docs-checks fails when a check fails (no continue-on-error)")
      v = js.get("verdict") or []
      check(key(v, "name") == "judge-verdict (full)", "the full verdict is renamed")
 -    check(key(v, "if") == "always() && " + SKIP, "the full verdict runs on every full run")
@@ -352,7 +360,7 @@
      gtext = "\n".join(g)
      for env_line in ("NEEDS: ${{ toJSON(needs) }}", "EVENT: ${{ github.event_name }}",
                       "BASE_REF: ${{ github.event.pull_request.base.ref }}",
-@@ -463,7 +621,7 @@
+@@ -463,7 +625,7 @@
      named = [j for j, lines in js.items() if key(lines, "name") == "judge-verdict"]
      check(named == ["verdict-gate"], "exactly one job is named judge-verdict: %r" % named)
      others = set(js) - {"classify", "reference", "policy", "untrusted", "project-linux", "project-macos",
