@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
+use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, Tolerance, Tolerances, XrefDocument};
 
 mod mem;
 #[cfg(test)]
@@ -53,12 +53,24 @@ impl From<SyntaxError> for CosError {
 }
 
 /// Number of pages in a document whose page tree is a single `/Pages` node with only
-/// `/Page` leaves. ISO 32000-2 §7.7.2 (catalog), §7.7.3.2 (page tree nodes).
-///
-/// Any entry value read here may be an indirect reference (§7.3.10): `/Kids` of the root and
-/// `/Type` of each kid are resolved one hop, and so is a kid's `/Kids` when the walk must know
-/// whether it is null. A reference to a free or missing object is null (§7.3.10).
+/// `/Page` leaves: [`flat_page_tree`]'s count.
 pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize, CosError> {
+    flat_page_tree(doc, limits).map(|(pages, _)| pages)
+}
+
+/// Number of pages in a document whose page tree is a single `/Pages` node with only
+/// `/Page` leaves, and the tolerance kinds the walk applied (specs/core/recovery.md).
+/// ISO 32000-2 §7.7.2 (catalog), §7.7.3.2 (page tree nodes).
+///
+/// Any entry value read here may be an indirect reference (§7.3.10): `/Type` of the catalog,
+/// `/Kids`, `/Type` and `/Count` of the root and `/Type` of each kid are resolved one hop, and
+/// so is a kid's `/Kids` when the walk must know whether it is null. A reference to a free or
+/// missing object is null (§7.3.10).
+pub fn flat_page_tree(
+    doc: &XrefDocument<'_>,
+    limits: &Limits,
+) -> Result<(usize, Tolerances), CosError> {
+    let mut tolerances = Tolerances::NONE;
     let root = doc
         .trailer()
         .get(b"Root")
@@ -68,19 +80,23 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
     // object is held at a time: each handle is dropped once the entries we need are extracted
     // (as references or classifications), before the next object is resolved, so an uncached
     // object is freed right away.
-    let pages_ref = doc
-        .resolve(root)?
-        .as_dict()
-        .ok_or(CosError::Malformed("catalog is not a dictionary"))?
-        .get(b"Pages")
-        .and_then(Object::as_ref)
-        .ok_or(CosError::Malformed("catalog /Pages is not a reference"))?;
+    let (pages_ref, catalog_type) = {
+        let catalog = doc.resolve(root)?;
+        let catalog = catalog
+            .as_dict()
+            .ok_or(CosError::Malformed("catalog is not a dictionary"))?;
+        let pages_ref = catalog
+            .get(b"Pages")
+            .and_then(Object::as_ref)
+            .ok_or(CosError::Malformed("catalog /Pages is not a reference"))?;
+        (pages_ref, Entry::of(catalog.get(b"Type"), is_catalog))
+    };
     // §7.7.2: the catalog is not a page tree node. No reference engine counts a catalog that
     // is its own page tree root (qpdf and pdfinfo: 0 pages, mutool: an error; #555).
     if pages_ref == root {
         return Err(CosError::Malformed("catalog is its own page tree root"));
     }
-    let kids = root_kids(doc, pages_ref, limits)?;
+    let (kids, root_type, count) = root_kids(doc, pages_ref, limits)?;
     // `kids` and `seen` stay alive while every kid is resolved. The memory budget counts them
     // as `jpdf_syntax::PAGE_WALK_BYTES` per page, assuming this exact-capacity set (no resize
     // peak); change both together (specs/core/memory-budget.md). Both are charged to the
@@ -114,7 +130,10 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
         let node_type = match type_entry.read(doc, NodeType::of)? {
             Some(t) => t,
             None if kids_entry.read(doc, is_present)? => NodeType::Pages,
-            None => NodeType::Page,
+            None => {
+                tolerances = tolerances.with(Tolerance::UntypedPage);
+                NodeType::Page
+            }
         };
         match node_type {
             NodeType::Page => {}
@@ -122,33 +141,70 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
             NodeType::Other => return Err(CosError::Malformed("page tree kid has no valid /Type")),
         }
     }
-    // ISO 32000-2 §7.7.3.2 requires /Count to equal the number of leaves. Real files get it
+    // Tolerances (specs/core/recovery.md), read once the walk has succeeded and never failing
+    // the open, so every file opens as it did before they were reported: §7.7.2 and §7.7.3.2
+    // require the catalog's /Type /Catalog and the root's /Type /Pages, and neither decides
+    // anything here. §7.7.3.2 requires /Count to equal the number of leaves. Real files get it
     // wrong; read leniently (CONSTITUTION 17) and trust the kids we actually found.
-    Ok(kids.len())
+    if !catalog_type.read_for_report(doc, is_catalog, false)? {
+        tolerances = tolerances.with(Tolerance::CatalogType);
+    }
+    if !root_type.read_for_report(doc, is_pages, false)? {
+        tolerances = tolerances.with(Tolerance::PageTreeRootType);
+    }
+    if count
+        .read_for_report(doc, count_of, None)?
+        .and_then(|c| usize::try_from(c).ok())
+        != Some(kids.len())
+    {
+        tolerances = tolerances.with(Tolerance::PageCountMismatch);
+    }
+    Ok((kids.len(), tolerances))
 }
 
-/// The page tree root's `/Kids` as compact references.
-/// ISO 32000-2 §7.7.3.2, Table 30.
+/// The page tree root's `/Kids` as compact references, with its `/Type` (whether it is
+/// `/Pages`) and its `/Count` to read once the kids are walked.
+type RootKids = (Vec<ObjRef>, Entry<bool>, Entry<Option<i64>>);
+
+/// The page tree root's `/Kids` as compact references. ISO 32000-2 §7.7.3.2, Table 30.
 fn root_kids(
     doc: &XrefDocument<'_>,
     pages_ref: ObjRef,
     limits: &Limits,
-) -> Result<Vec<ObjRef>, CosError> {
-    // The root's /Type is not read: qpdf, mutool and pdfinfo all count the kids of a root typed
-    // /Page, /Catalog or /Foo, or untyped, so it is read as /Pages since it has /Kids
-    // (CONSTITUTION 17, PR #734 R1.1).
-    let kids = {
+) -> Result<RootKids, CosError> {
+    // The root's /Type doesn't decide anything: qpdf, mutool and pdfinfo all count the kids of
+    // a root typed /Page, /Catalog or /Foo, or untyped, so it is read as /Pages since it has
+    // /Kids (CONSTITUTION 17, PR #734 R1.1).
+    let (kids, root_type, count) = {
         let node = doc.resolve(pages_ref)?;
-        let kids = node
+        let dict = node
             .as_dict()
-            .ok_or(CosError::Malformed("page tree root is not a dictionary"))?
-            .get(b"Kids");
+            .ok_or(CosError::Malformed("page tree root is not a dictionary"))?;
+        let root_type = Entry::of(dict.get(b"Type"), is_pages);
+        let count = Entry::of(dict.get(b"Count"), count_of);
+        let kids = dict.get(b"Kids");
         match kids.and_then(Object::as_ref) {
-            Some(r) => r,
-            None => return kid_refs(kids, limits),
+            Some(r) => (r, root_type, count),
+            None => return Ok((kid_refs(kids, limits)?, root_type, count)),
         }
     };
-    kid_refs(Some(&*doc.resolve(kids)?), limits)
+    Ok((
+        kid_refs(Some(&*doc.resolve(kids)?), limits)?,
+        root_type,
+        count,
+    ))
+}
+
+fn is_catalog(value: Option<&Object>) -> bool {
+    value.and_then(Object::as_name) == Some(b"Catalog")
+}
+
+fn is_pages(value: Option<&Object>) -> bool {
+    value.and_then(Object::as_name) == Some(b"Pages")
+}
+
+fn count_of(value: Option<&Object>) -> Option<i64> {
+    value.and_then(Object::as_integer)
 }
 
 /// A `/Kids` array as compact references. ISO 32000-2 §7.7.3.2, Table 30.
@@ -218,6 +274,27 @@ impl<T> Entry<T> {
         match self {
             Self::Value(t) => Ok(t),
             Self::Indirect(r) => Ok(read(Some(&*doc.resolve(r)?))),
+        }
+    }
+
+    /// The answer for the recovery report only: a reference whose object is malformed (its
+    /// header doesn't match its entry, it overlaps another object, it fails to parse) answers
+    /// `unread`, the answer of a value that is not the expected one, so the open goes on; any
+    /// other error, a limit (the memory limit included, ADR 0017), is returned as it is
+    /// (specs/core/recovery.md, Behavior item 4).
+    fn read_for_report(
+        self,
+        doc: &XrefDocument<'_>,
+        read: fn(Option<&Object>) -> T,
+        unread: T,
+    ) -> Result<T, CosError> {
+        match self {
+            Self::Value(t) => Ok(t),
+            Self::Indirect(r) => match doc.resolve(r) {
+                Ok(v) => Ok(read(Some(&*v))),
+                Err(SyntaxError::Malformed { .. }) => Ok(unread),
+                Err(e) => Err(e.into()),
+            },
         }
     }
 }

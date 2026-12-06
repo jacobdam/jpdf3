@@ -11,7 +11,7 @@ use std::fmt;
 use jpdf_cos::CosError;
 use jpdf_syntax::{SyntaxError, XrefDocument};
 
-pub use jpdf_syntax::Limits;
+pub use jpdf_syntax::{Limits, RebuildCause, Recovery, Tolerance, Tolerances};
 
 /// Typed engine errors. Every failure on hostile input ends up here; nothing panics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,8 @@ impl From<CosError> for EngineError {
 #[derive(Debug)]
 pub struct Document {
     page_count: usize,
+    /// What the open recovered from, fixed when `open` returns.
+    recovery: Recovery,
     /// The clamped limits from `open`. Later operations on this document use these, so a
     /// caller can't hand in looser limits after opening (specs/core/limits-ceiling.md).
     limits: Limits,
@@ -89,15 +91,22 @@ impl Document {
             return Err(EngineError::LimitExceeded("file size"));
         }
         let xref = XrefDocument::parse(bytes, limits)?;
-        let page_count = jpdf_cos::flat_page_count(&xref, limits)?;
+        let (page_count, walked) = jpdf_cos::flat_page_tree(&xref, limits)?;
         Ok(Self {
             page_count,
+            recovery: xref.recovery().adding(walked),
             limits: limits.clone(),
         })
     }
 
     pub fn page_count(&self) -> usize {
         self.page_count
+    }
+
+    /// What the open recovered from (ADR 0021 point 6; specs/core/recovery.md): the rebuild's
+    /// cause (none until #577) and every tolerance the open applied, in each layer.
+    pub fn recovery(&self) -> Recovery {
+        self.recovery
     }
 
     /// The limits this document enforces: the caller's, clamped to the defaults.

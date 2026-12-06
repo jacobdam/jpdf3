@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use jpdf_backends::OwnCrypto;
-use jpdf_syntax::{Dict, ObjRef, Object};
+use jpdf_syntax::{Dict, ObjRef, Object, Tolerance, Tolerances};
 use jpdf_traits::{
     BackendError, Cipher, DecodeLimits, Direction, HashAlgorithm, HashState, Hasher, Padding,
 };
@@ -565,19 +565,27 @@ fn vector_password(file: &str) -> &'static str {
 }
 
 /// `/P`: every integer spelling of the probe table in specs/core/security-handler.md item 7
-/// gives the low 32 bits its jpdf column names.
+/// gives the low 32 bits its jpdf column names, and a spelling outside the signed 32-bit range
+/// (`t`) reports its tolerance (specs/core/recovery.md).
 #[test]
 fn permissions_are_the_low_32_bits() {
-    let table = "-4:fffffffc 4294967292:fffffffc 2147483647:7fffffff 2147483648:80000000 \
-        4294967295:ffffffff -2147483648:80000000 -2147483649:7fffffff 4294967296:00000000 \
-        8589934588:fffffffc -4294967300:fffffffc 1:00000001";
-    for pair in table.split_whitespace() {
-        let Some((p, bits)) = pair.split_once(':') else {
-            panic!("{pair}")
+    let table = "-4:fffffffc 4294967292:fffffffc:t 2147483647:7fffffff \
+        2147483648:80000000:t 4294967295:ffffffff:t -2147483648:80000000 \
+        -2147483649:7fffffff:t 4294967296:00000000:t 8589934588:fffffffc:t \
+        -4294967300:fffffffc:t 1:00000001";
+    for row in table.split_whitespace() {
+        let mut fields = row.split(':');
+        let (Some(p), Some(bits)) = (fields.next(), fields.next()) else {
+            panic!("{row}")
+        };
+        let kinds = match fields.next() {
+            Some("t") => Tolerances::of(&[Tolerance::PermissionsOutOfRange]),
+            _ => Tolerances::NONE,
         };
         let (d, _) = edited("r3", &format!("P {p}"));
-        let got = crate::dict::parse(&d).map(|s| s.permissions);
-        assert_eq!(got, Ok(u32::from_str_radix(bits, 16).unwrap_or(0)), "{p}");
+        let got = crate::dict::parse(&d).map(|s| (s.permissions, s.tolerances));
+        let bits = u32::from_str_radix(bits, 16).unwrap_or(0);
+        assert_eq!(got, Ok((bits, kinds)), "{p}");
     }
 }
 
