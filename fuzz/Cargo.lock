@@ -85,11 +85,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpdf-filters"
+version = "0.0.0"
+dependencies = [
+ "jpdf-mem",
+ "jpdf-syntax",
+ "jpdf-traits",
+]
+
+[[package]]
 name = "jpdf-fuzz"
 version = "0.0.0"
 dependencies = [
  "jpdf-backends",
  "jpdf-engine",
+ "jpdf-filters",
  "jpdf-syntax",
  "jpdf-testgen",
  "jpdf-traits",

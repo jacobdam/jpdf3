@@ -14,6 +14,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 jpdf-backends = { path = "../crates/jpdf-backends" }
 jpdf-engine = { path = "../crates/jpdf-engine" }
+jpdf-filters = { path = "../crates/jpdf-filters" }
 jpdf-syntax = { path = "../crates/jpdf-syntax" }
 jpdf-testgen = { path = "../tools/jpdf-testgen" }
 jpdf-traits = { path = "../crates/jpdf-traits" }
@@ -57,6 +58,13 @@ bench = false
 [[bin]]
 name = "backend_crypto"
 path = "fuzz_targets/backend_crypto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filters"
+path = "fuzz_targets/filters.rs"
 test = false
 doc = false
 bench = false
