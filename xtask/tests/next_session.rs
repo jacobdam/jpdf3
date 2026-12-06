@@ -9407,7 +9407,7 @@ fn step8_close_term_with_a_notice_the_records_minute() {
 
 /// #859: with the notice open, a Planner record whose name has no valid `HHMM-` starts at its
 /// day's start: it covers no close of its day, and covers one the day before. With a notice
-/// created at 23:00 that day, a close at 23:55 or 23:59:59 is after the notice and after
+/// created at 23:00 the day before, a close at 23:55 or 23:59:59 is after the notice and after
 /// base_records()'s 23:50 Planner, so only the undated record covers it; a close at 00:00:00
 /// of its day is not covered.
 #[test]
@@ -9441,8 +9441,8 @@ fn step8_close_term_with_a_notice_the_newest_close_is_named() {
         );
         assert!(!o.contains("#301"), "{o}");
     }
-    // A 05:00 Planner record keeps the weekly Planner off and starts before the close, so it
-    // covers nothing of it.
+    // A 05:00 Planner record keeps the day's first Planner (step 11) off and starts before
+    // both closes, so it covers neither.
     let rec = ["ops/journal/2026-11-24/0500-p.md"];
     let before = with_notice(&[(303, IN_M0, "2026-11-24T05:20:00Z")], &rec);
     assert_eq!(close_pick(&before), "idle");
