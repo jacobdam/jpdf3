@@ -457,14 +457,15 @@ empty and the gate passes (ops/tick/planner.md step 4, #508):
 1. a pre-close checklist, recorded in `docs/milestones/mN.md` with evidence: the gate judged
    origin/main's head (or only record commits follow it), PLAN §8's deliverables and non-metric
    exit criteria on main, and every issue that left the milestone with its reason
-2. notify the owner: once that record is on main, a close notice issue (`owner-todo`) opens a
-   24-hour window, ended early by an owner `/approve` and stopped by `/hold` until `/release`;
-   M4 (the owner preview), and any milestone the owner asks for, closes only on `/approve`
-3. tag `mN` on the judged commit and close the milestone, after a re-check
-4. generate the next backlog
+2. notify the owner: once that record is on main and a re-check finds nothing closed or left
+   since the checklist, a close notice issue (`owner-todo`) asks the owner to close; a Planner
+   re-checks while it is open and closes it if an issue of the milestone reopens, closes or leaves since
+3. the owner tags `mN` on the judged commit and closes the milestone (owner ruling on #840,
+   #859): no session tags or closes a milestone
+4. the next Planner generates the next milestone's backlog when it has none
 
-M0 closes after only step 1's gate check, without the rest of step 1, step 2 or step 3's re-check (owner, #508); its
-checklist is recorded afterwards (#527).
+M0 closed (2026-11-28) under the earlier rule, which had a session tag it after only step 1's gate check (owner,
+#508); its checklist is recorded afterwards (#527).
 
 ## 10. Audit sessions (self-correction)
 
