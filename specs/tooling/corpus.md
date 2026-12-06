@@ -21,8 +21,9 @@ are planned (ADR 0023, issues #652 to #654; see Planned)
 
 2. **Manifest format.** The judge's format, so either tool can fetch either manifest's rows
    without a fragment (an archive row's URL, below, would make the judge's reader fetch the
-   whole archive; the judge never reads `regress` or `wide`, ADR 0023 item 1): UTF-8 text, `\n` line ends; lines starting with `#` are comments; blank lines are ignored;
-   every other line is `git_blob_sha1<TAB>size<TAB>url`:
+   whole archive; the judge never reads `regress` or `wide`, ADR 0023 item 1): UTF-8 text,
+   `\n` line ends; lines starting with `#` are comments; blank lines are ignored; every other
+   line is `git_blob_sha1<TAB>size<TAB>url`:
    - `git_blob_sha1`: 40 lowercase hex digits, the git blob id of the file
      (SHA-1 of `"blob <size>\0" + bytes`).
    - `size`: decimal bytes, no sign or leading zeros, 1 ≤ size ≤ 64 MiB.
@@ -179,10 +180,10 @@ each git call has a 600 s deadline and a 1000 bytes/s for 60 s low-speed cutoff;
 not capped (the deadline bounds it).
 `fetch` memory per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1`
 input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so
-32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤ 16 MiB
-+ 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB; `ls-tree` output is read from git in one buffer (a pinned
-repository listing, a few MB). No panics: no `unwrap`, `expect` or indexing on input-derived
-data (workspace lints).
+32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤
+16 MiB + 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB;
+`ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). No
+panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
