@@ -19,8 +19,9 @@ Status: implemented, hashes (#569) and ciphers (#570)
    one feature per adapter), which is in `jpdf-backends`' default features so the workspace test
    run builds and tests it. It also implements `jpdf_traits::Cipher` (#570): RC4 and AES-128/256 in
    CBC mode, written from ISO 32000-2 §7.6.3, FIPS 197 and SP 800-38A (items 4 to 6). The struct holds no state; each `start` returns a new state, and each cipher call
-   builds its own key schedule. Nothing calls it yet outside its tests and the fuzz target: the
-   security handler is later work (#579).
+   builds its own key schedule. Outside its tests and the fuzz target, only the tests of the
+   security handler call it (specs/core/security-handler.md): jpdf-crypt takes the traits, and
+   no engine code passes it a backend before #581.
 2. **One framing for all five** (`Framed` in crates/jpdf-backends/src/crypto.rs): input is
    buffered into blocks (64 bytes for MD5, SHA-1 and SHA-256; 128 for SHA-384/512); whole
    blocks are compressed straight from the input when the buffer is empty. `update` adds the
@@ -79,7 +80,7 @@ Status: implemented, hashes (#569) and ciphers (#570)
    Decryption with `Padding::Pkcs7` reads the last byte `n` and accepts only `1 ≤ n ≤ 16` with
    each of the last `n` bytes equal to `n`, else `Malformed("AES padding")`; the result is the
    plaintext without those bytes. ISO 32000-2 §7.6.3 also has a 16-byte IV at the start of each
-   encrypted string or stream; splitting it off is the caller's (the security handler, #579),
+   encrypted string or stream; splitting it off is the caller's (the security handler's decryption, #581),
    not this trait's: `aes_cbc` takes the IV as its own argument. Being lenient with broken
    padding is also the caller's (the trait's `Padding::None`).
 
