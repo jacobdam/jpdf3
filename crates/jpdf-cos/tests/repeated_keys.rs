@@ -435,7 +435,8 @@ fn like(key: &str, reading: &str) -> String {
 /// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds or
 /// error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
-/// files (a nested page tree), so a repeat of those two keys shows nothing about jpdf.
+/// files (a nested page tree), so on those two keys only a null entry tells a repeat's
+/// readings apart (`trailer.Encrypt:an` is refused, as `a` is, while `n` opens).
 const JPDF_DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Size \
     trailer.Size~int update.Root update.Root~str update.Prev catalog.Pages catalog.Type \
     pages.Kids pages.Count pages.Type page.Type page.Type~pages";
@@ -471,4 +472,36 @@ fn jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes() 
         differ.join(" "),
         JPDF_TODAY.split_whitespace().collect::<Vec<_>>().join(" ")
     );
+}
+
+/// jpdf's whole reading (page count, `+`, tolerance kinds) of the rows whose letters in
+/// `JPDF_TODAY` don't name it: each `*` row, which reads as its first usable entry with
+/// `TrailerEntryFallback` added (for the update rows, the update's `1 0 R`, typed, not the base
+/// trailer's untyped `5 0 R`), and the `/Size` order rows, where the size jpdf keeps decides
+/// `SizeTooSmall` (S2.1, S2.2 of PR #977).
+const JPDF_EXACT: &str = "\
+    trailer.Root:na=1+TrailerEntryFallback trailer.Root~str:ba=1+TrailerEntryFallback \
+    trailer.Root~str:na=1+TrailerEntryFallback trailer.Size:ba=1+TrailerEntryFallback \
+    trailer.Size:na=1+TrailerEntryFallback trailer.Size~int:a=1+ \
+    trailer.Size~int:b=1+SizeTooSmall trailer.Size~int:ab=1+ \
+    trailer.Size~int:ba=1+SizeTooSmall trailer.Size~int:na=1+TrailerEntryFallback \
+    update.Root:na=1+TrailerEntryFallback update.Root~str:ba=1+TrailerEntryFallback \
+    update.Root~str:na=1+TrailerEntryFallback";
+
+#[test]
+fn jpdf_readings_the_letters_dont_name_are_pinned() {
+    let mut checked = 0;
+    for row in JPDF_EXACT.split_whitespace() {
+        let (row, want) = row.split_once('=').unwrap_or_default();
+        let (key, shape) = row.split_once(':').unwrap_or_default();
+        assert_eq!(jpdf(&build(key, shape)).replace(' ', "+"), want, "{row}");
+        checked += 1;
+    }
+    assert_eq!(checked, 13);
+    // Every `*` row of JPDF_TODAY is here.
+    for row in JPDF_TODAY.split_whitespace() {
+        if let Some(row) = row.strip_suffix("=*") {
+            assert!(JPDF_EXACT.contains(&format!("{row}=")), "{row}");
+        }
+    }
 }

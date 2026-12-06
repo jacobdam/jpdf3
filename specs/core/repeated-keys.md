@@ -72,9 +72,12 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
-   - Byte-identical files of different rows (the base file is the `a` row of every one-revision
-     key) have identical readings, and the base file and the second catalog read as the
-     script's controls do.
+   - Byte-identical files of different rows have identical readings (the base file is the `a`
+     row of `trailer.Root`, `trailer.Root~str`, `trailer.Size`, `trailer.Size~int`,
+     `catalog.Pages`, `catalog.Type`, `pages.Kids`, `pages.Count`, `pages.Type`, `page.Type`
+     and `page.Type~pages`, and the `-` row of `trailer.Encrypt`), and the base file
+     (`catalog.Pages` `a`) and the second catalog (`trailer.Root` `b`) read as the script's
+     controls do.
 4. **What jpdf reads today.** jpdf's reading is `XrefDocument::parse` then
    `jpdf_cos::flat_page_tree`: the page count and the tolerance kinds, or the error. It reads `a`
    and `b` differently on 14 of the 16 keys (all but `trailer.Encrypt` and `page.Kids`, whose `a`
@@ -88,7 +91,8 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - `fill_from` keeps the first `/Root` that is a reference and the first `/Size` that is an
      integer, skipping a null or another type with `TrailerEntryFallback`, so a repeat whose
      first entry is skipped reads as its first usable one with that kind added (`*`, no
-     one-entry file reads so);
+     one-entry file reads so; `JPDF_EXACT` pins the whole reading of each `*` row, and of the
+     `trailer.Size~int` rows, where the size kept decides `SizeTooSmall`);
    - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
      first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
      (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
@@ -153,7 +157,9 @@ Self-check:
      pages) still passes; the committed rows with `103,0` show that shape is read. A reading swapped
      in the table for one row key fails `identical_files_read_alike` when that row's file is shared
      with another key's row (S1.8 of PR #977); one swapped consistently in every row of a file and
-     its sharers still passes.
+     its sharers still passes, unless it also breaks another assertion (the base file's and the
+     second catalog's readings are pinned, and the last-entry, split and distinguished-key checks
+     read the same rows).
   2. A table not made by this test's files: each row's `fnv` must equal the FNV-1a of the file
      the test builds for it, and the test checks the set of rows is exactly its 16 × 12.
   3. A "last entry" claim that holds because the values don't matter: the 7 keys of item 3 are
@@ -188,3 +194,4 @@ None.
 - `jpdf_tells_a_from_b_on_the_keys_it_reads` (the 14 keys where jpdf's own reading of `a`
   and `b` differs, so the row test below shows which entry jpdf took there)
 - `jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes`
+- `jpdf_readings_the_letters_dont_name_are_pinned`
