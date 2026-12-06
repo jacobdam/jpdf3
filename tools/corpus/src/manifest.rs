@@ -561,6 +561,15 @@ mod tests {
         );
         let long_name = format!("{ARCH}#zip={};data=30;csize=1;method=0", "n".repeat(255));
         assert_eq!(member_of(&long_name).unwrap().unwrap().name.len(), 255);
+        // The fragment starts at the last `#`: an earlier one is part of the archive path.
+        let hashed =
+            "https://digitalcorpora.s3.amazonaws.com/a#b.zip#zip=a;data=30;csize=1;method=0";
+        let e = &parse("m", row(B1, "1", hashed).as_bytes()).unwrap().entries[0];
+        assert_eq!(e.member.as_ref().unwrap().name, "a");
+        assert_eq!(
+            e.fetch_url(),
+            "https://digitalcorpora.s3.amazonaws.com/a%23b.zip"
+        );
         // A git row keeps its `#` in the path and is never an archive row.
         let git = "https://raw.githubusercontent.com/o/r/c/empty#zip=a;data=30;csize=1;method=0";
         assert_eq!(member_of(git), Ok(None));
