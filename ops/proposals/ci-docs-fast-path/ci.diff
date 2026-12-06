@@ -1,0 +1,167 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -29,12 +29,16 @@
+   # test and judge jobs. The classifier runs from the BASE commit's ops/judge, so a PR can't
+   # change the rule that grades it; anything but a clean `true` (no classifier on the base, a
+   # git error, a push, a schedule) is a full run.
++  # The docs fast path (ops/proposals/ci-docs-fast-path.md): a PR whose whole diff is Markdown
++  # outside code, specs and protected paths (`records_only.py --docs`) skips the same jobs but
++  # keeps `policy` and runs `docs-checks` (check-instructions, check-specs).
+   classify:
+     name: records-only
+     runs-on: ubuntu-24.04
+     timeout-minutes: 10
+     outputs:
+       records_only: ${{ steps.classify.outputs.records_only }}
++      docs_only: ${{ steps.classify.outputs.docs_only }}
+     steps:
+       - name: Checkout classifier (base commit)
+         if: github.event_name == 'pull_request'
+@@ -64,22 +68,30 @@
+           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+         run: |
+           out=false
++          docs=false
+           if [ "$EVENT" = pull_request ] && [ -n "$BASE_REF" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ] &&
+             [ -f judge/ops/judge/records_only.py ]; then
+-            p1=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^1") &&
++            if p1=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^1") &&
+               p2=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^2") &&
+               ! git -C pr rev-parse --verify --quiet "$GITHUB_SHA^3" >/dev/null &&
+-              [ "$p2" = "$HEAD_SHA" ] &&
++              [ "$p2" = "$HEAD_SHA" ]; then
+               out=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") || out=false
++              # Records only wins: the docs fast path is only for what the records path refuses.
++              if [ "$out" != true ]; then
++                docs=$(python3 -I judge/ops/judge/records_only.py --docs --repo pr "$p1" "$GITHUB_SHA") || docs=false
++              fi
++            fi
+           fi
+           [ "$out" = true ] || out=false
+-          echo "records_only: $out"
++          [ "$docs" = true ] || docs=false
++          echo "records_only: $out docs_only: $docs"
+           echo "records_only=$out" >> "$GITHUB_OUTPUT"
++          echo "docs_only=$docs" >> "$GITHUB_OUTPUT"
+ 
+   # ---------------------------------------------------------------- trusted: references + judge self-test
+   reference:
+     needs: classify
+-    if: needs.classify.outputs.records_only != 'true'
++    if: needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     steps:
+@@ -206,7 +218,7 @@
+   # ---------------------------------------------------------------- UNTRUSTED: builds and runs agent code
+   untrusted:
+     needs: [classify, reference]
+-    if: needs.classify.outputs.records_only != 'true'
++    if: needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 120
+     steps:
+@@ -283,7 +295,7 @@
+   # ---------------------------------------------------------------- UNTRUSTED: project tasks (xtask)
+   project-linux:
+     needs: classify
+-    if: needs.classify.outputs.records_only != 'true'
++    if: needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 90
+     steps:
+@@ -329,7 +341,7 @@
+     # macOS runners are scarce: run on main and nightly, not on every PR. Its journeys are
+     # "unknown" (never regressions) on PRs; milestone gates use the nightly run.
+     needs: classify
+-    if: github.event_name != 'pull_request' && needs.classify.outputs.records_only != 'true'
++    if: github.event_name != 'pull_request' && needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'
+     runs-on: macos-15
+     timeout-minutes: 90
+     steps:
+@@ -348,6 +360,25 @@
+           path: e2e-macos
+           retention-days: 7
+ 
++  # ---------------------------------------------------------------- UNTRUSTED: the docs fast path's checks
++  # The only jobs that read the Markdown a docs-only PR changes (records_only.py --docs). The
++  # build, test and judge jobs are skipped; `policy` still runs.
++  docs-checks:
++    needs: classify
++    if: needs.classify.outputs.docs_only == 'true'
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    steps:
++      - *judge-checkout
++      - *pr-checkout
++      - *pin-config
++      - name: cargo xtask check-instructions
++        working-directory: pr
++        run: cargo xtask check-instructions
++      - name: cargo xtask check-specs
++        working-directory: pr
++        run: cargo xtask check-specs
++
+   project-nightly:
+     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+     runs-on: ubuntu-24.04
+@@ -403,7 +434,7 @@
+   verdict:
+     name: judge-verdict (full)
+     needs: [classify, reference, policy, untrusted, project-linux, project-macos]
+-    if: always() && needs.classify.outputs.records_only != 'true'
++    if: always() && needs.classify.outputs.records_only != 'true' && needs.classify.outputs.docs_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     permissions:
+@@ -544,12 +575,12 @@
+   # full verdict on a full run) fails: skipped never counts as success here.
+   verdict-gate:
+     name: judge-verdict
+-    needs: [classify, verdict]
++    needs: [classify, verdict, policy, docs-checks]
+     if: always()
+     runs-on: ubuntu-24.04
+     timeout-minutes: 5
+     steps:
+-      - name: Full verdict passed, or records only
++      - name: Full verdict passed, or records or docs only
+         env:
+           NEEDS: ${{ toJSON(needs) }}
+           EVENT: ${{ github.event_name }}
+@@ -561,21 +592,29 @@
+           needs = json.loads(os.environ["NEEDS"])
+           event = os.environ["EVENT"]
+           into_default = os.environ["BASE_REF"] != "" and os.environ["BASE_REF"] == os.environ["DEFAULT_BRANCH"]
++          fast_ok = event == "pull_request" and into_default
+           c, v = needs.get("classify") or {}, needs.get("verdict") or {}
+-          ro = (c.get("outputs") or {}).get("records_only")
+-          print("classify:", c.get("result"), "records_only:", ro, "full verdict:", v.get("result"), "event:", event)
++          p, d = needs.get("policy") or {}, needs.get("docs-checks") or {}
++          outs = c.get("outputs") or {}
++          ro, do = outs.get("records_only"), outs.get("docs_only")
++          print("classify:", c.get("result"), "records_only:", ro, "docs_only:", do, "full verdict:", v.get("result"),
++                "policy:", p.get("result"), "docs-checks:", d.get("result"), "event:", event)
+           if c.get("result") != "success":
+               sys.exit("classify did not succeed")
+-          if ro == "true" and event == "pull_request" and into_default and v.get("result") == "skipped":
+-              line = "judge-verdict: records only (ADR 0020): every changed path is a record path; build, test and judge jobs skipped"
++          def summary(line):
+               print(line)
+               with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                   f.write(line + "\n")
+               sys.exit(0)
+-          if ro == "false" and v.get("result") == "success":
++          if ro == "true" and do == "false" and fast_ok and v.get("result") == "skipped":
++              summary("judge-verdict: records only (ADR 0020): every changed path is a record path; build, test and judge jobs skipped")
++          if (ro == "false" and do == "true" and fast_ok and v.get("result") == "skipped"
++                  and p.get("result") == "success" and d.get("result") == "success"):
++              summary("judge-verdict: docs only (ops/proposals/ci-docs-fast-path.md): every changed path is a docs path; policy and docs-checks passed; build, test and judge jobs skipped")
++          if ro == "false" and do == "false" and v.get("result") == "success":
+               print("judge-verdict: full verdict passed")
+               sys.exit(0)
+-          sys.exit("judge-verdict: no full verdict success and not records only")
++          sys.exit("judge-verdict: no full verdict success and not records or docs only")
+           GATE
+ 
+   # ---------------------------------------------------------------- deploy the web app + dashboard
