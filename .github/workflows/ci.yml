@@ -582,13 +582,19 @@ jobs:
   # ADR 0020, the records fast path: a records-only PR has nothing to review, so once
   # `judge-verdict` passed it as records only, CI posts the `ai-review` success the ruleset
   # requires on the PR's head, and no session is spent posting it (#902 waited for one). It
-  # runs no PR code: one status write. A separate job, so a failed write (a fork PR's read-only
-  # token) can't fail `judge-verdict`; the PR then waits for a session as before.
+  # runs no PR code: one status read and one write. `!cancelled()` because the implicit
+  # `success()` is false when any job upstream was skipped, and on this path `verdict` always
+  # is. It posts only when the head has no `ai-review` status yet, so a failure a session posted
+  # on purpose (ops/tick/owner-feed.md step 3) is never overwritten, re-runs included. A
+  # separate job, so it can't fail `judge-verdict`; a PR from a fork (read-only token) is
+  # skipped, and a failed write doesn't fail the run: either way a session posts it as before.
   records-review:
     name: records-only ai-review
     needs: [classify, verdict-gate]
     if: >-
+      !cancelled() &&
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       needs.classify.outputs.records_only == 'true' &&
       needs.verdict-gate.result == 'success'
     runs-on: ubuntu-24.04
@@ -596,13 +602,20 @@ jobs:
     permissions:
       statuses: write
     steps:
-      - name: Post ai-review success (records only)
+      - name: Post ai-review success (records only), unless the head already has one
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          n=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context == "ai-review")] | length')
+          if [ "$n" != 0 ]; then
+            echo "ai-review already on $HEAD_SHA ($n): left as is"
+            exit 0
+          fi
           gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state=success -f context=ai-review -f target_url="$RUN_URL" \
             -f description="records only (ADR 0020): CI records fast path, no review needed"

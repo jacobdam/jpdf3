@@ -11,8 +11,10 @@ CLASSIFIER is ops/judge/records_only.py (or the proposal's copy), WORKFLOW is
    result to the job output: only a clean `true` on a pull_request is `true`;
 3. the `judge-verdict` gate step (its `run:` block) over a table of `needs` states;
 4. the workflow's structure: the classifier runs from the base commit's checkout, every build,
-   test and judge job is skipped only by the classifier's `true`, and exactly one job is named
-   `judge-verdict`.
+   test and judge job is skipped only by the classifier's `true`, exactly one job is named
+   `judge-verdict`, and the `records-only ai-review` job posts `ai-review` only on a records-only
+   pull_request the gate passed, on its head, when the head has no `ai-review` yet, with no
+   permission but `statuses: write` and nothing checked out.
 Scratch trees go under $SCRATCH when set, else the system temp directory. Needs git, bash and
 python3 (3.9 or later). Exit 0 = every case passes.
 """
@@ -462,8 +464,41 @@ def part4(workflow_text):
         check(re.search(r"(?m)^          %s$" % re.escape(env_line), gtext) is not None, "gate env %s" % env_line)
     named = [j for j, lines in js.items() if key(lines, "name") == "judge-verdict"]
     check(named == ["verdict-gate"], "exactly one job is named judge-verdict: %r" % named)
+    # The records-only ai-review: posts the `ai-review` success only on a pull_request the gate
+    # passed as records only, on the PR's head, with no other permission and no PR checkout.
+    rr = js.get("records-review") or []
+    check(bool(rr), "a records-review job exists")
+    check(key(rr, "needs") == "[classify, verdict-gate]", "records-review needs classify and the gate")
+    rcond = key(rr, "if") or ""
+    if rcond == ">-":  # a folded block: the lines under `if:` until the next job-level key
+        folded = []
+        for line in rr[rr.index("    if: >-") + 1:]:
+            if not line.startswith("      "):
+                break
+            folded.append(line.strip())
+        rcond = " ".join(folded)
+    check(rcond.startswith("!cancelled() && github.event_name == 'pull_request' && ")
+          and "github.event.pull_request.head.repo.full_name == github.repository" in rcond
+          and "needs.classify.outputs.records_only == 'true'" in rcond
+          and "needs.verdict-gate.result == 'success'" in rcond
+          and "||" not in rcond and "always()" not in rcond,
+          "records-review runs only on a records-only pull_request the gate passed: %r" % rcond)
+    rtext = "\n".join(rr)
+    check(re.search(r"(?m)^    permissions:\n      statuses: write$", rtext) is not None
+          and "contents:" not in rtext, "records-review may write statuses and nothing else")
+    check(re.search(r"(?m)^ +(- )?uses:", rtext) is None, "records-review checks out and runs nothing")
+    check("HEAD_SHA: ${{ github.event.pull_request.head.sha }}" in rtext
+          and 'gh api --method POST "repos/$REPO/statuses/$HEAD_SHA"' in rtext
+          and rtext.count("/statuses/") == 1
+          and "-f context=ai-review" in rtext and "-f state=success" in rtext,
+          "records-review posts the ai-review success on the PR head, once")
+    post = rtext.find("gh api --method POST")
+    look = rtext.find('gh api "repos/$REPO/commits/$HEAD_SHA/status"')
+    check(0 <= look < post and 'select(.context == "ai-review")' in rtext
+          and re.search(r'(?m)^ +if \[ "\$n" != 0 \]; then\n.*\n +exit 0$', rtext) is not None,
+          "records-review posts only when the head has no ai-review status yet")
     others = set(js) - {"classify", "reference", "policy", "untrusted", "project-linux", "project-macos",
-                        "project-nightly", "verdict", "verdict-gate", "pages"}
+                        "project-nightly", "verdict", "verdict-gate", "records-review", "pages"}
     check(not others, "no job this test doesn't know: %r" % sorted(others))
     nightly = key(js.get("project-nightly") or [], "if") or ""
     check(nightly == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",

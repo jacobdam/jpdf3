@@ -344,8 +344,9 @@ are "unknown", never regressions, and the nightly gates require it; and except t
 main whose whole diff is record files (ADR 0020, the records fast path,
 `ops/judge/records_only.py` run from the base commit) skips every upstream job but
 `records-only`, and `judge-verdict` passes it as records only; the `records-only ai-review`
-job then posts the `ai-review` success on its head, since a records PR has nothing to review
-(no session posts it). Protected paths also need
+job then posts the `ai-review` success on its head, since a records PR has nothing to review,
+unless the head already has an `ai-review` status (a failure a session posted on purpose stays);
+if that job is skipped (a fork) or its write fails, a session posts it as before. Protected paths also need
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies
@@ -389,6 +390,7 @@ Anthropic, and to OpenAI Codex only through `ops/driver/codex-review.sh`; nothin
 `~/jpdf-research`, credentials or other home-directory files). #161 tracks the launcher's read isolation.
 
 ### 6.8 Independent review (`ai-review`)
+A records-only PR (6.3) gets no review: CI posts its `ai-review` success.
 A fresh subagent receives the diff, the spec, CONSTITUTION and the principle entries (docs/PRINCIPLES.md and ops/PRINCIPLES.md) for the paths the diff touches, but none of the implementation reasoning. It checks:
 - rule violations
 - input that could panic, and unchecked arithmetic on values from input
