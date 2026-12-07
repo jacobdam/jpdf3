@@ -18,6 +18,9 @@ mod mem;
 #[cfg(test)]
 mod mem_tests;
 mod object;
+mod objstm;
+#[cfg(test)]
+mod objstm_tests;
 mod recovery;
 mod stream;
 #[cfg(test)]

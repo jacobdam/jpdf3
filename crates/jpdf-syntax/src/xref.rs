@@ -11,6 +11,7 @@ use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
+use crate::objstm;
 use crate::recovery::{Recovery, Tolerance, Tolerances};
 use crate::stream;
 use crate::xref_stream;
@@ -44,11 +45,11 @@ pub(crate) enum Kind {
     /// An in-use entry whose offset is at or past the end of the file, read as free
     /// ([`Tolerance::OffsetPastEnd`]).
     PastEnd,
-    /// A stream's type 2 entry: object `generation` of the object stream `offset` (§7.5.8.3).
-    /// Resolving it is `Unsupported` until #576.
+    /// A stream's type 2 entry: object `generation` of the object stream `offset` (§7.5.8.3),
+    /// read through `objstm.rs` (§7.5.7).
     Compressed,
-    /// A type 2 entry whose index doesn't fit in 16 bits: `Unsupported` when resolved (#576
-    /// decides it), never a failed open.
+    /// A type 2 entry whose index doesn't fit in 16 bits: `Unsupported("object stream index
+    /// past 65535")` when resolved, never a failed open.
     CompressedWide,
 }
 
@@ -91,19 +92,21 @@ impl Entry {
     }
 }
 
+/// What [`XrefDocument::objstm_table`] returns: the table, whether that call cached it, and
+/// the object stream's span (start, end) when that call read it.
+type TableRead = (Arc<crate::objstm::Table>, bool, Option<(usize, usize)>);
+
 /// Where [`XrefDocument::locate`] finds an object.
 enum Location {
     /// At this byte offset of the file.
     At(usize),
-    /// In an object stream (a type 2 entry): `Unsupported` until #576.
-    Compressed,
+    /// In an object stream (a type 2 entry): object `index` of the object stream numbered
+    /// `stream`; no index when it doesn't fit in 16 bits ([`Kind::CompressedWide`]).
+    Compressed { stream: u32, index: Option<u16> },
     /// Nowhere: a free or missing object, or a generation that doesn't match, is null
     /// (ISO 32000-2 §7.3.10).
     Null,
 }
-
-/// The error of resolving a compressed object (a type 2 entry) until #576 reads object streams.
-pub(crate) const COMPRESSED: SyntaxError = SyntaxError::Unsupported("compressed objects");
 
 /// A file whose cross-reference information has been read.
 /// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
@@ -133,6 +136,17 @@ pub struct XrefDocument<'a> {
     /// The handler an encrypted document was given ([`EncryptedDocument::attach`]): every
     /// object this document parses goes through it before it is cached (ADR 0022 point 7).
     decryptor: Option<Box<dyn Decryptor + 'a>>,
+    /// Whether the chain read selected an `/Encrypt` value: a compressed object is then
+    /// `Unsupported` ([`objstm::ENCRYPTED`]), handler or not.
+    encrypted: bool,
+    /// The offset tables of the object streams read so far, by the stream's object number,
+    /// charged to `retained` as the cache is ([`objstm::Table::retained_cost`]); a table that
+    /// doesn't fit is read again on every compressed resolve.
+    objstms: RefCell<BTreeMap<u32, Arc<objstm::Table>>>,
+    /// Set while an object stream is read for its table ([`Self::objstm_body`]): its `/Length`
+    /// may not be in an object stream (§7.5.7), so reading one can't reach another object
+    /// stream.
+    loading_objstm: Cell<bool>,
 }
 
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
@@ -422,6 +436,9 @@ impl<'a> XrefDocument<'a> {
             cache: RefCell::new(BTreeMap::new()),
             retained: Cell::new(0),
             decryptor: None,
+            encrypted: selected.is_some(),
+            objstms: RefCell::new(BTreeMap::new()),
+            loading_objstm: Cell::new(false),
         };
         Ok((doc, selected))
     }
@@ -454,6 +471,7 @@ impl<'a> XrefDocument<'a> {
     /// is parsed again and given to it too; the byte spans stay, since the objects are the same.
     pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor + 'a>) {
         self.cache.get_mut().clear();
+        self.objstms.get_mut().clear();
         self.retained.set(0);
         self.decryptor = Some(decryptor);
     }
@@ -476,6 +494,16 @@ impl<'a> XrefDocument<'a> {
         self.retained.get()
     }
 
+    /// The retained cost of the cached offset table of object stream `stream`, if it is cached
+    /// (tests).
+    #[cfg(test)]
+    pub(crate) fn objstm_cost(&self, stream: u32) -> Option<u64> {
+        self.objstms
+            .borrow()
+            .get(&stream)
+            .map(|t| t.retained_cost())
+    }
+
     /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
     /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]
@@ -494,7 +522,14 @@ impl<'a> XrefDocument<'a> {
         }
         let offset = match self.locate(r) {
             Location::At(offset) => offset,
-            Location::Compressed => return Err(COMPRESSED),
+            Location::Compressed { stream, index } => {
+                let noted = self.budget.noted();
+                let got = self.compressed(r, stream, index, true);
+                if got.is_err() {
+                    self.budget.restore(noted);
+                }
+                return got;
+            }
             Location::Null => return mem::arc(Object::Null),
         };
         self.check_no_overlap(offset, None)?;
@@ -530,14 +565,21 @@ impl<'a> XrefDocument<'a> {
             Kind::InUse if entry.generation == r.generation => {
                 Location::At(usize::try_from(entry.offset).unwrap_or(usize::MAX))
             }
-            Kind::Compressed | Kind::CompressedWide if r.generation == 0 => Location::Compressed,
+            Kind::Compressed if r.generation == 0 => Location::Compressed {
+                stream: entry.offset,
+                index: Some(entry.generation),
+            },
+            Kind::CompressedWide if r.generation == 0 => Location::Compressed {
+                stream: entry.offset,
+                index: None,
+            },
             _ => Location::Null,
         }
     }
 
     /// Whether `r` is a compressed object (a type 2 entry, matched as [`Self::locate`] does).
     pub(crate) fn is_compressed(&self, r: ObjRef) -> bool {
-        matches!(self.locate(r), Location::Compressed)
+        matches!(self.locate(r), Location::Compressed { .. })
     }
 
     /// Reads the `N G obj` header of `r` at `offset`; the returned parser stands before the
@@ -621,15 +663,36 @@ impl<'a> XrefDocument<'a> {
         if l == stream {
             return unusable;
         }
+        // §7.5.7: an object stream's `/Length` is not in an object stream, whether a resolve
+        // cached it or not.
+        if self.loading_objstm.get() && self.is_compressed(l) {
+            return Err(malformed(
+                "object stream /Length in an object stream",
+                self.offset_of(stream),
+            ));
+        }
         if let Some(cached) = self.cache.borrow().get(&l) {
             return Ok(cached
                 .as_integer()
                 .map_or(stream::Length::Unusable, stream::Length::Value));
         }
-        // A length in an object stream is unsupported as the object is (#576), not unusable.
         let offset = match self.locate(l) {
             Location::At(offset) => offset,
-            Location::Compressed => return Err(COMPRESSED),
+            // A compressed length is read as the object is, and neither it nor its table is
+            // cached; an error reading it is the stream's error, not a length to recover. A
+            // value that is not an integer is unusable, and what its read noted is taken back,
+            // as for an in-use one.
+            Location::Compressed { stream: s, index } => {
+                let noted = self.budget.noted();
+                let value = self.compressed(l, s, index, false)?;
+                return Ok(match value.as_integer() {
+                    Some(n) => stream::Length::Value(n),
+                    None => {
+                        self.budget.restore(noted);
+                        stream::Length::Unusable
+                    }
+                });
+            }
             Location::Null => return unusable,
         };
         let noted = self.budget.noted();
@@ -654,6 +717,126 @@ impl<'a> XrefDocument<'a> {
                 Ok(stream::Length::Unusable)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7),
+    /// cached with its table when `cache` is set, and the object stream's span recorded if this
+    /// call read it, as a resolve records its object's ([`Self::finish`]), so an overlap of the
+    /// object stream and a type 1 object is found whichever is read first: the later of the two
+    /// reads is malformed. A failed read, or
+    /// one with `cache` unset (a `/Length`, whose stream's resolve may still fail; like an
+    /// in-use `/Length`, it records nothing), takes back the table and span it added, so a
+    /// failed resolve leaves the document as it was but for the work it spent
+    /// (specs/core/syntax-memory.md item 5).
+    fn compressed(
+        &self,
+        r: ObjRef,
+        stream: u32,
+        index: Option<u16>,
+        cache: bool,
+    ) -> Result<Arc<Object>, SyntaxError> {
+        if self.encrypted {
+            return Err(objstm::ENCRYPTED);
+        }
+        let index = index.ok_or(objstm::WIDE)?;
+        let (table, added, span) = self.objstm_table(stream)?;
+        let got = table.slot(index, r.num).and_then(|slot| {
+            let value = mem::arc(objstm::parse(self.data, slot, &self.limits, &self.budget)?)?;
+            if cache {
+                let recorded = match span {
+                    Some((at, end)) => {
+                        mem::btree_insert(&mut self.spans.borrow_mut(), at, end)?.is_none()
+                    }
+                    None => false,
+                };
+                if let Err(e) = self.remember(r, &value) {
+                    if let (true, Some((at, _))) = (recorded, span) {
+                        self.spans.borrow_mut().remove(&at);
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(value)
+        });
+        if (got.is_err() || !cache) && added {
+            self.objstms.borrow_mut().remove(&stream);
+            self.retained
+                .set(self.retained.get().saturating_sub(table.retained_cost()));
+        }
+        got
+    }
+
+    /// The offset table of the object stream numbered `stream`, whether this call cached it, and
+    /// the object stream's span when this call read it (not from the cache). The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an object stream's
+    /// generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is an object
+    /// stream in an object stream, and a free or missing one is not there.
+    fn objstm_table(&self, stream: u32) -> Result<TableRead, SyntaxError> {
+        if let Some(table) = self.objstms.borrow().get(&stream) {
+            return Ok((Arc::clone(table), false, None));
+        }
+        let s = ObjRef {
+            num: stream,
+            generation: 0,
+        };
+        // The entry has no place in the file for these two errors: offset 0.
+        let at = match self.locate(s) {
+            Location::At(at) => at,
+            Location::Compressed { .. } => {
+                return Err(malformed("object stream in an object stream", 0));
+            }
+            Location::Null => return Err(malformed("object stream not found", 0)),
+        };
+        let (body, end) = self.objstm_body(s, at)?;
+        let span = Some((at, end));
+        let table = mem::arc(objstm::Table::read(
+            self.data,
+            &body,
+            at,
+            &self.limits,
+            &self.budget,
+        )?)?;
+        let total = self.retained.get().saturating_add(table.retained_cost());
+        if total > self.limits.max_retained_bytes_per_document {
+            return Ok((table, false, span));
+        }
+        mem::btree_insert(&mut self.objstms.borrow_mut(), stream, Arc::clone(&table))?;
+        self.retained.set(total);
+        Ok((table, true, span))
+    }
+
+    /// The object stream `s` at `at` and where it ends, read for its table whether or not a
+    /// resolve cached it, so the `/Length` rule holds whatever was resolved before: its header,
+    /// its dictionary and its body, with its `/Length` read as any stream's except that one in an
+    /// object stream is malformed (§7.5.7). It is checked against the spans recorded so far, is
+    /// not cached and goes through no handler (a compressed object of an encrypted document is
+    /// refused first); [`Self::compressed`] records its span once the resolve succeeds.
+    fn objstm_body(&self, s: ObjRef, at: usize) -> Result<(Stream, usize), SyntaxError> {
+        let not_stream = || malformed("object stream is not a stream", at);
+        self.check_no_overlap(at, None)?;
+        let mut p = self.open_object(s, at)?;
+        let Object::Dict(dict) = p.parse_object()? else {
+            return Err(not_stream());
+        };
+        if !p.lexer.eat_keyword(b"stream")? {
+            return Err(not_stream());
+        }
+        let was = self.loading_objstm.replace(true);
+        let length = || stream::length_of(&dict, |l| self.indirect_length(l, s));
+        let data = stream::read_body(&mut p.lexer, self.data, length);
+        self.loading_objstm.set(was);
+        let data = data?;
+        let end = p.lexer.pos();
+        self.check_no_overlap(at, Some(end))?;
+        Ok((Stream { dict, data }, end))
+    }
+
+    /// Where the in-use object `r` starts in the file, for an error about it (0 if it is not
+    /// in use).
+    fn offset_of(&self, r: ObjRef) -> usize {
+        match self.locate(r) {
+            Location::At(at) => at,
+            _ => 0,
         }
     }
 
@@ -682,7 +865,7 @@ impl<'a> XrefDocument<'a> {
 /// Fixed cost of one cache entry in the map: the key and the `Arc` pointer (16 bytes) in a
 /// B-tree node at least 5/11 full, plus internal nodes and the node's allocator header (about
 /// 54 bytes; specs/core/memory-budget.md).
-const CACHE_ENTRY_OVERHEAD: u64 = 64;
+pub(crate) const CACHE_ENTRY_OVERHEAD: u64 = 64;
 
 /// Bytes the allocator really holds for a heap allocation of `n` bytes. This is glibc's
 /// malloc on 64-bit Linux, where the judge runs: an 8-byte header, rounded up to 16, at least

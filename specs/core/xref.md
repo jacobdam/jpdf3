@@ -1,11 +1,12 @@
-# Cross-reference streams and hybrid files
+# Cross-reference streams, hybrid files and object streams
 
 Area: syntax
 ISO 32000-2 clauses: §7.5.8 (cross-reference streams), §7.5.8.4 (hybrid-reference files),
-§7.5.6 (updates), §7.5.7 (compressed objects' generation), §7.3.10 (null references)
+§7.5.6 (updates), §7.5.7 (object streams), §7.3.10 (null references)
 Journeys: none directly (every journey opens a file; most files written since PDF 1.5 have a
 cross-reference stream)
-Status: implemented (part 1 of #575: unfiltered streams; #1024 decodes filtered ones)
+Status: implemented (part 1 of #575: unfiltered streams; #1024 decodes filtered ones. Part 1
+of #576: unfiltered object streams; #1037 decodes filtered and encrypted ones)
 
 ## Behavior
 `XrefDocument::parse` and `open` (crates/jpdf-syntax/src/xref.rs) read the `startxref` offset,
@@ -57,11 +58,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
      offset at or past the end of the file, or past `u32`, is read as free with
      `OffsetPastEnd`, exactly as a table's entry is;
    - type 2: object `field 3` of the object stream `field 2` (a stream number past `u32` is
-     malformed). Resolving it is `Unsupported("compressed objects")` until #576; only a
-     reference of generation 0 matches it (§7.5.7), any other generation is null. An index past
-     65535 is kept as a kind of its own, unsupported the same way, so no file fails to open on
-     it (#576 decides it). A stream object whose indirect `/Length` is compressed is
-     `Unsupported` too, not a length to recover;
+     malformed), resolved as Object streams below says; only a reference of generation 0
+     matches it (§7.5.7), any other generation is null. An index past 65535 is kept as a kind
+     of its own, so no file fails to open on it, and resolving it is `Unsupported("object
+     stream index past 65535")` (`Entry` keeps the index in 16 bits);
    - any other type: free, a reference to the null object (§7.5.8.3).
    `Entry` stays 12 bytes (`kind` in the padding), so the memory model is unchanged.
 8. **The trailer.** The stream's dictionary is the section's trailer (§7.5.8.2): `/Root`,
@@ -71,7 +71,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
 9. **Encryption** (ADR 0022 point 5): the stream itself is never encrypted (§7.6.2) and is read
    before any handler. An `/Encrypt` reference to a compressed object is `Malformed("/Encrypt in
    an object stream")`; a reference among the encryption dictionary's values to one is
-   `Malformed("/Encrypt references an object in an object stream")`.
+   `Malformed("/Encrypt references an object in an object stream")`. Any other compressed
+   object of an encrypted document is `Unsupported("compressed objects in an encrypted
+   document")`, with or without a handler: its object stream's data is encrypted (§7.6.2) and
+   needs the decoding step of #1037.
 
 ### Hybrid files
 A table section whose trailer has `/XRefStm` (§7.5.8.4). The reader looks in the table, then in
@@ -101,6 +104,70 @@ specs/core/recovery.md). The records a failed stream counted stay counted agains
 failed is not tried again when an older table names it (R2.1 of PR #1026). A limit met while
 reading it fails the open. A stream section's own `/XRefStm` is not read.
 
+### Object streams
+`XrefDocument::resolve` of a type 2 entry, object `i` of the object stream `S`
+(crates/jpdf-syntax/src/objstm.rs; §7.5.7). Every answer below is the resolve's; none fails the
+open.
+
+1. **The object stream** is the object `S 0 R` at a type 1 entry. It is read for its table on
+   a path of its own, whether or not a resolve cached `S` (so item 7's `/Length` rule holds
+   whatever was resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream
+   object's, checked against the spans recorded so far and not cached. Its span is recorded
+   once a compressed resolve that read it succeeds (and taken back with it if its cache entry
+   is refused), so an overlap of `S` and a type 1 object is found whichever of the two is read
+   first: the later read is `Malformed("indirect objects overlap")` (R2.1, R3.2 of PR #1036); a failed compressed resolve and a
+   `/Length` read record nothing, as an in-use `/Length`'s read records nothing
+   (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
+   `Malformed("object stream in an object stream")`; a free or missing `S` is
+   `Malformed("object stream not found")`, both at offset 0 (the entry has no place in the
+   file). A value that is not a dictionary followed by `stream` is `Malformed("object stream is
+   not a stream")` at `S`'s offset.
+2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) the name `ObjStm`, else
+   `Malformed("object stream without /Type /ObjStm")` (mutool and pdfinfo read a file without
+   it and qpdf warns: #1038 measures it as a candidate tolerance). `/Filter` absent, null or
+   `[]`, else `Unsupported("filtered object streams")` until #1037. `/N` and `/First`
+   non-negative integers, `/First` at most the data's length, else `Malformed("invalid /N in
+   object stream")` / `Malformed("invalid /First in object stream")`; all at `S`'s offset.
+3. **The offset table:** `/N` pairs of integers, lexed from the data's start with nothing past
+   `/First` in view: each a non-negative integer, the number in `u32` (else
+   `Malformed("invalid object stream offset table")`, also when the pairs run out before
+   `/First`). Each offset, from `/First`, must be before the data's end (`Malformed("object
+   stream offset past its data")`) and past the offset before it (`Malformed("object stream
+   offsets not increasing")`: §7.5.7 says the offsets are in increasing order, and qpdf,
+   mutool and pdfinfo all fail on a file whose table lists them out of order, probed on
+   2026-12-07). The table is read once per object stream and cached (item 6).
+4. **The entry against the table:** `i` at least `/N` is `Malformed("object stream index past
+   /N")` at `S`'s offset; a table number at `i` that is not the object's is `Malformed("object
+   stream does not hold the object")` at that object's offset.
+5. **The object** is parsed from its offset, with the lexer seeing nothing past the next
+   object's offset (or the data's end for the last one): two objects with no white space
+   between them are two objects. The slot holds that one value, then only white space and
+   comments: a value cut by the next offset is malformed, and any token after the value (a
+   reference cut after its generation, other bytes, `stream` after a dictionary, which §7.5.7
+   puts in no object stream) is `Malformed("object stream slot holds more than one value")` at
+   the slot's start. No deviation is read leniently, so no tolerance is added (P11). The value
+   goes through no handler (item 9 above) and is cached as any object is
+   (specs/core/resolve-cache.md).
+6. **The table cache.** The offset tables read so far are kept by `S`, charged to
+   `max_retained_bytes_per_document` with the object cache, each as a cached object is: the
+   entry overhead, the `Arc` holding the table and the pairs by capacity
+   (`Table::retained_cost`). A table that doesn't fit is not kept, and each compressed resolve
+   in `S` then reads it again. A compressed resolve that fails takes back the table it cached,
+   and records no span (item 1), so it leaves the document as it was but for the work it spent:
+   no span, no cache entry, `retained_bytes` and the noted tolerances unchanged
+   (specs/core/syntax-memory.md item 5).
+7. **Lengths.** A stream's indirect `/Length` that is compressed is read through its object
+   stream as the object is, and neither the value nor the table it read is cached: an integer is
+   the length, another value is unusable as an in-use one is (what its read noted is taken
+   back), and an error reading it is the stream's error, not a length to recover. An object
+   stream's own `/Length` in an object stream is `Malformed("object stream /Length in an object
+   stream")` at `S`'s offset when its table is read (§7.5.7 forbids it), cached or not, so
+   reading a length reaches at most one object stream. `S` resolved as an object is a stream
+   like any other: its compressed `/Length` is read.
+8. **Not read:** `/Extends` (§7.5.7: it names the collection a stream belongs to; the
+   cross-reference entry says where each object is, so no chain is followed and none can
+   loop).
+
 ## Persistence
 Read only. Writing cross-reference streams is M6 (PLAN §8, qpdf's object and xref streams on
 write).
@@ -110,9 +177,13 @@ None.
 
 ## Errors
 Every error above is a `SyntaxError`: `Malformed` (exit 2) with the section's offset,
-`Unsupported` (exit 3) for a filtered stream and for a compressed object's resolve,
-`LimitExceeded` (exit 2). `jpdf-cli info` on a file whose only section is an unfiltered stream
-prints its pages. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 0021 point 2).
+`Unsupported` (exit 3) for a filtered stream, a filtered object stream, a compressed object of
+an encrypted document and an object stream index past 65535, `LimitExceeded` (exit 2). The
+errors of a compressed object's resolve are the resolve's: they fail the open only when
+`Document::open` needs the object (`jpdf-cli info` on a file whose catalog is in a filtered
+object stream is exit 3). `jpdf-cli info` on a file whose only section is an unfiltered stream
+prints its pages, and so does one whose catalog, page tree and page are in an unfiltered
+object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 0021 point 2).
 
 ## Limits
 - `max_xref_entries`: every subsection of every section, tables and streams, counted before its
@@ -133,6 +204,17 @@ prints its pages. A `Malformed` chain read is a rebuild cause once #577 lands (A
   allocated for the data (it is a slice of the file). Test:
   `the_xref_stream_read_propagates_a_refusal` (every gauge read refused in turn, in a stream
   file and a hybrid file).
+- Object streams: the table read and each object's parse are lexed, so they charge the lexing
+  budget, checked before each answer (a refused memory charge answers as it is), and each
+  object counts against `max_objects_per_document`. A slot ends at the next offset, so the
+  objects of one object stream are lexed at most once each while their table and values stay
+  cached; past the retained limit a table is lexed again per resolve, which the lexing budget
+  bounds. The pairs vector grows as pairs are read (a huge `/N` allocates nothing until its
+  integers are there). Tests: `the_compressed_resolve_is_inside_the_document_limits` (four
+  exits, each at `n` and `n − 1` lexed bytes; the object limit at the limit and one under),
+  `the_table_is_cached_within_the_retained_limit` (at the limit, one under, one under the
+  table), `the_compressed_resolve_propagates_a_refusal` (every gauge read of the resolve
+  refused in turn, alone).
 
 ## Security
 Self-check:
@@ -151,7 +233,23 @@ Self-check:
   crates/jpdf-syntax/src/xref_stream_tests.rs.
 - A hostile file can't make the reader decode anything (no filter runs in part 1), nor read
   outside the file (the body is a checked range; records are slices of it).
-- Not seen by these tests: real-world streams, which are filtered (#1024's corpus check).
+- Object streams: `/N`, `/First`, the pairs, the index and the slot bounds are `usize`/`u32`
+  through `try_from` and `checked_add`; every slot is inside the stream's data, which is inside
+  the file. What broken implementation still passes? One that read past `/First` for pairs
+  (the `/First 4` row with a fifth integer after it), let a slot run into the next object or
+  hold a second token (the `(ab`, `1 0`, `xx` and `stream` rows), accepted equal or decreasing
+  offsets, ignored the table's number, kept a failed resolve's table, object stream or noted
+  tolerances (`the_table_is_cached_within_the_retained_limit`,
+  `a_failed_compressed_resolve_keeps_no_state`), cached a length read's table or kept an
+  unusable one's noted kinds (`a_length_read_caches_no_table`,
+  `an_unusable_compressed_length_notes_nothing`), let an object overlap the object stream
+  (`an_object_inside_the_object_stream_overlaps_it_in_either_order`), or followed an object stream's compressed `/Length`, in
+  either resolve order (`lengths_are_read_through_object_streams`,
+  `an_object_streams_own_length_is_refused_in_any_order`).
+  A hostile file can't make the reader decode anything in part 1 (no filter runs; a filtered
+  or encrypted object stream is `Unsupported`).
+- Not seen by these tests: real-world streams, which are filtered (#1024's and #1037's corpus
+  checks).
 
 ## Accessibility
 None.
@@ -168,4 +266,6 @@ crates/jpdf-syntax/src/xref_stream_tests.rs (one test per set above), the update
 tests in crates/jpdf-syntax/src/xref.rs, `the_xref_stream_read_propagates_a_refusal` in
 crates/jpdf-syntax/src/mem_tests.rs, crates/jpdf-engine/tests/open.rs
 (`startxref_at_a_non_xref_object_is_malformed`, `hybrid_file_is_read_through_its_table`) and
-tools/jpdf-cli/tests/cli.rs (an unfiltered stream file opens; a filtered one is exit 3).
+tools/jpdf-cli/tests/cli.rs (an unfiltered stream file opens; a filtered one is exit 3; the
+same with the catalog in an object stream), crates/jpdf-syntax/src/objstm_tests.rs (one test per
+item of Object streams) and `the_compressed_resolve_propagates_a_refusal`.

@@ -610,6 +610,56 @@ fn xref_stream_pdf(extra: &str) -> Vec<u8> {
     out
 }
 
+/// The one-page file of [`xref_stream_pdf`] with its catalog, page tree and page compressed
+/// (ISO 32000-2 §7.5.7): they are objects 0 to 2 of the object stream 5, which the
+/// cross-reference stream (4) lists in use, with the stream itself. `extra` goes into the object
+/// stream's dictionary.
+fn objstm_pdf(extra: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
+    ];
+    let (mut table, mut body) = (String::new(), String::new());
+    for (num, text) in (1..).zip(objects) {
+        table.push_str(&format!("{num} {} ", body.len()));
+        body.push_str(text);
+        body.push('\n');
+    }
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let objstm_at = out.len();
+    out.extend(
+        format!(
+            "5 0 obj\n<< /Type /ObjStm /N 3 /First {} {extra}/Length {} >>\nstream\n{table}{body}\nendstream\nendobj\n",
+            table.len(),
+            table.len().saturating_add(body.len())
+        )
+        .as_bytes(),
+    );
+    let xref_at = out.len();
+    let mut entries = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
+    for index in 0..3u16 {
+        entries.push(2);
+        entries.extend(5u32.to_be_bytes());
+        entries.extend(index.to_be_bytes());
+    }
+    for at in [xref_at, objstm_at] {
+        entries.push(1);
+        entries.extend(u32::try_from(at).unwrap_or(u32::MAX).to_be_bytes());
+        entries.extend([0, 0]);
+    }
+    out.extend(
+        format!(
+            "4 0 obj\n<< /Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            entries.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&entries);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    out
+}
+
 /// #559 item 8: each kind of engine error gets its own exit code and stderr line
 /// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3 (`/Encrypt`, a nested page tree, a
 /// filtered cross-reference stream, #575), a limit or a malformed file 2.
@@ -652,6 +702,12 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             3,
             "not implemented: filtered cross-reference streams",
         ),
+        (
+            // #576 part 1: the same for an object stream holding the catalog.
+            temp_file(&objstm_pdf("/Filter /FlateDecode "))?,
+            3,
+            "not implemented: filtered object streams",
+        ),
     ];
     for (f, want, line) in cases {
         let o = cli(&["info", f.to_str().unwrap()])?;
@@ -664,6 +720,11 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
     }
     // #575: a file whose only section is an unfiltered cross-reference stream opens.
     let f = temp_file(&xref_stream_pdf(""))?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
+    // #576 part 1: and one whose catalog, page tree and page are in an unfiltered object stream.
+    let f = temp_file(&objstm_pdf(""))?;
     let o = cli(&["info", f.to_str().unwrap()])?;
     assert_eq!(code(&o), Some(0), "{o:?}");
     assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
