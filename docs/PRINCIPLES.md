@@ -369,7 +369,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
   `FileBytes`; its mutable state is `DocState`, written only through logged methods), task 6
   the starved-source harness (measurement), task 7 the `cargo xtask` lint on `NeedData` arms,
-  catch-all error arms and `Cell`/`RefCell` fields outside `DocState`; reviewer vigilance for
+  catch-all error arms and `Cell`/`RefCell` fields outside `DocState` and `FileBytes`; reviewer vigilance for
   what they don't see.
 - **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
   code catches `NeedData` outside the engine's supply loop, by an arm or by a combinator; every

@@ -93,13 +93,18 @@ and **where a rerun may resume**.
    charges it once, whatever kind of state the work wrote: this rule has no list of kinds.
    The engine restores `DocState` from an undo log of the writes made since the last commit
    point, charged through `jpdf-mem` and emptied at each commit point, at `end` and at
-   `cancel`. It holds every counter's value at the commit point, once (a counter written per
-   byte or token adds nothing to it), and one key per insert into or removal from a map of
-   `DocState` (an insert is undone by removing its key, a removal by putting the value back).
-   The maps it can name are bounded by limits the document already has: cached objects and
-   object-stream tables by `max_retained_bytes_per_document`, sections by `max_xref_sections`,
-   entries and spans by `max_xref_entries`, the walk's nodes by `max_pages`. Task 10 adds that
-   term to P8's derivation. A run that ends otherwise
+   `cancel`. It records net changes against the commit point, never operations: every
+   counter's value at the commit point, once (a counter written per byte or token adds nothing
+   to it), and, for each key of a map of `DocState` written since the commit point, once, at
+   its first write, what the key held at the commit point: nothing (the key is removed on
+   restore) or the value it held then (put back on restore). A key inserted and removed again
+   since the commit point, however often (`XrefDocument::compressed` with `cache` unset takes
+   its object-stream table back out), stays one entry that keeps no value. So the log holds at
+   most one entry per distinct key, and the values it keeps are values the maps held at the
+   commit point, already counted in `retained` then. The keys are object numbers, object-stream
+   numbers and the offsets of entries the view lists (bounded by `max_xref_entries`), sections
+   (`max_xref_sections`) and the walk's nodes (`max_pages`). Task 10 adds that term to P8's
+   derivation. A run that ends otherwise
    (a value or another error) keeps its writes, as today: `LexBudget::restore`'s rule for a
    failed resolve is unchanged.
 5. **A cancelled operation is a run that is never rerun.** `cancel` puts `DocState` back to
@@ -372,7 +377,7 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
 | 9 | `jpdf-engine` supply loop (`begin`, `end` and `cancel` around each operation) and `jpdf-cli` answering `NeedData` from its file by ranges, with an engine read log (the one J-RD-26 names). Estimate: about 800 added. | task 5 |
 | 10 | The resident cap, segment pins and eviction (`Limits::max_resident_file_bytes`, the `jpdf-mem` charge, point 8's `LimitExceeded` and `NoRoom`), and P8's derivation: `MemoryBudget::file` (crates/jpdf-syntax/src/budget.rs) counts `max_resident_file_bytes` for the chunks plus the same again for a cross-chunk copy plus the digest table (32 bytes per chunk) instead of `max_file_size`, and `MemoryBudget::retained` counts the undo log (point 4's bound), with a boundary test. Estimate: about 1,000 added. | task 9 (so `jpdf-cli` answers `NeedData` before a cap can evict what it supplied) |
 | 11 | The rebuild scan's resumable form (point 6: its commit points, its continuation in `DocState`, the batch of point 8), or its conversion if #1031 merged before task 4. Estimate: about 1,000 added. | task 10 |
-| 12 | The page tree walk's resumable form (point 6: `jpdf_cos::flat_page_tree` keeps its pending kids and counts in `DocState`, a commit point per node) and its fixtures. Estimate: about 700 added. | task 10 |
+| 12 | The page tree walk's resumable form (point 6: `jpdf_cos::flat_page_tree` keeps its whole continuation in `DocState`, a commit point per node) and its fixtures. Estimate: about 700 added. | task 10 |
 | 13 | The per-chunk digests, `SourceChanged` and poisoning (point 10), with `jpdf-engine` passing its `Hasher` to `FileBytes`. Estimate: about 600 added. | task 10 |
 
 The command protocol's `NeedData` and `SupplyData` messages are not a task here: they land with
@@ -443,9 +448,9 @@ reviewers for what those don't see.
     the apps run. Remote files become a native-layer feature, not an engine change.
 - **Harder:**
   - Tasks 3 to 5 touch most of `jpdf-syntax` once, and task 12 changes `jpdf-cos`'s walk.
-  - The undo log costs memory and time on every write, also for a file supplied whole (bounded
-    by the writes of one operation, so by the lexing budget and the object limit; task 10
-    counts it in P8's derivation).
+  - The undo log costs memory and time on every write, also for a file supplied whole (one
+    entry per distinct key written since the commit point, point 4; task 10 counts it in P8's
+    derivation).
   - A rerun repeats all work since the last commit point that no cache holds; point 9 bounds the
     reruns, and the bench measures the cost for files supplied whole (expected near zero).
   - Point 8 refuses files that open today: a segment that reads more than
