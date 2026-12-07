@@ -31,6 +31,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0037 | product; also process: the judge, guard and protected-path checks it prescribes | [0037-bindings-cross-a-hand-written-byte-abi.md](0037-bindings-cross-a-hand-written-byte-abi.md): Bindings cross a hand-written byte ABI in one protected file each, not a generator runtime |
 | 0039 | product | [0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md](0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md): An exempt tolerance stays while qpdf or most engines read it so and it hides no page |
 | 0040 | product | [0040-the-rebuild-scan-resumes-where-the-parser-says-a-failed-value-stopped.md](0040-the-rebuild-scan-resumes-where-the-parser-says-a-failed-value-stopped.md): The rebuild scan resumes where the parser says a failed value stopped, never at a byte count |
+| 0046 | product | [0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md](0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md): A job checks only its own trace, so its result doesn't depend on history; workers hold replicas; edits live in an overlay over an unchanged base |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 

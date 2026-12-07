@@ -149,15 +149,17 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 ## P11. Lenient reads are listed tolerances or the one rebuild; one view per document
 - **Invariant:** every deviation from ISO 32000-2 the reader accepts is either a tolerance
   listed in `specs/core/recovery.md` (one reading, never a choice between two objects for one
-  reference) that sets its kind in `recovery()`, or the rebuild. The file's cross-reference is
+  reference) that sets its kind in `recovery()` (after `open`, in the result of the job that
+  noted it, ADR 0046 point 6), or the rebuild. The file's cross-reference is
   the view unless the chain read fails with `Malformed` or an entry that `Document::open` uses
   doesn't hold its object; then one forward scan, at most once per open, replaces the whole
   view and is never merged with the sections that did read. An unused bad entry changes
   nothing. `LimitExceeded` and `Unsupported` never start the rebuild. A view doesn't change
   once `open` returns. The rebuild uses only limits that existed before it (the one lexing
   budget, carried over; `max_xref_entries` for every header found, with one table alive at a
-  time; `max_objects_per_document`; the per-parse limits; `jpdf-mem`), its work is linear in
-  the file's size, and every answer comes after a lexing-budget check of every byte lexed for
+  time; `max_objects_per_document`, which ADR 0046 task 1 renames `max_objects_per_job`;
+  the per-parse limits; `jpdf-mem`; all within `open`'s job), its work is linear in the
+  file's size, and every answer comes after a lexing-budget check of every byte lexed for
   it.
 - **Decided in:** ADR 0021; ADR 0040 for where the rebuild scan resumes after a failed value.
 - **Enforced by:** nothing yet beyond the types on main (the entries and trailer of
@@ -357,3 +359,38 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   through a helper that calls it); a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
+
+## P31. A job checks only its own trace; workers hold replicas; edits live in an overlay; display items name their source
+- **Invariant:** a job (one engine call the host makes, ADR 0045's operation) gives a final
+  result that depends only on the file's bytes, the limits, the overlay's state and its own
+  call, after any history of other jobs (cancelled ones included), with any bytes held and on
+  any replica, except a `LimitExceeded("memory")`. Every check a job makes (each per-job limit,
+  the resident cap, the retained cap's admission, overlap) reads only the job's tally, which a
+  miss and a hit build from the same events, and what `open` fixed. No per-job count outlives its
+  job, and no per-document cap is reset. A document is `Send` and no engine API needs `Sync`:
+  parallelism is by replicas. The base doesn't change after `open`; every edit is a transaction
+  in the overlay; an incremental save appends exactly the overlay's net change since the last
+  save to the bytes as last saved, and reopening it gives the document's values. Every display
+  item names the operator and stream that drew it.
+- **Decided in:** ADR 0046 (which amends ADR 0045 points 4, 5 and 8 and its invariant: ADR 0046
+  point 9).
+- **Enforced by:** nothing yet. ADR 0046 task 1 adds the types (the tally in `DocState`, zero at
+  `begin`; the `Send` assertion; each `Limits` field's kind), task 2 `read(key)`, the records
+  and the admission from the tally, task 3 the resident check on the tally, task 5 the history
+  harness (measurement), tasks 8 and 9 the overlay and the reopen harness, task 6 the provenance
+  check; reviewer vigilance for what they don't see.
+- **Reviewers check:** every read of a cached value goes through `read(key)`, and a new cache
+  stores a record with each value; a production appends an event for each charge, file read,
+  tolerance kind, span, dependency read, overlay entry read and absent number looked up, and no
+  check reads a cache, its free room or the chunk store; admission reads the tally, and eviction
+  takes only values the running job hasn't admitted, least recently used first; an overlay
+  change evicts every cached value whose record names, directly or through its dependencies,
+  what it changed; no count that a job charges outlives the job; a host with no user runs each
+  command as one job; no code reads a clock to decide a result, and each new input loop's
+  checkpoint checks the cancel signal; no engine type gains a `Sync` requirement or shared
+  mutable state between replicas; no code writes the base after `open`, and every edit path goes
+  through `commit`; a save writes no byte before the last save's end; a new display item kind
+  takes a provenance.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
+  `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
+  `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
