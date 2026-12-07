@@ -104,8 +104,9 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      `trailer.Size~int` `a`, `b`, `ab`, `ba` and `na` rows, where the size kept decides
      `SizeTooSmall`; its other rows are checked only by the comparisons with the one-entry rows);
    - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
-     first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
-     (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
+     first, where `Dict::get` answers something, unless the newest trailer decided (a lone
+     `/Encrypt null` or, since #869, no `/Encrypt` key, with one `/Root` reference, #861), so
+     `an`, `nn` and `abn` are refused although every engine opens them.
    #976 changes these 91 rows on purpose, from this table.
 5. **Not this table's question:** how jpdf reads one entry (an update without `/Root`, a lone
    null, a missing object), where jpdf and the engines also differ on some rows (`update.Root`

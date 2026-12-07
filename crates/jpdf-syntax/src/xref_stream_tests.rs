@@ -748,3 +748,165 @@ fn the_stream_read_is_inside_the_lexing_budget() {
         assert_eq!(with_slack(n), answer, "{body}");
     }
 }
+
+/// #869 (R1.4 and S1.1 of PR #1043): the newest section decides whether it is a table or a
+/// stream. A stream over a table whose trailer has `/Encrypt 9 0 R`: with the stream's own
+/// `/Root 1 0 R` and no `/Encrypt`, the document is plain with `EncryptAbsentOverOlder`, as
+/// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (2026-12-07: not encrypted, 1
+/// page); without that `/Root` it decides nothing and the older value is refused (there qpdf
+/// finds no `/Root`, mutool no page tree, and pdfinfo opens it: the engines split).
+#[test]
+fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
+    let build = |root: &str| {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let one = put(&mut out, 1, CATALOG);
+        let two = put(&mut out, 2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        let three = put(
+            &mut out,
+            3,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+        );
+        let table = put_table(
+            &mut out,
+            0,
+            &[one, two, three],
+            b"",
+            "/Size 4 /Root 1 0 R /Encrypt 9 0 R",
+        );
+        let at = out.len();
+        let d = recs(&[(1, at, 0)]);
+        put_stream(
+            &mut out,
+            4,
+            &format!("/Size 5 /W [1 4 1] /Index [4 1] {root} /Prev {table}"),
+            &d,
+        );
+        tail(&mut out, at);
+        out
+    };
+    let data = build("/Root 1 0 R");
+    let doc = parse(&data).expect("opens");
+    assert_eq!(
+        doc.recovery().tolerances(),
+        NONE.with(Tolerance::EncryptAbsentOverOlder)
+    );
+    assert!(matches!(
+        XrefDocument::open(&data, &Limits::default()),
+        Ok(Opened::Plain(_))
+    ));
+    assert_eq!(
+        parse_err(&build("")),
+        SyntaxError::Unsupported("encrypted documents")
+    );
+}
+
+/// #869 (S2.1 of PR #1043): the other section order and a long chain. A newest table with
+/// `/Root 1 0 R` and no `/Encrypt` over a stream whose dictionary has `/Encrypt 9 0 R`, and a
+/// table chain whose oldest trailer has `/Encrypt 9 0 R` under eight updates without it, are
+/// plain with `EncryptAbsentOverOlder`, as qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read
+/// them (2026-12-07: not encrypted, 1 page each, the newest page's `/MediaBox`).
+#[test]
+fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
+    let mut files = Vec::new();
+    // A table over a stream.
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut out, 1, CATALOG);
+    let two = put(&mut out, 2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    let three = put(
+        &mut out,
+        3,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+    );
+    let at = out.len();
+    let d = recs(&[
+        (0, 0, 255),
+        (1, one, 0),
+        (1, two, 0),
+        (1, three, 0),
+        (1, at, 0),
+    ]);
+    put_stream(
+        &mut out,
+        4,
+        "/Size 5 /W [1 4 1] /Root 1 0 R /Encrypt 9 0 R",
+        &d,
+    );
+    let page = put(
+        &mut out,
+        3,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 20] >>",
+    );
+    let top = put_table(
+        &mut out,
+        3,
+        &[page],
+        b"",
+        &format!("/Size 5 /Root 1 0 R /Prev {at}"),
+    );
+    tail(&mut out, top);
+    files.push(out);
+    // Nine table sections, the oldest with /Encrypt.
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let one = put(&mut out, 1, CATALOG);
+    let two = put(&mut out, 2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    let three = put(
+        &mut out,
+        3,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+    );
+    let mut prev = put_table(
+        &mut out,
+        0,
+        &[one, two, three],
+        b"",
+        "/Size 4 /Root 1 0 R /Encrypt 9 0 R",
+    );
+    tail(&mut out, prev);
+    for width in 11..19 {
+        let page = put(
+            &mut out,
+            3,
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} 10] >>").as_bytes(),
+        );
+        prev = put_table(
+            &mut out,
+            3,
+            &[page],
+            b"",
+            &format!("/Size 4 /Root 1 0 R /Prev {prev}"),
+        );
+        tail(&mut out, prev);
+    }
+    files.push(out);
+    for (i, (data, width)) in files.iter().zip([20, 18]).enumerate() {
+        let doc = parse(data).expect("opens");
+        // The newest page, as the three engines show it.
+        let page = value(&doc, 3).ok();
+        let got = page
+            .as_ref()
+            .and_then(|p| p.as_dict())
+            .and_then(|d| d.get(b"MediaBox"));
+        let want = Object::Array(
+            [0, 0, width, if i == 0 { 20 } else { 10 }]
+                .into_iter()
+                .map(Object::Integer)
+                .collect(),
+        );
+        assert_eq!(got, Some(&want), "{i}");
+        assert_eq!(
+            doc.recovery().tolerances(),
+            NONE.with(Tolerance::EncryptAbsentOverOlder),
+            "{i}"
+        );
+        // And the document `open` returns (S3.3 of PR #1043).
+        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default()) else {
+            panic!("{i}: not plain");
+        };
+        assert_eq!(value(&opened, 3).ok(), page, "{i}");
+        assert_eq!(
+            opened.recovery().tolerances(),
+            NONE.with(Tolerance::EncryptAbsentOverOlder),
+            "{i}"
+        );
+    }
+}

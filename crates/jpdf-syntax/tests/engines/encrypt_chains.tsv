@@ -1,0 +1,13 @@
+# qpdf version 12.4.2; mutool version 1.28.6; pdfinfo version 26.11.0
+name	fnv	qpdf	mutool	pdfinfo	qpdf_w	mutool_w	pdfinfo_w
+table-stream	d19c3873a9e571d2	u	u	u	11	11	11
+table-stream-noroot	31f25e6f31073b2c	x	x	e	-	11	-
+stream-table	8bcc27e143f29f5c	u	u	u	11	11	11
+stream-table-noroot	94169674a81c044a	x	x	e	-	11	-
+table-stream-table	f920883908b2e639	u	u	u	12	12	12
+nine-tables	158e26fcfe024a38	u	u	u	18	18	18
+middle-string	72ea9a81e2124dd4	u	u	u	12	12	12
+middle-int	60a2d3294d0d4fc8	u	u	u	12	12	12
+middle-dict	b80bfedd7109f735	u	u	u	12	12	12
+middle-ref-null	3107ad5830f28d80	u	u	u	12	12	12
+newest-value	ecdf11855bfb0e71	e	e	e	-	11	-

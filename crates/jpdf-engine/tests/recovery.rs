@@ -349,6 +349,22 @@ fn cases() -> Option<Vec<Case>> {
             vec![EncryptNullOverOlder],
         ),
         (
+            "encrypt-absent-over-older",
+            update(
+                file(trailer("/Size 5 /Root 1 0 R /Encrypt 9 0 R")),
+                "/Size 5 /Root 1 0 R",
+            )?,
+            vec![EncryptAbsentOverOlder],
+        ),
+        (
+            "encrypt-absent-over-older-null",
+            update(
+                file(trailer("/Size 5 /Root 1 0 R /Encrypt null")),
+                "/Size 5 /Root 1 0 R",
+            )?,
+            vec![],
+        ),
+        (
             "xrefstm",
             file(trailer("/Size 5 /Root 1 0 R /XRefStm 3")),
             vec![XRefStmIgnored],

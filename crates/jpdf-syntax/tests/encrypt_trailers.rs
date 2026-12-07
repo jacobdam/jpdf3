@@ -12,7 +12,8 @@
 //! - two revisions, the update's `/Root` `1 0 R`: the reader opens exactly the files all three
 //!   engines open unencrypted, except the refusals listed in
 //!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue;
-//! - three revisions, the newest `/Root` `1 0 R`: as two revisions, with `REFUSED_THREE`;
+//! - three revisions, the newest `/Root` `1 0 R`: exactly the files all three engines open
+//!   unencrypted (#869 emptied the list of refusals these rows had);
 //! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
 //!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
@@ -27,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Dict, Limits, ObjRef, Opened, SyntaxError, XrefDocument};
+use jpdf_syntax::{Dict, Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -53,20 +54,15 @@ fn shape(name: &str) -> Option<&'static str> {
 }
 
 /// Files the three engines open unencrypted that the reader still refuses, until encryption is
-/// read (M1, PLAN §8): `<update shape>:<older shapes, comma-separated>`.
-/// - An update without `/Encrypt` over an older one (#869, an owner question).
+/// read (M1, PLAN §8): `<update shape>:<older shapes, comma-separated>`. An update without
+/// `/Encrypt` over an older one is not among them since the owner's ruling on #869, option 1.
 /// - An indirect `/Encrypt` is not resolved, so a reference to a missing object counts as
 ///   present (specs/cli/jpdf-cli.md, A null value is no entry).
 /// - A duplicate `/Encrypt` key: the first entry wins (#739); the engines keep the last.
 const REFUSED_BEFORE_ENCRYPTION_IS_READ: &str = "\
-    absent:ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
     missing-ref:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
     null-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
     ref-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref";
-
-/// The same for three revisions, `<older>,<middle>,<newest>`: a newest trailer without
-/// `/Encrypt` over an older non-null one that decides (#869).
-const REFUSED_THREE: &str = "absent,ref,absent null,ref,absent ref,absent,absent ref,ref,absent";
 
 fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
     REFUSED_BEFORE_ENCRYPTION_IS_READ
@@ -166,8 +162,9 @@ fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
 /// refuses it, the newest trailer's `/Encrypt` shape `new` decides the answer row by row (S1.7
 /// of PR #947): `ref` is object 9 and `dict` the direct `<< >>`, each with the row's `/ID`;
 /// another value is not a dictionary; a duplicate key is refused; and with no value there
-/// (`absent`, or a `null` that decides nothing) the older trailer's is refused (#869), or its
-/// duplicate key, checked first, when an older shape (`olds`) has one.
+/// (`absent` or a `null`, which decide nothing without one `/Root` reference there, #869) the
+/// older trailer's is refused, or its duplicate key, checked first, when an older shape
+/// (`olds`) has one.
 fn open_agrees_with_parse(
     data: &[u8],
     parsed: &Result<(), SyntaxError>,
@@ -226,6 +223,42 @@ fn open_agrees_with_parse(
     }
 }
 
+/// An opened row (S1.2 of PR #1043) reads page 3 from the newest update, whose `/MediaBox`
+/// width is 20 plus the number of middle updates (`build`), and reports the newest trailer's
+/// reading exactly when an older trailer has an `/Encrypt` value it left unread:
+/// `EncryptAbsentOverOlder` for no key there, `EncryptNullOverOlder` for a lone null.
+fn opened_reads_the_newest_revision(
+    doc: &XrefDocument<'_>,
+    (old, mid, new): (&str, &str, &str),
+    at: &str,
+) {
+    let width = if mid == "none" { 20 } else { 21 };
+    let page = doc.resolve(ObjRef {
+        num: 3,
+        generation: 0,
+    });
+    let got = page
+        .as_ref()
+        .ok()
+        .and_then(|o| o.as_dict())
+        .and_then(|d| d.get(b"MediaBox"));
+    let want = Object::Array([0, 0, width, 20].into_iter().map(Object::Integer).collect());
+    assert_eq!(got, Some(&want), "{at}");
+    let value = |s: &str| !matches!(s, "none" | "absent" | "null");
+    let ignored = value(old) || value(mid);
+    let kinds = doc.recovery().tolerances();
+    assert_eq!(
+        kinds.contains(Tolerance::EncryptAbsentOverOlder),
+        ignored && new == "absent",
+        "{at}"
+    );
+    assert_eq!(
+        kinds.contains(Tolerance::EncryptNullOverOlder),
+        ignored && new == "null",
+        "{at}"
+    );
+}
+
 #[test]
 fn trailer_encrypt_reading_matches_the_engine_table() {
     let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
@@ -261,6 +294,13 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             )
             .or_insert(0) += 1;
         answers.insert((old, mid, new, root_name), got.is_ok());
+        if let Ok(doc) = XrefDocument::parse(&data, &Limits::default()) {
+            opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
+        }
+        // And the document `open` returns (S2.2 of PR #1043).
+        if let Ok(Opened::Plain(doc)) = XrefDocument::open(&data, &Limits::default()) {
+            opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
+        }
         if got.is_ok() {
             assert!(
                 !engines.contains(&"e"),
@@ -271,17 +311,12 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         }
         if mid != "none" {
             // Three revisions (S2.2, S4.2): with the newest /Root `1 0 R`, the reader opens
-            // exactly the files all three engines open unencrypted, except REFUSED_THREE.
+            // exactly the files all three engines open unencrypted.
             if got.is_ok() {
                 opened_three += 1;
             }
             if root_name == "ref" {
-                let listed = REFUSED_THREE
-                    .split_whitespace()
-                    .any(|r| r == [old, mid, new].join(","));
-                let open = engines == ["u", "u", "u"] && !listed;
-                assert_eq!(got.is_ok(), open, "{at}");
-                assert!(!listed || engines == ["u", "u", "u"], "{at}");
+                assert_eq!(got.is_ok(), engines == ["u", "u", "u"], "{at}");
             }
         } else if root_name == "ref" {
             if engines == ["u", "u", "u"] && !refused_before_encryption_is_read(old, new) {
@@ -338,26 +373,25 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         kinds,
         [
             ("direct", 182),
-            ("duplicate", 618),
+            ("duplicate", 612),
             ("not a dictionary", 1274),
             ("object 9", 299),
-            ("older", 334),
-            ("plain", 192)
+            ("older", 308),
+            ("plain", 224)
         ]
     );
     assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
     // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
-    // older shape (14), and an update without /Encrypt over an older trailer without it or with
-    // a lone null (2). With `2 0 R`, the same 16. With each of the 11 other /Root shapes, an
-    // update without /Encrypt or with a lone null over an older trailer without it or with a
-    // lone null (4). Three revisions, with one /Root reference (2 shapes): a newest lone null
-    // over any 9 older pairs, and a newest trailer without /Encrypt over a middle lone null,
-    // which decides (3), or over older and middle ones without /Encrypt or with a lone null
-    // otherwise (2); with the 11 others, a newest one without /Encrypt or a lone null over
-    // older and middle ones without it or with a lone null (4).
+    // older shape (14), and an update without /Encrypt over each older shape (14, #869). With
+    // `2 0 R`, the same 28. With each of the 11 other /Root shapes, an update without
+    // /Encrypt or with a lone null over an older trailer without it or with a lone null (4).
+    // Three revisions, with one /Root reference (2 shapes): a newest lone null or a newest
+    // trailer without /Encrypt over any 9 older pairs (18); with the 11 others, a newest one
+    // without /Encrypt or a lone null over older and middle ones without it or with a lone
+    // null (2 newest shapes times 4 pairs).
     assert_eq!(
         (opened, opened_without_root, opened_three),
-        (16, 16 + 11 * 4, 2 * (9 + 5) + 11 * 2 * 4)
+        (28, 28 + 11 * 4, 2 * 18 + 11 * 2 * 4)
     );
     // Each listed refusal is a file the engines open: a listed row that isn't would be a
     // refusal the list hides nothing for.

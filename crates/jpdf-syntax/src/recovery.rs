@@ -43,9 +43,14 @@ pub enum Tolerance {
     SizeMissing,
     /// An in-use entry whose number is `/Size` or more (§7.5.5, Table 15; #558 item 3).
     SizeTooSmall,
-    /// The newest trailer with an `/Encrypt` key holds a lone `null`, which makes the document
-    /// unencrypted although an older trailer has an `/Encrypt` value (#861, ADR 0022 point 5).
+    /// The newest trailer holds a lone `/Encrypt null` and one `/Root` reference, which makes
+    /// the document unencrypted although an older trailer has an `/Encrypt` value (§7.3.7;
+    /// #861, ADR 0022 point 5).
     EncryptNullOverOlder,
+    /// The newest trailer has no `/Encrypt` key and one `/Root` reference, which makes the
+    /// document unencrypted although an older trailer has an `/Encrypt` value (§7.5.6; the
+    /// owner's ruling on #869, ADR 0022 point 5).
+    EncryptAbsentOverOlder,
     /// A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable
     /// unfiltered cross-reference stream, so the table is read alone (§7.5.8.4; #575; filtered
     /// ones until #1024).
@@ -70,7 +75,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -79,6 +84,7 @@ impl Tolerance {
         Self::SizeMissing,
         Self::SizeTooSmall,
         Self::EncryptNullOverOlder,
+        Self::EncryptAbsentOverOlder,
         Self::XRefStmIgnored,
         Self::NameEscape,
         Self::CatalogType,
@@ -105,6 +111,7 @@ impl Tolerance {
             Self::UntypedPage => 12,
             Self::PageCountMismatch => 13,
             Self::PermissionsOutOfRange => 14,
+            Self::EncryptAbsentOverOlder => 15,
         }
     }
 }

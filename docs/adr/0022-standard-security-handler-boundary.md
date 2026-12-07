@@ -11,6 +11,10 @@ Corrected 2026-12-05 (#579): point 11 no longer reads an `/O` or `/U` longer tha
 of revisions 2 to 4 by its leading bytes: qpdf 12.4.2 and mutool 1.28.6 both refuse 33 and 48
 bytes, so P14 rules that tolerance out, and any other length is `Malformed`
 (specs/core/security-handler.md item 7; #881 measures the short `/U` both engines open).
+Amended 2026-12-07 (#1042, the owner's ruling on #869, option 1): point 5, only the newest
+trailer decides; an update trailer without `/Encrypt`, with exactly one `/Root` reference,
+makes the document unencrypted, as one with `/Encrypt null` does, and an older trailer's
+`/Encrypt` is never the encryption dictionary, so that tolerance kind is gone.
 Amended 2026-12-06 (ADR 0037, the owner's ruling on #953): no wasm-bindgen. Point 1's JS
 `string` reaches the engine as UTF-8 bytes made by `TextEncoder`, which also turns a lone
 surrogate into U+FFFD; the rest of point 1 is unchanged.
@@ -130,25 +134,29 @@ scheme), and the one place where the decryption rule is applied.
    computed value with a stored one is a plain equality of two fixed-length arrays. This
    doesn't extend to signing: private keys never reach this code (PLAN §6.4).
 5. **Which `/Encrypt` and `/ID`.** A document's encryption is read from its view's trailers
-   (ADR 0021's chain or scan view): `/Encrypt` from the newest trailer of the view that has an
-   `/Encrypt` key (an update trailer without it takes the older one, as `/Root` does today).
-   A non-null value there is the encryption dictionary; a duplicate key there is refused
-   (`Unsupported`; the first entry wins, #739).
-   A lone `null` there, when the newest trailer of the view has exactly one `/Root` key and
-   its value is a reference, makes the document unencrypted, and no older trailer's
-   `/Encrypt` is read (#861, the owner's ruling on #842, option 1). That is a lenient read,
-   not §7.3.7's: by §7.3.7 a null is no entry. The gate is jpdf's; the measured case behind
-   it is the newest trailer's `/Root 1 0 R`, where qpdf, mutool and pdfinfo all open the file
-   unencrypted whenever the newest trailer with an `/Encrypt` key holds a lone null, and
-   CONSTITUTION 17 follows them. Their readings for every shape measured are the table
-   crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4), which the test
+   (ADR 0021's chain or scan view), and the newest trailer of the view decides (the owner's
+   ruling on #869, option 1). A non-null `/Encrypt` value there is the encryption dictionary;
+   a duplicate key there is refused (`Unsupported`; the first entry wins, #739).
+   No `/Encrypt` value there (no key, or a lone `null`), when that trailer has exactly one
+   `/Root` key and its value is a reference, makes the document unencrypted, and no older
+   trailer's `/Encrypt` is read (#861, the owner's ruling on #842, option 1, for the null;
+   #869 for no key). Both are lenient reads: by §7.5.6 an update trailer repeats the previous
+   trailer's entries, and by §7.3.7 a null is no entry. The gate is jpdf's; the measured case
+   behind it is the newest trailer's `/Root 1 0 R`, where qpdf, mutool and pdfinfo all open
+   the file unencrypted whenever that trailer has no `/Encrypt` value, whatever the older
+   trailers hold, and CONSTITUTION 17 follows them. Their readings for every shape measured are the
+   table crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv (ADR 0025 point 4), which the test
    beside it checks row by row; the table, not this point, is the account of how each engine
    reads the other shapes. Reading the encryption dictionary is not opening the document: with
    `/Root 2 0 R` too, all three engines read the newest trailer's `/Encrypt 9 0 R`, a real
    encryption dictionary, as encryption (`e e e`, also when it follows a null), though none
    opens a file of that table whose `/Root` is that page tree node.
-   Without one `/Root` reference a lone null is no entry and decides nothing, and a duplicate
-   `/Root` key never lets it decide, a refusal on the safe side. In a rebuilt
+   Without one `/Root` reference the newest trailer decides nothing (a duplicate `/Root` key
+   never lets it decide, a refusal on the safe side), and an older trailer's `/Encrypt` value
+   is refused (`Unsupported`): there the engines mostly split, and where all three open the
+   file the gate refuses it (`/Root null /Root 1 0 R` by P22's first-entry rule, #739; a
+   direct catalog dictionary as `/Root` because it is not a reference); an older trailer's
+   value is never read as the encryption dictionary. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.
    The objects of older revisions are then read as they are written, undecrypted, as those
@@ -157,11 +165,10 @@ scheme), and the one place where the decryption rule is applied.
    from the trailer `/Encrypt` was taken from if it has one, else from the newest trailer
    with an `/ID`; a missing `/ID` is read as an empty
    string, so a file whose producer used another value fails the password check rather than
-   decrypting wrongly. Both are tolerance kinds of jpdf-crypt (an `/Encrypt` taken from an
-   older trailer when every newer one lacks the key, #869; a missing `/ID`), listed with
-   point 9's. A first `/ID`
-   element longer than 1024 bytes is `Malformed` for revisions 2 to 4, which hash it (file
-   identifiers are usually 16-byte digests, §14.4; the bound keeps point 11's work fixed); 5
+   decrypting wrongly. That is a tolerance kind of jpdf-crypt (a missing `/ID`), listed with
+   point 9's; an `/Encrypt` taken from an older trailer, once its other kind, is gone (#869). A
+   first `/ID` element longer than 1024 bytes is `Malformed` for revisions 2 to 4, which hash it
+   (file identifiers are usually 16-byte digests, §14.4; the bound keeps point 11's work fixed); 5
    and 6 don't read it. This answers item 6 of ADR 0021's "Requirements on future callers": a
    rebuilt document uses the same rule over the scan's trailers. The encryption dictionary is a
    direct dictionary in that trailer or an indirect object at a type 1 (uncompressed) entry;
