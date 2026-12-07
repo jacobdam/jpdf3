@@ -114,7 +114,7 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
        the limits).
      - A wrong Adler-32 keeps every byte: the miniz adapter doesn't compare it
        (specs/core/backend-flate.md), and `Inflate` lets a backend ignore it but never change
-       the bytes for it.
+       the bytes for it. That is an accepted tolerance not yet measured (Consensus behavior).
 4. **Parameters and predictors** (LZWDecode and FlateDecode read the same entries;
    `/EarlyChange` is checked for both and used by LZWDecode only):
    - **Table 8's entries** are read from the stage's `/DecodeParms` dictionary (none: every
@@ -170,8 +170,12 @@ be read leniently; it is refused here for that reason (ADR 0025; the same choice
 lesson, ops/lessons/engine.md). The same holds for FlateDecode (part 3): a stream the backend
 reports as cut short is `Malformed` even with bytes decoded before the cut, and so is one with no
 zlib header; their measurement is #1006. Issue #574's text asked for a truncated stream to keep
-the bytes decoded so far; it is refused for the same reason. A wrong Adler-32 is not a tolerance
-of this crate: the backend's contract covers it (item 3).
+the bytes decoded so far; it is refused for the same reason. One FlateDecode deviation is
+accepted unmeasured: a wrong Adler-32 (§7.4.4.1, RFC 1950) decodes to the bytes, because the
+miniz adapter doesn't compare it and the stage can't see it (item 3). It is a tolerance (P11)
+without its P14 table, listed in specs/core/recovery.md's tolerances with no kind yet; #1006
+measures it, and refuses it if the engines don't agree on it. Nothing on the open path decodes
+streams yet.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -234,29 +238,37 @@ pipeline (not yet).
   a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge), and
   `a_refused_predictor_allocation_is_the_memory_limit` (a gauge refusing only its second read, the
   predictor's buffer: the memory error after exactly 2 reads; without the predictor, 1).
-  FlateDecode: `a_failed_flate_stage_keeps_the_charges_before_it`.
+  FlateDecode: `a_failed_flate_stage_keeps_the_charges_before_it`. A failed stage's own work is
+  not charged (a counting pass that reached its cap, a FlateDecode backend that decoded up to the
+  cap before failing), so many failing streams cost uncharged work; #1009 charges it.
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.
-- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each stage's output buffer, through
-  `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with `LimitExceeded("memory")`.
-  FlateDecode's buffer is the backend's: the miniz adapter allocates and grows it through `jpdf-mem`
-  (specs/core/backend-flate.md), its capacity at most the cap (checked here too), not exact; its
-  `LimitExceeded("memory")` passes through. Its window and tables are on the stack. It never grows
-  (no reallocation, specs/core/memory-budget.md's requirement on jpdf-filters) and its capacity
-  equals its length (checked in `stages_run_in_order_and_each_output_is_charged`). The predictor
-  step's output is allocated the same way. At most two stage buffers are alive at once (a stage's
-  input and its output; for LZWDecode or FlateDecode with a predictor, the decoder's input is
-  dropped before the predictor's output is allocated, so its input and output, then its output and
-  the predictor's), each within the per-stream cap (128 MiB at the defaults), so 256 MiB together.
-  That fits the decode phase's 384 MiB term only because no image decoder runs during the pipeline;
-  the image path keeps every allocated input and intermediate buffer within the shared 128 MiB
-  allowance instead, while an input borrowed from the file is not charged, as `ImageInputBudget`
-  says (Requirements on future callers). The decoder loops allocate nothing (the filling pass writes
-  into the buffer), so they need no `checkpoint()`. LZWDecode's code table and string buffer are
-  fixed arrays on the stack (4096 entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors
-  keep no row buffer (the row above is read from the output). The raw bytes are borrowed from the
-  file.
+- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each counted stage's output buffer,
+  through `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with
+  `LimitExceeded("memory")`. It never grows (no reallocation, specs/core/memory-budget.md's
+  requirement on jpdf-filters) and its capacity equals its length (checked in
+  `stages_run_in_order_and_each_output_is_charged`). The predictor step's output is allocated the
+  same way. At most two such buffers are alive at once (a stage's input and its output; for
+  LZWDecode or FlateDecode with a predictor, the decoder's input is dropped before the predictor's
+  output is allocated, so its input and output, then its output and the predictor's), each within
+  the per-stream cap (128 MiB at the defaults), so 256 MiB together. **FlateDecode is the
+  exception:** its buffer is the backend's. The miniz adapter allocates it through `jpdf-mem` and
+  grows it by doubling up to the cap (specs/core/backend-flate.md), so its capacity is at most the
+  cap (checked here too) but not its length, and its `LimitExceeded("memory")` passes through. Its
+  last growth, from a length below the cap to the cap, holds the old and the new buffer at once if
+  the reallocation is not in place: with the stage's input (an earlier stage's output; the file's
+  bytes are borrowed), less than three per-stream caps (384 MiB at the defaults) during that step,
+  against memory-budget.md's requirement that a jpdf-filters buffer never holds 1.5 × the cap during
+  a reallocation. #1008 reconciles them; nothing on the open path decodes streams yet. Its window
+  and tables are on the stack. The 256 MiB, and FlateDecode's peak, fit the decode phase's 384 MiB
+  term only because no image decoder runs during the pipeline; the image path keeps every allocated
+  input and intermediate buffer within the shared 128 MiB allowance instead, while an input borrowed
+  from the file is not charged, as `ImageInputBudget` says (Requirements on future callers). The
+  decoder loops allocate nothing (the filling pass writes into the buffer), so they need no
+  `checkpoint()`. LZWDecode's code table and string buffer are fixed arrays on the stack (4096
+  entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors keep no row buffer (the row above
+  is read from the output). The raw bytes are borrowed from the file.
 - **Time:** each pass is linear in its input and output (a repeat run is counted, not looped byte by
   byte, in the counting pass; an LZW code's string is rebuilt by walking its entries, one step per
   output byte, and the counting pass stops at the first string that passes its cap, at most 3839

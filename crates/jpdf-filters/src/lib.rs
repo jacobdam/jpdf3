@@ -82,7 +82,7 @@ pub struct Decoded<'s, 'd> {
 ///   the image (M2).
 /// - Crypt is `Unsupported` until the security handler's crypt filters (#581).
 ///
-/// Each stage first counts its output, stopping at its cap: the smaller of
+/// Each stage but FlateDecode first counts its output, stopping at its cap: the smaller of
 /// `max_decoded_bytes_per_stream` and what `budget` has left (`Limits::decode_limits`). Over
 /// it the call fails with `LimitExceeded("decoded bytes per stream")` or
 /// `LimitExceeded("decoded bytes per document")`, whichever set the cap. Then the count is
@@ -93,9 +93,10 @@ pub struct Decoded<'s, 'd> {
 /// passed its count.
 ///
 /// FlateDecode can't count its output first: `inflate` gets the stage's cap as its
-/// `max_output_bytes` and allocates as it decodes, and the output buffer's capacity is charged
-/// after the call (the same errors at the cap). A stream cut short is `Malformed`, even with
-/// bytes decoded before the cut (no tolerance yet, specs/core/filters.md).
+/// `max_output_bytes` and allocates as it decodes, and the output's length is charged after the
+/// call, its buffer's capacity checked against the cap (the same errors at the cap). A stream
+/// cut short is `Malformed`, even with bytes decoded before the cut (no tolerance yet,
+/// specs/core/filters.md).
 ///
 /// A predictor (`/Predictor` 2 or 10 to 15) runs after LZWDecode or FlateDecode as a step of
 /// the same stage, with the same count, charge, allocate and fill sequence and a cap taken after
