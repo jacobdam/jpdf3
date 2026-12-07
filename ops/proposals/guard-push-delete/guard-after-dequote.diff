@@ -1,11 +1,12 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -633,12 +633,10 @@ def check_text_rules(c, cmd):
+@@ -633,12 +633,11 @@
          raise Block("keychain access is not allowed")
      if re.search(r"\bgit\s+config\b.*\bcredential", c):
          raise Block("changing git credentials is not allowed")
-+    if push_blocked(c):
-+        raise Block("force/delete pushes are not allowed")
++    why = push_blocked(c)
++    if why:
++        raise Block(why)
      for m in re.finditer(r"\bgit\s+push\b([^;&|]*)", c):
 -        args = m.group(1)
 -        if re.search(r"(\s|^)(-f|--force|--force-with-lease|--force-if-includes|--mirror|--delete|-d)(\s|=|$)", args) \
@@ -16,41 +17,65 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -671,6 +669,70 @@ def check_text_rules(c, cmd):
+@@ -669,6 +668,98 @@
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
- 
- 
++
++
 +# git push (#320). Each command segment of the collapsed command (split at ; & |) is read word by
-+# word, with ( ) ` ' " { } stripped from each word's ends. A word ending in `git` starts a git
-+# command; its global options are skipped (with the value of those in _GIT_GLOBAL_VALUE), and if
-+# the next word is `push`, every later word of the segment is a push argument. Blocked: a long
-+# option that is a prefix of a force, mirror, delete or prune option (git takes unique prefixes:
-+# --dele), a short-option cluster holding f or d (-df), a refspec starting with + (force) or with
-+# : (an empty source deletes the remote ref; a bare : pushes every matching branch). Each word is
-+# read once. Not a sandbox: aliases, variables and `git send-pack` still pass.
-+_GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
++# word, with ( ) ` ' " { } \ stripped from each word's ends. A word ending in `git`, in any case,
++# starts a git command; its global options are skipped (with the value of those in
++# _GIT_GLOBAL_VALUE, every git option that takes its value as a separate word), and if the next
++# word is `push`, every later word of the segment is a push argument. Blocked: a long option that
++# is a prefix of a force, mirror, delete or prune option (git takes unique prefixes: --dele), a
++# short-option cluster holding f or d (-df), a refspec starting with + (force) or with : (an empty
++# source deletes the remote ref; a bare : pushes every matching branch), also as one comma part of
++# a word (brace expansion: {a,:b}). `git remote` and `git clone` with a --mirror prefix are
++# blocked too: a mirror remote makes a later plain `git push` delete remote refs. The dashed
++# forms (`.../git-push`) count as the subcommand. Each word is read a fixed number of times. Not
++# a sandbox: aliases, variables and `git send-pack` still pass.
++_GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
++                     "--attr-source"}
 +_PUSH_BLOCKED_LONG = ("force", "force-with-lease", "force-if-includes", "mirror", "delete", "prune")
-+_GIT_WORD = re.compile(r"\bgit$")
++_GIT_WORD = re.compile(r"\bgit(-push|-remote|-clone)?$")
 +_PUSH_WORD = re.compile(r"push\b")
++_WORD_ENDS = "()`'\"{}\\"
++_PUSH_WHY = "force/delete pushes are not allowed"
++_MIRROR_WHY = "a mirror remote or clone is not allowed: a plain push from it deletes remote refs (#320)"
++
++
++def _long_prefix(w, names):
++    if not w.startswith("--"):
++        return False
++    name = w[2:].split("=", 1)[0]
++    return bool(name) and any(o.startswith(name) for o in names)
 +
 +
 +def _push_word_blocked(w):
 +    if w.startswith("--"):
-+        name = w[2:].split("=", 1)[0]
-+        return bool(name) and any(o.startswith(name) for o in _PUSH_BLOCKED_LONG)
++        return _long_prefix(w, _PUSH_BLOCKED_LONG)
 +    if w.startswith("-"):
 +        return "f" in w or "d" in w
-+    return w.startswith(("+", ":"))
++    return any(p.strip(_WORD_ENDS).startswith(("+", ":")) for p in w.split(","))
 +
 +
 +def push_blocked(c):
++    """The reason a push (or a mirror remote) in c is blocked, or None."""
 +    for seg in re.split(r"[;&|]", c):
-+        state, skip = None, False  # None, "git" (reading global options) or "push"
++        state, skip = None, False  # None, "git" (reading global options), "push" or "mirror"
 +        for raw in seg.split():
-+            w = raw.strip("()`'\"{}")
++            w = raw.strip(_WORD_ENDS)
++            lw = w.lower()
 +            if state == "push":
 +                if _push_word_blocked(w):
-+                    return True
++                    return _PUSH_WHY
++                continue
++            if state == "mirror" and _long_prefix(w, ("mirror",)):
++                return _MIRROR_WHY
++            m = _GIT_WORD.search(lw)
++            if m and m.group(1):  # a dashed subcommand, also as an option's value: --exec-path)/git-push
++                state = "push" if m.group(1) == "-push" else "mirror"
 +                continue
 +            if state == "git":
 +                if skip:
@@ -61,42 +86,46 @@
 +                    continue
 +                if w.startswith("-"):
 +                    continue
-+                if _PUSH_WORD.match(w):  # as the old regex: `push-x`, `push)-f` too
++                if _PUSH_WORD.match(lw):  # as the old regex: `push-x`, `push)-f` too
 +                    state = "push"
-+                    if _push_word_blocked(w[4:].lstrip("()`'\"{}")):
-+                        return True
++                    if _push_word_blocked(w[4:].lstrip(_WORD_ENDS)):
++                        return _PUSH_WHY
++                    continue
++                if lw in ("remote", "clone"):
++                    state = "mirror"
 +                    continue
 +                state = None
-+            if _GIT_WORD.search(w):
++            if m:
 +                state = "git"
-+    return False
++    return None
 +
 +
-+# A push refspec or mirror flag set in git config (git config, -c, --config-env, the GIT_CONFIG_*
++# A push refspec or mirror flag in git config (git config, -c, --config-env, the GIT_CONFIG_*
 +# variables) makes a later plain `git push` delete or force refs (#320): a word holding
-+# `remote.`, then `.push` or `.mirror` ending a key, in any case. Called on the inert view, so
-+# gh post text may name the keys; a config file written by hand still passes.
++# `remote.`, then `.push` or `.mirror` ending a key, in any case, once quotes and backslashes are
++# removed from it (remote.origin.'push', pu\sh). Reads are blocked too (git config --get). Called
++# on the inert view, so gh post text may name the keys; a config file written by hand still
++# passes.
 +def remote_push_config(text):
 +    for w in text.lower().split():
++        w = re.sub(r"['\"\\]", "", w)
 +        i = w.find("remote.")
 +        if i >= 0 and re.search(r"\.(push|mirror)\b", w[i + 7:]):
 +            return True
 +    return False
-+
-+
+ 
+ 
  def check_bash(cmd, cwd):
-     c = " ".join(cmd.split())
-     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -688,6 +750,8 @@ def check_bash(cmd, cwd):
+@@ -688,6 +779,8 @@
      # (incl. bash -c, $(...), grep) it is blocked.
      if re.search(r"\bcmux\b", inert_c.lower()):
          raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
 +    if remote_push_config(inert_c):
-+        raise Block("setting a remote's push refspec or mirror flag is not allowed")
++        raise Block("reading or setting a remote's push refspec or mirror flag is not allowed (#320)")
      # The full command, not the inert view: quoted gh text is never a command word to the
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
-@@ -1030,6 +1094,46 @@ def selftest():
+@@ -1030,6 +1123,71 @@
          ("Bash", {"command": "git push origin main"}, True),
          ("Bash", {"command": "git push origin HEAD:main"}, True),
          ("Bash", {"command": "git push -u origin t/12-domain-x"}, False),
@@ -115,7 +144,27 @@
 +        ("Bash", {"command": "git push -uf origin t/12-x"}, True),
 +        ("Bash", {"command": "git push -ud origin t/12-x"}, True),
 +        ("Bash", {"command": "git -C .claude/worktrees/x push --force origin t/12-x"}, True),
-+        ("Bash", {"command": "git --git-dir .git push origin :t/12-x"}, True),
++        ("Bash", {"command": "git --git-dir d push origin :t/12-x"}, True),
++        ("Bash", {"command": "git -c x=y push --force origin t/12-x"}, True),
++        ("Bash", {"command": "git --work-tree d push origin :t/12-x"}, True),
++        ("Bash", {"command": "git --namespace n push origin :t/12-x"}, True),
++        ("Bash", {"command": "git --super-prefix p/ push origin :t/12-x"}, True),
++        ("Bash", {"command": "git --config-env x=Y push -d origin t/12-x"}, True),
++        ("Bash", {"command": "git --attr-source HEAD push origin :t/12-x"}, True),
++        ("Bash", {"command": "git push origin {t/12-a,:t/12-b}"}, True),
++        ("Bash", {"command": "git push origin \\:t/12-x"}, True),
++        ("Bash", {"command": "\"$(git --exec-path)/git-push\" origin :t/12-x"}, True),
++        ("Bash", {"command": "GIT push origin :t/12-x"}, True),
++        ("Bash", {"command": "Git Push -f origin t/12-x"}, True),
++        ("Bash", {"command": "git remote add --mirror=push m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git remote add --mirr m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git-remote add --mirror m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git clone --mirror https://example.invalid/x.git d"}, True),
++        ("Bash", {"command": "git remote -v\ngit push origin :t/12-x"}, True),
++        ("Bash", {"command": "git config remote.origin.'push' :refs/heads/t/12-x"}, True),
++        ("Bash", {"command": "git config remote.origin.pu\\sh :refs/heads/t/12-x"}, True),
++        ("Bash", {"command": "git config \"rem\"ote.m.mirror true"}, True),
++        ("Bash", {"command": "git config --get remote.origin.push"}, True),
 +        ("Bash", {"command": "git --no-pager push -d origin t/12-x"}, True),
 +        ("Bash", {"command": "/usr/bin/git push origin :t/12-x"}, True),
 +        ("Bash", {"command": "ls; (git push origin :t/12-x)"}, True),
@@ -139,18 +188,25 @@
 +        ("Bash", {"command": "echo git && push --force :x"}, False),
 +        ("Bash", {"command": "git config --get remote.origin.pushurl"}, False),
 +        ("Bash", {"command": "git config remote.pushdefault origin"}, False),
++        ("Bash", {"command": "git push origin t/12-a,t/12-b"}, False),
++        ("Bash", {"command": "cat docs/git-push.md :x -f"}, False),
++        ("Bash", {"command": "git remote add m https://example.invalid/x.git"}, False),
++        ("Bash", {"command": "git clone --depth 1 https://example.invalid/x.git d"}, False),
++        ("Bash", {"command": "git remote -v; ls --mirror"}, False),
 +        ("Bash", {"command": "gh pr comment 5 --body '%s git config remote.origin.push x'" % TAG}, False),
          ("Bash", {"command": "gh pr merge 5 --squash --admin"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash"}, False),
          ("Bash", {"command": "gh auth token"}, True),
-@@ -1289,6 +1393,16 @@ def selftest():
+@@ -1289,6 +1447,18 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
 +    # #320: the push and remote-config checks stay linear on 300 kB inputs built from what they read.
 +    for pad in ("git -c " * 43000, "git push x " * 27000, "git " * 75000, "git push " + "-" * 300000,
 +                "git -" + "-" * 300000, "remote." * 43000, "remote.x " * 33000, "/git" * 75000,
-+                "git push " + "(" * 300000):
++                "git push " + "(" * 300000, "git push " + "," * 300000, "git push " + ",:" * 150000,
++                "git-push " * 33000, "git remote x " * 23000, "git remote " + "--m " * 75000,
++                "remote.'" * 37000, "\\" * 300000):
 +        t0 = time.monotonic()
 +        push_blocked(pad + " remote.")
 +        remote_push_config(pad + " remote.")
