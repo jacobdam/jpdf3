@@ -357,3 +357,20 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   through a helper that calls it); a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
+
+## P27. The reader reads only through `FileBytes`, passes `NeedData` on, and gives one result however the bytes arrive
+- **Invariant:** for any file and any sequence of supplies, reruns and evictions that ends
+  with every operation returning something other than `NeedData`, each operation's result
+  equals its result on the file supplied whole at open; every `NeedData` names at least one
+  chunk not held when it was returned; no code outside `FileBytes` reads the file's bytes.
+- **Decided in:** ADR 0042.
+- **Enforced by:** nothing yet. ADR 0042 task 2 adds the types (`XrefDocument` owns
+  `FileBytes`), task 3 the `cargo xtask` lint on `NeedData` arms and the starved-source
+  harness (measurement); reviewer vigilance for what they don't see.
+- **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
+  code catches `NeedData` outside the rebuild scan and the engine's supply loop; a new
+  per-run count is restored when a run ends in `NeedData`; a `NeedData` names only the chunks
+  of the range being read (or, for the rebuild scan, its next batch), never the whole file;
+  linearization data decides only fetch order, never what an object is.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-engine/`, `tools/jpdf-cli/`, `bindings/`,
+  `specs/core/`.
