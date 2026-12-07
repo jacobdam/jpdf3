@@ -431,16 +431,20 @@ Self-check (#77):
   and `each_tolerance_sets_exactly_its_kind`. Only the newest trailer can decide: with its one
   `/Root` reference it always ends the choice (a value is selected or refused, no value
   decides), so no older trailer meets the `/Root` check.
-  These fail a test (checked by hand mutants): never setting the decision (the code before
-  #861), checking every trailer again after it, matching any key that starts with `Encrypt`,
-  and treating any trailer as having the key (`newest_trailer_with_encrypt_decides`); deciding
-  without the `/Root` check, deciding on the first `/Root` entry of a duplicate key, and
-  deciding in an older trailer (that test and `trailer_encrypt_reading_matches_the_engine_table`;
-  the first also `null_values_in_update_trailers`). The check adds no allocation and at most
-  three linear scans over a trailer's entries (the key, its value, `/Root`); the older
-  sections are still parsed, so every limit and the overlap check apply to them as before
-  (after a deciding null: the section and entry limits at 2 and 1, and an overlapping older
-  section, in `newest_trailer_with_encrypt_decides`).
+  These fail a test (hand mutants, run again after #869): never setting the decision (the
+  code before #861) and checking every trailer again after it
+  (`newest_trailer_with_encrypt_decides`, `null_values_in_update_trailers` and the engine
+  table); counting the keys that start with `Encrypt` (`encrypt_comes_from_the_newest_trailer`,
+  its `/EncryptX` rows); deciding without the `/Root` check and deciding on the first `/Root`
+  entry of a duplicate key (`newest_trailer_with_encrypt_decides`,
+  `encrypt_comes_from_the_newest_trailer` and `trailer_encrypt_reading_matches_the_engine_table`;
+  the first also `null_values_in_update_trailers`). Since #869 the decision has no key gate and
+  no older trailer can decide (above), so the #861 mutants "treating any trailer as having the
+  key" and "deciding in an older trailer" no longer exist as distinct code. The check adds no
+  allocation and at most three linear scans over a trailer's entries (the key count, its value,
+  `/Root`); the older sections are still parsed, so every limit and the overlap check apply to
+  them as before (after a deciding null and after a deciding missing key: the section and entry
+  limits at 2 and 1, and an overlapping older section, in `newest_trailer_with_encrypt_decides`).
   The engine table: crates/jpdf-syntax/tests/engines/encrypt_trailers.py writes
   `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
   2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
