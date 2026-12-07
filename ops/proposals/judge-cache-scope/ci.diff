@@ -64,7 +64,8 @@
          with:
            name: probe-plan
            path: probes
-           retention-days: 3
+-          retention-days: 3
++          retention-days: 7
 +      # #252: the same draw (references, plan, probe inputs) for the verdict job, which
 +      # downloads it by this step's id. Smoke corpus data only; the exam is never uploaded.
 +      - name: Hand references and probe plan to the verdict job
@@ -75,7 +76,7 @@
 +          path: |
 +            ref/smoke
 +            probes
-+          retention-days: 1
++          retention-days: 7
 +          compression-level: 0
  
    # ---------------------------------------------------------------- trusted: static policy
@@ -134,16 +135,16 @@
 -        with:
 -          name: probe-plan
 -          path: probes
-+      # #252, ADR 0036 clause 1: each output under test only from the job expected to make it
-+      # on this event: no pattern, and no e2e-macos on pull_request, where project-macos
-+      # doesn't run (verdict.py then reads macOS journeys as unknown, as before).
++      # #252, ADR 0036 clause 1: each output under test only from a job of this run that made
++      # it: no pattern, and e2e-macos only when project-macos succeeded (it is skipped on
++      # pull_request and optional off nightly; without it verdict.py reads macOS as unknown).
        - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
          with:
 -          pattern: e2e-*
 -          path: e2e
 +          name: e2e-linux
 +          path: e2e/e2e-linux
-+      - if: github.event_name != 'pull_request'
++      - if: needs.project-macos.result == 'success'
 +        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
 +        with:
 +          name: e2e-macos
