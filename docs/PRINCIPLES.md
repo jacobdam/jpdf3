@@ -159,12 +159,13 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   time; `max_objects_per_document`; the per-parse limits; `jpdf-mem`), its work is linear in
   the file's size, and every answer comes after a lexing-budget check of every byte lexed for
   it.
-- **Decided in:** ADR 0021.
+- **Decided in:** ADR 0021; ADR 0040 for where the rebuild scan resumes after a failed value.
 - **Enforced by:** nothing yet beyond the types on main (the entries and trailer of
   `XrefDocument` are set only when it is built, and its methods take `&self`); ADR 0021's tasks
   add the rest. Then: the `Recovery` type, one exhaustive enum of tolerance kinds and one
   rebuild cause (types, task 1); rebuild cases in `cargo xtask limits` (measurement, task 2);
-  #583's `wide` run against qpdf's open rate. No lint can tell a lenient read from a strict
+  #583's `wide` run against qpdf's open rate; the `Resume` type, the only way the scan moves
+  after a failed value (types, ADR 0040 task 1). No lint can tell a lenient read from a strict
   one, so the rest is reviewer vigilance.
 - **Reviewers check:** a read that accepts a deviation has its row in `specs/core/recovery.md`,
   its enum kind, a fixture that sets exactly that kind and a near miss that sets none (each
@@ -175,7 +176,11 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   no `Limits` field and no budget of its own; each new exit path checks the lexing budget
   before it answers; a writer or verifier that reads a document checks `recovery()` as ADR
   0021's Requirements on future callers say (an incremental update is strict or refused, and a
-  signed revision is never read through the rebuilt view).
+  signed revision is never read through the rebuilt view). After a failed value, the scan
+  moves its search only to the `Resume` the parser reports, and nothing in the scan steps back
+  from a lexer position by a count. A new failure path of the parser or the scan has a rule in
+  ADR 0040's list and a fixture with a near miss. No byte inside a complete string, name or
+  number is searched again, and no byte the failed parse did not accept is skipped.
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `crates/jpdf-write/`, `crates/jpdf-edit/`, `crates/jpdf-sign/`,
   `specs/core/recovery.md`, `specs/core/streams.md`, `specs/core/xref.md`,
