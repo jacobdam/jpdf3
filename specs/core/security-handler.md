@@ -156,8 +156,7 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      older `/Encrypt`), and a refusal needs no engine table (P14). Two shapes all three open
      unencrypted are refused by the gate itself: `/Root null /Root 1 0 R` (they keep the last
      entry; P22's first-entry rule, #739, as for a lone null) and a direct catalog dictionary
-     as `/Root` over an older value other than a reference to the encryption dictionary or a
-     direct dictionary (not a reference). An older trailer's `/Encrypt` is never the
+     as `/Root` (not a reference), in the table's `dict` rows that read `u u u`. An older trailer's `/Encrypt` is never the
      encryption dictionary (#869). In the committed `/Encrypt` engine table, 308 of 2899 rows
      are this refusal.
    - *Where the dictionary is* (point 5's location checks): a direct dictionary in that trailer

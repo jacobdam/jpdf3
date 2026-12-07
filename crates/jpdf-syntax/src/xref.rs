@@ -360,8 +360,8 @@ impl<'a> XrefDocument<'a> {
                         // where all three open it, the refusal is the gate's: for
                         // `/Root null /Root 1 0 R` (they keep the last entry) by P22's
                         // first-entry rule, as for the lone null (#739), and for a direct catalog
-                        // dictionary (over an older value other than object 9 or a direct
-                        // dictionary) because that `/Root` is not a reference.
+                        // dictionary (the table's `dict` rows that read `u u u`) because that
+                        // `/Root` is not a reference.
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));
