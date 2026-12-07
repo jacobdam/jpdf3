@@ -65,41 +65,75 @@ and who fetches**.
 3. **The operation reruns from its start.** When it gets `NeedData`, the caller supplies the
    chunks and calls the same operation again (`open`, `resolve`, a page's content read). Parsed
    results already cached (objects, object-stream tables, the xref entries) stay cached, so a
-   rerun only redoes the work after the last cached result. There is one exception, the
-   rebuild scan (point 7).
+   rerun only redoes the work after the last cached result. An operation is in progress from
+   its first call until a call returns something other than `NeedData`; a document has at most
+   one in progress, and starting another one ends the earlier one (its next call starts it
+   over). There is one exception, the rebuild scan (point 7).
 4. **The result never depends on how the bytes arrived.** The same file gives the same result
    for every operation (objects, errors, `Recovery`, `retained_bytes` after the final run)
    whatever chunks were supplied up front, in what order, and how many reruns it took.
-   Budgets that are charged per run (the lexing budget, `max_objects_per_parse`) are restored
-   when a run ends in `NeedData`, as `XrefDocument::resolve` already restores the lexing budget
-   on a failed parse. Counts that grow across runs can then never turn a successful read into
-   `LimitExceeded`.
+   Every count a reader charges is charged once per piece of work, however many runs it
+   takes: when a run ends in `NeedData`, the charges of the work it does not keep in a cache
+   are taken back. Today that is not so: the lexing budget (`LexBudget` in
+   crates/jpdf-syntax/src/lexer.rs) is per document and cumulative, its bytes lexed (`used`,
+   against the lexing budget) and its object count (`objects`, against
+   `max_objects_per_document`) are never restored, and `LexBudget::restore`, which
+   `XrefDocument::resolve` calls after a failed parse, resets only the noted tolerances. Task 3
+   adds a snapshot of `used` and `objects` taken where `resolve` notes the tolerances, restored
+   with them when a parse ends in `NeedData`; `max_objects_per_parse` counts per parse, so a
+   rerun starts it at zero as it does today. A count that grows across runs could otherwise
+   turn a read that succeeds on the whole file into `LimitExceeded`.
 5. **Each `NeedData` makes progress.** A `NeedData` names only chunks not held at the time it
    is returned, and at least one of them. A supply that would add no chunk to the store is
-   refused with `NoProgress`. So the number of reruns is bounded by the file's chunk count,
-   times the evictions of point 6.
+   refused with `NoProgress`. No chunk the operation in progress has read or been told is
+   missing is evicted before it ends (point 6), so each rerun holds strictly more of its
+   chunks than the one before, and an operation takes at most as many reruns as the file has
+   chunks.
 6. **What stays in memory is bounded, and only `supply` evicts.**
    `FileBytes::supply(&mut self, chunk, bytes)` is the only way bytes enter the store. It
-   checks that the chunk index is within the declared length, and that the length is exactly
-   `CHUNK` (or the exact remainder for the last chunk). Held chunks are charged through
-   `jpdf-mem` against a new `Limits::max_resident_file_bytes` (default 64 MiB; P1 clamps it
-   like every other field). When a supply would exceed it, the least recently read chunks are
-   evicted first. Reads take `&self` and supply takes `&mut self`, so the borrow checker
-   ensures that no chunk is evicted while an operation is reading it. A read across a chunk
-   boundary is copied into a buffer charged through `jpdf-mem`. A read within one chunk
-   borrows it.
+   checks the chunk index against the chunk count, `ceil(declared length / CHUNK)`, computed
+   with checked arithmetic before any offset is (no `index × CHUNK` is formed for an index at
+   or past the count, which a hostile host could make overflow `usize` on wasm32), and that the
+   length is exactly `CHUNK` (or the exact remainder for the last chunk). Held chunks are
+   charged through `jpdf-mem` against a new `Limits::max_resident_file_bytes` (default 64 MiB;
+   P1 clamps it like every other field).
+   - **The operation in progress pins its chunks.** Every chunk it has read, and every chunk a
+     `NeedData` it returned named, is pinned until it ends. A supply evicts the least recently
+     read unpinned chunks first, and never a pinned one.
+   - **An operation whose chunks don't fit is `LimitExceeded`, in every run.** The chunks one
+     operation reads over all its runs are the chunks its single run reads with every byte
+     held (a cached result is never read again, and an uncached one is read from the same
+     bytes). When those chunks, as `CHUNK`s, exceed `max_resident_file_bytes`, the operation
+     returns `LimitExceeded("resident file bytes")`: in a starved run, as soon as a `NeedData`
+     would name chunks that don't fit beside the pinned ones; in a run with every byte held,
+     from the same count. So the outcome depends on the file and the limits, never on arrival,
+     and no run loops: a 100 MB image stream under the 64 MiB default is refused, in every
+     run, instead of evicting its own first chunk forever.
+   - Reads take `&self` and supply takes `&mut self`, so the borrow checker ensures that no
+     chunk is evicted while a read borrows it. A read across a chunk boundary is copied into a
+     buffer charged through `jpdf-mem` (at most the resident cap, by the rule above). A read
+     within one chunk borrows it.
 7. **The rebuild scan is the one resumable reader.** The scan of ADR 0040 reads the whole file
    forward. If it reran from its start, it would cost quadratic time and could never finish on
    a file larger than the resident cap. Instead it keeps its state (its position, the entries
    and trailers found, and its work count) in the document between supplies, and continues
-   from that position. Its `NeedData` names the next chunks forward, up to a batch of
-   `REBUILD_BATCH = 16` chunks. Chunks behind its position may be evicted. Its result obeys
+   from its last committed position: the point after the last value it finished, where
+   ADR 0040 resumes. When a run ends in `NeedData` in the middle of a value, the work count is
+   set back to its value at that committed position, so the value's bytes are charged once,
+   when it finishes. The scan pins only the chunks from its committed position on (chunks
+   behind it may be evicted), so the "operation" of point 6 is, for the scan, one value: a
+   value whose chunks exceed the resident cap is `LimitExceeded` in every run. Its `NeedData`
+   names the next chunks forward, at most `REBUILD_BATCH = 16` and at most the resident cap in
+   chunks minus the chunks it holds pinned (at least one; when not even one fits, the value
+   is `LimitExceeded` by the rule above), so a batch never evicts itself. Its result obeys
    point 4: it is the same as the scan of the whole file.
 8. **The declared length and the bytes are untrusted, and the bytes must not change.**
    - The host declares the length once, at open. A length over `max_file_size` is
      `LimitExceeded`, and the lexing budget is sized from the declared length.
    - The store keeps a SHA-256 digest of each chunk the first time it is supplied, computed
-     with the `Hasher` backend (`jpdf-crypt`'s implementation, ADR 0016).
+     with the `Hasher` backend (`OwnCrypto` in crates/jpdf-backends/src/crypto.rs, ADR 0016).
+     `jpdf-syntax` depends only on `jpdf-mem` and `jpdf-traits`, so `jpdf-engine` passes its
+     `Hasher` to `FileBytes` at open, through the `jpdf-traits` trait (task 9).
    - Re-supplying an evicted chunk with different bytes is `SourceChanged`. The document is
      then poisoned (PLAN §2.1), because objects parsed earlier may not match the new bytes.
    - A remote file that changes between requests is caught there in the end. The native
@@ -120,15 +154,20 @@ and who fetches**.
     linearization dictionary and hint tables (ISO 32000-2 Annex F) may decide which chunks are
     requested first. A first-page view is allowed only when that dictionary's `/L` equals the
     declared length, meaning no update was appended (Annex F). In that view, the first-page
-    section's cross-reference resolves page 1's objects. Once the full chain has been read, it
-    replaces that view, and a page whose objects resolve differently is re-rendered. A hint
-    table never supplies an object's offset that the cross-reference doesn't also give. A
-    broken hint table changes only the fetch order, never a result.
+    section's cross-reference resolves page 1's objects. Its result is **provisional**: a
+    distinct result kind the caller can tell apart, outside the invariant, never cached as the
+    page's result and never compared with a final one. Once the full chain has been read, the
+    final result replaces it (a page whose objects resolve differently, or whose file the full
+    chain sends to the rebuild with `Recovery`, is re-rendered), and that final result obeys
+    the invariant. A hint table never supplies an object's offset that the cross-reference
+    doesn't also give. A broken hint table changes only the fetch order, never a final result.
 
 ## The invariant
 For any file F and any sequence of supplies, reruns and evictions that ends with every
-operation returning something other than `NeedData`, each operation's result equals its result
-on F supplied whole at open. Every `NeedData` names at least one chunk not held when it was
+operation returning something other than `NeedData`, each operation's final result (every
+result but point 10's provisional first-page view) equals its result on F with every chunk
+held, under the same limits (the resident cap then counts the chunks the operation reads, as
+point 6 says). Every `NeedData` names at least one chunk not held when it was
 returned. No code outside `FileBytes` reads the file's bytes.
 
 ## Enforcement
@@ -137,22 +176,33 @@ returned. No code outside `FileBytes` reads the file's bytes.
      file except through `FileBytes::read`.
    - `NeedData` is a variant of `SyntaxError` that every `?` passes on.
    - `supply` takes `&mut self` while reads take `&self`, so eviction can't happen during a read.
-   - `XrefDocument::stream_data` returns a `FileSlice`, a borrowed chunk or a charged copy,
-     whose lifetime is tied to `&self`, not to the document.
+   - `XrefDocument::stream_data` returns `Result<FileSlice, SyntaxError>`: a borrowed chunk or
+     a charged copy, whose lifetime is tied to `&self`, not to the document, or `NeedData`
+     (or `LimitExceeded`, point 6). A stream range past the declared length keeps today's
+     reading (`unwrap_or_default`: empty data), never a `NeedData` for chunks that don't exist.
 
-   What types cannot express: catching `NeedData` and trying something else. That is checked
-   at level 4.
-2. **A lint:** `cargo xtask` fails on a `match` or `if let` arm that names
-   `SyntaxError::NeedData` anywhere except in `jpdf-syntax`'s rebuild scan and in
-   `jpdf-engine`'s supply loop (an unprotected `xtask` lint, so no proposal is needed).
+   What types cannot express: catching `NeedData` and trying something else. Enforcement 2
+   and 3 check that, and reviewers (4) check what those miss.
+2. **A lint:** `cargo xtask` fails, in `jpdf-syntax` and `jpdf-engine`, on
+   - a `match` or `if let` arm that names `SyntaxError::NeedData` and does anything but return
+     it unchanged (`Err(SyntaxError::NeedData(c)) => return Err(SyntaxError::NeedData(c))`, as
+     `read_xref_stm` in crates/jpdf-syntax/src/xref.rs passes `LimitExceeded` on today),
+     except in `jpdf-syntax`'s rebuild scan and in `jpdf-engine`'s supply loop;
+   - a catch-all error arm (`Err(_)`, or `Err(e)` not returned unchanged) in a `match` with no
+     earlier arm that returns `NeedData` unchanged, such as `read_xref_stm`'s `Err(_)` arm,
+     which would turn a missing `/XRefStm` chunk into `XRefStmIgnored`.
+
+   It is an unprotected `xtask` lint, so no proposal is needed. It reads syntax, not types:
+   see "What broken implementations still pass".
 3. **A measurement: the starved-source harness.** It runs every `jpdf-syntax` and
    `jpdf-engine` test fixture, the fuzz seeds, and the `smoke` corpus as follows:
    - It opens each file with an empty store, a resident cap of 4 chunks, and the chunks
      supplied in a seeded random order (forward, backward and shuffled seeds).
-   - It supplies only what each `NeedData` names, and compares every result with the
-     whole-file run.
+   - It supplies only what each `NeedData` names, and compares every result with the run with
+     every chunk held under the same limits (an operation that point 6 refuses at 4 chunks is
+     refused in both).
    - It fails on a difference, on a `NeedData` that names no missing chunk, or on more reruns
-     than `chunks × (evictions + 1)`.
+     of one operation than the file has chunks (point 5).
 
    It runs in CI with the project tests (`cargo xtask ci linux`), and the fuzz project gets a
    target that drives it from fuzz input.
@@ -164,9 +214,30 @@ returned. No code outside `FileBytes` reads the file's bytes.
   a test that breaks a reader on purpose: a reader that maps `NeedData` to `Malformed` must
   make the harness fail on at least one fixture.
 - A known-answer test for point 8: re-supplying a changed chunk after eviction poisons the
-  document, and a supply of a wrong length or out of range is refused.
+  document.
+- Exact-boundary tests (at the limit passes, one past fails) for every limit and refusal the
+  design adds:
+  - the declared length at `max_file_size` opens, one byte more is `LimitExceeded`;
+  - a supply at the last chunk index is taken, at the chunk count is refused, and an index
+    whose `index × CHUNK` would overflow `usize` (wasm32: 65,536) is refused without
+    overflow; a chunk of exactly `CHUNK` bytes (the last chunk: exactly the remainder) is
+    taken, one byte shorter or longer is refused;
+  - `max_resident_file_bytes`: held chunks at the cap evict nothing, one chunk past evicts the
+    least recently read unpinned chunk and never a pinned one; an operation whose chunks fill
+    the cap exactly finishes, one chunk more is `LimitExceeded` in the starved run and in the
+    run with every chunk held alike;
+  - P1 clamps `max_resident_file_bytes` like every other field (the `all_fields` tests in
+    crates/jpdf-traits/src/limits.rs);
+  - a supply of a chunk already held is `NoProgress`, and the store is unchanged after it;
+  - with room for exactly 16 chunks beside the ones it pins, the rebuild scan's `NeedData`
+    names 16; with room for 15, it names 15.
+- Per-run charges (point 4): a fixture whose whole-file run ends exactly at the lexing budget,
+  and one exactly at `max_objects_per_document`, each starved so that a parse ends in
+  `NeedData` mid-object, must give the whole-file result, not `LimitExceeded`.
 - Rebuild resumption: a starved run of the rebuild fixtures with a 4-chunk cap must finish
-  with fewer than 2 × chunks supplies, and its result must equal the whole-file run.
+  with fewer than 2 × chunks supplies, and its result must equal the whole-file run; a fixture
+  whose whole-file scan ends exactly at the scan's work bound, starved so that a run stops in
+  the middle of a value, must give the same result (point 7's work count).
 
 **What broken implementations still pass:**
 - A reader whose first `NeedData` asks for every chunk of the file. The results are correct,
@@ -176,28 +247,39 @@ returned. No code outside `FileBytes` reads the file's bytes.
   test catches that one. A remote file that changed before its first read of a given chunk is
   not caught by the digest at all. Only `If-Range` in the native layer catches it, and only
   the E2E tests of the remote-source journey check that.
+- A reader that swallows `NeedData` without a `match` arm: `.ok()`, `.is_err()`,
+  `.unwrap_or_default()`, `.map_err(..)` or another combinator on a `Result` whose error is a
+  `SyntaxError`. The lint reads syntax and doesn't see it; the harness catches it only when a
+  fixture, starved, reaches that call with a chunk missing, so a path no fixture reaches
+  passes until reviewers (P27) or a fuzz run find it.
 
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
 | #1048 | kept: the design issue, closed by this ADR's PR | — |
-| #1031 | kept, with Requirements on future callers point 1 | Written now; its scan must take point 7's resumable form. If it merges first, task 4 converts it |
+| #1031 | kept, with Requirements on future callers point 1 | Written now; its scan must take point 7's resumable form. If it merges first, task 10 converts it |
 | #1032 | kept, with Requirements on future callers point 1 | Wires the scan into the chain read; the chain read's `NeedData` passes through it |
 | #999 | kept | A repair case: no new byte access beyond the reader's |
 | #578 | kept | As #999 |
 | #1037 | kept, with Requirements on future callers point 2 | Decodes object-stream data that will come from a `FileSlice` |
 | #581 | kept, with Requirements on future callers point 2 | As #1037, for streams and strings |
-| J-RD-26 | kept (journey, M4) | This ADR is the reader side of it; the first-page view is task 6 |
+| J-RD-26 | kept (journey, M4) | This ADR is the reader side of it; the first-page view is task 12 |
 
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | `jpdf-syntax`: `FileBytes` (chunks, declared length, `read`, `supply` with the length and range checks, `NeedData`, `NoProgress`), unit tests and a fuzz target on the store alone. No reader uses it yet. | #1048 |
-| 2 | `jpdf-syntax`: `XrefDocument` owns `FileBytes` and loses `'a`; the lexer, chain read, object-stream reader and `stream_data` read through it (`FileSlice`); per-run budgets restored on `NeedData` (point 4); `jpdf-engine::Document::open` takes a `FileBytes`; `jpdf-cli` supplies the file whole. Every existing test passes unchanged in meaning. | task 1 |
-| 3 | The starved-source harness (Enforcement 3), its self-test, its fuzz target, and the `cargo xtask` lint (Enforcement 2). | task 2 |
-| 4 | The resident cap and eviction (`Limits::max_resident_file_bytes`, the `jpdf-mem` charge), the per-chunk digests and `SourceChanged` (point 8), and the rebuild scan's resumable form (point 7) if #1031 merged before task 2. | task 3 |
-| 5 | `jpdf-engine` supply loop and `jpdf-cli` answering `NeedData` from its file by ranges, with an engine read log (the one J-RD-26 names). | task 3 |
-| 6 | Linearized first-page view (point 10). M4, with J-RD-26. | task 5 |
+| 1 | `jpdf-syntax`: `FileBytes` (chunks, declared length, `read`, `supply` with the checked index and length checks of point 6, `NeedData`, `NoProgress`) and its unit tests and the boundary tests of its own checks (Verification: declared length, index, chunk length, `NoProgress`). No reader uses it yet. Estimate: about 350 lines of code, so 700 with tests. | #1048 |
+| 2 | The fuzz target on the store alone (target, `jpdf-testgen` template and seeds, the xtask seed list, the nightly time budget). Estimate: about 300 lines. | task 1 |
+| 3 | `jpdf-syntax` reader, part 1 of 2: the lexer and the parser's source read through `FileBytes` (the lexer's `data: &'a [u8]` and the `Keyword(&'a [u8])` it borrows become owned or chunk-borrowed tokens); `XrefDocument` owns `FileBytes` and loses `'a`; the snapshot and restore of `used` and `objects` (point 4). Estimate: about 600 changed lines of crates/jpdf-syntax/src/lexer.rs and xref.rs plus 400 of tests, about 1,000 added. The session sizes it again before claiming and splits it further if it is over 1,500. | task 1 |
+| 4 | `jpdf-syntax` reader, part 2 of 2: the chain read, the object-stream reader and `stream_data` (`Result<FileSlice, SyntaxError>`) pass `NeedData` on (`read_xref_stm`'s catch-all arm among them); `jpdf-engine::Document::open` takes a `FileBytes`; `jpdf-cli` supplies the file whole. Every existing test passes unchanged in meaning. Estimate: about 1,000 added. | task 3 |
+| 5 | The starved-source harness (Enforcement 3) and its self-test (Verification). Estimate: about 500 lines of code, 1,000 with tests. | task 4 |
+| 6 | The `cargo xtask` lint (Enforcement 2), its spec section and its tests. Estimate: about 300 lines of code, 700 in all. | task 4 |
+| 7 | The fuzz target that drives the harness from fuzz input (as task 2's parts). Estimate: about 300 lines. | task 5 |
+| 8 | The resident cap, pinning and eviction (`Limits::max_resident_file_bytes`, the `jpdf-mem` charge, point 6's `LimitExceeded`), and P8's derivation: `MemoryBudget::file` (crates/jpdf-syntax/src/budget.rs) counts `max_resident_file_bytes` for the chunks plus the same again for a cross-chunk copy (at most the cap, point 6) plus the digest table (32 bytes per chunk), instead of `max_file_size`. Estimate: about 1,000 added. | task 5 |
+| 9 | The per-chunk digests, `SourceChanged` and poisoning (point 8), with `jpdf-engine` passing its `Hasher` to `FileBytes`. Estimate: about 600 added. | task 8 |
+| 10 | The rebuild scan's resumable form (point 7: committed position, work count set back, batch capped by the resident cap), or its conversion if #1031 merged before task 3. Estimate: about 1,000 added. | task 8 |
+| 11 | `jpdf-engine` supply loop and `jpdf-cli` answering `NeedData` from its file by ranges, with an engine read log (the one J-RD-26 names). Estimate: about 800 added. | task 5 |
+| 12 | Linearized first-page view (point 10). M4, with J-RD-26. | task 11 |
 
 The command protocol's `NeedData` and `SupplyData` messages are not a task here: they land with
 the protocol itself (M4), under Requirements on future callers point 3.
@@ -206,28 +288,15 @@ Each task issue carries `Designed in: #1048` and `Depends on:` lines
 (ops/tick/design-technical.md step 5).
 
 ## What reviewers check against
-P27, added to docs/PRINCIPLES.md by this ADR:
-
-> **P27. The reader reads only through `FileBytes`, passes `NeedData` on, and gives one result
-> however the bytes arrive.**
-> - **Invariant:** ADR 0042's invariant.
-> - **Decided in:** ADR 0042.
-> - **Enforced by:** types (`XrefDocument` owns `FileBytes`), the `cargo xtask` lint on
->   `NeedData` arms, and the starved-source harness (ADR 0042 tasks 2 and 3); reviewer
->   vigilance for what they don't see.
-> - **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file;
->   no code catches `NeedData` outside the rebuild scan and the engine's supply loop; a new
->   per-run count is restored when a run ends in `NeedData`; a `NeedData` names only the
->   chunks of the range being read (or, for the rebuild scan, its next batch), never the whole
->   file; linearization data decides only fetch order.
-> - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-engine/`, `tools/jpdf-cli/`,
->   `bindings/`, `specs/core/`.
+P27, added to docs/PRINCIPLES.md by this ADR. Its text is there and is not repeated here,
+so the two can't drift: the invariant above, enforced by Enforcement 1 to 3 (tasks 3 to 6)
+and by reviewers for what those don't see.
 
 ## Requirements on future callers
 1. **The rebuild scan (#1031, #1032)** keeps its state between calls as point 7 says: its
    position, what it found and its work count live in a value the document holds, and it
-   continues from that position after a supply. If #1031 lands before task 2, it is written
-   as a step function over a position with an input slice, so that task 4 only swaps the
+   continues from that position after a supply. If #1031 lands before task 3, it is written
+   as a step function over a position with an input slice, so that task 10 only swaps the
    input.
 2. **Every decoder of stream data** (filters #1037, decryption #581, later the content
    interpreter and image decoders) takes the stream's bytes as one input read through
@@ -261,14 +330,15 @@ P27, added to docs/PRINCIPLES.md by this ADR:
 - **Harder:**
   - Every reader must pass `NeedData` on and must not keep per-run state outside what point
     4 restores.
-  - Task 2 touches most of `jpdf-syntax` once.
+  - Tasks 3 and 4 touch most of `jpdf-syntax` once.
   - A rerun repeats parsing that had not reached the cache. The rebuild scan is spared by
-    point 7, and other operations are bounded by point 5's progress rule. The bench measures
+    point 7, and other operations are bounded by point 5's progress rule (at most one rerun
+    per chunk the operation reads). The bench measures
     the cost for files supplied whole (expected near zero: one rerun-free pass).
 - **Not covered:**
   - This ADR does not make the reader fast on a slow network. Fetch-ahead policy (how many
     chunks to request beyond those named) belongs to the native layer and the first-page
-    view (task 6).
+    view (task 12).
   - A host that supplies wrong bytes on first supply is not detected. Those are just a
     hostile file, which the reader already handles.
   - It does not decide opening from a URL (Requirements on future callers point 5).
