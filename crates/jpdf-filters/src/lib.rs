@@ -10,9 +10,13 @@
 mod ascii;
 mod chain;
 mod error;
+mod lzw;
 mod mem;
+mod predict;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lzw;
 
 use std::borrow::Cow;
 
@@ -57,12 +61,13 @@ pub struct Decoded<'s, 'd> {
 
 /// Runs `chain` over a stream's raw bytes (ISO 32000-2 §7.4), stage by stage.
 ///
-/// - ASCIIHexDecode, ASCII85Decode and RunLengthDecode are decoded here.
+/// - ASCIIHexDecode, ASCII85Decode, RunLengthDecode and LZWDecode are decoded here, LZWDecode
+///   with its `/DecodeParms` (`/EarlyChange` and the predictor, read before the stage runs).
 /// - The first image filter (CCITTFaxDecode, JBIG2Decode, DCTDecode, JPXDecode) stops the
 ///   pipeline: it and the stages after it are returned in [`Decoded::rest`], to be decoded with
 ///   the image (M2).
-/// - FlateDecode and LZWDecode are `Unsupported` until they are added (#573, #574), Crypt until
-///   the security handler's crypt filters (#581).
+/// - FlateDecode is `Unsupported` until it is added (#574), Crypt until the security handler's
+///   crypt filters (#581).
 ///
 /// Each stage first counts its output, stopping at its cap: the smaller of
 /// `max_decoded_bytes_per_stream` and what `budget` has left (`Limits::decode_limits`). Over
@@ -73,6 +78,11 @@ pub struct Decoded<'s, 'd> {
 /// the output is written, so at most two buffers, each within the per-stream cap, are alive at
 /// once. A stage that fails leaves the charges of the stages before it, and its own once it
 /// passed its count.
+///
+/// A predictor (`/Predictor` 2 or 10 to 15) runs after LZWDecode as a step of the same stage,
+/// with the same count, charge, allocate and fill sequence and a cap taken after LZWDecode's
+/// charge; LZWDecode's input is dropped before the predictor's buffer is allocated, so two
+/// buffers are still the most alive at once.
 pub fn decode<'s, 'd>(
     chain: &Chain<'d>,
     raw: &'s [u8],
@@ -81,10 +91,22 @@ pub fn decode<'s, 'd>(
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
     for (at, stage) in chain.stages().iter().enumerate() {
-        match stage.filter {
-            Filter::AsciiHex | Filter::Ascii85 | Filter::RunLength => {}
+        let decoder = match stage.filter {
+            Filter::AsciiHex => Decoder::AsciiHex,
+            Filter::Ascii85 => Decoder::Ascii85,
+            Filter::RunLength => Decoder::RunLength,
+            Filter::Lzw => {
+                let p = predict::parms(stage.parms)?;
+                let out = step(&data, limits, budget, &mut |input, sink| {
+                    lzw::lzw(input, p.early_change, sink)
+                })?;
+                data = Cow::Owned(out);
+                if let Some(predictor) = p.predictor {
+                    data = Cow::Owned(predicted(&predictor, &data, limits, budget)?);
+                }
+                continue;
+            }
             Filter::Flate => return Err(FilterError::Unsupported("FlateDecode")),
-            Filter::Lzw => return Err(FilterError::Unsupported("LZWDecode")),
             Filter::Crypt => return Err(FilterError::Unsupported("Crypt filter")),
             Filter::CcittFax | Filter::Jbig2 | Filter::Dct | Filter::Jpx => {
                 return Ok(Decoded {
@@ -92,21 +114,10 @@ pub fn decode<'s, 'd>(
                     rest: chain.tail_from(at),
                 });
             }
-        }
-        let cap = limits.decode_limits(budget.remaining).max_output_bytes;
-        let mut count = ascii::Count { n: 0, cap };
-        run(stage.filter, &data, &mut count).map_err(|e| over_cap(e, limits, budget))?;
-        let n = count.n;
-        // `n <= cap <= remaining`, so the charge never underflows.
-        budget.remaining = budget
-            .remaining
-            .saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
-        let mut out = mem::zeroed(n)?;
-        let mut fill = ascii::Fill {
-            buf: &mut out,
-            pos: 0,
         };
-        run(stage.filter, &data, &mut fill)?;
+        let out = step(&data, limits, budget, &mut |input, sink| {
+            run(decoder, input, sink)
+        })?;
         data = Cow::Owned(out);
     }
     Ok(Decoded {
@@ -115,12 +126,71 @@ pub fn decode<'s, 'd>(
     })
 }
 
+/// The decoders that take no parameters.
+#[derive(Clone, Copy)]
+enum Decoder {
+    AsciiHex,
+    Ascii85,
+    RunLength,
+}
+
+/// A decoder over one input, into either pass's sink.
+trait Pass: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<(), FilterError> {}
+impl<F: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<(), FilterError>> Pass for F {}
+
+/// One stage: counts `decoder`'s output over `input` up to the cap, charges the count to
+/// `budget`, allocates exactly that much and fills it with a second run.
+fn step(
+    input: &[u8],
+    limits: &Limits,
+    budget: &mut DecodeBudget,
+    decoder: &mut impl Pass,
+) -> Result<Vec<u8>, FilterError> {
+    let cap = limits.decode_limits(budget.remaining).max_output_bytes;
+    let mut count = ascii::Count { n: 0, cap };
+    decoder(input, &mut count).map_err(|e| over_cap(e, limits, budget))?;
+    let mut out = charge(count.n, budget)?;
+    let mut fill = ascii::Fill {
+        buf: &mut out,
+        pos: 0,
+    };
+    decoder(input, &mut fill)?;
+    Ok(out)
+}
+
+/// The predictor step after LZWDecode: the same sequence as [`step`], with the predictor's own
+/// passes.
+fn predicted(
+    predictor: &predict::Predictor,
+    input: &[u8],
+    limits: &Limits,
+    budget: &mut DecodeBudget,
+) -> Result<Vec<u8>, FilterError> {
+    let cap = limits.decode_limits(budget.remaining).max_output_bytes;
+    let mut count = ascii::Count { n: 0, cap };
+    predictor
+        .count(input, &mut count)
+        .map_err(|e| over_cap(e, limits, budget))?;
+    let mut out = charge(count.n, budget)?;
+    predictor.fill(input, &mut out)?;
+    Ok(out)
+}
+
+/// Charges `n` counted bytes to `budget`, then allocates them (zeroed, exact capacity).
+fn charge(n: usize, budget: &mut DecodeBudget) -> Result<Vec<u8>, FilterError> {
+    // `n <= cap <= remaining`, so the charge never underflows.
+    budget.remaining = budget
+        .remaining
+        .saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
+    mem::zeroed(n)
+}
+
 /// One stage's decoder (only the filters [`decode`] runs reach it).
-fn run(filter: Filter, input: &[u8], sink: &mut impl ascii::Sink) -> Result<(), FilterError> {
-    match filter {
-        Filter::AsciiHex => ascii::ascii_hex(input, sink),
-        Filter::Ascii85 => ascii::ascii85(input, sink),
-        _ => ascii::run_length(input, sink),
+fn run(decoder: Decoder, input: &[u8], sink: &mut dyn ascii::Sink) -> Result<(), FilterError> {
+    match decoder {
+        Decoder::AsciiHex => ascii::ascii_hex(input, sink),
+        Decoder::Ascii85 => ascii::ascii85(input, sink),
+        Decoder::RunLength => ascii::run_length(input, sink),
     }
 }
 

@@ -225,7 +225,7 @@ pub fn chain(dict: &Dict) -> Result<Chain<'_>, FilterError> {
 /// The value of `key`: `Dict::get`'s answer, with a null read as no entry (§7.3.7). `Dict::get`
 /// answers the first entry when a key repeats, a null included (`/F null /F /x`), and the
 /// dictionary rebuilt from that answer, `/F null`, has no `/F` entry (P22).
-fn entry<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
+pub(crate) fn entry<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
     dict.get(key).filter(|v| !matches!(v, Object::Null))
 }
 
