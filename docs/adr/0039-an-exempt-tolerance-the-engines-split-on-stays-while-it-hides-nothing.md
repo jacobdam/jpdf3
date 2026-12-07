@@ -39,14 +39,15 @@ qpdf 12.4.2 (`qpdf --show-pages`, its exit status and `qpdf --check`), mutool 1.
 as external programs (CONSTITUTION 16) on the fixtures written byte for byte as `cases()`
 writes them (a scratch script, not committed), plus neighbors not in `cases()`:
 `count-wrong-low` (`/Count 1`), `/Count 0`, `/Count -1`, `/Count 3` (each with 2 kids) and the
-update trailers `/Size 5 /Root null` and `/Size 5` with a direct catalog dictionary as
-`/Root`. "Shows" counts the pages an engine lists without a failure for that page. jpdf is
-`jpdf-cli info` on main at 5971167.
+update trailers `/Size 5 /Root null` and a direct catalog dictionary as `/Root` (naming the
+older page tree, or a page tree of 3 pages the update adds). "Shows" counts the pages an engine
+lists without a failure for that page. jpdf is `jpdf-cli info` on main at 5971167.
 
 | Fixture | jpdf | qpdf | mutool | pdfinfo |
 |---|---|---|---|---|
 | `update-no-root`, `update-root-integer`, `/Root null` | 2 | fails: "unable to find /Root dictionary" (exit 2) | fails: "non-page object in page tree", then "cannot find page tree"; shows none | 2 |
-| an update trailer `/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>` | 2 | 2 | 2 | 2 |
+| an update trailer `/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>` (the older catalog's page tree) | 2 | 2 | 2 | 2 |
+| an update trailer `/Size 9 /Root << /Type /Catalog /Pages 5 0 R >>`, the update adding object 5, a page tree of 3 pages (300 x 300) | the older 2 | the update's 3 | the update's 3 | the older 2 |
 | `count-missing`, `count-indirect-free` | 2 | 2 | fails: "too many kids in page tree", then "cannot find page 0"; shows none | fails: "Page count in top-level pages object is wrong type (null)"; shows none |
 | `/Count 0` | 2 | 2 | fails as for `count-missing`; shows none | fails: "Invalid page count 0"; shows none |
 | `/Count -1` | 2 | 2 | fails: "Invalid number of pages"; shows none | fails: "Invalid page count -1"; shows none |
@@ -86,7 +87,7 @@ removes inputs from one must enumerate.**
    0025 Requirements on future callers 1 keeps its reading on an input of its pattern while:
    - (a) **qpdf or most engines read it so:** qpdf, or a majority of the engines on its row of
      `specs/core/recovery.md` (today qpdf, mutool and pdfinfo), give jpdf's reading (for a page
-     tree, the same number of pages shown);
+     tree, the same pages, read from the same page objects);
    - (b) **one reading:** it never chooses between two objects for one reference (ADR 0021
      point 1, already true of every listed tolerance);
    - (c) **it hides no page:** every page an engine on its row shows, jpdf shows too.
@@ -122,17 +123,21 @@ removes inputs from one must enumerate.**
      qpdf shows the same 2 pages; (b) `/Count` names no object to choose
      (`count-indirect-free`'s reference is read one hop and decides nothing); (c) jpdf shows
      the 2 pages, and mutool and pdfinfo show 2, 1 or none.
-   - **The older-trailer `/Root` fallback is removed where qpdf and mutool find no `/Root`.**
-     On an update trailer whose `/Root` is absent, `null`, or a value other than a reference
-     or a dictionary (`update-no-root`, `update-root-integer`, `/Root null`, and the string,
-     boolean, real, name and array rows of `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`
-     with no `/Encrypt` anywhere, which read `x x u`), (a) fails: qpdf and mutool, the majority
-     and qpdf itself, find no `/Root`; only pdfinfo opens them. jpdf then gives
-     `trailer /Root is not a reference` (exit 2), the error a chain with no `/Root` gives today.
-     An update trailer whose `/Root` is a direct dictionary keeps the fallback: all three
-     engines open it (that table's `dict` row reads `u u u`, and a rerun of `/Size 5 /Root <<
-     /Type /Catalog /Pages 2 0 R >>` in an update shows 2 pages in each), so (a) to (c) hold.
-     By point 2 this only removes inputs, so it needs no enumeration.
+   - **The older-trailer `/Root` fallback is removed.** `/Root` is read from the newest
+     trailer of the chain only, and a newest trailer without a `/Root` reference gives
+     `trailer /Root is not a reference` (exit 2), the error a chain with no `/Root` gives
+     today. On an update trailer whose `/Root` is absent, `null`, or a value other than a
+     reference or a dictionary (`update-no-root`, `update-root-integer`, `/Root null`, and the
+     string, boolean, real, name and array rows of
+     `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` with no `/Encrypt` anywhere,
+     which read `x x u`), (a) fails: qpdf and mutool, the majority and qpdf itself, find no
+     `/Root`; only pdfinfo opens them. On an update trailer whose `/Root` is a direct
+     dictionary, qpdf and mutool read that dictionary as the catalog, and jpdf (with pdfinfo)
+     the older trailer's catalog, so (a) fails on every such input: the pages are read from
+     other objects, and when the dictionary names another page tree, other pages are shown
+     (the probe's 3-page row, where (c) fails too: jpdf hides the 3 pages qpdf and mutool
+     show). With `/Pages 2 0 R` the counts agree only because the dictionary names the older
+     catalog's page tree. By point 2 this only removes inputs, so it needs no enumeration.
      `TrailerEntryFallback` keeps its other parts: `/Size` from an older trailer
      (`update-no-size`, which every engine opens) and a later usable `/Root` or `/Size` entry of
      the newest trailer after an unusable first one (`duplicate-root-unusable-first`, P22's
@@ -143,10 +148,9 @@ removes inputs from one must enumerate.**
    `/Root` repeated in one trailer is P22's rule (ADR 0033, #739). The rebuild's trailer rule
    (ADR 0021 point 4: `/Root` from the newest trailer whose `/Root` resolves) is the scan's, not
    a tolerance, and a newest trailer without `/Root` is no rebuild cause (it fails in
-   jpdf-cos, after the chain read), so this decision doesn't change it. With a direct
-   dictionary as the update's `/Root`, jpdf reads the older trailer's catalog where the
-   engines read the dictionary; the page counts agree on the measured input, and reading the
-   dictionary itself would accept a new input, a widening for ADR 0025 to decide.
+   jpdf-cos, after the chain read), so this decision doesn't change it. Reading a direct
+   dictionary `/Root` as the catalog, as qpdf and mutool do, would accept a new input (jpdf
+   refuses it in a one-trailer file today): a widening for ADR 0025 to decide.
 
 ## The invariant
 For every tolerance that ADR 0025 Requirements on future callers 1 exempts and that
@@ -175,7 +179,7 @@ it otherwise, or one where an engine shows a page jpdf doesn't.
 - Today: the probe table above, and `each_tolerance_sets_exactly_its_kind` on main, which
   passes with the five fixtures at 2 pages. After task 1 it pins the `/Count` neighbors at 2
   pages with `PageCountMismatch` (`/Count 1` is the input on which (c) keeps the reading), the
-  three `/Root` inputs as refused, and the direct-dictionary update as still open.
+  three `/Root` inputs and the two direct-dictionary updates as refused.
 - Rerunning: the scratch script writes each fixture from `cases()`'s shapes and runs the three
   engines; a session that questions a row reruns the engines on that row's fixtures and near
   misses and records the commands and versions on the row (specs/core/recovery.md's Engines
@@ -200,7 +204,7 @@ it otherwise, or one where an engine shows a page jpdf doesn't.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | No older-trailer `/Root` where qpdf and mutool find none, and the recovery rows after ADR 0039: `TrailerParts::fill_from` (`crates/jpdf-syntax/src/xref.rs`) takes `/Root` from an older trailer only when the newest trailer has no usable `/Root` reference and has a `/Root` entry whose value is a dictionary (Decision point 3); otherwise only from the newest trailer (its first usable entry, as now). So `update-no-root`, `update-root-integer` and an update trailer's `/Root null` are refused with `trailer /Root is not a reference` (exit 2), without changing which error comes first for an encrypted file; `TrailerEntryFallback` keeps the `/Size` fallback, the in-trailer case and the direct-dictionary case. Tests: those three in `crates/jpdf-engine/tests/recovery.rs` as refusals, the direct-dictionary update as a fixture that still opens with `TrailerEntryFallback`, `null_values_in_update_trailers` in `crates/jpdf-engine/tests/open.rs` given `/Root 1 0 R` in its updates so it still tests `/Prev` (not its expected results flipped, CONSTITUTION 14), and `/Count 0`, `/Count -1`, `/Count 1` and `/Count 3` (2 kids) as fixtures that set exactly `PageCountMismatch` at 2 pages. Specs: `specs/core/recovery.md`'s two rows (the `/Root` inputs out of `TrailerEntryFallback`, the six engine cells corrected from ADR 0039's probe table, the new `/Count` fixtures), its Engines paragraph saying how each engine's shown pages are counted (mutool prints `<page pagenum="0">` when it fails; pdfinfo's `Pages:` is the root's `/Count`), and the paragraph naming #932 replaced by ADR 0039's rule; `specs/cli/jpdf-cli.md`'s "Update trailers that omit entries" item (only `/Size` comes from an older trailer; no "real writers" claim without a sample) and any other line of it or of `specs/core/` that says `/Root` comes from an older trailer; the doc comments that say so (`TrailerParts::fill_from`'s "real writers leave `/Root` out (#78)", the module doc of `crates/jpdf-syntax/tests/encrypt_trailers.rs`). About 200 lines. M1. | #932 |
+| 1 | `/Root` from the newest trailer only, and the recovery rows after ADR 0039: `TrailerParts::fill_from` (`crates/jpdf-syntax/src/xref.rs`) takes `/Root` only from the newest trailer of the chain (its first usable entry, as now), so `update-no-root`, `update-root-integer`, an update trailer's `/Root null` and a direct-dictionary `/Root` in an update are refused with `trailer /Root is not a reference` (exit 2), without changing which error comes first for an encrypted file; `TrailerEntryFallback` keeps the `/Size` fallback and the in-trailer case. Tests: those inputs in `crates/jpdf-engine/tests/recovery.rs` as refusals (the direct dictionary both naming the older page tree and naming a page tree the update adds); `null_values_in_update_trailers` in `crates/jpdf-engine/tests/open.rs` given `/Root 1 0 R` in its updates so it still tests `/Prev` (not its expected results flipped, CONSTITUTION 14); `update_trailer_without_root_uses_the_older_root` (`crates/jpdf-engine/tests/open.rs`) and `update_trailer_takes_missing_entries_from_older_trailers` (`crates/jpdf-syntax/src/xref.rs`), whose `/Root` cases change from the older root to the refusal, renamed and with the PR saying why (ADR 0039 Decision point 3; CONSTITUTION 14), their `/Size` cases kept; and `/Count 0`, `/Count -1`, `/Count 1` and `/Count 3` (2 kids) as fixtures that set exactly `PageCountMismatch` at 2 pages. Specs: `specs/core/recovery.md`'s two rows (the `/Root` inputs out of `TrailerEntryFallback`, the six engine cells corrected from ADR 0039's probe table, the new `/Count` fixtures), its Engines paragraph saying how each engine's shown pages are counted (mutool prints `<page pagenum="0">` when it fails; pdfinfo's `Pages:` is the root's `/Count`), and the paragraph naming #932 replaced by ADR 0039's rule; `specs/cli/jpdf-cli.md`'s "Update trailers that omit entries" item (only `/Size` comes from an older trailer; no "real writers" claim without a sample) and any other line of it or of `specs/core/` that says `/Root` comes from an older trailer; the doc comments that say so (`TrailerParts::fill_from`'s "real writers leave `/Root` out (#78)", the two tests' doc comments, the module doc of `crates/jpdf-syntax/tests/encrypt_trailers.rs`). About 250 lines. M1. | #932 |
 
 ## What reviewers check against
 P14, amended by this ADR: the invariant's last three sentences, the "Decided in" line, the
@@ -261,10 +265,12 @@ P14, amended by this ADR: the invariant's last three sentences, the "Decided in"
   `/Count` files stay open, as qpdf opens them, so the M1 open rate against qpdf keeps them;
   `/Root` is read the way qpdf and mutool read it.
 - Harder: a file whose update trailer leaves `/Root` out now exits 2 where it opened, as it does
-  in qpdf and mutool; pdfinfo still opens it. Bringing the fallback back would accept new
-  inputs, a widening that ADR 0025 point 3 decides (Decision point 2), and it refuses a split
-  input, so it would take a new design. An exempt reading kept by qpdf alone (`count-missing`)
-  stands against two engines that fail on it.
+  in qpdf and mutool; pdfinfo still opens it. A file whose update trailer holds a direct catalog
+  dictionary as `/Root` also exits 2, though all three engines open it when the dictionary names
+  the older page tree, until a widening reads the dictionary (point 4). Bringing the fallback
+  back for a missing `/Root` would accept new inputs, a widening that ADR 0025 point 3 decides
+  (Decision point 2), and it refuses a split input, so it would take a new design. An exempt
+  reading kept by qpdf alone (`count-missing`) stands against two engines that fail on it.
 - Not covered: tolerances admitted after ADR 0025 (P14 decides them); readings that hide or
   swap an object other than a page, which (c) and the page-count test don't see; and the
   engines' cells of exempt rows, which no committed script regenerates (Verification).
