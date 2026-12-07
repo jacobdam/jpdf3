@@ -39,8 +39,9 @@ qpdf 12.4.2 (`qpdf --show-pages`, its exit status and `qpdf --check`), mutool 1.
 as external programs (CONSTITUTION 16) on the fixtures written byte for byte as `cases()`
 writes them (a scratch script, not committed), plus neighbors not in `cases()`:
 `count-wrong-low` (`/Count 1`), `/Count 0`, `/Count -1`, `/Count 3` (each with 2 kids) and the
-update trailers `/Size 5 /Root null` and `/Size 5` with a direct catalog dictionary as `/Root`. "Shows" counts the pages an engine lists without a
-failure for that page. jpdf is `jpdf-cli info` on main at 5971167.
+update trailers `/Size 5 /Root null` and `/Size 5` with a direct catalog dictionary as
+`/Root`. "Shows" counts the pages an engine lists without a failure for that page. jpdf is
+`jpdf-cli info` on main at 5971167.
 
 | Fixture | jpdf | qpdf | mutool | pdfinfo |
 |---|---|---|---|---|
