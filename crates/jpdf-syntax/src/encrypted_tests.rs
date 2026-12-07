@@ -359,6 +359,23 @@ fn encrypt_comes_from_the_newest_trailer() {
             Some(Tolerances::NONE),
         ),
         (vec![e.as_str(), "/Encrypt null"], "/Root 1 0 R", Some(null)),
+        // Another key that starts with `Encrypt` is not the key (R1.2 of PR #1043): no
+        // `/Encrypt` key, so the kind of a missing one.
+        (
+            vec![e.as_str(), ""],
+            "/Root 1 0 R /EncryptX null",
+            Some(absent),
+        ),
+        (
+            vec![e.as_str(), ""],
+            "/Root 1 0 R /EncryptX 4 0 R",
+            Some(absent),
+        ),
+        (
+            vec![e.as_str(), ""],
+            "/Root 1 0 R /Encrypt null /EncryptX 1",
+            Some(null),
+        ),
         // Without one /Root reference in the newest trailer, it decides nothing.
         (vec![e.as_str(), ""], "", None),
         (vec![e.as_str(), ""], "/Root null", None),
@@ -419,6 +436,11 @@ fn encrypt_comes_from_the_newest_trailer() {
         assert_eq!(doc.first_id(), [0x00, 0x11], "{old}");
         assert_eq!(doc.recovery(), Recovery::default(), "{old}");
     }
+    // A value next to another key that starts with `Encrypt` is one `/Encrypt` key, so the
+    // value is selected, not refused as a duplicate (R1.2 of PR #1043).
+    let (data, _) = file(&OBJECTS, &[&format!("/Size 8 /Root 1 0 R {e} /EncryptX 1")]);
+    let doc = encrypted(&data);
+    assert_eq!(doc.first_id(), [0x00, 0x11]);
     // Older sections are still read: a malformed /Prev there is the answer, where `parse`
     // stops at the selecting trailer. The middle trailer's first /Prev, the one read, is `(x)`.
     let (data, sections) = file(

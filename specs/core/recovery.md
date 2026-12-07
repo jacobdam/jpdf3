@@ -74,10 +74,11 @@ that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) and
 `EncryptAbsentOverOlder` (#1042) their committed engine table
 `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test that reads it, and
 `PermissionsOutOfRange` (#882) the probe table of specs/core/security-handler.md item 7, whose
-script and output are not committed yet (#881). The FlateDecode Adler-32 row (#574) has no evidence
-yet: the Inflate backend ignores the checksum, so jpdf-filters accepts it unmeasured, and #1006
-measures it (specs/core/filters.md, Consensus behavior); nothing on the open path decodes streams
-yet. 
+script and output are not committed yet (#881).
+The FlateDecode Adler-32 row (#574) has no evidence yet: the Inflate backend ignores the
+checksum, so jpdf-filters accepts it unmeasured, and #1006 measures it (specs/core/filters.md,
+Consensus behavior); nothing on the open path decodes streams yet.
+
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
