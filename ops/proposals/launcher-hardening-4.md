@@ -1,11 +1,10 @@
 # Proposal: driver and launcher hardening 4 (audit 0004 AS.1, AS.3; #193)
 
-Status: proposed for #193, 2026-12-07. It changes `ops/driver/driver.sh` (a comment) and
-`ops/driver/codex-review.sh` (a check before the networked `cargo fetch`), both protected
-(CONSTITUTION 12), so the owner applies it with a signed commit. The diffs are
-`ops/proposals/launcher-hardening-4/driver.diff` and `.../codex-review.diff`, made against main at
-37af83e (the newest change to either file is eaaa553). Its test is
-`ops/proposals/launcher-hardening-4/test-fetch-sources.sh`.
+Status: **applied** by the owner for #193 (#1010), 2026-12-07, in one signed commit: `driver.diff`
+and `codex-review.diff` as is, the test moved to `ops/protected-tests/codex-fetch-sources/test.sh`
+with its manifest entry. Entries that test it: `codex-review-isolation-codex`,
+`codex-fetch-sources` (`ops/driver/codex-review.sh`) and `codex-review-isolation-driver` (the
+comment in `ops/driver/driver.sh`). The diffs below were made against main at 37af83e.
 
 #193's third finding, AC.2 (the Codex launcher's test checked extracted text, not the wired
 script), needs no proposal: `ops/protected-tests/` is not protected, so the PR that adds this

@@ -182,8 +182,13 @@ stop_group() {
 # write would let it name any process). stop_leftovers signals, after the CLI is gone, each
 # recorded process whose start time still matches (so a reused pid is never hit), plus its current
 # descendants, and the session's group while it still has members. Every pass takes one `ps`
-# snapshot. A helper started and detached within one poll interval (POLL seconds) before the CLI
-# exits is not seen; that gap is the residual risk.
+# snapshot. Residual risk (audit 0004 AS.1, #193): a process is recorded only if a poll sees it as
+# a descendant of the CLI. A helper that calls setsid and forks again, its parent exiting at once,
+# is reparented to launchd within milliseconds, at any point of the session, so it is usually
+# never recorded and never stopped; so is any process alive for less than one poll interval
+# (POLL seconds) before it detaches. macOS gives a same-user process nothing it cannot leave (no
+# cgroup, and `ps -E` showed no environment, even of the driver's own children, to mark it by),
+# so this tracking stops accidental leftovers, not a session that means to outlive it.
 SESSION_PIDS=""
 ps_snap() {  # "pid ppid start-time" for every process, start time as one space-separated string
   ps -axo pid=,ppid=,lstart= 2>/dev/null |

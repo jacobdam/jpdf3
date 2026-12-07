@@ -2,7 +2,7 @@
 # Tests the Cargo source check this proposal adds to codex-review.sh before its networked
 # `cargo fetch` (audit 0004 AS.3, #193), by running the whole script with codex and cargo stubbed
 # (ops/protected-tests/codex-review-isolation/wired.sh).
-#   ops/proposals/launcher-hardening-4/test-fetch-sources.sh <codex-review.sh>
+#   ops/protected-tests/codex-fetch-sources/test.sh <codex-review.sh>   (or cargo xtask protected-tests)
 # Run from the repository root. Works in a `mktemp -d` directory (wired.sh says why), removed at exit.
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to patched codex-review.sh>" >&2; exit 2; }
