@@ -10,8 +10,10 @@ PROBE_DIR/probe-plan.json + PROBE_DIR/inputs/*                (handed to the unt
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -22,9 +24,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import common as C  # noqa: E402
 
-PROBE_COUNTS = {"annotate": 40, "rewrite": 40, "encrypt": 20, "decrypt": 21,
+PROBE_COUNTS = {"annotate": 40, "rewrite": 40, "encrypt": 20, "decrypt": 21, "unlock": 25,
                 "fill": 15, "redact": 30, "sign": 10, "verify": 20}
 USER_PW, OWNER_PW, P12_PW = "jpdf-user", "jpdf-owner", "jpdf-p12"
+WRONG_PW = "jpdf-wrong"
+# "unlock" probes: every revision of the standard security handler (PLAN.md §8, M1), as qpdf writes it
+UNLOCK_REVS = [("r2", ["--allow-weak-crypto", "--bits=40"]), ("r3", ["--allow-weak-crypto", "--bits=128", "--use-aes=n"]),
+               ("r4", ["--bits=128", "--use-aes=y"]), ("r5", ["--bits=256", "--force-R5"]), ("r6", ["--bits=256"])]
+UNLOCK_PAGES, UNLOCK_PAD = (2, 64), (0, 64)  # inclusive ranges, drawn fresh on every run
 
 
 def tool_versions() -> dict:
@@ -160,6 +167,83 @@ def tamper(src: Path, dst: Path) -> bool:
     return True
 
 
+def unlock_fixture(path: Path, pages: int, pad: int) -> None:
+    """An n-page PDF whose page count only its page tree states.
+
+    Every page shares one content stream, so the number of streams doesn't track the page
+    count, and `pad` page-shaped dictionaries hang off the catalog, so the object count (an
+    object stream's /N, the xref stream's /Size) doesn't give it either.
+    """
+    first = 5  # 1 catalog, 2 page tree, 3 pad array, 4 the shared content stream
+    leaf = "<< /Type /%s /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R >>"
+    refs = lambda a, n: " ".join(f"{a + i} 0 R" for i in range(n))  # noqa: E731
+    body = "0 0 m 10 10 l S"
+    objs = ["<< /Type /Catalog /Pages 2 0 R /JPDFPad 3 0 R >>",
+            f"<< /Type /Pages /Count {pages} /Kids [{refs(first, pages)}] >>",
+            f"[{refs(first + pages, pad)}]",
+            f"<< /Length {len(body)} >>\nstream\n{body}\nendstream",
+            *[leaf % "Page"] * pages, *[leaf % "JPDFPad"] * pad]
+    out = bytearray(b"%PDF-1.7\n")
+    offs = []
+    for k, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{k} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
+
+
+def build_unlock(refout: Path, inputs: Path) -> list[dict]:
+    """The "unlock" probes: decryption scored through `info --password`, without a renderer.
+
+    Each input is a fixture made here with a page count drawn on this run, encrypted by qpdf
+    with --object-streams=generate, so the page tree sits in an encrypted object stream; the
+    counts go to OUT_DIR/unlock.json with each input's sha256 (verdict.py stops on a mismatch:
+    inputs and counts from two draws), and it stays in the judge job. Every revision R2 to R6
+    gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf; one
+    that fails stops the reference job as an infra failure, so no revision goes unscored.
+    """
+    rng = random.SystemRandom()
+    plan, want = [], {}
+    refout.mkdir(parents=True, exist_ok=True)
+    for i in range(PROBE_COUNTS["unlock"]):
+        name, args = UNLOCK_REVS[i % len(UNLOCK_REVS)]
+        src, dst = refout / "unlock-src.pdf", inputs / f"unl-{name}-{i}.pdf"
+        n = rng.randint(*UNLOCK_PAGES)
+        unlock_fixture(src, n, rng.randint(*UNLOCK_PAD))
+        weak = [a for a in args if a == "--allow-weak-crypto"]
+        enc = [a for a in args if a != "--allow-weak-crypto"]
+        r = C.run_tool(["qpdf", *weak, "--object-streams=generate", "--encrypt", f"--user-password={USER_PW}",
+                        f"--owner-password={OWNER_PW}", *enc, "--", str(src), str(dst)], 120)
+        src.unlink(missing_ok=True)
+        why = unlock_problem(dst, name, n) if r.returncode in (0, 3) else f"qpdf exit {r.returncode}"
+        if why:
+            C.infra_fail(f"unlock input {dst.name}: {why}")
+        want[dst.name] = {"pages": n, "sha256": hashlib.sha256(dst.read_bytes()).hexdigest()}
+        for who, pw, expect in (("user", USER_PW, "open"), ("owner", OWNER_PW, "open"), ("wrong", WRONG_PW, "refuse")):
+            plan.append({"id": f"unlock-{name}-{who}-{i}", "kind": "unlock", "input": f"probe:{dst.name}",
+                         "password": pw, "expect": expect})
+    C.dump(refout / "unlock.json", want)
+    return plan
+
+
+def unlock_problem(f: Path, rev: str, pages: int) -> str:
+    """Why an encrypted unlock input can't be used, or "" when qpdf confirms it."""
+    if not f.exists() or b"/Count" in C.raw_and_inflated(f.read_bytes()):
+        return "missing, or /Count in plaintext"
+    show = C.run_tool(["qpdf", "--show-encryption", f"--password={USER_PW}", str(f)], 60)
+    if f"R = {rev[1:]}\n" not in show.stdout.decode("utf-8", "replace"):
+        return f"not encrypted with {rev.upper()}"
+    for pw, opens in ((USER_PW, True), (OWNER_PW, True), (WRONG_PW, False)):
+        r = C.run_tool(["qpdf", f"--password={pw}", "--show-npages", str(f)], 60)
+        got = r.stdout.strip() == str(pages).encode() if r.returncode == 0 else False
+        if got != opens or (not opens and r.returncode == 0):
+            return f"qpdf with {pw}: exit {r.returncode}, {r.stdout.strip()!r}"
+    return ""
+
+
 def build_probes(ref: dict, corpus: Path, refout: Path, pdir: Path) -> dict:
     inputs = pdir / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
@@ -191,6 +275,7 @@ def build_probes(ref: dict, corpus: Path, refout: Path, pdir: Path) -> dict:
         if r.returncode in (0, 3):
             plan.append({"id": f"decrypt-{name}-{blob}", "kind": "decrypt", "input": f"probe:{dst.name}",
                          "password": USER_PW, "expect_like": blob})
+    plan += build_unlock(refout, inputs)
     n = 0
     for blob in el:
         if n >= PROBE_COUNTS["fill"]:

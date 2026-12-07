@@ -1,7 +1,10 @@
 # Proposal: score M1's decryption without a renderer (#566)
 
-Status: proposed for #566, 2026-12-04; revised for #782 on 2026-12-05 (audit 0008's CX.7 and
-AS.7, below). Option A changes `ops/judge/gates.toml`, `ops/judge/reference.py`,
+Status: **applied** (option A) by the owner for #566 (#759), 2026-12-07, in one signed commit:
+`unlock.diff` as is (its hunks applied on main after d23217d's `selftest.py` change), the test
+moved to `ops/protected-tests/m1-decrypt-probe/test-unlock.py` with its manifest entry
+(`m1-decrypt-probe`). Proposed 2026-12-04; revised for #782 on 2026-12-05 (audit 0008's CX.7
+and AS.7, below). Option A changes `ops/judge/gates.toml`, `ops/judge/reference.py`,
 `ops/judge/run_untrusted.py`, `ops/judge/verdict.py`, `ops/judge/selftest.py` and
 `ops/judge/selftest/fake_cli.py`, all protected (CONSTITUTION 12), so the owner applies it with
 a signed commit. The exact diff is `ops/proposals/m1-decrypt-probe/unlock.diff`, made against

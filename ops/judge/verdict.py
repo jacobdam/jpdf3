@@ -14,6 +14,7 @@ Writes OUTDIR/report.json, OUTDIR/summary.md and, for smoke, OUTDIR/baseline.jso
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -96,7 +97,38 @@ def pdftotext_words(pdf: Path, page: int | None = None) -> dict:
     return C.words(C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", *rng, str(pdf), "-"], 120).stdout.decode("utf-8", "replace"))
 
 
+def check_unlock(pr: dict, r: dict, refdir: Path, probes: Path) -> tuple[bool, str]:
+    """`info FILE --password PW` on a fixture whose page tree is in an encrypted object stream.
+
+    The user and owner passwords must print the page count reference.py drew for that input
+    (OUT_DIR/unlock.json, never handed to the untrusted job); a wrong password must be a clean
+    typed error (exit 2), not "unsupported" (3) and not a success. An input whose sha256 isn't
+    the one recorded with its count comes from another draw (a reference cache saved by a
+    concurrent run): that is the judge's fault, not the CLI's, so it stops as an infra failure.
+    """
+    name = pr["input"].split(":", 1)[1]
+    rec = C.load(refdir / "unlock.json", {}).get(name)
+    f = probes / "inputs" / name
+    if isinstance(rec, dict) and f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() != rec.get("sha256"):
+        C.infra_fail(f"unlock input {name} is not the one its count was drawn for (reference cache from another run)")
+    st = r.get("status", "missing")
+    if pr["expect"] == "refuse":
+        return st == "error", "" if st == "error" else f"wrong password gave {st}, expected exit 2"
+    if st != "ok":
+        return False, st
+    want = rec.get("pages") if isinstance(rec, dict) else None
+    try:
+        got = json.loads(r.get("stdout", ""))["pages"]
+    except (ValueError, KeyError, TypeError):
+        return False, "bad output"
+    if type(got) is not int or type(want) is not int or got != want:
+        return False, f"pages {got!r}, expected {want!r}"
+    return True, ""
+
+
 def check_probe(pr: dict, r: dict, ctx: dict) -> tuple[bool, str]:
+    if pr["kind"] == "unlock":
+        return check_unlock(pr, r, ctx["refdir"], ctx["probes"])
     if r.get("status") != "ok":
         return False, r.get("status", "missing")
     k = pr["kind"]
