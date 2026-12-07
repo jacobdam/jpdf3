@@ -128,9 +128,10 @@ protected path):
   `tools/corpus`, and a hard link at the manifest, each make the command fail before any
   request, and the same tree without links works;
 - the reading function itself: a symlink at each component, a hard link, a FIFO and a directory
-  at the input refused (the FIFO without blocking); on Linux, an ancestor the walk has already
-  opened (the parent) replaced by a link to a stand-in tree holding other bytes, then the walk
-  continued: the read returns the original bytes or fails, never the stand-in's; on macOS,
+  at the input refused (the FIFO without blocking); on Linux, for each directory the walk has
+  already opened (in turn, `tools/corpus`, `tools/corpus/manifests` and every one between the
+  root and the input), that directory replaced by a link to a stand-in tree holding other bytes
+  right after its open, then the walk continued: the read returns the original bytes or fails, never the stand-in's; on macOS,
   `O_NOFOLLOW_ANY` refusing a link at each component; a tree under a linked directory refused,
   and the same tree under its canonical path read;
 - the root derived from a crate path whose directory is a link is still the lexical parent;
@@ -138,7 +139,8 @@ protected path):
 
 Hand mutants, each of which must fail a test: the flag dropped from the open (macOS), the walk
 replaced by one open of the joined path (Linux), the walk opening each prefix by name with
-`O_NOFOLLOW` instead of relative to the opened parent (Linux; caught by the ancestor swap), the
+`O_NOFOLLOW` instead of relative to the opened parent, or relative to the root's handle (Linux;
+each caught by the swap at some directory), the
 `nlink` check dropped, a command that loads
 its manifest without `RepoInput` (only possible by changing the type, so the mutant is "the type
 gains a public constructor and a command uses it"), the root resolved through `..`, a field
