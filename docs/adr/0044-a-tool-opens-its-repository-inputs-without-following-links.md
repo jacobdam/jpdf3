@@ -53,11 +53,18 @@ That is possible in safe `std`, per target, the way tools/fsio already sets its 
   for this ADR on the macOS 26 SDK: `real/f` opens, `lnk/f` (a linked directory) and `real/l2`
   (a linked file) fail with errno 62 (PR #1065 R1.2).
 - **Linux:** no single flag in `open(2)` (`openat2`'s `RESOLVE_NO_SYMLINKS` needs a raw
-  syscall). The tool walks the path one component at a time: each directory is opened with
-  `O_NOFOLLOW | O_DIRECTORY` through `/proc/self/fd/<fd of its parent>/<name>` (the fd comes
-  from the safe `AsRawFd`), and the last component with `O_NOFOLLOW`, so each lookup is relative
-  to a directory already opened, not to a name. The flag values are per architecture, as
-  `OPEN_FLAGS`' are.
+  syscall). The tool walks the absolute path one component at a time from `/`: each directory
+  is opened with `O_NOFOLLOW | O_DIRECTORY` through `/proc/self/fd/<fd of its parent>/<name>`
+  (the fd comes from the safe `AsRawFd`), and the last component with `O_NOFOLLOW`, so each
+  lookup is relative to a directory already opened, never to a name. The flag values are per
+  architecture, as `OPEN_FLAGS`' are.
+- **Both:** the rule is the same on both targets: no symlink at any component of the absolute
+  path, the directories above the root included (macOS's flag has no other reading, since safe
+  `std` can't open relative to a directory there). A checkout reached through a linked
+  directory (`/tmp` is a link to `/private/tmp` on macOS) is refused with an error that says so
+  and names the real path to use; tests build their scratch trees under a canonicalized
+  directory. The open also carries tools/fsio's `OPEN_FLAGS` (`O_NONBLOCK`), so a FIFO at the
+  input doesn't block the open before the handle can be checked.
 - **Other targets, or `/proc` absent:** the read fails with an error naming the reason; no
   development tool runs there today (macOS sessions, Linux CI).
 
@@ -71,7 +78,10 @@ above it (`renameatx_np`'s `RENAME_NOFOLLOW_ANY` needs a raw call). A write move
 visible: inside the checkout it shows in `git status` and in the PR diff, and a protected path
 changed without the owner's signature fails the judge (CONSTITUTION 12); outside the checkout,
 the process that moved it could already write there. So writes are checked once, before any
-work, and a change during the run is left as the residual below.
+work, and a change during the run is left as the residual below. On Linux the walk's
+`/proc/self/fd` paths could also make the staging and the rename handle-relative; the ADR keeps
+one write rule on both targets instead, since the residual it would close on Linux stays open on
+macOS, where the sessions run.
 
 ## The invariant
 For every development tool that reads or writes a file under `tools/corpus/manifests/` (a
@@ -80,9 +90,10 @@ repository path), today `jpdf-corpus` and `cargo xtask nightly`:
    removing path components lexically (`Path::parent`), never by resolving `..` on the disk, so
    a link at the crate's own directory can't move the root.
 2. **Inputs opened without links, in one open.** A repository input is read only through one
-   function (in tools/fsio) that opens it from the root with no symlink at any component, as
-   one `open(2)` (macOS) or a walk of opens each relative to the directory opened before it
-   (Linux), never by checking a name first; it refuses, from the opened handle, anything but a
+   function (in tools/fsio) that opens it with no symlink at any component of its absolute path
+   (the root and the directories above it included), as one `open(2)` (macOS) or a walk from `/`
+   of opens each relative to the directory opened before it (Linux), with `OPEN_FLAGS`, never by
+   checking a name first; it refuses, from the opened handle, anything but a
    regular file with exactly one link (`nlink == 1`), and reads it within the caller's cap. A
    link present before the run or swapped in during it makes the read fail.
 3. **Outputs checked once.** Before any work, the tool refuses an output directory or file with
@@ -117,14 +128,18 @@ protected path):
   `tools/corpus`, and a hard link at the manifest, each make the command fail before any
   request, and the same tree without links works;
 - the reading function itself: a symlink at each component, a hard link, a FIFO and a directory
-  at the input refused; a symlink swapped in after the first component is opened (the test opens
-  the parent, then replaces the child by a link, then continues the walk) refused on Linux, and
-  `O_NOFOLLOW_ANY` refusing a link anywhere on macOS;
+  at the input refused (the FIFO without blocking); on Linux, an ancestor the walk has already
+  opened (the parent) replaced by a link to a stand-in tree holding other bytes, then the walk
+  continued: the read returns the original bytes or fails, never the stand-in's; on macOS,
+  `O_NOFOLLOW_ANY` refusing a link at each component; a tree under a linked directory refused,
+  and the same tree under its canonical path read;
 - the root derived from a crate path whose directory is a link is still the lexical parent;
 - a malformed manifest line whose fields hold a marker string gives an error without it.
 
 Hand mutants, each of which must fail a test: the flag dropped from the open (macOS), the walk
-replaced by one open of the joined path (Linux), the `nlink` check dropped, a command that loads
+replaced by one open of the joined path (Linux), the walk opening each prefix by name with
+`O_NOFOLLOW` instead of relative to the opened parent (Linux; caught by the ancestor swap), the
+`nlink` check dropped, a command that loads
 its manifest without `RepoInput` (only possible by changing the type, so the mutant is "the type
 gains a public constructor and a command uses it"), the root resolved through `..`, a field
 value put back into a parse error.
@@ -159,8 +174,9 @@ docs/PRINCIPLES.md P29, added by this ADR:
 > **P29. A tool opens its repository inputs with no link at any component, in one open; its writes are checked once**
 > - **Invariant:** a development tool that reads or writes a file under `tools/corpus/manifests/`
 >   takes the checkout root from its crate path lexically; reads each such input only through
->   tools/fsio's reading function, which opens it with no symlink at any component as one open
->   (macOS `O_NOFOLLOW_ANY`) or a walk of opens each relative to the directory before it (Linux),
+>   tools/fsio's reading function, which opens it with no symlink at any component of its absolute
+>   path as one open (macOS `O_NOFOLLOW_ANY`) or a walk from `/` of opens each relative to the
+>   directory before it (Linux),
 >   and refuses from the handle anything but a regular file with one link; checks each output path
 >   for links once before any work and writes only through the checked path; and names no input
 >   bytes in an error about a repository input. A write moved by a link swapped in during the run
