@@ -5,7 +5,8 @@
 //! each row, `parse` and `open` open the file exactly when qpdf, mutool and pdfinfo all read it
 //! unencrypted (`u u u`); then both documents report `EncryptAbsentOverOlder` (every such row
 //! has an older `/Encrypt` value) and show page 3 at the width every engine shows. Every other
-//! row is refused: `parse` as an encrypted document, `open` as the trailer reading gives.
+//! row is refused: `parse` as an encrypted document, `open` with the exact error the trailer
+//! reading gives.
 
 use jpdf_syntax::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
 
@@ -174,7 +175,18 @@ fn chain_encrypt_reading_matches_the_engine_table() {
                 Err(SyntaxError::Unsupported("encrypted documents")),
                 "{name}"
             );
-            assert!(!matches!(opened, Ok(Opened::Plain(_))), "{name}");
+            // The exact refusal (S4.1 of PR #1043): without the newest `/Root` the older value
+            // is never selected; a newest value is selected, and these files have no `/ID`.
+            let want = if name.ends_with("-noroot") {
+                "/Encrypt only in an older trailer"
+            } else {
+                "encrypted document without a first /ID string"
+            };
+            assert_eq!(
+                opened.map(|_| ()),
+                Err(SyntaxError::Unsupported(want)),
+                "{name}"
+            );
         }
     }
     assert_eq!(names.len(), 11);
