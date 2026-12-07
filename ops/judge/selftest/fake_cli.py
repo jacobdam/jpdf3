@@ -2,7 +2,8 @@
 
 FAKE_MODE=good   implements the contract with reference tools (should PASS what it implements)
 FAKE_MODE=crash  segfaults on render (must FAIL: crash)
-FAKE_MODE=leaky  "rewrite"/"encrypt" just copy the input (probes must FAIL)
+FAKE_MODE=leaky  "rewrite"/"encrypt" just copy the input (probes must FAIL);
+                 "info" opens with the judge's user password whatever --password says
 """
 import json
 import os
@@ -26,6 +27,8 @@ def main():
     src = args[0]
     pw = opt(args, "--password")
     if cmd == "info":
+        if mode == "leaky" and pw:
+            pw = "jpdf-user"  # a handler that never checks the password it was given
         p = run(["qpdf", *([f"--password={pw}"] if pw else []), "--show-npages", src])
         if p.returncode not in (0, 3):
             return 2

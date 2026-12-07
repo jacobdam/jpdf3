@@ -80,12 +80,15 @@ def run_probe(bin_: str, pr: dict, corpus: Path, probes: Path, out: Path) -> dic
     elif k == "verify":
         dst = None
         cmd = ["verify-signatures", src]
+    elif k == "unlock":
+        dst = None
+        cmd = ["info", src, "--password", pr["password"]]
     else:
         return {"status": "unknown-probe"}
-    r = C.run_limited([bin_, *cmd], C.TIMEOUT_PROBE_S)
+    r = C.run_limited([bin_, *cmd], C.TIMEOUT_INFO_S if k == "unlock" else C.TIMEOUT_PROBE_S)
     d = rec(r)
     d["out"] = dst.name if dst is not None and dst.exists() else None
-    if k == "verify" and r.status == "ok":
+    if k in ("verify", "unlock") and r.status == "ok":
         d["stdout"] = r.stdout.decode("utf-8", "replace")[:20000]
     return d
 

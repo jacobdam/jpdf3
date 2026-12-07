@@ -410,7 +410,7 @@ def e2e(corpus: Path, manifest: Path, work: Path) -> None:
     expect(m["render_match"] >= 0.99, f"good fake: consensus pages match ({m['render_match']})")
     expect(m["open_rate"] >= 0.95, f"good fake: files open ({m['open_rate']})")
     expect(m["text_f1"] >= 0.99, f"good fake: text matches ({m['text_f1']})")
-    for k in ("probe_rewrite", "probe_encrypt", "probe_decrypt", "probe_sign", "probe_verify"):
+    for k in ("probe_rewrite", "probe_encrypt", "probe_decrypt", "probe_unlock", "probe_sign", "probe_verify"):
         expect(m.get(k, 0) >= 0.9, f"good fake: {k} ({m.get(k)})")
     expect(m.get("probe_annotate", 1) == 0 and m.get("probe_redact", 1) == 0, "unimplemented probes score 0")
     expect(good["pass"], "good fake: verdict passes")
@@ -418,6 +418,7 @@ def e2e(corpus: Path, manifest: Path, work: Path) -> None:
     expect(not crash["pass"] and crash["metrics"]["crashes"] > 0, "crash fake: verdict fails")
     leaky = run_mode("leaky")
     expect(leaky["metrics"].get("probe_rewrite", 1) == 0 and leaky["metrics"].get("probe_encrypt", 1) == 0, "leaky fake: cheating probes fail")
+    expect(leaky["metrics"].get("probe_unlock", 1) < 0.7, f"leaky fake: accepting a wrong password fails unlock ({leaky['metrics'].get('probe_unlock')})")
     # ratchet against the good run's baseline: the leaky run must regress
     out = work / "out-ratchet"
     subprocess.run([sys.executable, str(HERE / "verdict.py"), "--tier", "smoke", "--ref", str(ref), "--results", str(work / "res-leaky"),
