@@ -214,29 +214,40 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      request (the `Content-Length`, exactly once in the response, at most 64 KiB of headers),
      then one ranged read of its last `min(length, 65 577)` bytes; `find_eocd` (item 9); the
      central directory from the tail, or a second ranged read of `cd_size` bytes at
-     `cd_offset`; its git blob id; then `parse_central_directory`. Then for each usable member:
+     `cd_offset`; the git blob id of the directory followed by the end record and its comment
+     (the bytes from `cd_offset` to the end); then `parse_central_directory`. If more members
+     are sampled than a manifest holds (200 000), the build fails before any member is read.
+     Then for each usable member:
      a name not of the set's form is counted `other`; one outside the modulus is left out
      (not counted); one with `size` > 16 MiB or `csize` > 16 MiB + 64 KiB is counted
      `too_large` and never read (the bias ADR 0023 item 3 records); the rest are sampled.
    - Per sampled member (J at once, over all archives): a ranged read of `local_header_len`
      bytes at its header offset, `member` (item 9), a ranged read of its `csize` compressed
-     bytes, decoded exactly as `fetch` decodes them (item 6, `decode_member`), and the git blob
-     id of the output. Its row is
+     bytes, decoded exactly as `fetch` decodes them (item 6, `decode_member`), whose CRC-32 must
+     equal the central directory's (a mismatch fails the build), and the git blob id of the
+     output. Its row is
      `<blob> <size> <archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>`, checked by
      item 2's rules in the merge (item 5). Nothing is cached: every build reads every sampled
-     member (about 12.5 GB).
+     member (about 10.9 GB of compressed bytes for 12.5 GB of files).
    - Every request runs item 6's hardened curl (no redirects, `--max-time 300`, a copy cap of
      the expected length + 1) with `--range <a>-<b>` (and `--max-filesize <len>`), or `--head`
      without `--max-filesize` (curl compares it with the length a `HEAD` announces); a body of
      another length is an error. Each request is tried up to 3 times when curl fails; a body
-     past its cap is not retried.
+     past its cap is not retried. The response's `Content-Range` is not read: a host answering
+     another range of the same length is caught by the end record, the pin or a member's
+     CRC-32, not by the transport.
    - **Pins** (`tools/corpus/manifests/archive-pins.tsv`): `#` comments, then one row per
-     sampled archive, `url<TAB>length<TAB>cd_blob` (decimal length with no leading zero, 40
-     lowercase hex digits), each URL once, at most 1 MiB. A build reads them first; an archive
-     with no pin, a pin for an archive not sampled, a length or a central-directory blob id that
-     differs from its pin fails the build, so a changed archive stops it instead of silently
-     changing the sample. `--repin` skips the check and writes the file from what the host
-     served (review its diff like a pin bump of item 3).
+     sampled archive, `url<TAB>length<TAB>end_blob` (decimal length with no leading zero, 40
+     lowercase hex digits: the git blob id of the bytes from the central directory to the end),
+     each URL once, at most 1 MiB. A build reads them first; an archive with no pin, a pin for
+     an archive not sampled, a length or an `end_blob` that differs from its pin fails the
+     build, and so does a member whose bytes no longer match the CRC-32 that pinned directory
+     records: an archive changed by accident stops the build instead of silently changing the
+     sample. A change made to keep the length, the pinned bytes and each CRC-32 (CRC-32 is not
+     a cryptographic hash; a local extra field may grow into unused bytes between members) is
+     not caught; the manifest diff of the next build shows its rows. `--repin` skips the
+     pin checks (not the CRC-32 check) and writes the file from what the host served (review
+     its diff like a pin bump of item 3).
    - Header lines, one per set after the git sources':
      `source <name> <base URL> files=<rows kept> archives=<sampled> every=<step> of=<archives>
      modulus=<m> sampled=<members read> too_large=<n> other=<n> skipped: directory=<n>
@@ -245,8 +256,11 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      summed).
    - Any failure (a request after its attempts, an archive the reader refuses, a member whose
      bytes don't decode) fails the build, naming the archive and the member: the build never
-     writes a manifest with a guessed or missing part. After the first failure no new archive
-     or member is started.
+     writes a manifest with a guessed or missing part. Once a failure is recorded, no worker
+     starts another archive or member (those already started finish). The manifest is
+     rendered and checked against the reader's caps (200 000 rows, 32 MiB) before the pins
+     file or the manifest is written; each is written to a new `<name>.<pid>.tmp` file
+     (`create_new`, so nothing planted there is written through) and renamed.
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
@@ -281,28 +295,26 @@ Not applicable (development tool).
 - Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` out of range,
   a cache inside the repository): the problem and the usage line, exit 2.
 
-## Limits
-Manifests are committed but still parsed as outside input: ≤ 32 MiB per manifest file
-(read bounded at the cap + 1 byte), ≤ 200 000 rows, URL ≤ 2048 bytes, size ≤ 64 MiB per row.
-The copy cap (with `curl --max-filesize` where curl enforces it) and the length check
-bound every download: `size + 1` and `size` for a git row, `csize + 1` and `csize` for an
-archive row (whose `csize` may exceed `size`); `--max-time 300` bounds its time. `build`:
-each git call has a 600 s deadline and a 1000 bytes/s for 60 s low-speed cutoff; pack size is
-not capped (the deadline bounds it).
-`fetch` memory per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1`
-input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so
-32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤
-16 MiB + 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB;
-the archive sample (item 10) holds per job at most a 65 578-byte tail or a 2 MiB + 1 central
-directory, or a member's `csize + 1` input bytes and `size` output bytes (about 32 MiB), so 32
-jobs stay under 1.1 GiB, plus the planned members of every sampled archive (names and offsets,
-a few MB); a `HEAD` response is read up to 64 KiB + 1; the pins file up to 1 MiB + 1;
-`ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
-zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so
-at most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a
-name of at most 65 535; every offset and length is `u64` with checked arithmetic, and every
-read is a `get` (none can panic). No
-panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints).
+## Limits Manifests are committed but still parsed as outside input: ≤ 32 MiB per manifest file
+(read bounded at the cap + 1 byte), ≤ 200 000 rows, URL ≤ 2048 bytes, size ≤ 64 MiB per row. The
+copy cap (with `curl --max-filesize` where curl enforces it) and the length check bound every
+download: `size + 1` and `size` for a git row, `csize + 1` and `csize` for an archive row (whose
+`csize` may exceed `size`); `--max-time 300` bounds its time. `build`: each git call has a 600 s
+deadline and a 1000 bytes/s for 60 s low-speed cutoff; pack size is not capped (the deadline bounds
+it). `fetch` memory per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1` input
+bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so 32 jobs stay
+under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB, `data` ≥
+30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB; at most 200 000 sampled members and a
+manifest within the reader's caps; the archive sample (item 10) holds per job at most a 65 578-byte
+tail or a 2 MiB + 1 central directory, or a member's `csize + 1` input bytes and `size` output bytes
+(about 32 MiB), so 32 jobs stay under 1.1 GiB, plus the planned members of every sampled archive
+(names and offsets, a few MB); a `HEAD` response is read up to 64 KiB + 1; the pins file up to 1 MiB
++ 1; `ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
+zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so at
+most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a name of
+at most 65 535; every offset and length is `u64` with checked arithmetic, and every read is a `get`
+(none can panic). No panics: no `unwrap`, `expect` or indexing on input-derived data (workspace
+lints).
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -315,11 +327,12 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   hostile test input anyway: this tool never parses them, and engines open them under their own
   limits. A SHA-256 column was considered (issue #22) and dropped: it would need every file
   downloaded to write the manifest, and it would break the judge's three-column format. Archive
-  rows' blob ids are computed by `build` (part 3, #652), not taken from a pinned git tree:
+  rows' blob ids are computed by `build` (item 10), not taken from a pinned git tree:
   nobody's collision detection stood between the host and our hash, so someone who planted a
   chosen-prefix colliding pair in the archives before our build could later swap one member for
-  its twin. The pins (item 10) catch an archive whose length or central directory changed
-  after the pins were taken, not one that held the colliding twin from the start. Accepted in
+  its twin. The pins and the CRC-32 check (item 10) catch an archive whose length, central
+  directory or member bytes changed by accident after the pins were taken, not a change made
+  to keep them, nor an archive that held the colliding twin from the start. Accepted in
   ADR 0023 (Alternatives, "A SHA-256 column"): the archives are static,
   and a swap could show as one file's result changing in the nightly (it shows nothing when both
   twins give the same results, since the nightly keys results by blob id).
@@ -377,10 +390,11 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 
 ## Performance
 `build regress` from a warm cache: a few seconds for the git sources (fsck of ~500 MB of
-packs), then the archive sample, bound by the network: about 12.5 GB read by range on every
-build (86 minutes with `--jobs 16` on 2026-12-07). `fetch regress`: bound by the network;
-5 250 git files, 438 MB at the part-1 pins (about 4 minutes with `--jobs 16` on a home
-connection), plus 15 340 archive rows, about 12.5 GB (20 590 rows, 12.9 GB in all).
+packs), then the archive sample, bound by the network: about 10.9 GB of compressed bytes
+read by range on every build, which decode to 12.5 GB (86 minutes with `--jobs 16` on
+2026-12-07). `fetch regress`: bound by the network; 5 250 git files, 438 MB at the part-1
+pins (about 4 minutes with `--jobs 16` on a home connection), plus 15 340 archive rows, about
+10.9 GB read for 12.5 GB of files (20 590 rows, 12.9 GB of files in all).
 
 ## Tests
 Unit tests (`cargo nextest run -p jpdf-corpus`):
@@ -418,8 +432,11 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   read, the exact requests, the rows with their fragments, the header counts, the pins taken and
   a second run against them, the repeated file dropped by the merge); each pin failure (a longer
   length, another central directory, a missing pin, a pin not sampled) and matching pins in
-  another order; a central directory outside the tail (a 65 535-byte comment) read by range; a
-  deflate stream that never ends, a missing archive and a non-zip naming the archive and member;
+  another order; a member changed behind its pins (a stored one, and a deflated one that still
+  inflates) failing the CRC-32 check; CRC-32 check values; `csize` exactly 16 MiB + 64 KiB (a
+  2-byte file padded with empty stored blocks) sampled and read; a central directory outside
+  the tail (a 65 535-byte comment) read by range; a deflate stream that never ends, a missing
+  archive and a non-zip naming the archive and member;
   `par_map` order and its stop after an error; the pins file round trip and each bad row (two
   or four columns, a leading zero, 0, an uppercase or short blob id, a URL twice); the archive
   URLs (both layouts, the folder boundary at 999/1000, the last archives 990 and 7920, 100 of
@@ -429,7 +446,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   the range cut at `len + 1` bytes, three attempts on a curl failure, a zero-length or
   overflowing range refused;
 - the committed `regress.tsv` parses, every row's URL belongs to a pinned source or a pinned
-  sampled archive, and the header names every source and set;
+  sampled archive, each archive row's member is one its set samples (form and modulus), and
+  the header names every source and set with its `every=`, `of=` and `modulus=`;
 - the committed `archive-pins.tsv` parses and pins exactly the sampled archives;
 - the committed `regress.tsv`: header source lines in `REGRESS` order, then
   `REGRESS_ARCHIVES` order, their `files=` counts equal the rows per source and sum to the total;

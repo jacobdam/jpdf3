@@ -968,7 +968,18 @@ fn the_night_takes_git_rows_only() {
     let archive =
         row("https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0");
     assert!(git.member.is_none() && archive.member.is_some());
-    assert_eq!(git_rows(vec![archive.clone(), git.clone(), archive]), [git]);
+    let kept = git_rows(vec![archive.clone(), git.clone(), archive.clone()]);
+    assert_eq!(kept, std::slice::from_ref(&git));
+    // `--limit` counts git rows only, even when an archive row sorts first.
+    let mut first = archive;
+    first.blob = "0".repeat(40);
+    let mut git = git;
+    git.blob = "5".repeat(40);
+    let mut later = git.clone();
+    later.blob = "f".repeat(40);
+    let rows = vec![later.clone(), first, git.clone()];
+    assert_eq!(night_rows(rows.clone(), Some(1)), [git.clone()]);
+    assert_eq!(night_rows(rows, None), [git, later]);
 }
 
 #[test]

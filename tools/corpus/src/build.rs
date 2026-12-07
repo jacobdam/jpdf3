@@ -140,6 +140,26 @@ pub fn merge(tier: &str, groups: &[Group]) -> Result<Manifest, Error> {
     Ok(Manifest { comments, entries })
 }
 
+/// Renders the manifest, refusing one with more than `max_rows` rows or `max_bytes` bytes
+/// (the reader's caps, specs/tooling/corpus.md Limits), so `build` never writes a manifest
+/// `fetch` would refuse.
+pub fn render(m: &Manifest, max_bytes: u64, max_rows: usize) -> Result<String, Error> {
+    if m.entries.len() > max_rows {
+        return Err(Error::Build(format!(
+            "{} rows, more than a manifest holds ({max_rows})",
+            m.entries.len()
+        )));
+    }
+    let text = crate::manifest::write(m);
+    let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
+    if len > max_bytes {
+        return Err(Error::Build(format!(
+            "the manifest is {len} bytes, more than {max_bytes}"
+        )));
+    }
+    Ok(text)
+}
+
 /// Fetches (once) and verifies a source's pinned commit, then lists its PDFs.
 pub fn list_source(cache: &Path, src: &Source) -> Result<Vec<TreeFile>, Error> {
     let e = |m: String| Error::Build(format!("{}: {m}", src.name));
@@ -260,5 +280,12 @@ mod tests {
         );
         let text = crate::manifest::write(&m);
         assert_eq!(crate::manifest::parse("m", text.as_bytes()).unwrap(), m);
+        // The caps, at the limit and one past it.
+        let len = u64::try_from(text.len()).unwrap();
+        assert_eq!(render(&m, len, 2).unwrap(), text);
+        let e = render(&m, len.checked_sub(1).unwrap(), 2).unwrap_err();
+        assert!(e.to_string().contains("more than"), "{e}");
+        let e = render(&m, len, 1).unwrap_err();
+        assert!(e.to_string().contains("2 rows, more than"), "{e}");
     }
 }

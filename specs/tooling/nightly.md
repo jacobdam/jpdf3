@@ -19,8 +19,9 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
    - `--cache DIR`: the corpus cache, resolved exactly as `jpdf-corpus` resolves it
      (specs/tooling/corpus.md item 7: `--cache`, `$JPDF_CORPUS_CACHE`, `$HOME/.cache/jpdf-corpus`;
      never inside a git working tree).
-   - `--limit N` (1 ≤ N ≤ 200 000): only the first N manifest rows in blob-id order
-     (`jpdf_corpus::fetch::select`, the same rows `jpdf-corpus fetch regress --limit N` takes).
+   - `--limit N` (1 ≤ N ≤ 200 000): only the first N of the git rows (item 3) in blob-id order
+     (`jpdf_corpus::fetch::select`; the same rows `jpdf-corpus fetch regress --limit N` takes
+     while the manifest had git rows only: now its limit also counts archive rows).
    - `--previous FILE`: the `regress.json` of an earlier night, for the diff (item 7).
    - `--max-minutes M` (1 ≤ M ≤ 1440, default 120): the time budget for the runs (item 7).
    - `--bench-minutes B` (0 ≤ B ≤ 120, default 20): the bench's time limit (item 12); 0 skips
@@ -40,9 +41,9 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's
    parser and limits, its git rows are kept (its archive rows, ADR 0023, are left out until
-   #941 chooses the fixed part of them a night runs: the whole sample is about 12.5 GB), the
-   rows are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads what the cache lacks
-   (8 jobs, its usual checks and retries). Then every row's
+   #941 chooses the fixed part of them a night runs: the whole sample is about 10.9 GB to
+   download), the rows are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads what
+   the cache lacks (8 jobs, its usual checks and retries). Then every row's
    `<cache>/regress/<blob>.pdf` is checked again with `jpdf_corpus::fetch::is_verified` (a
    regular file with the manifest's size and git blob id; a FIFO doesn't block it). A row that
    fails the check is **missing**: it is listed in the results and never run, so a stale or

@@ -16,7 +16,7 @@ use jpdf_backends::MinizFlate;
 use crate::Error;
 use crate::build::{Group, Row};
 use crate::fetch::{self, Options};
-use crate::manifest::{Entry, MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, Member, Method};
+use crate::manifest::{Entry, MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, MAX_ROWS, Member, Method};
 use crate::sha1::git_blob_id;
 use crate::sources::ArchiveSource;
 use crate::zip::{self, CdEntry, Eocd, Skips, TAIL_LEN};
@@ -49,15 +49,16 @@ impl Ranges for Curl {
     }
 }
 
-/// One archive's pin: its length and the git blob id of its central directory's bytes.
+/// One archive's pin: its length and the git blob id of its bytes from the central
+/// directory's start to its end (the directory, the end record and its comment).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pin {
     pub url: String,
     pub length: u64,
-    pub cd_blob: String,
+    pub end_blob: String,
 }
 
-/// Parses the pins file: `#` comments, then `url<TAB>length<TAB>cd_blob` rows, each URL once.
+/// Parses the pins file: `#` comments, then `url<TAB>length<TAB>end_blob` rows, each URL once.
 pub fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
     let mut seen = HashSet::new();
     let mut pins = Vec::new();
@@ -66,12 +67,12 @@ pub fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
             continue;
         }
         let bad = |m: &str| format!("{PINS_REL}:{}: {m}", i.saturating_add(1));
-        let [url, length, cd_blob] = line.split('\t').collect::<Vec<_>>()[..] else {
-            return Err(bad("expected url<TAB>length<TAB>cd_blob"));
+        let [url, length, end_blob] = line.split('\t').collect::<Vec<_>>()[..] else {
+            return Err(bad("expected url<TAB>length<TAB>end_blob"));
         };
         let length = crate::manifest::parse_decimal(length).ok_or_else(|| bad("bad length"))?;
-        if cd_blob.len() != 40
-            || !cd_blob
+        if end_blob.len() != 40
+            || !end_blob
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
@@ -83,7 +84,7 @@ pub fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
         pins.push(Pin {
             url: url.to_string(),
             length,
-            cd_blob: cd_blob.to_string(),
+            end_blob: end_blob.to_string(),
         });
     }
     Ok(pins)
@@ -106,12 +107,12 @@ pub fn load_pins(path: &std::path::Path) -> Result<Vec<Pin>, Error> {
 pub fn write_pins(pins: &[Pin]) -> String {
     let mut out = String::from(
         "# Archive pins of the regress tier. Written by `jpdf-corpus build regress --repin`; do not edit.\n\
-         # Spec: specs/tooling/corpus.md item 10. A build whose archive length or central directory\n\
-         # differs from its pin fails.\n\
-         # columns: url<TAB>length<TAB>git blob id of the central-directory bytes\n",
+         # Spec: specs/tooling/corpus.md item 10. A build whose archive length, or bytes from the\n\
+         # central directory to the end, differ from the pin fails.\n\
+         # columns: url<TAB>length<TAB>git blob id of the bytes from the central directory to the end\n",
     );
     for p in pins {
-        out.push_str(&format!("{}\t{}\t{}\n", p.url, p.length, p.cd_blob));
+        out.push_str(&format!("{}\t{}\t{}\n", p.url, p.length, p.end_blob));
     }
     out
 }
@@ -201,13 +202,25 @@ fn plan(
             read_cd.as_slice()
         }
     };
-    let cd_blob = git_blob_id(cd);
+    // The pinned bytes run from the directory's start to the archive's end: the directory,
+    // the end record and its comment (which ends the tail), so a member can't move by bytes
+    // taken from the comment.
+    let record_len = eocd
+        .cd_offset
+        .checked_add(eocd.cd_size)
+        .and_then(|end| length.checked_sub(end))
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("end record outside the archive")?;
+    let record = tail
+        .get(tail.len().saturating_sub(record_len)..)
+        .ok_or("end record outside the tail")?;
+    let end_blob = git_blob_id(&[cd, record].concat());
     if let Some(p) = pin
-        && p.cd_blob != cd_blob
+        && p.end_blob != end_blob
     {
         return Err(format!(
-            "central directory blob id is {cd_blob}, pinned {}",
-            p.cd_blob
+            "central directory and end record blob id is {end_blob}, pinned {}",
+            p.end_blob
         ));
     }
     let dir = zip::parse_central_directory(cd, &eocd)?;
@@ -231,7 +244,7 @@ fn plan(
         pin: Pin {
             url: url.to_string(),
             length,
-            cd_blob,
+            end_blob,
         },
         eocd,
         members,
@@ -304,12 +317,17 @@ fn par_map<T: Sync, R: Send>(
     std::thread::scope(|s| {
         for _ in 0..jobs.clamp(1, fetch::MAX_JOBS).min(items.len().max(1)) {
             s.spawn(|| {
-                while !failed.load(Ordering::Relaxed) {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
+                loop {
+                    // Claim, then check: an item claimed after a failure is recorded is never
+                    // started (only items already started when it fails are in flight).
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if failed.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let Some(item) = items.get(i) else { break };
                     let got = f(item);
                     if got.is_err() {
-                        failed.store(true, Ordering::Relaxed);
+                        failed.store(true, Ordering::SeqCst);
                     }
                     let mut o = out.lock().unwrap_or_else(PoisonError::into_inner);
                     if let Some(slot) = o.get_mut(i) {
@@ -366,6 +384,15 @@ pub fn sample(
         plan(r, src, url, pin).map_err(|m| format!("{url}: {m}"))
     })
     .map_err(Error::Build)?;
+    let sampled = planned
+        .iter()
+        .map(|p| p.members.len())
+        .fold(0, usize::saturating_add);
+    if sampled > MAX_ROWS {
+        return Err(Error::Build(format!(
+            "{sampled} members sampled, more than a manifest holds ({MAX_ROWS})"
+        )));
+    }
     let work: Vec<(usize, &CdEntry)> = planned
         .iter()
         .enumerate()

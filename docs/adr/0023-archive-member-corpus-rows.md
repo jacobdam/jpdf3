@@ -15,7 +15,12 @@ bytes (specs/tooling/corpus.md item 9).
 Amended 2026-12-07 (#940): item 6's moduli are 3 for GovDocs1 and 13 for SafeDocs. The sampled
 archives hold 23 331 and 98 588 `.pdf` members within item 3's bounds (fewer GovDocs1 PDFs than
 item 6's estimate), so 3 and 13 take 7 762 and 7 581, about 20 600 files with the git rows.
-Item 5's pins are `tools/corpus/manifests/archive-pins.tsv`, written by `build --repin`;
+Item 5's pins are `tools/corpus/manifests/archive-pins.tsv`, written by `build --repin`: the
+archive length and the git blob id of its bytes from the central directory to the end (the
+directory, the end record and its comment). Item 5's archive length comes from a `HEAD`
+request's `Content-Length`, not a `Content-Range` total; no response's `Content-Range` is
+read. `build` checks each member's CRC-32 against the pinned directory, since its blob id is
+computed from the same bytes (item 2's reason for skipping the check holds for `fetch` only).
 specs/tooling/corpus.md item 10 describes the whole build. Until #941, `cargo xtask nightly`
 runs the git rows only (item 9).
 

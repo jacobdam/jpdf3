@@ -134,6 +134,8 @@ fn archive(members: &[M], comment: usize) -> Vec<u8> {
 struct Served {
     files: HashMap<String, Vec<u8>>,
     log: Mutex<Vec<(String, u64, u64)>>,
+    /// A read asked at the key is served from the value: a host answering the wrong range.
+    moved: HashMap<u64, u64>,
 }
 
 impl Served {
@@ -158,7 +160,7 @@ impl Ranges for Served {
     fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
         self.log.lock().unwrap().push((url.to_string(), start, len));
         let f = self.files.get(url).ok_or("HTTP 404")?;
-        let (s, l) = (n(start), n(len));
+        let (s, l) = (n(*self.moved.get(&start).unwrap_or(&start)), n(len));
         f.get(s..add(s, l))
             .map(<[u8]>::to_vec)
             .ok_or_else(|| "HTTP 416".into())
@@ -258,13 +260,13 @@ fn samples_reads_and_hashes_the_members() {
     ];
     want.sort();
     assert_eq!(s.log(), want);
-    // The pin is the blob id of the central directory's bytes (the six entries, before the
-    // 22-byte end record); a second run against the pins gives the same groups.
+    // The pin is the blob id of the bytes from the central directory (the six entries) to
+    // the end (the 22-byte end record); a second run against the pins gives the same groups.
     let a0 = &s.files[&url("000")];
     let names = 14 + 14 + 14 + 15 + 4 + 14;
-    let cd = &a0[sub(a0.len(), add(22, add(6 * 46, names)))..sub(a0.len(), 22)];
-    assert_eq!(&cd[..4], b"PK\x01\x02");
-    assert_eq!(pins[0].cd_blob, git_blob_id(cd));
+    let end = &a0[sub(a0.len(), add(22, add(6 * 46, names)))..];
+    assert_eq!(&end[..4], b"PK\x01\x02");
+    assert_eq!(pins[0].end_blob, git_blob_id(end));
     assert_eq!(sample(&s, &[source(2)], Some(&pins), 1).unwrap().0, groups);
     // The merge drops the repeated file and counts the rows it kept.
     let m = crate::build::merge("regress", &groups).unwrap();
@@ -335,6 +337,59 @@ fn a_member_changed_behind_its_pins_fails_the_crc_check() {
 }
 
 #[test]
+fn a_member_moved_into_the_comment_bytes_fails_the_pin() {
+    // Four comment bytes become a local extra field: same length, same directory entries, but
+    // the member's data and the directory move by 4 (the end record's offset changes).
+    let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 4);
+    let mut b = a[..44].to_vec();
+    b[28] = 4; // local extra field length
+    b.extend_from_slice(&[0xEE; 4]);
+    b.extend_from_slice(&a[44..sub(a.len(), 4)]);
+    let rec = sub(b.len(), 22);
+    let cd = u32::from_le_bytes(b[add(rec, 16)..add(rec, 20)].try_into().unwrap());
+    b[add(rec, 16)..add(rec, 20)].copy_from_slice(&cd.checked_add(4).unwrap().to_le_bytes());
+    b[add(rec, 20)] = 0; // no comment
+    assert_eq!(a.len(), b.len());
+    let mut s = Served::default();
+    s.files.insert(url("000"), b.clone());
+    let (groups, _) = sample(&s, &[source(1)], None, 1).unwrap();
+    assert!(
+        groups[0].rows[0].url.contains(";data=48;"),
+        "{:?}",
+        groups[0].rows
+    );
+    s.files.insert(url("000"), a);
+    let (_, pins) = sample(&s, &[source(1)], None, 1).unwrap();
+    s.files.insert(url("000"), b);
+    let e = sample(&s, &[source(1)], Some(&pins), 1)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("central directory and end record blob id is"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_range_answered_from_another_offset_fails_the_crc_check() {
+    // Two stored members of the same length: the host answers the first data read with the
+    // second member's bytes.
+    let a = archive(
+        &[
+            stored("000/000002.pdf", b"%PDF-1.4 two"),
+            stored("000/000003.pdf", b"%PDF-1.4 six"),
+        ],
+        0,
+    );
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    s.moved.insert(44, 100);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
+    assert!(e.contains(&want), "{e}");
+}
+
+#[test]
 fn csize_at_its_bound_is_sampled() {
     // 2 data bytes in a non-final stored block, 3 368 548 empty non-final stored blocks, an
     // empty final one: exactly 16 MiB + 64 KiB compressed bytes for a 2-byte file.
@@ -377,9 +432,9 @@ fn pins_must_match_and_cover_exactly_the_sample() {
     let e = run(&longer);
     assert!(e.contains(&url("001")) && e.contains("length is "), "{e}");
     let mut other = pins.clone();
-    other[0].cd_blob = "0".repeat(40);
+    other[0].end_blob = "0".repeat(40);
     let e = run(&other);
-    let want = "central directory blob id is";
+    let want = "central directory and end record blob id is";
     assert!(e.contains(&url("000")) && e.contains(want), "{e}");
     let e = run(&pins[..1]);
     assert!(e.contains(&url("001")) && e.contains("not pinned"), "{e}");
@@ -454,6 +509,19 @@ fn par_map_keeps_order_and_stops_after_an_error() {
     });
     assert_eq!(e.unwrap_err(), "item 3");
     assert_eq!(started.load(Ordering::Relaxed), 4);
+    // Several workers: the first item fails at once, the others take a while, so most items
+    // are claimed after the failure is recorded and never start.
+    let started = AtomicUsize::new(0);
+    let e = par_map(&items, 4, |i| {
+        started.fetch_add(1, Ordering::Relaxed);
+        if *i == 0 {
+            return Err("item 0".to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        Ok(*i)
+    });
+    assert_eq!(e.unwrap_err(), "item 0");
+    assert!(started.load(Ordering::Relaxed) <= 8, "{started:?}");
 }
 
 #[test]
@@ -462,12 +530,12 @@ fn pins_file_round_trips_and_refuses_bad_rows() {
         Pin {
             url: url("000"),
             length: 486_762_106,
-            cd_blob: "a".repeat(40),
+            end_blob: "a".repeat(40),
         },
         Pin {
             url: url("010"),
             length: 1,
-            cd_blob: "0123456789abcdef0123456789abcdef01234567".into(),
+            end_blob: "0123456789abcdef0123456789abcdef01234567".into(),
         },
     ];
     assert_eq!(parse_pins(&write_pins(&pins)).unwrap(), pins);

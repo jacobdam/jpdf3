@@ -82,13 +82,27 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// Writes `text` to `out` through a `.tmp` file and a rename.
+/// The `.tmp` file is new (`create_new`, a name holding the process id), so a file or
+/// symlink planted at a fixed name is never written through.
 fn write_atomic(out: &Path, text: &str) -> Result<(), Error> {
-    let tmp = out.with_extension("tsv.tmp");
+    use std::io::Write;
+    let tmp = out.with_extension(format!("tsv.{}.tmp", std::process::id()));
     let io = |source| Error::Io {
         path: out.display().to_string(),
         source,
     };
-    std::fs::write(&tmp, text).map_err(io)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io)?;
+    if let Err(e) = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io(e));
+    }
     std::fs::rename(&tmp, out).map_err(io)
 }
 
@@ -115,10 +129,12 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
         archive::sample(&reader, &sources::REGRESS_ARCHIVES, pins.as_deref(), a.jobs)?;
     groups.extend(archive_groups);
     let m = build::merge(a.tier.name(), &groups)?;
+    // Checked before either file is written: a manifest fetch would refuse is never written.
+    let text = build::render(&m, manifest::MAX_MANIFEST_BYTES, manifest::MAX_ROWS)?;
     if a.repin {
         write_atomic(&pins_path, &archive::write_pins(&read))?;
     }
-    write_atomic(&a.tier.manifest(), &manifest::write(&m))?;
+    write_atomic(&a.tier.manifest(), &text)?;
     let bytes: u64 = m
         .entries
         .iter()
@@ -246,6 +262,7 @@ mod tests {
                 "given twice",
             ),
             (&["build", "regress", "--jobs", "0"][..], "bad --jobs"),
+            (&["build", "regress", "--jobs", "33"][..], "bad --jobs"),
             (
                 &["build", "regress", "--jobs", "1", "--jobs", "2"][..],
                 "given twice",
