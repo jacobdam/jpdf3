@@ -297,6 +297,10 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         if let Ok(doc) = XrefDocument::parse(&data, &Limits::default()) {
             opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
         }
+        // And the document `open` returns (S2.2 of PR #1043).
+        if let Ok(Opened::Plain(doc)) = XrefDocument::open(&data, &Limits::default()) {
+            opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
+        }
         if got.is_ok() {
             assert!(
                 !engines.contains(&"e"),
