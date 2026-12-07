@@ -17,7 +17,7 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -669,6 +668,145 @@
+@@ -669,8 +668,159 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -56,13 +56,14 @@
 +    return bool(name) and any(o.startswith(name) for o in names)
 +
 +
-+_BRACE_EDGE = re.compile(r"[{,}][-:+]")
++_BRACE_EDGE = re.compile(r"(?:[{,}]|\.\.)[-:+]")
 +
 +
 +def _brace_blocked(u):
 +    # Brace expansion ({a,b} or {a..b}) builds each word from a preamble, one alternative and a
 +    # postscript, so a result starts with - : or + only if the word does, or if
-+    # an alternative or what follows a group starts so: {a,-d}, --{,}delete, {a,}-d, {,}:t/a.
++    # an alternative, what follows a group or a range's end point starts so: {a,-d}, --{,}delete,
++    # {a,}-d, {,}:t/a, and in zsh {9..:}t/a (a range over any characters).
 +    # Over-reads: t/{a,b}:t/x is blocked too.
 +    if "{" not in u or ("," not in u and ".." not in u):
 +        return False
@@ -70,21 +71,32 @@
 +
 +
 +def _segments(c):
-+    # c split at ; & | that are outside quotes and not after a backslash ('a;b' stays one word)
-+    out, start, quote, esc = [], 0, None, False
++    # c split at ; & | outside quotes ('' "" `` $''), not after a backslash, not inside $( )
++    out, start, quote, esc, stack, prev = [], 0, None, False, [], ""
 +    for i, ch in enumerate(c):
 +        if esc:
 +            esc = False
 +        elif ch == "\\" and quote != "'":
 +            esc = True
-+        elif quote:
-+            if ch == quote:
++        elif quote in ("'", "$'", "`"):
++            if ch == quote[-1]:
 +                quote = None
-+        elif ch in "'\"":
++        elif ch == "(" and prev == "$":
++            stack.append(quote)
++            quote = None
++        elif quote == '"':
++            if ch == '"':
++                quote = None
++        elif ch == ")" and stack:
++            quote = stack.pop()
++        elif ch == "'":
++            quote = "$'" if prev == "$" else "'"
++        elif ch in '"`':
 +            quote = ch
-+        elif ch in ";&|":
++        elif ch in ";&|" and not stack:
 +            out.append(c[start:i])
 +            start = i + 1
++        prev = ch
 +    out.append(c[start:])
 +    return out
 +
@@ -145,8 +157,8 @@
 +            if m:
 +                state = "git"
 +    return None
-+
-+
+ 
+ 
 +# A push refspec or mirror flag in git config (git config, -c, --config-env, the GIT_CONFIG_*
 +# variables) makes a later plain `git push` delete or force refs (#320): a word holding
 +# `remote.`, then `.push` or `.mirror` ending a key, in any case, once quotes and backslashes are
@@ -160,10 +172,12 @@
 +        if i >= 0 and re.search(r"\.(push|mirror)\b", w[i + 7:]):
 +            return True
 +    return False
- 
- 
++
++
  def check_bash(cmd, cwd):
-@@ -688,6 +826,8 @@
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+@@ -688,6 +838,8 @@
      # (incl. bash -c, $(...), grep) it is blocked.
      if re.search(r"\bcmux\b", inert_c.lower()):
          raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
@@ -172,7 +186,7 @@
      # The full command, not the inert view: quoted gh text is never a command word to the
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
-@@ -1030,6 +1170,104 @@
+@@ -1030,6 +1182,111 @@
          ("Bash", {"command": "git push origin main"}, True),
          ("Bash", {"command": "git push origin HEAD:main"}, True),
          ("Bash", {"command": "git push -u origin t/12-domain-x"}, False),
@@ -233,6 +247,12 @@
 +        ("Bash", {"command": "git push origin -{,}d t/12-x"}, True),
 +        ("Bash", {"command": "git push origin --de{lete,lete} t/12-x"}, True),
 +        ("Bash", {"command": "git push origin --de{l..l}ete t/12-x"}, True),
++        ("Bash", {"command": "git push origin {9..:}t/12-x {Z..+}t/12-y"}, True),
++        ("Bash", {"command": "git push origin {Z..+}t/12-x"}, True),
++        ("Bash", {"command": "git push origin HEAD:$'a\\';b' :t/12-x"}, True),
++        ("Bash", {"command": "git push origin \"HEAD:$(echo \"a;b\")\" :t/12-x"}, True),
++        ("Bash", {"command": "git push origin HEAD:$(echo a;echo b) :t/12-x"}, True),
++        ("Bash", {"command": "git push origin HEAD:`echo a;echo b` :t/12-x"}, True),
 +        ("Bash", {"command": "git push origin 'x\\' HEAD:'a;b' :t/12-x"}, True),
 +        ("Bash", {"command": "git push origin {t/12-a,}:t/12-x"}, True),
 +        ("Bash", {"command": "git push origin ({a,{-d,b}})"}, True),
@@ -272,12 +292,13 @@
 +        ("Bash", {"command": "git push origin {t/12-a,t/12-b}"}, False),
 +        ("Bash", {"command": "git push origin t/12-{a..c}"}, False),
 +        ("Bash", {"command": "git push origin t/12-x{a,b}"}, False),
++        ("Bash", {"command": "git push -u origin \"$(echo t/12-x)\"; ls -d :x"}, False),
 +        ("Bash", {"command": "git push 'a'; ls -d :x"}, False),
 +        ("Bash", {"command": "gh pr comment 5 --body '%s git config remote.origin.push x'" % TAG}, False),
          ("Bash", {"command": "gh pr merge 5 --squash --admin"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash"}, False),
          ("Bash", {"command": "gh auth token"}, True),
-@@ -1289,6 +1527,20 @@
+@@ -1289,6 +1546,21 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
@@ -288,7 +309,8 @@
 +                "git-push " * 33000, "git remote x " * 23000, "git remote " + "--m " * 75000,
 +                "remote.'" * 37000, "\\" * 300000, "git push " + "$'" * 150000,
 +                "git push " + ",-" * 150000, "git remote add " + ",--m" * 75000,
-+                "git push '" + ";" * 300000, "git push {" + ",}-" * 100000, "\\;" * 150000):
++                "git push '" + ";" * 300000, "git push {" + ",}-" * 100000, "\\;" * 150000,
++                "git push " + "$(" * 100000 + ")" * 100000, "git push {" + "..:" * 100000):
 +        t0 = time.monotonic()
 +        push_blocked(pad + " remote.")
 +        remote_push_config(pad + " remote.")

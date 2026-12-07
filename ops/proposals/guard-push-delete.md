@@ -48,8 +48,10 @@ from a local clone, but a deleted PR branch closes its PR.
 ## The change
 1. `push_blocked(c)` replaces the flag regexes of the push loop. It reads each command segment
    of the collapsed command (split at `;`, `&`, `|` as the old `[^;&|]*` did, but not inside
-   quotes or after a backslash, so a refspec such as `HEAD:'refs/heads/a;b'`, a ref name git
-   takes, doesn't cut the push off from the words after it) word by word,
+   quotes (`'…'`, `"…"`, backticks, and `$'…'`, in which a backslash escapes), not after a
+   backslash and not inside `$(…)`, whose quotes nest, so a refspec such as
+   `HEAD:'refs/heads/a;b'`, a ref name git takes, or `HEAD:$(echo a;echo b)` doesn't cut the
+   push off from the words after it) word by word,
    with every quote and backslash removed from each word, as the shell removes them, and a `$`
    right before a quote too (locale and ANSI-C quoting: `$":t/a"` and `$':t/a'` run as `:t/a`),
    then brackets `(){}` and backticks stripped from its ends. A word ending in `git`, in any case
@@ -72,11 +74,12 @@ from a local clone, but a deleted PR branch closes its PR.
      matching branch).
 
    A push argument that brace expansion can turn into such a word is blocked too: one holding
-   `{` and a `,` or `..` that starts with `-`, `:` or `+`, or in which `{`, `,` or `}` is followed
-   by one of them. Brace expansion builds each word from a preamble, one alternative and a
+   `{` and a `,` or `..` that starts with `-`, `:` or `+`, or in which `{`, `,`, `}` or `..` is
+   followed by one of them (zsh, the shell sessions run, expands a range over any characters:
+   `{9..:}t/a` runs as `9t/a :t/a`). Brace expansion builds each word from a preamble, one alternative and a
    postscript, so these are the only ways a result can start so: `{t/a,--delete}`,
    `{--prune,origin}`, `{a,{:b,c}}`, `--{,}delete` (runs as `--delete --delete`), `-{,}d`,
-   `--de{lete,lete}`, `--de{l..l}ete`, `{a,}:b`. This over-reads: `t/{a,b}-x` is blocked too.
+   `--de{lete,lete}`, `--de{l..l}ete`, `{a,}:b`, `{Z..+}b`. This over-reads: `t/{a,b}-x` is blocked too.
    A word that still holds `;`, `&` or `|` (after an unclosed quote) is also read piece by
    piece, as the old check read the text before the separator (`--force&&`).
 
@@ -105,7 +108,7 @@ from a local clone, but a deleted PR branch closes its PR.
    remote.origin.push`), with "reading or setting a remote's push refspec or mirror flag is
    not allowed". It reads the inert view, so a gh post may still name the keys;
    `remote.origin.pushurl` and `remote.pushDefault` pass.
-3. 97 `--selftest` cases: 75 blocked (each spelling above, plus `--force-if-includes`,
+3. 104 `--selftest` cases: 81 blocked (each spelling above, plus `--force-if-includes`,
    `--force-with-lease=`, a quoted `":t/12-x"`, a second refspec, a tag, a subshell (also
    with `--delete)` glued to its bracket), a segment after `;`, a newline between two git
    commands (also after `git remote -v`), upper-case config keys, `git push-x --force` and
@@ -123,16 +126,16 @@ from a local clone, but a deleted PR branch closes its PR.
    `-{,}d`, `--de{lete,lete}`, `--de{l..l}ete`, `{t/12-a,}:t/12-x`, `({a,{-d,b}})`,
    `--{,}mirror=push` and `--mi{rror,rror}`, a quoted or escaped `;` or `|` in an earlier
    refspec, a backslash inside single quotes before a quoted `;`, and a force option glued to
-   `&&` or `|` after an unclosed quote)
-   and 22 allowed (the nearest misses: `HEAD:t/12-x`, `src:dst`, an `scp`-style URL with a
+   `&&` or `|` after an unclosed quote, two zsh ranges, and a hidden `;` for each new quote form)
+   and 23 allowed (the nearest misses: `HEAD:t/12-x`, `src:dst`, an `scp`-style URL with a
    colon, the flags sessions use, `--` before a refspec, `git -C push log -f` and `git log
    push -f`, a `-d` or `:x` after a `;`, `echo git && push --force :x`,
    `remote.origin.pushurl`, `remote.pushdefault`, the key inside a gh post body, a comma
    refspec with no `:` or `+` part, `cat docs/git-push.md :x -f`, `git remote add` and `git
    clone --depth 1` without `--mirror`, `--mirror` after a `;`, the brace words
    `{t/12-a,t/12-b}`, `t/12-{a..c}` and `t/12-x{a,b}`, and `-d :x` after a `;` that follows a
-   quoted word); and a timing loop that runs
-   both functions on twenty-two 300 kB inputs built from the words they read (0.16 s for the
+   quoted word or a `$(…)` word); and a timing loop that runs
+   both functions on twenty-four 300 kB inputs built from the words they read (0.18 s for the
    slowest on the mini; the limit is 2 s, as for the Codex check).
 
 ## What still passes (not a sandbox)
@@ -159,9 +162,9 @@ to it (that file is not protected; a session updates it otherwise).
 
 ## Test plan
 The owner's signed commit applies the diff for the guard on main at that time, then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 332/332 passed` on
-   today's main (235 plus the 97 new cases), or `409/409 passed` after guard-dequote (312 on
-   PR #959 merged with main, plus 97).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 339/339 passed` on
+   today's main (235 plus the 104 new cases), or `416/416 passed` after guard-dequote (312 on
+   PR #959 merged with main, plus 104).
 2. `cargo xtask protected-tests` passes; its `rust-lexer-strip-guard` and `guard-reactions`
    entries test the guard, and the change touches neither the Rust lexer nor the reaction
    pattern.
@@ -174,8 +177,8 @@ protected paths from the git root). Round 1 (code d659c43): on main's guard, bas
 and patched 274/274; on PR #959's head (4d22eb7), 310/310 and 349/349; on PR #959 merged with
 main, 312/312 and 351/351. Round 2 (code f917928) and round 3 (code 50ed295) ran the same way.
 Round 4 (this code), on main b2ad437 (last guard change d23217d) and on PR #959 merged with it
-(`git merge-tree`), under `/usr/bin/python3` (3.9.6) and python3.14: patched 329/332 and
-406/409; the three failing cases are Codex commit-message cases (`git commit -m 'journal: Codex
+(`git merge-tree`), under `/usr/bin/python3` (3.9.6) and python3.14: patched 336/339 and
+413/416; the three failing cases are Codex commit-message cases (`git commit -m 'journal: Codex
 ok; ...'` and two more) that fail the same way on the unpatched copy in these trees (232/235,
 309/312), so they come from the scratch tree, not the change. Each diff is `diff -u` of its base
 and its patched copy. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the patched
@@ -191,9 +194,9 @@ or not called; no lower-casing; no word boundary after the key; `mirror` dropped
 the twelve of them whose text is unchanged still fail on both bases. "No stripping of word ends"
 is now equivalent (quotes are removed from every word, a word's pieces are stripped of
 brackets, and the brace test reads the unstripped word) and is replaced by two mutants of the
-git-word test. Forty-four mutants of this code fail on main's base: each of the value options
+git-word test. Fifty mutants of this code fail on main's base: each of the value options
 dropped from the set but `-C` (seven); no brace test in push words, or in mirror words; the
-brace test without its leading-character test, without its edge test, without `}` in the edge,
+brace test without its leading-character test, without its edge test, without `}` in the edge, without the range end point (`..`) in the edge,
 without sequence expressions (`..`), or without its `{` precondition (five); separators split
 inside single quotes, inside double quotes, or after a backslash; a backslash read as an escape
 inside single quotes; no reading of a word's pieces; the old plain split; no backslash removal;
@@ -202,10 +205,11 @@ case-sensitively (two); no dashed `git-push`, `git-remote` or `git-clone` (three
 no `clone`; no mirror check; `--mirror` matched exactly instead of as a prefix; the mirror state
 swallowing the rest of the segment; the dashed check skipped for option words
 (`--exec-path)/git-push`); no quote removal in config keys; the git word read only on the
-unquoted word or only on the end-stripped one (two); and seven of round 1's twenty, rewritten
+unquoted word or only on the end-stripped one (two); no `$'…'` quote; no `$(` nesting; no
+return to the outer quote at `)`; a split inside `$(…)`; no backtick quote; and seven of round 1's twenty, rewritten
 for this code (the `+` or the `:` prefix dropped, exact long names, `^git$`, no `push_blocked`
 call, `push` as an exact word, the rest of a `push…` word not read). On the guard-dequote base,
-forty-two fail; two pass there because the flat view already covers them: the git word read
+forty-eight fail; two pass there because the flat view already covers them: the git word read
 only on the end-stripped word (`"g"it p''ush`) and no reading of a word's pieces (`--force&&`
 after an unclosed quote). A differential run of the old check against this code (The change,
 point 1) found none that only the old one blocks.
