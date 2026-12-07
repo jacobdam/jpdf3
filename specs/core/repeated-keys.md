@@ -97,11 +97,12 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - `fill_from` keeps the first `/Root` that is a reference and the first `/Size` that is an
      integer, skipping a null or another type; when it keeps an entry after skipping one it adds
      `TrailerEntryFallback`, so a repeat whose first entry is skipped and a later one usable reads
-     as that usable one with the kind added (`*`, no one-entry file reads so; with no usable entry,
-     as in `trailer.Size~int:nn`, it keeps none and the open reports `SizeMissing` alone;
-     `JPDF_EXACT` pins the whole reading of each `*` row, and of the `trailer.Size~int` `a`, `b`,
-     `ab`, `ba` and `na` rows, where the size kept decides `SizeTooSmall`; its other rows are
-     checked only by the comparisons with the one-entry rows);
+     as that usable one with the kind added (`*`, no one-entry file reads so; with no usable `/Size`
+     in the chain, as in `trailer.Size~int:nn`, it keeps none and the open reports `SizeMissing`
+     alone (with no usable `/Root`, as in `trailer.Root:nn`, the page-tree read fails: trailer
+     /Root is not a reference); `JPDF_EXACT` pins the whole reading of each `*` row, and of the
+     `trailer.Size~int` `a`, `b`, `ab`, `ba` and `na` rows, where the size kept decides
+     `SizeTooSmall`; its other rows are checked only by the comparisons with the one-entry rows);
    - the trailer `/Encrypt` check (`parse`) refuses the first trailer of the chain, newest
      first, where `Dict::get` answers something, unless a newer lone `/Encrypt null` decided
      (#861), so `an`, `nn` and `abn` are refused although every engine opens them.
