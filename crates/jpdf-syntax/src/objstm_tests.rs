@@ -173,6 +173,14 @@ fn each_object_is_read_inside_its_slot() {
         ("4 0 5 3 1 0 R", 4, Ok(Object::Integer(1))),
         ("4 0 5 4 (ab)(c)", 4, Ok(string("ab"))),
         ("4 0 5 4 (ab)(c)", 5, Ok(string("c"))),
+        // Bytes after the value in its slot are not checked; `stream` after a dictionary is not
+        // a stream's body (§7.5.7: no stream is in an object stream).
+        ("4 0 5 6 (ab)xx(c)", 4, Ok(string("ab"))),
+        (
+            "4 0 5 12 << >> stream(c)",
+            4,
+            Ok(Object::Dict(crate::object::Dict(Vec::new()))),
+        ),
     ];
     for (text, num, want) in rows {
         let data = file(
@@ -306,6 +314,9 @@ fn the_object_stream_is_an_in_use_stream() {
         value_in(&missing, 4),
         Err(bad("object stream not found", 0))
     );
+    // Object 0 is free.
+    let free = with("null", &[(4, 0, 0)]);
+    assert_eq!(value_in(&free, 4), Err(bad("object stream not found", 0)));
     let not_stream = with("<< /Type /ObjStm >>", &[(4, 2, 0)]);
     let two_at = find(&not_stream, "2 0 obj");
     assert_eq!(
