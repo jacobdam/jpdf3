@@ -158,22 +158,22 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
      so the locator check always has its bytes; ADR 0023 says 65 557, without the locator).
      A candidate is a `PK\x05\x06` signature whose record, with the comment length it states,
      ends exactly at the archive's end; none is an error, and more than one (a fake record in a
-     real one's comment) is an error. Then: a zip64 locator signature in the 20 bytes before it
-     is an error; both disk numbers must be 0; the two entry counts must agree; `0xFFFF` entries
-     or a `0xFFFFFFFF` directory size or offset (zip64 sentinels) is an error, so the field
-     admits at most 65 534 entries; the central directory is at most 2 MiB and must end exactly
-     at the record (`cd_offset + cd_size`, checked). An entry takes at least 46 bytes, so the
-     2 MiB cap holds at most 45 590 entries.
+     real one's comment) is an error. Then: a zip64 locator signature starting exactly 20 bytes
+     before it is an error; both disk numbers must be 0; the two entry counts must agree;
+     `0xFFFF` entries or a `0xFFFFFFFF` directory size or offset (zip64 sentinels) is an error,
+     so the field admits at most 65 534 entries; the central directory is at most 2 MiB and
+     must end exactly at the record (`cd_offset + cd_size`, checked). An entry takes at least
+     46 bytes, so the 2 MiB cap holds at most 45 590 entries.
    - **Central directory** (`cd_in_tail` gives it from the tail when the tail holds it, else
      the caller reads `cd_size` bytes at `cd_offset`; `parse_central_directory`, which checks
      the 2 MiB cap again for an `Eocd` the caller built): exactly
      `cd_size` bytes holding exactly the stated number of entries, each with its signature, a
      start disk of 0, no `0xFFFFFFFF` size or offset, its fixed part, name, extra field and
      comment inside the directory, and no byte after the last. Every entry, skipped or not, must
-     end before the directory: `offset + 30 + name length + csize ≤ cd_offset` (checked; the
-     local extra field is checked by the local header read). A stored entry that no skip below
-     takes and whose two sizes differ is an error (a skipped one is not checked: a ZipCrypto
-     stored entry has `csize = size + 12`).
+     end at or before the directory's start: `offset + 30 + name length + csize ≤ cd_offset`
+     (checked; the local extra field is checked by the local header read). A stored entry that
+     no skip below takes and whose two sizes differ is an error (a skipped one is not checked:
+     a ZipCrypto stored entry has `csize = size + 12`).
    - **Skips**, each counted once under the first reason in this order (the source's header
      line will show the counts): a directory (raw name bytes ending `/`, whatever their
      encoding); encrypted (general-purpose bit 0, 6 or 13); a data descriptor (bit 3); any other
@@ -269,7 +269,8 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   curl option. git: HTTPS only (`protocol.allow=never`), no hooks, an allow-listed cache
   config (specs/tooling/arlington.md item 2).
 - **Zip structures** (item 9) are hostile input: a crafted archive can't make the reader panic,
-  allocate more than the slices it is given plus the member list, or name a range outside the
+  allocate more than the slices it is given plus the member list (and short-lived error and
+  name-check strings, each bounded by a name's 65 535 bytes), or name a range outside the
   bytes before the central directory; an archive it can't read without guessing (several end
   records, zip64, multi-disk, a short tail, entries that disagree) is refused, never repaired.
   Self-check: 51 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by one: the

@@ -295,10 +295,11 @@ fn zip64_locator_right_before_the_record_is_an_error() {
 #[test]
 fn record_fields_are_checked() {
     type Patch = fn(&mut Built);
-    let cases: [(Patch, &str); 9] = [
+    let cases: [(Patch, &str); 10] = [
         (|z| z.rec16(4, 1), "multi-disk"),
         (|z| z.rec16(6, 1), "multi-disk"),
         (|z| z.rec16(8, 1), "entry counts differ"),
+        (|z| z.rec16(10, 1), "entry counts differ"), // more on this disk than in total (S6.2)
         (
             |z| {
                 z.rec16(8, u16::MAX);
@@ -955,4 +956,119 @@ fn encrypted_entry_extent() {
         parse_central_directory(&cd, &e),
         "entry 2: member runs past",
     );
+}
+
+#[test]
+fn directory_ending_past_4_gib() {
+    // A classic record whose offset and size each fit 32 bits but whose sum is past 4 GiB:
+    // the end is computed in 64 bits (S6.3). Synthetic tail of a 0xFFFF_FFFE + 51 + 22 byte
+    // archive, the record at its end.
+    let (cd_offset, cd_size) = (0xFFFF_FFFEu32, 51u32);
+    let record = u64::from(cd_offset)
+        .checked_add(u64::from(cd_size))
+        .unwrap();
+    let archive_len = record.checked_add(22).unwrap();
+    let mut tail = vec![0u8; sub(65_577, 22)];
+    tail.extend_from_slice(b"PK\x05\x06");
+    p32(&mut tail, 0);
+    p16(&mut tail, 1);
+    p16(&mut tail, 1);
+    p32(&mut tail, cd_size);
+    p32(&mut tail, cd_offset);
+    p16(&mut tail, 0);
+    let e = find_eocd(&tail, archive_len).unwrap();
+    assert_eq!((e.cd_offset, e.cd_size), (0xFFFF_FFFE, 51));
+    for size in [50u32, 52] {
+        let mut t = tail.clone();
+        put32(&mut t, sub(65_577, 10), size);
+        err(find_eocd(&t, archive_len), "does not end at the record");
+    }
+}
+
+#[test]
+fn most_minimal_entries_under_the_cap() {
+    // 45 590 entries of 46 bytes (2 097 140 bytes) parse; one more is over 2 MiB (S6.4).
+    let ms = vec![m("", b""); 45_590];
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    assert_eq!((e.entries, e.cd_size), (45_590, 2_097_140));
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    assert_eq!(
+        dir.skipped,
+        Skips {
+            name: 45_590,
+            ..Skips::default()
+        }
+    );
+    let ms = vec![m("", b""); 45_591];
+    err(build(0, &ms, b"").eocd(), "over 2097152");
+}
+
+#[test]
+fn extra_field_cut_with_no_comment() {
+    // The second entry of two() ends in its 4-byte extra field, no comment: one byte less is
+    // a truncation (S6.5).
+    let z = build(0, &two(), b"");
+    let e = z.eocd().unwrap();
+    assert_eq!(
+        parse_central_directory(z.cd(), &e).unwrap().members.len(),
+        2
+    );
+    let cd = z.cd();
+    let trimmed = &cd[..sub(cd.len(), 1)];
+    let short = Eocd {
+        cd_size: wide(trimmed.len()).unwrap(),
+        ..e
+    };
+    err(
+        parse_central_directory(trimmed, &short),
+        "entry 1: truncated",
+    );
+}
+
+#[test]
+fn longest_kept_name_through_the_local_header() {
+    // A 255-byte name: the read is 30 + 255 = 285 bytes, and the member follows it (S6.6).
+    let name = "n".repeat(255);
+    let z = build(0, &[m(&name, b"abc")], b"");
+    let e = z.eocd().unwrap();
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    let entry = &dir.members[0];
+    assert_eq!(local_header_len(entry), 285);
+    let mm = member(&z.bytes[..285], entry, &e).unwrap();
+    assert_eq!((mm.data, mm.csize), (285, 3));
+    err(member(&z.bytes[..284], entry, &e), "name differs");
+}
+
+#[test]
+fn every_skip_reason_checks_the_extent() {
+    // An entry skipped for a flag, its method, its name or being empty, last, ending exactly
+    // at the directory; its declared csize one larger runs past it (S6.7).
+    let mut flag = m("f.pdf", &[3, 0]);
+    flag.method = 8;
+    flag.flags = 1 << 5;
+    let mut method = m("m.pdf", &[3, 0]);
+    method.method = 9;
+    let mut empty = m("e.pdf", &[3, 0]);
+    empty.method = 8;
+    empty.size = 0;
+    for x in [flag, method, m("a;b.pdf", &[3, 0]), empty] {
+        let mut ms = two();
+        ms.push(x);
+        let z = build(0, &ms, b"");
+        let e = z.eocd().unwrap();
+        let dir = parse_central_directory(z.cd(), &e).unwrap();
+        assert_eq!(dir.members.len(), 2);
+        assert_ne!(dir.skipped, Skips::default());
+        let mut cd = z.cd().to_vec();
+        let third = add(
+            add(CD_ENTRY_LEN, ms[0].name.len()),
+            add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
+        );
+        put32(&mut cd, add(third, 20), 3);
+        err(
+            parse_central_directory(&cd, &e),
+            "entry 2: member runs past",
+        );
+    }
 }

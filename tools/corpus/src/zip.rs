@@ -10,17 +10,17 @@
 
 use crate::manifest::{Member, Method, check_member_name};
 
-/// End-of-central-directory record signature (`PK\x05\x06`).
+/// End-of-central-directory record signature (`PK\x05\x06`; APPNOTE 4.3.16).
 const EOCD_SIG: u32 = 0x0605_4b50;
 /// Its fixed length, before the comment.
 const EOCD_LEN: usize = 22;
-/// Zip64 end-of-central-directory locator signature (`PK\x06\x07`) and length.
+/// Zip64 end-of-central-directory locator signature (`PK\x06\x07`) and length (APPNOTE 4.3.15).
 const ZIP64_LOCATOR_SIG: u32 = 0x0706_4b50;
 const ZIP64_LOCATOR_LEN: usize = 20;
-/// Central-directory entry signature (`PK\x01\x02`) and fixed length.
+/// Central-directory entry signature (`PK\x01\x02`) and fixed length (APPNOTE 4.3.12).
 const CD_SIG: u32 = 0x0201_4b50;
 const CD_ENTRY_LEN: usize = 46;
-/// Local file header signature (`PK\x03\x04`) and fixed length.
+/// Local file header signature (`PK\x03\x04`) and fixed length (APPNOTE 4.3.7).
 const LOCAL_SIG: u32 = 0x0403_4b50;
 const LOCAL_LEN: u64 = 30;
 
