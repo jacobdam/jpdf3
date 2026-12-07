@@ -18,7 +18,8 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    lex or parse in this look-ahead are that answer too, and a limit met in it is the limit. An
    offset at white space or a comment before a stream's `N G obj` is `Unsupported("cross-reference
    stream offset before its object")`: `OffsetBeforeToken` has no engine table for streams yet
-   (#1027), and every stream section was refused before #575.
+   (#1027), and every stream section was refused before #575 (this one as `Malformed("expected
+   'xref'")`, which, unlike `Unsupported`, becomes a rebuild cause with #577).
 2. **The body.** After the dictionary, the keyword `stream` (else `Malformed("cross-reference
    stream without data")`), then the body read as every stream's is (specs/core/streams.md:
    end-of-line after `stream`, a usable `/Length` followed by `endstream`, else the first
@@ -92,9 +93,11 @@ that copies the trailer) is not read again: its entries are already in, ahead of
 and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
 integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
 at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
-#1024) leaves the entries, counts, spans and noted tolerances as they were
-and sets `XRefStmIgnored`: the table is read alone, as every hybrid file was before #575 (the
-existing tolerance, specs/core/recovery.md). A limit met while reading it fails the open. A
+#1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`: the table is read alone, as every hybrid file was before #575 (the
+existing tolerance, specs/core/recovery.md). The records a failed stream counted stay counted
+against `max_xref_entries`, so that limit bounds every record read in the document, and an
+offset that failed is not tried again when an older table names it (R2.1 of PR #1026). A limit
+met while reading it fails the open. A
 stream section's own `/XRefStm` is not read.
 
 ## Persistence
@@ -118,7 +121,8 @@ prints its pages. A `Malformed` chain read is a rebuild cause once #577 lands (A
 - `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read. Tests:
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
   `a_stream_named_twice_is_read_once` (3 opens, 2 fails), `an_ignored_xrefstm_counts_nothing`
-  (an ignored `/XRefStm` opens at 1; a failed stream's count is taken back: 5 opens, 4 fails).
+  (an ignored `/XRefStm` opens at 1; a failed stream's records stay counted: 6 opens, 5 fails;
+  named by two tables, it is read once: 6 still opens).
 - The lexing budget: the look-ahead, `stream`, the body's end search; the data is not lexed but
   read at constant work per record. Test: `the_stream_read_is_inside_the_lexing_budget` (one
   row per exit: no end-of-line, no `endstream`, bad `/W`, filtered, opens; each at `n − 1` and

@@ -207,9 +207,11 @@ impl<'a> XrefDocument<'a> {
         // inserts, specs/core/syntax-memory.md).
         let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
-        // Offsets of the `/XRefStm` streams read so far: each counts as a section against
-        // `max_xref_sections`, with the `/Prev` chain's, and is read once.
-        let mut stm_read: HashMap<usize, ()> = HashMap::new();
+        // Offsets of the `/XRefStm` values tried so far, each with whether its stream was read:
+        // each offset is tried once, and each stream read counts as a section against
+        // `max_xref_sections`, with the `/Prev` chain's.
+        let mut stm_tried: HashMap<usize, bool> = HashMap::new();
+        let mut stm_read: usize = 0;
         // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
         let mut encrypt_decided = false;
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
@@ -226,7 +228,7 @@ impl<'a> XrefDocument<'a> {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
-            if visited.len().saturating_add(stm_read.len()) > limits.max_xref_sections {
+            if visited.len().saturating_add(stm_read) > limits.max_xref_sections {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
             // Sections, like objects, never overlap in a well-formed file; hostile files stack
@@ -258,9 +260,12 @@ impl<'a> XrefDocument<'a> {
                 let read = match section_trailer.get(b"XRefStm") {
                     None => true,
                     Some(Object::Integer(at)) => match usize::try_from(*at) {
-                        // A stream an earlier table named was read then: its entries are
-                        // already in, ahead of this older table's, so nothing changes.
-                        Ok(at) if stm_read.contains_key(&at) => true,
+                        // An offset an earlier table named was tried then: a stream read has its
+                        // entries in already, ahead of this older table's, and one that failed
+                        // fails again, so neither is read again (R1.4, R2.1 of PR #1026).
+                        Ok(at) if stm_tried.contains_key(&at) => {
+                            stm_tried.get(&at).copied().unwrap_or(false)
+                        }
                         Ok(at) => {
                             let read = read_xref_stm(
                                 src,
@@ -269,13 +274,14 @@ impl<'a> XrefDocument<'a> {
                                 &mut entries,
                                 &mut total_entries,
                             )?;
+                            mem::hash_insert(&mut stm_tried, at, read)?;
                             // Counted once read, so an ignored `/XRefStm` counts nothing (R1.1
                             // of PR #1026); at most one stream is read past the limit, and its
-                            // entries are within `max_xref_entries`.
+                            // records are within `max_xref_entries`, which every record read,
+                            // failed streams' included, counts against.
                             if read {
-                                mem::hash_insert(&mut stm_read, at, ())?;
-                                if visited.len().saturating_add(stm_read.len())
-                                    > limits.max_xref_sections
+                                stm_read = stm_read.saturating_add(1);
+                                if visited.len().saturating_add(stm_read) > limits.max_xref_sections
                                 {
                                     return Err(SyntaxError::LimitExceeded(
                                         "cross-reference sections",
@@ -926,9 +932,10 @@ struct Source<'d, 'b> {
 /// appends its entries, after the table's; its dictionary is not a trailer and is dropped.
 /// Returns whether it was read. A stream that can't be read (an offset that holds none, a
 /// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
-/// `total_entries`, `spans`, `seen` and the lexer's noted tolerances as they were and is
-/// `false`: the table is read alone ([`Tolerance::XRefStmIgnored`]). A limit is returned as it
-/// is.
+/// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
+/// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
+/// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
+/// A limit is returned as it is.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
@@ -939,7 +946,7 @@ fn read_xref_stm(
     if at >= src.data.len() || overlaps(spans, at, None) {
         return Ok(false);
     }
-    let (kept, counted, noted) = (entries.len(), *total_entries, src.budget.noted());
+    let (kept, noted) = (entries.len(), src.budget.noted());
     // A stream section notes no layout tolerance (`seen` is for tables).
     let mut here = Tolerances::NONE;
     let read = parse_section(src, at, Want::Stream, entries, total_entries, &mut here).and_then(
@@ -955,7 +962,6 @@ fn read_xref_stm(
         Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
         Err(_) => {
             entries.truncate(kept);
-            *total_entries = counted;
             src.budget.restore(noted);
             return Ok(false);
         }

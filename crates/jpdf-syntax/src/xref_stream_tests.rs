@@ -571,20 +571,26 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     assert_eq!(read("", "/XRefStm null", "ok"), (null, NONE));
 }
 
-/// A failed `/XRefStm` takes back its records' count, and an ignored one counts as no section
-/// (R1.1, R1.2 of PR #1026): the table (3 entries), the `long` stream (2, counted, then failed)
-/// and an older table (1) at `/Prev` open at `max_xref_entries` 5, which they couldn't with the
-/// stream's 2 still counted; 4 fails on the stream's count. An `/XRefStm` past the end or at
-/// an object that is no stream opens at `max_xref_sections` 1.
+/// A failed `/XRefStm` keeps its records' count, so `max_xref_entries` bounds every record read
+/// (R2.1 of PR #1026), and an ignored one counts as no section (R1.1): the table (3 entries),
+/// the `long` stream (2, counted, then failed) and an older table (1) at `/Prev` open at
+/// `max_xref_entries` 6 and fail at 5. An `/XRefStm` past the end or at an object that is no
+/// stream opens at `max_xref_sections` 1. A failed stream two tables name is read once: with
+/// the older table naming it too, 6 still opens.
 #[test]
 fn an_ignored_xrefstm_counts_nothing() {
     let with_prev = |prev: usize| hybrid("", &format!("/XRefStm {{at}} /Prev {prev:010}"), "long");
     let older = with_prev(0).len();
     let mut data = with_prev(older);
     assert_eq!(data.len(), older);
+    let mut twice = data.clone();
     data.extend(b"xref\n7 1\n0000000009 00000 n\r\ntrailer\n<< /Size 8 >>\n");
-    assert_eq!(with_limits(&data, 5, 9), Ok(()));
-    assert_eq!(with_limits(&data, 4, 9), Err(ENTRIES));
+    assert_eq!(with_limits(&data, 6, 9), Ok(()));
+    assert_eq!(with_limits(&data, 5, 9), Err(ENTRIES));
+    let at = stream_at(&twice);
+    let older = format!("xref\n7 1\n0000000009 00000 n\r\ntrailer\n<< /Size 8 /XRefStm {at} >>\n");
+    twice.extend(older.as_bytes());
+    assert_eq!(with_limits(&twice, 6, 9), Ok(()));
     for xrefstm in ["/XRefStm 999999", "/XRefStm 9"] {
         let data = hybrid("", xrefstm, "ok");
         assert_eq!(with_limits(&data, 9, 1), Ok(()), "{xrefstm}");
