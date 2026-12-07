@@ -66,15 +66,16 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
    with any other host, or `http:`, is a parse error. A host joins either list only through an
    ADR.
-5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]`** fetches each source's pinned commit with
-   `git fetch --no-write-fetch-head --depth 1 --no-tags <url> <commit>` into the bare repository
-   `<cache>/git/<name>.git` (once; later runs are offline) and keeps it with the ref
-   `refs/jpdf/pinned`, through the same `jpdf_arlington::fetch::ensure_pinned` as Arlington
-   (cache checks included), then runs `git fsck --full --strict --no-dangling` (git objects are
-   content-addressed, so the full commit id pins the tree), lists `git ls-tree -r -l -z <commit>`, applies item 3, then
-   samples the archive sets (item 10), and
-   writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv` (via a `.tmp` file and a
-   rename). Git rows come first in the dedupe, then GovDocs1, then SafeDocs. Git runs hardened exactly as in specs/tooling/arlington.md item 2
+5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]`** fetches each source's
+   pinned commit with `git fetch --no-write-fetch-head --depth 1 --no-tags <url> <commit>` into
+   the bare repository `<cache>/git/<name>.git` (once; later runs are offline) and keeps it with
+   the ref `refs/jpdf/pinned`, through the same `jpdf_arlington::fetch::ensure_pinned` as
+   Arlington (cache checks included), then runs `git fsck --full --strict --no-dangling` (git
+   objects are content-addressed, so the full commit id pins the tree), lists
+   `git ls-tree -r -l -z <commit>` and applies item 3; then it samples the archive sets
+   (item 10), and writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv` (via a
+   `.tmp` file and a rename). The git sources come first in the dedupe, then GovDocs1, then
+   SafeDocs. Git runs hardened exactly as in specs/tooling/arlington.md item 2
    (`jpdf_arlington::fetch::git_command`: `--git-dir`, `--no-replace-objects`, no hooks,
    HTTPS only, a low-speed cutoff, a 600 s deadline per call, no inherited `GIT_*` variable,
    no system/global config). Output is deterministic for the same pins.
@@ -151,8 +152,9 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
    always reads the manifests of the checkout it was built from.
 9. **The bounded zip reader** (`tools/corpus/src/zip.rs`, ADR 0023 item 5) is the only code that
    parses zip structures. It works on bytes the caller reads by range (no network of its own, no
-   zip crate) and treats them as hostile input; `build` calls it (item 10). Each failure below is an error naming the problem (an archive error: the
-   archive is not sampled, it is never guessed at).
+   zip crate) and treats them as hostile input; `build` calls it (item 10). Each failure below
+   is an error naming the problem (an archive error: it is never guessed at, and the build
+   fails, item 10).
    - **End record** (`find_eocd`): `tail` must be exactly the archive's last
      `min(length, 65 577)` bytes (22 + the longest comment, 65 535, + the 20-byte zip64 locator,
      so the locator check always has its bytes; ADR 0023's amendment of 2026-12-07).
@@ -219,9 +221,10 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
    - Per sampled member (J at once, over all archives): a ranged read of `local_header_len`
      bytes at its header offset, `member` (item 9), a ranged read of its `csize` compressed
      bytes, decoded exactly as `fetch` decodes them (item 6, `decode_member`), and the git blob
-     id of the output. Its row is `<blob> <size> <archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>`
-     and must pass item 2's checks. Nothing is cached: every build reads every sampled member
-     (about 11 GB).
+     id of the output. Its row is
+     `<blob> <size> <archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>`, checked by
+     item 2's rules in the merge (item 5). Nothing is cached: every build reads every sampled
+     member (about 11 GB).
    - Every request runs item 6's hardened curl (no redirects, `--max-time 300`, a copy cap of
      the expected length + 1) with `--range <a>-<b>` (and `--max-filesize <len>`), or `--head`
      without `--max-filesize` (curl compares it with the length a `HEAD` announces); a body of
@@ -375,7 +378,7 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 ## Performance
 `build regress` from a warm cache: a few seconds for the git sources (fsck of ~500 MB of
 packs), then the archive sample, bound by the network: about 11 GB read by range on every
-build (BUILD_TIME). `fetch regress`: bound by the network; 5 250 git files, 438 MB at the part-1
+build (86 minutes with `--jobs 16` on 2026-12-07, about 12.9 GB of rows in all). `fetch regress`: bound by the network; 5 250 git files, 438 MB at the part-1
 pins (about 4 minutes with `--jobs 16` on a home connection), plus the archive rows.
 
 ## Tests
@@ -427,8 +430,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - the committed `regress.tsv` parses, every row's URL belongs to a pinned source or a pinned
   sampled archive, and the header names every source and set;
 - the committed `archive-pins.tsv` parses and pins exactly the sampled archives;
-- the committed `regress.tsv`: header source lines in `REGRESS` order, their `files=` counts
-  equal the rows per source and sum to the total;
+- the committed `regress.tsv`: header source lines in `REGRESS` order, then
+  `REGRESS_ARCHIVES` order, their `files=` counts equal the rows per source and sum to the total;
 - fetch with a shell `curl` stand-in (passed as `Options::curl`): argv starts with `-q`,
   encoded URLs, retries, cached and corrupted-cache files, a hash mismatch, a size mismatch
   and curl exit 63 (integrity, no retry, nothing left behind), argv has `--max-redirs 0` and

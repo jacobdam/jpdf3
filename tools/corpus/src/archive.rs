@@ -260,7 +260,6 @@ fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
         "{}#zip={};data={};csize={};method={method}",
         p.url, m.name, m.data, m.csize
     );
-    crate::manifest::check_url(&url)?;
     Ok(Row {
         blob: git_blob_id(&bytes),
         size: e.size,

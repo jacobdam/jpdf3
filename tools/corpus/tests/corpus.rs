@@ -780,7 +780,20 @@ fn build_reads_lengths_and_ranges_through_curl() {
     // Past the end: a short body. A server that ignores the range: cut at len + 1 bytes.
     let e = read_range(&o, &format!("{host}/a.zip"), 995, 10).unwrap_err();
     assert_eq!(e, "range is 5 bytes, expected 10");
+    let lines_before = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
     let e = read_range(&o, &format!("{host}/whole.zip"), 0, 10).unwrap_err();
+    let lines_after = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(
+        lines_after - lines_before,
+        1,
+        "a body past its cap is not retried"
+    );
     assert!(
         e.contains("range is more than 10") && e.contains("stopped after 11 bytes"),
         "{e}"
