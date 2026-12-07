@@ -91,7 +91,7 @@ and who fetches**.
    `used` and `objects` and starts an empty kept tally; every piece of work the run puts in a
    cache (an object, an object-stream table, a cross-reference section) adds its own charge to
    the tally, the bytes it lexed and the objects it counted itself, without those of a nested
-   value that is tallied on its own (an indirect `/Length` read while parsing a stream); and
+   value that is tallied on its own (the object-stream table a compressed `resolve` reads); and
    when the run ends in `NeedData` the counts are set to the snapshot plus that tally. So work
    the run cached stays charged once (a rerun reads it from the cache), and everything else
    the run charged, an object too large for `max_retained_bytes_per_document` that a rerun
@@ -104,7 +104,9 @@ and who fetches**.
    is returned, and at least one of them. A supply that would add no chunk to the store is
    refused with `NoProgress`. No chunk the operation in progress still needs (point 6's pins)
    is evicted, so each rerun gets strictly further through the operation's reads than the one
-   before, and an operation takes at most as many reruns as the file has chunks.
+   before, and an operation takes at most as many reruns as its run with every byte held
+   makes reads (`FileBytes::read` calls): a chunk unpinned and evicted may be named again by a
+   later read, so the chunk count is no bound.
 6. **What stays in memory is bounded, and only `supply` evicts.**
    `FileBytes::supply(&mut self, chunk, bytes)` is the only way bytes enter the store. It
    checks the chunk index against the chunk count, `ceil(declared length / CHUNK)`, computed
@@ -148,7 +150,10 @@ and who fetches**.
    from its last committed position: the point after the last value it finished, where
    ADR 0040 resumes. When a run ends in `NeedData` in the middle of a value, the work count is
    set back to its value at that committed position, so the value's bytes are charged once,
-   when it finishes. The scan pins only the chunks from its committed position on (chunks
+   when it finishes. For point 4, the scan's state counts as a cache: each value it commits
+   adds its bytes lexed and objects counted to the kept tally, so a run ending in `NeedData`
+   keeps the charges of the values it committed and takes back only those of the value it
+   was in. The scan pins only the chunks from its committed position on (chunks
    behind it may be evicted), and its reads are outside the pins of the operation that started
    it: when `open` falls back to the rebuild, its pins are released as the scan starts, and
    while the scan is in progress a rerun of `open` goes straight to the scan (the document
@@ -188,20 +193,25 @@ and who fetches**.
     linearization dictionary and hint tables (ISO 32000-2 Annex F) may decide which chunks are
     requested first. A first-page view is allowed only when that dictionary's `/L` equals the
     declared length, meaning no update was appended (Annex F). In that view, the first-page
-    section's cross-reference resolves page 1's objects. Its result is **provisional**: a
-    distinct result kind the caller can tell apart, outside the invariant, never cached as the
-    page's result and never compared with a final one. The view writes no document state: the
-    objects, object-stream tables and spans (the overlap map of crates/jpdf-syntax/src/xref.rs)
-    it reads go into a cache of its own, and it charges a `LexBudget` of its own (bytes lexed,
-    objects, the noted tolerances that `XrefDocument::recovery` reports) and a retained-bytes
-    charge of its own, sized as the document's, all dropped when the full chain has been read.
-    So nothing it parsed, noted or charged through the first-page cross-reference reaches a
-    final result, `Recovery` or a document limit. Once the full
-    chain has been read, the final result replaces it (a page whose objects resolve
-    differently, or whose file the full chain sends to the rebuild with `Recovery`, is
-    re-rendered), and that final result obeys the invariant. A hint table never supplies an
-    object's offset that the cross-reference doesn't also give. A broken hint table changes only the
-    fetch order, never a final result.
+    section's cross-reference resolves page 1's objects. The view is part of `open`, not an
+    operation of its own: while `open` returns `NeedData` for the chain past the first-page
+    section, its response may also carry the view, read under `open`'s `begin`, so no other
+    `begin` interrupts `open` and point 5 bounds it. The view's chunks are not `open`'s pins:
+    they are pinned only while the view is read, and when they don't fit beside `open`'s pins
+    no view is returned, so the view never changes `open`'s pins or its point 6 count. Its
+    result is **provisional**: a distinct result kind the caller can tell apart, outside the
+    invariant, never cached as the page's result and never compared with a final one. The
+    view writes no document state: the objects, object-stream tables and spans (the overlap
+    map of crates/jpdf-syntax/src/xref.rs) it reads go into a cache of its own, and it charges
+    a `LexBudget` of its own (bytes lexed, objects, the noted tolerances that
+    `XrefDocument::recovery` reports) and a retained-bytes charge of its own, sized as the
+    document's, all dropped when the full chain has been read. So nothing it parsed, noted or
+    charged through the first-page cross-reference reaches a final result, `Recovery` or a
+    document limit. Once the full chain has been read, the final result replaces it (a page
+    whose objects resolve differently, or whose file the full chain sends to the rebuild with
+    `Recovery`, is re-rendered), and that final result obeys the invariant. A hint table never
+    supplies an object's offset that the cross-reference doesn't also give. A broken hint
+    table changes only the fetch order, never a final result.
 
 ## The invariant
 For any file F and any sequence of supplies, reruns and evictions that ends with every
@@ -253,7 +263,7 @@ returned. No code outside `FileBytes` reads the file's bytes.
      largest operation (measured on the run with every chunk held), so reads over many chunks
      are compared on their results, not only on point 6's refusal.
    - It fails on a difference, on a `NeedData` that names no missing chunk, or on more reruns
-     of one operation than the file has chunks (point 5).
+     of one operation than its run with every chunk held makes reads (point 5).
 
    It runs in CI with the project tests (`cargo xtask ci linux`), and the fuzz project gets a
    target that drives it from fuzz input.
@@ -301,6 +311,9 @@ returned. No code outside `FileBytes` reads the file's bytes.
   cap holds, at a 4-chunk cap, opens in the starved run and in the run with every chunk held
   alike; and a rebuild fixture whose `open` holds pins when the scan starts gets the scan's
   16/15 batch boundary of the boundary tests above.
+- Rebuild charges (point 7): a rebuild fixture whose run with every chunk held ends exactly at
+  `max_objects_per_document`, and one with one object more, starved so that its runs stop
+  between committed values, give the results of the run with every chunk held.
 - Rebuild resumption: a starved run of the rebuild fixtures with a 4-chunk cap must finish
   with fewer than 2 × chunks supplies, and its result must equal the whole-file run; a fixture
   whose whole-file scan ends exactly at the scan's work bound, starved so that a run stops in
@@ -406,7 +419,7 @@ and by reviewers for what those don't see.
     cap past its default (P1), so reading such files needs a change of the default.
   - A rerun repeats parsing that had not reached the cache. The rebuild scan is spared by
     point 7, and other operations are bounded by point 5's progress rule (at most one rerun
-    per chunk the operation reads). The bench measures
+    per read the operation makes). The bench measures
     the cost for files supplied whole (expected near zero: one rerun-free pass).
 - **Not covered:**
   - This ADR does not make the reader fast on a slow network. Fetch-ahead policy (how many
