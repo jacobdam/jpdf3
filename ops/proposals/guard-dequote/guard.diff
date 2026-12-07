@@ -129,7 +129,7 @@
 @@ -609,6 +669,29 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
-         raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
+         raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
 +
 +
 +def check_bash(cmd, cwd):

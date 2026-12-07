@@ -16,3 +16,5 @@ clippy.toml
 .claude/settings.local.json
 .claude/hooks/
 crates/jpdf-alloc/src/sys.rs
+bindings/jpdf-ffi/src/abi.rs
+bindings/jpdf-wasm/src/abi.rs

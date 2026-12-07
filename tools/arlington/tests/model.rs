@@ -996,10 +996,66 @@ fn cli_checks_the_vendored_copy_by_default() {
     assert!(!cache.exists());
 }
 
+/// The tools that ship to users, so are product like `crates/` and `bindings/` (CONSTITUTION
+/// 8; the judge's `SHIPPED_TOOLS` in `ops/judge/policy.py`, which this list must follow).
+const SHIPPED_TOOLS: [&str; 1] = ["tools/jpdf-cli"];
+
+/// The workspace directories of tooling (CONSTITUTION 8, the judge's `TOOLING_DIRS` in
+/// `ops/judge/policy.py`): a member under one of them is tooling unless it is a
+/// [`SHIPPED_TOOLS`] directory. Every other member is product, `apps/` included (#951).
+const TOOLING_DIRS: [&str; 2] = ["tools", "xtask"];
+
+/// The path of the package a `cargo tree --prefix none` line names, relative to `root` (`""`
+/// for `root` itself), or `None` when the line names no package under `root` (a registry
+/// package, or a path under a sibling such as `/rx` for `/r`).
+fn rel_path<'a>(line: &'a str, root: &str) -> Option<&'a str> {
+    line.split_once(&format!("({root}"))
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(path, _)| path)
+        .and_then(|path| path.strip_prefix('/').or(path.is_empty().then_some("")))
+}
+
+/// The workspace members of `cargo tree --workspace --depth 0 --prefix none` output: their
+/// paths relative to `root`.
+fn workspace_members(listing: &str, root: &Path) -> std::collections::BTreeSet<String> {
+    let root = root.display().to_string();
+    listing
+        .lines()
+        .filter_map(|line| rel_path(line, &root))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package
+/// in the shipped set: a workspace member (one of `members`, paths relative to `root`) that
+/// is under a [`SHIPPED_TOOLS`] directory or not under a [`TOOLING_DIRS`] one, as the judge
+/// classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2` is
+/// not `tools/jpdf-cli`). Any other package is not classified: a registry package, or a path
+/// package outside the workspace (a shipped member that reaches Arlington through it is printed
+/// on its own line).
+fn shipped_dependents<'a>(
+    tree: &'a str,
+    root: &Path,
+    members: &std::collections::BTreeSet<String>,
+) -> Vec<&'a str> {
+    let root = root.display().to_string();
+    let under = |rel: &str, d: &str| rel == d || rel.starts_with(&format!("{d}/"));
+    tree.lines()
+        .filter(|line| {
+            let Some(rel) = rel_path(line, &root).filter(|rel| members.contains(*rel)) else {
+                return false;
+            };
+            SHIPPED_TOOLS.iter().any(|d| under(rel, d))
+                || !TOOLING_DIRS.iter().any(|d| under(rel, d))
+        })
+        .collect()
+}
+
 /// Owner ruling on #60: the data is for tests and tools only.
 /// 1. Through the resolved dependency graph (`cargo tree`, normal and build edges, so
-///    transitive paths and any manifest syntax count): no package under `crates/` or
-///    `bindings/` depends on `jpdf-arlington`. Dev-dependencies are allowed.
+///    transitive paths and any manifest syntax count): no package in the shipped set
+///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
+///    [`TOOLING_DIRS`]) depends on `jpdf-arlington`. Dev-dependencies are allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
 #[test]
 fn no_shipped_crate_uses_the_arlington_data() {
@@ -1026,21 +1082,37 @@ fn no_shipped_crate_uses_the_arlington_data() {
     let tree = String::from_utf8(out.stdout).unwrap();
     assert!(tree.contains("/tools/arlington)"), "{tree}");
     let root = repo_root().canonicalize().unwrap();
-    let shipped: Vec<String> = ["crates", "bindings"]
-        .iter()
-        .map(|d| format!("{}/", root.join(d).display()))
-        .collect();
     // Positive control: a known dependent shows up with the same path prefix.
     assert!(
         tree.contains(&format!("({})", root.join("xtask").display())),
         "{tree}"
     );
-    for line in tree.lines() {
-        assert!(
-            !shipped.iter().any(|d| line.contains(d.as_str())),
-            "shipped package depends on jpdf-arlington: {line}"
-        );
-    }
+    let listing = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--workspace",
+            "--depth",
+            "0",
+            "--locked",
+            "--offline",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let members = workspace_members(&String::from_utf8(listing.stdout).unwrap(), &root);
+    // Positive control: the members include a shipped one and a tooling one.
+    assert!(
+        members.contains("tools/jpdf-cli") && members.contains("xtask"),
+        "{members:?}"
+    );
+    let found = shipped_dependents(&tree, &root, &members);
+    assert!(
+        found.is_empty(),
+        "shipped package depends on jpdf-arlington: {found:#?}"
+    );
 
     let ids = vendored_ids();
     // 613 files; some share their contents, so 610 distinct blob ids.
@@ -1053,10 +1125,62 @@ fn no_shipped_crate_uses_the_arlington_data() {
         "apps/web/index.html",
         "apps/web/src/main.tsx",
         "apps/macos/JPDF/StartView.swift",
+        "tools/jpdf-cli/src/main.rs",
     ] {
         assert!(scanned.contains(&root.join(want)), "{want} not scanned");
     }
     assert!(hits.is_empty(), "{hits:#?}");
+}
+
+/// Item 1's line check on synthetic `cargo tree` output: a dependent under `crates/`,
+/// `bindings/` or the shipped CLI is reported (#952); `xtask`, another tool and a directory
+/// that only starts like the CLI's are not.
+#[test]
+fn shipped_dependents_names_the_shipped_set() {
+    let root = Path::new("/r");
+    let tree = "jpdf-arlington v0.0.0 (/r/tools/arlington)\n\
+                xtask v0.0.0 (/r/xtask)\n\
+                jpdf-corpus v0.0.0 (/r/tools/corpus)\n\
+                jpdf-cli2 v0.0.0 (/r/tools/jpdf-cli2)\n\
+                jpdf-cli v0.0.0 (/r/tools/jpdf-cli)\n\
+                sub v0.0.0 (/r/tools/jpdf-cli/sub)\n\
+                jpdf-engine v0.0.0 (/r/crates/jpdf-engine)\n\
+                jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)\n\
+                jpdf-maccore v0.0.0 (/r/apps/macos/core)\n\
+                top v0.0.0 (/r)\n\
+                xtask-helper v0.0.0 (/r/xtask/helper) (*)\n\
+                rooted v0.0.0 (/rx/crates/a)\n\
+                regdep v1.0.0\n\
+                helper v0.0.0 (/r/fuzz/helper)\n";
+    // The members as `cargo tree --workspace --depth 0` lists them; `fuzz/helper` is a path
+    // package outside the workspace (S2.4), so it isn't classified.
+    let listing = "jpdf-arlington v0.0.0 (/r/tools/arlington)\n\n\
+                   xtask v0.0.0 (/r/xtask)\n\n\
+                   jpdf-corpus v0.0.0 (/r/tools/corpus)\n\
+                   jpdf-cli2 v0.0.0 (/r/tools/jpdf-cli2)\n\
+                   jpdf-cli v0.0.0 (/r/tools/jpdf-cli)\n\
+                   sub v0.0.0 (/r/tools/jpdf-cli/sub)\n\
+                   jpdf-engine v0.0.0 (/r/crates/jpdf-engine)\n\
+                   jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)\n\
+                   jpdf-maccore v0.0.0 (/r/apps/macos/core)\n\
+                   top v0.0.0 (/r)\n\
+                   xtask-helper v0.0.0 (/r/xtask/helper)\n";
+    let members = workspace_members(listing, root);
+    assert!(
+        !members.contains("fuzz/helper") && members.contains(""),
+        "{members:?}"
+    );
+    assert_eq!(
+        shipped_dependents(tree, root, &members),
+        [
+            "jpdf-cli v0.0.0 (/r/tools/jpdf-cli)",
+            "sub v0.0.0 (/r/tools/jpdf-cli/sub)",
+            "jpdf-engine v0.0.0 (/r/crates/jpdf-engine)",
+            "jpdf-ffi v0.0.0 (/r/bindings/jpdf-ffi)",
+            "jpdf-maccore v0.0.0 (/r/apps/macos/core)",
+            "top v0.0.0 (/r)",
+        ]
+    );
 }
 
 /// Git blob ids of the vendored TSVs.
@@ -1071,14 +1195,15 @@ fn vendored_ids() -> std::collections::HashSet<[u8; 20]> {
 }
 
 /// Item 2 of [`no_shipped_crate_uses_the_arlington_data`] under `root`: returns the files
-/// scanned and the findings. Scanned: every file under each `crates/*` directory (outside
-/// its `tests` and `target` directories, so `build.rs`, `benches/` and data directories
-/// count), and under `bindings/`, `apps/web` and `apps/macos` (outside `tests`, `Tests`,
+/// scanned and the findings. Scanned: every file under each `crates/*` directory and each
+/// [`SHIPPED_TOOLS`] directory (outside its own top-level `tests` and `target`
+/// directories, so `build.rs`, `benches/` and data directories count), and under
+/// `bindings/`, `apps/web` and `apps/macos` (outside `tests`, `Tests`,
 /// `JPDFUITests`, `e2e`, `scripts`, `node_modules`, `dist` and `target` directories).
 /// A finding is a file that contains "arlington" in any case or whose git blob id is one of
 /// `ids`, any symlink or other non-regular entry (a link could reach the data from inside a
 /// scanned tree), and any directory or file that can't be read. Every root except
-/// `bindings/` must exist.
+/// `bindings/` must exist, and so must `tools` above the shipped tools.
 ///
 /// Not seen: an edited or embedded copy of a TSV (only whole-file blob ids are compared),
 /// and a path to the data built outside the word match (`include_str!(concat!(…))` naming
@@ -1124,6 +1249,12 @@ fn shipped_hits(
     // Only a crate's own top-level `tests` and `target` (a `src/tests/` module ships).
     let crate_skip = |d: &Path| {
         d.parent().and_then(Path::parent) == Some(crates.as_path())
+            && d.file_name().is_some_and(|n| n == "tests" || n == "target")
+    };
+    let tools: Vec<PathBuf> = SHIPPED_TOOLS.iter().map(|t| root.join(t)).collect();
+    // The same for a shipped tool, whose own directory is the crate.
+    let tool_skip = |d: &Path| {
+        d.parent().is_some_and(|p| tools.iter().any(|t| t == p))
             && d.file_name().is_some_and(|n| n == "tests" || n == "target")
     };
     // Playwright's output directories (apps/web/.gitignore), at exactly these paths: a
@@ -1176,6 +1307,13 @@ fn shipped_hits(
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     if !absent && real_dir(&bindings, &mut hits) {
         visit(&bindings, &other_skip, &mut files, &mut hits);
+    }
+    if real_dir(&root.join("tools"), &mut hits) {
+        for dir in &tools {
+            if real_dir(dir, &mut hits) {
+                visit(dir, &tool_skip, &mut files, &mut hits);
+            }
+        }
     }
     if real_dir(&root.join("apps"), &mut hits) {
         for d in ["apps/web", "apps/macos"] {
@@ -1318,6 +1456,14 @@ fn shipped_scan_finds_links_copies_and_names() {
             ("apps/web/playwright-report/r.html", "arlington\n"),
             ("apps/macos/App.swift", "// app\n"),
             ("apps/macos/JPDF/View.swift", "// view\n"),
+            ("tools/jpdf-cli/Cargo.toml", "[package]\n"),
+            ("tools/jpdf-cli/src/main.rs", "//! cli\n"),
+            (
+                "tools/jpdf-cli/tests/x.rs",
+                "// arlington is fine in tests\n",
+            ),
+            ("tools/jpdf-cli/target/x.rs", "// arlington in target\n"),
+            ("tools/corpus/src/lib.rs", "// arlington: not shipped\n"),
         ] {
             let p = root.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1330,10 +1476,16 @@ fn shipped_scan_finds_links_copies_and_names() {
     let clean = tree("scan-clean");
     let (files, hits) = shipped_hits(&clean, &ids, SCAN_MAX_FILE_BYTES);
     assert!(hits.is_empty(), "{hits:#?}");
-    assert_eq!(files.len(), 6, "{files:#?}");
+    assert_eq!(files.len(), 8, "{files:#?}");
 
     type Plant = fn(&Path, &Path, &[u8]);
-    let cases: [(&str, Plant, &str); 12] = [
+    let cases: [(&str, Plant, &str); 13] = [
+        // The shipped CLI's sources are scanned (#952).
+        (
+            "word-cli",
+            |r, _, _| std::fs::write(r.join("tools/jpdf-cli/src/a.rs"), "// Arlington\n").unwrap(),
+            "tools/jpdf-cli/src/a.rs: names Arlington",
+        ),
         (
             "link",
             |r, tsv, _| std::os::unix::fs::symlink(tsv, r.join("crates/a/src/data.tsv")).unwrap(),
@@ -1480,7 +1632,7 @@ fn shipped_scan_finds_links_copies_and_names() {
         let (_, hits) = shipped_hits(&root, &ids, SCAN_MAX_FILE_BYTES);
         // The errors are read while the root is locked, and checked only after the mode is
         // restored, so a failing check never leaves the fixture locked for the next run.
-        let errors = ["crates", "bindings", "apps"].map(|r| {
+        let errors = ["crates", "bindings", "tools", "apps"].map(|r| {
             let e = std::fs::symlink_metadata(root.join(r)).map(|_| ());
             (root.join(r), e)
         });
@@ -1512,14 +1664,26 @@ fn shipped_scan_finds_links_copies_and_names() {
     assert!(files.is_empty(), "{files:#?}");
     assert_eq!(
         hits,
-        [os_error("crates"), os_error("bindings"), os_error("apps")]
+        [
+            os_error("crates"),
+            os_error("bindings"),
+            os_error("tools"),
+            os_error("apps")
+        ]
     );
     std::fs::remove_dir_all(base).unwrap();
     // A regular file or a symlink (to the same, clean directory) in place of each root is a
     // finding.
-    for (i, r) in ["crates", "apps", "apps/web", "apps/macos"]
-        .iter()
-        .enumerate()
+    for (i, r) in [
+        "crates",
+        "tools",
+        "tools/jpdf-cli",
+        "apps",
+        "apps/web",
+        "apps/macos",
+    ]
+    .iter()
+    .enumerate()
     {
         for link in [false, true] {
             let root = tree(&format!("scan-root-file-{i}-{link}"));

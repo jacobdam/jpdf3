@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Limits;
+use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
-use crate::object::{Dict, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::recovery::{Recovery, Tolerance, Tolerances};
+use crate::stream;
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
 /// in the last lines; real files often carry trailing junk, so read leniently.
@@ -31,6 +33,7 @@ pub(crate) struct Entry {
 }
 
 /// A file whose cross-reference information has been read.
+/// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
 #[derive(Debug)]
 pub struct XrefDocument<'a> {
     data: &'a [u8],
@@ -54,11 +57,67 @@ pub struct XrefDocument<'a> {
     cache: RefCell<BTreeMap<ObjRef, Arc<Object>>>,
     /// Sum of [`retained_cost`] over `cache`.
     retained: Cell<u64>,
+    /// The handler an encrypted document was given ([`EncryptedDocument::attach`]): every
+    /// object this document parses goes through it before it is cached (ADR 0022 point 7).
+    decryptor: Option<Box<dyn Decryptor + 'a>>,
+}
+
+/// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
+/// nothing but its encryption dictionary until a handler is attached (ADR 0022 Enforcement 1).
+#[derive(Debug)]
+pub enum Opened<'a> {
+    Plain(XrefDocument<'a>),
+    Encrypted(EncryptedDocument<'a>),
+}
+
+/// The `/Encrypt` entry the chain read selected (ADR 0022 point 5), with what
+/// [`EncryptedDocument`] needs from its trailer.
+#[derive(Debug)]
+pub(crate) struct EncryptEntry {
+    /// The entry's value, moved out of its trailer: not null, and the trailer's only `/Encrypt`
+    /// key.
+    pub(crate) value: Object,
+    /// Where that trailer's section starts, for the errors about the value.
+    pub(crate) offset: usize,
+    /// The first `/ID` string of that trailer, if it has one.
+    pub(crate) id: Option<Vec<u8>>,
+}
+
+/// How far [`XrefDocument::read`] goes once it finds an `/Encrypt` value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Refuse at once, as `parse` always has (`Unsupported("encrypted documents")`).
+    Refuse,
+    /// Read the rest of the chain and return the entry ([`XrefDocument::open`]).
+    Select,
 }
 
 impl<'a> XrefDocument<'a> {
-    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`.
+    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`. An
+    /// encrypted document is `Unsupported("encrypted documents")`, as soon as the trailer that
+    /// selects its `/Encrypt` has been read: [`XrefDocument::open`] is the reader that returns
+    /// it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
+        Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
+    }
+
+    /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
+    /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
+    /// 5 (specs/core/security-handler.md, Encrypted open).
+    pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
+        match Self::read(data, limits, Mode::Select)? {
+            (doc, None) => Ok(Opened::Plain(doc)),
+            (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
+        }
+    }
+
+    /// The chain read of `parse` and `open`. With `Mode::Select`, also the selected `/Encrypt`
+    /// entry.
+    fn read(
+        data: &'a [u8],
+        limits: &Limits,
+        mode: Mode,
+    ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
         if data.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
@@ -80,6 +139,8 @@ impl<'a> XrefDocument<'a> {
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
         // first section is read.
         let mut newest_root_is_one_ref: Option<bool> = None;
+        // `Mode::Select`: the selected `/Encrypt` entry.
+        let mut selected: Option<EncryptEntry> = None;
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
@@ -92,7 +153,7 @@ impl<'a> XrefDocument<'a> {
             if overlaps(&spans, offset, None) {
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            let (section_trailer, end) = parse_section(
+            let (mut section_trailer, end) = parse_section(
                 data,
                 offset,
                 limits,
@@ -108,8 +169,9 @@ impl<'a> XrefDocument<'a> {
             // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
             // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
             // stream resolve to null. Merge its entries here once streams are read (#78).
-            // The newest trailer with an `/Encrypt` key decides; a non-null value there (or a
-            // duplicate key, #739) is unsupported. A lenient read (CONSTITUTION 17; #861, ADR
+            // The newest trailer with an `/Encrypt` key decides; a non-null value there is
+            // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
+            // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
             // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
             // exactly one `/Root` key and its value is a reference, is an unencrypted document,
             // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
@@ -125,14 +187,49 @@ impl<'a> XrefDocument<'a> {
                     (Some((_, Object::Ref(_))), None)
                 )
             });
-            if !encrypt_decided && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt") {
+            // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
+            // looked at, and only their entries and `/ID` are read.
+            let mut selects_here = false;
+            if selected.is_none()
+                && !encrypt_decided
+                && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt")
+            {
+                let keys = section_trailer
+                    .0
+                    .iter()
+                    .filter(|(k, _)| k == b"Encrypt")
+                    .count();
                 if section_trailer.get(b"Encrypt").is_some() {
-                    return Err(SyntaxError::Unsupported("encrypted documents"));
+                    if mode == Mode::Refuse {
+                        return Err(SyntaxError::Unsupported("encrypted documents"));
+                    }
+                    if keys > 1 {
+                        // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
+                        return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
+                    }
+                    if !trailer.newest {
+                        // ADR 0022 point 5 reads it from this older trailer, a tolerance the
+                        // engines don't share (they read the file unencrypted, #869): refused
+                        // until #869 and #948 decide it (P14).
+                        return Err(SyntaxError::Unsupported(
+                            "/Encrypt only in an older trailer",
+                        ));
+                    }
+                    selects_here = true;
+                } else {
+                    encrypt_decided = root_ok;
                 }
-                encrypt_decided = root_ok;
             } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
                 // Without the lone null's reading, this older value would have been refused.
                 seen = seen.with(Tolerance::EncryptNullOverOlder);
+            }
+            if selects_here {
+                let value = take_value(&mut section_trailer, b"Encrypt");
+                selected = Some(EncryptEntry {
+                    value,
+                    offset,
+                    id: take_first_id(&mut section_trailer),
+                });
             }
             if section_trailer.get(b"XRefStm").is_some() {
                 seen = seen.with(Tolerance::XRefStmIgnored);
@@ -188,7 +285,7 @@ impl<'a> XrefDocument<'a> {
         {
             seen = seen.with(Tolerance::SizeTooSmall);
         }
-        Ok(Self {
+        let doc = Self {
             data,
             limits: limits.clone(),
             entries,
@@ -198,7 +295,41 @@ impl<'a> XrefDocument<'a> {
             spans: RefCell::new(spans),
             cache: RefCell::new(BTreeMap::new()),
             retained: Cell::new(0),
-        })
+            decryptor: None,
+        };
+        Ok((doc, selected))
+    }
+
+    /// Charges `cost` bytes, kept for as long as this document, to
+    /// `Limits::max_retained_bytes_per_document` (the encrypted open's dictionary, `/ID` and
+    /// exempt set, ADR 0017 requirement 5): past it, `LimitExceeded("retained bytes")`.
+    pub(crate) fn retain(&self, cost: u64) -> Result<(), SyntaxError> {
+        let total = self.retained.get().saturating_add(cost);
+        if total > self.limits.max_retained_bytes_per_document {
+            return Err(SyntaxError::LimitExceeded("retained bytes"));
+        }
+        self.retained.set(total);
+        Ok(())
+    }
+
+    /// Whether `r`, a parsed object, is cached (so its `Arc` is already charged).
+    pub(crate) fn is_cached(&self, r: ObjRef) -> bool {
+        self.cache.borrow().contains_key(&r)
+    }
+
+    /// Bytes lexed so far, for the encrypted open's tests.
+    #[cfg(test)]
+    pub(crate) fn lexed(&self) -> usize {
+        self.budget.used()
+    }
+
+    /// Makes every later parse go through `decryptor`. The cache is emptied, so an object
+    /// resolved before (the encryption dictionary and what it references, read undecrypted)
+    /// is parsed again and given to it too; the byte spans stay, since the objects are the same.
+    pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor + 'a>) {
+        self.cache.get_mut().clear();
+        self.retained.set(0);
+        self.decryptor = Some(decryptor);
     }
 
     /// The trailer entries the engine uses (`/Root` as a reference, `/Size` as an integer), each
@@ -235,24 +366,9 @@ impl<'a> XrefDocument<'a> {
         if let Some(cached) = self.cache.borrow().get(&r) {
             return Ok(Arc::clone(cached));
         }
-        let entry = self
-            .entries
-            .binary_search_by_key(&r.num, |e| e.num)
-            .ok()
-            .and_then(|i| self.entries.get(i));
-        let Some(&Entry {
-            offset,
-            generation,
-            in_use: true,
-            ..
-        }) = entry
-        else {
+        let Some(offset) = self.offset_of(r) else {
             return mem::arc(Object::Null);
         };
-        if generation != r.generation {
-            return mem::arc(Object::Null);
-        }
-        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
         self.check_no_overlap(offset, None)?;
         let noted = self.budget.noted();
         let parsed = self.parse_at(r, offset);
@@ -262,9 +378,28 @@ impl<'a> XrefDocument<'a> {
         parsed
     }
 
-    /// The object `r` whose entry gives `offset`: its header, its value, then the span and
-    /// the cache.
-    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
+    /// The raw (still encoded) data of a stream this document returned: the bytes of the file
+    /// in `stream.data`. A stream from another document gives whatever bytes of this file lie
+    /// in that range (empty when it is out of bounds), never a panic.
+    pub fn stream_data(&self, stream: &Stream) -> &'a [u8] {
+        self.data.get(stream.data.clone()).unwrap_or_default()
+    }
+
+    /// The offset of `r`'s entry, if it is in use with `r`'s generation. Otherwise `r` is the
+    /// null object (ISO 32000-2 §7.3.10: a reference to a free or missing object).
+    fn offset_of(&self, r: ObjRef) -> Option<usize> {
+        let entry = self
+            .entries
+            .binary_search_by_key(&r.num, |e| e.num)
+            .ok()
+            .and_then(|i| self.entries.get(i))?;
+        (entry.in_use && entry.generation == r.generation)
+            .then(|| usize::try_from(entry.offset).unwrap_or(usize::MAX))
+    }
+
+    /// Reads the `N G obj` header of `r` at `offset`; the returned parser stands before the
+    /// object's value. The caller has checked that no parsed object covers `offset`.
+    fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
         let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
         let header = (
             p.lexer.next_token()?,
@@ -279,22 +414,101 @@ impl<'a> XrefDocument<'a> {
         if starts_before_token(self.data, offset) {
             self.budget.note(Tolerance::OffsetBeforeToken);
         }
-        // `endobj` (or `stream`) is not required: the value is all we need.
-        let value = p.parse_object()?;
+        Ok(p)
+    }
+
+    /// The object `r` whose entry gives `offset`: its header, its value (and a stream's body),
+    /// then the span and the cache.
+    fn parse_at(&self, r: ObjRef, offset: usize) -> Result<Arc<Object>, SyntaxError> {
+        let mut p = self.open_object(r, offset)?;
+        // `endobj` is not required: the value, and the body of a stream, is all we need.
+        let mut value = match p.parse_object()? {
+            // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
+            Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
+                let length = || stream::length_of(&dict, |l| self.indirect_length(l, r));
+                let data = stream::read_body(&mut p.lexer, self.data, length)?;
+                Object::Stream(mem::boxed(Stream { dict, data })?)
+            }
+            value => value,
+        };
         let end = p.lexer.pos();
         self.check_no_overlap(offset, Some(end))?;
-        // A refused charge leaves the document as it was (specs/core/syntax-memory.md item 5):
-        // the `Arc` comes before the span, and a span this resolve added is taken back if the
-        // cache entry is refused, so a failed resolve makes no other object overlap.
+        // ADR 0022 point 7: the handler decides what in it is decrypted, and decrypts it.
+        if let Some(decryptor) = &self.decryptor {
+            decryptor.decrypt_object(r, &mut value)?;
+        }
         let value = mem::arc(value)?;
+        self.finish(r, offset, end, &value)?;
+        Ok(value)
+    }
+
+    /// Records the span `offset..end` of the object `r` just parsed, and caches it. A refused
+    /// charge leaves the document as it was (specs/core/syntax-memory.md item 5): the `Arc`
+    /// comes before the span, and a span this call added is taken back if the cache entry is
+    /// refused, so a failed resolve makes no other object overlap.
+    fn finish(
+        &self,
+        r: ObjRef,
+        offset: usize,
+        end: usize,
+        value: &Arc<Object>,
+    ) -> Result<(), SyntaxError> {
         let added = mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?.is_none();
-        if let Err(e) = self.remember(r, &value) {
+        if let Err(e) = self.remember(r, value) {
             if added {
                 self.spans.borrow_mut().remove(&offset);
             }
             return Err(e);
         }
-        Ok(value)
+        Ok(())
+    }
+
+    /// The value of the indirect `/Length` `l` of the stream object `stream` (ISO 32000-2
+    /// §7.3.8.2). Only an integer is usable. The object's value is parsed without looking for
+    /// a stream body after it, so reading a length never reads another stream, and a length
+    /// that is the stream itself, or a stream whose length leads back to it, can't recurse
+    /// (specs/core/streams.md item 6). The value goes through the handler, as every parsed
+    /// object does (ADR 0022 point 7), and is neither recorded nor cached: the stream's resolve
+    /// may still fail, and a failed resolve leaves no span and no cache entry
+    /// (specs/core/syntax-memory.md item 5); a later resolve of `l` parses it again. A
+    /// `Malformed` object is unusable, so the stream's length is recovered, and what its read
+    /// noted is taken back; a limit, and any other handler error, is final.
+    fn indirect_length(&self, l: ObjRef, stream: ObjRef) -> Result<stream::Length, SyntaxError> {
+        let unusable = Ok(stream::Length::Unusable);
+        if l == stream {
+            return unusable;
+        }
+        if let Some(cached) = self.cache.borrow().get(&l) {
+            return Ok(cached
+                .as_integer()
+                .map_or(stream::Length::Unusable, stream::Length::Value));
+        }
+        let Some(offset) = self.offset_of(l) else {
+            return unusable;
+        };
+        let noted = self.budget.noted();
+        let read = self.check_no_overlap(offset, None).and_then(|()| {
+            let mut p = self.open_object(l, offset)?;
+            let mut value = p.parse_object()?;
+            self.check_no_overlap(offset, Some(p.lexer.pos()))?;
+            if let Some(decryptor) = &self.decryptor {
+                decryptor.decrypt_object(l, &mut value)?;
+            }
+            Ok(value)
+        });
+        let length = match read {
+            Ok(Object::Integer(n)) => Ok(stream::Length::Value(n)),
+            Ok(_) => Ok(stream::Length::Unusable),
+            Err(e) => Err(e),
+        };
+        match length {
+            Ok(stream::Length::Value(n)) => Ok(stream::Length::Value(n)),
+            Ok(stream::Length::Unusable) | Err(SyntaxError::Malformed { .. }) => {
+                self.budget.restore(noted);
+                Ok(stream::Length::Unusable)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Caches `value` if it fits in what is left of the retained-bytes budget; otherwise leaves
@@ -327,7 +541,7 @@ const CACHE_ENTRY_OVERHEAD: u64 = 64;
 /// Bytes the allocator really holds for a heap allocation of `n` bytes. This is glibc's
 /// malloc on 64-bit Linux, where the judge runs: an 8-byte header, rounded up to 16, at least
 /// 32 bytes. A 1-byte name costs 32, not 1 (specs/core/memory-budget.md, #109).
-fn alloc_bytes(n: u64) -> u64 {
+pub(crate) fn alloc_bytes(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -337,7 +551,7 @@ fn alloc_bytes(n: u64) -> u64 {
 /// Bytes a cached object keeps alive: the entry overhead, the `Arc` allocation holding the
 /// root `Object` and its two counters, and every heap allocation below it, by capacity, as
 /// allocator chunks.
-fn retained_cost(o: &Object) -> u64 {
+pub(crate) fn retained_cost(o: &Object) -> u64 {
     let arc = size_u64(size_of::<Object>()).saturating_add(16);
     CACHE_ENTRY_OVERHEAD
         .saturating_add(alloc_bytes(arc))
@@ -354,20 +568,29 @@ fn heap_bytes(o: &Object) -> u64 {
             alloc_bytes(size_u64(items.capacity()).saturating_mul(size_u64(size_of::<Object>()))),
             |sum, item| sum.saturating_add(heap_bytes(item)),
         ),
-        Object::Dict(d) => d.0.iter().fold(
-            alloc_bytes(
-                size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
-            ),
-            |sum, (k, v)| {
-                sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
-                    .saturating_add(heap_bytes(v))
-            },
-        ),
+        Object::Dict(d) => dict_heap_bytes(d),
+        Object::Stream(s) => {
+            alloc_bytes(size_u64(size_of::<Stream>())).saturating_add(dict_heap_bytes(&s.dict))
+        }
         Object::Null | Object::Bool(_) | Object::Integer(_) | Object::Real(_) | Object::Ref(_) => 0,
     }
 }
 
-fn size_u64(n: usize) -> u64 {
+/// Heap bytes owned by a dictionary: its entry buffer, keys and values. The data of a stream
+/// is a range of the file, not owned.
+fn dict_heap_bytes(d: &Dict) -> u64 {
+    d.0.iter().fold(
+        alloc_bytes(
+            size_u64(d.0.capacity()).saturating_mul(size_u64(size_of::<(Vec<u8>, Object)>())),
+        ),
+        |sum, (k, v)| {
+            sum.saturating_add(alloc_bytes(size_u64(k.capacity())))
+                .saturating_add(heap_bytes(v))
+        },
+    )
+}
+
+pub(crate) fn size_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
@@ -460,6 +683,32 @@ impl TrailerParts {
             mem::push(&mut kept, entry)?;
         }
         Ok(Dict(kept))
+    }
+}
+
+/// Moves out the value of `key`'s first entry (null in its place), or null with no entry: the
+/// value `Dict::get` reads, when it reads one.
+fn take_value(trailer: &mut Dict, key: &[u8]) -> Object {
+    trailer
+        .0
+        .iter_mut()
+        .find(|(k, _)| k == key)
+        .map_or(Object::Null, |(_, v)| std::mem::replace(v, Object::Null))
+}
+
+/// Moves out the first element of the trailer's `/ID` (§14.4) when `Dict::get` reads an array
+/// whose first element is a string; anything else is no `/ID` (ADR 0022 point 5).
+fn take_first_id(trailer: &mut Dict) -> Option<Vec<u8>> {
+    match trailer.get(b"ID") {
+        Some(Object::Array(items)) if matches!(items.first(), Some(Object::String(_))) => {}
+        _ => return None,
+    }
+    match take_value(trailer, b"ID") {
+        Object::Array(items) => match items.into_iter().next() {
+            Some(Object::String(id)) => Some(id),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -1241,6 +1490,17 @@ mod tests {
         // 2 slots (112 bytes, a 128-byte chunk), key K (32), a 1-slot array (32 bytes, a
         // 48-byte chunk), its string (32), key LL (32).
         assert_eq!(retained_cost(&dict), base + 128 + 32 + 48 + 32 + 32);
+        // A stream: its box (a 24-byte dictionary and a 16-byte range, a 48-byte chunk) and the
+        // same dictionary's buffers. The data is a range of the file, not owned.
+        let Some(d) = dict.as_dict().cloned() else {
+            panic!("a dictionary")
+        };
+        assert_eq!(size_of::<Stream>(), 40);
+        let stream = Object::Stream(Box::new(Stream {
+            dict: d,
+            data: 0..1_000_000,
+        }));
+        assert_eq!(retained_cost(&stream), base + 48 + 128 + 32 + 48 + 32 + 32);
 
         // Spare capacity counts everywhere: the dictionary buffer, keys and names (the parser
         // grows them by pushing, so real ones usually have some).

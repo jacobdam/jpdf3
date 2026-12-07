@@ -36,7 +36,9 @@ g. **AUDIT session due** (≥ 10 product merges since the last audit record, or 
   for at most one of them, by a tagged comment on it
   `🤖 jpdf-agent Audit NNNN asks the Planner to pull this into <Mn>: <why>` (`<Mn>` the current
   milestone; ops/tick/planner.md step 2 makes the pull). Open the link of every `Owner pick:` marker on an open
-  issue (`gh search issues --repo jacobdam/jpdf3 --state open '"Owner pick:" in:comments'`) and
+  issue (`gh search issues --repo jacobdam/jpdf3 --state open --match comments "Owner pick"
+  --limit 200`, then keep the issues with a comment whose first line starts with the marker;
+  `gh` re-quotes a quoted phrase, so `'"Owner pick:" in:comments'` fails as invalid) and
   check it as ops/tick/planner.md step 2 does; and list every open issue that a `Pulled from Ops:` comment by
   `jacobdam` holds, with the pull it names. Read the untagged `jacobdam` comments of every open
   issue in the current milestone and in `Ops`, and of every other open issue whose milestone

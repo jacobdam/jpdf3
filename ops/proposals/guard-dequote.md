@@ -1,7 +1,9 @@
 # Proposal: the guard's text rules also read the command without quotes; Grep and Glob reach the guard (#182)
 
 Status: proposed for #182 (`ops-security`, `ops-sev:high`), 2026-12-05. Two diffs, against
-main 07fd73b: [`guard-dequote/guard.diff`](guard-dequote/guard.diff) for
+main 07fd73b (`guard.diff` refreshed 2026-12-06 against ca6e812: one context line now carries
+#949's `cargo vet` message; patched self-test 310/310, protected tests ok):
+[`guard-dequote/guard.diff`](guard-dequote/guard.diff) for
 `.claude/hooks/guard.py` and [`guard-dequote/settings.diff`](guard-dequote/settings.diff) for
 `.claude/settings.json`. Both files are protected (CONSTITUTION 12).
 

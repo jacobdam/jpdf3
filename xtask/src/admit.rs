@@ -6,12 +6,16 @@
 //! the judge's own checks on it: `cargo deny check` with the repo's `deny.toml`, the judge's
 //! dependency scan (`check_deps` in `ops/judge/policy.py`, imported, never copied), and
 //! `cargo vet` with a copy of the repo's store; then it checks that every build script and
-//! proc-macro in the graph has an imported audit. It only reports: it never records audits or
-//! exemptions, never writes inside the repo and never builds the probe (no build script or
-//! proc-macro of the candidate runs). Tool output and crate metadata are data: every line
-//! printed from them goes through [`clean`].
+//! proc-macro in the graph has an imported audit. It only reports: it never records audits,
+//! trust or exemptions, never writes inside the repo and never builds the probe (no build
+//! script or proc-macro of the candidate runs). Tool output and crate metadata are data: every
+//! line printed from them goes through [`clean`].
+//!
+//! `--tooling` checks a candidate for a tool that never ships (CONSTITUTION 8, 9, 10 as scoped
+//! by #944): no `unsafe` step, `deny` with the tooling license list, `vet` at `safe-to-run`, and
+//! a `trust` step naming the trusted-publisher entries the owner could record (#950).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -42,6 +46,16 @@ const STORE: [&str; 3] = [
     "supply-chain/audits.toml",
     "supply-chain/imports.lock",
 ];
+/// `cargo deny`'s policy for the product (CONSTITUTION 10's strict list) and for tooling (the
+/// strict list plus the licenses rule 10 allows for test and build tools, #954).
+pub const DENY_PRODUCT: &str = "deny.toml";
+pub const DENY_TOOLING: &str = "ops/judge/deny-tooling.toml";
+/// Appended to the probe's copy of `supply-chain/config.toml` with `--tooling`: cargo vet then
+/// asks `safe-to-run` of the probe's dependencies instead of its default `safe-to-deploy`.
+pub const TOOLING_POLICY: &str = "\n# xtask admit --tooling: a tool's dependencies need safe-to-run (CONSTITUTION 9).\n\
+[policy.jpdf-admit-probe]\ncriteria = \"safe-to-run\"\n";
+/// Why `--tooling` has no `unsafe` step.
+pub const UNSAFE_SKIPPED: &str = "CONSTITUTION 8 binds the product only (--tooling)";
 /// Runs the judge's `check_deps` on the probe and prints its violations as one JSON list.
 pub const UNSAFE_SNIPPET: &str = "import json, sys\nfrom pathlib import Path\n\
 sys.path.insert(0, sys.argv[1])\nimport policy\nr = policy.Report()\n\
@@ -55,13 +69,15 @@ pub struct Options {
     pub features: Vec<String>,
     pub no_default_features: bool,
     pub python: String,
+    /// The candidate is for a tool that never ships (`--tooling`).
+    pub tooling: bool,
 }
 
-/// `<crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]`,
-/// each at most once.
+/// `<crate>@<version> --work DIR [--features A,B] [--no-default-features] [--python PATH]
+/// [--tooling]`, each at most once.
 pub fn parse(args: &[String]) -> Result<Options, String> {
     let (mut target, mut work, mut python, mut features) = (None, None, None, None);
-    let mut no_default_features = false;
+    let (mut no_default_features, mut tooling) = (false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |flag: &str| {
@@ -74,6 +90,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--python" if python.is_none() => python = Some(value("--python")?),
             "--features" if features.is_none() => features = Some(value("--features")?),
             "--no-default-features" if !no_default_features => no_default_features = true,
+            "--tooling" if !tooling => tooling = true,
             s if !s.starts_with('-') && target.is_none() => target = Some(s.to_owned()),
             s => return Err(format!("unexpected or repeated argument {s:?}")),
         }
@@ -100,6 +117,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         features,
         no_default_features,
         python,
+        tooling,
     })
 }
 
@@ -264,12 +282,14 @@ pub fn metadata_cmd() -> Cmd {
     )
 }
 
-/// `cargo deny check` as the judge runs it, with the repo's `deny.toml`.
-pub fn deny_cmd(probe: &Path, repo: &Path) -> Cmd {
+/// `cargo deny check` as the judge runs it, with the repo's `deny.toml`, or with
+/// [`DENY_TOOLING`] for a tool's candidate.
+pub fn deny_cmd(probe: &Path, repo: &Path, tooling: bool) -> Cmd {
+    let config = if tooling { DENY_TOOLING } else { DENY_PRODUCT };
     Cmd::new("cargo", "deny --color never --manifest-path")
         .path(&probe.join("Cargo.toml"))
         .words("--config")
-        .path(&repo.join("deny.toml"))
+        .path(&repo.join(config))
         .words("check")
 }
 
@@ -289,6 +309,12 @@ pub fn vet_cmd(probe: &Path) -> Cmd {
     Cmd::new("cargo", "vet --manifest-path")
         .path(&probe.join("Cargo.toml"))
         .words("--output-format json")
+}
+
+/// `cargo vet suggest`, in the probe (it refuses `--manifest-path`): its `NOTE:` lines name the
+/// publishers the imported organisations trust.
+pub fn suggest_cmd() -> Cmd {
+    Cmd::new("cargo", "vet suggest")
 }
 
 /// What a command printed and how it ended (`None`: killed by a signal).
@@ -415,10 +441,25 @@ pub fn parse_metadata(text: &str) -> Result<Vec<Package>, String> {
 pub struct Checked {
     pub outcome: Outcome,
     pub details: Vec<String>,
+    /// A step that doesn't apply and didn't run: printed as `skipped: <why>`, never logged, so
+    /// it neither passes nor rejects.
+    pub skipped: Option<&'static str>,
 }
 
 fn checked(outcome: Outcome, details: Vec<String>) -> Checked {
-    Checked { outcome, details }
+    Checked {
+        outcome,
+        details,
+        skipped: None,
+    }
+}
+
+fn skipped(why: &'static str) -> Checked {
+    Checked {
+        outcome: Outcome::Ok,
+        details: Vec::new(),
+        skipped: Some(why),
+    }
 }
 
 fn failure(why: String) -> Checked {
@@ -622,6 +663,127 @@ pub fn build_time_result(packages: &[Package], unvetted: &Unvetted) -> Checked {
     checked(outcome, details)
 }
 
+/// One `NOTE:` line of `cargo vet suggest` (cargo-vet 0.10.3): `NOTE: mozilla and
+/// bytecode-alliance trust David Tolnay (dtolnay) - consider cargo vet trust anyhow or cargo vet
+/// trust --all dtolnay`, or with three organisations `zcash, mozilla, and bytecode-alliance
+/// trust ...`, or one `mozilla trusts ...`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustNote {
+    /// The imported organisations that trust the publisher.
+    pub orgs: Vec<String>,
+    /// The publisher's login, from the parentheses before ` - consider`.
+    pub publisher: String,
+    /// The crate the note is about, the first word after `consider cargo vet trust `.
+    pub krate: String,
+    /// Whether the note also offers `or cargo vet trust --all <login>`. cargo vet leaves it out
+    /// for a crate with more than one publisher, which `--all` skips.
+    pub bulk: bool,
+}
+
+/// A [`TrustNote`] from one line, or `None` if the line isn't one (any other line, or a note
+/// whose parts don't have the shape above: an empty or spaced organisation, publisher or crate).
+pub fn parse_note(line: &str) -> Option<TrustNote> {
+    let rest = line.trim_start().strip_prefix("NOTE: ")?;
+    let (head, tail) = rest.split_once(" - consider cargo vet trust ")?;
+    let krate = tail.split(' ').next()?;
+    let (orgs, who) = head
+        .split_once(" trust ")
+        .or_else(|| head.split_once(" trusts "))?;
+    let publisher = who.strip_suffix(')')?.rsplit_once('(')?.1;
+    let orgs: Vec<String> = orgs
+        .split(", ")
+        .flat_map(|o| o.strip_prefix("and ").unwrap_or(o).split(" and "))
+        .map(str::to_owned)
+        .collect();
+    let word = |s: &str| !s.is_empty() && !s.contains(char::is_whitespace);
+    (word(krate) && word(publisher) && orgs.iter().all(|o| word(o))).then(|| TrustNote {
+        orgs,
+        publisher: publisher.to_owned(),
+        krate: krate.to_owned(),
+        bulk: tail.contains(" or cargo vet trust --all "),
+    })
+}
+
+/// `--tooling`'s `trust` step (CONSTITUTION 9): for `vet`'s unvetted crates, the trusted-publisher
+/// entries the owner may record at `safe-to-run`, from `cargo vet suggest`'s notes: only a
+/// publisher that at least two imported organisations trust counts. Each such publisher is one
+/// `--all` detail line naming its crates, except a crate whose note offers no `--all` (it has
+/// several publishers, which `--all` skips): that crate gets its own `cargo vet trust <crate>
+/// <login>` line; each unvetted crate without one is a line too, and so is each
+/// crate unvetted at more than one version (a note names no version). Every unvetted crate
+/// covered passes (the owner could clear `vet`); one not covered is a rejection. A non-zero exit
+/// fails the step. It records nothing.
+pub fn trust_result(c: &Captured, unvetted: &BTreeSet<(String, String)>) -> Checked {
+    if !c.ok() {
+        return failure(format!("cargo vet suggest: {}", c.tail()));
+    }
+    let notes: Vec<TrustNote> = c.stdout.lines().filter_map(parse_note).collect();
+    let mut by_publisher: BTreeMap<&str, (String, BTreeSet<&str>)> = BTreeMap::new();
+    let mut lines = Vec::new();
+    let mut single = Vec::new();
+    let mut uncovered = Vec::new();
+    for (name, version) in unvetted {
+        let about = |n: &&TrustNote| n.krate == *name;
+        // A note names a crate, not a version, so it can't say which of two unvetted versions a
+        // publisher's trust would clear: such a crate is never counted as covered.
+        if unvetted.iter().filter(|(n, _)| n == name).count() > 1 {
+            uncovered.push(clean(&format!(
+                "{name}@{version}: unvetted at more than one version; a suggest note doesn't say \
+                 which version a publisher's trust would clear"
+            )));
+            continue;
+        }
+        match notes.iter().filter(about).find(|n| n.orgs.len() >= 2) {
+            Some(n) if n.bulk => {
+                let entry = by_publisher
+                    .entry(n.publisher.as_str())
+                    .or_insert_with(|| (n.orgs.join(", "), BTreeSet::new()));
+                entry.1.insert(name.as_str());
+            }
+            // No `--all` offered (a crate with several publishers): the per-crate command.
+            Some(n) => single.push(clean(&format!(
+                "cargo vet trust {name} {} --criteria safe-to-run (trusted by {})",
+                n.publisher,
+                n.orgs.join(", ")
+            ))),
+            None => {
+                let one = notes.iter().find(about).map_or_else(String::new, |n| {
+                    format!(
+                        " ({} is trusted by {} only)",
+                        n.publisher,
+                        n.orgs.join(", ")
+                    )
+                });
+                uncovered.push(clean(&format!(
+                    "{name}@{version}: no publisher that two imported organisations trust{one}"
+                )));
+            }
+        }
+    }
+    for (publisher, (orgs, crates)) in &by_publisher {
+        let crates: Vec<&str> = crates.iter().copied().collect();
+        lines.push(clean(&format!(
+            "cargo vet trust --all {publisher} --criteria safe-to-run (trusted by {orgs}): {}",
+            crates.join(", ")
+        )));
+    }
+    lines.extend(single);
+    let outcome = if uncovered.is_empty() {
+        Outcome::Ok
+    } else {
+        Outcome::Finding
+    };
+    if !lines.is_empty() {
+        lines.insert(
+            0,
+            "entries only the owner may record (CONSTITUTION 9); this tool records none:"
+                .to_owned(),
+        );
+    }
+    lines.extend(uncovered);
+    checked(outcome, lines)
+}
+
 /// Runs one command; `Err` when it couldn't start.
 pub type Runner<'a> = dyn FnMut(&Cmd) -> Result<Captured, String> + 'a;
 
@@ -631,7 +793,8 @@ pub type Report = Vec<(&'static str, Checked)>;
 /// The step order (specs/tooling/admit.md, docs/PRINCIPLES.md P4): `probe` writes and resolves
 /// the probe and reads its package list, which every later step needs, so its failure stops
 /// the tool; `deny`, `unsafe`, `vet` and `build-time` each run whatever the others found, and
-/// `build-time` reads `vet`'s result.
+/// `build-time` reads `vet`'s result. With `--tooling`, `unsafe` is skipped (not run, not
+/// logged) and `trust` follows `build-time`, reading `vet`'s result too.
 pub fn drive(
     o: &Options,
     probe: &Path,
@@ -642,7 +805,9 @@ pub fn drive(
     let mut log = Log::printing("xtask: admit: ");
     let mut report = Report::new();
     let mut record = |step, c: Checked| {
-        log.push(step, c.outcome.clone());
+        if c.skipped.is_none() {
+            log.push(step, c.outcome.clone());
+        }
         report.push((step, c));
     };
     let packages = match probe_step(write, run) {
@@ -653,14 +818,27 @@ pub fn drive(
         }
     };
     record("probe", checked(Outcome::Ok, Vec::new()));
-    let deny = run(&deny_cmd(probe, repo)).map_or_else(failure, |c| deny_result(&c, &packages));
+    let deny =
+        run(&deny_cmd(probe, repo, o.tooling)).map_or_else(failure, |c| deny_result(&c, &packages));
     record("deny", deny);
-    let scan = run(&unsafe_cmd(&o.python, probe, repo)).map_or_else(failure, |c| unsafe_result(&c));
+    let scan = if o.tooling {
+        skipped(UNSAFE_SKIPPED)
+    } else {
+        run(&unsafe_cmd(&o.python, probe, repo)).map_or_else(failure, |c| unsafe_result(&c))
+    };
     record("unsafe", scan);
     let (vet, unvetted) =
         run(&vet_cmd(probe)).map_or_else(|e| (failure(e), None), |c| vet_result(&c));
     record("vet", vet);
     record("build-time", build_time_result(&packages, &unvetted));
+    if o.tooling {
+        let trust = match &unvetted {
+            None => failure("cargo vet did not say which crates are unvetted".to_owned()),
+            Some(set) if set.is_empty() => checked(Outcome::Ok, Vec::new()),
+            Some(set) => run(&suggest_cmd()).map_or_else(failure, |c| trust_result(&c, set)),
+        };
+        record("trust", trust);
+    }
     (log, report)
 }
 
@@ -685,10 +863,11 @@ fn probe_step(
 pub fn render(o: &Options, report: &Report, code: u8) -> String {
     let mut out = String::new();
     for (step, c) in report {
-        let state = match &c.outcome {
-            Outcome::Ok => "ok".to_owned(),
-            Outcome::Finding => "rejected".to_owned(),
-            Outcome::Infra(why) | Outcome::Failed(why) => format!("failed: {why}"),
+        let state = match (&c.outcome, c.skipped) {
+            (_, Some(why)) => format!("skipped: {why}"),
+            (Outcome::Ok, None) => "ok".to_owned(),
+            (Outcome::Finding, None) => "rejected".to_owned(),
+            (Outcome::Infra(why) | Outcome::Failed(why), None) => format!("failed: {why}"),
         };
         out.push_str(&format!("admit: {step}: {state}\n"));
         for d in c.details.iter().take(MAX_DETAILS) {
@@ -706,8 +885,19 @@ pub fn render(o: &Options, report: &Report, code: u8) -> String {
         .filter(|(_, c)| c.outcome == Outcome::Finding)
         .map(|(s, _)| *s)
         .collect();
+    // With --tooling, a rejection only vet and build-time make, with every unvetted crate's
+    // publisher listed under trust, is one the owner's trust entries would clear.
+    let trust_clears = o.tooling
+        && rejected.iter().all(|s| matches!(*s, "vet" | "build-time"))
+        && report
+            .iter()
+            .any(|(s, c)| *s == "trust" && c.outcome == Outcome::Ok && !c.details.is_empty());
     let verdict = match code {
         0 => "admitted".to_owned(),
+        4 if trust_clears => format!(
+            "rejected by {}; the owner's trust entries listed under trust would clear it",
+            rejected.join(", ")
+        ),
         4 => format!("rejected by {}", rejected.join(", ")),
         _ => "not decided: a step failed".to_owned(),
     };
@@ -745,7 +935,10 @@ fn write_probe(probe: &Path, repo: &Path, o: &Options) -> Result<(), String> {
     new(&probe.join("Cargo.toml"), manifest(o).as_bytes())?;
     new(&probe.join("src/lib.rs"), b"")?;
     for rel in STORE.into_iter().chain([TOOLCHAIN]) {
-        let bytes = fs::read(repo.join(rel)).map_err(|e| format!("read {rel}: {e}"))?;
+        let mut bytes = fs::read(repo.join(rel)).map_err(|e| format!("read {rel}: {e}"))?;
+        if o.tooling && rel == STORE[0] {
+            bytes.extend_from_slice(TOOLING_POLICY.as_bytes());
+        }
         new(&probe.join(rel), &bytes)?;
     }
     Ok(())

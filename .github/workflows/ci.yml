@@ -196,10 +196,21 @@ jobs:
           python3 judge/ops/judge/policy.py --root pr --deps --summary policy.md "${range[@]}"
       - name: cargo deny
         working-directory: pr
-        run: cargo deny check
+        # CONSTITUTION 10 (#954): the strict deny.toml over the product graph only, then the
+        # wider list for test and build tools over the whole graph. The judge copy decides which
+        # members are tooling; it prints nothing when it can't tell, and the strict run then
+        # covers everything. A base judge without deny-tooling.toml predates the split.
+        run: |
+          if [ -f ../judge/ops/judge/deny-tooling.toml ]; then
+            mapfile -t product < <(python3 -I ../judge/ops/judge/policy.py --root . --deny-args)
+            cargo deny "${product[@]}" check
+            cargo deny --config ../judge/ops/judge/deny-tooling.toml check
+          else
+            cargo deny check
+          fi
       - name: cargo vet (imported audits only)
         working-directory: pr
-        run: cargo vet --locked
+        run: cargo vet --locked --store-path supply-chain  # never a store Cargo.toml names (CONSTITUTION 9)
       - if: always()
         run: cat policy.md >> "$GITHUB_STEP_SUMMARY" || true
 

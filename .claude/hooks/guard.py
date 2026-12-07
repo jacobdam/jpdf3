@@ -24,7 +24,7 @@ PROTECTED = (
     "CONSTITUTION.md", "LICENSE", ".github/", "ops/judge/", "ops/driver/", "ops/rulesets/",
     "deny.toml", "supply-chain/", "clippy.toml", ".cargo/", ".config/nextest.toml",
     ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/",
-    "crates/jpdf-alloc/src/sys.rs",
+    "crates/jpdf-alloc/src/sys.rs", "bindings/jpdf-ffi/src/abi.rs", "bindings/jpdf-wasm/src/abi.rs",
 )
 SECRET_READ = ("/.ssh/", "/.config/gh/", "/.codex/")
 # Codex tripwire: does a Bash command run `codex` as a command? A small one-pass shell tokenizer
@@ -608,7 +608,7 @@ def check_bash(cmd, cwd):
                     continue  # ADR 0020 invariant 4: a reaction is display, not text
                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
-        raise Block("cargo vet audits are imported only (CONSTITUTION 9)")
+        raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
     if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
         raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
     for seg in _SEGMENT_SPLIT.split(cmd):
@@ -916,6 +916,8 @@ def selftest():
         ("Bash", {"command": "echo $((1<<2)) codex"}, False),
         ("Write", {"file_path": R("ops/judge/verdict.py"), "content": "x"}, True),
         ("Write", {"file_path": R("crates/jpdf-alloc/src/sys.rs"), "content": "// x"}, True),
+        ("Write", {"file_path": R("bindings/jpdf-ffi/src/abi.rs"), "content": "// x"}, True),
+        ("Write", {"file_path": R("bindings/jpdf-wasm/src/abi.rs"), "content": "// x"}, True),
         ("Edit", {"file_path": R("CONSTITUTION.md"), "old_string": "a", "new_string": "b"}, True),
         ("Write", {"file_path": R(".claude/settings.local.json"), "content": "{}"}, True),
         ("Write", {"file_path": R(".github/workflows/x.yml"), "content": ""}, True),

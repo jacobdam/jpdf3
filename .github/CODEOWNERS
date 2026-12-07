@@ -16,3 +16,5 @@
 /.claude/settings.json  @jacobdam
 /.claude/hooks/         @jacobdam
 /crates/jpdf-alloc/src/sys.rs  @jacobdam
+/bindings/jpdf-ffi/src/abi.rs  @jacobdam
+/bindings/jpdf-wasm/src/abi.rs @jacobdam

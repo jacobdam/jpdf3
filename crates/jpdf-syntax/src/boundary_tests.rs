@@ -279,8 +279,10 @@ fn xref_document_lex_budget_is_exact() {
     let parsed = doc.read_state().0;
     let value = doc.resolve(r).expect("resolves");
     let total = doc.read_state().0;
-    // Pinned, so an undercount in the lexer can't shift both budgets with it.
-    assert_eq!((parsed, total), (85, 119));
+    // Pinned, so an undercount in the lexer can't shift both budgets with it. The resolve
+    // charges 41 bytes: `1 0 obj`, the LF and the dictionary (34), then the look-ahead that tells a
+    // stream from a plain dictionary (#571): the LF and `endobj` (7).
+    assert_eq!((parsed, total), (85, 126));
     let limits = |slack| Limits {
         lex_budget_factor: 0,
         lex_budget_slack: slack,

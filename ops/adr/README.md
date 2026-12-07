@@ -33,11 +33,13 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 | 0034 | process; also product: its lints and sweep read and fix the product's descriptive docs (PLAN.md, `specs/`) | [0034-one-home-per-rule-and-a-bounded-consistency-sweep.md](0034-one-home-per-rule-and-a-bounded-consistency-sweep.md): Each rule has one normative home; drift is caught by lints, a write-time line and a bounded sweep, and only mechanical cases are fixed without the owner |
 | 0035 | process | [0035-a-pull-from-ops-is-held-by-its-term.md](0035-a-pull-from-ops-is-held-by-its-term.md): A pull from `Ops` is held by its own term; only an audit's or a retro's ask gets a `Pulled from Ops:` marker |
 | 0036 | process | [0036-a-judge-check-trusts-only-unwritable-state-fails-closed-and-tests-each-failing-branch.md](0036-a-judge-check-trusts-only-unwritable-state-fails-closed-and-tests-each-failing-branch.md): A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a CI-run test that reaches each failing branch |
+| 0038 | process | [0038-a-guard-bash-rule-only-over-reads-and-isolation-closes-reads.md](0038-a-guard-bash-rule-only-over-reads-and-isolation-closes-reads.md): A guard Bash rule only over-reads, stays bounded and fails closed; isolation, not the guard, closes reads |
 
 ## Product ADRs that also constrain the process
 
 A product ADR (in docs/adr/) that also constrains the process gets a row here, so both sides
-see it (ADR 0029 clause 1). None yet.
+see it (ADR 0029 clause 1).
 
 | ADR | Kind | Path |
 |---|---|---|
+| 0037 | product; also process: the judge, guard and protected-path checks it prescribes | [docs/adr/0037-bindings-cross-a-hand-written-byte-abi.md](../../docs/adr/0037-bindings-cross-a-hand-written-byte-abi.md) |

@@ -266,7 +266,7 @@ files, keyboard shortcuts, drag & drop). Each gap becomes a new journey plus a `
 /ops/rulesets/**          /supply-chain/**              /clippy.toml
 /.cargo/**                /.config/nextest.toml         /.claude/settings.json
 /.claude/hooks/**
-/crates/jpdf-alloc/src/sys.rs
+/crates/jpdf-alloc/src/sys.rs  /bindings/jpdf-ffi/src/abi.rs  /bindings/jpdf-wasm/src/abi.rs
 ```
 The agent never edits these. It writes `ops/proposals/<topic>.md` instead and keeps
 working under the current rules. `rust-toolchain.toml` is deliberately **not** protected,
@@ -304,8 +304,10 @@ CI also **pins** protected config: before building PR code, it overwrites `deny.
 - **Hard limits:** each invocation has a time limit and a memory limit (rlimit).
   Exceeding either counts as a crash.
 - **Checks:**
-  - policy: `forbid(unsafe_code)` in every crate root (`deny` in `crates/jpdf-alloc`, CONSTITUTION 3);
-    no `unsafe` token in first-party source outside the protected `crates/jpdf-alloc/src/sys.rs`;
+  - policy: `forbid(unsafe_code)` in every crate root (`deny` in `crates/jpdf-alloc`,
+    `bindings/jpdf-ffi` and `bindings/jpdf-wasm`, CONSTITUTION 3); no `unsafe` token in
+    first-party source outside the protected `crates/jpdf-alloc/src/sys.rs` and the two
+    bindings' `src/abi.rs` (ADR 0037);
     workspace lints intact; no `allow(...)` of the denied lints; overflow checks on;
     `#[ignore]` only with a link to an open issue
   - `cargo deny`, `cargo vet`, dependency `unsafe` scan (§6.4)
@@ -347,16 +349,31 @@ main whose whole diff is record files (ADR 0020, the records fast path,
 owner-signed commits (6.1).
 
 ### 6.4 Dependencies
-- **License:** allowlist only (MIT, Apache-2.0, BSD-2/3, Zlib, ISC, Unicode-3.0, OFL-1.1 for fonts).
-- **Audit:** `cargo vet` accepts **imported audits only** (Google, Mozilla, Bytecode Alliance,
-  Zcash). The agent cannot record its own audits.
-- **No `unsafe`, anywhere in the dependency tree.** The single exception is **cryptographic
+**Product and tooling** (CONSTITUTION 8): the *product* is the code that runs on users'
+machines: the members under `crates/` and `bindings/` and the tools that ship to users
+(`SHIPPED_TOOLS` in `ops/judge/policy.py`, today `jpdf-cli`), with everything they reach through
+normal or build dependencies. *Tooling* is a closed set: the `tools/*` that don't ship, `xtask`
+and dev-dependencies; a workspace member anywhere else counts as product (#951). The judge
+computes the split from `cargo metadata` and treats every package as product when it can't.
+- **License:** allowlist only (MIT, Apache-2.0, BSD-2/3, Zlib, ISC, Unicode-3.0, OFL-1.1 for fonts);
+  tooling also MPL-2.0, BlueOak-1.0.0, CC0-1.0, 0BSD, NCSA and CC-BY-4.0 for data (CONSTITUTION
+  10). CI runs `cargo deny` twice: `deny.toml` over the product graph (`policy.py --deny-args`
+  excludes the tooling members and dev edges), then `ops/judge/deny-tooling.toml` over all.
+- **Audit (everything):** `cargo vet` accepts **imported audits only** (Google, Mozilla, Bytecode
+  Alliance, Zcash): `safe-to-deploy` for the product, `safe-to-run` for tooling (a `policy`
+  entry per tooling member that takes a third-party dependency). The owner alone may record
+  trusted-publisher entries, at `safe-to-run` only, for publishers that at least two imported
+  organisations trust. The agent records no audits, trust or exemptions.
+- **No `unsafe` in the product's dependency tree.** The single exception is **cryptographic
   primitives** maintained by the RustCrypto org that also carry an imported audit, because
   writing our own crypto would be less safe. This exception is listed in
-  `ops/judge/unsafe-allowlist.txt` (protected).
-- **Build-time code:** no build scripts or proc-macros in dependencies unless they have an imported audit.
-- **Fallback:** if a needed library fails any rule, the agent writes its own implementation
-  behind the same trait.
+  `ops/judge/unsafe-allowlist.txt` (protected). Tooling may depend on crates with `unsafe`.
+- **Build-time code:** no build scripts or proc-macros in dependencies unless they have an
+  imported audit (or trust, for tooling).
+- **Adapters (product only, CONSTITUTION 11):** the product reaches third-party crates only
+  through `jpdf-traits` adapters in `jpdf-backends`; if a needed library fails any rule, the
+  agent writes its own implementation behind the same trait. Tooling depends on admitted crates
+  directly.
 
 ### 6.5 Session guard hooks (`.claude/hooks`, a first layer only; CI is the real enforcement)
 Block (a summary; ops/TICK.md §0 lists what sessions must do, and `.claude/hooks/` is the

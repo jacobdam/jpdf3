@@ -1,12 +1,13 @@
 use super::*;
 use std::fs;
 
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "prepare",
     "xcuitest",
     "release",
     "e2e-json",
     "protected-tests",
+    "limits",
 ];
 
 /// A fake that records each call and fails the step named `fail`, if any.
@@ -42,6 +43,9 @@ impl Steps for Fake {
     fn protected_tests(&mut self) -> Outcome {
         self.step("protected-tests")
     }
+    fn limits(&mut self) -> Outcome {
+        self.step("limits")
+    }
 }
 
 fn drive_with(fail: Option<&'static str>) -> (Vec<&'static str>, Log) {
@@ -62,6 +66,46 @@ fn every_step_runs_in_order() {
     assert_eq!(crate::steps::exit_code(&log), 0);
 }
 
+/// A limits case that fails is a finding: `ci macos` exits 4 when nothing else failed, and 1
+/// when a step also failed (specs/tooling/ci-macos.md, Errors).
+#[test]
+fn a_limits_finding_exits_4_unless_a_step_failed() {
+    struct Finds(Option<&'static str>);
+    impl Steps for Finds {
+        fn prepare(&mut self) -> Outcome {
+            self.out("prepare")
+        }
+        fn xcuitest(&mut self) -> Outcome {
+            self.out("xcuitest")
+        }
+        fn release(&mut self) -> Outcome {
+            self.out("release")
+        }
+        fn e2e_json(&mut self) -> Outcome {
+            self.out("e2e-json")
+        }
+        fn protected_tests(&mut self) -> Outcome {
+            self.out("protected-tests")
+        }
+        fn limits(&mut self) -> Outcome {
+            Outcome::Finding
+        }
+    }
+    impl Finds {
+        fn out(&self, name: &str) -> Outcome {
+            if self.0 == Some(name) {
+                Outcome::Failed(name.to_owned())
+            } else {
+                Outcome::Ok
+            }
+        }
+    }
+    let code = |fail| crate::steps::exit_code(&drive(&mut Finds(fail), Log::default()));
+    assert_eq!(code(None), 4);
+    assert_eq!(code(Some("protected-tests")), 1);
+    assert_eq!(code(Some("prepare")), 1);
+}
+
 /// One run per failing step: a failed `prepare` skips `xcuitest` and `release` only; any other
 /// failing step leaves every later step running, in order. Every such run exits 1.
 #[test]
@@ -69,7 +113,7 @@ fn a_failed_step_fails_the_run_and_the_rest_still_run() {
     for fail in STEPS {
         let (calls, log) = drive_with(Some(fail));
         let want: Vec<&str> = if fail == "prepare" {
-            vec!["prepare", "e2e-json", "protected-tests"]
+            vec!["prepare", "e2e-json", "protected-tests", "limits"]
         } else {
             STEPS.to_vec()
         };
@@ -232,7 +276,10 @@ fn stale_output_that_cannot_be_removed_still_writes_e2e_json() {
     // The repo doesn't exist either: the app steps don't run, and the stale error is
     // prepare's.
     let log = run();
-    assert_eq!(log.names(), ["prepare", "e2e-json", "protected-tests"]);
+    assert_eq!(
+        log.names(),
+        ["prepare", "e2e-json", "protected-tests", "limits"]
+    );
     let p = first(&log);
     assert!(
         matches!(&p, Some(Outcome::Failed(why)) if why.starts_with("remove ")),
@@ -252,7 +299,10 @@ fn stale_output_that_cannot_be_removed_still_writes_e2e_json() {
     unlock(&locked);
     // Stale output gone, but the repo can't be resolved: e2e.json is still written.
     let log = run();
-    assert_eq!(log.names(), ["prepare", "e2e-json", "protected-tests"]);
+    assert_eq!(
+        log.names(),
+        ["prepare", "e2e-json", "protected-tests", "limits"]
+    );
     let p = first(&log);
     assert!(
         matches!(&p, Some(Outcome::Failed(why)) if why.starts_with("resolve ")),
@@ -261,6 +311,13 @@ fn stale_output_that_cannot_be_removed_still_writes_e2e_json() {
     assert_eq!(
         fs::read_to_string(out.join("e2e.json")).ok().as_deref(),
         Some("{\"results\": {}}\n")
+    );
+    // The real limits step runs too, and a repository without jpdf-cli is its tool failure.
+    let l = log.entries().last().map(|(_, o)| o.clone());
+    assert!(
+        matches!(&l, Some(Outcome::Failed(why))
+            if why.starts_with("limits: ") && why.ends_with("(run from the repository root)")),
+        "{l:?}"
     );
     assert_eq!(crate::steps::exit_code(&log), 1);
     let _ = fs::remove_dir_all(&base);

@@ -15,8 +15,8 @@ Status: implemented
   group brings a working Open… and New, which would contradict "unavailable" until the
   reader exists. The document scene comes with the reader (M4).
 - **JPDFHelper** → `JPDFHelper.xpc`, an XPC service embedded in
-  `jpdf.app/Contents/XPCServices/`. It will host jpdf-engine through the UniFFI bindings
-  (PLAN §2; a later issue). Today it answers one call, `ping`, with a fixed string; the app
+  `jpdf.app/Contents/XPCServices/`. It will host jpdf-engine through the C byte ABI of
+  `bindings/jpdf-ffi` (PLAN §2, ADR 0037; a later issue). Today it answers one call, `ping`, with a fixed string; the app
   doesn't call it yet. It contains no PDF logic (CONSTITUTION 6).
 - **JPDFUITests**: the XCUITest bundle.
 

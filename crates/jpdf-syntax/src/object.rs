@@ -1,5 +1,7 @@
 //! PDF objects. ISO 32000-2 §7.3.
 
+use std::ops::Range;
+
 /// An indirect reference `num gen R`. ISO 32000-2 §7.3.10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjRef {
@@ -36,6 +38,18 @@ impl Dict {
     }
 }
 
+/// A stream object (ISO 32000-2 §7.3.8): its dictionary and where its raw data lies in the file.
+/// The data is not copied and not decoded (filters, §7.4, read it through
+/// [`crate::XrefDocument::stream_data`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    pub dict: Dict,
+    /// Byte range of the raw (still encoded) data in the file the stream was read from: after
+    /// the end-of-line marker that follows `stream`, up to the end-of-line marker before
+    /// `endstream`. specs/core/streams.md says how the end is found.
+    pub data: Range<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Object {
     Null,
@@ -49,12 +63,22 @@ pub enum Object {
     Array(Vec<Object>),
     Dict(Dict),
     Ref(ObjRef),
+    /// Only an indirect object can be a stream (§7.3.8.1), so only `XrefDocument::resolve`
+    /// returns one. Boxed so `Object` stays 32 bytes (crate::budget's size test).
+    Stream(Box<Stream>),
 }
 
 impl Object {
     pub fn as_dict(&self) -> Option<&Dict> {
         match self {
             Self::Dict(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_stream(&self) -> Option<&Stream> {
+        match self {
+            Self::Stream(s) => Some(s),
             _ => None,
         }
     }

@@ -49,10 +49,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   per-call structs and charge the budget: `crates/jpdf-engine/`, `crates/jpdf-filters/`,
   `crates/jpdf-crypt/`, `crates/jpdf-font/`, `crates/jpdf-render/`.
 
-## P3. Third-party code enters only through `jpdf-backends`
-- **Invariant:** root workspace members other than `jpdf-backends` depend on no third-party
-  crate in their normal or build dependencies; third-party functionality is reached through a
-  `jpdf-traits` trait implemented in `jpdf-backends` (CONSTITUTION 11). The fuzz project is
+## P3. Third-party code enters the product only through `jpdf-backends`
+- **Invariant:** product members (CONSTITUTION 8: `crates/`, `bindings/` and the shipped tools)
+  other than `jpdf-backends` depend on no third-party crate in their normal or build
+  dependencies; third-party functionality is reached through a `jpdf-traits` trait implemented
+  in `jpdf-backends` (CONSTITUTION 11). Tooling members (`tools/*` that don't ship, `xtask`) may
+  depend directly on crates that pass rules 9 and 10 at the tooling criterion. The fuzz project is
   outside the root workspace with its own lockfile, so `libfuzzer-sys` never enters the root
   lockfile.
 - **Decided in:** CONSTITUTION 11; ADR 0005 (fuzz).
@@ -61,8 +63,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   audits and `unsafe` of whatever is added, not which crate adds it; the jpdf-cli dependency
   gate (specs/tooling/cli-dependency-gate.md) checks only the `jpdf-cli` graph. The root
   `Cargo.toml` has `exclude = ["fuzz"]`.
-- **Reviewers check:** a `Cargo.toml` change outside `crates/jpdf-backends/` adds no
-  third-party normal or build dependency; `fuzz/` stays excluded.
+- **Reviewers check:** a `Cargo.toml` change to a product member outside
+  `crates/jpdf-backends/` adds no third-party normal or build dependency; a tooling member that
+  takes one isn't reached by the product (`product_reach`) and has a `safe-to-run` `policy`
+  entry; `fuzz/` stays excluded.
 - **Paths:** `**/Cargo.toml`.
 
 ## P4. A multi-step tool reports each step; one driver decides the order
@@ -112,10 +116,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `tests/global_meter.rs` in jpdf-syntax and jpdf-cos); `CappedAlloc`'s count and refusal at
   `H` in `crates/jpdf-alloc` (task 7, under CONSTITUTION 3's allocator exception, which the
   judge's policy check holds it to; `crates/jpdf-alloc/tests/`), installed in jpdf-cli with
-  `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`). Not yet:
-  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint` in `cargo xtask ci linux` (task 6); the limits harness in
-  `cargo xtask ci linux` at `--mib 64` on every PR, in the nightly at 500 MiB, and on macOS in
-  `cargo xtask ci macos` (pushes to main only), and the nightly fuzz replay (tasks 8 to 10).
+  `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`); the limits
+  harness against its baseline (specs/tooling/limits.md) in `cargo xtask ci linux` at `--mib 64`
+  on every PR and in the nightly at 500 MiB (task 8, #517), and with the footprint on macOS in
+  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518). Not yet:
+  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
+  in `cargo xtask ci linux` (task 6); the nightly fuzz replay (task 10).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
   stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path

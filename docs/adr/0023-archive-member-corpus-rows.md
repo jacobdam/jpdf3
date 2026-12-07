@@ -1,6 +1,12 @@
 # 23. Corpus rows for PDFs inside zip archives, and the `wide` shards
 
 Status: accepted (#650, part 1 of 5 of #64, umbrella #22)
+Amended 2026-12-06 (#944, #946, #949): `tools/corpus` is tooling, so CONSTITUTION 11 no longer
+binds it. Item 2's use of the `jpdf_traits::Inflate` adapter, and the rejection of "Our own
+inflate" and "A zip crate" under Alternatives, now stand by choice, not by rule. A zip crate is
+still blocked by CONSTITUTION 10 (`libbz2-rs-sys`, `ppmd-rust`) and fits the ranged reads
+badly (ops/proposals/tooling-deps.md, Follow-ups). The judge no longer refuses an `unsafe`
+decoder in `tools/corpus` (the same proposal, Not covered).
 
 ## Context
 PLAN §6.1 samples two large real-world sets into the `regress` tier (about 20k files, nightly)

@@ -3,6 +3,10 @@
 Status: accepted (#12)
 Amended 2026-12-05 (#846): the dashboard lives under `site/dashboard/`
 (specs/tooling/dashboard.md), not `site/metrics/`.
+Amended 2026-12-06 (#944, #946, #949): xtask is tooling under CONSTITUTION 8, 9 and 11 as
+rescoped, so half of the Context's reason for having no JSON crate no longer binds: `serde_json`
+using `unsafe` is allowed in tooling. A JSON crate still needs admission, now at `safe-to-run`,
+with a license that passes `deny.toml`. The decision is unchanged.
 
 ## Context
 `cargo xtask ci linux --out DIR` must run real Playwright tests, write `DIR/e2e.json` with

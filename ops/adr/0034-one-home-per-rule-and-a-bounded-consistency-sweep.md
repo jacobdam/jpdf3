@@ -12,6 +12,11 @@ is about which text instructs: its PR and every task that writes its rule into a
 file run in the strict lane (ops/tick/review.md Lanes). A design ADR merges 24 hours after the
 latest of: its PR marked ready, its last `ai-review` success, the owner's last `/release`,
 unless the owner comments `/hold` (ADR 0011 §7; ops/tick/design-technical.md step 5).
+Amended 2026-12-06 (the owner's ruling on #958, option 2): ADR 0014 invariant 5 is the one
+exception to invariant 1's records rule. An applied proposal's Status line is edited once, to
+name the commit and PR that applied it and the manifest entries that test it, and its copies
+of protected files are deleted; nothing else in an applied proposal changes. ADR 0014 task 5
+(#427) carries it out for the older proposals.
 
 ## The problem class
 On 2026-12-05 the owner swept the instruction files, ADRs, principles and product docs by hand

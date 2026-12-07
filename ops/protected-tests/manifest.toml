@@ -72,6 +72,13 @@ platforms = ["linux", "macos"]
 tools = ["python=python3.14|python3.13|python3.12|python3.11"]
 
 [[entry]]
+name = "tooling-deps"
+script = "tooling-deps/test-tooling-deps.py"
+targets = ["ops/judge/policy.py"]
+platforms = ["linux", "macos"]
+tools = ["python=python3.14|python3.13|python3.12|python3.11"]
+
+[[entry]]
 name = "rust-lexer-strip-policy"
 script = "rust-lexer-strip/test-strip.py"
 targets = ["ops/judge/policy.py"]

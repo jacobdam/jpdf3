@@ -1,6 +1,6 @@
 //! jpdf-traits: the replaceable-backend boundary (PLAN.md §3) and the shared [`Limits`].
 //!
-//! Every third-party capability is used only through a trait defined here (CONSTITUTION 11);
+//! Every third-party capability the product uses goes through a trait defined here (CONSTITUTION 11);
 //! default adapters live in `jpdf-backends`. This crate has no implementations; its one
 //! dependency is `jpdf-mem`, the charging path of its runtime-sized allocations (ADR 0017 §2,
 //! specs/core/runtime-memory.md). Rules every trait follows (specs/core/backend-traits.md):

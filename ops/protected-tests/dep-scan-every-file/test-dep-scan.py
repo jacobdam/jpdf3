@@ -131,10 +131,19 @@ def build(root: Path, pkgs: dict) -> list[dict]:
     return meta
 
 
+METADATA = ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"]
+
+
 def run(mod, root: Path, meta: list[dict], limit: float = 60.0) -> list[str] | None:
+    """check_deps with `cargo metadata` faked. A command other than METADATA (with
+    --all-features, so optional-feature dependencies stay in the scan, #951 G2) fails the run."""
     out = json.dumps({"packages": meta})
-    mod.subprocess = types.SimpleNamespace(
-        run=lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=out, stderr=""))
+
+    def fake(cmd, *a, **k):
+        if list(cmd) != METADATA:
+            return types.SimpleNamespace(returncode=1, stdout="", stderr=f"unexpected command {cmd!r}")
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+    mod.subprocess = types.SimpleNamespace(run=fake)
     r = mod.Report()
     t = threading.Thread(target=mod.check_deps, args=(root, r), daemon=True)
     t.start()
