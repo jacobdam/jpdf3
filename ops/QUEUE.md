@@ -18,10 +18,10 @@ work (#447 to #450, images), and in M1 the pipeline returns such streams still e
 
 **This run.** Since the 2026-12-06 06:32 UTC run, #796 (stream objects), #572 (the filter
 pipeline), #587 (the recovery report), #720 (the encrypted typestate), #651 and #652 (archive
-rows and the zip reader) merged, so three exit-path heads are workable: #573, #577 and #653.
+rows and the zip reader) merged, so three exit-path heads are workable: #573, #577 and #940.
 This run gated the 24 issues filed since (12 product, 12 `Ops`), wrote the split maps of #572,
-#652, #739 and #796, folded #968 into #987, and took `exit-path` off #940 and #941 (audit 0009
-AO.4).
+#652, #739 and #796, folded #968 into #987, ordered #940 before #653 (audit 0009 AO.5, so #940
+is on the exit path through #653) and took `exit-path` off #941 (audit 0009 AO.4).
 
 ## Design queue (step 6, before the ready list)
 Labelled `design` and `ready`:
@@ -38,7 +38,8 @@ None: no ready process-area issue is in M1.
 Exit path, workable now:
 1. #573 Filters 2/3: LZWDecode and the PNG and TIFF predictors (#572 closed).
 2. #577 Repair 1/2: rebuild the cross-reference by scanning (#567, #796 and #587 closed).
-3. #653 Corpus tiers 2/2 part 4/5: wide tier shards (#652 closed).
+3. #940 Corpus tiers 2/2 part 3/5, 2/3: the GovDocs1/SafeDocs regress sample (#652 closed;
+   readied in this run; on the exit path through #653).
 
 Then the other product issues, lowest number first:
 4. #519 Memory 10/11: fuzz targets under the allocator cap.
@@ -63,16 +64,14 @@ Then the other product issues, lowest number first:
 23. #933 jpdf-cli spec: the recovery report's limit exception (readied in this run).
 24. #937 tools/corpus: accepted-endpoint tests for the manifest cap and `--jobs` (readied in
     this run).
-25. #940 Corpus tiers 2/2 part 3/5, 2/3: the GovDocs1/SafeDocs regress sample (readied in
-    this run; `exit-path` removed).
-26. #971 jpdf-crypt and jpdf-syntax: the 31-byte `/U` boundary and audit 0009's test pins
+25. #971 jpdf-crypt and jpdf-syntax: the 31-byte `/U` boundary and audit 0009's test pins
     (readied in this run).
-27. #980 Stream tolerances 2/2: recovery-report kinds for the stream readings (readied in this
+26. #980 Stream tolerances 2/2: recovery-report kinds for the stream readings (readied in this
     run).
-28. #983 Limits harness: macOS footprint baselines keyed by macOS version (readied in this
+27. #983 Limits harness: macOS footprint baselines keyed by macOS version (readied in this
     run).
-29. #985 Filters: P14 engine tables for the lenient filter readings (readied in this run).
-30. #986 Filters 1/3 part 2/2: the filters fuzz target (readied in this run).
+28. #985 Filters: P14 engine tables for the lenient filter readings (readied in this run).
+29. #986 Filters 1/3 part 2/2: the filters fuzz target (readied in this run).
 
 ## Ops queue, in pick order (rule i: `ops-sev:high`, then `ops-tier:1`, then `ops-tier:2`)
 - `ops-sev:high` (protected fixes go through `ops/proposals/`): #193 driver and launcher
@@ -106,14 +105,13 @@ Then the other product issues, lowest number first:
   #574) → #590, #948 and #981 (each on #581; #981's line added in this run).
 - Memory (ADR 0017): #515 (#802) → #520 (#515).
 - Arlington: #592 (#591); #770 (#769).
-- Corpus tiers: #583 (the `wide` run; #653) → #798 (object budget, needs the wide run's
-  numbers); #941 (nightly regress selection; #940).
+- Corpus tiers: #653 (wide shards; #940, added in this run) → #583 (the `wide` run) → #798
+  (object budget, needs the wide run's numbers); #941 (nightly regress selection; #940).
 - Ops: #483 and #484 (metrics R13 parts 2 and 3) wait for #482; ADR 0034's tasks #923 and
   #925 wait for #922, #924 for #922 and #890, #926 for #890, and #927 for #926.
 
 ## In flight
 - PR #977 (Closes #974; draft, the design question on #974 waits for the owner).
-- PR #992 (retro 0009, Closes #991).
 - PR #959 (the owner's apply of guard-dequote, Closes #853).
 
 ## Not workable now
@@ -123,8 +121,10 @@ Then the other product issues, lowest number first:
   4). The revision 5 and 6 chain (#975, #976, #910 to #912, #581) waits on it.
 - #739 (M1): umbrella of #974 to #976 (split map posted in this run); #976's PR closes it.
 - #20 Arlington umbrella: closes after #591 and #592.
-- #22 Corpus tiers umbrella and #64 (Corpus tiers 2/2): close after #653 and #654 (#940 and
-  #941 are sub-issues of #22).
+- #22 Corpus tiers umbrella and #64 (Corpus tiers 2/2): close after #940, #941, #653 and #654
+  (#940 and #941 are sub-issues of #22).
+- #668 (`Ops`, `ops-tier:1`, `human`): its asks are done (audit 0009 AO.7 removed its
+  `owner-todo`); closing it is the owner's call, so it gets no `ready`.
 - #759 (M1): the owner's apply of ops/proposals/m1-decrypt-probe.md (`owner-todo`).
 - #508 Milestone close (owner-endorsed, `Ops`): umbrella of #527.
 - #700 to #703 and #705 (`stall`, `Ops`, `ops-tier:1`): retro 0004's diagnoses, no fix scope.
@@ -138,6 +138,8 @@ Then the other product issues, lowest number first:
 This run:
 - #968 folded into #987: #987 (ADR 0038 task 1) already lists #968's pattern-word false
   positives in its proposal; #968's scope is under `Folded in: #968` in #987.
+- #940 before #653 (audit 0009 AO.5): the wide shards are built disjoint from regress by blob
+  id (ADR 0023 item 7), so they wait for the regress sample; `exit-path` back on #940.
 - #581 before #981: R2.1 decides with the real handler whether a handler `Malformed` fails the
   stream (`Depends on: #581` added).
 - #817 and #963 overlap (the guard's case-sensitive protected-path match): neither can be
@@ -160,8 +162,9 @@ after #720, #570 after #569.
 ## Critical path
 Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs filters, cross-reference
 streams and object streams: #573 → #574 → #575 → #576, then repair #577 → #578. PLAN.md §8's
-`wide` criteria need the shards and a run: #653 → #583. Decryption R5 and R6 waits on the owner's
-answer on #974, then #975 → #976 → #910 → #911 → #912, then #581 (also after #574 and #576).
+`wide` criteria need the regress sample, the shards and a run: #940 → #653 → #583. Decryption
+R5 and R6 waits on the owner's answer on #974, then #975 → #976 → #910 → #911 → #912, then
+#581 (also after #574 and #576).
 The decrypt gate also needs the owner's apply of the m1-decrypt-probe proposal (#759).
 
 ## Issue groups (step 2a)
@@ -181,7 +184,7 @@ tolerances by ADR 0025 (P14).
 - #176 (no milestone, also `owner-todo`): Undefer when: the owner says to start it. No owner
   comment says so.
 - #247 (`Ops`, `ops-tier:1`): Undefer when: a retro finds an issue group the Planner missed
-  (ADR 0012 §3). Retro 0009 (PR #992) has not merged; it doesn't hold. Its `ready` is inert
+  (ADR 0012 §3). Retro 0009 (PR #992, merged) found none; it doesn't hold. Its `ready` is inert
   while deferred.
 
 No latent `sev:critical` or `sev:high` issue is deferred.
@@ -192,8 +195,8 @@ work mix: 11 of the last 20 work records on milestone work (55%; budget 70%)
 Step 4a adds no issue: every deliverable of M1's PLAN.md §8 row already has one (lexer, xref
 table, streams and the filter pipeline done; LZW and predictors #573, Flate #574; xref and
 hybrid streams #575; object streams #576; repair #577, #578; security handler R2 to R4 done,
-R5 and R6 #910 to #912, per-object decryption #581; the `wide` run #653, #583). What put the
+R5 and R6 #910 to #912, per-object decryption #581; the `wide` run #940, #653, #583). What put the
 mix below budget: the 9 records that are not milestone work are mostly owner-routed and own-PR
 Worker sessions on process and design PRs (#903, #917, #921, #929, #960, #965, among them) and a
-flaky fix (#892), not a short product queue: this run leaves 30 workable product issues, 3 on
+flaky fix (#892), not a short product queue: this run leaves 29 workable product issues, 3 on
 the exit path.
