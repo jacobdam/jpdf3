@@ -1,4 +1,4 @@
-# 39. An exempt tolerance the engines split on stays while an engine reads it so and it hides nothing an engine shows
+# 39. An exempt tolerance stays while an engine reads it so and it hides nothing an engine shows
 
 Status: proposed (design issue #932, queued by the Planner on 2026-12-07, ops/tick/planner.md
 step 2). Product: it decides which lenient reads the engine keeps (P11, P14). A design ADR

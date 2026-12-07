@@ -29,7 +29,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0032 | product | [0032-a-test-without-libtest-takes-a-closed-argument-set.md](0032-a-test-without-libtest-takes-a-closed-argument-set.md): A test binary without libtest takes a closed argument set, and every allocator call in a counter test is checked by the next read |
 | 0033 | product | [0033-a-repeated-key-is-read-by-one-rule-and-a-tolerance-lands-with-its-table.md](0033-a-repeated-key-is-read-by-one-rule-and-a-tolerance-lands-with-its-table.md): A repeated dictionary key is read by one rule in jpdf-syntax, and a security handler tolerance lands only with its engine table |
 | 0037 | product; also process: the judge, guard and protected-path checks it prescribes | [0037-bindings-cross-a-hand-written-byte-abi.md](0037-bindings-cross-a-hand-written-byte-abi.md): Bindings cross a hand-written byte ABI in one protected file each, not a generator runtime |
-| 0039 | product | [0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md](0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md): An exempt tolerance the engines split on stays while an engine reads it so and it hides nothing an engine shows |
+| 0039 | product | [0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md](0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md): An exempt tolerance stays while an engine reads it so and it hides nothing an engine shows |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 
