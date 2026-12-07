@@ -1120,21 +1120,19 @@ fn empty_archive() {
 
 #[test]
 fn most_kept_entries_under_the_cap() {
-    // 41 120 kept entries (5-digit names, 1-byte stored files, 51 directory bytes each) fill
-    // the directory to 2 097 120 bytes; every one is a member (S7.5).
-    let mut ms = Vec::new();
-    let mut size = 0usize;
-    while add(size, add(CD_ENTRY_LEN, 5)) <= 2_097_140 {
-        let x = m(&format!("{:05}", ms.len()), b"1");
-        size = add(size, add(CD_ENTRY_LEN, x.name.len()));
-        ms.push(x);
-    }
+    // 44 620 kept entries (1-byte names, 1-byte stored files, 47 directory bytes each) and a
+    // 12-byte comment on the last fill the directory to exactly 2 MiB; every one is a member
+    // (S7.5, S8.2). The reader doesn't look for repeated names.
+    let mut ms: Vec<M> = (0..44_620usize)
+        .map(|i| m(&format!("{}", i % 10), b"1"))
+        .collect();
+    ms.last_mut().unwrap().comment = vec![b'c'; 12];
     let z = build(0, &ms, b"");
     let e = z.eocd().unwrap();
-    assert_eq!((ms.len(), e.cd_size), (41_120, 2_097_120));
+    assert_eq!(e.cd_size, MAX_CD_BYTES);
     let dir = parse_central_directory(z.cd(), &e).unwrap();
     assert_eq!(dir.skipped, Skips::default());
-    assert_eq!(dir.members.len(), ms.len());
+    assert_eq!(dir.members.len(), 44_620);
 }
 
 #[test]

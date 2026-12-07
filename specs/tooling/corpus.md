@@ -380,7 +380,7 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   count fields accepted by `find_eocd`; a directory ending past 4 GiB (offset `0xFFFFFFFE`, size 51)
   accepted, found in the tail, and sizes 50 and 52 refused; an empty 22-byte archive; a directory of
   exactly 2 MiB accepted and 2 MiB + 1 refused, also through a caller-made `Eocd`, and 45 590
-  entries of 46 bytes accepted and 45 591 refused, and 41 120 kept entries in 2 097 120 bytes; the
+  entries of 46 bytes accepted and 45 591 refused, and 44 620 kept entries in exactly 2 MiB; the
   wrong slice length, more and fewer entries than stated, an entry cut in its fixed part, name,
   extra field (2 or 4 bytes, no comment) or comment, a bad signature; each entry sentinel, a start
   disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry (`csize = size +
