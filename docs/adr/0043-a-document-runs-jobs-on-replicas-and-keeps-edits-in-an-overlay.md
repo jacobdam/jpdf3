@@ -131,8 +131,9 @@ what an output item names about its input**.
    - **The retained cache evicts the least recently used value first.** Objects and
      object-stream tables share one recency order and one retained-cost total. A value whose
      cost doesn't fit beside the document's non-evictable charges (`XrefDocument::retain`: the
-     encrypted open's dictionary, `/ID` and exempt set; the rebuild scan's state while the
-     scan is in progress, so a rerun never restarts it, ADR 0042 point 7) is never cached. A new value evicts the least recently used values until it fits. Eviction
+     encrypted open's dictionary, `/ID` and exempt set; the rebuild scan's state and record
+     from the scan's start until `open`'s job ends, so a rerun never restarts it, ADR 0042
+     point 7) is never cached. A new value evicts the least recently used values until it fits. Eviction
      never takes a newer value before an older one, and a hit touches the values the miss
      would have, so a value the job used earlier is evicted only by values the job used
      since. Whether a job hits or re-parses therefore depends on the job's own calls. Values
@@ -155,11 +156,20 @@ what an output item names about its input**.
    ADR 0042 point 4's snapshot and kept tally, and keeps that point's rule that a result
    never depends on how the bytes arrived. ADR 0042's other points read with eviction:
    point 3's "parsed results already cached stay cached" holds until a value is evicted;
-   point 6's "a cached value is never read again" holds while it stays cached, and an
-   evicted value is read again like any uncached one, pinning its chunks again while it is
-   parsed; point 7's committed scan state is a cached value whose record a rerun replays. A
-   read that a rerun skips because its value is cached is a read the run with every byte
-   held makes, so point 5's bound (at most one rerun per read) holds.
+   point 6's "a cached value is never read again" holds while it stays cached. Its rule that
+   a chunk whose readers are all cached values is unpinned holds only while those values
+   stay cached: when a value the operation in progress cached or replayed is evicted before
+   the operation ends, the chunks it was read from (its dependencies' included) are pinned
+   again until the operation ends. The run with every byte held pins them by the same rule,
+   so an operation whose evicted values' chunks don't fit beside its other pins is
+   `LimitExceeded("resident file bytes")` in every run, as ADR 0042 point 6 says (a page
+   walk over more page objects than the retained cap holds, whose chunks pass the resident
+   cap, is refused in every run). Point 7's committed scan state is a cached value whose
+   record a rerun replays, and it stays non-evictable until `open`'s job ends (point 3).
+   So a rerun finds every value the earlier run read either still cached or in a pinned,
+   held chunk, and gets past the read that stopped that run: a read it skips because its
+   value is cached is a read the run with every byte held makes, so ADR 0042 point 5's bound
+   (at most one rerun per read) holds.
 5. **Time is bounded by cancellation, not by a clock.** No engine code reads the time to
    decide a result: a time limit would make results depend on the machine. A job checks a
    cancel signal at every budget checkpoint (`LexBudget::check` and its counterparts in
@@ -200,7 +210,13 @@ what an output item names about its input**.
 9. **The base never changes; edits live in an overlay.** A document is a base, the revision
    `open` read (ADR 0042's reader of the newest revision, unchanged after `open`), plus an
    overlay: a map from object number to `Changed(value)`, `Deleted` or `New(value)`.
-   `resolve` reads the overlay first, then the base. New objects take numbers from the
+   `resolve` reads the overlay first, then the base, and so does every read inside a base
+   value's production (a dependency of point 3: an indirect `/Length`, an object stream), so
+   a base value reads what the saved file would give it. Every commit, undo, redo and
+   applied delta (point 14) evicts each cached value whose record names, directly or through
+   its dependencies, an entry it sets; the next read parses it again against the new state.
+   So a replica that cached a value before a change and one opened after it give the same
+   value. New objects take numbers from the
    larger of the trailer's `/Size` (ISO 32000-2 §7.5.5) and the highest entry plus one
    (§7.5.6). Overlay reads charge no lexing.
 10. **The overlay is memory the document can't evict.** Its values and the undo records of
@@ -347,9 +363,16 @@ what an output item names about its input**.
   `NeedData`, each starved at each per-job limit set to the charge of the run with every
   byte held, give that run's result. A host that sends a job's `JobId` again after it ended
   gets every replay charged again (the stamps name engine run numbers).
-- The one-job host (point 2): a `jpdf-cli` command over a two-page fixture whose pages share
-  one Flate stream, with `max_decoded_bytes_per_job` set to the stream's decoded size, is
-  `LimitExceeded` on the second page's decode, as it is today per document.
+- The one-job host (point 2): a `jpdf-cli` command over a two-page fixture whose pages each
+  have their own Flate stream of decoded size d, with `max_decoded_bytes_per_job` set to d,
+  is `LimitExceeded` on the second page's decode, as it is today per document.
+- Pins after eviction (point 4): a starved `open` of a page tree whose page objects pass the
+  retained cap is `LimitExceeded("resident file bytes")` when their chunks pass the resident
+  cap, in the starved run and the run with every byte held alike, and opens in both when
+  they fit, within point 5's rerun bound of ADR 0042 (a case of its starved-source harness).
+- Overlay dependencies (point 9): a base stream with `/Length 7 0 R`, cached, then a commit
+  that changes object 7; the replica that cached it, a new replica given the delta, and the
+  reopened incremental save give the same stream data.
 - Exact-boundary tests:
   - each per-job limit at its value passes and one below fails, in a job run after another
     job that used most of it (which proves the reset);
