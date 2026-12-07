@@ -164,9 +164,11 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      budget, bytes that don't lex there read as no stream, a limit passed through), is
      `Malformed("/Encrypt is not a dictionary")` at the trailer's section; an error of that
      resolve (a header that doesn't match, a limit) is the open's. Point 5's object-stream
-     checks (the dictionary, or an object referenced in it, in an object stream is `Malformed`)
-     have no input yet: a classic table has only type 0 and 1 entries, and type 2 entries come
-     with cross-reference streams (#575, #576), whose task adds both checks and their tests.
+     checks: an indirect dictionary at a type 2 entry of a cross-reference stream is
+     `Malformed("/Encrypt in an object stream")`, and a reference among its values to an
+     object at one is `Malformed("/Encrypt references an object in an object stream")`, both
+     before anything is resolved (#575; test `encryption_and_object_streams`). A reference to a
+     free or missing number is not one.
    - *Which `/ID`* (point 5): `first_id()` is the first element of the `/ID` of the trailer the
      `/Encrypt` came from, the newest: a trailer "has" one when `Dict::get(ID)` (P22) reads an
      array whose first element is a direct string. Any other value (none, a string, an empty

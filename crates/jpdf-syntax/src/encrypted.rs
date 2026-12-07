@@ -73,10 +73,12 @@ impl<'a> EncryptedDocument<'a> {
         let not_a_dict = || malformed("/Encrypt is not a dictionary", offset);
         let (dict, dict_ref) = match entry.value {
             Object::Dict(d) => (mem::arc(Object::Dict(d))?, None),
-            // Point 5: an indirect encryption dictionary is at a type 1 (uncompressed) entry,
-            // and every entry of a classic table is one. Type 2 entries (an object stream's
-            // members) come with cross-reference streams (#575, #576), which add the check that
-            // one there, or referenced in it, is `Malformed`.
+            // Point 5: an indirect encryption dictionary is at a type 1 (uncompressed) entry;
+            // one in an object stream (a type 2 entry of a cross-reference stream) is
+            // `Malformed`, since that stream would need the key it holds (§7.5.7).
+            Object::Ref(r) if doc.is_compressed(r) => {
+                return Err(malformed("/Encrypt in an object stream", offset));
+            }
             Object::Ref(r) => {
                 // A stream's dictionary is not a dictionary object (§7.3.8.1): `resolve` gives
                 // a stream as `Object::Stream`, refused below.
@@ -100,6 +102,16 @@ impl<'a> EncryptedDocument<'a> {
         }
         for (_, v) in &d.0 {
             collect_refs(v, &mut exempt)?;
+        }
+        // Point 5: a reference among its values to an object in an object stream is `Malformed`.
+        if exempt
+            .keys()
+            .any(|r| Some(*r) != dict_ref && doc.is_compressed(*r))
+        {
+            return Err(malformed(
+                "/Encrypt references an object in an object stream",
+                offset,
+            ));
         }
         // Kept until `attach` (ADR 0017 requirement 5): the dictionary unless the cache already
         // holds and charges it, the `/ID` string and the exempt set.

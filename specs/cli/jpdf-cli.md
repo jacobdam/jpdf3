@@ -121,12 +121,14 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   beyond the file's length can't resolve, so it is read as free and a reference to it is the
   null object (§7.3.10), the same as an offset beyond `u32`. An offset one byte inside the
   file is in use and is checked against the object header there.
-- **`startxref` (or `/Prev`) not at `xref`.** Only an indirect object `N G obj << … /Type
-  /XRef … >>` at that offset, a cross-reference stream (§7.5.8), is `not implemented:
-  cross-reference streams` (exit 3). Anything else there (an integer that starts no object,
-  another object, bytes that fail to lex or parse at or after that offset, other bytes) is
-  malformed: `expected 'xref'` at that offset (exit 2). A limit hit while reading that object
-  (nesting depth, string bytes, the lexing budget) is reported as that limit, exit 2.
+- **`startxref` (or `/Prev`) not at `xref`.** An indirect object `N G obj << … /Type /XRef … >>`
+  at that offset is a cross-reference stream (§7.5.8), read as specs/core/xref.md says (#575):
+  one with a `/Filter` is `not implemented: filtered cross-reference streams` (exit 3) until
+  its data is decoded (#1024), and a malformed one is exit 2. Anything else there (an integer
+  that starts no object, another object, bytes that fail to lex or parse at or after that
+  offset, other bytes) is malformed: `expected 'xref'` at that offset (exit 2). A limit hit
+  while reading that object (nesting depth, string bytes, the lexing budget) is reported as
+  that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
   one entry has the direct value `null`. Keys are unique in a well-formed dictionary
   (§7.3.7); with a duplicate key the first entry wins, null or not, as before #558, so every
@@ -149,11 +151,11 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
   open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
-- **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). They are built so
-  that a reader without cross-reference streams uses the table alone, and this engine does:
-  `/XRefStm` is ignored, so objects listed only in the stream (in object streams) resolve to
-  null. Once cross-reference streams are read (M1, PLAN §8), the stream's entries must be
-  merged in as §7.5.8.4 says.
+- **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). The stream's
+  entries come after the table's and before `/Prev`'s, so a table entry wins (#575;
+  specs/core/xref.md, Hybrid files). An `/XRefStm` that isn't a readable unfiltered stream is
+  ignored, and the table is read alone, as before #575; until #1024 decodes filtered streams,
+  that is most hybrid files, whose objects listed only in the stream resolve to null.
 
 `--password` is accepted and ignored for unencrypted files.
 

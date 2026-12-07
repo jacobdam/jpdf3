@@ -23,6 +23,9 @@ mod stream;
 #[cfg(test)]
 mod stream_tests;
 mod xref;
+mod xref_stream;
+#[cfg(test)]
+mod xref_stream_tests;
 
 pub use budget::{
     MemoryBudget, PAGE_WALK_BYTES, PARSE_OBJECT_BYTES, PROCESS_BUDGET_BYTES, RESERVE_BYTES,

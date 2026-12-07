@@ -1,4 +1,5 @@
-//! Classic cross-reference tables and trailers. ISO 32000-2 §7.5.4–§7.5.6.
+//! Cross-reference tables, cross-reference streams and trailers. ISO 32000-2 §7.5.4–§7.5.6,
+//! §7.5.8 (the streams' entries are read in `xref_stream.rs`). Spec: specs/core/xref.md.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -12,25 +13,97 @@ use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::recovery::{Recovery, Tolerance, Tolerances};
 use crate::stream;
+use crate::xref_stream;
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
 /// in the last lines; real files often carry trailing junk, so read leniently.
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
-/// One xref entry (ISO 32000-2 §7.5.4), packed into 12 bytes (`past_end` fits in the
+/// One xref entry (ISO 32000-2 §7.5.4, §7.5.8.3), packed into 12 bytes (`kind` fits in the
 /// padding) so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the
 /// table's growth; specs/core/memory-budget.md).
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
     num: u32,
+    /// The byte offset of an in-use entry; the object stream's number of a compressed one.
     offset: u32,
+    /// The generation of an in-use entry; the index in its object stream of a compressed one.
     generation: u16,
-    in_use: bool,
+    kind: Kind,
+}
+
+/// What an [`Entry`] says about its object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Free (a table's `f`, a stream's type 0), or a stream entry of an unknown type, which
+    /// §7.5.8.3 reads as a reference to the null object.
+    Free,
+    /// In use at `offset`, inside the file.
+    InUse,
     /// An in-use entry whose offset is at or past the end of the file, read as free
     /// ([`Tolerance::OffsetPastEnd`]).
-    past_end: bool,
+    PastEnd,
+    /// A stream's type 2 entry: object `generation` of the object stream `offset` (§7.5.8.3).
+    /// Resolving it is `Unsupported` until #576.
+    Compressed,
+    /// A type 2 entry whose index doesn't fit in 16 bits: `Unsupported` when resolved (#576
+    /// decides it), never a failed open.
+    CompressedWide,
 }
+
+impl Entry {
+    pub(crate) fn free(num: u32) -> Self {
+        Self::with(num, 0, 0, Kind::Free)
+    }
+
+    pub(crate) fn past_end(num: u32, generation: u16) -> Self {
+        Self::with(num, 0, generation, Kind::PastEnd)
+    }
+
+    pub(crate) fn in_use(num: u32, offset: u32, generation: u16) -> Self {
+        Self::with(num, offset, generation, Kind::InUse)
+    }
+
+    /// Object `index` of the object stream numbered `stream`.
+    pub(crate) fn compressed(num: u32, stream: u32, index: u64) -> Self {
+        match u16::try_from(index) {
+            Ok(i) => Self::with(num, stream, i, Kind::Compressed),
+            Err(_) => Self::with(num, stream, 0, Kind::CompressedWide),
+        }
+    }
+
+    fn with(num: u32, offset: u32, generation: u16, kind: Kind) -> Self {
+        Self {
+            num,
+            offset,
+            generation,
+            kind,
+        }
+    }
+
+    /// Whether the entry names an object (in use or compressed), for `/Size`'s check.
+    fn names_an_object(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::InUse | Kind::Compressed | Kind::CompressedWide
+        )
+    }
+}
+
+/// Where [`XrefDocument::locate`] finds an object.
+enum Location {
+    /// At this byte offset of the file.
+    At(usize),
+    /// In an object stream (a type 2 entry): `Unsupported` until #576.
+    Compressed,
+    /// Nowhere: a free or missing object, or a generation that doesn't match, is null
+    /// (ISO 32000-2 §7.3.10).
+    Null,
+}
+
+/// The error of resolving a compressed object (a type 2 entry) until #576 reads object streams.
+pub(crate) const COMPRESSED: SyntaxError = SyntaxError::Unsupported("compressed objects");
 
 /// A file whose cross-reference information has been read.
 /// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
@@ -134,6 +207,9 @@ impl<'a> XrefDocument<'a> {
         // inserts, specs/core/syntax-memory.md).
         let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
+        // `/XRefStm` streams read so far: each counts as a section against
+        // `max_xref_sections`, with the `/Prev` chain's.
+        let mut stm_sections: usize = 0;
         // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
         let mut encrypt_decided = false;
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
@@ -141,11 +217,16 @@ impl<'a> XrefDocument<'a> {
         let mut newest_root_is_one_ref: Option<bool> = None;
         // `Mode::Select`: the selected `/Encrypt` entry.
         let mut selected: Option<EncryptEntry> = None;
+        let src = Source {
+            data,
+            limits,
+            budget: &budget,
+        };
         loop {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
-            if visited.len() > limits.max_xref_sections {
+            if visited.len().saturating_add(stm_sections) > limits.max_xref_sections {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
             // Sections, like objects, never overlap in a well-formed file; hostile files stack
@@ -153,22 +234,53 @@ impl<'a> XrefDocument<'a> {
             if overlaps(&spans, offset, None) {
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            let (mut section_trailer, end) = parse_section(
-                data,
+            let section = parse_section(
+                src,
                 offset,
-                limits,
-                &budget,
+                Want::Section,
                 &mut entries,
                 &mut total_entries,
                 &mut seen,
             )?;
+            let (mut section_trailer, end) = (section.trailer, section.end);
             if overlaps(&spans, offset, Some(end)) {
                 return Err(malformed("cross-reference sections overlap", offset));
             }
             mem::btree_insert(&mut spans, offset, end)?;
-            // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
-            // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
-            // stream resolve to null. Merge its entries here once streams are read (#78).
+            // ISO 32000-2 §7.5.8.4: a hybrid file's table section leaves out what only readers
+            // of cross-reference streams can read (objects in object streams), on purpose; a
+            // reader of streams looks in the table, then in the stream at `/XRefStm`, then
+            // through `/Prev`. Its entries go right after the table's, so after the sort below a
+            // table entry wins over the stream's for the same number, a free one included, as
+            // qpdf and mutool read it (specs/core/xref.md, Hybrid files). A stream's own
+            // `/XRefStm` means nothing and is not read.
+            if section.table {
+                let read = match section_trailer.get(b"XRefStm") {
+                    None => true,
+                    Some(Object::Integer(at)) => match usize::try_from(*at) {
+                        Ok(at) => {
+                            stm_sections = stm_sections.saturating_add(1);
+                            if visited.len().saturating_add(stm_sections) > limits.max_xref_sections
+                            {
+                                return Err(SyntaxError::LimitExceeded("cross-reference sections"));
+                            }
+                            read_xref_stm(
+                                src,
+                                at,
+                                &mut spans,
+                                &mut entries,
+                                &mut total_entries,
+                                &mut seen,
+                            )?
+                        }
+                        Err(_) => false,
+                    },
+                    Some(_) => false,
+                };
+                if !read {
+                    seen = seen.with(Tolerance::XRefStmIgnored);
+                }
+            }
             // The newest trailer with an `/Encrypt` key decides; a non-null value there is
             // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
             // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
@@ -231,9 +343,6 @@ impl<'a> XrefDocument<'a> {
                     id: take_first_id(&mut section_trailer),
                 });
             }
-            if section_trailer.get(b"XRefStm").is_some() {
-                seen = seen.with(Tolerance::XRefStmIgnored);
-            }
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it.
             let prev = match section_trailer.get(b"Prev") {
@@ -272,13 +381,13 @@ impl<'a> XrefDocument<'a> {
         entries.dedup_by_key(|e| e.num);
         // Over the newest entry of each number only: an older entry an update replaced is not
         // read.
-        if entries.iter().any(|e| e.past_end) {
+        if entries.iter().any(|e| e.kind == Kind::PastEnd) {
             seen = seen.with(Tolerance::OffsetPastEnd);
         }
         let top_in_use = entries
             .iter()
             .rev()
-            .find(|e| e.in_use)
+            .find(|e| e.names_an_object())
             .map(|e| i64::from(e.num));
         if let (Some(size), Some(top)) = (size, top_in_use)
             && top >= size
@@ -366,8 +475,10 @@ impl<'a> XrefDocument<'a> {
         if let Some(cached) = self.cache.borrow().get(&r) {
             return Ok(Arc::clone(cached));
         }
-        let Some(offset) = self.offset_of(r) else {
-            return mem::arc(Object::Null);
+        let offset = match self.locate(r) {
+            Location::At(offset) => offset,
+            Location::Compressed => return Err(COMPRESSED),
+            Location::Null => return mem::arc(Object::Null),
         };
         self.check_no_overlap(offset, None)?;
         let noted = self.budget.noted();
@@ -385,16 +496,31 @@ impl<'a> XrefDocument<'a> {
         self.data.get(stream.data.clone()).unwrap_or_default()
     }
 
-    /// The offset of `r`'s entry, if it is in use with `r`'s generation. Otherwise `r` is the
-    /// null object (ISO 32000-2 §7.3.10: a reference to a free or missing object).
-    fn offset_of(&self, r: ObjRef) -> Option<usize> {
-        let entry = self
+    /// Where `r`'s entry puts it: at its offset when it is in use with `r`'s generation, in an
+    /// object stream when it is a type 2 entry and `r`'s generation is 0 (§7.5.7: a compressed
+    /// object's generation is 0). Otherwise `r` is the null object (ISO 32000-2 §7.3.10: a
+    /// reference to a free or missing object).
+    fn locate(&self, r: ObjRef) -> Location {
+        let Some(entry) = self
             .entries
             .binary_search_by_key(&r.num, |e| e.num)
             .ok()
-            .and_then(|i| self.entries.get(i))?;
-        (entry.in_use && entry.generation == r.generation)
-            .then(|| usize::try_from(entry.offset).unwrap_or(usize::MAX))
+            .and_then(|i| self.entries.get(i))
+        else {
+            return Location::Null;
+        };
+        match entry.kind {
+            Kind::InUse if entry.generation == r.generation => {
+                Location::At(usize::try_from(entry.offset).unwrap_or(usize::MAX))
+            }
+            Kind::Compressed | Kind::CompressedWide if r.generation == 0 => Location::Compressed,
+            _ => Location::Null,
+        }
+    }
+
+    /// Whether `r` is a compressed object (a type 2 entry, matched as [`Self::locate`] does).
+    pub(crate) fn is_compressed(&self, r: ObjRef) -> bool {
+        matches!(self.locate(r), Location::Compressed)
     }
 
     /// Reads the `N G obj` header of `r` at `offset`; the returned parser stands before the
@@ -483,8 +609,11 @@ impl<'a> XrefDocument<'a> {
                 .as_integer()
                 .map_or(stream::Length::Unusable, stream::Length::Value));
         }
-        let Some(offset) = self.offset_of(l) else {
-            return unusable;
+        // A length in an object stream is unsupported as the object is (#576), not unusable.
+        let offset = match self.locate(l) {
+            Location::At(offset) => offset,
+            Location::Compressed => return Err(COMPRESSED),
+            Location::Null => return unusable,
         };
         let noted = self.budget.noted();
         let read = self.check_no_overlap(offset, None).and_then(|()| {
@@ -774,18 +903,94 @@ fn find_startxref(
     }
 }
 
-/// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`.
-/// Entries are appended to `entries` in file order (deduplicated by the caller). Returns the
-/// trailer dictionary and the offset just past it; the layout tolerances it meets go in `seen`.
-fn parse_section(
-    data: &[u8],
-    offset: usize,
-    limits: &Limits,
-    budget: &LexBudget,
+/// The file and what bounds reading it, shared by every section read.
+#[derive(Clone, Copy)]
+struct Source<'d, 'b> {
+    data: &'d [u8],
+    limits: &'b Limits,
+    budget: &'b LexBudget,
+}
+
+/// Reads the cross-reference stream at a hybrid file's `/XRefStm` offset `at` (§7.5.8.4) and
+/// appends its entries, after the table's; its dictionary is not a trailer and is dropped.
+/// Returns whether it was read. A stream that can't be read (an offset that holds none, a
+/// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
+/// `total_entries`, `spans`, `seen` and the lexer's noted tolerances as they were and is
+/// `false`: the table is read alone ([`Tolerance::XRefStmIgnored`]). A limit is returned as it
+/// is. A stream read from an offset at white space before its header notes
+/// [`Tolerance::OffsetBeforeToken`], as qpdf, mutool and pdfinfo read it.
+fn read_xref_stm(
+    src: Source<'_, '_>,
+    at: usize,
+    spans: &mut BTreeMap<usize, usize>,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
     seen: &mut Tolerances,
-) -> Result<(Dict, usize), SyntaxError> {
+) -> Result<bool, SyntaxError> {
+    if at >= src.data.len() || overlaps(spans, at, None) {
+        return Ok(false);
+    }
+    let (kept, counted, noted) = (entries.len(), *total_entries, src.budget.noted());
+    let mut here = Tolerances::NONE;
+    let read = parse_section(src, at, Want::Stream, entries, total_entries, &mut here).and_then(
+        |section| {
+            if overlaps(spans, at, Some(section.end)) {
+                return Err(malformed("cross-reference sections overlap", at));
+            }
+            Ok(section.end)
+        },
+    );
+    let end = match read {
+        Ok(end) => end,
+        Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
+        Err(_) => {
+            entries.truncate(kept);
+            *total_entries = counted;
+            src.budget.restore(noted);
+            return Ok(false);
+        }
+    };
+    mem::btree_insert(spans, at, end)?;
+    *seen = seen.union(here);
+    Ok(true)
+}
+
+/// What [`parse_section`] accepts at its offset.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    /// A table or a stream: a `startxref` or `/Prev` offset.
+    Section,
+    /// A cross-reference stream only: a hybrid file's `/XRefStm` offset (§7.5.8.4).
+    Stream,
+}
+
+/// A section [`parse_section`] read.
+struct Section {
+    /// The trailer dictionary, or the stream's dictionary (§7.5.8.2: it is the trailer).
+    trailer: Dict,
+    /// The offset just past the trailer or past `endstream`.
+    end: usize,
+    /// Whether it was a table (§7.5.4) rather than a stream (§7.5.8).
+    table: bool,
+}
+
+/// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`; or
+/// §7.5.8: a cross-reference stream (`N G obj << /Type /XRef … >> stream … endstream`), whose
+/// dictionary is the trailer. Entries are appended to `entries` in file order (deduplicated by
+/// the caller); the layout tolerances a table meets go in `seen`.
+fn parse_section(
+    src: Source<'_, '_>,
+    offset: usize,
+    want: Want,
+    entries: &mut Vec<Entry>,
+    total_entries: &mut usize,
+    seen: &mut Tolerances,
+) -> Result<Section, SyntaxError> {
+    let Source {
+        data,
+        limits,
+        budget,
+    } = src;
     let mut p = Parser::new(data, offset, limits, budget);
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
@@ -794,23 +999,44 @@ fn parse_section(
         other => other?,
     };
     match first {
-        Some(Token::Keyword(b"xref")) => {
+        Some(Token::Keyword(b"xref")) if want == Want::Section => {
             if starts_before_token(data, offset) {
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
             }
         }
         not_xref => {
-            let stream = matches!(not_xref, Some(Token::Integer(_))) && is_xref_stream(&mut p)?;
+            let dict = match not_xref {
+                Some(Token::Integer(_)) => xref_stream::stream_dict(&mut p)?,
+                _ => None,
+            };
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
             // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit
             // error that the look-ahead already returned (nesting depth, string bytes) comes back
             // unchanged (S5.1).
             p.lexer.check_budget()?;
-            return Err(if stream {
-                SyntaxError::Unsupported("cross-reference streams")
-            } else {
-                malformed("expected 'xref'", offset)
+            let Some(dict) = dict else {
+                return Err(match want {
+                    Want::Section => malformed("expected 'xref'", offset),
+                    Want::Stream => malformed("expected a cross-reference stream", offset),
+                });
+            };
+            let end = xref_stream::read_body_and_entries(
+                &mut p,
+                data,
+                offset,
+                &dict,
+                limits,
+                entries,
+                total_entries,
+            )?;
+            if starts_before_token(data, offset) {
+                *seen = seen.with(Tolerance::OffsetBeforeToken);
+            }
+            return Ok(Section {
+                trailer: dict,
+                end,
+                table: false,
             });
         }
     }
@@ -849,39 +1075,17 @@ fn parse_section(
                         (Ok(offset), Ok(generation), b"n")
                             if usize::try_from(offset).is_ok_and(|o| o < data.len()) =>
                         {
-                            Some(Entry {
-                                num,
-                                offset,
-                                generation,
-                                in_use: true,
-                                past_end: false,
-                            })
+                            Some(Entry::in_use(num, offset, generation))
                         }
                         // An offset at or past the end of the file cannot resolve either: read it
                         // as free (a reference to it is null, ISO 32000-2 §7.3.10), as below (#78).
-                        (Ok(_), Ok(generation), b"n") => Some(Entry {
-                            num,
-                            offset: 0,
-                            generation,
-                            in_use: false,
-                            past_end: true,
-                        }),
+                        (Ok(_), Ok(generation), b"n") => Some(Entry::past_end(num, generation)),
                         // An offset beyond any accepted file cannot resolve: read it as free
                         // (a reference to it is null, ISO 32000-2 §7.3.10) instead of failing.
-                        (Err(_), Ok(generation), b"n") if o > 0 => Some(Entry {
-                            num,
-                            offset: 0,
-                            generation,
-                            in_use: false,
-                            past_end: true,
-                        }),
-                        (_, Ok(generation), b"f") => Some(Entry {
-                            num,
-                            offset: 0,
-                            generation,
-                            in_use: false,
-                            past_end: false,
-                        }),
+                        (Err(_), Ok(generation), b"n") if o > 0 => {
+                            Some(Entry::past_end(num, generation))
+                        }
+                        (_, Ok(_), b"f") => Some(Entry::free(num)),
                         _ => None,
                     }
                 }
@@ -905,7 +1109,11 @@ fn parse_section(
     }
     let at = p.lexer.pos();
     match p.parse_object()? {
-        Object::Dict(d) => Ok((d, p.lexer.pos())),
+        Object::Dict(trailer) => Ok(Section {
+            trailer,
+            end: p.lexer.pos(),
+            table: true,
+        }),
         _ => Err(malformed("trailer is not a dictionary", at)),
     }
 }
@@ -939,28 +1147,6 @@ fn entry_is_record(data: &[u8], end: usize, previous: Option<usize>) -> bool {
             .is_some_and(|i| matches!(data.get(i), Some(b'\r' | b'\n'))),
     };
     fields && eol && placed
-}
-
-/// After the integer at a section offset: whether `G obj << … /Type /XRef … >>` follows, the
-/// start of a cross-reference stream (ISO 32000-2 §7.5.8.2). Anything else at a `startxref` or
-/// `/Prev` offset is not a cross-reference section at all (#78), and that includes bytes that
-/// fail to lex or parse there: a malformed look-ahead is `false`, so the caller reports
-/// `expected 'xref'`. A limit error is returned as it is.
-fn is_xref_stream(p: &mut Parser<'_, '_>) -> Result<bool, SyntaxError> {
-    let found = (|| {
-        match (p.lexer.next_token()?, p.lexer.next_token()?) {
-            (Some(Token::Integer(_)), Some(Token::Keyword(b"obj"))) => {}
-            _ => return Ok(false),
-        }
-        Ok(match p.parse_object()? {
-            Object::Dict(d) => d.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]),
-            _ => false,
-        })
-    })();
-    match found {
-        Err(SyntaxError::Malformed { .. }) => Ok(false),
-        other => other,
-    }
 }
 
 #[cfg(test)]
@@ -1550,27 +1736,30 @@ mod tests {
         assert_eq!(doc.recovery(), Recovery::with_tolerances(both));
     }
 
+    /// #575: a cross-reference stream's dictionary with no `stream` keyword after it is
+    /// malformed (it was `Unsupported("cross-reference streams")` before streams were read).
     #[test]
-    fn xref_stream_is_unsupported() {
+    fn xref_stream_without_data_is_malformed() {
         let l = Limits::default();
         let data = b"1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n0\n%%EOF";
         assert_eq!(
             XrefDocument::parse(data, &l).map(|_| ()),
-            Err(SyntaxError::Unsupported("cross-reference streams"))
+            Err(malformed("cross-reference stream without data", 0))
         );
     }
 
     /// #78: only `N G obj << /Type /XRef >>` at the `startxref` offset is a cross-reference
-    /// stream (Unsupported). An integer that starts something else is malformed, at the offset.
+    /// stream, read as one since #575 (here cut short: no `endstream`). An integer that starts
+    /// something else is malformed, at the offset.
     #[test]
-    fn only_an_xref_stream_object_at_startxref_is_unsupported() {
+    fn only_an_xref_stream_object_at_startxref_is_read_as_one() {
         let l = Limits::default();
         let at = |body: &[u8]| {
             let mut data = body.to_vec();
             data.extend(b"\nstartxref\n0\n%%EOF");
             XrefDocument::parse(&data, &l).map(|_| ())
         };
-        let stream = Err(SyntaxError::Unsupported("cross-reference streams"));
+        let stream = Err(malformed("stream without endstream", 52));
         let not_xref = Err(malformed("expected 'xref'", 0));
         assert_eq!(
             at(b"1 0 obj << /Size 3 /Type /XRef /W [1 2 1] >> stream"),
@@ -1626,10 +1815,11 @@ mod tests {
     /// budget of `n - 1` fails with the limit, `n` gives the answer.
     #[test]
     fn section_offset_look_ahead_is_inside_the_lexing_budget() {
-        let stream = SyntaxError::Unsupported("cross-reference streams");
+        // Since #575 the stream is read on: the token after its dictionary is lexed too.
+        let stream = malformed("cross-reference stream without data", 0);
         let not_xref = malformed("expected 'xref'", 0);
         for (body, n, answer) in [
-            (&b"12 0 obj << /Type /XRef >>"[..], 28, &stream),
+            (&b"12 0 obj << /Type /XRef >>"[..], 35, &stream),
             (b"12 0 >>", 9, &not_xref),
             (b"12 0 obj << /Type >>", 22, &not_xref),
             (b"12 0 obj 7", 22, &not_xref),
@@ -1730,12 +1920,13 @@ mod tests {
     /// The same test for a `/Prev` offset: the newest section parses, and the error names the
     /// older one's offset.
     #[test]
-    fn only_an_xref_stream_object_at_prev_is_unsupported() {
+    fn only_an_xref_stream_object_at_prev_is_read_as_one() {
         let l = Limits::default();
         for (body, expected) in [
+            // Read as a stream since #575: with no `stream` keyword, malformed at the offset.
             (
-                &b"1 0 obj << /Type /XRef /Size 1 >> stream\n"[..],
-                SyntaxError::Unsupported("cross-reference streams"),
+                &b"1 0 obj << /Type /XRef /Size 1 >> endobj\n"[..],
+                malformed("cross-reference stream without data", 0),
             ),
             (
                 &b"1 0 obj << /Type /Catalog >> endobj\n"[..],

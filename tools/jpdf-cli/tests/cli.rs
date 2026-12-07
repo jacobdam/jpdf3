@@ -576,8 +576,8 @@ fn built(objs: &[Vec<u8>], trailer_extra: &[u8]) -> io::Result<PathBuf> {
 /// A complete one-page file whose only cross-reference section is a cross-reference stream
 /// (ISO 32000-2 §7.5.8): catalog (1), page tree (2), page (3) and the stream (4), whose
 /// dictionary is also the trailer (`/Root`, `/Size`) and whose `/W [1 4 2]` entries list every
-/// object, the stream included.
-fn xref_stream_pdf() -> Vec<u8> {
+/// object, the stream included. `extra` goes into that dictionary.
+fn xref_stream_pdf(extra: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for body in [
@@ -600,7 +600,7 @@ fn xref_stream_pdf() -> Vec<u8> {
     }
     out.extend(
         format!(
-            "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R {extra}/Length {} >>\nstream\n",
             entries.len()
         )
         .as_bytes(),
@@ -612,7 +612,7 @@ fn xref_stream_pdf() -> Vec<u8> {
 
 /// #559 item 8: each kind of engine error gets its own exit code and stderr line
 /// (specs/cli/jpdf-cli.md, Errors): unsupported structure 3 (`/Encrypt`, a nested page tree, a
-/// cross-reference stream), a limit or a malformed file 2.
+/// filtered cross-reference stream, #575), a limit or a malformed file 2.
 #[test]
 fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
     let tree = jpdf_testgen::page_tree(1);
@@ -647,9 +647,10 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             "malformed PDF: page tree kid has no valid /Type",
         ),
         (
-            temp_file(&xref_stream_pdf())?,
+            // The same file unfiltered opens (below); the bytes after `/Filter` aren't decoded.
+            temp_file(&xref_stream_pdf("/Filter /FlateDecode "))?,
             3,
-            "not implemented: cross-reference streams",
+            "not implemented: filtered cross-reference streams",
         ),
     ];
     for (f, want, line) in cases {
@@ -661,6 +662,11 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
             format!("jpdf-cli: {line}\n")
         );
     }
+    // #575: a file whose only section is an unfiltered cross-reference stream opens.
+    let f = temp_file(&xref_stream_pdf(""))?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
     // #559 item 1, end to end: the first of two `/Type` keys decides, so this kid is a page.
     let f = built(&with_kid(b"<< /Type /Page /Type /Pages >>"), b"")?;
     let o = cli(&["info", f.to_str().unwrap()])?;
