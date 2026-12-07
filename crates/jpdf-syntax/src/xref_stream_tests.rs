@@ -434,9 +434,10 @@ fn the_entry_limit_counts_streams_and_tables() {
     assert_eq!(with_limits(&out, 7, 2), Ok(()));
     assert_eq!(value_in(&out, 2), string("two"));
     assert_eq!(with_limits(&out, 6, 2), Err(ENTRIES));
-    // A count past the limit fails on the count, with no data behind it.
+    // A count past the limit with no records behind it is short data, charged nothing
+    // (R3.1 of PR #1026).
     let huge = usual(&[CATALOG], "/Size 3 /W [1 4 1] /Index [0 3 3 2097150]");
-    assert_eq!(parse_err(&huge), ENTRIES);
+    assert_bad(&huge, "cross-reference stream data too short", "huge");
 }
 
 /// `/Prev` chains mix tables and streams in both directions; the newest entry wins; a loop is
@@ -488,7 +489,7 @@ fn prev_chains_mix_tables_and_streams() {
 /// A hybrid file: objects 1 (catalog), 2 and 4 (written twice, `(stream)` then `(table)`); the
 /// table lists 1 and 2, and object 4 by `table4` (`""` not, `"free"`, `"used"` the second
 /// copy); the stream (object 5, `/Index [4 2]`) lists the first copy of 4, then itself, with
-/// `data` `"ok"`, `"long"` (one byte over), `"short"` (one byte in all) or `"escape"`. `xrefstm` goes in
+/// `data` `"ok"`, `"long"` (one byte over), `"short"` (one byte in all), `"escape"` or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
 /// the trailer, `{at}` replaced by the stream's offset. Its offsets don't depend on the
 /// trailer.
 fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
@@ -508,6 +509,7 @@ fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
             d.push(0);
             dict.push_str(" /N#zz 1");
         }
+        "huge" => dict = "/Size 6 /W [1 4 1] /Index [4 2097000]".to_string(),
         _ => {}
     }
     put_stream(&mut out, 5, &dict, &d);
@@ -591,6 +593,12 @@ fn an_ignored_xrefstm_counts_nothing() {
     let older = format!("xref\n7 1\n0000000009 00000 n\r\ntrailer\n<< /Size 8 /XRefStm {at} >>\n");
     twice.extend(older.as_bytes());
     assert_eq!(with_limits(&twice, 6, 9), Ok(()));
+    // A failed stream whose `/Index` claims more records than its data holds charges none: the
+    // table's 3 entries open at 3 (R3.1 of PR #1026).
+    assert_eq!(
+        with_limits(&hybrid("", "/XRefStm {at}", "huge"), 3, 9),
+        Ok(())
+    );
     for xrefstm in ["/XRefStm 999999", "/XRefStm 9"] {
         let data = hybrid("", xrefstm, "ok");
         assert_eq!(with_limits(&data, 9, 1), Ok(()), "{xrefstm}");

@@ -99,7 +99,8 @@ pub(crate) fn read_body_and_entries(
 /// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
 /// appended to `entries`. `file_len` is the file's length: a type 1 offset at or past it reads
 /// as free, as in a table ([`crate::Tolerance::OffsetPastEnd`]). Each `/Index` subsection's count
-/// is added to `total_entries` against `max_xref_entries` before its entries are read.
+/// is added to `total_entries` against `max_xref_entries` once its records are found in the
+/// data, before they are read.
 pub(crate) fn read_entries(
     raw: &[u8],
     dict: &Dict,
@@ -137,15 +138,18 @@ pub(crate) fn read_entries(
             .as_integer()
             .and_then(|c| usize::try_from(c).ok())
             .ok_or_else(bad_index)?;
-        *total_entries = total_entries
-            .checked_add(count)
-            .filter(|t| *t <= limits.max_xref_entries)
-            .ok_or(SyntaxError::LimitExceeded("cross-reference entries"))?;
+        // The records must be in the data before their count is charged, so a count only ever
+        // stands for records read (R3.1 of PR #1026): at most the data's length, `/W`'s second
+        // width being at least 1.
         count
             .checked_mul(record)
             .and_then(|n| cursor.checked_add(n))
             .filter(|end| *end <= raw.len())
             .ok_or_else(|| malformed("cross-reference stream data too short", offset))?;
+        *total_entries = total_entries
+            .checked_add(count)
+            .filter(|t| *t <= limits.max_xref_entries)
+            .ok_or(SyntaxError::LimitExceeded("cross-reference entries"))?;
         let mut num = start;
         for i in 0..count {
             let at = cursor;

@@ -41,9 +41,10 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    integers, pairs `start count`, `start` in `u32` and `count` non-negative (else
    `Malformed("invalid /Index in cross-reference stream")`). Object numbers run from `start`;
    one past `u32::MAX` is `Malformed("object number out of range")`, as in a table.
-6. **The data length.** Each subsection's count is added to the document's entry count (against
-   `max_xref_entries`) before its records are read, and its `count × record` bytes must be
-   there (`Malformed("cross-reference stream data too short")`). After the last subsection no
+6. **The data length.** Each subsection's `count × record` bytes must be there
+   (`Malformed("cross-reference stream data too short")`); then its count is added to the
+   document's entry count (against `max_xref_entries`), before its records are read, so a count
+   only stands for records the data holds (R3.1 of PR #1026). After the last subsection no
    byte may be left (`Malformed("cross-reference stream data too long")`): qpdf reads a file with
    two bytes over with a warning ("wrong size"), and mutool and pdfinfo report its one page
    with no message, so it is a candidate tolerance, measured on every neighbour in #1025 before
@@ -93,12 +94,12 @@ that copies the trailer) is not read again: its entries are already in, ahead of
 and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
 integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
 at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
-#1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`: the table is read alone, as every hybrid file was before #575 (the
-existing tolerance, specs/core/recovery.md). The records a failed stream counted stay counted
-against `max_xref_entries`, so that limit bounds every record read in the document, and an
-offset that failed is not tried again when an older table names it (R2.1 of PR #1026). A limit
-met while reading it fails the open. A
-stream section's own `/XRefStm` is not read.
+#1024) leaves the entries, spans and noted tolerances as they were and sets `XRefStmIgnored`:
+the table is read alone, as every hybrid file was before #575 (the existing tolerance,
+specs/core/recovery.md). The records a failed stream counted stay counted against
+`max_xref_entries`, so that limit bounds every record read in the document, and an offset that
+failed is not tried again when an older table names it (R2.1 of PR #1026). A limit met while
+reading it fails the open. A stream section's own `/XRefStm` is not read.
 
 ## Persistence
 Read only. Writing cross-reference streams is M6 (PLAN §8, qpdf's object and xref streams on
@@ -115,8 +116,8 @@ prints its pages. A `Malformed` chain read is a rebuild cause once #577 lands (A
 
 ## Limits
 - `max_xref_entries`: every subsection of every section, tables and streams, counted before its
-  records are read. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
-  stream on a table; a count of 2^21 − 2 with no data behind it fails on the count) and
+  records are read (a stream's once they are found in its data). Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
+  stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing) and
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails).
 - `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read. Tests:
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
