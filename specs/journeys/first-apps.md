@@ -7,7 +7,8 @@ Shared rules for every journey in this file:
 - "Fixture" means a PDF we generate in the test harness (never a corpus file).
 - Content the first apps don't implement yet (images, shadings, functions, fonts other than
   TrueType) is drawn as a visible placeholder and reported by the engine as unsupported, never
-  silently left out or misdrawn.
+  silently left out or misdrawn. One exception: a non-embedded standard 14 font is drawn in the
+  bundled fallback font at the font dictionary's `/Widths`, not as a placeholder.
 - Web: files are opened from the local disk and never leave the device (PLAN R11).
 
 ## J-FA-01: Open, read, annotate, undo and save a simple PDF in the first apps
@@ -15,17 +16,24 @@ Shared rules for every journey in this file:
 - platform: web, macos
 - test: e2e.web.fa_first_apps, e2e.macos.fa_first_apps
 
-Steps: open a 3-page fixture (Flate-compressed content streams; page 1: a filled and a stroked
-path in DeviceRGB, a line of text in an embedded TrueType font, a line in a non-embedded
-standard 14 font; page 2: a DeviceCMYK fill and an image; page 3: an axial shading) through
-the file dialog → the page list shows 3 pages → page 1 renders: the paths in their colors, the
-TrueType line in its own glyphs, the standard 14 line in the bundled fallback font at the
-PDF's glyph widths → scroll to page 2 → the CMYK fill renders, the image is a placeholder box
-with an "unsupported" marker → page 3 → the shading is drawn flat with the marker → zoom in
-and out by the fixed steps → each step re-renders from the engine → add a square annotation on
+Steps: open a 3-page fixture (Flate-compressed content streams; page 1: a rectangle filled in
+DeviceRGB 1 0 0 and a rectangle stroked in DeviceRGB 0 0 1, a line of text in an embedded
+TrueType font, a line in the non-embedded standard 14 font Helvetica whose font dictionary
+carries `/Widths`; page 2: a rectangle filled in DeviceCMYK 0 0 1 0 and an image; page 3: an
+axial shading from DeviceRGB 0 1 0 to 0 0 1) through the file dialog → the page list shows 3
+pages → page 1's render at 72 dpi matches the fixture's reference render (generated with it)
+within the render-ratchet tolerance: the red fill, the blue stroke, the TrueType line in its own
+glyphs and the Helvetica line in the bundled fallback font with each glyph advanced by its
+`/Widths` entry → scroll to page 2 → the CMYK rectangle renders yellow and the image's area is a
+placeholder box with an "unsupported" marker → page 3 → the shading's area is a placeholder box
+with the marker → back on page 1, Actual Size (100%), then Zoom In → the zoom indicator shows a
+percentage z above 100 and page 1's rendered width is its 100% width × z / 100 (±1 px) → Zoom
+Out → the indicator shows 100% and page 1 has its 100% width again → add a square annotation on
 page 1 → it renders → undo → it is gone → redo → it is back → save → the original file's bytes
-are an exact prefix of the saved file, `qpdf --check` (an external program) passes → close
-and reopen the saved file → the annotation is there and renders in MuPDF and Poppler.
+are an exact prefix of the saved file, the annotation has an `/AP /N` appearance stream,
+`qpdf --check` (an external program) reports no errors → close and reopen the saved file → the
+annotation is there, and in the MuPDF and Poppler renders of page 1 at 72 dpi the annotation's
+`/Rect` area matches our render within the render-ratchet tolerance.
 Error branch: open a fixture that is not a PDF → a typed error is shown and the app stays
 usable; open a fixture larger than the engine's resident cap (ADR 0042) → page 1 renders with
 engine memory under its `Limits` bound.

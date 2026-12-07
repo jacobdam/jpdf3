@@ -7,14 +7,16 @@ Planned: 2026-12-07 (`planner due`: work mix 11 of 20, below the 70% budget)
 makes the Planner due). The rest is for sessions and the owner. GitHub labels and `Depends on:`
 lines stay the source of truth, and step 10 picks from them, not from this list.
 
-M0 is closed and tagged `m0`. M1 is PLAN.md §8's "Syntax & security": lexer, objects, xref
-(table, stream, hybrid), object streams, repair, all filters, the standard security handler R2
-to R6. Its gate (`ops/judge/gates.toml` `[M1]`): `smoke_open_rate >= 0.98`,
-`exam_open_rate >= 0.97`, `smoke_probe_decrypt >= 0.95`; PLAN.md §8's exit criteria add the
-`wide` corpus with 0 panics or timeouts and opening at least 99.5% of what qpdf opens.
-This plan reads "all filters" as the general stream filters (ASCIIHex, ASCII85, RunLength,
-LZW, Flate, Crypt; #572 to #574, #581): the image filters (DCT, JPX, JBIG2, CCITTFax) are M2
-work (#447 to #450, images), and in M1 the pipeline returns such streams still encoded.
+M0 is closed and tagged `m0`. Since #1053 (the owner's option 1, PR #1054), M1 is PLAN.md
+§8's "Syntax, security & first apps": lexer, objects, xref (table, stream, hybrid), object
+streams, repair (common cases), Flate, the standard security handler R2 to R6, byte-range
+input (#1048), the document's lifetime (#1050) and the first apps (#1051, journey J-FA-01).
+The other filters (LZW, ASCII85, ASCIIHex, RunLength and the image filters) moved to M2, and
+the 99.5%-of-qpdf open rate to M4's tolerance checkpoint. Its gate (`ops/judge/gates.toml`
+`[M1]`): `smoke_open_rate >= 0.98`, `exam_open_rate >= 0.97`, `smoke_probe_unlock >= 0.95`,
+and every journey with milestone M1 or lower; PLAN.md §8's exit criteria add the `wide`
+corpus with 0 panics or timeouts. The plan below was made before #1053, and the next Planner
+run re-plans it.
 
 **This run.** Since the 2026-12-06 06:32 UTC run, #796 (stream objects), #572 (the filter
 pipeline), #587 (the recovery report), #720 (the encrypted typestate), #651 and #652 (archive
@@ -160,9 +162,10 @@ after #720, #570 after #569.
 - #745 (pulled by audit 0008's ask, then graded product `sev:medium` and moved to M10).
 
 ## Critical path
-Opening real files (the gate's open rates and PLAN's 99.5% of qpdf) needs filters, cross-reference
-streams and object streams: #573 → #574 → #575 → #576, then repair #577 → #578. PLAN.md §8's
-`wide` criteria need the regress sample, the shards and a run: #940 → #653 → #583. Decryption
+Opening real files (the gate's open rates; PLAN's 99.5% of qpdf is M4's checkpoint since
+#1053) needs filters, cross-reference streams and object streams: #573 → #574 → #575 → #576,
+then repair #577 → #578. PLAN.md §8's `wide` criteria need the regress sample, the shards and
+a run: #940 → #653 → #583. Decryption
 R5 and R6 waits on the owner's answer on #974, then #975 → #976 → #910 → #911 → #912, then
 #581 (also after #574 and #576).
 The decrypt gate also needs the owner's apply of the m1-decrypt-probe proposal (#759).

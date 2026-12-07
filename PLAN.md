@@ -358,12 +358,13 @@ signature from the native layer is rejected.
 Each milestone ends at an **automated gate** (the nightly judge's `gates/gates.json`, criteria in protected `ops/judge/gates.toml`): judge metrics + held-out exam corpus + every user journey assigned to the milestone green (AUTOMATION.md §5.1).
 Milestones M4+ can overlap once their dependencies are met.
 
-**Thin first, complete later** (owner, 2026-12-08; #1053): M1 ships the **first apps**, a thin
+**Thin first, complete later** (owner, 2026-12-07; #1053): M1 ships the **first apps**, a thin
 viewer end to end in both apps on the interfaces later milestones extend in final shape, with
 partial implementations (#1051); later milestones add implementations without changing callers.
 **Tolerance is a ratchet, not a blocker:** the open rate on real-world files (repair, lenient
-reads) is worked on alongside every milestone, may never drop, and reaches its 1.0 level at the
-M4 checkpoint, so the long tail of broken files never holds back rendering.
+reads) is worked on alongside every milestone, a file the judge opened may not stop opening
+(the judge's ratchet fails it), and the rate reaches 99.5% of what qpdf opens at the M4
+checkpoint, so the long tail of broken files never holds back rendering.
 
 | M | Name | Main deliverables | Exit criteria |
 |---|---|---|---|
@@ -371,7 +372,7 @@ M4 checkpoint, so the long tail of broken files never holds back rendering.
 | **M1** | Syntax, security & first apps | lexer, objects, xref (table/stream/hybrid), object streams, **repair** (common cases), Flate, standard security handler R2–R6; byte-range input (ADR 0042, #1048); the document's lifetime (#1050); **first apps** (#1051): a thin viewer in both apps, through `jpdf-engine` and both bindings, on final-shape interfaces (Flate only, no images, TrueType outlines + one fallback font, Gray/RGB/naive CMYK, no functions or shadings, a basic rasterizer, protocol v0, one annotation type, undo, incremental save) | `wide` corpus: 0 panics/timeouts; the M1 open rates of `ops/judge/gates.toml`; J-FA-01 green on web and macOS |
 | **M2** | Complete rendering | behind M1's interfaces: the remaining filters (LZW, ASCII85, ASCIIHex, RunLength, CCITT, DCT, JPX, JBIG2), full graphics state, strokes and clipping, all fonts, images, all color spaces, functions, shadings 1–7, patterns, transparency/blend/soft masks, OCGs, annotation appearances; rendered in both apps | ≥ 95% consensus pass on `regress`; bench within 2× PDFium |
 | **M3** | Text | extraction, reading order, search, selection geometry, ToUnicode/ActualText, structure tree | text metric parity with pdf.js on corpus |
-| **M4** | Engine API + Reader apps | the full command protocol on M1's protocol v0: validation, sessions, jobs/cancel, tiles; the rest of the **web reader** + **macOS reader** (XPC) | all reader features of §4; E2E green; first-page/fps targets met; **tolerance checkpoint**: opens ≥ 99.5% of what qpdf opens on `wide`; **owner preview**: no open `sev:critical`/`sev:high` security issue (ADR 0009) |
+| **M4** | Engine API + Reader apps | the full command protocol on M1's protocol v0: validation, sessions, jobs/cancel, tiles; the rest of the **web reader** + **macOS reader** (XPC) | all reader features of §4; E2E green; first-page/fps targets met; **tolerance checkpoint**: opens ≥ 99.5% of what qpdf opens on `wide` (no gate reads `wide` yet; the M4 gate proposed in `ops/proposals/m4-tolerance-checkpoint.md` checks smoke ≥ 99.5%, exam ≥ 99%); **owner preview**: no open `sev:critical`/`sev:high` security issue (ADR 0009) |
 | **M5** | Annotations + basic save | all types + appearance generation, threads, flatten, XFDF; **minimal incremental save** (pulled forward so annotations persist) | journeys J-ANN-* green (annotate → save → reopen, renders in MuPDF/Poppler) |
 | **M6** | Writer & pages | full rewrite, Save As, object streams, page ops, merge/split, encrypt/permissions | `qpdf --check` clean on all outputs; re-render equal |
 | **M7** | Forms | fill/create/flatten, safe built-in calculations | form corpus round-trip; no JS executed |
