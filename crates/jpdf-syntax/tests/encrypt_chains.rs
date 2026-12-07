@@ -76,7 +76,7 @@ fn build(sections: &[(char, &str)]) -> Vec<u8> {
                 obj(&mut data, 9, dict9.as_bytes()),
             ]
         } else {
-            vec![obj(&mut data, 3, &page(10 + i))]
+            vec![obj(&mut data, 3, &page(i.saturating_add(10)))]
         };
         let tail = prev.map(|p| format!(" /Prev {p}")).unwrap_or_default();
         let at = data.len();
@@ -94,7 +94,7 @@ fn build(sections: &[(char, &str)]) -> Vec<u8> {
             }
             data.extend(format!("trailer\n<< /Size 20 {entries}{tail} >>\n").as_bytes());
         } else {
-            let n = 10 + i;
+            let n = i.saturating_add(10);
             let mut recs = Vec::new();
             let index = if i == 0 {
                 rec(&mut recs, 0, 0, 255);
