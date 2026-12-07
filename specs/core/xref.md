@@ -110,10 +110,14 @@ reading it fails the open. A stream section's own `/XRefStm` is not read.
 open.
 
 1. **The object stream** is the object `S 0 R` at a type 1 entry. It is read for its table on
-   a path of its own, whether or not a resolve cached `S` (so no answer depends on what was
-   resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream object's,
-   checked against the spans recorded so far but neither recorded nor cached, like an indirect
-   `/Length` (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
+   a path of its own, whether or not a resolve cached `S` (so item 7's `/Length` rule holds
+   whatever was resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream
+   object's, checked against the spans recorded so far and not cached. Its span is recorded
+   once a compressed resolve that read it succeeds (and taken back with it if its cache entry
+   is refused), so a type 1 object overlapping `S` is `Malformed("indirect objects overlap")`
+   whichever of the two is read first (R2.1 of PR #1036); a failed compressed resolve and a
+   `/Length` read record nothing, as an in-use `/Length`'s read records nothing
+   (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
    `Malformed("object stream in an object stream")`; a free or missing `S` is
    `Malformed("object stream not found")`, both at offset 0 (the entry has no place in the
    file). A value that is not a dictionary followed by `stream` is `Malformed("object stream is
@@ -149,9 +153,9 @@ open.
    entry overhead, the `Arc` holding the table and the pairs by capacity
    (`Table::retained_cost`). A table that doesn't fit is not kept, and each compressed resolve
    in `S` then reads it again. A compressed resolve that fails takes back the table it cached,
-   and `S` was neither recorded nor cached (item 1), so it leaves the document as it was but for
-   the work it spent: no span, no cache entry, `retained_bytes` and the noted tolerances
-   unchanged (specs/core/syntax-memory.md item 5).
+   and records no span (item 1), so it leaves the document as it was but for the work it spent:
+   no span, no cache entry, `retained_bytes` and the noted tolerances unchanged
+   (specs/core/syntax-memory.md item 5).
 7. **Lengths.** A stream's indirect `/Length` that is compressed is read through its object
    stream as the object is, and neither the value nor the table it read is cached: an integer is
    the length, another value is unusable as an in-use one is (what its read noted is taken
@@ -236,8 +240,10 @@ Self-check:
   hold a second token (the `(ab`, `1 0`, `xx` and `stream` rows), accepted equal or decreasing
   offsets, ignored the table's number, kept a failed resolve's table, object stream or noted
   tolerances (`the_table_is_cached_within_the_retained_limit`,
-  `a_failed_compressed_resolve_keeps_no_state`), cached a length read's table
-  (`a_length_read_caches_no_table`), or followed an object stream's compressed `/Length`, in
+  `a_failed_compressed_resolve_keeps_no_state`), cached a length read's table or kept an
+  unusable one's noted kinds (`a_length_read_caches_no_table`,
+  `an_unusable_compressed_length_notes_nothing`), let an object overlap the object stream
+  (`an_object_inside_the_object_stream_overlaps_it_in_either_order`), or followed an object stream's compressed `/Length`, in
   either resolve order (`lengths_are_read_through_object_streams`,
   `an_object_streams_own_length_is_refused_in_any_order`).
   A hostile file can't make the reader decode anything in part 1 (no filter runs; a filtered
