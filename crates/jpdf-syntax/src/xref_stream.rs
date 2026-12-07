@@ -139,8 +139,9 @@ pub(crate) fn read_entries(
             .and_then(|c| usize::try_from(c).ok())
             .ok_or_else(bad_index)?;
         // The records must be in the data before their count is charged, so a count only ever
-        // stands for records read (R3.1 of PR #1026): at most the data's length, `/W`'s second
-        // width being at least 1.
+        // stands for records the data holds (R3.1 of PR #1026), read or, after an entry that
+        // fails partway, left unread (S4.1): at most the data's length, `/W`'s second width
+        // being at least 1.
         count
             .checked_mul(record)
             .and_then(|n| cursor.checked_add(n))
