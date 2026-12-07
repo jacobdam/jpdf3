@@ -41,10 +41,14 @@ review record with an `updated_at` after its done: reply stays handled).
 state when the owner's comment was created, which needed the body's edit time from one GraphQL
 query per run. The owner then dropped endorsement (#841 option 2): a tagged body is data, and
 an untagged owner comment on it instructs by its own words, quoting what it adopts (ops/TICK.md
-§2 rule a, PR #868). No session reads a body edit time, so the diff no longer reads one. What
-rule 2 guarded against, an edit changing an instruction unseen, is gone with it: the quote in
-the "picked up" reply is what a comment adopts, and sessions never edit a tagged body after an
-owner comment on it (ops/TICK.md §2 rule a).
+§2 rule a, PR #868). No session reads a body edit time, so the diff no longer reads one. Rule
+2 guarded against an edit changing an instruction unseen; for a comment written after PR #868
+the quote in the "picked up" reply is what it adopts, and sessions never edit a tagged body
+after an owner comment on it (ops/TICK.md §2 rule a). Two cases stay open, and this proposal
+no longer covers them: an owner comment created before PR #868 keeps the endorsed-body reading
+(the unhandled ones are routed, #859 to #865) and no session can read the body's edit time, so
+an edit after such a comment goes unseen; and an edit before the quote is posted is caught only
+by the owner reading the quote (ADR 0011 §7).
 
 **Item 4: the done: URL match.** The script indexed done: replies repo-wide and stopped the URL
 at its last digit, so a done: reply on another issue, or one reading
@@ -141,6 +145,7 @@ After the apply, #263 gets its done: reply, and the next session that edits ops/
 the "once `ops/proposals/owner-feed-rules.md` is applied" clause from §0 (#860 removed rule a's).
 
 ## Risk if not applied
-A done: reply in the wrong conversation or with a run-on URL still hides an owner comment, and an edit in the
-reply's second is still lost. All need a session that breaks TICK §0's reply form or an edit
-timed to the second; #263 grades them sev:medium.
+The two open cases under Rule 2 above stay open whether or not this is applied. Without it, a
+done: reply in the wrong conversation or with a run-on URL still hides an owner comment, and an
+edit in the reply's second is still lost. All need a session that breaks TICK §0's reply form
+or an edit timed to the second; #263 grades them sev:medium.
