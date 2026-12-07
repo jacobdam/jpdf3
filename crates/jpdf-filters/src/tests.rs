@@ -11,15 +11,15 @@ use jpdf_traits::Limits;
 
 use crate::{ALL_FILTERS, Chain, DecodeBudget, Decoded, Filter, FilterError, MAX_FILTERS, chain};
 
-fn name(n: &str) -> Object {
+pub(crate) fn name(n: &str) -> Object {
     Object::Name(n.as_bytes().to_vec())
 }
 
-fn names(list: &str) -> Object {
+pub(crate) fn names(list: &str) -> Object {
     Object::Array(list.split_whitespace().map(name).collect())
 }
 
-fn dict(entries: Vec<(&str, Object)>) -> Dict {
+pub(crate) fn dict(entries: Vec<(&str, Object)>) -> Dict {
     Dict(
         entries
             .into_iter()
@@ -28,7 +28,7 @@ fn dict(entries: Vec<(&str, Object)>) -> Dict {
     )
 }
 
-fn reference() -> Object {
+pub(crate) fn reference() -> Object {
     Object::Ref(ObjRef {
         num: 5,
         generation: 0,
@@ -39,7 +39,7 @@ fn parms(key: &str) -> Object {
     Object::Dict(dict(vec![(key, Object::Integer(1))]))
 }
 
-fn malformed(what: &'static str, offset: usize) -> FilterError {
+pub(crate) fn malformed(what: &'static str, offset: usize) -> FilterError {
     FilterError::Malformed { what, offset }
 }
 
@@ -62,18 +62,22 @@ fn parm_keys(d: &Dict) -> Result<Vec<String>, FilterError> {
 
 /// `input` through one filter with `limits` and a fresh budget: the output and what the budget
 /// has left.
-fn run(filter: &str, input: &[u8], limits: &Limits) -> Result<(Vec<u8>, u64), FilterError> {
+pub(crate) fn run(
+    filter: &str,
+    input: &[u8],
+    limits: &Limits,
+) -> Result<(Vec<u8>, u64), FilterError> {
     let d = dict(vec![("Filter", name(filter))]);
     let mut budget = DecodeBudget::new(limits);
     let out = crate::decode(&chain(&d)?, input, limits, &mut budget)?;
     Ok((out.data.into_owned(), budget.remaining()))
 }
 
-fn decode(filter: &str, input: &[u8]) -> Result<Vec<u8>, FilterError> {
+pub(crate) fn decode(filter: &str, input: &[u8]) -> Result<Vec<u8>, FilterError> {
     Ok(run(filter, input, &Limits::default())?.0)
 }
 
-fn limits(per_stream: usize, per_document: u64) -> Limits {
+pub(crate) fn limits(per_stream: usize, per_document: u64) -> Limits {
     Limits {
         max_decoded_bytes_per_stream: per_stream,
         max_decoded_bytes_per_document: per_document,
@@ -488,7 +492,9 @@ fn filters_not_decoded_yet_are_unsupported() {
         decode("Crypt", b"x"),
         Err(FilterError::Unsupported("Crypt filter"))
     );
-    for (f, what) in [("FlateDecode", "FlateDecode"), ("LZWDecode", "LZWDecode")] {
+    // LZWDecode is decoded since #573 (tests_lzw.rs); FlateDecode waits for #574.
+    {
+        let (f, what) = ("FlateDecode", "FlateDecode");
         assert_eq!(decode(f, b"x"), Err(FilterError::Unsupported(what)), "{f}");
         // After a stage that ran too.
         let d = dict(vec![("Filter", names(&format!("ASCIIHexDecode {f}")))]);
@@ -509,10 +515,11 @@ fn filters_not_decoded_yet_are_unsupported() {
 #[test]
 fn each_decoder_at_the_output_caps_and_one_past() {
     let run_length: Vec<u8> = [&b"\x02abc"[..], &[0x81, b'x'], &[128]].concat();
-    let cases: [(&str, &[u8], usize); 3] = [
+    let cases: [(&str, &[u8], usize); 4] = [
         ("ASCIIHexDecode", b"41 42 43 4>", 4),
         ("ASCII85Decode", b"z5sdq,70~>", 9),
         ("RunLengthDecode", &run_length, 131),
+        ("LZWDecode", crate::tests_lzw::ISO_EXAMPLE, 10),
     ];
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
     let document = FilterError::LimitExceeded("decoded bytes per document");

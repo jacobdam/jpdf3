@@ -29,7 +29,7 @@ pub(crate) struct Count {
 }
 
 impl Count {
-    fn add(&mut self, k: usize) -> Result<(), FilterError> {
+    pub(crate) fn add(&mut self, k: usize) -> Result<(), FilterError> {
         match self.n.checked_add(k).filter(|n| *n <= self.cap) {
             Some(n) => {
                 self.n = n;
@@ -86,7 +86,7 @@ fn is_white(b: u8) -> bool {
 /// ASCIIHexDecode (§7.4.2): pairs of hexadecimal digits (either case), white space ignored,
 /// `>` ends the data (what follows it is not read). An odd final digit is followed by an
 /// implied 0. Any other byte, or no `>`, is `Malformed`.
-pub(crate) fn ascii_hex(input: &[u8], sink: &mut impl Sink) -> Result<(), FilterError> {
+pub(crate) fn ascii_hex(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
     let mut high: Option<u8> = None;
     for (at, &b) in input.iter().enumerate() {
         let digit = match b {
@@ -116,7 +116,7 @@ pub(crate) fn ascii_hex(input: &[u8], sink: &mut impl Sink) -> Result<(), Filter
 /// group of n characters (2 to 4) is padded with `u` and gives n − 1 bytes. `Malformed`: any
 /// other byte, `z` inside a group, a group (or padded final group) above 2³² − 1, a final group
 /// of one character, `~` not followed at once by `>`, or no `~>`.
-pub(crate) fn ascii85(input: &[u8], sink: &mut impl Sink) -> Result<(), FilterError> {
+pub(crate) fn ascii85(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
     let mut group = [0u8; 5];
     let mut n = 0usize;
     let mut bytes = input.iter().enumerate();
@@ -173,7 +173,7 @@ fn group_value(group: &[u8; 5], at: usize) -> Result<[u8; 4], FilterError> {
 /// literally, for L in 129 to 255 the next byte 257 − L times; L = 128 ends the data (what
 /// follows it is not read). A run cut short by the end of the input, or no 128, is
 /// `Malformed`.
-pub(crate) fn run_length(input: &[u8], sink: &mut impl Sink) -> Result<(), FilterError> {
+pub(crate) fn run_length(input: &[u8], sink: &mut dyn Sink) -> Result<(), FilterError> {
     let mut at = 0usize;
     while let Some(&len) = input.get(at) {
         let body = at.saturating_add(1);
