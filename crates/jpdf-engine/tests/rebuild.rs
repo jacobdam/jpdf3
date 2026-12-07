@@ -623,3 +623,23 @@ fn stream_data_holds_no_trailer() {
         assert_eq!(&open(name, &file), expected, "{name}");
     }
 }
+
+/// A `trailer` that is the failing token of an unfinished object is still read (S4.1): its
+/// `/Encrypt` refuses the file, and in the unencrypted control its `/Root` (catalog 5, one
+/// page) decides over the last catalog in file order (catalog 1, two pages). qpdf and pdfinfo
+/// read the first file as 2 unencrypted pages, mutool as 1; all three fail on the control.
+#[test]
+fn a_trailer_after_a_failed_object_is_read() {
+    let text = HEADER.to_owned() + &obj(5, "<< /Type /Catalog /Pages 6 0 R >>") + &pages(6, &[3]);
+    let text = text + &body(2) + "9 0 obj\n[\n";
+    let enc = text.clone() + "trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n";
+    assert_eq!(
+        open("trailer-after-failed-array", &enc),
+        Err(EngineError::Unsupported("encrypted documents"))
+    );
+    let plain = text + "trailer\n<< /Root 5 0 R >>\n";
+    assert_eq!(
+        open("root-after-failed-array", &plain),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+}

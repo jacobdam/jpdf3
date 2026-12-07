@@ -270,7 +270,17 @@ fn a_missed_length_charges_its_check() {
     let unusable = charged(&file("-1"));
     assert_eq!(charged(&file("02")), unusable + 2 + 9);
     assert_eq!(charged(&file("04")), unusable + 9);
-    for data in [file("02"), file("04"), file("-1")] {
+    // A length that holds (S4.3): `ab` then 2 spaces and `endstream` charges those 2 and the 9
+    // matched, where the unusable length's search charges `ab`, the spaces and the 9: 2 less.
+    let held = |length: &str| {
+        let mut data = ROOT.to_vec();
+        data.extend(
+            format!("9 0 obj << /Length {length} >> stream\nab  endstream endobj\n").as_bytes(),
+        );
+        data
+    };
+    assert_eq!(charged(&held("02")) + 2, charged(&held("-1")));
+    for data in [file("02"), file("04"), file("-1"), held("02")] {
         let used = charged(&data);
         let with = |slack| {
             let limits = Limits {

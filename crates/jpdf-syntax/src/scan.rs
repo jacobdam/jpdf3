@@ -179,11 +179,11 @@ impl Cursor {
 
     /// After a value or trailer that failed with the lexer at `pos`, its look-aheads having
     /// reached `reach`; the keyword that started it ended at `keyword_end`. The search resumes
-    /// up to 3 bytes before `pos`, so an `obj` that was the failing token is found as the next
-    /// header.
+    /// up to 7 bytes before `pos`, and `lexed` stays there, so an `obj` or a `trailer` that was
+    /// the failing token is found and read as the next header or trailer (S4.1).
     fn failed(&mut self, keyword_end: usize, pos: usize, reach: usize) {
-        self.lexed = self.lexed.max(reach).max(pos);
-        let back = pos.saturating_sub(OBJ.len());
+        let back = pos.saturating_sub(TRAILER.len());
+        self.lexed = self.lexed.max(reach.min(back));
         self.search = self.search.max(back).max(keyword_end);
         self.floor = self.floor.max(keyword_end);
     }
@@ -564,13 +564,17 @@ mod tests {
                 budget.used(),
             )
         };
-        assert_eq!(
-            run(data.len()),
-            (
-                Err(SyntaxError::LimitExceeded("bytes lexed per document")),
-                data.len() + 1
-            )
-        );
+        // 0, 1 and 10 bytes left after `obj`: the look-back reads one byte more (S4.2).
+        for left in [0, 1, 10] {
+            assert_eq!(
+                run(data.len() + left),
+                (
+                    Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+                    data.len() + left + 1
+                ),
+                "{left}"
+            );
+        }
         let (found, used) = run(usize::MAX / 2);
         assert_eq!(found, Ok(false));
         assert!(used >= data.len() + 100_006, "{used}");

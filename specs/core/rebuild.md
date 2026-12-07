@@ -45,10 +45,12 @@ specs/core/recovery.md.
      `lexed` and `search` to the furthest point its parse's look-aheads reached (the white space
      and comments after it), so a header inside it (in a string, in stream data) or in a comment
      right after it is not found.
-   - One that fails (`Malformed`) with the lexer at `r` moves `lexed` to `r`, `search` to
-     `r − 3` (but never before the failed keyword's end), and `floor` to the failed keyword's end.
-     So an `obj` that was the failing token (`9 0 obj [ 1 0 obj`) starts the next header, and a
-     header nested in an unterminated string, array or dictionary is not lexed a second time:
+   - One that fails (`Malformed`) with the lexer at `r` moves `lexed` and `search` to `r − 7`
+     (but `search` never before the failed keyword's end; `lexed` to the end of a look-ahead's
+     run when that is earlier), and `floor` to the failed keyword's end. So an `obj` or a
+     `trailer` that was the failing token (`9 0 obj [ 1 0 obj`; `9 0 obj [ trailer << … >>`,
+     S4.1, test `a_trailer_after_a_failed_object_is_read`) starts the next header or is read
+     as a trailer, and a header nested in an unterminated string, array or dictionary is not lexed a second time:
      everything up to where the parse stopped is lost, objects after it are found.
    - A `trailer` before `lexed` is skipped.
 4. **Definitions.** Every header found is a definition of its number, recorded with the offset of
@@ -128,8 +130,8 @@ No new `Limits` field (ADR 0021 point 4).
 - **Work bound.** The scan charges at most 9 bytes per byte of the file: at most 8 from the
   sum of what each step below can charge a byte, and under 1 more from the stream length
   checks, which can land on bytes already at their other maximums (R3.3): one search at most once, the keyword search or a stream's search for
-  its `endstream` (the search resumes after the stream; the at most 3 bytes `search` steps
-  back after a failure are the `obj` searched again, counted with the header); the one search
+  its `endstream` (the search resumes after the stream; the at most 7 bytes `search` steps
+  back after a failure were lexed in the failed value, never searched before); the one search
   of a stream with no `endstream` at most once more (only the first such stream searches); the
   look-back at most twice (it stops at the first byte that is not white space or a digit, at
   the latest at the previous keyword the search found, so the regions two headers look back
