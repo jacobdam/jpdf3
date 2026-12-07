@@ -7,10 +7,11 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use jpdf_backends::MinizFlate;
 use jpdf_filters::{DecodeBudget, FilterError, chain, decode};
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 use jpdf_syntax::{Dict, Object};
-use jpdf_traits::Limits;
+use jpdf_traits::{CompressionLevel, Deflate, FlateFormat, Limits};
 
 /// Soft cap `room`, nothing counted.
 struct Room(AtomicUsize);
@@ -28,7 +29,8 @@ impl Gauge for Room {
 static GAUGE: Room = Room(AtomicUsize::new(usize::MAX));
 
 /// `4142>` gives two bytes, one buffer of exactly two: a soft cap of two bytes decodes it, one
-/// byte is the memory limit, after the document budget was charged.
+/// byte is the memory limit, after the document budget was charged. FlateDecode's buffer, the
+/// backend's, is held to the same meter.
 #[test]
 fn the_process_gauge_bounds_the_public_api() {
     jpdf_mem::install(&GAUGE).expect("the only install in this process");
@@ -47,8 +49,40 @@ fn the_process_gauge_bounds_the_public_api() {
     ] {
         GAUGE.0.store(room, SeqCst);
         let mut budget = DecodeBudget::new(&l);
-        let got = decode(&c, b"4142>", &l, &mut budget).map(|o| o.data.into_owned());
+        let got = decode(&c, b"4142>", &l, &mut budget, &MinizFlate).map(|o| o.data.into_owned());
         assert_eq!(got, want, "room {room}");
         assert_eq!(budget.remaining(), 998, "room {room}");
+    }
+    // FlateDecode: the miniz adapter's buffer is charged to the same meter. At a per-stream cap
+    // of 2 its buffer is exactly 2 bytes, so a soft cap of 2 decodes `AB`; at 1 the adapter's
+    // refusal is the memory limit, with nothing charged to the budget (the length is charged
+    // only after the backend returns).
+    GAUGE.0.store(usize::MAX, SeqCst);
+    let zlib = MinizFlate
+        .deflate(
+            b"AB",
+            FlateFormat::Zlib,
+            CompressionLevel::Default,
+            &Limits::default().decode_limits(u64::MAX),
+        )
+        .expect("deflate with no soft cap");
+    let d = Dict(vec![(
+        b"Filter".to_vec(),
+        Object::Name(b"FlateDecode".to_vec()),
+    )]);
+    let c = chain(&d).expect("a valid chain");
+    let l = Limits {
+        max_decoded_bytes_per_stream: 2,
+        ..l
+    };
+    for (room, want, left) in [
+        (2, Ok(b"AB".to_vec()), 998),
+        (1, Err(FilterError::LimitExceeded("memory")), 1000),
+    ] {
+        GAUGE.0.store(room, SeqCst);
+        let mut budget = DecodeBudget::new(&l);
+        let got = decode(&c, &zlib, &l, &mut budget, &MinizFlate).map(|o| o.data.into_owned());
+        assert_eq!(got, want, "flate, room {room}");
+        assert_eq!(budget.remaining(), left, "flate, room {room}");
     }
 }
