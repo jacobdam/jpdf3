@@ -303,6 +303,16 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// More members sampled than a manifest holds fail the build before any member is read.
+fn check_sampled(sampled: usize) -> Result<(), String> {
+    if sampled > MAX_ROWS {
+        return Err(format!(
+            "{sampled} members sampled, more than a manifest holds ({MAX_ROWS})"
+        ));
+    }
+    Ok(())
+}
+
 /// Runs `f` over `items` on `jobs` threads, results in item order; after the first error
 /// the remaining items are not started and the first error (in item order) is returned.
 fn par_map<T: Sync, R: Send>(
@@ -388,11 +398,7 @@ pub fn sample(
         .iter()
         .map(|p| p.members.len())
         .fold(0, usize::saturating_add);
-    if sampled > MAX_ROWS {
-        return Err(Error::Build(format!(
-            "{sampled} members sampled, more than a manifest holds ({MAX_ROWS})"
-        )));
-    }
+    check_sampled(sampled).map_err(Error::Build)?;
     let work: Vec<(usize, &CdEntry)> = planned
         .iter()
         .enumerate()

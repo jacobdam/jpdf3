@@ -432,17 +432,21 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   read, the exact requests, the rows with their fragments, the header counts, the pins taken and
   a second run against them, the repeated file dropped by the merge); each pin failure (a longer
   length, another central directory, a missing pin, a pin not sampled) and matching pins in
-  another order; a member changed behind its pins (a stored one, and a deflated one that still
-  inflates) failing the CRC-32 check; CRC-32 check values; `csize` exactly 16 MiB + 64 KiB (a
+  another order; four comment bytes moved into a local extra field (same length and directory
+  entries) failing the pin; a host answering a member read with another range of the same
+  length failing the CRC-32 check; a member changed behind its pins (a stored one, and a
+  deflated one that still inflates) failing the CRC-32 check; 200 000 sampled members accepted
+  and 200 001 refused; the manifest caps at the limit and one past it (`render`); CRC-32 check values; `csize` exactly 16 MiB + 64 KiB (a
   2-byte file padded with empty stored blocks) sampled and read; a central directory outside
   the tail (a 65 535-byte comment) read by range; a deflate stream that never ends, a missing
   archive and a non-zip naming the archive and member;
-  `par_map` order and its stop after an error; the pins file round trip and each bad row (two
+  `par_map` order and its stop after an error, with one worker and with four; the pins file round trip and each bad row (two
   or four columns, a leading zero, 0, an uppercase or short blob id, a URL twice); the archive
   URLs (both layouts, the folder boundary at 999/1000, the last archives 990 and 7920, 100 of
   each) and the member names each set accepts and refuses;
 - `HEAD` and ranged reads with the curl stand-in: the length from `Content-Length` (two or none
-  refused), `--head` without `--max-filesize`, a range's argv, a short body, a server ignoring
+  refused; headers of exactly 64 KiB read, one byte more refused); the pins file of exactly
+  1 MiB read and one byte more refused; `--head` without `--max-filesize`, a range's argv, a short body, a server ignoring
   the range cut at `len + 1` bytes, three attempts on a curl failure, a zero-length or
   overflowing range refused;
 - the committed `regress.tsv` parses, every row's URL belongs to a pinned source or a pinned

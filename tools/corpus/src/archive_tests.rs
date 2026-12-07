@@ -491,6 +491,16 @@ fn errors_name_the_archive_and_member() {
 }
 
 #[test]
+fn sampled_members_are_bounded_by_the_manifest_rows() {
+    assert_eq!(check_sampled(MAX_ROWS), Ok(()));
+    let e = check_sampled(add(MAX_ROWS, 1)).unwrap_err();
+    assert_eq!(
+        e,
+        "200001 members sampled, more than a manifest holds (200000)"
+    );
+}
+
+#[test]
 fn par_map_keeps_order_and_stops_after_an_error() {
     let items: Vec<u32> = (0..50).collect();
     let doubled: Vec<u32> = items.iter().map(|i| i.checked_mul(2).unwrap()).collect();
