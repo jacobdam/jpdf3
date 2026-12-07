@@ -54,6 +54,21 @@ pub(crate) fn read_body(
     data: &[u8],
     length: impl FnOnce() -> Result<Length, SyntaxError>,
 ) -> Result<Range<usize>, SyntaxError> {
+    read_body_within(lexer, data, length, None)
+}
+
+/// [`read_body`] with at most `gap` bytes of white space between the data a usable `/Length`
+/// spans and `endstream` (step 2), for the rebuild scan (specs/core/rebuild.md item 4): its
+/// check at the length's end then reads at most `gap` + 9 bytes, all charged, also when
+/// `endstream` is not there, so the checks of all streams together are linear in the file.
+/// More white space than `gap` falls to step 3's search. `None`: any white space, as
+/// `read_body`.
+pub(crate) fn read_body_within(
+    lexer: &mut Lexer<'_, '_>,
+    data: &[u8],
+    length: impl FnOnce() -> Result<Length, SyntaxError>,
+    gap: Option<usize>,
+) -> Result<Range<usize>, SyntaxError> {
     if !lexer.skip_stream_eol()? {
         return Err(malformed("no end-of-line marker after stream", lexer.pos()));
     }
@@ -66,9 +81,17 @@ pub(crate) fn read_body(
             .filter(|end| *end <= data.len())
     {
         lexer.seek(end);
-        lexer.skip_whitespace()?;
+        match gap {
+            None => lexer.skip_whitespace()?,
+            Some(gap) => lexer.skip_whitespace_at_most(gap)?,
+        }
         if lexer.eat_literal(ENDSTREAM)? {
             return Ok(start..end);
+        }
+        if gap.is_some() {
+            // `eat_literal` charges nothing when the bytes differ; the scan charges what it
+            // compared.
+            lexer.charge_read(ENDSTREAM.len())?;
         }
         lexer.seek(start);
     }

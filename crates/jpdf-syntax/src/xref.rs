@@ -317,13 +317,7 @@ fn read_chain(
         // duplicate `/Root` key in the newest trailer, whatever its values, disqualifies the
         // null (a refusal on the safe side); separately, the trailer lookup (`fill_from`)
         // keeps the first `/Root` entry whose value is a reference, newest trailer first.
-        let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
-            let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
-            matches!(
-                (roots.next(), roots.next()),
-                (Some((_, Object::Ref(_))), None)
-            )
-        });
+        let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| one_root_ref(&section_trailer));
         // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
         // looked at, and only their entries and `/ID` are read.
         let mut selects_here = false;
@@ -656,6 +650,17 @@ impl<'a> XrefDocument<'a> {
         }
         Ok(())
     }
+}
+
+/// The trailer `d` has exactly one `/Root` key and its value is a reference: ADR 0022 point
+/// 5's condition for a lone `/Encrypt null` to decide, read the same way by the chain read and
+/// the rebuild scan (specs/core/rebuild.md item 5; R2.4).
+pub(crate) fn one_root_ref(d: &Dict) -> bool {
+    let mut roots = d.0.iter().filter(|(k, _)| k == b"Root");
+    matches!(
+        (roots.next(), roots.next()),
+        (Some((_, Object::Ref(_))), None)
+    )
 }
 
 /// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their

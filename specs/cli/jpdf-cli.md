@@ -147,7 +147,10 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
   integer`, as is `/Prev null /Prev null`: a bad section, which since #577 starts the rebuild
-  (exit 0 when it repairs the file, else exit 2 with that error; specs/core/rebuild.md). An update's lone `/Encrypt null` in the newest
+  (exit 0 when it repairs the file; exit 3 when the scan finds an `/Encrypt` value it refuses,
+  as an older trailer's `/Encrypt 9 0 R` behind such a `/Prev` makes it; else exit 2 with the
+  rebuild's or the page walk's error, the chain read's own when no root is found;
+  specs/core/rebuild.md). An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. A middle update's lone null, under newer trailers without

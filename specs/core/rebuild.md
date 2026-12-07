@@ -56,9 +56,14 @@ specs/core/recovery.md.
    to parse is still the definition (a resolve of it is then that object's `Malformed`), as
    qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (they fail on `failed-later-definition`).
    A dictionary followed by `stream` has its body stepped over by #571's rule
-   (specs/core/streams.md) with its `/Length` read as unusable: the data runs to the first
-   `endstream` after it. A direct `/Length` is not probed, since probing it at a later offset can
-   look over the same bytes once per stream (S1.3); an indirect one can't be read yet. A stream with no
+   (specs/core/streams.md), with one bound: a direct `/Length` is trusted when the data it
+   spans ends inside the file and is followed, after at most 4 bytes of white space, by
+   `endstream` (`stream::read_body_within`); the check reads at most 13 bytes, all charged, so
+   checking every stream stays linear even when many lengths point into one long run (S1.3).
+   With more white space, or a length that is indirect (it can't be resolved before the table
+   exists), not an integer, negative or not followed by `endstream`, the data runs to the
+   first `endstream` after it. So stream data that holds `endstream` and a forged trailer is
+   skipped when its direct length spans it (S2.1). A stream with no
    `endstream` after it is a failed value, and since no later stream can end either, every later
    stream fails at once, without searching again.
 5. **Trailer and root** (ADR 0021 point 4). Each `trailer` dictionary that parses gives its
@@ -78,7 +83,7 @@ specs/core/recovery.md.
    dictionaries that parse and the dictionaries of streams with `/Type /XRef` (read before the
    stream's body), newest last in file order. When the newest trailer with an `/Encrypt` key
    holds it once with a `null` value and the newest trailer has exactly one `/Root` key, whose
-   value is a reference, the document is unencrypted and older `/Encrypt` values are not read
+   value is a reference (the chain read's test, `xref::one_root_ref`), the document is unencrypted and older `/Encrypt` values are not read
    (noted as `Tolerance::EncryptNullOverOlder` when one exists). Otherwise a null is no entry,
    and any non-null `/Encrypt` value, or the key twice, in any trailer makes the document
    `Unsupported("encrypted documents")`. Cross-reference streams and object streams are otherwise read as plain objects (#578).
@@ -111,31 +116,45 @@ No new `Limits` field (ADR 0021 point 4).
   charged it opens, one less is `LimitExceeded("bytes lexed per document")`). The byte before a
   header's number and before `trailer` is charged when read (test
   `the_reads_before_a_keyword_are_charged`: one leading byte adds 3 and 2, with the same
-  boundary). The chain read's charges and objects are kept (test
-  `the_rebuild_keeps_the_chain_reads_charges`: a `/Prev` loop that read its section charges at
-  least its trailer dictionary more than the same bytes with an unreachable `startxref`, a budget
-  only the latter fits refuses it, and it needs 3 more objects).
-- **Work bound.** The scan charges at most 4 bytes per byte of the file: a byte between objects
-  is searched once (twice for the at most 3 bytes `search` steps back after a failure), and when
-  it is part of a header it is looked back over once and lexed once more (the look-back stops at
-  the first byte that is not white space or a digit, at the latest at the previous keyword the
-  search found, so the regions two headers look back over never overlap); a comment's line is
-  searched once; a byte inside a value
-  is lexed once (the reference and `stream` look-aheads after a value step over a white-space
-  and comment run, and the search resumes after it, so only the short tokens they rewind over,
-  bounded by the lexer's look-ahead caps, are lexed again); a stream with no `endstream` charges the rest of the file once, and
-  only the first such stream searches; a stream's `/Length` is never probed, so its data is
-  searched once. Test `the_scan_is_linear_on_hostile_shapes`: fifteen units (fake headers
+  boundary). The look-back reads at most the bytes the budget has left plus one, so it stops
+  at the budget, not after a long run (S2.2; test `scan::tests::the_look_back_stops_at_the_budget`:
+  a 100 000-byte run at 0, 1 and 10 bytes left reads 1, 2 and 11 bytes). The chain read's
+  charges and objects are kept (test `the_rebuild_keeps_the_chain_reads_charges`: a `/Prev`
+  loop that read its section charges exactly that section's 63 bytes from `xref` to `>>` more
+  than the same bytes with an unreachable `startxref`, each file opens at its charge and fails
+  one byte under, and it needs exactly 3 more objects; S2.5).
+- **Work bound.** The scan charges at most 8 bytes per byte of the file, the sum of what each
+  step can charge a byte: one search at most once, the keyword search or a stream's search for
+  its `endstream` (the search resumes after the stream; the at most 3 bytes `search` steps
+  back after a failure are the `obj` searched again, counted with the header); the one search
+  of a stream with no `endstream` at most once more (only the first such stream searches); the
+  look-back at most twice (it stops at the first byte that is not white space or a digit, at
+  the latest at the previous keyword the search found, so the regions two headers look back
+  over never overlap, and each run's stop byte is read again by the next run); lexing at most
+  4 times: once by the value or header that holds it, at most twice more by the reference
+  look-aheads of the at most two integers before it (`N G R` reads two tokens past an
+  integer), and once more as a header's bytes after the value they were in failed (S2.3:
+  `9 0 obj [` charges 4.4 bytes per byte after a stream with no `endstream`, past the 4 this
+  spec stated before); and a stream's length check at most 13 bytes (up to 4 of white space and the
+  9 compared with `endstream`, charged also when they differ) for an object of at least 27 bytes
+  (`0 0 obj<</Length 0>>stream` and its end-of-line marker), under 1 per byte. A
+  comment's line is searched once; white space and comments a look-ahead steps over are not
+  searched again. Test `the_scan_is_linear_on_hostile_shapes`: fifteen units (fake headers
   nested in unterminated strings, arrays and dictionaries, bare `obj` and `trailer`, a stream
   with no `endstream`, values ending before a fake header, a closed string, a header padded with
   64-byte white-space runs, two values followed by a comment to the end of the file's one line,
   a fake header in a comment, and names spelling `trailer`, `obj` and a header's number) at
-  500, 1000 and 1500 repeats add the same charge per 500, and stay under 4 × their length; so
-  does a stream with no `endstream` followed by padded headers. Test `stream_lengths_add_no_work`:
-  streams whose direct `/Length` points past one white-space run stay under the bound as the
-  stream count and the run grow together. The root choice after the scan sorts the table
-  (`O(n log n)` for `n` headers, at most `max_xref_entries`) and looks each candidate up by binary
-  search; it lexes nothing, so it is outside the byte budget, and bounded by the entry limit. With the chain read and the walk also drawing from the budget
+  500, 1000 and 1500 repeats add the same charge per 500, and stay under 8 × their length; so
+  do four mixes after a stream with no `endstream`: padded headers, failed arrays, references
+  and integer runs. Test `stream_lengths_add_no_work`: streams whose direct `/Length` points
+  into one white-space run stay under the bound, and add the same charge each time the stream
+  count and the run grow together. The root choice after the scan lexes nothing, so it is
+  outside the byte budget: it sorts the table (`O(n log n)` for `n` headers, at most
+  `max_xref_entries`, the chain read's own sort), looks each kept trailer `/Root` (at most
+  `max_xref_sections`) up by binary search, and for the fallbacks sorts the kept offsets once
+  and merges them with the candidates in one pass (S2.4; test
+  `scan::tests::the_fallbacks_take_one_merge`: 5000 replaced candidates take at most one step
+  each). With the chain read and the walk also drawing from the budget
   (`lex_budget_factor` 4 by default), such a shape can end at `LimitExceeded`: a wrongly
   rejected file, never a hang.
 - **Entries.** Every header recorded counts against `max_xref_entries`, including a later
@@ -151,8 +170,10 @@ No new `Limits` field (ADR 0021 point 4).
   at 2; test `a_trailer_without_root_takes_a_slot`: a newer trailer without `/Root` drops it at
   1).
 - **Memory.** The table, the root-candidate marks (one per dictionary with `/Type /Catalog` or
-  `/Pages`, at most one per definition) and the ring grow through `jpdf-mem` (`mem::push`); the
-  sort's scratch buffer is admitted as the chain read's is (specs/core/syntax-memory.md item 4).
+  `/Pages`, at most one per definition), the ring and the fallbacks' kept offsets (one `u32`
+  per kept entry, reserved once) grow through `jpdf-mem` (`mem::push`, `mem::with_capacity`);
+  the table sort's scratch buffer is admitted as the chain read's is
+  (specs/core/syntax-memory.md item 4), and the offsets' sort is in place.
   One parsed object is alive at a time: each is dropped once its kind is read.
 
 ## Security
@@ -162,12 +183,16 @@ No new `Limits` field (ADR 0021 point 4).
   picks between definitions of one number only by file order; nothing else chooses.
 - **Encryption.** A rebuilt document is never decrypted: any non-null `/Encrypt` the scan finds
   refuses it, unless item 5's newest lone null decides first, as it does for the chain read.
-  qpdf and mutool read the four `the_scan_refuses_encrypt` files as unencrypted; the refusal
+  qpdf and mutool read the five `the_scan_refuses_encrypt` files as 1 page; the refusal
   is on the safe side until #568's design says which `/Encrypt` a rebuilt document uses. A
   cross-reference stream's `/Encrypt` is read before its body, so a stream cut before its
   `endstream` is refused too. Not refused: a `trailer` dictionary that fails to parse (a file
   cut inside it) is stepped over even when it held `/Encrypt`, so such a file opens as plain,
-  as qpdf and mutool read it (pdfinfo reads it as encrypted; R1.3).
+  as qpdf and mutool read it (pdfinfo reads it as encrypted; R1.3). Also not refused: a trailer
+  with a lone `/Encrypt null` in stream data whose length can't be trusted (indirect, wrong, or
+  more than 4 bytes of white space before `endstream`), which, read as the newest trailer,
+  decides over an older value (`stream_data_holds_no_trailer`'s near misses; the three engines
+  read those files as unencrypted too, and mutool never reads the forged trailer).
 - **Arithmetic.** Positions use `saturating_*` and `checked_*`; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
   values is formed.
@@ -182,9 +207,13 @@ No new `Limits` field (ADR 0021 point 4).
   with another `/Type` (not); `/Encrypt` in a trailer or an `/XRef` stream (refused) against
   `/Encrypt null` and a non-`/XRef` stream with `/Encrypt` (opened); a newer lone null with one
   `/Root` over an older value (opened) against no `/Root`, two `/Root`, the null twice and a newer
-  value (refused); a header or `trailer` in a comment or after `/` (not found) against the same
-  right after the comment's line or a name (found); 33 white-space bytes in either place of a
-  header and a 10-digit number (found) against 11 digits (not); a file with no root anywhere
+  value, a `/Root` that is not a reference, and a newer `/XRef` stream without `/Root` (refused);
+  a newest `/XRef` stream's lone null (opened); a forged trailer in stream data whose direct
+  length ends at `endstream` after 0 or 4 bytes of white space (skipped) against 5 bytes, a
+  wrong length and an indirect one (read); a header or `trailer` in a comment or after `/`
+  (not found) against the same right after the comment's line or a name (found); 33
+  white-space bytes in either place of a header and a 10-digit number or generation (found)
+  against 11 digits (not); a file with no root anywhere
   or a dangling `/Root` (the chain read's error) against the same file with a catalog.
 - **Not seen by these tests:** allocation sizes beyond `jpdf-mem`'s accounting, and the time a
   500 MiB scan takes (ADR 0021 task 2 adds the rebuild cases to `cargo xtask limits`).
@@ -204,14 +233,16 @@ task 2 (`cargo xtask limits`) and the `wide` run (#583).
 - `crates/jpdf-engine/tests/rebuild.rs`: each cause of item 1's table; ADR 0021 rows 1, 2, 8 and
   9 (last definition wins, newest trailer, the catalog fallback); the three root rules and their
   near misses; files with no root; headers in strings, in stream data and after a failed object;
-  a failed later definition; the encryption refusals, the newer lone null and their near
-  misses; comments and names; the look-back's white-space and digit bounds; a readable table
+  a failed later definition; the encryption refusals, the newer lone null (`/XRef` streams
+  included) and their near misses; a forged trailer in stream data and the length check's
+  bounds; comments and names; the look-back's white-space and digit bounds; a readable table
   over a later unlisted definition, and the scan's view once only the chain is damaged; the
   entry and trailer caps at the limit and one past, and a trailer without `/Root` in the ring. Each asserts the whole `Recovery`, and each fixture's
   qpdf, mutool and pdfinfo readings are in its comment (`JPDF_REBUILD_DUMP=<dir>` writes them).
 - `crates/jpdf-syntax/src/scan_tests.rs`: the work bound (with growing stream lengths), the
   budget boundary, the charged reads before keywords, the chain read's charges and objects
-  kept, the object count.
+  kept, the object count. `scan.rs`'s own tests: the look-back at the budget, the fallbacks'
+  merge.
 - Changed (each says why in its comment): `open.rs` `prev_loop_starts_the_rebuild`,
   `startxref_at_a_non_xref_object_starts_the_rebuild`, `null_trailer_values_are_no_entry`,
   `null_values_in_update_trailers`; `jpdf-cli` `a_file_cut_after_its_objects_is_rebuilt` (moved
@@ -219,5 +250,6 @@ task 2 (`cargo xtask limits`) and the `wide` run (#583).
   `xref.rs`, `boundary_tests.rs` and `encrypted_tests.rs` now call the chain read alone
   (`chain_only`), since a `Malformed` answer now starts the rebuild, and where it matters also
   assert what the full read now answers (`newest_trailer_with_encrypt_decides`: the full read of
-  a loop behind a newer lone null now returns the chain read's error, since the scan applies the
-  null too and the file has no object 1).
+  a chain whose older trailer's `/Prev` is the string `(x)`, behind a newer lone null, now
+  returns the chain read's `/Prev is not an integer`, since the scan applies the null too and
+  the file has no object 1; S2.9).

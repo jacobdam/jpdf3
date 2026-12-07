@@ -47,10 +47,13 @@ const UNITS: [&[u8]; 15] = [
     b"/9 0 obj ",
 ];
 
+/// The bound specs/core/rebuild.md (Limits, Work bound) states: bytes charged per byte of the
+/// file, beyond the root's own.
+const BOUND: usize = 8;
+
 /// ADR 0021 point 4: the scan's work is linear in the file's size. Each unit repeated n, 2n and
 /// 3n times adds exactly the same charge per n (no term grows with the count), and the whole
-/// charge stays within the bound specs/core/rebuild.md item 6 states: 4 bytes per byte of the
-/// file, plus the root's own bytes.
+/// charge stays within [`BOUND`] bytes per byte of the file, plus the root's own bytes.
 #[test]
 fn the_scan_is_linear_on_hostile_shapes() {
     let root = charged(ROOT);
@@ -62,16 +65,32 @@ fn the_scan_is_linear_on_hostile_shapes() {
         let name = String::from_utf8_lossy(unit);
         assert_eq!(c[1] - c[0], c[2] - c[1], "{name}");
         let len = hostile(unit, 1500).len();
-        assert!(c[2] <= 4 * (len - ROOT.len()) + root, "{name}: {}", c[2]);
+        assert!(
+            c[2] <= BOUND * (len - ROOT.len()) + root,
+            "{name}: {}",
+            c[2]
+        );
     }
-    // The worst mix: a stream with no `endstream` (its search charges the rest of the file once),
-    // then padded headers, each searched, looked back over and lexed.
-    let mut mix = ROOT.to_vec();
-    mix.extend(b"9 0 obj << >> stream\n");
-    let tail = hostile(UNITS[9], 300);
-    mix.extend(&tail[ROOT.len()..]);
-    let c = charged(&mix);
-    assert!(c <= 4 * (mix.len() - ROOT.len()) + root, "mix: {c}");
+    // Mixes after a stream with no `endstream` (its search charges the rest of the file once):
+    // padded headers, each searched, looked back over and lexed; failed arrays whose header
+    // bytes are lexed in the failed value, looked back over and lexed again (S2.3: 4.4 bytes
+    // per byte, past the 4 the spec stated before); integers whose reference look-aheads read
+    // the tokens after them again.
+    for (unit, n) in [
+        (UNITS[9], 300),
+        (&b"9 0 obj [\n"[..], 2000),
+        (&b"9 0 obj [1 2 R\n"[..], 2000),
+        (&b"9 0 obj [1 2 3 4 5 6 7\n"[..], 2000),
+    ] {
+        let mut mix = ROOT.to_vec();
+        mix.extend(b"9 0 obj << >> stream\n");
+        for _ in 0..n {
+            mix.extend(unit);
+        }
+        let c = charged(&mix);
+        let name = String::from_utf8_lossy(unit);
+        assert!(c <= BOUND * (mix.len() - ROOT.len()) + root, "{name}: {c}");
+    }
 }
 
 /// Every `Ok` comes after a budget check of every byte charged (ADR 0021 point 4): a budget of
@@ -125,9 +144,11 @@ fn the_scan_counts_every_object_it_builds() {
 /// A chain that reads a section and then fails (a `/Prev` loop) keeps its charges and its
 /// objects when the rebuild starts (S1.10). The control replaces only the `startxref` offset
 /// with one past the end (same width), so the scan sees the same bytes and the chain reads no
-/// section: the loop file charges at least its trailer dictionary's bytes more, and builds the trailer's
-/// three objects (the dictionary and two integers) more. A budget that only the control's
-/// charge fits refuses the loop file.
+/// section: the loop file charges exactly the section's bytes more, from `xref` to its
+/// dictionary's `>>` (the chain read lexes them once; the newline after them, 1 of the
+/// section's 64 bytes, is the scan's in both files), and builds the trailer's three objects
+/// (the dictionary and two integers) more. Each file opens at exactly its charge and fails one
+/// byte under it (S2.5), and at exactly its least object limit and fails one under.
 #[test]
 fn the_rebuild_keeps_the_chain_reads_charges() {
     let at = ROOT.len();
@@ -148,27 +169,29 @@ fn the_rebuild_keeps_the_chain_reads_charges() {
     assert_eq!(cause, Some(RebuildCause::PrevLoop));
     let (control_used, cause) = parse(&control, &Limits::default()).expect("rebuilt");
     assert_eq!(cause, Some(RebuildCause::NoSectionAtOffset));
-    assert!(
-        looped_used >= control_used + dict.len(),
-        "{looped_used} {control_used}"
-    );
-    let limits = Limits {
+    assert_eq!(section.trim_end().len(), 63);
+    assert_eq!(looped_used, control_used + section.trim_end().len());
+    let at_most = |slack| Limits {
         lex_budget_factor: 0,
-        lex_budget_slack: control_used,
+        lex_budget_slack: slack,
         ..Limits::default()
     };
-    assert!(parse(&control, &limits).is_ok());
-    assert_eq!(
-        parse(&looped, &limits),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
-    );
+    for (data, used) in [(&looped, looped_used), (&control, control_used)] {
+        assert!(parse(data, &at_most(used)).is_ok(), "{used}");
+        assert_eq!(
+            parse(data, &at_most(used - 1)),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        );
+    }
+    // `least_objects` checks one under each.
     assert_eq!(least_objects(&looped), least_objects(&control) + 3);
 }
 
 /// The byte read before a header's number and before `trailer` is charged (S1.1): a header
-/// or trailer one byte into the file charges 3 bytes more than at its first byte (the byte
-/// searched, the byte the look-back stops at, the byte before), and the budget check falls
-/// between the last of those and one past it.
+/// one byte into the file charges 3 bytes more than at its first byte (the leading byte is
+/// searched once, and read twice by the look-back: once where the number's digits stop, once
+/// as the byte before the number; R2.5), and the budget check falls between the last of
+/// those and one past it.
 #[test]
 fn the_reads_before_a_keyword_are_charged() {
     let at_start = b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
@@ -201,9 +224,10 @@ fn the_reads_before_a_keyword_are_charged() {
     }
 }
 
-/// The scan never probes a stream's direct `/Length` (S1.3): streams whose `/Length` points
-/// past a long white-space run, each with its own early `endstream`, charge linearly when both
-/// the stream count and the run grow.
+/// A stream's direct `/Length` is checked by reading at most 4 bytes of white space and 9 more
+/// at its end (S1.3, S2.1): streams whose `/Length` points into one long white-space run, each
+/// with its own early `endstream`, stay under the bound when both the stream count and the
+/// run grow, and the charge grows by the same amount each time both double.
 #[test]
 fn stream_lengths_add_no_work() {
     let file = |streams: usize, run: usize| {
@@ -217,12 +241,15 @@ fn stream_lengths_add_no_work() {
         data
     };
     let root = charged(ROOT);
-    for (streams, run) in [(100, 10_000), (200, 20_000), (400, 40_000)] {
+    let mut c = Vec::new();
+    for (streams, run) in [(100, 10_000), (200, 20_000), (300, 30_000)] {
         let data = file(streams, run);
-        let c = charged(&data);
+        let used = charged(&data);
         assert!(
-            c <= 4 * (data.len() - ROOT.len()) + root,
-            "{streams} {run}: {c}"
+            used <= BOUND * (data.len() - ROOT.len()) + root,
+            "{streams} {run}: {used}"
         );
+        c.push(used);
     }
+    assert_eq!(c[1] - c[0], c[2] - c[1]);
 }

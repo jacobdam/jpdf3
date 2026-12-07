@@ -360,6 +360,24 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.check()
     }
 
+    /// Steps over at most `max` bytes of white space (Table 1), each charged: the rebuild's
+    /// check at a direct `/Length`'s end (`stream::read_body_within`).
+    pub(crate) fn skip_whitespace_at_most(&mut self, max: usize) -> Result<(), SyntaxError> {
+        let mut n: usize = 0;
+        while n < max && self.peek().is_some_and(is_whitespace) {
+            self.bump();
+            n = n.saturating_add(1);
+            self.check()?;
+        }
+        self.check()
+    }
+
+    /// The bytes that may still be charged before the budget check fails: the rebuild's
+    /// look-back reads no more than this before it charges (specs/core/rebuild.md).
+    pub(crate) fn budget_left(&self) -> usize {
+        self.budget.remaining()
+    }
+
     /// If the input continues with the bytes `lit` (whatever follows them: `endstreamendobj`
     /// starts with `endstream`), steps over them and returns true; otherwise charges nothing and
     /// returns false. Only the bytes of `lit` are looked at.

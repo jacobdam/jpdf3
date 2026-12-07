@@ -9,7 +9,7 @@ use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::recovery::{Tolerance, Tolerances};
 use crate::stream;
-use crate::xref::{Entry, newest_per_number};
+use crate::xref::{Entry, newest_per_number, one_root_ref};
 
 /// The look-back before `obj` steps over any run of white space, between the generation and
 /// `obj` and between the number and the generation (specs/core/rebuild.md item 2): it stops at
@@ -19,6 +19,10 @@ const MAX_SPACE: usize = usize::MAX;
 /// The longest run of digits the look-back reads for the number and for the generation: an
 /// object number fits in 10 digits (`u32`), a generation in 5, leading zeros allowed up to 10.
 const MAX_DIGITS: usize = 10;
+/// The white space a stream's direct `/Length` may leave before `endstream` for the scan to
+/// trust it (specs/core/rebuild.md item 4): enough for `CR LF` twice, and short, so checking
+/// every stream's length end stays linear in the file (S2.1).
+const MAX_GAP: usize = 4;
 
 const OBJ: &[u8] = b"obj";
 const TRAILER: &[u8] = b"trailer";
@@ -107,11 +111,7 @@ struct Encryption {
 impl Encryption {
     /// Records the trailer dictionary `d`, newer than every one recorded before.
     fn record(&mut self, d: &Dict) {
-        let mut roots = d.0.iter().filter(|(k, _)| k == b"Root");
-        self.newest_root_is_one_ref = matches!(
-            (roots.next(), roots.next()),
-            (Some((_, Object::Ref(_))), None)
-        );
+        self.newest_root_is_one_ref = one_root_ref(d);
         let keys = d.0.iter().filter(|(k, _)| k == b"Encrypt").count();
         if keys == 0 {
             return;
@@ -252,7 +252,7 @@ pub(crate) fn scan(
     // Pushed in file order: reversed, the stable sort keeps the last definition first.
     entries.reverse();
     newest_per_number(&mut entries)?;
-    let Some(root) = choose_root(&entries, &marks, &roots) else {
+    let Some(root) = choose_root(&entries, &marks, &roots)? else {
         return Ok(None);
     };
     let mut key = mem::with_capacity(4)?;
@@ -279,10 +279,9 @@ fn definition(
     cur: &mut Cursor,
 ) -> Result<Option<(u32, u16, usize, Value)>, SyntaxError> {
     let keyword_end = at.saturating_add(OBJ.len());
-    let (start, looked) = header_start(data, at, cur.floor);
-    Parser::new(data, at, limits, budget)
-        .lexer
-        .charge_read(looked)?;
+    let mut charge = Parser::new(data, at, limits, budget);
+    let (start, looked) = header_start(data, at, cur.floor, charge.lexer.budget_left());
+    charge.lexer.charge_read(looked)?;
     let Some(start) = start else {
         return Ok(None);
     };
@@ -323,17 +322,28 @@ fn definition(
 /// white space and digits, each run at least one byte (white space of any length, digits at most
 /// `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
 /// and never before `floor`.
-/// Also returns how many bytes it looked at, which the caller charges.
-fn header_start(data: &[u8], at: usize, floor: usize) -> (Option<usize>, usize) {
-    let mut i = at;
-    let mut looked: usize = 0;
-    // Steps back over at most `max` bytes for which `class` holds; `None` when there are none.
-    let mut run = |i: &mut usize, max: usize, class: fn(u8) -> bool| -> Option<()> {
+/// Also returns how many bytes it looked at, which the caller charges. It looks at no more than
+/// `room` + 1 bytes, `room` being what the lexing budget has left: once it has, the caller's
+/// charge fails, so no byte is read past the budget (S2.2).
+fn header_start(data: &[u8], at: usize, floor: usize, room: usize) -> (Option<usize>, usize) {
+    let most = room.saturating_add(1);
+    let looked = std::cell::Cell::new(0_usize);
+    // Reads the byte before `i`, counting it; `None` once `most` bytes were read (the budget
+    // ran out) or before the file's start.
+    let read = |i: usize| -> Option<u8> {
+        if looked.get() >= most {
+            return None;
+        }
+        let b = data.get(i.checked_sub(1)?).copied()?;
+        looked.set(looked.get().saturating_add(1));
+        Some(b)
+    };
+    // Steps back over at most `max` bytes for which `class` holds; `None` when there are none,
+    // or when the budget ran out.
+    let run = |i: &mut usize, max: usize, class: fn(u8) -> bool| -> Option<()> {
         let mut n = 0;
         while n < max && *i > floor {
-            let b = data.get(i.saturating_sub(1)).copied()?;
-            looked = looked.saturating_add(1);
-            if !class(b) {
+            if !class(read(*i)?) {
                 break;
             }
             *i = i.saturating_sub(1);
@@ -341,26 +351,25 @@ fn header_start(data: &[u8], at: usize, floor: usize) -> (Option<usize>, usize) 
         }
         (n > 0).then_some(())
     };
-    // The byte before the number, when it is read, is charged too (S1.1).
-    let mut before_read = false;
+    let mut i = at;
     let found = (|| {
         run(&mut i, MAX_SPACE, is_whitespace)?;
         run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
         run(&mut i, MAX_SPACE, is_whitespace)?;
         run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
-        let before = i.checked_sub(1).and_then(|b| data.get(b)).copied();
-        before_read = before.is_some();
-        // A `/` before the number makes it part of a name (S1.4).
-        if before.is_some_and(|b| is_regular(b) || b == b'/') {
+        // The byte before the number is read and counted too (S1.1); at the file's start
+        // there is none. A `/` before the number makes it part of a name (S1.4).
+        if i > 0 && read(i).is_none_or(|b| is_regular(b) || b == b'/') {
             return None;
         }
         Some(i)
     })();
-    (found, looked.saturating_add(usize::from(before_read)))
+    (found, looked.get())
 }
 
-/// The value after a header, and a stream's body, which runs to the first `endstream` after
-/// it (#571's rule with an unusable `/Length`, specs/core/rebuild.md item 4).
+/// The value after a header, and a stream's body by #571's rule (specs/core/rebuild.md item 4):
+/// a direct `/Length` is trusted when `endstream` follows the data it spans after at most
+/// `MAX_GAP` bytes of white space; otherwise the data runs to the first `endstream`.
 fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value, SyntaxError> {
     let Object::Dict(dict) = p.parse_object()? else {
         return Ok(Value::Other);
@@ -378,10 +387,17 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
     if cur.no_endstream_from.is_some_and(|from| at >= from) {
         return Err(malformed(stream::NO_ENDSTREAM, at));
     }
-    // The scan doesn't trust `/Length`: probing a direct length at a later offset can look over
-    // the same bytes once per stream (S1.3), so the data runs to the first `endstream`.
-    let length = || Ok(stream::Length::Unusable);
-    match stream::read_body(&mut p.lexer, data, length) {
+    // A direct length only: an indirect one can't be resolved before the table is built. Its
+    // check reads at most `MAX_GAP` + 9 bytes, so it can't look over a long run once per
+    // stream (S1.3), and stream data holding `endstream` and a forged trailer is skipped
+    // when the length spans it (S2.1).
+    let length = || {
+        Ok(match dict.get(b"Length") {
+            Some(Object::Integer(n)) => stream::Length::Value(*n),
+            _ => stream::Length::Unusable,
+        })
+    };
+    match stream::read_body_within(&mut p.lexer, data, length, Some(MAX_GAP)) {
         Ok(_) => {}
         Err(SyntaxError::Malformed { what, .. }) if what == stream::NO_ENDSTREAM => {
             cur.no_endstream_from = Some(at);
@@ -458,14 +474,14 @@ fn mark(d: &Dict, num: u32, generation: u16, offset: u32) -> Option<Mark> {
 /// ADR 0021 point 4: the newest trailer's `/Root` that resolves in the rebuilt table to a
 /// dictionary with `/Type /Catalog` or a `/Pages` entry; else the last such definition in file
 /// order with `/Type /Catalog`; else the last with a `/Pages` entry and no `/Type`. Only a
-/// definition the table kept (the last of its number) counts.
-fn choose_root(entries: &[Entry], marks: &[Mark], roots: &Roots) -> Option<ObjRef> {
-    let kept = |num: u32| {
-        entries
-            .binary_search_by_key(&num, Entry::num)
-            .ok()
-            .and_then(|i| entries.get(i))
-    };
+/// definition the table kept (the last of its number) counts. `entries` is sorted by number,
+/// one per number. The ring's roots (at most `max_xref_sections`) are each looked up by binary
+/// search; the fallbacks take one sort of the kept offsets and one merge (S2.4).
+fn choose_root(
+    entries: &[Entry],
+    marks: &[Mark],
+    roots: &Roots,
+) -> Result<Option<ObjRef>, SyntaxError> {
     // `marks` is in file order, so its offsets increase.
     let mark_at = |offset: u32| {
         marks
@@ -473,33 +489,108 @@ fn choose_root(entries: &[Entry], marks: &[Mark], roots: &Roots) -> Option<ObjRe
             .ok()
             .and_then(|i| marks.get(i))
     };
-    let live = |m: &&Mark| kept(m.num).is_some_and(|e| e.offset() == m.offset);
-    let as_ref = |m: &Mark| ObjRef {
+    let from_trailer = roots.newest_first().find(|r| {
+        entries
+            .binary_search_by_key(&r.num, Entry::num)
+            .ok()
+            .and_then(|i| entries.get(i))
+            .filter(|e| e.generation() == r.generation)
+            .and_then(|e| mark_at(e.offset()))
+            .is_some()
+    });
+    if from_trailer.is_some() {
+        return Ok(from_trailer);
+    }
+    let mut kept = mem::with_capacity(entries.len())?;
+    for e in entries {
+        mem::push(&mut kept, e.offset())?;
+    }
+    kept.sort_unstable();
+    let (catalog, untyped, _) = fallbacks(&kept, marks);
+    Ok(catalog.or(untyped).map(|m| ObjRef {
         num: m.num,
         generation: m.generation,
-    };
-    roots
-        .newest_first()
-        .find(|r| {
-            kept(r.num)
-                .filter(|e| e.generation() == r.generation)
-                .and_then(|e| mark_at(e.offset()))
-                .is_some()
-        })
-        .or_else(|| {
-            marks
-                .iter()
-                .rev()
-                .filter(live)
-                .find(|m| m.catalog)
-                .map(as_ref)
-        })
-        .or_else(|| {
-            marks
-                .iter()
-                .rev()
-                .filter(live)
-                .find(|m| m.pages && !m.typed)
-                .map(as_ref)
-        })
+    }))
+}
+
+/// The last mark with `/Type /Catalog` and the last with `/Pages` and no `/Type`, among the
+/// marks whose offset is in `kept` (the definitions the table kept), by one merge: `kept` is
+/// sorted, and `marks` is in file order, so its offsets increase. Also returns the merge's
+/// steps, at most `kept.len() + marks.len()` (tests).
+fn fallbacks(kept: &[u32], marks: &[Mark]) -> (Option<Mark>, Option<Mark>, usize) {
+    let (mut catalog, mut untyped) = (None, None);
+    let mut rest = kept.iter().peekable();
+    let mut steps: usize = 0;
+    for m in marks {
+        while rest.next_if(|k| **k < m.offset).is_some() {
+            steps = steps.saturating_add(1);
+        }
+        steps = steps.saturating_add(1);
+        if rest.peek().is_some_and(|k| **k == m.offset) {
+            if m.catalog {
+                catalog = Some(*m);
+            } else if m.pages && !m.typed {
+                untyped = Some(*m);
+            }
+        }
+    }
+    (catalog, untyped, steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, fallbacks, header_start};
+
+    /// The look-back reads at most what the budget has left, plus one byte, which makes the
+    /// caller's charge fail (S2.2): a header padded with a long white-space run, at a budget
+    /// the forward search left at 0, 1 or 10 bytes, is read 1, 2 or 11 bytes back and not
+    /// found; with room for the whole look-back, it is found.
+    #[test]
+    fn the_look_back_stops_at_the_budget() {
+        let mut data = b"1 0".to_vec();
+        data.extend(vec![b' '; 100_000]);
+        data.extend(b"obj");
+        let at = data.len() - 3;
+        for room in [0, 1, 10] {
+            assert_eq!(header_start(&data, at, 0, room), (None, room + 1), "{room}");
+        }
+        // 100 000 spaces, the generation, a space and the number, 100 003 bytes, and the byte
+        // each of the first three runs stops at is read again by the next: 100 006 reads, and
+        // the file's start ends the number.
+        let whole = (Some(0), 100_006);
+        assert_eq!(header_start(&data, at, 0, usize::MAX), whole);
+        assert_eq!(header_start(&data, at, 0, 100_006), whole);
+        assert_eq!(header_start(&data, at, 0, 100_005), whole);
+        assert_eq!(header_start(&data, at, 0, 100_004), (None, 100_005));
+    }
+
+    fn mark(offset: u32, catalog: bool, typed: bool) -> Mark {
+        Mark {
+            num: offset,
+            generation: 0,
+            offset,
+            catalog,
+            pages: true,
+            typed,
+        }
+    }
+
+    /// The fallbacks take one merge (S2.4): many dead marks (definitions a later one of their
+    /// number replaced) cost one step each, and the last live catalog and untyped `/Pages`
+    /// dictionary are found, a dead later one passed over.
+    #[test]
+    fn the_fallbacks_take_one_merge() {
+        let n: u32 = 5000;
+        let mut marks: Vec<Mark> = (0..n).map(|o| mark(o * 2, false, true)).collect();
+        marks.push(mark(n * 2, true, true));
+        marks.push(mark(n * 2 + 2, false, false));
+        marks.push(mark(n * 2 + 4, true, true));
+        marks.push(mark(n * 2 + 6, false, false));
+        let kept = [1, 3, n * 2, n * 2 + 2, n * 2 + 5];
+        let (catalog, untyped, steps) = fallbacks(&kept, &marks);
+        assert_eq!(catalog.map(|m| m.offset), Some(n * 2));
+        assert_eq!(untyped.map(|m| m.offset), Some(n * 2 + 2));
+        assert!(steps <= kept.len() + marks.len(), "{steps}");
+        assert_eq!(fallbacks(&[], &marks).0.map(|m| m.offset), None);
+    }
 }

@@ -315,8 +315,9 @@ fn a_header_right_after_a_failed_object_is_found() {
 
 /// ADR 0021 point 3: until #568's design, a rebuilt document with `/Encrypt` in any trailer the
 /// scan finds, or in a cross-reference stream's dictionary, is unsupported, null values aside.
-/// A refusal on the safe side: qpdf and mutool read all four files as unencrypted, 1 page
-/// (pdfinfo: 1 for the two without a stream, fails on the other two).
+/// A refusal on the safe side: qpdf and mutool read all five files as 1 page (R2.6), qpdf as
+/// unencrypted; pdfinfo reads 1 page from `encrypt-older-trailer`, `encrypt-xref-stream-cut`
+/// and `encrypt-null`, and fails on `encrypt-xref-stream` and `encrypt-other-stream`.
 #[test]
 fn the_scan_refuses_encrypt() {
     let text = HEADER.to_owned() + &body(1);
@@ -411,7 +412,13 @@ fn comments_and_names_hold_no_keywords() {
         open("header-after-comment", &after),
         rebuilt(1, RebuildCause::NoStartxref)
     );
-    let name = text.clone() + "/trailer << /Encrypt 9 0 R >>\n";
+    // A `/trailer` name before a dictionary whose `/Root` names a one-page catalog 5 (R2.2):
+    // jpdf, qpdf and pdfinfo read 2 pages (the `trailer` before it decides), mutool 1 (it
+    // reads the name as a trailer).
+    let name = text.clone()
+        + &obj(5, "<< /Type /Catalog /Pages 6 0 R >>")
+        + &pages(6, &[3])
+        + "trailer\n<< /Root 1 0 R >>\n/trailer << /Root 5 0 R >>\n";
     assert_eq!(
         open("trailer-as-name", &name),
         rebuilt(2, RebuildCause::NoStartxref)
@@ -430,10 +437,16 @@ fn comments_and_names_hold_no_keywords() {
 
 /// ADR 0022 point 5 over the scan's trailers (ADR 0021 point 3; S1.5): the newest trailer with
 /// an `/Encrypt` key decides, so a lone null there, when the newest trailer has exactly one
-/// `/Root` reference, leaves an older `/Encrypt` unread. Near misses: no `/Root` or two in the
-/// newest trailer, `/Encrypt` twice, a newer non-null value. qpdf, mutool and pdfinfo read all
-/// six files as 1 unencrypted page (their object 9 is missing); the near misses are the chain
-/// read's refusals on the safe side (ADR 0022 point 5), kept by the scan.
+/// `/Root` reference, leaves an older `/Encrypt` unread; a cross-reference stream's dictionary
+/// counts as a trailer. Near misses: no `/Root`, a `/Root` that is not a reference or two in
+/// the newest trailer, `/Encrypt` twice, a newer non-null value. Engine readings (R2.3, the
+/// `/Encrypt` object 9 is missing in every file): qpdf and pdfinfo read each as 1 unencrypted
+/// page, except that qpdf fails on `null-root-not-ref` (no `/Root` dictionary) and pdfinfo
+/// reports the missing object 9 on `null-no-root`, `null-root-not-ref` and `value-over-null`;
+/// mutool reads 1 page from each but keeps `/Encrypt 9 0 R` in its trailer and names the
+/// encryption object, so it ignores the deciding null and opens them only because object 9 is
+/// missing. ADR 0022 point 5's own table holds the engine evidence for the null; the near
+/// misses are the chain read's refusals on the safe side, kept by the scan.
 #[test]
 fn a_newer_null_encrypt_decides_in_the_scan() {
     let text = HEADER.to_owned() + &body(1);
@@ -452,8 +465,24 @@ fn a_newer_null_encrypt_decides_in_the_scan() {
     let middle =
         text.clone() + older + "trailer\n<< /Encrypt null >>\n" + "trailer\n<< /Root 1 0 R >>\n";
     assert_eq!(open("null-in-middle", &middle), null_over);
+    // A cross-reference stream's dictionary is a trailer (R2.1, S2.7): as the newest, its lone
+    // null decides; a newer one without `/Root` takes the decision from an older trailer's.
+    let xref_null = text.clone()
+        + older
+        + "8 0 obj\n<< /Type /XRef /Root 1 0 R /Encrypt null /Length 0 >>\nstream\n\nendstream\nendobj\n";
+    assert_eq!(open("xref-stream-null-newest", &xref_null), null_over);
+    let xref_rootless = text.clone()
+        + older
+        + "trailer\n<< /Root 1 0 R /Encrypt null >>\n"
+        + "8 0 obj\n<< /Type /XRef /Length 0 >>\nstream\n\nendstream\nendobj\n";
+    assert_eq!(open("xref-stream-rootless-newest", &xref_rootless), enc);
     for (name, newest) in [
         ("null-no-root", "trailer\n<< /Encrypt null >>\n"),
+        // A `/Root` that is not a reference (S2.7).
+        (
+            "null-root-not-ref",
+            "trailer\n<< /Root 1 /Encrypt null >>\n",
+        ),
         (
             "null-two-roots",
             "trailer\n<< /Root 1 0 R /Root 1 0 R /Encrypt null >>\n",
@@ -508,9 +537,9 @@ fn a_trailer_without_root_takes_a_slot() {
 /// The look-back before `obj` takes any run of white space (S1.7), and at most 10 digits for
 /// each number (specs/core/rebuild.md item 2): the catalog's header with 33 spaces in either
 /// place, and its number with 10 digits, is found; with 11 digits it is not, and the file has
-/// no root. qpdf and mutool read 1 page from both white-space files; on the digit files mutool
-/// reads 1 and qpdf fails (pdfinfo fails on all four: no trailer), so the 11-digit bound is
-/// jpdf's (a `u32` has 10 digits).
+/// no root; the same for the generation (S2.8). qpdf and mutool read 1 page from both
+/// white-space files; on the four digit files mutool reads 1 and qpdf fails (pdfinfo fails on
+/// all six: no trailer), so the 11-digit bound is jpdf's (a `u32` has 10 digits).
 #[test]
 fn the_header_look_back_takes_long_white_space() {
     let text = HEADER.to_owned() + &body(1);
@@ -519,6 +548,7 @@ fn the_header_look_back_takes_long_white_space() {
         ("space-before-generation", format!("1{spaces}0 obj")),
         ("space-before-obj", format!("1 0{spaces}obj")),
         ("ten-digit-number", "0000000001 0 obj".to_owned()),
+        ("ten-digit-generation", "1 0000000000 obj".to_owned()),
     ] {
         let padded = text.replacen("1 0 obj", &header, 1);
         assert_eq!(
@@ -527,8 +557,13 @@ fn the_header_look_back_takes_long_white_space() {
             "{name}"
         );
     }
-    let eleven = text.replacen("1 0 obj", "00000000001 0 obj", 1);
-    assert_eq!(open("eleven-digit-number", &eleven), no_startxref(&eleven));
+    for (name, header) in [
+        ("eleven-digit-number", "00000000001 0 obj"),
+        ("eleven-digit-generation", "1 00000000000 obj"),
+    ] {
+        let eleven = text.replacen("1 0 obj", header, 1);
+        assert_eq!(open(name, &eleven), no_startxref(&eleven), "{name}");
+    }
 }
 
 /// ADR 0021 row 7: with a readable chain, its table decides, even when the file holds a later
@@ -550,4 +585,41 @@ fn a_readable_table_takes_precedence_over_later_definitions() {
         open("later-after-damage", &damaged),
         rebuilt(1, RebuildCause::NoSectionAtOffset)
     );
+}
+
+/// Stream data is skipped by a direct `/Length` that ends at `endstream` after at most 4
+/// bytes of white space (specs/core/rebuild.md item 4; S2.1): a forged newer trailer with a
+/// lone `/Encrypt null` inside stream data that holds `endstream` doesn't decide, so the older
+/// `/Encrypt` refuses the file. Near misses, where the data runs to its first `endstream` and
+/// the forged trailer is read: 5 bytes of white space after the length, a length that ends
+/// elsewhere, an indirect length. qpdf, mutool and pdfinfo read all five as 2 unencrypted
+/// pages (object 9 is missing), and mutool keeps `/Encrypt 9 0 R` in its trailer in all five:
+/// no engine takes the forged trailer, which jpdf reads in the near misses only (#571's
+/// search, specs/core/rebuild.md, Security).
+#[test]
+fn stream_data_holds_no_trailer() {
+    let text = HEADER.to_owned() + &body(2) + "trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n";
+    let data = "x\nendstream\ntrailer\n<< /Root 1 0 R /Encrypt null >>\n";
+    let stream = |length: &str, gap: &str| {
+        format!("8 0 obj\n<< /Length {length} >>\nstream\n{data}{gap}endstream\nendobj\n")
+    };
+    let n = data.len().to_string();
+    let enc = Err(EngineError::Unsupported("encrypted documents"));
+    let forged = Ok((
+        2,
+        Recovery::new(
+            Some(RebuildCause::NoStartxref),
+            Tolerances::of(&[Tolerance::EncryptNullOverOlder]),
+        ),
+    ));
+    for (name, length, gap, expected) in [
+        ("forged-trailer-skipped", n.as_str(), "", &enc),
+        ("forged-trailer-gap-4", n.as_str(), "\r\n\r\n", &enc),
+        ("forged-trailer-gap-5", n.as_str(), "\r\n\r\n ", &forged),
+        ("forged-trailer-short-length", "1", "", &forged),
+        ("forged-trailer-indirect-length", "7 0 R", "", &forged),
+    ] {
+        let file = text.clone() + &stream(length, gap);
+        assert_eq!(&open(name, &file), expected, "{name}");
+    }
 }
