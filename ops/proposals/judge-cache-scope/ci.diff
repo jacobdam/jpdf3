@@ -1,0 +1,186 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -82,6 +82,11 @@
+     if: needs.classify.outputs.records_only != 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
++    # #252: the ids of this job's own uploads. An artifact name can be taken over by any job of
++    # the run (upload-artifact's `overwrite` deletes by name with the run's token); an id can't.
++    outputs:
++      probe_plan_id: ${{ steps.plan.outputs.artifact-id }}
++      ref_id: ${{ steps.refs.outputs.artifact-id }}
+     steps:
+       - &judge-checkout
+         name: Checkout judge (base commit)
+@@ -109,47 +114,36 @@
+           python-version: "3.12"
+       - &pydeps
+         run: pip install --quiet pillow==13.0.0 numpy==2.5.5 pyhanko==0.38.1
+-      - &corpus-cache
+-        name: Corpus cache (smoke)
+-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+-        with:
+-          path: corpus/smoke
+-          key: corpus-smoke-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv') }}
+-      - name: Fetch smoke corpus
++      # #252, ADR 0036 clause 1: a trusted job restores no cache. Every job of the run holds the
++      # cache token, so PR code can save an entry under a judge key first, and a restore untars
++      # with -P, so such an entry could write anywhere in this job. fetch_corpus.py checks each
++      # file against the git blob hash in the protected manifest.
++      - &fetch-smoke
++        name: Fetch smoke corpus (hash-checked)
+         run: python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/smoke.tsv corpus/smoke
+-      - &ref-cache
+-        name: Reference cache (smoke)
+-        id: refcache
+-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+-        with:
+-          path: |
+-            ref/smoke
+-            probes
+-          key: ref-smoke-v1-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv', 'judge/ops/judge/reference.py', 'judge/ops/judge/lib/common.py') }}
+-      - name: Reference renders + probe plan
+-        if: steps.refcache.outputs.cache-hit != 'true'
++      - name: Reference renders + probe plan (every run, #252)
+         run: python3 judge/ops/judge/reference.py judge/ops/judge/corpus/smoke.tsv corpus/smoke ref/smoke --probes probes 2>/dev/null
+       - name: Judge self-test
+         run: python3 judge/ops/judge/selftest.py --e2e --corpus corpus/smoke
+-      - name: Exam corpus + references (nightly)
+-        if: env.NIGHTLY == 'true'
+-        run: |
+-          python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/exam.tsv corpus/exam
+-          python3 judge/ops/judge/reference.py judge/ops/judge/corpus/exam.tsv corpus/exam ref/exam 2>/dev/null
+-      - name: Keep exam references for the verdict job
+-        if: env.NIGHTLY == 'true'
+-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+-        with:
+-          path: |
+-            corpus/exam
+-            ref/exam
+-          key: exam-${{ github.run_id }}
+       - name: Hand probe plan to the untrusted job (no reference renders inside)
++        id: plan
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: probe-plan
+           path: probes
+-          retention-days: 3
++          retention-days: 7
++      # #252: the same draw (references, plan, probe inputs) for the verdict job, which
++      # downloads it by this step's id. Smoke corpus data only; the exam is never uploaded.
++      - name: Hand references and probe plan to the verdict job
++        id: refs
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: judge-reference-smoke
++          path: |
++            ref/smoke
++            probes
++          retention-days: 7
++          compression-level: 0
+ 
+   # ---------------------------------------------------------------- trusted: static policy
+   policy:
+@@ -227,12 +221,17 @@
+       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+         with:
+           tool: cargo-nextest
+-      - *corpus-cache
+-      - name: Fetch smoke corpus
+-        run: python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/smoke.tsv corpus/smoke
++      # A cache is fine here: this job runs PR code anyway, and fetch_corpus.py replaces any file
++      # whose hash is wrong. Only this job saves the entry now (#252).
++      - name: Corpus cache (smoke)
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
++        with:
++          path: corpus/smoke
++          key: corpus-smoke-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv') }}
++      - *fetch-smoke
+       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+         with:
+-          name: probe-plan
++          artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
+           path: probes
+       - name: fmt
+         working-directory: pr
+@@ -437,25 +436,36 @@
+       - *tools
+       - *python
+       - *pydeps
+-      - *corpus-cache
+-      - *ref-cache
+-      - name: References must come from the reference job's cache
+-        if: steps.refcache.outputs.cache-hit != 'true'
++      - *fetch-smoke
++      # #252, ADR 0036 clause 1: references and probe plan only from the reference job's own
++      # upload, by the id it returned (an empty id would make download-artifact take every
++      # artifact of the run, so it fails here first).
++      - name: The reference job's upload id
++        env:
++          REF_ID: ${{ needs.reference.outputs.ref_id }}
+         run: |
+-          echo "JUDGE-INFRA-FAILURE: reference cache missing"
+-          exit 1
++          [[ "$REF_ID" =~ ^[0-9]+$ ]] || { echo "no reference artifact id: '$REF_ID'"; exit 1; }
++      - name: References and probe plan (the reference job's upload, by id)
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          artifact-ids: ${{ needs.reference.outputs.ref_id }}
++          path: judge-ref
+       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+         with:
+           name: results-smoke
+           path: results/smoke
+-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+-        with:
+-          name: probe-plan
+-          path: probes
++      # #252, ADR 0036 clause 1: each output under test only from a job of this run that made
++      # it: no pattern, and e2e-macos only when project-macos succeeded (it is skipped on
++      # pull_request and optional off nightly; without it verdict.py reads macOS as unknown).
+       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+         with:
+-          pattern: e2e-*
+-          path: e2e
++          name: e2e-linux
++          path: e2e/e2e-linux
++      - if: needs.project-macos.result == 'success'
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          name: e2e-macos
++          path: e2e/e2e-macos
+       - name: Locate ratchet baseline (latest successful main run)
+         id: base
+         env:
+@@ -474,8 +484,8 @@
+       - name: Verdict (smoke)
+         id: verdict
+         run: |
+-          python3 judge/ops/judge/verdict.py --tier smoke --ref ref/smoke --results results/smoke \
+-            --corpus corpus/smoke --probes probes \
++          python3 judge/ops/judge/verdict.py --tier smoke --ref judge-ref/ref/smoke --results results/smoke \
++            --corpus corpus/smoke --probes judge-ref/probes \
+             --baseline-status "${{ steps.base.outputs.status }}" --baseline baseline/baseline.json \
+             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
+             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
+@@ -488,14 +498,13 @@
+         with:
+           name: results-exam
+           path: exam-results
+-      - name: Restore exam references (nightly)
++      # #252: the exam references are made here, not handed over: a cache entry is writable by
++      # every job of the run, and an artifact would publish the sealed corpus (CONSTITUTION 13).
++      - name: Exam corpus + references (nightly)
+         if: always() && env.NIGHTLY == 'true'
+-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+-        with:
+-          path: |
+-            corpus/exam
+-            ref/exam
+-          key: exam-${{ github.run_id }}
++        run: |
++          python3 judge/ops/judge/fetch_corpus.py judge/ops/judge/corpus/exam.tsv corpus/exam
++          python3 judge/ops/judge/reference.py judge/ops/judge/corpus/exam.tsv corpus/exam ref/exam 2>/dev/null
+       - name: Count open security issues (nightly)
+         if: always() && env.NIGHTLY == 'true'
+         continue-on-error: true
