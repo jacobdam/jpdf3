@@ -113,18 +113,21 @@ what an output item names about its input**.
      holds the charge to each per-job counter (bytes lexed, objects, decoded bytes) of its
      own work, the tolerance kinds noted, the byte spans recorded, and, in the order they
      were read, the values its production read through the cache (its dependencies: the
-     object-stream table of a compressed object, the object of an indirect `/Length`) and
-     every overlay entry it read (point 9). Every
+     object-stream table of a compressed object, the object of an indirect `/Length`), with
+     every overlay entry and every file chunk it read (point 9; ADR 0042). Every
      read of a value, inside another value's production or not, goes through one path: a
      miss parses, charges, caches and records; a hit on a value not yet stamped in the run
      first reads each dependency through that same path (a cached one is touched and replayed
      if not stamped, an evicted one is read again), then replays the value's own record: it
      charges each count (and can fail the job with the same `LimitExceeded` the parse would
-     give), notes the kinds, checks the spans (the fourth rule) and moves the value to the
-     most recent place. So the job's charges, kinds, spans and cache recency after a hit are
-     those after the miss. The value is then stamped with the run, and a later use in the run
-     replays nothing. A value that isn't cached (it didn't fit, next rule) is parsed again on
-     each use and charged each time, because that is real work.
+     give), notes the kinds, checks the spans (the fourth rule), checks its recorded chunks
+     beside the operation's pins against `max_resident_file_bytes` as its miss would (ADR 0042
+     point 6; `LimitExceeded("resident file bytes")` if they don't fit, though it reads and
+     pins none of them) and moves the value to the most recent place. So the job's charges,
+     kinds, spans and cache recency after a hit are those after the miss. The value is then
+     stamped with the run, and a later use in the run replays nothing. A value that isn't
+     cached (it didn't fit, next rule) is parsed again on each use and charged each time,
+     because that is real work.
    - **The stamp belongs to one run, and the engine names it.** Every `begin`, a rerun's
      included, starts a new run number the engine assigns (never the host's `JobId`), so
      stamps from earlier runs and other jobs count as no stamp. A host can't reuse an id to
@@ -152,7 +155,7 @@ what an output item names about its input**.
    `Recovery` stays fixed when `open` returns (`Document::recovery`). A later job reports the
    tolerance kinds its own parses and replays noted, with its result.
 4. **A rerun is the job started again, and this amends ADR 0042.** When a run ends in
-   `NeedData` (or `Cancelled`, point 5), the job's counters go back to zero and its stamps
+   `NeedData`, the job's counters go back to zero and its stamps
    lapse (the next `begin` names a new run). The rerun replays what is still cached and
    parses the rest, so by point 3 it charges exactly what the run with every byte held
    charges, however many runs it took and whatever was evicted between them. This replaces
@@ -359,10 +362,10 @@ what an output item names about its input**.
   indirect `/Length` whose object a later read in the same job resolves directly, each with
   a span another object of the job overlaps (point 3's dependencies).
 - Reruns (point 4): a job that replays a value cached by an earlier job and then ends in
-  `NeedData`, and one that caches a value, evicts it inside the same run and then ends in
-  `NeedData`, each starved at each per-job limit set to the charge of the run with every
-  byte held, give that run's result. A host that sends a job's `JobId` again after it ended
-  gets every replay charged again (the stamps name engine run numbers).
+  `NeedData`, and one that reads a value too large to cache and then ends in `NeedData` (the
+  rerun parses it again), each starved at each per-job limit set to the charge of the run with
+  every byte held, give that run's result. A host that sends a job's `JobId` again after it
+  ended gets every replay charged again (the stamps name engine run numbers).
 - The one-job host (point 2): a `jpdf-cli` command over a two-page fixture whose pages each
   have their own Flate stream of decoded size d, with `max_decoded_bytes_per_job` set to d,
   is `LimitExceeded` on the second page's decode, as it is today per document.
@@ -377,16 +380,21 @@ what an output item names about its input**.
   that changes object 7, a job that reads the stream again, then an undo; after the commit
   and after the undo, the replica that cached it, a new replica given the delta to that
   version, and the reopened incremental save give the same stream data.
+- Resident cap on a hit (point 3): a page job whose uncached content stream pins 30 MiB and
+  whose font dictionary is 40 MiB of file bytes is `LimitExceeded("resident file bytes")` at
+  the 64 MiB default on a fresh replica and on one where an earlier job cached the
+  dictionary (a case of the history harness).
 - Exact-boundary tests:
   - each per-job limit at its value passes and one below fails, in a job run after another
     job that used most of it (which proves the reset);
   - `max_overlay_bytes`: a commit that fills the cap exactly is taken, one byte more drops the
     oldest undo record, and with no undo record left it is `LimitExceeded("overlay bytes")`
     with the overlay unchanged;
-  - `max_retained_bytes_per_document`: cached values and a new value that together fill the
-    cap exactly evict nothing, one byte more evicts the least recently used value; a value
-    whose cost equals the cap minus `retain`'s charges is cached, one byte more is never
-    cached;
+  - `max_retained_bytes_per_document`: a new value whose cost equals the cap minus the
+    non-evictable charges (point 3's list, the running job's values included) is cached,
+    evicting ended jobs' values least recently used first; one byte more is not cached and
+    evicts nothing; ended jobs' values and a new value that together fill the cap exactly
+    evict nothing, and one byte more evicts the least recently used ended job's value;
   - P1 clamps the renamed and new fields (the `all_fields` tests in
     crates/jpdf-traits/src/limits.rs).
 - Cancel: a fake signal that fires at checkpoint k, for every k of a fixture's job, gives
