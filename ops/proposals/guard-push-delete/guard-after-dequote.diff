@@ -17,30 +17,33 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -669,6 +668,98 @@
+@@ -669,8 +668,113 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
 +
 +
 +# git push (#320). Each command segment of the collapsed command (split at ; & |) is read word by
-+# word, with ( ) ` ' " { } \ stripped from each word's ends. A word ending in `git`, in any case,
++# word, with every quote and backslash removed from each word (a $ before a quote too: $':x'),
++# and ( ) ` { } stripped from its ends. A word ending in `git`, in any case,
 +# starts a git command; its global options are skipped (with the value of those in
 +# _GIT_GLOBAL_VALUE, every git option that takes its value as a separate word), and if the next
 +# word is `push`, every later word of the segment is a push argument. Blocked: a long option that
 +# is a prefix of a force, mirror, delete or prune option (git takes unique prefixes: --dele), a
 +# short-option cluster holding f or d (-df), a refspec starting with + (force) or with : (an empty
-+# source deletes the remote ref; a bare : pushes every matching branch), also as one comma part of
-+# a word (brace expansion: {a,:b}). `git remote` and `git clone` with a --mirror prefix are
++# source deletes the remote ref; a bare : pushes every matching branch). Each comma part of a word
++# is read as a word of its own (brace expansion: {a,:b}, {a,-d}). `git remote` and `git clone`
++# with a --mirror prefix are
 +# blocked too: a mirror remote makes a later plain `git push` delete remote refs. The dashed
 +# forms (`.../git-push`) count as the subcommand. Each word is read a fixed number of times. Not
-+# a sandbox: aliases, variables and `git send-pack` still pass.
++# a sandbox: aliases, variables, ANSI-C escapes and `git send-pack` still pass.
 +_GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
 +                     "--attr-source"}
 +_PUSH_BLOCKED_LONG = ("force", "force-with-lease", "force-if-includes", "mirror", "delete", "prune")
 +_GIT_WORD = re.compile(r"\bgit(-push|-remote|-clone)?$")
 +_PUSH_WORD = re.compile(r"push\b")
-+_WORD_ENDS = "()`'\"{}\\"
++_WORD_ENDS = "()`{}"
++_QUOTES = re.compile(r"\$?['\"]|\\")
 +_PUSH_WHY = "force/delete pushes are not allowed"
 +_MIRROR_WHY = "a mirror remote or clone is not allowed: a plain push from it deletes remote refs (#320)"
 +
@@ -52,12 +55,21 @@
 +    return bool(name) and any(o.startswith(name) for o in names)
 +
 +
++def _parts(w):
++    # brace expansion: {a,--delete} runs as two words
++    return [p.strip(_WORD_ENDS) for p in w.split(",")]
++
++
++def _push_part_blocked(p):
++    if p.startswith("--"):
++        return _long_prefix(p, _PUSH_BLOCKED_LONG)
++    if p.startswith("-"):
++        return "f" in p or "d" in p
++    return p.startswith(("+", ":"))
+ 
+ 
 +def _push_word_blocked(w):
-+    if w.startswith("--"):
-+        return _long_prefix(w, _PUSH_BLOCKED_LONG)
-+    if w.startswith("-"):
-+        return "f" in w or "d" in w
-+    return any(p.strip(_WORD_ENDS).startswith(("+", ":")) for p in w.split(","))
++    return any(_push_part_blocked(p) for p in _parts(w))
 +
 +
 +def push_blocked(c):
@@ -65,15 +77,16 @@
 +    for seg in re.split(r"[;&|]", c):
 +        state, skip = None, False  # None, "git" (reading global options), "push" or "mirror"
 +        for raw in seg.split():
-+            w = raw.strip(_WORD_ENDS)
++            w = _QUOTES.sub("", raw).strip(_WORD_ENDS)
 +            lw = w.lower()
++            lr = raw.strip(_WORD_ENDS + "'\"\\").lower()  # as round 1 read it: '+x'git is git too
 +            if state == "push":
 +                if _push_word_blocked(w):
 +                    return _PUSH_WHY
 +                continue
-+            if state == "mirror" and _long_prefix(w, ("mirror",)):
++            if state == "mirror" and any(_long_prefix(p, ("mirror",)) for p in _parts(w)):
 +                return _MIRROR_WHY
-+            m = _GIT_WORD.search(lw)
++            m = _GIT_WORD.search(lw) or _GIT_WORD.search(lr)
 +            if m and m.group(1):  # a dashed subcommand, also as an option's value: --exec-path)/git-push
 +                state = "push" if m.group(1) == "-push" else "mirror"
 +                continue
@@ -103,20 +116,22 @@
 +# A push refspec or mirror flag in git config (git config, -c, --config-env, the GIT_CONFIG_*
 +# variables) makes a later plain `git push` delete or force refs (#320): a word holding
 +# `remote.`, then `.push` or `.mirror` ending a key, in any case, once quotes and backslashes are
-+# removed from it (remote.origin.'push', pu\sh). Reads are blocked too (git config --get). Called
++# removed from it as push_blocked removes them (remote.origin.'push', pu\sh). Reads are blocked too (git config --get). Called
 +# on the inert view, so gh post text may name the keys; a config file written by hand still
 +# passes.
 +def remote_push_config(text):
 +    for w in text.lower().split():
-+        w = re.sub(r"['\"\\]", "", w)
++        w = _QUOTES.sub("", w)
 +        i = w.find("remote.")
 +        if i >= 0 and re.search(r"\.(push|mirror)\b", w[i + 7:]):
 +            return True
 +    return False
- 
- 
++
++
  def check_bash(cmd, cwd):
-@@ -688,6 +779,8 @@
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+@@ -688,6 +792,8 @@
      # (incl. bash -c, $(...), grep) it is blocked.
      if re.search(r"\bcmux\b", inert_c.lower()):
          raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
@@ -125,7 +140,7 @@
      # The full command, not the inert view: quoted gh text is never a command word to the
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
-@@ -1030,6 +1123,71 @@
+@@ -1030,6 +1136,86 @@
          ("Bash", {"command": "git push origin main"}, True),
          ("Bash", {"command": "git push origin HEAD:main"}, True),
          ("Bash", {"command": "git push -u origin t/12-domain-x"}, False),
@@ -165,6 +180,21 @@
 +        ("Bash", {"command": "git config remote.origin.pu\\sh :refs/heads/t/12-x"}, True),
 +        ("Bash", {"command": "git config \"rem\"ote.m.mirror true"}, True),
 +        ("Bash", {"command": "git config --get remote.origin.push"}, True),
++        ("Bash", {"command": "git push origin {t/12-a,--delete}"}, True),
++        ("Bash", {"command": "git push origin {t/12-a,-d}"}, True),
++        ("Bash", {"command": "git push {--prune,origin} 'refs/heads/*:refs/heads/*'"}, True),
++        ("Bash", {"command": "git push origin {a,{:t/12-x,b}}"}, True),
++        ("Bash", {"command": "git remote add {x,--mirror=push} m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git remote add --mi''rror=push m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git clone --mirr\\or https://example.invalid/x.git d"}, True),
++        ("Bash", {"command": "git push --del''ete origin t/12-x"}, True),
++        ("Bash", {"command": "git push --fo\"\"rce origin t/12-x"}, True),
++        ("Bash", {"command": "\"g\"it p''ush origin :t/12-x"}, True),
++        ("Bash", {"command": "git push origin $\":t/12-x\""}, True),
++        ("Bash", {"command": "git push origin $':t/12-x'"}, True),
++        ("Bash", {"command": "git-clone --mirror https://example.invalid/x.git d"}, True),
++        ("Bash", {"command": "'+x'git push origin :t/12-x"}, True),  # as round 1 and the old regex read it
++        ("Bash", {"command": "git REMOTE add --mirror=push m https://example.invalid/x.git"}, True),
 +        ("Bash", {"command": "git --no-pager push -d origin t/12-x"}, True),
 +        ("Bash", {"command": "/usr/bin/git push origin :t/12-x"}, True),
 +        ("Bash", {"command": "ls; (git push origin :t/12-x)"}, True),
@@ -197,7 +227,7 @@
          ("Bash", {"command": "gh pr merge 5 --squash --admin"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash"}, False),
          ("Bash", {"command": "gh auth token"}, True),
-@@ -1289,6 +1447,18 @@
+@@ -1289,6 +1475,19 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
@@ -206,7 +236,8 @@
 +                "git -" + "-" * 300000, "remote." * 43000, "remote.x " * 33000, "/git" * 75000,
 +                "git push " + "(" * 300000, "git push " + "," * 300000, "git push " + ",:" * 150000,
 +                "git-push " * 33000, "git remote x " * 23000, "git remote " + "--m " * 75000,
-+                "remote.'" * 37000, "\\" * 300000):
++                "remote.'" * 37000, "\\" * 300000, "git push " + "$'" * 150000,
++                "git push " + ",-" * 150000, "git remote add " + ",--m" * 75000):
 +        t0 = time.monotonic()
 +        push_blocked(pad + " remote.")
 +        remote_push_config(pad + " remote.")

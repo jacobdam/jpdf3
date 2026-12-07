@@ -48,9 +48,12 @@ from a local clone, but a deleted PR branch closes its PR.
 ## The change
 1. `push_blocked(c)` replaces the flag regexes of the push loop. It reads each command segment
    of the collapsed command (split at `;`, `&`, `|`, as the old `[^;&|]*` did) word by word,
-   with brackets `(){}`, backticks, quotes and backslashes stripped from each word's ends. A
-   word ending in `git`, in any case (`git`, `/usr/bin/git`, `(git`, `GIT`: git-push runs from
-   `GIT push` on the case-insensitive volume), starts a git command; the global options after
+   with every quote and backslash removed from each word, as the shell removes them, and a `$`
+   right before a quote too (locale and ANSI-C quoting: `$":t/a"` and `$':t/a'` run as `:t/a`),
+   then brackets `(){}` and backticks stripped from its ends. A word ending in `git`, in any case
+   (`git`, `/usr/bin/git`, `(git`, `"g"it`, `GIT`: git-push runs from `GIT push` on the
+   case-insensitive volume), starts a git command, and so does one that ends in `git` once only
+   its ends are stripped of quotes, as round 1 and the old regex read it (`'+x'git`); the global options after
    it are skipped, with the value of every option git takes as a separate word: `-C`, `-c`,
    `--git-dir`, `--work-tree`, `--namespace`, `--config-env` and `--attr-source` (git 2.50.1's
    usage and `--attr-source`, checked one by one with `git <option> zz version`), and
@@ -64,11 +67,16 @@ from a local clone, but a deleted PR branch closes its PR.
      a bare `--` is not;
    - a short-option word holding `f` or `d` (`-f`, `-d`, `-uf`, `-ud`);
    - a word starting with `+` (force) or `:` (an empty source deletes; a bare `:` pushes every
-     matching branch), or a comma part of a word starting so (brace expansion: `{a,:b}`
-     expands to `a :b`).
+     matching branch).
+
+   Each comma part of a push argument, stripped of brackets, is read as a word of its own, since
+   brace expansion runs it as one (`{a,:b}` runs as `a :b`, `{t/a,--delete}` as `t/a --delete`,
+   `{--prune,origin}`, `{a,{:b,c}}`); the old check's words are the parts of a word with no
+   comma.
 
    If the subcommand is `remote` or `clone` (or the word ends in `git-remote` or `git-clone`),
-   a later long option that is a prefix of `mirror` (`--mirror`, `--mirror=push`, `--mirr`) is
+   a later long option that is a prefix of `mirror` (`--mirror`, `--mirror=push`, `--mirr`,
+   also as a comma part: `{x,--mirror=push}`, and with quotes inside: `--mi''rror`) is
    blocked with "a mirror remote or clone is not allowed": `git remote add --mirror=push`
    writes `remote.<name>.mirror` without the dotted key in the command, and a plain `git push`
    to a mirror remote deletes every remote ref the local side lacks. A later word ending in
@@ -90,7 +98,7 @@ from a local clone, but a deleted PR branch closes its PR.
    remote.origin.push`), with "reading or setting a remote's push refspec or mirror flag is
    not allowed". It reads the inert view, so a gh post may still name the keys;
    `remote.origin.pushurl` and `remote.pushDefault` pass.
-3. 64 `--selftest` cases: 46 blocked (each spelling above, plus `--force-if-includes`,
+3. 79 `--selftest` cases: 61 blocked (each spelling above, plus `--force-if-includes`,
    `--force-with-lease=`, a quoted `":t/12-x"`, a second refspec, a tag, a subshell (also
    with `--delete)` glued to its bracket), a segment after `;`, a newline between two git
    commands (also after `git remote -v`), upper-case config keys, `git push-x --force` and
@@ -99,24 +107,28 @@ from a local clone, but a deleted PR branch closes its PR.
    `--namespace n`, `--super-prefix p/`, `--config-env x=Y`, `--attr-source HEAD`, and `-C
    .claude/worktrees/x`), a brace expansion, `\:t/12-x`, the dashed `git-push` and
    `git-remote`, `GIT push` and `Git Push -f`, `remote add --mirror=push`, `--mirr` and
-   `clone --mirror`, a quoted, an escaped and a split-quoted config key, and a config read)
+   `clone --mirror`, a quoted, an escaped and a split-quoted config key, a config read, a flag
+   or a `:` part inside a brace word (`{t/12-a,--delete}`, `{t/12-a,-d}`, `{--prune,origin}`,
+   `{a,{:t/12-x,b}}`, `remote add {x,--mirror=push}`), quotes or a backslash inside an option
+   word (`--mi''rror=push`, `--mirr\or`, `--del''ete`, `--fo""rce`) and inside the command words
+   (`"g"it p''ush`), locale and ANSI-C quoting of a `:` refspec, the dashed `git-clone`, `git
+   REMOTE`, and `'+x'git push` as round 1 and the old regex read it)
    and 18 allowed (the nearest misses: `HEAD:t/12-x`, `src:dst`, an `scp`-style URL with a
    colon, the flags sessions use, `--` before a refspec, `git -C push log -f` and `git log
    push -f`, a `-d` or `:x` after a `;`, `echo git && push --force :x`,
    `remote.origin.pushurl`, `remote.pushdefault`, the key inside a gh post body, a comma
    refspec with no `:` or `+` part, `cat docs/git-push.md :x -f`, `git remote add` and `git
    clone --depth 1` without `--mirror`, and `--mirror` after a `;`); and a timing loop that runs
-   both functions on sixteen 300 kB inputs built from the words they read (0.08 s for the
+   both functions on nineteen 300 kB inputs built from the words they read (0.11 s for the
    slowest on the mini; the limit is 2 s, as for the Codex check).
 
 ## What still passes (not a sandbox)
 A git alias (`git config alias.p 'push --force'` then `git p`), a variable (`g=push; git $g
--f`, `remote.origin.$k`), any other name or word built at run time (`"$(printf push)"`, ANSI-C
-quoting such as `$'\x70ush'`, a glob that matches `git-push`), `git send-pack` and other tools
+-f`, `remote.origin.$k`), any other name or word built at run time (`"$(printf push)"`, an
+escape inside ANSI-C quoting such as `$'\x3a'` or `$'\x70ush'`, brace expansion of the command
+word or of a global option, a glob that matches `git-push`), `git send-pack` and other tools
 outside the words read here, and a push refspec or mirror flag written into `.git/config` with
 an editor or a heredoc (`[remote "origin"]` then `push = ...`, which isn't the dotted key).
-Quoting tricks inside the command word (`"g"it push`, `p''ush`) pass on main and are caught
-once guard-dequote's flat view is applied (it runs the push check on both views).
 CONSTITUTION and TICK still forbid all of these; the guard is a first layer.
 
 ## Side effects on ordinary commands
@@ -134,9 +146,9 @@ to it (that file is not protected; a session updates it otherwise).
 
 ## Test plan
 The owner's signed commit applies the diff for the guard on main at that time, then:
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 299/299 passed` on
-   today's main (235 plus the 64 new cases), or `376/376 passed` after guard-dequote (312 on
-   PR #959 merged with main, plus 64).
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 314/314 passed` on
+   today's main (235 plus the 79 new cases), or `391/391 passed` after guard-dequote (312 on
+   PR #959 merged with main, plus 79).
 2. `cargo xtask protected-tests` passes; its `rust-lexer-strip-guard` and `guard-reactions`
    entries test the guard, and the change touches neither the Rust lexer nor the reaction
    pattern.
@@ -147,42 +159,50 @@ How it was checked before proposing: scratch copies of the guard, each in its ow
 tree under `target/scratch/` with `ops/judge/protected.txt` committed (the self-test resolves
 protected paths from the git root). Round 1 (code d659c43): on main's guard, baseline 235/235
 and patched 274/274; on PR #959's head (4d22eb7), 310/310 and 349/349; on PR #959 merged with
-main, 312/312 and 351/351. Round 2 (this code), on main b2ad437 (last guard change d23217d) and
-on PR #959 merged with it (`git merge-tree`), under `/usr/bin/python3` (3.9.6) and python3.14:
-patched 296/299 and 373/376; the three failing cases are Codex commit-message cases (`git
-commit -m 'journal: Codex ok; ...'` and two more) that fail the same way on the unpatched copy
-in these trees (232/235, 309/312), so they come from the scratch tree, not the change. Each
-diff is `diff -u` of its base and its patched copy. `cargo xtask protected-tests --copy
+main, 312/312 and 351/351. Round 2 (code f917928): 299/299 and 376/376 less the three cases
+below. Round 3 (this code), on main b2ad437 (last guard change d23217d) and on PR #959 merged
+with it (`git merge-tree`), under `/usr/bin/python3` (3.9.6) and python3.14: patched 311/314
+and 388/391; the three failing cases are Codex commit-message cases (`git commit -m 'journal:
+Codex ok; ...'` and two more) that fail the same way on the unpatched copy in these trees
+(232/235, 309/312), so they come from the scratch tree, not the change. Each diff is `diff -u`
+of its base and its patched copy. `cargo xtask protected-tests --copy
 .claude/hooks/guard.py=<the patched main copy>` passes all 15 entries, `guard-reactions`
-included. Round 1's twenty hand mutants failed the self-test on all three bases: the `:` or
+included. Hand mutants: round 1's twenty failed the self-test on all three bases (the `:` or
 the `+` prefix dropped; `prune` dropped; exact long names instead of prefixes; `-f`/`-d` only
 instead of clusters; the bare `--` guard dropped; no value skip for the global options; global
 options not skipped; no stripping of word ends; no segment split; no reset after a non-push git
 word; `^git$` instead of `\bgit$`; no `push_blocked` call; `push` read as an exact word, or the
 rest of a `push…` word not read; `remote_push_config` on the full command instead of the inert
-view, or not called; no lower-casing; no word boundary after the key; `mirror` dropped. On this
-code, the twelve of them whose text is unchanged still fail on both bases, the other eight were
-rewritten for it and fail on both, and twenty new ones fail on main's base: each of the eight
-value options dropped from the set but `-C` (seven mutants); no comma split; no backslash in
-the stripped word ends; words read case-sensitively; no dashed `git-push`; no dashed
-`git-remote`; no `remote`; no `clone`; no mirror check; `--mirror` matched exactly instead of as
-a prefix; the mirror state swallowing the rest of the segment; the dashed check skipped for
-option words (`--exec-path)/git-push`); no quote removal in config keys; no backslash removal
-in config keys. On the guard-dequote base, nineteen of the twenty fail; the backslash-in-word-
-ends mutant passes there because the flat view already reads `\:t/12-x` as `:t/12-x`.
+view, or not called; no lower-casing; no word boundary after the key; `mirror` dropped). On this
+code, the twelve of them whose text is unchanged still fail on both bases; seven others,
+rewritten for it, fail on both; "no stripping of word ends" is now equivalent (quotes are
+removed from every word and every comma part is stripped of brackets, so a bracket left on a
+word changes no case's outcome) and is replaced by two mutants of the git-word test. Thirty-five
+mutants of this code, the seven rewritten ones included, fail on main's base: each of the
+value options dropped from the set but `-C` (seven); no comma split; no bracket strip of the
+comma parts; only `+`/`:` read in comma parts; `--mirror` not read in comma parts; no backslash
+removal; no `$` removal; quotes stripped only at word ends; words read case-sensitively;
+`remote`/`clone` read case-sensitively; no dashed `git-push`, `git-remote` or `git-clone`
+(three); no `remote`; no `clone`; no mirror check; `--mirror` matched exactly instead of as a
+prefix; the mirror state swallowing the rest of the segment; the dashed check skipped for option
+words (`--exec-path)/git-push`); no quote removal in config keys; the git word read only on the
+unquoted word or only on the end-stripped one (two); and the seven rewritten. On the
+guard-dequote base, thirty-four fail; the "git word only on the end-stripped reading" mutant
+passes there because the flat view already reads `"g"it p''ush` as `git push`. A differential
+run of the old check against this code (The change, point 1) found none that only the old one blocks.
 
 ## Security self-check (ops/tick/worker.md step 2, for a PR with no spec)
 - **Owner text, tag (CONSTITUTION 1):** unchanged; the change touches no post or tag rule.
 - **Protected paths (CONSTITUTION 12):** unchanged.
 - **Crash or hang:** both functions read each word a fixed number of times (`str.strip`,
-  `str.lower`, `str.split(",")` and `str.find`, and at most two regexes without nested
+  `str.lower`, `str.split(",")` and `str.find`, and at most four regex calls without nested
   quantifiers per word), so they are linear; the
   self-test times them. A guard exception fails open, as today.
 - **What broken guard still passes the self-test:** one that misses a spelling no case names
   (an abbreviation of `force` or `prune`, such as `--for` or `--pru`, is pinned only through
   the prefix rule's `--dele` and `--mirr` cases), one that misses the commands under
-  "What still passes" above, and, after guard-dequote, one that drops the backslash from the
-  stripped word ends (the flat view covers it there).
+  "What still passes" above, and, after guard-dequote, one that reads the git word only on the
+  end-stripped word (the flat view covers it there).
 
 ## Risk if not applied
 A session's own command, or a script it writes, can delete a remote work branch or tag (and
