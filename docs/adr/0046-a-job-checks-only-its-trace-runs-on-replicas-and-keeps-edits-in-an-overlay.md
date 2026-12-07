@@ -122,8 +122,11 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    reads' chunks since ADR 0045's last commit point), and the job's admitted values with their
    total retained cost (point 5). **Every check a job makes reads the tally, and nothing else
    that a cache or the chunk store holds**: each per-job limit, ADR 0045 point 8's resident cap
-   (point 9 below), the retained cap's admission (point 5) and the overlap check (point 6). The
-   tally is a field of ADR 0045's `DocState` that `begin` sets to zero.
+   (point 9 below), the retained cap's admission (point 5) and the overlap check (point 6). Each
+   check is made at the event that feeds it (a charge is checked as it is made), so the order of
+   the events decides which check fails first. A per-call limit (per parse, per stream) reads
+   only its own call's count, as today. The tally is a field of ADR 0045's `DocState` that
+   `begin` sets to zero.
 4. **A miss appends its production; a hit appends its record, which is the same events.**
    Every read of a value, inside another value's production or not, goes through one path,
    `read(key)`, for every cached kind (an object, an object-stream table, and every later
@@ -145,14 +148,16 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
 
    So a job's trace is the same whatever the caches hold: by induction on the reads, each
    `read(key)` appends the same events on a hit as on a miss, and point 5 decides admission
-   from the tally alone. A run does at most the work its trace charges: a hit charges what it
-   doesn't redo, and a job never parses an admitted value twice.
+   from the tally alone. Apart from ADR 0045's reruns after `NeedData`, a run does no more work
+   than its trace charges: a hit charges what it doesn't redo, a dependency produced again
+   inside a hit appends its own events, and a job never parses an admitted value twice.
 5. **A job's admitted values stay cached until it ends; other values are evicted least
    recently used first.** After a value is read and is not admitted in the job, it is admitted
-   when its retained cost fits under `max_retained_bytes_per_document` beside the
-   non-evictable charges and the tally's admitted total, all three read from the tally or fixed
-   when `open` ends. Admitting it adds its cost to the tally and caches it if it isn't, evicting
-   values the running job hasn't admitted, least recently used first, until it fits. A value
+   when its retained cost (the value's and its record's, fixed by the bytes) fits under
+   `max_retained_bytes_per_document` beside the non-evictable charges (fixed when `open` ends)
+   and the tally's admitted total. Admitting it adds its cost to the tally and caches it if it
+   isn't, evicting values the running job hasn't admitted, least recently used first, until it
+   fits. A value
    that doesn't fit isn't admitted (and isn't cached if it was just parsed), so each later read
    of it in the job reads it in full again, appending its events again: that is the work the
    job does on a fresh replica too. The non-evictable charges are `XrefDocument::retain`'s (the
@@ -160,9 +165,10 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    entries, or ADR 0045's rebuilt view). A view is not a cached value and is never read through
    `read(key)`: a rebuilt file's later jobs are charged nothing for the scan, as a chain file's
    are charged nothing for the sections `open` read (#1060's R4.4). Objects and object-stream
-   tables share one recency order and one retained-cost total, and later caches join them. This
-   replaces specs/core/resolve-cache.md's admit-until-full rule across jobs and keeps it within
-   one.
+   tables share one recency order and one retained-cost total, and later caches join them. In
+   `open`'s job, ADR 0045's decision to rebuild drops every cache, so it also empties the
+   admitted set and its total, and keeps the counters (its point 6). This replaces
+   specs/core/resolve-cache.md's admit-until-full rule across jobs and keeps it within one.
 6. **Overlap is checked within a job.** A span-parsed event is checked against the spans of the
    cross-reference sections and trailers `open` read (fixed when `open` ends, the same on every
    replica) and the spans in the tally. Objects that only different jobs read are not checked
@@ -196,8 +202,9 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
      reset them.
    - **(c) Cancel.** ADR 0045 point 5 holds as written: a cancel restores, so a cancelled job's
      cached values are dropped (ADR 0043 point 5 kept them). Point 7 above only adds the signal.
-   - **(d) The resident cap.** ADR 0045 point 8's refusal reads the segment's chunk set from the
-     tally: a file read event, real or replayed, whose chunks with the tally's would exceed
+   - **(d) The resident cap.** Wherever ADR 0045 point 8 counts the chunks a segment has read
+     (its refusal and the rebuild scan's batch size), it counts the tally's chunk set: a file
+     read event, real or replayed, whose chunks with the tally's would exceed
      `max_resident_file_bytes` as `CHUNK`s gives `LimitExceeded("resident file bytes")`. The
      chunks a segment really reads are a subset of the tally's, so the pins stay under the cap.
      A hit is refused where its miss is, its dependencies' chunks included (R4.1, R5.1). The
@@ -338,8 +345,9 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    bytes, the limits, the overlay's state and the job's call. It is the same after any history
    of other jobs (cancelled ones included), with any bytes held, and on any replica, except a
    `LimitExceeded("memory")`.
-2. Every check a job makes reads only its tally and what `open` fixed. No per-job count outlives
-   its job, and no per-document cap is ever reset.
+2. No check a job makes reads what a cache or the chunk store holds: the job-wide checks read
+   its tally and what `open` fixed. No per-job count outlives its job, and no per-document cap
+   is ever reset.
 3. The base doesn't change after `open`. Every edit is in the overlay. An incremental save's
    output is the bytes as last saved followed by one update section holding exactly the
    overlay's net change since that save, and reopening it gives the document's values.
