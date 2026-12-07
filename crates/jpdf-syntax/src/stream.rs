@@ -9,6 +9,10 @@ use crate::object::{Dict, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
 
+/// The error of a stream with no `endstream` after its data: the rebuild scan reads it to know
+/// that no later stream can end either (specs/core/rebuild.md).
+pub(crate) const NO_ENDSTREAM: &str = "stream without endstream";
+
 /// What a stream's `/Length` entry gives, once an indirect value is resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Length {
@@ -69,7 +73,7 @@ pub(crate) fn read_body(
         lexer.seek(start);
     }
     let Some(keyword) = lexer.find(ENDSTREAM)? else {
-        return Err(malformed("stream without endstream", start));
+        return Err(malformed(NO_ENDSTREAM, start));
     };
     Ok(start..strip_eol(data, start, keyword))
 }

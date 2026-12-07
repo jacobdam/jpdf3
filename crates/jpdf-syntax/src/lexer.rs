@@ -21,7 +21,7 @@ fn is_delimiter(b: u8) -> bool {
     )
 }
 
-fn is_regular(b: u8) -> bool {
+pub(crate) fn is_regular(b: u8) -> bool {
     !is_whitespace(b) && !is_delimiter(b)
 }
 
@@ -407,6 +407,52 @@ impl<'a, 'b> Lexer<'a, 'b> {
         }
         self.check()?;
         Ok(None)
+    }
+
+    /// Searches forward, as [`Lexer::find`] does, for the first place where one of `needles`
+    /// starts, and returns it with the needle's index (the first that matches there). Charged
+    /// and bounded like `find`: every byte up to the needle's end, and a needle must end within
+    /// what the lexing budget has left. Not found: the bytes searched are charged, the position
+    /// is unchanged and the answer is `None`. Each byte is looked at once per needle, so the work
+    /// is linear in the bytes searched.
+    pub(crate) fn find_first_of(
+        &mut self,
+        needles: &[&[u8]],
+    ) -> Result<Option<(usize, usize)>, SyntaxError> {
+        let rest = self.data.get(self.pos..).unwrap_or_default();
+        let room = self.budget.remaining();
+        let window = rest.get(..room).unwrap_or(rest);
+        let found = (0..window.len()).find_map(|at| {
+            let tail = window.get(at..).unwrap_or_default();
+            needles
+                .iter()
+                .position(|n| !n.is_empty() && tail.starts_with(n))
+                .map(|which| (at, which))
+        });
+        if let Some((at, which)) = found {
+            let len = needles.get(which).map_or(0, |n| n.len());
+            let scanned = at.saturating_add(len);
+            let start = self.pos.saturating_add(at);
+            self.budget.charge(scanned);
+            self.pos = self.pos.saturating_add(scanned);
+            self.check()?;
+            return Ok(Some((start, which)));
+        }
+        if window.len() < rest.len() {
+            // As in `find`: the budget ran out before the end of input.
+            self.budget.charge(window.len().saturating_add(1));
+        } else {
+            self.budget.charge(window.len());
+        }
+        self.check()?;
+        Ok(None)
+    }
+
+    /// Charges `n` bytes the caller read from the data without lexing them (the rebuild's
+    /// look-back before `obj`, specs/core/rebuild.md), then checks the budget.
+    pub(crate) fn charge_read(&mut self, n: usize) -> Result<(), SyntaxError> {
+        self.budget.charge(n);
+        self.check()
     }
 
     /// After an integer: if `gen R` follows (ISO 32000-2 §7.3.10), consumes it and returns the

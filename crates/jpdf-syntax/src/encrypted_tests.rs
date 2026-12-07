@@ -363,8 +363,10 @@ fn encrypt_comes_from_the_newest_trailer() {
         assert_eq!(doc.first_id(), [0x00, 0x11], "{old}");
         assert_eq!(doc.recovery(), Recovery::default(), "{old}");
     }
-    // Older sections are still read: a malformed /Prev there is the answer, where `parse`
-    // stops at the selecting trailer. The middle trailer's first /Prev, the one read, is `(x)`.
+    // Older sections are still read: a malformed /Prev there is the chain read's answer, where
+    // `parse` stops at the selecting trailer. The middle trailer's first /Prev, the one read, is
+    // `(x)`. Since #577 that answer starts the rebuild, whose scan refuses the /Encrypt it finds
+    // (ADR 0021 point 3).
     let (data, sections) = file(
         &OBJECTS,
         &[
@@ -375,8 +377,12 @@ fn encrypt_comes_from_the_newest_trailer() {
     );
     let middle = sections.get(1).copied().unwrap_or_default();
     assert_eq!(
-        opened(&data),
+        crate::xref::chain_only(&data, &Limits::default(), true),
         Err(malformed("/Prev is not an integer", middle))
+    );
+    assert_eq!(
+        opened(&data),
+        Err(SyntaxError::Unsupported("encrypted documents"))
     );
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),

@@ -251,6 +251,19 @@ fn argument_errors_exit_2_with_empty_stdout() -> io::Result<()> {
     Ok(())
 }
 
+/// A file cut inside its `startxref` offset was exit 2 until #577; its objects are all there, so
+/// the rebuild opens it, and a damaged file the rebuild opens exits 0 (ADR 0021 point 6;
+/// specs/core/rebuild.md).
+#[test]
+fn a_file_cut_after_its_objects_is_rebuilt() -> io::Result<()> {
+    let valid = minimal_pdf(3);
+    let f = temp_file(&valid[..valid.len() - 10])?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 3}\n");
+    Ok(())
+}
+
 #[test]
 fn bad_input_files_exit_2_or_3() -> io::Result<()> {
     let valid = minimal_pdf(3);
@@ -259,7 +272,6 @@ fn bad_input_files_exit_2_or_3() -> io::Result<()> {
         b"not a pdf at all".to_vec(),
         vec![0u8; 10_000],
         valid[..valid.len() / 2].to_vec(),
-        valid[..valid.len() - 10].to_vec(),
     ];
     // An xref stream: valid PDF, not implemented yet.
     inputs.push(b"%PDF-1.7\n1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n9\n%%EOF\n".to_vec());

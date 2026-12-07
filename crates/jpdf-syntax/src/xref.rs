@@ -10,7 +10,8 @@ use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
-use crate::recovery::{Recovery, Tolerance, Tolerances};
+use crate::recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
+use crate::scan;
 use crate::stream;
 
 /// How far from the end of the file `startxref` is searched for. ISO 32000-2 §7.5.5 puts it
@@ -32,6 +33,35 @@ pub(crate) struct Entry {
     past_end: bool,
 }
 
+impl Entry {
+    /// An in-use entry: the rebuild's definitions (specs/core/rebuild.md).
+    pub(crate) const fn in_use(num: u32, offset: u32, generation: u16) -> Self {
+        Self {
+            num,
+            offset,
+            generation,
+            in_use: true,
+            past_end: false,
+        }
+    }
+
+    pub(crate) const fn num(&self) -> u32 {
+        self.num
+    }
+
+    pub(crate) const fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    pub(crate) const fn generation(&self) -> u16 {
+        self.generation
+    }
+}
+
+/// The message of the error that a section offset holding no `xref` keyword (nor a
+/// cross-reference stream) gives: [`RebuildCause::NoSectionAtOffset`].
+const EXPECTED_XREF: &str = "expected 'xref'";
+
 /// A file whose cross-reference information has been read.
 /// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
 #[derive(Debug)]
@@ -44,6 +74,8 @@ pub struct XrefDocument<'a> {
     /// Tolerance kinds applied while the cross-reference was read; the lexer and the resolves
     /// note theirs in `budget`.
     tolerances: Tolerances,
+    /// Why the rebuild replaced the file's cross-reference, when it did (ADR 0021 point 2).
+    rebuilt: Option<RebuildCause>,
     budget: LexBudget,
     /// Byte spans (start → end) of xref sections and indirect objects parsed so far. Objects in a well-formed
     /// file never overlap (ISO 32000-2 §7.3.10, §7.5.3); hostile files overlap them so that
@@ -111,8 +143,9 @@ impl<'a> XrefDocument<'a> {
         }
     }
 
-    /// The chain read of `parse` and `open`. With `Mode::Select`, also the selected `/Encrypt`
-    /// entry.
+    /// The read of `parse` and `open`: the chain read, or the rebuild when the chain read is
+    /// `Malformed` (ADR 0021 point 2). With `Mode::Select`, also the selected `/Encrypt` entry;
+    /// a rebuilt document never has one (the scan refuses `/Encrypt`, point 3).
     fn read(
         data: &'a [u8],
         limits: &Limits,
@@ -122,184 +155,274 @@ impl<'a> XrefDocument<'a> {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
         let budget = LexBudget::new(data.len(), limits);
-        let (mut offset, startxref_intact) = find_startxref(data, limits, &budget)?;
-        let mut seen = Tolerances::NONE;
-        if !startxref_intact {
-            seen = seen.with(Tolerance::StartxrefLayout);
-        }
-        let mut entries: Vec<Entry> = Vec::new();
-        let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut trailer = TrailerParts::default();
-        // Offsets of the sections read so far (a map with unit values: `jpdf-mem` charges map
-        // inserts, specs/core/syntax-memory.md).
-        let mut visited: HashMap<usize, ()> = HashMap::new();
-        let mut total_entries: usize = 0;
-        // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
-        let mut encrypt_decided = false;
-        // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
-        // first section is read.
-        let mut newest_root_is_one_ref: Option<bool> = None;
-        // `Mode::Select`: the selected `/Encrypt` entry.
-        let mut selected: Option<EncryptEntry> = None;
-        loop {
-            if mem::hash_insert(&mut visited, offset, ())?.is_some() {
-                return Err(malformed("/Prev loop in cross-reference chain", offset));
+        // The step of the chain read under way: the cause of a `Malformed` error from it.
+        let mut cause = RebuildCause::NoStartxref;
+        let chain = match read_chain(data, limits, mode, &budget, &mut cause) {
+            Ok(chain) => chain,
+            // A limit or unsupported error is final (ADR 0021 point 3).
+            Err(e @ SyntaxError::Malformed { .. }) => {
+                return Self::rebuild(data, limits, budget, cause, e).map(|doc| (doc, None));
             }
-            if visited.len() > limits.max_xref_sections {
-                return Err(SyntaxError::LimitExceeded("cross-reference sections"));
-            }
-            // Sections, like objects, never overlap in a well-formed file; hostile files stack
-            // many sections over one expensive trailer body.
-            if overlaps(&spans, offset, None) {
-                return Err(malformed("cross-reference sections overlap", offset));
-            }
-            let (mut section_trailer, end) = parse_section(
-                data,
-                offset,
-                limits,
-                &budget,
-                &mut entries,
-                &mut total_entries,
-                &mut seen,
-            )?;
-            if overlaps(&spans, offset, Some(end)) {
-                return Err(malformed("cross-reference sections overlap", offset));
-            }
-            mem::btree_insert(&mut spans, offset, end)?;
-            // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
-            // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
-            // stream resolve to null. Merge its entries here once streams are read (#78).
-            // The newest trailer with an `/Encrypt` key decides; a non-null value there is
-            // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
-            // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
-            // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
-            // exactly one `/Root` key and its value is a reference, is an unencrypted document,
-            // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
-            // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null is
-            // no entry. Without that `/Root` a lone null is no entry and decides nothing. A
-            // duplicate `/Root` key in the newest trailer, whatever its values, disqualifies the
-            // null (a refusal on the safe side); separately, the trailer lookup (`fill_from`)
-            // keeps the first `/Root` entry whose value is a reference, newest trailer first.
-            let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
-                let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
-                matches!(
-                    (roots.next(), roots.next()),
-                    (Some((_, Object::Ref(_))), None)
-                )
-            });
-            // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
-            // looked at, and only their entries and `/ID` are read.
-            let mut selects_here = false;
-            if selected.is_none()
-                && !encrypt_decided
-                && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt")
-            {
-                let keys = section_trailer
-                    .0
-                    .iter()
-                    .filter(|(k, _)| k == b"Encrypt")
-                    .count();
-                if section_trailer.get(b"Encrypt").is_some() {
-                    if mode == Mode::Refuse {
-                        return Err(SyntaxError::Unsupported("encrypted documents"));
-                    }
-                    if keys > 1 {
-                        // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
-                        return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
-                    }
-                    if !trailer.newest {
-                        // ADR 0022 point 5 reads it from this older trailer, a tolerance the
-                        // engines don't share (they read the file unencrypted, #869): refused
-                        // until #869 and #948 decide it (P14).
-                        return Err(SyntaxError::Unsupported(
-                            "/Encrypt only in an older trailer",
-                        ));
-                    }
-                    selects_here = true;
-                } else {
-                    encrypt_decided = root_ok;
-                }
-            } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
-                // Without the lone null's reading, this older value would have been refused.
-                seen = seen.with(Tolerance::EncryptNullOverOlder);
-            }
-            if selects_here {
-                let value = take_value(&mut section_trailer, b"Encrypt");
-                selected = Some(EncryptEntry {
-                    value,
-                    offset,
-                    id: take_first_id(&mut section_trailer),
-                });
-            }
-            if section_trailer.get(b"XRefStm").is_some() {
-                seen = seen.with(Tolerance::XRefStmIgnored);
-            }
-            // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
-            // only to reject it.
-            let prev = match section_trailer.get(b"Prev") {
-                None => None,
-                Some(Object::Integer(p)) => Some(
-                    usize::try_from(*p).map_err(|_| malformed("negative /Prev offset", offset))?,
-                ),
-                Some(_) => return Err(malformed("/Prev is not an integer", offset)),
-            };
-            trailer.fill_from(section_trailer)?;
-            trailer.newest = false;
-            match prev {
-                None => break,
-                Some(p) => offset = p,
-            }
-        }
-        if trailer.fallback {
-            seen = seen.with(Tolerance::TrailerEntryFallback);
-        }
-        let size = trailer.size.as_ref().and_then(|(_, v)| v.as_integer());
-        if size.is_none() {
-            seen = seen.with(Tolerance::SizeMissing);
-        }
-        let trailer = trailer.into_dict()?;
-        // ISO 32000-2 §7.5.6: sections were read newest first; the stable sort keeps that order
-        // among equal numbers and `dedup` keeps the first, so the newest entry wins. The stable
-        // sort allocates its own scratch buffer of at most `len` entries, so that bound is
-        // admitted for the length of the sort (specs/core/syntax-memory.md item 4).
-        let scratch = entries
-            .len()
-            .checked_mul(size_of::<Entry>())
-            .ok_or(mem::MEMORY)?;
-        let held = mem::admit(scratch)?;
-        entries.sort_by_key(|e| e.num);
-        drop(held);
-        entries.dedup_by_key(|e| e.num);
-        // Over the newest entry of each number only: an older entry an update replaced is not
-        // read.
-        if entries.iter().any(|e| e.past_end) {
-            seen = seen.with(Tolerance::OffsetPastEnd);
-        }
-        let top_in_use = entries
-            .iter()
-            .rev()
-            .find(|e| e.in_use)
-            .map(|e| i64::from(e.num));
-        if let (Some(size), Some(top)) = (size, top_in_use)
-            && top >= size
-        {
-            seen = seen.with(Tolerance::SizeTooSmall);
-        }
+            Err(e) => return Err(e),
+        };
         let doc = Self {
             data,
             limits: limits.clone(),
-            entries,
-            trailer,
-            tolerances: seen,
+            entries: chain.entries,
+            trailer: chain.trailer,
+            tolerances: chain.seen,
+            rebuilt: None,
             budget,
-            spans: RefCell::new(spans),
+            spans: RefCell::new(chain.spans),
             cache: RefCell::new(BTreeMap::new()),
             retained: Cell::new(0),
             decryptor: None,
         };
-        Ok((doc, selected))
+        Ok((doc, chain.selected))
     }
 
+    /// The rebuild (ADR 0021 points 2 and 4; specs/core/rebuild.md): the scan's view replaces
+    /// the whole cross-reference, carrying the lexing budget the chain read spent. With no
+    /// `/Root` found, `error`, the chain read's, is returned. The tolerances the chain read and
+    /// the scan noted are dropped with the chain's view: only what is read from the rebuilt
+    /// view counts.
+    fn rebuild(
+        data: &'a [u8],
+        limits: &Limits,
+        budget: LexBudget,
+        cause: RebuildCause,
+        error: SyntaxError,
+    ) -> Result<Self, SyntaxError> {
+        let Some(view) = scan::scan(data, limits, &budget)? else {
+            return Err(error);
+        };
+        budget.restore(Tolerances::NONE);
+        Ok(Self {
+            data,
+            limits: limits.clone(),
+            entries: view.entries,
+            trailer: view.trailer,
+            tolerances: Tolerances::NONE,
+            rebuilt: Some(cause),
+            budget,
+            spans: RefCell::new(BTreeMap::new()),
+            cache: RefCell::new(BTreeMap::new()),
+            retained: Cell::new(0),
+            decryptor: None,
+        })
+    }
+}
+
+/// What the chain read found: the entries (one per number, the newest), the trailer entries
+/// kept, the tolerances it applied, the sections' spans and, with `Mode::Select`, the selected
+/// `/Encrypt` entry.
+struct Chain {
+    entries: Vec<Entry>,
+    trailer: Dict,
+    seen: Tolerances,
+    spans: BTreeMap<usize, usize>,
+    selected: Option<EncryptEntry>,
+}
+
+/// The chain read alone, without the rebuild a `Malformed` answer starts (tests of its own exit
+/// paths and budget checks). `select`: as `open` reads it, else as `parse`.
+#[cfg(test)]
+pub(crate) fn chain_only(data: &[u8], limits: &Limits, select: bool) -> Result<(), SyntaxError> {
+    let budget = LexBudget::new(data.len(), limits);
+    let mode = if select { Mode::Select } else { Mode::Refuse };
+    read_chain(data, limits, mode, &budget, &mut RebuildCause::NoStartxref).map(|_| ())
+}
+
+/// The chain read: `startxref`, then every cross-reference section reachable through `/Prev`.
+/// Before each step it sets `cause` to the [`RebuildCause`] a `Malformed` error from that step
+/// is (ADR 0021 point 2).
+fn read_chain(
+    data: &[u8],
+    limits: &Limits,
+    mode: Mode,
+    budget: &LexBudget,
+    cause: &mut RebuildCause,
+) -> Result<Chain, SyntaxError> {
+    let (mut offset, startxref_intact) = find_startxref(data, limits, budget, cause)?;
+    let mut seen = Tolerances::NONE;
+    if !startxref_intact {
+        seen = seen.with(Tolerance::StartxrefLayout);
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut trailer = TrailerParts::default();
+    // Offsets of the sections read so far (a map with unit values: `jpdf-mem` charges map
+    // inserts, specs/core/syntax-memory.md).
+    let mut visited: HashMap<usize, ()> = HashMap::new();
+    let mut total_entries: usize = 0;
+    // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
+    let mut encrypt_decided = false;
+    // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
+    // first section is read.
+    let mut newest_root_is_one_ref: Option<bool> = None;
+    // `Mode::Select`: the selected `/Encrypt` entry.
+    let mut selected: Option<EncryptEntry> = None;
+    loop {
+        if mem::hash_insert(&mut visited, offset, ())?.is_some() {
+            *cause = RebuildCause::PrevLoop;
+            return Err(malformed("/Prev loop in cross-reference chain", offset));
+        }
+        if visited.len() > limits.max_xref_sections {
+            return Err(SyntaxError::LimitExceeded("cross-reference sections"));
+        }
+        // Sections, like objects, never overlap in a well-formed file; hostile files stack
+        // many sections over one expensive trailer body.
+        if overlaps(&spans, offset, None) {
+            *cause = RebuildCause::SectionsOverlap;
+            return Err(malformed("cross-reference sections overlap", offset));
+        }
+        let section = parse_section(
+            data,
+            offset,
+            limits,
+            budget,
+            &mut entries,
+            &mut total_entries,
+            &mut seen,
+        );
+        let (mut section_trailer, end) = match section {
+            Ok(section) => section,
+            Err(e) => {
+                *cause = match e {
+                    SyntaxError::Malformed { what, .. } if what == EXPECTED_XREF => {
+                        RebuildCause::NoSectionAtOffset
+                    }
+                    _ => RebuildCause::BadSection,
+                };
+                return Err(e);
+            }
+        };
+        if overlaps(&spans, offset, Some(end)) {
+            *cause = RebuildCause::SectionsOverlap;
+            return Err(malformed("cross-reference sections overlap", offset));
+        }
+        mem::btree_insert(&mut spans, offset, end)?;
+        // ISO 32000-2 §7.5.8.4: a hybrid file's table is complete for readers without
+        // cross-reference streams, so `/XRefStm` is ignored and objects listed only in that
+        // stream resolve to null. Merge its entries here once streams are read (#78).
+        // The newest trailer with an `/Encrypt` key decides; a non-null value there is
+        // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
+        // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
+        // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
+        // exactly one `/Root` key and its value is a reference, is an unencrypted document,
+        // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
+        // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null is
+        // no entry. Without that `/Root` a lone null is no entry and decides nothing. A
+        // duplicate `/Root` key in the newest trailer, whatever its values, disqualifies the
+        // null (a refusal on the safe side); separately, the trailer lookup (`fill_from`)
+        // keeps the first `/Root` entry whose value is a reference, newest trailer first.
+        let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
+            let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
+            matches!(
+                (roots.next(), roots.next()),
+                (Some((_, Object::Ref(_))), None)
+            )
+        });
+        // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
+        // looked at, and only their entries and `/ID` are read.
+        let mut selects_here = false;
+        if selected.is_none()
+            && !encrypt_decided
+            && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt")
+        {
+            let keys = section_trailer
+                .0
+                .iter()
+                .filter(|(k, _)| k == b"Encrypt")
+                .count();
+            if section_trailer.get(b"Encrypt").is_some() {
+                if mode == Mode::Refuse {
+                    return Err(SyntaxError::Unsupported("encrypted documents"));
+                }
+                if keys > 1 {
+                    // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
+                    return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
+                }
+                if !trailer.newest {
+                    // ADR 0022 point 5 reads it from this older trailer, a tolerance the
+                    // engines don't share (they read the file unencrypted, #869): refused
+                    // until #869 and #948 decide it (P14).
+                    return Err(SyntaxError::Unsupported(
+                        "/Encrypt only in an older trailer",
+                    ));
+                }
+                selects_here = true;
+            } else {
+                encrypt_decided = root_ok;
+            }
+        } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
+            // Without the lone null's reading, this older value would have been refused.
+            seen = seen.with(Tolerance::EncryptNullOverOlder);
+        }
+        if selects_here {
+            let value = take_value(&mut section_trailer, b"Encrypt");
+            selected = Some(EncryptEntry {
+                value,
+                offset,
+                id: take_first_id(&mut section_trailer),
+            });
+        }
+        if section_trailer.get(b"XRefStm").is_some() {
+            seen = seen.with(Tolerance::XRefStmIgnored);
+        }
+        // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
+        // only to reject it.
+        // A bad `/Prev` is a section that fails to parse.
+        *cause = RebuildCause::BadSection;
+        let prev = match section_trailer.get(b"Prev") {
+            None => None,
+            Some(Object::Integer(p)) => {
+                Some(usize::try_from(*p).map_err(|_| malformed("negative /Prev offset", offset))?)
+            }
+            Some(_) => return Err(malformed("/Prev is not an integer", offset)),
+        };
+        trailer.fill_from(section_trailer)?;
+        trailer.newest = false;
+        match prev {
+            None => break,
+            Some(p) => offset = p,
+        }
+    }
+    if trailer.fallback {
+        seen = seen.with(Tolerance::TrailerEntryFallback);
+    }
+    let size = trailer.size.as_ref().and_then(|(_, v)| v.as_integer());
+    if size.is_none() {
+        seen = seen.with(Tolerance::SizeMissing);
+    }
+    let trailer = trailer.into_dict()?;
+    // ISO 32000-2 §7.5.6: sections were read newest first, so the newest entry wins.
+    newest_per_number(&mut entries)?;
+    // Over the newest entry of each number only: an older entry an update replaced is not
+    // read.
+    if entries.iter().any(|e| e.past_end) {
+        seen = seen.with(Tolerance::OffsetPastEnd);
+    }
+    let top_in_use = entries
+        .iter()
+        .rev()
+        .find(|e| e.in_use)
+        .map(|e| i64::from(e.num));
+    if let (Some(size), Some(top)) = (size, top_in_use)
+        && top >= size
+    {
+        seen = seen.with(Tolerance::SizeTooSmall);
+    }
+    Ok(Chain {
+        entries,
+        trailer,
+        seen,
+        spans,
+        selected,
+    })
+}
+
+impl<'a> XrefDocument<'a> {
     /// Charges `cost` bytes, kept for as long as this document, to
     /// `Limits::max_retained_bytes_per_document` (the encrypted open's dictionary, `/ID` and
     /// exempt set, ADR 0017 requirement 5): past it, `LimitExceeded("retained bytes")`.
@@ -339,10 +462,11 @@ impl<'a> XrefDocument<'a> {
     }
 
     /// What this reader recovered from (ADR 0021 point 6; specs/core/recovery.md): the
-    /// tolerances applied while the cross-reference was read, and those the resolves so far
-    /// applied (a resolve that fails adds none). No rebuild runs yet (#577).
+    /// rebuild's cause when the scan's view replaced the file's cross-reference
+    /// (specs/core/rebuild.md), the tolerances applied while the cross-reference was read, and
+    /// those the resolves so far applied (a resolve that fails adds none).
     pub fn recovery(&self) -> Recovery {
-        Recovery::with_tolerances(self.tolerances.union(self.budget.noted()))
+        Recovery::new(self.rebuilt, self.tolerances.union(self.budget.noted()))
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
@@ -531,6 +655,22 @@ impl<'a> XrefDocument<'a> {
         }
         Ok(())
     }
+}
+
+/// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their
+/// order among equal numbers and `dedup` keeps the first. The stable sort allocates its own
+/// scratch buffer of at most `len` entries, so that bound is admitted for the length of the
+/// sort (specs/core/syntax-memory.md item 4).
+pub(crate) fn newest_per_number(entries: &mut Vec<Entry>) -> Result<(), SyntaxError> {
+    let scratch = entries
+        .len()
+        .checked_mul(size_of::<Entry>())
+        .ok_or(mem::MEMORY)?;
+    let held = mem::admit(scratch)?;
+    entries.sort_by_key(|e| e.num);
+    drop(held);
+    entries.dedup_by_key(|e| e.num);
+    Ok(())
 }
 
 /// Fixed cost of one cache entry in the map: the key and the `Arc` pointer (16 bytes) in a
@@ -754,7 +894,9 @@ fn find_startxref(
     data: &[u8],
     limits: &Limits,
     budget: &LexBudget,
+    cause: &mut RebuildCause,
 ) -> Result<(usize, bool), SyntaxError> {
+    *cause = RebuildCause::NoStartxref;
     const KEY: &[u8] = b"startxref";
     let from = data.len().saturating_sub(STARTXREF_WINDOW);
     let tail = data.get(from..).unwrap_or_default();
@@ -763,6 +905,8 @@ fn find_startxref(
         .rposition(|w| w == KEY)
         .and_then(|i| i.checked_add(from))
         .ok_or_else(|| malformed("startxref not found", data.len()))?;
+    // ADR 0021 point 2: an offset that is not a number, or past the end, holds no section.
+    *cause = RebuildCause::NoSectionAtOffset;
     let mut p = Parser::new(data, at.saturating_add(KEY.len()), limits, budget);
     let offset = match p.lexer.next_token()? {
         Some(Token::Integer(o)) => usize::try_from(o).ok(),
@@ -810,7 +954,7 @@ fn parse_section(
             return Err(if stream {
                 SyntaxError::Unsupported("cross-reference streams")
             } else {
-                malformed("expected 'xref'", offset)
+                malformed(EXPECTED_XREF, offset)
             });
         }
     }
@@ -971,15 +1115,41 @@ mod tests {
     fn startxref_must_point_inside_the_file() {
         let l = Limits::default();
         let b = LexBudget::new(0, &l);
-        assert!(find_startxref(b"startxref\n999\n%%EOF", &l, &b).is_err());
-        assert!(find_startxref(b"startxref\n-1\n%%EOF", &l, &b).is_err());
-        assert!(find_startxref(b"nothing here", &l, &b).is_err());
+        assert!(
+            find_startxref(
+                b"startxref\n999\n%%EOF",
+                &l,
+                &b,
+                &mut RebuildCause::NoStartxref
+            )
+            .is_err()
+        );
+        assert!(
+            find_startxref(
+                b"startxref\n-1\n%%EOF",
+                &l,
+                &b,
+                &mut RebuildCause::NoStartxref
+            )
+            .is_err()
+        );
+        assert!(find_startxref(b"nothing here", &l, &b, &mut RebuildCause::NoStartxref).is_err());
         assert_eq!(
-            find_startxref(b"xref startxref 0 %%EOF", &l, &b),
+            find_startxref(
+                b"xref startxref 0 %%EOF",
+                &l,
+                &b,
+                &mut RebuildCause::NoStartxref
+            ),
             Ok((0, false))
         );
         assert_eq!(
-            find_startxref(b"xref\nstartxref\n0\n%%EOF", &l, &b),
+            find_startxref(
+                b"xref\nstartxref\n0\n%%EOF",
+                &l,
+                &b,
+                &mut RebuildCause::NoStartxref
+            ),
             Ok((0, true))
         );
     }
@@ -1568,7 +1738,8 @@ mod tests {
         let at = |body: &[u8]| {
             let mut data = body.to_vec();
             data.extend(b"\nstartxref\n0\n%%EOF");
-            XrefDocument::parse(&data, &l).map(|_| ())
+            // The chain read's answer: since #577 a `Malformed` one starts the rebuild.
+            chain_only(&data, &l, false)
         };
         let stream = Err(SyntaxError::Unsupported("cross-reference streams"));
         let not_xref = Err(malformed("expected 'xref'", 0));
@@ -1646,7 +1817,9 @@ mod tests {
                     lex_budget_slack: slack,
                     ..Limits::default()
                 };
-                XrefDocument::parse(&data, &l).map(|_| ())
+                // The chain read's own budget checks: since #577 a `Malformed` answer starts
+                // the rebuild, which charges more.
+                chain_only(&data, &l, false)
             };
             let name = String::from_utf8_lossy(body);
             assert_eq!(
@@ -1773,7 +1946,8 @@ mod tests {
                     SyntaxError::Malformed { what, .. } => malformed(what, prev),
                     other => other.clone(),
                 };
-                assert_eq!(XrefDocument::parse(&data, &l).map(|_| ()), Err(expected));
+                // The chain read's answer: since #577 a `Malformed` one starts the rebuild.
+                assert_eq!(chain_only(&data, &l, false), Err(expected));
             }
         }
     }
@@ -2002,14 +2176,19 @@ mod tests {
             assert_eq!(got, want, "{trailers:?}");
         }
         // After a newer /Encrypt null, an older trailer with /Encrypt is still parsed and
-        // checked: its malformed /Prev is the answer.
+        // checked: its malformed /Prev is the chain read's answer. Since #577 that starts the
+        // rebuild, whose scan refuses the /Encrypt it finds (ADR 0021 point 3).
         let data = chain(&[
             "/Size 1 /Encrypt 9 0 R /Prev (x)",
             "/Size 1 /Root 1 0 R /Encrypt null",
         ]);
         assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            chain_only(&data, &Limits::default(), false),
             Err(malformed("/Prev is not an integer", 9))
+        );
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            encrypted
         );
         // And the chain limits still count it (S1.4): two one-entry sections parse at a limit
         // of 2 sections and 2 entries, and each limit at 1 is refused.
@@ -2045,9 +2224,15 @@ mod tests {
         data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
         data.extend(format!("trailer\n<< /Size 1 /Prev {old} >>\n) >>\n").as_bytes());
         data.extend(format!("startxref\n{new}\n%%EOF\n").as_bytes());
+        // The chain read's answer; since #577 it starts the rebuild, whose scan refuses the
+        // older trailer's /Encrypt (ADR 0021 point 3).
+        assert_eq!(
+            chain_only(&data, &Limits::default(), false),
+            Err(malformed("cross-reference sections overlap", old))
+        );
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            Err(malformed("cross-reference sections overlap", old))
+            Err(SyntaxError::Unsupported("encrypted documents"))
         );
         // And after a deciding null in the newer trailer (S2.6).
         let mut data = b"%PDF-1.7\n".to_vec();
@@ -2056,9 +2241,15 @@ mod tests {
         data.extend(b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Root 1 0 R ");
         data.extend(format!("/Encrypt null /Prev {old} >>\n) >>\n").as_bytes());
         data.extend(format!("startxref\n{new}\n%%EOF\n").as_bytes());
+        // The chain read's answer; since #577 it starts the rebuild, whose scan refuses the
+        // older trailer's /Encrypt (ADR 0021 point 3).
+        assert_eq!(
+            chain_only(&data, &Limits::default(), false),
+            Err(malformed("cross-reference sections overlap", old))
+        );
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            Err(malformed("cross-reference sections overlap", old))
+            Err(SyntaxError::Unsupported("encrypted documents"))
         );
     }
 

@@ -243,7 +243,8 @@ fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            XrefDocument::parse(data, &limits).map(|_| ())
+            // The chain read's own checks: since #577 a `Malformed` answer starts the rebuild.
+            crate::xref::chain_only(data, &limits, false)
         };
         assert_eq!(at(2), Err(malformed), "{data:?}");
         assert_eq!(
