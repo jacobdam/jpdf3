@@ -22,13 +22,14 @@ fn n(x: u64) -> usize {
     usize::try_from(x).unwrap()
 }
 
-/// A member as written: `deflate` wraps the bytes in one stored deflate block (a valid raw
-/// stream of method 8); `size` overrides the declared size.
+/// A member as written: `deflate` wraps the bytes in stored deflate blocks (a valid raw
+/// stream of method 8); `size` overrides the declared size and `raw` the compressed bytes.
 struct M {
     name: &'static str,
     data: Vec<u8>,
     deflate: bool,
     size: Option<usize>,
+    raw: Option<Vec<u8>>,
 }
 
 fn stored(name: &'static str, data: &[u8]) -> M {
@@ -37,6 +38,7 @@ fn stored(name: &'static str, data: &[u8]) -> M {
         data: data.to_vec(),
         deflate: false,
         size: None,
+        raw: None,
     }
 }
 
@@ -55,14 +57,23 @@ fn p32(b: &mut Vec<u8>, v: usize) {
     b.extend_from_slice(&u32::try_from(v).unwrap().to_le_bytes());
 }
 
-/// The member's compressed bytes: the data, or one final stored deflate block holding it.
+/// The member's compressed bytes: `raw`, the data, or stored deflate blocks of at most
+/// 65 535 bytes holding it, the last one final.
 fn body(m: &M) -> Vec<u8> {
+    if let Some(raw) = &m.raw {
+        return raw.clone();
+    }
     if !m.deflate {
         return m.data.clone();
     }
-    let [lo, hi] = u16::try_from(m.data.len()).unwrap().to_le_bytes();
-    let mut d = vec![1, lo, hi, !lo, !hi];
-    d.extend_from_slice(&m.data);
+    let mut d = Vec::new();
+    let chunks: Vec<&[u8]> = m.data.chunks(65_535).collect();
+    for (i, c) in chunks.iter().enumerate() {
+        let [lo, hi] = u16::try_from(c.len()).unwrap().to_le_bytes();
+        let last = u8::from(add(i, 1) == chunks.len());
+        d.extend_from_slice(&[last, lo, hi, !lo, !hi]);
+        d.extend_from_slice(c);
+    }
     d
 }
 
@@ -260,6 +271,36 @@ fn samples_reads_and_hashes_the_members() {
     assert_eq!(m.entries.len(), 2);
     let line = format!("source gov {BASE} files=2 archives=2 ");
     assert!(m.comments[2].starts_with(&line), "{:?}", m.comments);
+}
+
+#[test]
+fn size_bounds_are_exact() {
+    // At the bounds: `size` exactly 16 MiB is sampled and read. One past `csize`'s bound
+    // (16 MiB + 64 KiB + 1 compressed bytes, declared 1 byte) is counted and never read.
+    let full = vec![b'%'; n(MAX_MEMBER_BYTES)];
+    let mut over = deflated("000/000004.pdf", b"x");
+    over.raw = Some(vec![0; add(n(MAX_MEMBER_CSIZE), 1)]);
+    let a = archive(&[deflated("000/000002.pdf", &full), over], 0);
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    let (groups, _) = sample(&s, &[source(1)], None, 2).unwrap();
+    let rows: Vec<_> = groups[0]
+        .rows
+        .iter()
+        .map(|r| (r.size, r.blob.clone()))
+        .collect();
+    assert_eq!(rows, [(MAX_MEMBER_BYTES, git_blob_id(&full))]);
+    assert!(
+        groups[0].tail.contains(" sampled=1 too_large=1 "),
+        "{}",
+        groups[0].tail
+    );
+    let over_header = add(add(44, n(MAX_MEMBER_BYTES)), 5 * 257);
+    assert!(
+        s.log().iter().all(|r| r.1 != w(over_header)),
+        "{:?}",
+        s.log()
+    );
 }
 
 #[test]
