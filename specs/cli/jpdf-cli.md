@@ -425,9 +425,11 @@ Self-check (#77):
   engines, and its mutants fail a test too (checked by hand): never deciding on a missing key
   (the code before #869) fails `newest_trailer_with_encrypt_decides`,
   `encrypt_comes_from_the_newest_trailer`, `null_values_in_update_trailers` and the engine
-  table; deciding on a missing key without the `/Root` check, or in an older trailer too, fails
-  the first two and the engine table; reporting `EncryptNullOverOlder` for it fails
-  `encrypt_comes_from_the_newest_trailer` and `every_kind_has_a_fixture`.
+  table; deciding on a missing key without the `/Root` check fails all four; reporting
+  `EncryptNullOverOlder` for it, or no tolerance, fails `encrypt_comes_from_the_newest_trailer`
+  and `each_tolerance_sets_exactly_its_kind`. Only the newest trailer can decide: with its one
+  `/Root` reference it always ends the choice (a value is selected or refused, no value
+  decides), so no older trailer meets the `/Root` check.
   These fail a test (checked by hand mutants): never setting the decision (the code before
   #861), checking every trailer again after it, matching any key that starts with `Encrypt`,
   and treating any trailer as having the key (`newest_trailer_with_encrypt_decides`); deciding

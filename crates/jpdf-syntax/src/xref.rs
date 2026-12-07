@@ -338,8 +338,7 @@ impl<'a> XrefDocument<'a> {
             // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
             // looked at, and only their entries and `/ID` are read.
             let mut selects_here = false;
-            let has_key = section_trailer.0.iter().any(|(k, _)| k == b"Encrypt");
-            if selected.is_none() && encrypt_decided.is_none() && (has_key || trailer.newest) {
+            if selected.is_none() && encrypt_decided.is_none() {
                 let keys = section_trailer
                     .0
                     .iter()
@@ -364,8 +363,11 @@ impl<'a> XrefDocument<'a> {
                         ));
                     }
                     selects_here = true;
-                } else if trailer.newest && root_ok {
-                    encrypt_decided = Some(if has_key {
+                } else if root_ok {
+                    // Only the newest trailer gets here with `root_ok`: with that `/Root` it
+                    // selects or refuses a value, or decides here. An older trailer without a
+                    // value gets here only without it, and decides nothing.
+                    encrypt_decided = Some(if keys > 0 {
                         Tolerance::EncryptNullOverOlder
                     } else {
                         Tolerance::EncryptAbsentOverOlder
