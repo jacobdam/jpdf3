@@ -62,16 +62,16 @@ and holds anything the shell would expand, quote, escape or split is blocked who
 of plain words, which the shell passes to git unchanged, is read word by word.
 
 ## The invariant
-For every guard rule that stops a write to a remote ref (a delete, a forced update, a mirror push,
-a push refspec or mirror flag set through config, a ref deleted through gh; a "push rule"):
+For every guard rule that stops a write to a remote ref through git (a delete, a forced update, a
+mirror push, a push refspec or mirror flag set through config; a "push rule"; a ref write through
+gh is left to the guard's gh rules and to task 2's ruleset, clause 5):
 
 1. **Trigger.** Take the command text as the hook receives it, with only the title and body of a
    single plain tagged gh post removed (the texts the guard's inert view removes, ADR 0038 clause
    1's exception) and no whitespace collapsed. Remove each backslash-newline pair (a line
    continuation, which the shell removes before it reads words), then every character that is not
    an ASCII letter, a digit, whitespace, `.` or `-`, and lowercase the rest. The rule fires when
-   that text contains an entry of a closed list: `push`, `send-pack`, `mirror`, `remote.` (task 1),
-   and `refs`, `delete-branch`, or the words `gh`, `pr`, `close` in a row (task 3). Removing
+   that text contains an entry of a closed list: `push`, `send-pack`, `mirror`, `remote.`. Removing
    characters only joins text, so a quote, an escape or a continuation inside an entry never hides
    it (`pu''sh`, `pu\sh`, `pu` + backslash-newline + `sh`).
 2. **Plain or blocked.** A command the rule fires on passes only if every character of that text
@@ -87,11 +87,10 @@ a push refspec or mirror flag set through config, a ref deleted through gh; a "p
    - starts with `+` (a forced update), `:` (an empty source deletes; a bare `:` pushes every
      matching branch) or `=` (zsh replaces `=name` with a path at run time);
    - is a long option (`--` and a name, with an optional `=value`) whose name is a non-empty
-     prefix of an entry of a closed list: `delete`, `delete-branch`, `force`, `force-with-lease`,
-     `force-if-includes`, `mirror`, `prune` (git and gh take a unique prefix);
+     prefix of an entry of a closed list: `delete`, `force`, `force-with-lease`,
+     `force-if-includes`, `mirror`, `prune` (git takes a unique prefix);
    - is a short-option word (one `-` and more characters) that holds `d` or `f`;
-   - holds `alias.` (a git alias set in the command), or `git/refs` (the REST path that updates
-     and deletes refs);
+   - holds `alias.` (a git alias set in the command);
    - holds `remote.` and, later, `.push` or `.mirror` (a key set or read through `git config`,
      `-c`, `--config-env` or the `GIT_CONFIG_KEY_<n>` variables).
 
@@ -101,17 +100,21 @@ a push refspec or mirror flag set through config, a ref deleted through gh; a "p
    requoted or a character escaped (clause 2 makes this hold by construction: every separator,
    quote and escape is outside the plain set, and clause 1's removal keeps the trigger); its time
    is linear in the command's length with no file-system call; a command it fires on that is
-   longer than a fixed cap blocks (task 1 sets the cap, which covers only these commands: the hook
-   has no length cap for Bash commands today, and a long tagged gh post doesn't fire the rule);
-   an exception blocks.
+   longer than a fixed cap blocks (task 1 sets the cap, which covers only these commands and
+   measures the text clause 2 reads, with a post's title and body removed: the hook has no length
+   cap for Bash commands today, and a long tagged gh post's body never counts); an exception
+   blocks.
 5. **Residual.** What the rule doesn't see is listed in its proposal, and only these kinds, a
    subset of ADR 0038 clause 4's, may be listed: an entry of the trigger list built at run time
    from text that doesn't hold it after clause 1's removal (brace expansion or a range, a glob, a
    variable, a substitution, an escape sequence); a shell alias or function, or a git alias in a
    config file; a script or an interpreter's code the command runs from a file; a tool outside the
-   rule's closed list (a config file written by another tool or an editor, a program that pushes
-   by itself). Any other kind needs this ADR amended. A reproduced remote ref write that clause 1,
-   2 or 3 should have blocked, or that is not on the list, is a defect of the rule.
+   rule's closed list (a config file written by another tool or an editor, a program that pushes by
+   itself, and gh's own ref writes: a `gh api` call that deletes, renames or force-updates a ref in
+   any spelling, `gh pr close` with `-d` in any argument order, a gh alias, which the guard's gh
+   rules check as they do today and task 2's ruleset refuses on the server). Any other kind needs
+   this ADR amended. A reproduced remote ref write that clause 1, 2 or 3 should have blocked, or
+   that is not on the list, is a defect of the rule.
 
 A reviewer can say "this diff breaks it" for a concrete input: a command whose cleaned text holds
 a trigger entry and a character outside the plain set, and that passes; a plain command with a word
@@ -122,7 +125,7 @@ block into a pass.
 1. **Types:** none. The guard is a Python hook over untyped text.
 2. **A gate:** the guard's self-test, run by its `ops/protected-tests/` entry (P5), gets for the
    push rule: one blocked case per entry of each closed list (each trigger entry, each long option,
-   `d` and `f` in a cluster, `+`, `:`, `=`, `alias.`, `git/refs`, `.push` and `.mirror` after
+   `d` and `f` in a cluster, `+`, `:`, `=`, `alias.`, `.push` and `.mirror` after
    `remote.`); one blocked case per ASCII character outside the plain set, each in an otherwise
    plain push of a branch (the printable ones written as one space-split string, ops/TICK.md §0;
    the tab, the newline and the other control characters built with `chr()`); cases that pin clause
@@ -134,8 +137,8 @@ block into a pass.
    cap, a plain push of exactly the cap that passes and one character longer that blocks, and a
    timing unit at the cap for each input class (a plain command, a command that fails clause 2 at
    its last character); and the nearest misses that stay allowed (the plain pushes sessions use:
-   `git push -u origin t/12-x`, `git -C <dir> push origin HEAD:t/12-x`). Task 1 writes it for its
-   entries and task 3 for the gh ones, each in its proposal (protected, CONSTITUTION 12). ADR 0038
+   `git push -u origin t/12-x`, `git -C <dir> push origin HEAD:t/12-x`). Task 1 writes it, in its
+   proposal (protected, CONSTITUTION 12). ADR 0038
    task 1's variant generator, once on main, covers the requoted and wrapped forms too.
 3. **A measurement:** none: a guard rule has no running property a harness could measure. The
    layer the residual falls to is task 2's ruleset, which comes with a test plan the owner runs
@@ -157,7 +160,7 @@ continuation case), not lowercasing (`GIT PUSH`, `REMOTE.origin.MIRROR`), starti
 :t/12-x`, PR #1020's R1.1), a value-skip list, removing a long-option entry or the `=` start test,
 and a cap off by one (the boundary pair).
 
-What still passes: a plain-set character the shell expands in a way no case shows, a git or gh
+What still passes: a plain-set character the shell expands in a way no case shows, a git
 option that deletes or forces a remote ref under a name no closed list holds (a future release),
 and everything clause 5 lists. Those are reviewer vigilance and task 2's layer.
 
@@ -177,34 +180,33 @@ and everything clause 5 lists. Those are reviewer vigilance and task 2's layer.
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
 | 1 | Proposal: the guard's git push rule under ADR 0041. Rewrite `ops/proposals/guard-push-delete.md` and one diff for `.claude/hooks/guard.py` (on PR #959's guard while #853 is open, else on main's): clauses 1 to 4 for the git entries (`push`, `send-pack`, `mirror`, `remote.`), replacing the old flag regexes and PR #1020's walk and `remote_push_config`; the length cap; the self-test cases of Enforcement 2; the differential run against the old check; the residual list (clause 5 kinds only) and the false positives it adds (Consequences); and, for the owner's apply PR to carry so they land with the rule, the new text of ops/TICK.md §0's guard bullet and of ops/tick/review.md's list of post text that trips the guard (Requirements on future callers). Reuses PR #1020's measurement table and reproductions. About 250 lines of guard code, 450 of cases and 250 of proposal text. Lane: strict. | #1021 |
-| 2 | Proposal: a ruleset for the agent's branches. Write `ops/proposals/agent-branch-ruleset.md` with a ruleset file for `ops/rulesets/` that refuses deletion and non-fast-forward updates of `refs/heads/t/*` with no bypass actor (the agent and the owner share one account, so a bypass would cover the agent), and a test plan the owner runs with canary branches: a delete and a forced push through `git` and `gh api` refused; a squash merge of a PR from a `t/` branch with the repository's `delete_branch_on_merge` (on today) recorded either way; what the loop does about merged branches if the head-branch deletion stops (a periodic cleanup by the owner, or none). States what it doesn't cover (other prefixes, tags) and links #223. About 200 lines. Lane: strict. | #1021 |
-| 3 | Proposal: the guard's gh ref rule under ADR 0041. Write `ops/proposals/guard-gh-refs.md` and its diff on task 1's guard: clauses 1 to 4 for the gh entries (`refs`, `delete-branch`, the words `gh pr close`), so a requoted `gh api` path to `git/refs` (which main's plain `/(contents|git)/` test misses) and `gh pr close` with `--delete-branch` or a `-d` cluster block; its cases (a case per entry, the requoted forms, `gh pr merge N --squash --delete-branch` blocked as an over-read, `gh pr merge N --auto --squash` and `gh pr close N` allowed); its residual list and false positives. About 300 lines. Lane: strict. | #1021, task 1 |
+| 2 | Proposal: a ruleset for the agent's branches. Write `ops/proposals/agent-branch-ruleset.md` with a ruleset file for `ops/rulesets/` that refuses deletion and non-fast-forward updates of `refs/heads/t/*` with no bypass actor (the agent and the owner share one account, so a bypass would cover the agent), and a test plan the owner runs with canary branches: a delete and a forced push through `git`, and through gh a ref delete and a forced update (`gh api` on `git/refs`), a branch rename (`gh api` on `branches/<name>/rename`) and `gh pr close -d`, each refused; a squash merge of a PR from a `t/` branch with the repository's `delete_branch_on_merge` (on today) recorded either way; what the loop does about merged branches if the head-branch deletion stops (a periodic cleanup by the owner, or none). States what it doesn't cover (other prefixes, tags) and links #223. About 200 lines. Lane: strict. | #1021 |
 
 Each task issue carries `Designed in: #320` and `Depends on:` lines (ops/tick/design-technical.md
 step 5), labels `area:process`, `origin:review` (#320's), `ops-security` and `ops-sev:high`
-(tasks 1 and 3: the gaps are on main and reachable by agent-made text; task 2: its layer is what
+(task 1: the gaps are on main and reachable by agent-made text; task 2: its layer is what
 the residual falls to), and milestone `Ops`.
 
 ## What reviewers check against
 P26, added to ops/PRINCIPLES.md:
 
 > **P26. A guard rule against a remote ref write reads only plain words; a command naming a push that holds any shell construct is blocked**
-> - **Invariant:** for every guard rule that stops a remote ref write (a push rule), over the
->   command text with only a single plain tagged gh post's title and body removed: (1) it fires
->   when that text, with backslash-newlines and then every character but ASCII letters, digits,
->   whitespace, `.` and `-` removed and lowercased, holds `push`, `send-pack`, `mirror`,
->   `remote.`, `refs`, `delete-branch` or the words `gh pr close`; (2) a command it fires on
->   passes only if every character of the text is an ASCII letter, a digit, the space or one of
->   `. _ / @ = + : -`; (3) on such a command every word, lowercased, is read with no subcommand
->   position, value-skip list or `git` anchor, and a word starting with `+`, `:` or `=`, a long
->   option whose name is a prefix of `delete`, `delete-branch`, `force`, `force-with-lease`,
->   `force-if-includes`, `mirror` or `prune`, a short-option word holding `d` or `f`, a word
->   holding `alias.` or `git/refs`, or one holding `remote.` and then `.push` or `.mirror`
->   blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the commands it fires on;
->   (5) its residual list names only the kinds ADR 0041 clause 5 lists.
+> - **Invariant:** for every guard rule that stops a remote ref write through git (a push rule),
+>   over the command text with only a single plain tagged gh post's title and body removed: (1) it
+>   fires when that text, with backslash-newlines and then every character but ASCII letters,
+>   digits, whitespace, `.` and `-` removed and lowercased, holds `push`, `send-pack`, `mirror` or
+>   `remote.`; (2) a command it fires on passes only if every character of the text is an ASCII
+>   letter, a digit, the space or one of `. _ / @ = + : -`; (3) on such a command every word,
+>   lowercased, is read with no subcommand position, value-skip list or `git` anchor, and a word
+>   starting with `+`, `:` or `=`, a long option whose name is a prefix of `delete`, `force`,
+>   `force-with-lease`, `force-if-includes`, `mirror` or `prune`, a short-option word holding `d`
+>   or `f`, a word holding `alias.`, or one holding `remote.` and then `.push` or `.mirror`
+>   blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the commands it fires on; (5)
+>   its residual list names only the kinds ADR 0041 clause 5 lists; a ref write through gh is left
+>   to the gh rules and task 2's ruleset.
 > - **Decided in:** ADR 0041.
-> - **Enforced by:** nothing yet; ADR 0041's tasks 1 and 3 add the self-test cases (a gate,
->   through `ops/proposals/` files), and task 2 proposes the server-side ruleset. The rest is
+> - **Enforced by:** nothing yet; ADR 0041's task 1 adds the self-test cases (a gate,
+>   through an `ops/proposals/` file), and task 2 proposes the server-side ruleset. The rest is
 >   reviewer vigilance.
 > - **Reviewers check:** a push rule reads no quote, escape, expansion, substitution or separator
 >   (a reading that turns a block into a pass is a defect, whatever it gets right); each closed
@@ -220,9 +222,8 @@ P26, added to ops/PRINCIPLES.md:
 ## Requirements on future callers
 - A session pushes in a Bash call of its own, as plain words: `git push -u origin t/<n>-<slug>`,
   with no `2>&1`, pipe, `&&` or quotes (the Bash tool already shows stderr). A commit message that
-  names a push, a refspec or a mirror is written with `git commit -F <file>`, not `-m "…"`. A PR is
-  closed with its comment posted first (`gh pr comment`, then a plain `gh pr close N`). Task 1's
-  apply puts these in ops/TICK.md §0 and ops/tick/review.md, the files sessions load (P17).
+  names a push or a mirror is written with `git commit -F <file>`, not `-m "…"`. Task 1's apply
+  puts these in ops/TICK.md §0 and ops/tick/review.md, the files sessions load (P17).
 - A search for push text uses the Grep tool, or an unquoted plain word (`grep -rn push ops`).
 - A new guard rule against another remote write (a tag, a release, another gh call) follows
   clauses 2 and 4: it blocks a command that names its target and holds any shell construct, and
@@ -238,14 +239,12 @@ Harder: every command whose cleaned text holds a trigger entry falls under claus
 commonest case is a path, branch or worktree name that holds one: `sed -n 1,40p
 ops/proposals/guard-push-delete.md` (the comma), `ls .claude/worktrees/push-x 2>/dev/null`,
 `gh pr view t/12-push-x --json state,mergeable`, `pushd`. Also: a push with `2>&1`, a pipe or
-`&&`; `git commit -m "…"` naming a push, a refspec (`refs`) or a mirror; a quoted search such as
+`&&`; `git commit -m "…"` naming a push or a mirror; a quoted search such as
 `grep -rn "git push" ops`; a heredoc or interpreter command that mentions one; a gh command other
-than a single plain tagged post that names one (`--jq '.pushed_at'`); `gh pr close N --comment
-"…"`. Through clause 3, which reads every word, plain commands that hold a trigger entry and a
+than a single plain tagged post that names one (`--jq '.pushed_at'`). Through clause 3, which reads every word, plain commands that hold a trigger entry and a
 delete- or force-like word block: `git branch -D t/12-push-x`, `rm -rf .claude/worktrees/push-x`,
 `git worktree remove --force .claude/worktrees/push-x`, `git fetch --prune` in a command naming a
-push, `git config --get remote.origin.pushurl`, `gh pr merge N --squash --delete-branch` (the
-merged head's deletion, which `delete_branch_on_merge` does anyway). Sessions pay for that by
+push, `git config --get remote.origin.pushurl`. Sessions pay for that by
 splitting the call, renaming a scratch path, or using the tools above.
 Not covered: everything clause 5 lists, until task 2's ruleset is applied, and after it, branches
 outside `t/` and tags.
