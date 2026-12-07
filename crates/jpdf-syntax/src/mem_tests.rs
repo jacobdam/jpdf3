@@ -768,3 +768,43 @@ fn the_encrypted_open_propagates_a_refusal() {
 /// Removing the direct `Arc`'s charge or the walk's checkpoint changes them.
 const EXTRA_INDIRECT: usize = 139;
 const EXTRA_DIRECT: usize = 6;
+
+/// #576: a compressed resolve (the object stream's own resolve, its offset table, the object
+/// and its cache entry) passes every refused charge through as the memory limit: each gauge
+/// read of the resolve refused in turn, alone, ends it there with the memory error, and leaves
+/// no offset table cached (specs/core/syntax-memory.md item 5).
+#[test]
+fn the_compressed_resolve_propagates_a_refusal() {
+    let gauge = fake();
+    let (dict, body) = crate::objstm_tests::objstm(&crate::objstm_tests::USUAL);
+    let data = crate::objstm_tests::file(&dict, &body, "null", &[(4, 1, 0)]);
+    let four = ObjRef {
+        num: 4,
+        generation: 0,
+    };
+    gauge.set_room(usize::MAX);
+    let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+    let opened = gauge.reads();
+    doc.resolve(four).expect("resolves");
+    let total = gauge.reads();
+    drop(doc);
+    assert!(
+        total > opened.saturating_add(5),
+        "{opened} then {total} reads"
+    );
+    for k in opened..total {
+        gauge.refuse_only(k);
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        assert_eq!(
+            doc.resolve(four).map(|_| ()),
+            Err(MEMORY),
+            "read {k} refused"
+        );
+        assert_eq!(
+            gauge.reads(),
+            k.saturating_add(1),
+            "ended at read {k} of {opened}..{total}"
+        );
+        assert_eq!(doc.objstm_cost(1), None, "read {k} refused");
+    }
+}

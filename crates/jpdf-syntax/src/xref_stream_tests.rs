@@ -9,7 +9,13 @@ const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 const NONE: Tolerances = Tolerances::NONE;
 const ENTRIES: SyntaxError = SyntaxError::LimitExceeded("cross-reference entries");
 const SECTIONS: SyntaxError = SyntaxError::LimitExceeded("cross-reference sections");
-const COMPRESSED: SyntaxError = SyntaxError::Unsupported("compressed objects");
+/// A type 2 entry naming object stream 7, which these files don't have (#576 reads object
+/// streams: crates/jpdf-syntax/src/objstm_tests.rs).
+const NO_OBJSTM: SyntaxError = SyntaxError::Malformed {
+    what: "object stream not found",
+    offset: 0,
+};
+const WIDE: SyntaxError = SyntaxError::Unsupported("object stream index past 65535");
 
 fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
@@ -301,7 +307,7 @@ fn entry_types_resolve_as_table_18_says() {
     let past = NONE.with(Tolerance::OffsetPastEnd);
     let null = Ok(Object::Null);
     let header = |o: usize| Err(bad("object header does not match xref", o));
-    let compressed = Err(COMPRESSED);
+    let compressed = Err(NO_OBJSTM);
     let big = u64::from(u32::MAX);
     for (kind, f2, f3, generation, want) in [
         (1, at, 0, 0, (string("two"), NONE)),
@@ -322,7 +328,7 @@ fn entry_types_resolve_as_table_18_says() {
         (1, big.saturating_add(1), 0, 0, (null.clone(), past)),
         (2, 7, 0, 0, (compressed.clone(), NONE)),
         (2, 7, 65535, 0, (compressed.clone(), NONE)),
-        (2, 7, 65536, 0, (compressed.clone(), NONE)),
+        (2, 7, 65536, 0, (Err(WIDE), NONE)),
         (2, big, 3, 0, (compressed.clone(), NONE)),
         (2, 7, 0, 1, (null.clone(), NONE)),
     ] {
@@ -354,7 +360,8 @@ fn entry_types_resolve_as_table_18_says() {
 }
 
 /// A compressed object counts as named for `/Size`'s check, and a stream whose indirect
-/// `/Length` is compressed is `Unsupported`, not a length to recover.
+/// `/Length` is compressed reads it through its object stream: an error there (object stream 7
+/// is missing) is the stream's error, not a length to recover.
 #[test]
 fn compressed_entries_are_objects_for_size_and_lengths() {
     // Objects 0 to 3 (3 the cross-reference stream), then 9 compressed: above `/Size 4`.
@@ -372,7 +379,7 @@ fn compressed_entries_are_objects_for_size_and_lengths() {
     let doc = parse(&data).expect("opens");
     let small = NONE.with(Tolerance::SizeTooSmall);
     assert_eq!(doc.recovery().tolerances(), small);
-    assert_eq!(value(&doc, 2), Err(COMPRESSED));
+    assert_eq!(value(&doc, 2), Err(NO_OBJSTM));
 }
 
 /// `/Filter`: absent, null or an empty array reads the data as it is; anything else is
