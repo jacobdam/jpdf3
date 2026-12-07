@@ -252,6 +252,15 @@ fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
         member: None,
     };
     let bytes = fetch::decode_member(&MinizFlate, &probe, &m, body)?;
+    // The blob id is computed from these bytes, so it can't catch a changed member: the
+    // CRC-32 the central directory (pinned) records can, unless the change was made to keep it.
+    let crc = crc32(&bytes);
+    if crc != e.crc32 {
+        return Err(format!(
+            "CRC-32 is {crc:08x}, the central directory says {:08x}",
+            e.crc32
+        ));
+    }
     let method = match m.method {
         Method::Stored => 0,
         Method::Deflate => 8,
@@ -265,6 +274,20 @@ fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
         size: e.size,
         url,
     })
+}
+
+/// The CRC-32 of zip members (APPNOTE 4.4.7: ISO 3309, reflected polynomial `0xEDB88320`,
+/// initial value and final XOR `0xFFFFFFFF`), bit by bit.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let low = crc & 1;
+            crc = (crc >> 1) ^ (0xEDB8_8320 & low.wrapping_neg());
+        }
+    }
+    !crc
 }
 
 /// Runs `f` over `items` on `jobs` threads, results in item order; after the first error

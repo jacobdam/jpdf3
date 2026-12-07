@@ -84,7 +84,7 @@ fn fields(b: &mut Vec<u8>, m: &M, csize: usize) {
     p16(b, 0); // flags
     p16(b, if m.deflate { 8 } else { 0 });
     p32(b, 0); // time, date
-    p32(b, 0); // crc
+    p32(b, usize::try_from(crc32(&m.data)).unwrap());
     p32(b, csize);
     p32(b, m.size.unwrap_or(m.data.len()));
     p16(b, m.name.len());
@@ -298,6 +298,65 @@ fn size_bounds_are_exact() {
     let over_header = add(add(44, n(MAX_MEMBER_BYTES)), 5 * 257);
     assert!(
         s.log().iter().all(|r| r.1 != w(over_header)),
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
+fn crc32_matches_known_values() {
+    // The check value of CRC-32/ISO-HDLC, and a member of the Python-written zip of
+    // zip_tests.rs (`a/one.pdf`, CRC-32 0x9bafa321 by Python's zipfile).
+    assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32(b"%PDF-1.0 stored\n"), 0x9BAF_A321);
+    assert_eq!(crc32(b""), 0);
+}
+
+#[test]
+fn a_member_changed_behind_its_pins_fails_the_crc_check() {
+    // Same length, same central directory and local header: only member bytes differ, a
+    // stored member and a deflated one (inside its stored block, so it still inflates).
+    for (m, at) in [
+        (stored("000/000002.pdf", b"%PDF-1.4 two"), 44),
+        (deflated("000/000002.pdf", b"%PDF-1.4 two"), 49),
+    ] {
+        let mut a = archive(&[m], 0);
+        let mut s = Served::default();
+        s.files.insert(url("000"), a.clone());
+        let (_, pins) = sample(&s, &[source(1)], None, 1).unwrap();
+        a[at] = b'#';
+        s.files.insert(url("000"), a);
+        let e = sample(&s, &[source(1)], Some(&pins), 1)
+            .unwrap_err()
+            .to_string();
+        let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
+        assert!(e.contains(&want), "{e}");
+    }
+}
+
+#[test]
+fn csize_at_its_bound_is_sampled() {
+    // 2 data bytes in a non-final stored block, 3 368 548 empty non-final stored blocks, an
+    // empty final one: exactly 16 MiB + 64 KiB compressed bytes for a 2-byte file.
+    let mut raw = vec![0, 2, 0, 0xFD, 0xFF, b'%', b'P'];
+    for _ in 0..3_368_548 {
+        raw.extend_from_slice(&[0, 0, 0, 0xFF, 0xFF]);
+    }
+    raw.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+    assert_eq!(w(raw.len()), MAX_MEMBER_CSIZE);
+    let mut m = deflated("000/000002.pdf", b"%P");
+    m.raw = Some(raw);
+    let mut s = Served::default();
+    s.files.insert(url("000"), archive(&[m], 0));
+    let (groups, _) = sample(&s, &[source(1)], None, 1).unwrap();
+    let rows: Vec<_> = groups[0]
+        .rows
+        .iter()
+        .map(|r| (r.size, r.blob.clone()))
+        .collect();
+    assert_eq!(rows, [(2, git_blob_id(b"%P"))]);
+    assert!(
+        s.log().contains(&(url("000"), 44, MAX_MEMBER_CSIZE)),
         "{:?}",
         s.log()
     );
