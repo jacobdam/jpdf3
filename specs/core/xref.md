@@ -109,11 +109,14 @@ reading it fails the open. A stream section's own `/XRefStm` is not read.
 (crates/jpdf-syntax/src/objstm.rs; §7.5.7). Every answer below is the resolve's; none fails the
 open.
 
-1. **The object stream** is the object `S 0 R` at a type 1 entry, resolved as any object is
-   (its span and cache entry are its own resolve's). `S` at a type 2 entry, `S` itself included,
-   is `Malformed("object stream in an object stream")`; a free or missing `S` is
-   `Malformed("object stream not found")`, both at offset 0 (the
-   entry has no place in the file). A value that is not a stream is `Malformed("object stream is
+1. **The object stream** is the object `S 0 R` at a type 1 entry. It is read for its table on
+   a path of its own, whether or not a resolve cached `S` (so no answer depends on what was
+   resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream object's,
+   checked against the spans recorded so far but neither recorded nor cached, like an indirect
+   `/Length` (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
+   `Malformed("object stream in an object stream")`; a free or missing `S` is
+   `Malformed("object stream not found")`, both at offset 0 (the entry has no place in the
+   file). A value that is not a dictionary followed by `stream` is `Malformed("object stream is
    not a stream")` at `S`'s offset.
 2. **Its dictionary:** `/Type` (read by `Dict::get`, P22) the name `ObjStm`, else
    `Malformed("object stream without /Type /ObjStm")` (mutool and pdfinfo read a file without
@@ -134,24 +137,29 @@ open.
    stream does not hold the object")` at that object's offset.
 5. **The object** is parsed from its offset, with the lexer seeing nothing past the next
    object's offset (or the data's end for the last one): two objects with no white space
-   between them are two objects, and a value cut by the next offset is malformed or, for a
-   reference, its first integer. Bytes after the value in its slot are not checked. A dictionary
-   followed by `stream` is the dictionary (§7.5.7 puts no stream in an object stream). The
-   value goes through no handler (item 9 above) and is cached as any object is
+   between them are two objects. The slot holds that one value, then only white space and
+   comments: a value cut by the next offset is malformed, and any token after the value (a
+   reference cut after its generation, other bytes, `stream` after a dictionary, which §7.5.7
+   puts in no object stream) is `Malformed("object stream slot holds more than one value")` at
+   the slot's start. No deviation is read leniently, so no tolerance is added (P11). The value
+   goes through no handler (item 9 above) and is cached as any object is
    (specs/core/resolve-cache.md).
 6. **The table cache.** The offset tables read so far are kept by `S`, charged to
    `max_retained_bytes_per_document` with the object cache, each as a cached object is: the
    entry overhead, the `Arc` holding the table and the pairs by capacity
    (`Table::retained_cost`). A table that doesn't fit is not kept, and each compressed resolve
    in `S` then reads it again. A compressed resolve that fails takes back the table it cached,
-   so it leaves the document as it was but for `S`'s own resolve and the work it spent
-   (specs/core/syntax-memory.md item 5).
+   and `S` was neither recorded nor cached (item 1), so it leaves the document as it was but for
+   the work it spent: no span, no cache entry, `retained_bytes` and the noted tolerances
+   unchanged (specs/core/syntax-memory.md item 5).
 7. **Lengths.** A stream's indirect `/Length` that is compressed is read through its object
-   stream as the object is, and not cached: an integer is the length, another value is unusable
-   as an in-use one is, and an error reading it is the stream's error, not a length to recover.
-   An object stream's own `/Length` in an object stream is `Malformed("object stream /Length in
-   an object stream")` at `S`'s offset (§7.5.7 forbids it), so reading a length reaches at most
-   one object stream.
+   stream as the object is, and neither the value nor the table it read is cached: an integer is
+   the length, another value is unusable as an in-use one is (what its read noted is taken
+   back), and an error reading it is the stream's error, not a length to recover. An object
+   stream's own `/Length` in an object stream is `Malformed("object stream /Length in an object
+   stream")` at `S`'s offset when its table is read (§7.5.7 forbids it), cached or not, so
+   reading a length reaches at most one object stream. `S` resolved as an object is a stream
+   like any other: its compressed `/Length` is read.
 8. **Not read:** `/Extends` (§7.5.7: it names the collection a stream belongs to; the
    cross-reference entry says where each object is, so no chain is followed and none can
    loop).
@@ -224,10 +232,14 @@ Self-check:
 - Object streams: `/N`, `/First`, the pairs, the index and the slot bounds are `usize`/`u32`
   through `try_from` and `checked_add`; every slot is inside the stream's data, which is inside
   the file. What broken implementation still passes? One that read past `/First` for pairs
-  (the `/First 4` row with a fifth integer after it), let a slot run into the next object (the
-  `(ab` and `1 0` rows), accepted equal or decreasing offsets, ignored the table's number, kept
-  a failed resolve's table (`the_table_is_cached_within_the_retained_limit`), or followed an
-  object stream's compressed `/Length` (no recursion: `lengths_are_read_through_object_streams`).
+  (the `/First 4` row with a fifth integer after it), let a slot run into the next object or
+  hold a second token (the `(ab`, `1 0`, `xx` and `stream` rows), accepted equal or decreasing
+  offsets, ignored the table's number, kept a failed resolve's table, object stream or noted
+  tolerances (`the_table_is_cached_within_the_retained_limit`,
+  `a_failed_compressed_resolve_keeps_no_state`), cached a length read's table
+  (`a_length_read_caches_no_table`), or followed an object stream's compressed `/Length`, in
+  either resolve order (`lengths_are_read_through_object_streams`,
+  `an_object_streams_own_length_is_refused_in_any_order`).
   A hostile file can't make the reader decode anything in part 1 (no filter runs; a filtered
   or encrypted object stream is `Unsupported`).
 - Not seen by these tests: real-world streams, which are filtered (#1024's and #1037's corpus

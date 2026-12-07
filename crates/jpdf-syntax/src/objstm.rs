@@ -1,6 +1,6 @@
 //! Object streams (ISO 32000-2 §7.5.7): the offset table of an object stream and the bytes of
-//! each compressed object in it. Part 1 of #576 reads unfiltered object streams; the filtered
-//! ones wait for the decoder of #1024. Spec: specs/core/xref.md, Object streams.
+//! each compressed object in it. Part 1 of #576 reads unfiltered object streams; #1037 decodes
+//! the filtered ones with the decoder #1024 brings. Spec: specs/core/xref.md, Object streams.
 
 use std::ops::Range;
 
@@ -10,12 +10,11 @@ use crate::object::{Object, Stream};
 use crate::xref::{CACHE_ENTRY_OVERHEAD, alloc_bytes};
 use crate::{Limits, mem};
 
-/// The error of a compressed object whose object stream has a `/Filter`, until the decoder of
-/// #1024 reaches the open.
+/// The error of a compressed object whose object stream has a `/Filter`, until #1037.
 pub(crate) const FILTERED: SyntaxError = SyntaxError::Unsupported("filtered object streams");
 
 /// The error of a compressed object in an encrypted document: its object stream's data is
-/// encrypted (§7.6.2), so it needs the decoding step that #1024 adds.
+/// encrypted (§7.6.2), so it needs the decoding step of #1037.
 pub(crate) const ENCRYPTED: SyntaxError =
     SyntaxError::Unsupported("compressed objects in an encrypted document");
 
@@ -154,8 +153,10 @@ fn read_pairs(
 }
 
 /// Parses the compressed object whose bytes are `slot` of `data`, the file. The lexer sees
-/// nothing past the slot, so no object reads into the next one, and every byte lexed is
-/// checked against the lexing budget before the answer.
+/// nothing past the slot, so no object reads into the next one, and the slot holds the one
+/// value and nothing else: a token after it (a cut reference's generation, `stream` after a
+/// dictionary, §7.5.7, other bytes) is malformed. Every byte lexed is checked against the
+/// lexing budget before the answer.
 pub(crate) fn parse(
     data: &[u8],
     slot: Range<usize>,
@@ -166,7 +167,15 @@ pub(crate) fn parse(
         return Err(malformed("object stream offset past its data", slot.start));
     };
     let mut p = Parser::new(bytes, slot.start, limits, budget);
-    let value = p.parse_object();
+    let value = p
+        .parse_object()
+        .and_then(|value| match p.lexer.next_token()? {
+            None => Ok(value),
+            Some(_) => Err(malformed(
+                "object stream slot holds more than one value",
+                slot.start,
+            )),
+        });
     answer(&p, value)
 }
 

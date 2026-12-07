@@ -162,42 +162,39 @@ fn compressed_objects_resolve_and_are_cached() {
     assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
 }
 
-/// Each slot ends where the next object starts: two integers with no space between them are
-/// two objects, a reference cut by the next offset is its first integer, and a string cut by
-/// it is malformed. The last object runs to the end of the data.
+/// Each slot ends where the next object starts and holds one value: two integers with no space
+/// between them are two objects, white space and a comment after the value are allowed; a
+/// string cut by the next offset is malformed, and so is any token after the value (a reference
+/// cut after its generation, other bytes, `stream` after a dictionary, §7.5.7). The last object
+/// runs to the end of the data.
 #[test]
 fn each_object_is_read_inside_its_slot() {
-    let rows = [
-        ("4 0 5 2 1234", 4, Ok(Object::Integer(12))),
-        ("4 0 5 2 1234", 5, Ok(Object::Integer(34))),
-        ("4 0 5 3 1 0 R", 4, Ok(Object::Integer(1))),
-        ("4 0 5 4 (ab)(c)", 4, Ok(string("ab"))),
-        ("4 0 5 4 (ab)(c)", 5, Ok(string("c"))),
-        // Bytes after the value in its slot are not checked; `stream` after a dictionary is not
-        // a stream's body (§7.5.7: no stream is in an object stream).
-        ("4 0 5 6 (ab)xx(c)", 4, Ok(string("ab"))),
-        (
-            "4 0 5 12 << >> stream(c)",
-            4,
-            Ok(Object::Dict(crate::object::Dict(Vec::new()))),
-        ),
-    ];
-    for (text, num, want) in rows {
-        let data = file(
+    let with = |text: &str| {
+        file(
             "/Type /ObjStm /N 2 /First 8",
             text.as_bytes(),
             "null",
             &[(4, 1, 0), (5, 1, 1)],
-        );
-        assert_eq!(value_in(&data, num), want, "{text} object {num}");
+        )
+    };
+    let rows = [
+        ("4 0 5 2 1234", 4, Object::Integer(12)),
+        ("4 0 5 2 1234", 5, Object::Integer(34)),
+        ("4 0 5 4 (ab)(c)", 4, string("ab")),
+        ("4 0 5 4 (ab)(c)", 5, string("c")),
+        ("4 0 5 6 (ab)  (c)", 4, string("ab")),
+        ("4 0 5 7 (ab)%x\n(c)", 4, string("ab")),
+    ];
+    for (text, num, want) in rows {
+        assert_eq!(value_in(&with(text), num), Ok(want), "{text} object {num}");
     }
-    let data = file(
-        "/Type /ObjStm /N 2 /First 8",
-        b"4 0 5 3 (ab)(c)",
-        "null",
-        &[(4, 1, 0), (5, 1, 1)],
-    );
-    let got = value_in(&data, 4);
+    let more = "object stream slot holds more than one value";
+    for text in "4 0 5 4 1 0 R;4 0 5 6 (ab)xx(c);4 0 5 13 << >> stream (c)".split(';') {
+        let data = with(text);
+        let slot = find(&data, "4 0 5").saturating_add(8);
+        assert_eq!(value_in(&data, 4), Err(bad(more, slot)), "{text}");
+    }
+    let got = value_in(&with("4 0 5 3 (ab)(c)"), 4);
     assert!(matches!(got, Err(SyntaxError::Malformed { .. })), "{got:?}");
 }
 
@@ -392,7 +389,7 @@ fn the_table_is_cached_within_the_retained_limit() {
     // The next object lexes its slot only, not the table.
     let lexed = doc.lexed();
     doc.resolve(obj(5)).unwrap();
-    let slot = "<< /Kid 4 0 R >>".len();
+    let slot = "<< /Kid 4 0 R >> ".len();
     assert!(doc.lexed().saturating_sub(lexed) <= slot);
 
     // At the limit everything is cached; one byte under, the object is not; one byte under the
@@ -545,4 +542,60 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
     };
     let doc = XrefDocument::parse(&data, &l).expect("opens");
     assert!(doc.resolve(obj(1)).is_ok());
+}
+
+/// R1.1 of PR #1036: an object stream's own `/Length` in another object stream is malformed
+/// whatever was resolved before; the object stream resolved first as an object reads that
+/// length (it is a stream like any other there), and its table read still refuses it.
+#[test]
+fn an_object_streams_own_length_is_refused_in_any_order() {
+    let other = "<< /Type /ObjStm /N 1 /First 4 /Length 6 >>\nstream\n5 0 10\nendstream";
+    let data = file(
+        "/Type /ObjStm /N 1 /First 4 /Length 5 0 R",
+        b"4 0 (four)",
+        other,
+        &[(4, 1, 0), (5, 2, 0)],
+    );
+    let own = Err(bad("object stream /Length in an object stream", AT));
+    assert_eq!(value_in(&data, 4), own);
+    let doc = parse(&data);
+    assert!(matches!(*doc.resolve(obj(1)).unwrap(), Object::Stream(_)));
+    assert_eq!(*doc.resolve(obj(5)).unwrap(), Object::Integer(10));
+    assert_eq!(doc.resolve(obj(4)).map(|v| (*v).clone()), own);
+}
+
+/// R1.2 of PR #1036: a failed compressed resolve takes back what it noted and caches nothing,
+/// so the next resolve that reads the object stream notes its tolerances again.
+#[test]
+fn a_failed_compressed_resolve_keeps_no_state() {
+    let (dict, body) = objstm(&USUAL);
+    let data = file(
+        &format!("{dict} /Foo#zz 1"),
+        &body,
+        "null",
+        &[(7, 1, 0), (4, 1, 0)],
+    );
+    let fresh = parse(&data);
+    fresh.resolve(obj(4)).unwrap();
+    let noted = fresh.recovery().tolerances();
+    assert_ne!(noted, Tolerances::NONE);
+    let doc = parse(&data);
+    assert!(doc.resolve(obj(7)).is_err());
+    assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+    assert_eq!((doc.retained_bytes(), doc.read_state().1), (0, 1));
+    doc.resolve(obj(4)).unwrap();
+    assert_eq!(doc.recovery().tolerances(), noted);
+}
+
+/// R1.5 of PR #1036: reading a compressed `/Length` caches neither the length nor its object
+/// stream's table, so the stream's resolve is the only thing cached.
+#[test]
+fn a_length_read_caches_no_table() {
+    let (dict, data) = objstm(&[(4, "3")]);
+    let stream = "<< /Length 4 0 R >>\nstream\nabc\nendstream";
+    let data = file(&dict, &data, stream, &[(4, 1, 0)]);
+    let doc = parse(&data);
+    let two = doc.resolve(obj(2)).unwrap();
+    assert_eq!(doc.objstm_cost(1), None);
+    assert_eq!(doc.retained_bytes(), retained_cost(&two));
 }

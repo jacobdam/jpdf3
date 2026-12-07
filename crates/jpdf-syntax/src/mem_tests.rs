@@ -769,10 +769,10 @@ fn the_encrypted_open_propagates_a_refusal() {
 const EXTRA_INDIRECT: usize = 139;
 const EXTRA_DIRECT: usize = 6;
 
-/// #576: a compressed resolve (the object stream's own resolve, its offset table, the object
+/// #576: a compressed resolve (the object stream's read, its offset table, the object
 /// and its cache entry) passes every refused charge through as the memory limit: each gauge
 /// read of the resolve refused in turn, alone, ends it there with the memory error, and leaves
-/// no offset table cached (specs/core/syntax-memory.md item 5).
+/// nothing cached and nothing charged to the retained bytes (specs/core/syntax-memory.md item 5).
 #[test]
 fn the_compressed_resolve_propagates_a_refusal() {
     let gauge = fake();
@@ -805,6 +805,10 @@ fn the_compressed_resolve_propagates_a_refusal() {
             k.saturating_add(1),
             "ended at read {k} of {opened}..{total}"
         );
-        assert_eq!(doc.objstm_cost(1), None, "read {k} refused");
+        assert_eq!(
+            (doc.objstm_cost(1), doc.retained_bytes()),
+            (None, 0),
+            "read {k} refused"
+        );
     }
 }

@@ -139,8 +139,9 @@ pub struct XrefDocument<'a> {
     /// charged to `retained` as the cache is ([`objstm::Table::retained_cost`]); a table that
     /// doesn't fit is read again on every compressed resolve.
     objstms: RefCell<BTreeMap<u32, Arc<objstm::Table>>>,
-    /// Set while an object stream object is resolved for its table: its `/Length` may not be
-    /// in an object stream (§7.5.7), so reading one can't reach another object stream.
+    /// Set while an object stream is read for its table ([`Self::objstm_body`]): its `/Length`
+    /// may not be in an object stream (§7.5.7), so reading one can't reach another object
+    /// stream.
     loading_objstm: Cell<bool>,
 }
 
@@ -658,6 +659,14 @@ impl<'a> XrefDocument<'a> {
         if l == stream {
             return unusable;
         }
+        // §7.5.7: an object stream's `/Length` is not in an object stream, whether a resolve
+        // cached it or not.
+        if self.loading_objstm.get() && self.is_compressed(l) {
+            return Err(malformed(
+                "object stream /Length in an object stream",
+                self.offset_of(stream),
+            ));
+        }
         if let Some(cached) = self.cache.borrow().get(&l) {
             return Ok(cached
                 .as_integer()
@@ -665,20 +674,20 @@ impl<'a> XrefDocument<'a> {
         }
         let offset = match self.locate(l) {
             Location::At(offset) => offset,
-            // §7.5.7: an object stream's `/Length` is not in an object stream.
-            Location::Compressed { .. } if self.loading_objstm.get() => {
-                return Err(malformed(
-                    "object stream /Length in an object stream",
-                    self.offset_of(stream),
-                ));
-            }
-            // A compressed length is read as the object is, and not cached; an error reading
-            // it is the stream's error, not a length to recover.
+            // A compressed length is read as the object is, and neither it nor its table is
+            // cached; an error reading it is the stream's error, not a length to recover. A
+            // value that is not an integer is unusable, and what its read noted is taken back,
+            // as for an in-use one.
             Location::Compressed { stream: s, index } => {
+                let noted = self.budget.noted();
                 let value = self.compressed(l, s, index, false)?;
-                return Ok(value
-                    .as_integer()
-                    .map_or(stream::Length::Unusable, stream::Length::Value));
+                return Ok(match value.as_integer() {
+                    Some(n) => stream::Length::Value(n),
+                    None => {
+                        self.budget.restore(noted);
+                        stream::Length::Unusable
+                    }
+                });
             }
             Location::Null => return unusable,
         };
@@ -708,9 +717,10 @@ impl<'a> XrefDocument<'a> {
     }
 
     /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7),
-    /// cached when `cache` is set. A failed read takes back the table it cached, so it leaves
-    /// the document as it was but for the object stream's own resolve (a resolve of its own)
-    /// and the work it spent (specs/core/syntax-memory.md item 5).
+    /// cached with its table when `cache` is set. A failed read, or one with `cache` unset (a
+    /// `/Length`, whose stream's resolve may still fail), takes back the table it cached, so a
+    /// failed resolve leaves the document as it was but for the work it spent
+    /// (specs/core/syntax-memory.md item 5).
     fn compressed(
         &self,
         r: ObjRef,
@@ -730,7 +740,7 @@ impl<'a> XrefDocument<'a> {
             }
             Ok(value)
         });
-        if got.is_err() && added {
+        if (got.is_err() || !cache) && added {
             self.objstms.borrow_mut().remove(&stream);
             self.retained
                 .set(self.retained.get().saturating_sub(table.retained_cost()));
@@ -740,8 +750,8 @@ impl<'a> XrefDocument<'a> {
 
     /// The offset table of the object stream numbered `stream`, and whether this call cached
     /// it. The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an object stream's
-    /// generation is 0), resolved as any object is; one at a type 2 entry is an object stream
-    /// in an object stream, and a free or missing one is not there.
+    /// generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is an object
+    /// stream in an object stream, and a free or missing one is not there.
     fn objstm_table(&self, stream: u32) -> Result<(Arc<objstm::Table>, bool), SyntaxError> {
         if let Some(table) = self.objstms.borrow().get(&stream) {
             return Ok((Arc::clone(table), false));
@@ -758,16 +768,10 @@ impl<'a> XrefDocument<'a> {
             }
             Location::Null => return Err(malformed("object stream not found", 0)),
         };
-        let was = self.loading_objstm.replace(true);
-        let object = self.resolve(s);
-        self.loading_objstm.set(was);
-        let object = object?;
-        let Object::Stream(body) = &*object else {
-            return Err(malformed("object stream is not a stream", at));
-        };
+        let body = self.objstm_body(s, at)?;
         let table = mem::arc(objstm::Table::read(
             self.data,
-            body,
+            &body,
             at,
             &self.limits,
             &self.budget,
@@ -779,6 +783,32 @@ impl<'a> XrefDocument<'a> {
         mem::btree_insert(&mut self.objstms.borrow_mut(), stream, Arc::clone(&table))?;
         self.retained.set(total);
         Ok((table, true))
+    }
+
+    /// The object stream `s` at `at`, read for its table whether or not a resolve cached it, so
+    /// its answer doesn't depend on what was resolved before: its header, its dictionary and
+    /// its body, with its `/Length` read as any stream's except that one in an object stream is
+    /// malformed (§7.5.7). Like an indirect `/Length`, it is neither recorded nor cached and goes
+    /// through no handler (a compressed object of an encrypted document is refused first), so
+    /// a failed compressed resolve leaves no span and no cache entry; it is checked against the
+    /// spans recorded so far.
+    fn objstm_body(&self, s: ObjRef, at: usize) -> Result<Stream, SyntaxError> {
+        let not_stream = || malformed("object stream is not a stream", at);
+        self.check_no_overlap(at, None)?;
+        let mut p = self.open_object(s, at)?;
+        let Object::Dict(dict) = p.parse_object()? else {
+            return Err(not_stream());
+        };
+        if !p.lexer.eat_keyword(b"stream")? {
+            return Err(not_stream());
+        }
+        let was = self.loading_objstm.replace(true);
+        let length = || stream::length_of(&dict, |l| self.indirect_length(l, s));
+        let data = stream::read_body(&mut p.lexer, self.data, length);
+        self.loading_objstm.set(was);
+        let data = data?;
+        self.check_no_overlap(at, Some(p.lexer.pos()))?;
+        Ok(Stream { dict, data })
     }
 
     /// Where the in-use object `r` starts in the file, for an error about it (0 if it is not
