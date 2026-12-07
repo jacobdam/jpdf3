@@ -22,17 +22,6 @@ MUTANTS = [
     ("same-second edit handled", "($u // $t) >= $d end", "($u // $t) > $d end"),
     ("reviews read their edit time", "select(pending(.submitted_at; null))",
      "select(pending(.submitted_at; .updated_at))"),
-    ("same-second body edit before", "$i.lastEditedAt >= .created_at", "$i.lastEditedAt > .created_at"),
-    ("edit compared the wrong way", "$i.lastEditedAt >= .created_at", "$i.lastEditedAt <= .created_at"),
-    ("any author's tagged issue", '($i.author.login // "") == $owner and ', ""),
-    ("untagged issues too", ' and (($i.body // "") | test("^\\\\s*" + ($tag | esc)))', ""),
-    ("no leading whitespace in the tag test", 'test("^\\\\s*" + ($tag | esc)))\n              then',
-     'test("^" + ($tag | esc)))\n              then'),
-    ("missing issue passes", '($is["i" + $n] // error("owner-issues: issue \\($n) missing from the GraphQL reply"))',
-     '($is["i" + $n] // {})'),
-    ("PR comments queried", 'capture("^https://github\\\\.com/[^/]+/[^/]+/issues/(?<n>[0-9]+)#issuecomment-")][0].n\n  | select',
-     'capture("^https://github\\\\.com/[^/]+/[^/]+/(issues|pull)/(?<n>[0-9]+)#issuecomment-")][0].n\n  | select'),
-    ("no query at all", 'if [[ -n "$inums" ]]; then', 'if false; then'),
 ]
 
 

@@ -1,6 +1,6 @@
 --- a/ops/driver/owner-issues.sh
 +++ b/ops/driver/owner-issues.sh
-@@ -8,9 +8,24 @@
+@@ -8,9 +8,16 @@
  # the tag below, so text that starts with it is agent text and is dropped.
  #
  # Handled marker (ops/TICK.md, #173): an owner comment is handled once a conversation comment
@@ -17,18 +17,10 @@
 +# time, so an edit made after its done: reply is not seen; the owner puts a change in a new
 +# comment.
 +#
-+# Endorsed bodies (owner, #263 rule 2; ADR 0011 §7): an untagged owner comment on a tagged issue
-+# that the owner's account opened endorses the issue body as it was when the comment was
-+# created; a later edit is data until the owner comments again. Each "comment" record on such an
-+# issue carries "body_last_edited_at" (GraphQL lastEditedAt, null if never edited) and
-+# "body_edited_after": true when that edit is at or after the comment's created_at (the same
-+# second counts as after), else false. The REST API has no body edit time, so one GraphQL query
-+# reads them; it fails the script like any other call.
-+#
  # Comments created before FLOOR (the date ops/TICK.md names) predate the done: replies; they
  # keep the old rule (shown while updated in the last 14 days). Comments from FLOOR on stay until
  # handled, whatever their age; unhandled ones older than WARN_DAYS carry "stale": true and a
-@@ -53,18 +68,23 @@
+@@ -53,18 +60,23 @@
      # tag further down (#173 does) is still an instruction.
      def untagged: ((.body // "") | test("^\\s*" + ($tag | esc)) | not);
    # URLs named by "<tag> done: <url>" replies from the owner account: a comment, review
@@ -60,7 +52,7 @@
      def stale($t): $t >= $floor and $t < $warn;
    ( $issues[] | select(owner and untagged)
      | {kind: "issue", number, title, labels: [.labels[].name], is_pr: (.pull_request != null), body} ),
-@@ -74,10 +94,39 @@
+@@ -74,10 +86,11 @@
      | {kind: "review_comment", url: .html_url, pull_request_url, path, line, created_at,
         stale: stale(.created_at), body} ),
    ( $reviews[] | select(owner and untagged and ((.body // "") != ""))
@@ -69,34 +61,6 @@
      | {kind: "review", url: .html_url, pull_request_url, state, created_at: .submitted_at,
         stale: stale(.submitted_at), body} )
  ')
-+
-+# Endorsed bodies (#263 rule 2): one GraphQL query for every issue that a listed conversation
-+# comment is on (a PR's comments have /pull/ URLs and are left out). The query holds only the
-+# repo's name and the URLs' digits.
-+inums=$("$JQ" -r 'select(.kind == "comment")
-+  | [.url | capture("^https://github\\.com/[^/]+/[^/]+/issues/(?<n>[0-9]+)#issuecomment-")][0].n
-+  | select(. != null)' <<<"$out" | sort -un)
-+if [[ -n "$inums" ]]; then
-+  q="query { repository(owner: \"${R%%/*}\", name: \"${R#*/}\") {"
-+  for n in $inums; do q+=" i$n: issue(number: $n) { author { login } body lastEditedAt }"; done
-+  q+=" } }"
-+  gql=$(gh api graphql -f query="$q")
-+  out=$(printf '%s\n' "$gql" "$out" | "$JQ" -s -c --arg owner "$OWNER" --arg tag "$TAG" '
-+    def esc: gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)");
-+    (.[0].data.repository // error("owner-issues: no repository in the GraphQL reply")) as $is
-+    | .[1:][]
-+    | if .kind != "comment" then . else
-+        [.url | capture("^https://github\\.com/[^/]+/[^/]+/issues/(?<n>[0-9]+)#issuecomment-")][0].n
-+        as $n
-+        | if $n == null then . else
-+            ($is["i" + $n] // error("owner-issues: issue \($n) missing from the GraphQL reply")) as $i
-+            | if ($i.author.login // "") == $owner and (($i.body // "") | test("^\\s*" + ($tag | esc)))
-+              then . + {body_last_edited_at: $i.lastEditedAt,
-+                        body_edited_after: ($i.lastEditedAt != null and $i.lastEditedAt >= .created_at)}
-+              else . end
-+          end
-+      end')
-+fi
  [[ -n "$out" ]] && printf '%s\n' "$out"
  "$JQ" -r 'select(.stale == true) | "owner-issues: unhandled owner comment older than '"$WARN_DAYS"' days: \(.url)"' \
    <<<"$out" >&2
