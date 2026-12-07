@@ -74,15 +74,16 @@ which the review records (ops/tick/review.md); it never lets anything through.
 
 `test-fetch-sources.sh` runs the whole patched script through
 `ops/protected-tests/codex-review-isolation/wired.sh` (fixture repositories in a `mktemp -d`
-directory, `codex` and `cargo` stubbed) on 31 cases: 6 accepted (the plain fixture, this
+directory, `codex` and `cargo` stubbed) on 33 cases: 6 accepted (the plain fixture, this
 repository's manifests, a URL in a non-source value, a version with build metadata, a `..` path
-that stays inside, `..` in a word) and 25 refused, each before `cargo` or `codex` runs (9
-lockfile cases, 10 manifest cases, 6 path and workspace-root cases). An accepted case also checks
+that stays inside, `..` in a word) and 27 refused, each before `cargo` or `codex` runs (10
+lockfile cases, 11 manifest cases, 6 path and workspace-root cases). An accepted case also checks
 that `cargo` got `GIT_ALLOW_PROTOCOL=jpdf-none` and `CARGO_NET_GIT_FETCH_WITH_CLI=true` and Codex
-didn't. On today's script it fails 31 of 31; on the patched copy it passes 31 of 31. Each rule
-was removed from a copy in turn and the cases naming it failed (the escape and inline-table rule:
-2; the escape and multi-line rule: 2; the case-insensitive name: 1; the path rule: 5; the
-workspace-root rule: 1; the git environment: all 6 accepted cases).
+didn't. On today's script it fails 33 of 33; on the patched copy it passes 33 of 33. Each rule
+was removed from a copy in turn and the cases naming it failed (the source-key rule: 1; the
+`{` in the key pattern: 1; the escape and inline-table rule: 2; the escape and multi-line
+rule: 2; the case-insensitive name: 1; the path rule: 5; the workspace-root rule: 1; the git
+environment: all 6 accepted cases).
 
 Before this PR's review, `cargo xtask protected-tests --copy ops/driver/codex-review.sh=<patched>
 --copy ops/driver/driver.sh=<patched>` passed all 15 entries on this session's machine (macOS), as

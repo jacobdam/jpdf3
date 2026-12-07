@@ -4,7 +4,9 @@
 # exercised. Case 8 runs the whole script with codex and cargo stubbed (wired.sh; #193).
 #   ops/protected-tests/codex-review-isolation/test-codex.sh <codex-review.sh>   (or cargo xtask protected-tests)
 # Python with tomllib (3.11+): $JPDF_TOOL_PYTHON, which the runner sets from the manifest, else python3.
-# Run from the repository root; works in target/scratch/codex-isolation-test (git-ignored).
+# Run from the repository root; cases 1 to 7 work in target/scratch/codex-isolation-test
+# (git-ignored), case 8 in a `mktemp -d` directory outside the repository (wired.sh says why),
+# removed at exit.
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to patched codex-review.sh>" >&2; exit 2; }
 REPO="$(pwd -P)"; S="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"

@@ -60,6 +60,7 @@ ok refused linline put Cargo.lock 'package = [{ name = "b", version = "1.0.0" }]
 ok refused lspaced lock 's|^source = |source  = |'
 ok refused lquoted lock 's|^source = |"source" = |'
 ok refused lurl put Cargo.lock 'dependencies = ["b 1.0.0 (git+https://example.invalid/b.git)"]'
+ok refused lnourl lock 's|^source = .*|source = "x"|'   # a source with no URL: the key rule alone
 
 # Refused, a manifest anywhere in the export: git, registry and registry-index keys in each form
 # a line can hold them, an escape, a multi-line string, a lower-case file name.
@@ -69,6 +70,7 @@ ok refused mdotted put Cargo.toml 'b.git = "https://example.invalid/b.git"'
 ok refused mquoted put Cargo.toml '"git" = "https://example.invalid/b.git"'
 ok refused msingle put Cargo.toml "b = {version='1',registry-index='sparse+https://example.invalid/'}"
 ok refused mreg put Cargo.toml 'b = { version = "1", registry = "other" }'
+ok refused mbrace put Cargo.toml 'b={git="https://example.invalid/b.git"}'   # a key right after {
 ok refused mnewline put Cargo.toml '  git = "https://example.invalid/b.git" }'
 ok refused mesc put Cargo.toml "b = { \"${BS}u0067it\" = \"https://example.invalid/b.git\" }"
 ok refused mmulti put Cargo.toml 'description = """x'

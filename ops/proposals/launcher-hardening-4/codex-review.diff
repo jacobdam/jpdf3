@@ -1,6 +1,6 @@
 --- a/ops/driver/codex-review.sh
 +++ b/ops/driver/codex-review.sh
-@@ -217,7 +217,52 @@
+@@ -217,7 +217,53 @@
  CHANNEL="$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$SRC/rust-toolchain.toml")"
  [[ "$CHANNEL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "rust-toolchain.toml needs exactly one exact channel"
  BASE_ENV+=(RUSTUP_TOOLCHAIN="$CHANNEL")
@@ -10,8 +10,9 @@
 +# one is contacted before cargo finds the lockfile stale. So every source in Cargo.lock must be the
 +# crates.io index; no manifest in the export may name a git source, a registry or a registry index;
 +# and cargo must read no manifest outside the export (where a session can write one, in
-+# target/scratch/ say): the root manifest is a workspace root, so cargo doesn't look above it, and every string in
-+# a manifest that could be a path out of the export (absolute, from ~, or with ..) stays inside it.
++# target/scratch/ say): the root manifest is a workspace root, so cargo doesn't look above it,
++# and every string in a manifest that could be a path out of the export (absolute, from ~, or
++# with ..) stays inside it.
 +# The checks are textual and strict: an escape or an inline table in Cargo.lock, and an escape or a
 +# multi-line string in a manifest, are refused, since each could spell a source, key or path the
 +# patterns miss. Behind them, git refuses every transport (GIT_ALLOW_PROTOCOL, through git's CLI).
