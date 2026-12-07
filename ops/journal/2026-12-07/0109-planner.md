@@ -1,0 +1,9 @@
+## 01:09 UTC Planner 2026-12-07: gate the issues filed since the 12-06 run; three exit-path heads workable
+- Session: planner due
+- Picked: rule j because the work mix is below 70% (11 of the last 20 work records on milestone work, 55%); the brief noted the retro was due but PR #992 was open for it.
+- Did: PR #993 rewrote ops/QUEUE.md. Since the 12-06 06:32 UTC run, #796, #572, #587, #720, #651 and #652 merged, so the exit-path heads #573, #577 and #940 are workable. Readied, product: #933, #937, #940, #941, #948, #971, #975, #976, #980, #981, #983, #985, #986. Readied, Ops: #922 to #927 (ADR 0034 tasks), #943, #963, #972, #987, #988. #932 to the design queue (`design`, `ready`). `exit-path` off #941 (audit 0009 AO.4); kept on #940, and #940 added to #653's `Depends on:` (audit 0009 AO.5, R1.1). Folded #968 into #987; ordered #581 before #981; overlap comments on #817 and #963. Split maps on #572, #652, #739 and #796. Moved `Follow-up of:` off the tag line in #839 and #985 (issue-lint clean). Step 1a: no deferral condition holds (#725, #839, #176, #247); no latent high deferred. Step 1b: every design PR merged in 14 days has its `tasks filed:` comment. Step 4a: no new issue. Moved the pending lesson 2026-12-07-0045-991-retro.md into ops/lessons/retro.md; 2026-12-06-2019-969-audit.md is left to PR #977.
+- Result: round 1 (light lane): 2 major, 2 minor, 2 nit, all fixed (https://github.com/jacobdam/jpdf3/pull/993#issuecomment-7468942109); no round 2 by the light lane's rule; `ai-review` success posted on the records commit, auto-merge on.
+- Cost: about 45% of context; review rounds 1/2 (light lane); regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no crates/ or tools/ path)
+- Lesson: pending file 2026-12-07-0109-planner.md (audit comments addressed to the Planner, and PRs merging during the run).
+- Ignored: none
