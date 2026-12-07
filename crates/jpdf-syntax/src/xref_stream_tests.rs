@@ -898,11 +898,14 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             NONE.with(Tolerance::EncryptAbsentOverOlder),
             "{i}"
         );
-        assert!(
-            matches!(
-                XrefDocument::open(data, &Limits::default()),
-                Ok(Opened::Plain(_))
-            ),
+        // And the document `open` returns (S3.3 of PR #1043).
+        let Ok(Opened::Plain(opened)) = XrefDocument::open(data, &Limits::default()) else {
+            panic!("{i}: not plain");
+        };
+        assert_eq!(value(&opened, 3).ok(), page, "{i}");
+        assert_eq!(
+            opened.recovery().tolerances(),
+            NONE.with(Tolerance::EncryptAbsentOverOlder),
             "{i}"
         );
     }
