@@ -1,14 +1,14 @@
 //! `jpdf-corpus build|fetch` (specs/tooling/corpus.md).
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use jpdf_corpus::{
-    Error, Tier, build, fetch, manifest, repo_root, resolve_cache, sources, sub_dir,
+    Error, Tier, archive, build, fetch, manifest, repo_root, resolve_cache, sources, sub_dir,
 };
 
-const USAGE: &str = "usage: jpdf-corpus build regress [--cache DIR]\n       \
+const USAGE: &str = "usage: jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]\n       \
      jpdf-corpus fetch <smoke|regress> [--cache DIR] [--limit N] [--jobs J]";
 
 /// The judge's infrastructure marker (CONTRACT; `ops/judge/lib/common.py`).
@@ -21,6 +21,7 @@ struct Args {
     cache: Option<PathBuf>,
     limit: Option<usize>,
     jobs: usize,
+    repin: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -34,7 +35,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if command == "build" && tier != Tier::Regress {
         return Err(format!("build supports only regress, not {tier_name:?}"));
     }
-    let (mut cache, mut limit, mut jobs) = (None, None, None);
+    let (mut cache, mut limit, mut jobs, mut repin) = (None, None, None, false);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         let twice = || format!("{flag} given twice");
@@ -51,7 +52,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     return Err(twice());
                 }
             }
-            "--jobs" if command == "fetch" => {
+            "--repin" if command == "build" => {
+                if std::mem::replace(&mut repin, true) {
+                    return Err(twice());
+                }
+            }
+            "--jobs" => {
                 let v = value()?;
                 let n: usize = v
                     .parse()
@@ -71,44 +77,71 @@ fn parse(args: &[String]) -> Result<Args, String> {
         cache,
         limit,
         jobs: jobs.unwrap_or(8),
+        repin,
     })
+}
+
+/// Writes `text` to `out` through a `.tmp` file and a rename.
+fn write_atomic(out: &Path, text: &str) -> Result<(), Error> {
+    let tmp = out.with_extension("tsv.tmp");
+    let io = |source| Error::Io {
+        path: out.display().to_string(),
+        source,
+    };
+    std::fs::write(&tmp, text).map_err(io)?;
+    std::fs::rename(&tmp, out).map_err(io)
+}
+
+/// `build regress` (items 5 and 10): the git sources, then the archive sample against the
+/// pins (recorded instead with `--repin`).
+fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error> {
+    let mut groups = Vec::new();
+    for src in sources::REGRESS {
+        let files = build::list_source(cache, &src)?;
+        eprintln!("{}: {} PDFs", src.name, files.len());
+        groups.push(build::Group::git(&src, &files));
+    }
+    let pins_path = root.join(archive::PINS_REL);
+    let pins = if a.repin {
+        None
+    } else {
+        Some(archive::load_pins(&pins_path)?)
+    };
+    let reader = archive::Curl(fetch::Options {
+        jobs: a.jobs,
+        ..fetch::Options::default()
+    });
+    let (archive_groups, read) =
+        archive::sample(&reader, &sources::REGRESS_ARCHIVES, pins.as_deref(), a.jobs)?;
+    groups.extend(archive_groups);
+    let m = build::merge(a.tier.name(), &groups)?;
+    if a.repin {
+        write_atomic(&pins_path, &archive::write_pins(&read))?;
+    }
+    write_atomic(&a.tier.manifest(), &manifest::write(&m))?;
+    let bytes: u64 = m
+        .entries
+        .iter()
+        .map(|e| e.size)
+        .fold(0, u64::saturating_add);
+    eprintln!(
+        "{}: {} files, {bytes} bytes",
+        a.tier.manifest_rel(),
+        m.entries.len()
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run(a: Args) -> Result<ExitCode, Error> {
     let root = repo_root();
     let cache = resolve_cache(
-        a.cache,
+        a.cache.clone(),
         std::env::var_os("JPDF_CORPUS_CACHE").map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
         &root,
     )?;
     if a.command == "build" {
-        let mut lists = Vec::new();
-        for src in sources::REGRESS {
-            let files = build::list_source(&cache, &src)?;
-            eprintln!("{}: {} PDFs", src.name, files.len());
-            lists.push((src, files));
-        }
-        let m = build::merge(a.tier.name(), &lists)?;
-        let out = a.tier.manifest();
-        let tmp = out.with_extension("tsv.tmp");
-        let io = |source| Error::Io {
-            path: out.display().to_string(),
-            source,
-        };
-        std::fs::write(&tmp, manifest::write(&m)).map_err(io)?;
-        std::fs::rename(&tmp, &out).map_err(io)?;
-        let bytes: u64 = m
-            .entries
-            .iter()
-            .map(|e| e.size)
-            .fold(0, u64::saturating_add);
-        eprintln!(
-            "{}: {} files, {bytes} bytes",
-            a.tier.manifest_rel(),
-            m.entries.len()
-        );
-        return Ok(ExitCode::SUCCESS);
+        return build_regress(&a, &cache, &root);
     }
     let m = manifest::load(&a.tier.manifest())?;
     let entries = fetch::select(m.entries, a.limit);
@@ -175,11 +208,17 @@ mod tests {
                 tier: Tier::Smoke,
                 cache: Some("/c".into()),
                 limit: Some(3),
-                jobs: 2
+                jobs: 2,
+                repin: false,
             }
         );
         let a = p(&["build", "regress"]).unwrap();
-        assert_eq!((a.tier, a.cache, a.jobs), (Tier::Regress, None, 8));
+        assert_eq!(
+            (a.tier, a.cache, a.jobs, a.repin),
+            (Tier::Regress, None, 8, false)
+        );
+        let a = p(&["build", "regress", "--repin", "--jobs", "32"]).unwrap();
+        assert_eq!((a.jobs, a.repin), (32, true));
     }
 
     #[test]
@@ -201,6 +240,16 @@ mod tests {
                 "given twice",
             ),
             (&["fetch", "smoke", "--manifest", "x"][..], "unknown flag"),
+            (&["fetch", "regress", "--repin"][..], "unknown flag"),
+            (
+                &["build", "regress", "--repin", "--repin"][..],
+                "given twice",
+            ),
+            (&["build", "regress", "--jobs", "0"][..], "bad --jobs"),
+            (
+                &["build", "regress", "--jobs", "1", "--jobs", "2"][..],
+                "given twice",
+            ),
         ] {
             let e = p(args).unwrap_err();
             assert!(e.contains(want), "{args:?}: {e}");

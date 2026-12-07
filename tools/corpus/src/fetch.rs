@@ -279,6 +279,7 @@ fn download_file(opts: &Options, e: &Entry, part: &Path) -> Result<(), Fail> {
         expected: e.size,
         what: "size",
         range: None,
+        head: false,
     };
     run_curl(opts, &req, &mut file).map(drop)
 }
@@ -292,6 +293,7 @@ fn download_member(opts: &Options, e: &Entry, m: &Member, part: &Path) -> Result
         expected: m.csize,
         what: "compressed size",
         range: Some(m.range()),
+        head: false,
     };
     let mut body = body_buffer(m.csize.saturating_add(1))?;
     run_curl(opts, &req, &mut body)?;
@@ -366,6 +368,86 @@ pub fn decode_member(
     }
 }
 
+/// Most bytes of response headers `content_length` reads.
+const MAX_HEADERS: u64 = 64 * 1024;
+
+/// Runs one request for `build`, retried like a download (up to [`ATTEMPTS`]); a failure
+/// about the bytes is not retried.
+fn with_retries<T>(opts: &Options, mut f: impl FnMut() -> Result<T, Fail>) -> Result<T, String> {
+    let mut delay = opts.retry_delay;
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(delay);
+            delay = delay.saturating_mul(2);
+        }
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(Fail::Integrity(m)) => return Err(m),
+            Err(Fail::Download(m)) => last = m,
+        }
+    }
+    Err(last)
+}
+
+/// Reads exactly `len` (≥ 1) bytes at `start` of the unencoded `url` with one ranged request
+/// (`build`'s archive reads, ADR 0023 item 5; specs/tooling/corpus.md item 10). At most
+/// `len + 1` bytes are held; a body of another length is an error.
+pub fn read_range(opts: &Options, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
+    let last = len
+        .checked_sub(1)
+        .and_then(|n| start.checked_add(n))
+        .ok_or_else(|| format!("bad range of {len} bytes at {start}"))?;
+    let req = Request {
+        url: crate::manifest::encode_url(url),
+        expected: len,
+        what: "range",
+        range: Some(format!("{start}-{last}")),
+        head: false,
+    };
+    let body = with_retries(opts, || {
+        let mut body = body_buffer(len.saturating_add(1))?;
+        run_curl(opts, &req, &mut body)?;
+        Ok(body)
+    })?;
+    let got = u64::try_from(body.len()).unwrap_or(u64::MAX);
+    if got != len {
+        return Err(format!("range is {got} bytes, expected {len}"));
+    }
+    Ok(body)
+}
+
+/// The length the host gives for the unencoded `url`: the `Content-Length` of a `HEAD`
+/// response (at most 64 KiB of headers), which must appear exactly once.
+pub fn content_length(opts: &Options, url: &str) -> Result<u64, String> {
+    let req = Request {
+        url: crate::manifest::encode_url(url),
+        expected: MAX_HEADERS,
+        what: "response headers",
+        range: None,
+        head: true,
+    };
+    let headers = with_retries(opts, || {
+        let mut out = Vec::new();
+        run_curl(opts, &req, &mut out)?;
+        Ok(out)
+    })?;
+    let text = String::from_utf8_lossy(&headers);
+    let mut lengths = text.lines().filter_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| value.trim())
+    });
+    match (lengths.next(), lengths.next()) {
+        (Some(v), None) => {
+            crate::manifest::parse_decimal(v).ok_or_else(|| format!("bad Content-Length {v:?}"))
+        }
+        (None, _) => Err("no Content-Length in the response".into()),
+        (Some(_), Some(_)) => Err("more than one Content-Length in the response".into()),
+    }
+}
+
 /// One curl run.
 struct Request {
     /// The encoded URL (no fragment).
@@ -376,6 +458,8 @@ struct Request {
     what: &'static str,
     /// `--range` for an archive member.
     range: Option<String>,
+    /// `--head`: the response headers are the body (`build`'s archive length).
+    head: bool,
 }
 
 /// Runs curl with the body on stdout and copies at most `expected + 1` bytes of it into
@@ -406,9 +490,14 @@ fn run_curl(opts: &Options, req: &Request, sink: &mut impl Write) -> Result<u64,
         "30",
         "--max-time",
         "300",
-        "--max-filesize",
-    ])
-    .arg(req.expected.to_string());
+    ]);
+    if req.head {
+        // curl compares `--max-filesize` with the length a HEAD response announces (the
+        // archive's) and exits 63, so a HEAD request has only the copy cap.
+        cmd.arg("--head");
+    } else {
+        cmd.arg("--max-filesize").arg(req.expected.to_string());
+    }
     if let Some(range) = &req.range {
         cmd.arg("--range").arg(range);
     }

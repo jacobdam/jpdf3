@@ -1,0 +1,421 @@
+//! Tests of `build`'s archive sample (specs/tooling/corpus.md item 10, "Tests"). Archives
+//! are written byte by byte here and served from memory; signatures are literal bytes.
+
+use super::*;
+use crate::sources::{Layout, REGRESS_ARCHIVES};
+
+const BASE: &str = "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/";
+
+fn add(a: usize, b: usize) -> usize {
+    a.checked_add(b).unwrap()
+}
+
+fn sub(a: usize, b: usize) -> usize {
+    a.checked_sub(b).unwrap()
+}
+
+fn w(n: usize) -> u64 {
+    u64::try_from(n).unwrap()
+}
+
+fn n(x: u64) -> usize {
+    usize::try_from(x).unwrap()
+}
+
+/// A member as written: `deflate` wraps the bytes in one stored deflate block (a valid raw
+/// stream of method 8); `size` overrides the declared size.
+struct M {
+    name: &'static str,
+    data: Vec<u8>,
+    deflate: bool,
+    size: Option<usize>,
+}
+
+fn stored(name: &'static str, data: &[u8]) -> M {
+    M {
+        name,
+        data: data.to_vec(),
+        deflate: false,
+        size: None,
+    }
+}
+
+fn deflated(name: &'static str, data: &[u8]) -> M {
+    M {
+        deflate: true,
+        ..stored(name, data)
+    }
+}
+
+fn p16(b: &mut Vec<u8>, v: usize) {
+    b.extend_from_slice(&u16::try_from(v).unwrap().to_le_bytes());
+}
+
+fn p32(b: &mut Vec<u8>, v: usize) {
+    b.extend_from_slice(&u32::try_from(v).unwrap().to_le_bytes());
+}
+
+/// The member's compressed bytes: the data, or one final stored deflate block holding it.
+fn body(m: &M) -> Vec<u8> {
+    if !m.deflate {
+        return m.data.clone();
+    }
+    let [lo, hi] = u16::try_from(m.data.len()).unwrap().to_le_bytes();
+    let mut d = vec![1, lo, hi, !lo, !hi];
+    d.extend_from_slice(&m.data);
+    d
+}
+
+/// The fields a local header and a central-directory entry share, from the version needed
+/// to the extra field's length.
+fn fields(b: &mut Vec<u8>, m: &M, csize: usize) {
+    p16(b, 20);
+    p16(b, 0); // flags
+    p16(b, if m.deflate { 8 } else { 0 });
+    p32(b, 0); // time, date
+    p32(b, 0); // crc
+    p32(b, csize);
+    p32(b, m.size.unwrap_or(m.data.len()));
+    p16(b, m.name.len());
+    p16(b, 0); // extra
+}
+
+/// Writes the members, the central directory and the end record with a `comment`-byte
+/// comment.
+fn archive(members: &[M], comment: usize) -> Vec<u8> {
+    let mut b = Vec::new();
+    let mut at = Vec::new();
+    for m in members {
+        at.push(b.len());
+        let data = body(m);
+        b.extend_from_slice(b"PK\x03\x04");
+        fields(&mut b, m, data.len());
+        b.extend_from_slice(m.name.as_bytes());
+        b.extend_from_slice(&data);
+    }
+    let cd = b.len();
+    for (m, h) in members.iter().zip(&at) {
+        b.extend_from_slice(b"PK\x01\x02");
+        p16(&mut b, 20); // made by
+        fields(&mut b, m, body(m).len());
+        p16(&mut b, 0); // comment
+        p16(&mut b, 0); // start disk
+        p16(&mut b, 0); // internal attributes
+        p32(&mut b, 0); // external attributes
+        p32(&mut b, *h);
+        b.extend_from_slice(m.name.as_bytes());
+    }
+    let end = b.len();
+    b.extend_from_slice(b"PK\x05\x06");
+    p32(&mut b, 0);
+    p16(&mut b, members.len());
+    p16(&mut b, members.len());
+    p32(&mut b, sub(end, cd));
+    p32(&mut b, cd);
+    p16(&mut b, comment);
+    b.resize(add(b.len(), comment), b'c');
+    b
+}
+
+/// Archives served from memory; every request is logged as `(url, start, len)`, with
+/// `len` 0 for a length request.
+#[derive(Default)]
+struct Served {
+    files: HashMap<String, Vec<u8>>,
+    log: Mutex<Vec<(String, u64, u64)>>,
+}
+
+impl Served {
+    fn log(&self) -> Vec<(String, u64, u64)> {
+        let mut l = self.log.lock().unwrap().clone();
+        l.sort();
+        l
+    }
+
+    fn len(&self, url: &str) -> u64 {
+        w(self.files[url].len())
+    }
+}
+
+impl Ranges for Served {
+    fn length(&self, url: &str) -> Result<u64, String> {
+        self.log.lock().unwrap().push((url.to_string(), 0, 0));
+        let f = self.files.get(url).ok_or("HTTP 404")?;
+        Ok(w(f.len()))
+    }
+
+    fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        self.log.lock().unwrap().push((url.to_string(), start, len));
+        let f = self.files.get(url).ok_or("HTTP 404")?;
+        let (s, l) = (n(start), n(len));
+        f.get(s..add(s, l))
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| "HTTP 416".into())
+    }
+}
+
+/// A GovDocs1-like set of `archives` archives, every one sampled, even file numbers taken.
+fn source(archives: u32) -> ArchiveSource {
+    ArchiveSource {
+        name: "gov",
+        base: BASE,
+        layout: Layout::GovDocs1,
+        archives,
+        every: 1,
+        modulus: 2,
+        license: "test terms",
+    }
+}
+
+fn url(n: &str) -> String {
+    format!("{BASE}{n}.zip")
+}
+
+/// Two archives: `000.zip` with one member of each fate, `001.zip` repeating a file of the
+/// first under another name (the merge keeps the first).
+fn two_archives() -> Served {
+    let mut big = deflated("000/000008.pdf", b"declared too large");
+    big.size = Some(add(n(MAX_MEMBER_BYTES), 1));
+    let first = archive(
+        &[
+            stored("000/000002.pdf", b"%PDF-1.4 two"),
+            stored("000/000003.pdf", b"%PDF-1.4 odd: not sampled"),
+            deflated("000/000004.PDF", b"%PDF-1.7 four, deflated"),
+            stored("000/000006.html", b"<html>"),
+            stored("000/", b""),
+            big,
+        ],
+        0,
+    );
+    let second = archive(&[stored("001/000010.pdf", b"%PDF-1.4 two")], 0);
+    let mut s = Served::default();
+    s.files.insert(url("000"), first);
+    s.files.insert(url("001"), second);
+    s
+}
+
+#[test]
+fn samples_reads_and_hashes_the_members() {
+    let s = two_archives();
+    let (groups, pins) = sample(&s, &[source(2)], None, 3).unwrap();
+    let [g] = &groups[..] else {
+        panic!("one group")
+    };
+    assert_eq!(g.head, format!("source gov {BASE}"));
+    let two = git_blob_id(b"%PDF-1.4 two");
+    let four = git_blob_id(b"%PDF-1.7 four, deflated");
+    let row = |blob: &str, size, archive: &str, frag: &str| Row {
+        blob: blob.to_string(),
+        size,
+        url: format!("{}#zip={frag}", url(archive)),
+    };
+    assert_eq!(
+        g.rows,
+        [
+            row(&two, 12, "000", "000/000002.pdf;data=44;csize=12;method=0"),
+            row(
+                &four,
+                23,
+                "000",
+                "000/000004.PDF;data=169;csize=28;method=8"
+            ),
+            row(&two, 12, "001", "001/000010.pdf;data=44;csize=12;method=0"),
+        ]
+    );
+    assert_eq!(
+        g.tail,
+        " archives=2 every=1 of=2 modulus=2 sampled=3 too_large=1 other=1 skipped: directory=1 \
+         encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: test terms"
+    );
+    let (l0, l1) = (s.len(&url("000")), s.len(&url("001")));
+    let lengths: Vec<_> = pins.iter().map(|p| (p.url.clone(), p.length)).collect();
+    assert_eq!(lengths, [(url("000"), l0), (url("001"), l1)]);
+    // Per archive: its length, its whole tail (both archives are short), then per sampled
+    // member its 44-byte local header and its data; nothing for the odd, the other and the
+    // too-large members.
+    let mut want = vec![
+        (url("000"), 0, 0),
+        (url("000"), 0, l0),
+        (url("000"), 0, 44),
+        (url("000"), 44, 12),
+        (url("000"), 125, 44),
+        (url("000"), 169, 28),
+        (url("001"), 0, 0),
+        (url("001"), 0, l1),
+        (url("001"), 0, 44),
+        (url("001"), 44, 12),
+    ];
+    want.sort();
+    assert_eq!(s.log(), want);
+    // The pin is the blob id of the central directory's bytes (the six entries, before the
+    // 22-byte end record); a second run against the pins gives the same groups.
+    let a0 = &s.files[&url("000")];
+    let names = 14 + 14 + 14 + 15 + 4 + 14;
+    let cd = &a0[sub(a0.len(), add(22, add(6 * 46, names)))..sub(a0.len(), 22)];
+    assert_eq!(&cd[..4], b"PK\x01\x02");
+    assert_eq!(pins[0].cd_blob, git_blob_id(cd));
+    assert_eq!(sample(&s, &[source(2)], Some(&pins), 1).unwrap().0, groups);
+    // The merge drops the repeated file and counts the rows it kept.
+    let m = crate::build::merge("regress", &groups).unwrap();
+    assert_eq!(m.entries.len(), 2);
+    let line = format!("source gov {BASE} files=2 archives=2 ");
+    assert!(m.comments[2].starts_with(&line), "{:?}", m.comments);
+}
+
+#[test]
+fn pins_must_match_and_cover_exactly_the_sample() {
+    let s = two_archives();
+    let (_, pins) = sample(&s, &[source(2)], None, 2).unwrap();
+    let run = |p: &[Pin]| {
+        sample(&s, &[source(2)], Some(p), 2)
+            .map(drop)
+            .unwrap_err()
+            .to_string()
+    };
+    let mut longer = pins.clone();
+    longer[1].length = longer[1].length.checked_add(1).unwrap();
+    let e = run(&longer);
+    assert!(e.contains(&url("001")) && e.contains("length is "), "{e}");
+    let mut other = pins.clone();
+    other[0].cd_blob = "0".repeat(40);
+    let e = run(&other);
+    let want = "central directory blob id is";
+    assert!(e.contains(&url("000")) && e.contains(want), "{e}");
+    let e = run(&pins[..1]);
+    assert!(e.contains(&url("001")) && e.contains("not pinned"), "{e}");
+    let mut extra = pins.clone();
+    extra.push(Pin {
+        url: url("002"),
+        ..pins[0].clone()
+    });
+    let e = run(&extra);
+    let want = "pinned but not sampled";
+    assert!(e.contains(&url("002")) && e.contains(want), "{e}");
+    // Matching pins in another order pass.
+    let mut swapped = pins.clone();
+    swapped.reverse();
+    assert!(sample(&s, &[source(2)], Some(&swapped), 2).is_ok());
+}
+
+#[test]
+fn a_central_directory_outside_the_tail_is_read_by_range() {
+    let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 65_535);
+    let len = w(a.len());
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    let (groups, pins) = sample(&s, &[source(1)], None, 1).unwrap();
+    assert_eq!(groups[0].rows.len(), 1);
+    assert_eq!(pins[0].length, len);
+    let log = s.log();
+    let tail_start = len.checked_sub(TAIL_LEN).unwrap();
+    assert!(log.contains(&(url("000"), tail_start, TAIL_LEN)), "{log:?}");
+    // The directory: one 46-byte entry and its 14-byte name, right after the 56-byte member.
+    assert!(log.contains(&(url("000"), 56, 60)), "{log:?}");
+}
+
+#[test]
+fn errors_name_the_archive_and_member() {
+    // A deflated member whose only block is not the final one: the stream never ends.
+    let mut a = archive(&[deflated("000/000002.pdf", b"%PDF-1.4 two")], 0);
+    a[44] = 0;
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let want = format!(
+        "{}: 000/000002.pdf: deflate stream is truncated",
+        url("000")
+    );
+    assert!(e.contains(&want), "{e}");
+    // A missing archive, and one the zip reader refuses.
+    let mut s = Served::default();
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    assert_eq!(e, format!("build: {}: HTTP 404", url("000")));
+    s.files.insert(url("000"), b"not a zip at all".to_vec());
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    assert!(e.starts_with(&format!("build: {}: ", url("000"))), "{e}");
+}
+
+#[test]
+fn par_map_keeps_order_and_stops_after_an_error() {
+    let items: Vec<u32> = (0..50).collect();
+    let doubled: Vec<u32> = items.iter().map(|i| i.checked_mul(2).unwrap()).collect();
+    assert_eq!(
+        par_map(&items, 4, |i| Ok(i.checked_mul(2).unwrap())).unwrap(),
+        doubled
+    );
+    let started = AtomicUsize::new(0);
+    let e = par_map(&items, 1, |i| {
+        started.fetch_add(1, Ordering::Relaxed);
+        if *i == 3 {
+            Err(format!("item {i}"))
+        } else {
+            Ok(*i)
+        }
+    });
+    assert_eq!(e.unwrap_err(), "item 3");
+    assert_eq!(started.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn pins_file_round_trips_and_refuses_bad_rows() {
+    let pins = vec![
+        Pin {
+            url: url("000"),
+            length: 486_762_106,
+            cd_blob: "a".repeat(40),
+        },
+        Pin {
+            url: url("010"),
+            length: 1,
+            cd_blob: "0123456789abcdef0123456789abcdef01234567".into(),
+        },
+    ];
+    assert_eq!(parse_pins(&write_pins(&pins)).unwrap(), pins);
+    let (u, a) = (url("000"), "a".repeat(40));
+    for (bad, want) in [
+        (format!("{u}\t5"), "expected url"),
+        (format!("{u}\t5\t{a}\tx"), "expected url"),
+        (format!("{u}\t05\t{a}"), "bad length"),
+        (format!("{u}\t0\t{a}"), "bad length"),
+        (format!("{u}\t5\t{}", "A".repeat(40)), "bad blob id"),
+        (format!("{u}\t5\t{}", "a".repeat(39)), "bad blob id"),
+        (format!("{u}\t5\t{a}\n{u}\t6\t{a}"), "URL pinned twice"),
+    ] {
+        let e = parse_pins(&format!("# c\n{bad}\n")).unwrap_err();
+        assert!(e.contains(want), "{bad:?}: {e}");
+        assert!(e.starts_with(&format!("{PINS_REL}:")), "{bad:?}: {e}");
+    }
+}
+
+#[test]
+fn archive_names_and_member_numbers() {
+    let [gov, safe] = REGRESS_ARCHIVES;
+    assert_eq!(gov.sampled().count(), 100);
+    assert_eq!(safe.sampled().count(), 100);
+    assert_eq!(gov.sampled().last(), Some(990));
+    assert_eq!(safe.sampled().last(), Some(7920));
+    assert_eq!(gov.archive_url(10), format!("{BASE}010.zip"));
+    let sd = "https://digitalcorpora.s3.amazonaws.com/corpora/files/\
+              CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/";
+    assert_eq!(safe.archive_url(0), format!("{sd}0000-0999/0000.zip"));
+    assert_eq!(safe.archive_url(999), format!("{sd}0000-0999/0999.zip"));
+    assert_eq!(safe.archive_url(1000), format!("{sd}1000-1999/1000.zip"));
+    assert_eq!(safe.archive_url(7920), format!("{sd}7000-7999/7920.zip"));
+    assert_eq!(gov.file_number("001/001024.pdf"), Some(1024));
+    assert_eq!(gov.file_number("001/001024.PDF"), Some(1024));
+    assert_eq!(gov.file_number("000/000000.pdf"), Some(0));
+    let refused = "001/001024.html 001/01024.pdf 01/001024.pdf 001001024.pdf 001/0010240.pdf \
+                   001/00102a.pdf a/001/001024.pdf 001/001024.pdf.gz 001/001024";
+    for name in refused.split(' ') {
+        assert_eq!(gov.file_number(name), None, "{name}");
+    }
+    assert_eq!(safe.file_number("0000458.pdf"), Some(458));
+    assert_eq!(safe.file_number("0000458.Pdf"), Some(458));
+    for name in "000458.pdf 00004580.pdf 0000/0000458.pdf 0000458.txt +000458.pdf".split(' ') {
+        assert_eq!(safe.file_number(name), None, "{name}");
+    }
+    assert!(gov.takes("001/001023.pdf") && !gov.takes("001/001024.pdf"));
+    assert!(gov.takes("000/000000.pdf"));
+    assert!(safe.takes("0000013.pdf") && !safe.takes("0000014.pdf"));
+    assert!(!safe.takes("0000013.txt"));
+}

@@ -39,7 +39,9 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
 3. **Files.** The tier is always `regress` (`tools/corpus/manifests/regress.tsv`, through
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's
-   parser and limits, the rows are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads
+   parser and limits, its git rows are kept (its archive rows, ADR 0023, are left out until
+   #941 chooses the fixed part of them a night runs: the whole sample is about 11 GB), the rows
+   are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads
    what the cache lacks (8 jobs, its usual checks and retries). Then every row's
    `<cache>/regress/<blob>.pdf` is checked again with `jpdf_corpus::fetch::is_verified` (a
    regular file with the manifest's size and git blob id; a FIFO doesn't block it). A row that

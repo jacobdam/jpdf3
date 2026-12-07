@@ -97,18 +97,7 @@ pub struct Manifest {
 /// handle.
 pub fn load(path: &Path) -> Result<Manifest, Error> {
     let name = path.display().to_string();
-    let io = |source| Error::Io {
-        path: name.clone(),
-        source,
-    };
-    let file = jpdf_fsio::open_nonblocking(path).map_err(io)?;
-    if !file.metadata().map_err(io)?.is_file() {
-        return Err(io(std::io::Error::other("not a regular file")));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
+    let bytes = read_regular(path, MAX_MANIFEST_BYTES)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
         return Err(manifest_err(
             &name,
@@ -117,6 +106,24 @@ pub fn load(path: &Path) -> Result<Manifest, Error> {
         ));
     }
     parse(&name, &bytes)
+}
+
+/// Reads at most `cap + 1` bytes of the regular file `path` (the caller refuses more than
+/// `cap`), never waiting for a FIFO writer where `jpdf_fsio::OPEN_FLAGS` is set.
+pub(crate) fn read_regular(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
+    let io = |source| Error::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    let file = jpdf_fsio::open_nonblocking(path).map_err(io)?;
+    if !file.metadata().map_err(io)?.is_file() {
+        return Err(io(std::io::Error::other("not a regular file")));
+    }
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    Ok(bytes)
 }
 
 fn manifest_err(name: &str, line: usize, message: String) -> Error {
@@ -193,7 +200,7 @@ fn check_blob(blob: &str) -> Result<(), String> {
 }
 
 /// A decimal number with no sign or leading zero (so never 0), fitting `u64`.
-fn parse_decimal(text: &str) -> Option<u64> {
+pub(crate) fn parse_decimal(text: &str) -> Option<u64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) || text.starts_with('0') {
         return None;
     }

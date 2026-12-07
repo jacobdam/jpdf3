@@ -6,10 +6,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use jpdf_corpus::fetch::{Options, Report, fetch, select};
+use jpdf_corpus::fetch::{Options, Report, content_length, fetch, read_range, select};
 use jpdf_corpus::manifest::{self, Entry, Member, Method};
 use jpdf_corpus::sha1::git_blob_id;
-use jpdf_corpus::{Tier, sources};
+use jpdf_corpus::{Tier, archive, sources};
 
 #[cfg(test)]
 fn scratch(name: &str) -> PathBuf {
@@ -24,7 +24,8 @@ fn scratch(name: &str) -> PathBuf {
 /// `--range` when given), logs each argv line to `<dir>/log`. Names starting with `fail` exit
 /// 22, `big` exit 63, `flaky` fail once, `flood` write without end (an old curl that ignores
 /// `--max-filesize` without a Content-Length), and `whole` ignore `--range` (a server that
-/// answers 200 with the whole archive).
+/// answers 200 with the whole archive). With `--head` it prints response headers with the
+/// file's length (names starting with `twice` give two `Content-Length` lines, `nolen` none).
 #[cfg(test)]
 fn fake_curl(dir: &Path) -> PathBuf {
     let script = format!(
@@ -32,8 +33,9 @@ fn fake_curl(dir: &Path) -> PathBuf {
 echo "$*" >> '{d}/log'
 url=
 range=
+head=
 while [ $# -gt 0 ]; do
-  case "$1" in --url) url=$2; shift;; --range) range=$2; shift;; esac
+  case "$1" in --url) url=$2; shift;; --range) range=$2; shift;; --head) head=1;; esac
   shift
 done
 name=${{url##*/}}
@@ -45,6 +47,17 @@ case "$name" in
   whole*) range=;;
 esac
 [ -f '{d}/serve/'"$name" ] || exit 22
+if [ -n "$head" ]; then
+  len=$(wc -c < '{d}/serve/'"$name" | tr -d ' ')
+  printf 'HTTP/1.1 200 OK\r\n'
+  case "$name" in
+    twice*) printf 'Content-Length: %s\r\ncontent-length: %s\r\n' "$len" "$len";;
+    nolen*) ;;
+    *) printf 'Accept-Ranges: bytes\r\ncontent-length: %s\r\n' "$len";;
+  esac
+  printf '\r\n'
+  exit 0
+fi
 if [ -n "$range" ]; then
   first=${{range%-*}}; last=${{range#*-}}
   tail -c +$((first + 1)) '{d}/serve/'"$name" | head -c $((last - first + 1))
@@ -330,11 +343,18 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
     let mut sorted = m.entries.clone();
     sorted.sort_by(|a, b| a.blob.cmp(&b.blob));
     assert_eq!(sorted, m.entries, "rows are sorted by blob id");
+    let archives = sampled_archive_urls();
     for e in &m.entries {
         let src = sources::REGRESS
             .iter()
             .find(|s| e.url.starts_with(&format!("{}{}/", s.raw_prefix, s.commit)));
-        assert!(src.is_some(), "{} is not from a pinned source", e.url);
+        let archive = e.url.rsplit_once('#').map(|(u, _)| u.to_string());
+        let pinned = e.member.is_some() && archive.is_some_and(|u| archives.contains(&u));
+        assert!(
+            src.is_some() != pinned,
+            "{} is not from exactly one pinned source or sampled archive",
+            e.url
+        );
         assert!(e.size <= sources::MAX_BUILD_FILE, "{}", e.url);
     }
     // Header source lines follow REGRESS order and their counts add up to the rows.
@@ -355,7 +375,11 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         })
         .collect();
     let names: Vec<&str> = counts.iter().map(|(n, _)| n.as_str()).collect();
-    let want: Vec<&str> = sources::REGRESS.iter().map(|s| s.name).collect();
+    let want: Vec<&str> = sources::REGRESS
+        .iter()
+        .map(|s| s.name)
+        .chain(sources::REGRESS_ARCHIVES.iter().map(|s| s.name))
+        .collect();
     assert_eq!(names, want);
     assert_eq!(
         counts.iter().map(|(_, n)| n).sum::<usize>(),
@@ -371,6 +395,20 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         let header = counts.iter().find(|(n, _)| n == s.name).unwrap().1;
         assert_eq!(rows, header, "{}", s.name);
     }
+    for s in sources::REGRESS_ARCHIVES {
+        let rows = m
+            .entries
+            .iter()
+            .filter(|e| e.member.is_some() && e.url.starts_with(s.base))
+            .count();
+        let header = counts.iter().find(|(n, _)| n == s.name).unwrap().1;
+        assert_eq!(rows, header, "{}", s.name);
+        let line = format!("source {} {} files={rows} archives=100 ", s.name, s.base);
+        assert!(
+            m.comments.iter().any(|c| c.starts_with(&line)),
+            "header misses {line}"
+        );
+    }
     for s in sources::REGRESS {
         let line = format!("source {} {} {} files=", s.name, s.repo, s.commit);
         assert!(
@@ -383,6 +421,23 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         m.comments.last().map(String::as_str),
         Some("columns: git_blob_sha1<TAB>size<TAB>url")
     );
+}
+
+/// The URLs of every sampled archive of the regress tier.
+fn sampled_archive_urls() -> std::collections::HashSet<String> {
+    sources::REGRESS_ARCHIVES
+        .iter()
+        .flat_map(|s| s.sampled().map(|n| s.archive_url(n)))
+        .collect()
+}
+
+#[test]
+fn committed_archive_pins_cover_exactly_the_sample() {
+    let path = jpdf_corpus::repo_root().join(archive::PINS_REL);
+    let pins = archive::load_pins(&path).unwrap();
+    let urls: std::collections::HashSet<String> = pins.iter().map(|p| p.url.clone()).collect();
+    assert_eq!(pins.len(), 200);
+    assert_eq!(urls, sampled_archive_urls());
 }
 
 #[test]
@@ -410,6 +465,16 @@ fn sources_are_pinned_https_on_allowed_hosts() {
         assert!(s.repo.starts_with("https://"), "{}", s.name);
         manifest::check_url(&s.url("x.pdf")).unwrap();
         assert!(s.raw_prefix.ends_with('/'), "{}", s.name);
+    }
+    for s in sources::REGRESS_ARCHIVES {
+        assert!(names.insert(s.name), "duplicate source name {}", s.name);
+        assert!(s.name.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert!(s.base.ends_with('/'), "{}", s.name);
+        assert!(s.modulus > 0 && s.every > 0, "{}", s.name);
+        for n in s.sampled() {
+            let row = format!("{}#zip=a.pdf;data=30;csize=1;method=0", s.archive_url(n));
+            assert!(manifest::check_url(&row).unwrap().is_some(), "{row}");
+        }
     }
 }
 
@@ -670,4 +735,70 @@ fn archive_members_are_fetched_by_range() {
     assert_eq!(log.lines().count(), 4, "no retries: {log}");
     assert_eq!(std::fs::read_dir(&bad_out).unwrap().count(), 0);
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn build_reads_lengths_and_ranges_through_curl() {
+    let d = scratch("build-ranges");
+    let o = opts(fake_curl(&d));
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+    for name in ["a.zip", "twice.zip", "nolen.zip", "whole.zip"] {
+        std::fs::write(d.join("serve").join(name), &bytes).unwrap();
+    }
+    let host = "https://digitalcorpora.s3.amazonaws.com/x";
+    assert_eq!(content_length(&o, &format!("{host}/a.zip")), Ok(1000));
+    let e = content_length(&o, &format!("{host}/twice.zip")).unwrap_err();
+    assert!(e.contains("more than one Content-Length"), "{e}");
+    let e = content_length(&o, &format!("{host}/nolen.zip")).unwrap_err();
+    assert!(e.contains("no Content-Length"), "{e}");
+    assert_eq!(
+        read_range(&o, &format!("{host}/a.zip"), 990, 10),
+        Ok(bytes[990..].to_vec())
+    );
+    assert_eq!(read_range(&o, &format!("{host}/a.zip"), 0, 1), Ok(vec![0]));
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    // HEAD has no --max-filesize (curl compares it with the archive's announced length).
+    assert!(
+        lines[0].starts_with("-q ") && lines[0].contains(" --head "),
+        "{}",
+        lines[0]
+    );
+    assert!(!lines[0].contains("--max-filesize"), "{}", lines[0]);
+    assert!(
+        lines[0].ends_with(&format!("--url {host}/a.zip")),
+        "{}",
+        lines[0]
+    );
+    let ranged = lines[3];
+    assert!(ranged.contains(" --max-redirs 0 "), "{ranged}");
+    assert!(
+        ranged.contains(" --max-filesize 10 --range 990-999 --url "),
+        "{ranged}"
+    );
+    assert!(!ranged.contains("--head"), "{ranged}");
+    // Past the end: a short body. A server that ignores the range: cut at len + 1 bytes.
+    let e = read_range(&o, &format!("{host}/a.zip"), 995, 10).unwrap_err();
+    assert_eq!(e, "range is 5 bytes, expected 10");
+    let e = read_range(&o, &format!("{host}/whole.zip"), 0, 10).unwrap_err();
+    assert!(
+        e.contains("range is more than 10") && e.contains("stopped after 11 bytes"),
+        "{e}"
+    );
+    // Missing: three attempts, then the last curl error; a zero-length read is refused.
+    let before = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    let e = read_range(&o, &format!("{host}/fail.zip"), 0, 10).unwrap_err();
+    assert!(e.contains("curl exit Some(22)"), "{e}");
+    let after = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(after - before, 3);
+    let e = read_range(&o, &format!("{host}/a.zip"), 5, 0).unwrap_err();
+    assert!(e.contains("bad range"), "{e}");
+    let e = read_range(&o, &format!("{host}/a.zip"), u64::MAX, 2).unwrap_err();
+    assert!(e.contains("bad range"), "{e}");
 }

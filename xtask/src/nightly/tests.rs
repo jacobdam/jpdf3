@@ -954,6 +954,24 @@ fn only_verified_files_become_runnable_jobs() {
 }
 
 #[test]
+fn the_night_takes_git_rows_only() {
+    let row = |url: &str| {
+        let member = manifest::check_url(url).unwrap();
+        manifest::Entry {
+            blob: "0".repeat(40),
+            size: 1,
+            url: url.to_string(),
+            member,
+        }
+    };
+    let git = row("https://raw.githubusercontent.com/o/r/c/a#zip=x;data=30;csize=1;method=0.pdf");
+    let archive =
+        row("https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0");
+    assert!(git.member.is_none() && archive.member.is_some());
+    assert_eq!(git_rows(vec![archive.clone(), git.clone(), archive]), [git]);
+}
+
+#[test]
 fn the_memory_probe_decides_the_wrapper() {
     assert_eq!(memory_limit_allowed(true, true), Ok(true));
     assert_eq!(memory_limit_allowed(true, false), Ok(true));

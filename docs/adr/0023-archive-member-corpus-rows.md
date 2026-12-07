@@ -12,6 +12,12 @@ Amended 2026-12-07 (#652, PR #942): item 5's reader reads a tail of exactly
 locator check always has its bytes), and its
 local header read is 30 bytes plus the name: it reads the extra field's length, never its
 bytes (specs/tooling/corpus.md item 9).
+Amended 2026-12-07 (#940): item 6's moduli are 3 for GovDocs1 and 13 for SafeDocs. The sampled
+archives hold 23 331 and 98 588 `.pdf` members within item 3's bounds (fewer GovDocs1 PDFs than
+item 6's estimate), so 3 and 13 take 7 762 and 7 581, about 20 600 files with the git rows.
+Item 5's pins are `tools/corpus/manifests/archive-pins.tsv`, written by `build --repin`;
+specs/tooling/corpus.md item 10 describes the whole build. Until #941, `cargo xtask nightly`
+runs the git rows only (item 9).
 
 ## Context
 PLAN §6.1 samples two large real-world sets into the `regress` tier (about 20k files, nightly)
