@@ -7,8 +7,9 @@ inflate" and "A zip crate" under Alternatives, now stand by choice, not by rule.
 still blocked by CONSTITUTION 10 (`libbz2-rs-sys`, `ppmd-rust`) and fits the ranged reads
 badly (ops/proposals/tooling-deps.md, Follow-ups). The judge no longer refuses an `unsafe`
 decoder in `tools/corpus` (the same proposal, Not covered).
-Amended 2026-12-07 (#652, PR #942): item 5's reader reads a tail of 65 577 bytes (the 65 557
-below plus the 20-byte zip64 locator, so the locator check always has its bytes), and its
+Amended 2026-12-07 (#652, PR #942): item 5's reader reads a tail of exactly
+`min(archive length, 65 577)` bytes (the 65 557 below plus the 20-byte zip64 locator, so the
+locator check always has its bytes), and its
 local header read is 30 bytes plus the name: it reads the extra field's length, never its
 bytes (specs/tooling/corpus.md item 9).
 

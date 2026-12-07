@@ -1052,14 +1052,25 @@ fn every_skip_reason_checks_the_extent() {
     let mut empty = m("e.pdf", &[3, 0]);
     empty.method = 8;
     empty.size = 0;
-    for x in [flag, method, m("a;b.pdf", &[3, 0]), empty] {
+    let one = |f: fn(&mut Skips)| {
+        let mut s = Skips::default();
+        f(&mut s);
+        s
+    };
+    let cases = [
+        (flag, one(|s| s.flags = 1)),
+        (method, one(|s| s.method = 1)),
+        (m("a;b.pdf", &[3, 0]), one(|s| s.name = 1)),
+        (empty, one(|s| s.empty = 1)),
+    ];
+    for (x, want) in cases {
         let mut ms = two();
         ms.push(x);
         let z = build(0, &ms, b"");
         let e = z.eocd().unwrap();
         let dir = parse_central_directory(z.cd(), &e).unwrap();
         assert_eq!(dir.members.len(), 2);
-        assert_ne!(dir.skipped, Skips::default());
+        assert_eq!(dir.skipped, want);
         let mut cd = z.cd().to_vec();
         let third = add(
             add(CD_ENTRY_LEN, ms[0].name.len()),

@@ -155,7 +155,7 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
    archive is not sampled, it is never guessed at).
    - **End record** (`find_eocd`): `tail` must be exactly the archive's last
      `min(length, 65 577)` bytes (22 + the longest comment, 65 535, + the 20-byte zip64 locator,
-     so the locator check always has its bytes; ADR 0023 says 65 557, without the locator).
+     so the locator check always has its bytes; ADR 0023's amendment of 2026-12-07).
      A candidate is a `PK\x05\x06` signature whose record, with the comment length it states,
      ends exactly at the archive's end; none is an error, and more than one (a fake record in a
      real one's comment) is an error. Then: a zip64 locator signature starting exactly 20 bytes
@@ -280,7 +280,10 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   check before the skips or moved up by one, a directory or encrypted entry extent without
   `csize`, the data descriptor only with allowed flags, bit 14 allowed for stored entries, the
   raw-name directory test, each local field, the extra length in `data`, the empty stream, each of
-  the four signatures, a locator or directory at the tail's first byte) each fail a test.
+  the four signatures, a locator or directory at the tail's first byte) each fail a test; 6 more
+  on 2026-12-07 (the counts compared one way, the directory end summed in 32 bits, more than
+  4 096 entries refused, an extra field cut with no comment clamped, the name read capped at 254,
+  no extent check for flag, method, name and empty skips) each fail a test added for it.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
 - **CONSTITUTION 8–11:** `tools/corpus` is tooling, so rules 8 and 11 don't bind it and rule 9
@@ -371,16 +374,20 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   (error) and its near misses (a comment length one too long, a bare signature); a locator
   signature 20 bytes before the record (error) and 21 (accepted), and at the tail's first byte
   under a 65 535-byte comment (error); each record field (each disk number, the counts, each
-  sentinel, the directory one byte longer or shorter, the offset one lower) and `0xFFFE` in the
-  count fields accepted by `find_eocd`; a directory of exactly 2 MiB accepted and 2 MiB + 1
-  refused, also through a caller-made `Eocd`; the wrong slice length, more and fewer entries than
-  stated, an entry cut in its fixed part, name or comment, a bad signature; each entry sentinel, a
+  sentinel, the directory one byte longer or shorter, the offset one lower, the counts differing
+  either way) and `0xFFFE` in the count fields accepted by `find_eocd`; a directory ending past
+  4 GiB (offset `0xFFFFFFFE`, size 51) accepted and sizes 50 and 52 refused; a directory of
+  exactly 2 MiB accepted and 2 MiB + 1 refused, also through a caller-made `Eocd`, and 45 590
+  entries of 46 bytes accepted and 45 591 refused; the wrong slice length, more and fewer entries
+  than stated, an entry cut in its fixed part, name, extra field (no comment) or comment, a bad
+  signature; each entry sentinel, a
   start disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry (`csize =
   size + 12`) and a data-descriptor one with two sizes skipped, not refused, as are ones skipped
   for their name, a flag, as a directory or as empty (their usable sibling kept); a member ending
   exactly at the directory accepted and one byte past refused (by offset and by `csize`), and a
   skipped directory entry one byte past refused (by offset, and a deflated one by `csize`), and an
-  encrypted one by `csize`; each of the 16 flag bits alone on a stored and a deflated member (its
+  encrypted one by `csize`, and one skipped for a flag, its method, its name or as empty by
+  `csize`; each of the 16 flag bits alone on a stored and a deflated member (its
   counter, or kept for bits 1, 2 and 11); every skip reason with its precedence (a directory that
   is encrypted, an encrypted entry with a data descriptor, a flag with method 9, a data descriptor
   with bit 5, method 9 with a refused name, a refused name that is empty), a legacy-encoded
@@ -388,4 +395,5 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   stored and deflated files, a 255-byte name, a 1-byte file and allowed flags kept; each local
   field that must match, a header cut in its fixed part or its name, a 65 535-byte local extra
   field ending exactly at the directory and one byte past it, a local extra field pushing the data
-  past the directory (by one byte, and `0xFFFF`), the read length, an empty compressed stream.
+  past the directory (by one byte, and `0xFFFF`), the read length (285 bytes for a 255-byte name,
+  284 refused), an empty compressed stream.
