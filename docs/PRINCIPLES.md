@@ -271,19 +271,28 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   callers 1 exempts by name (those on main at its merge, ADR 0021 point 7's list, PR #756's
   item 5 and PR #740's reading) keep their rows without one, until a change to their
   pattern. The "key twice" value of ADR 0025's list is P22's: measured once by the
-  repeated-key rule's table, not in each tolerance's table (ADR 0033).
-- **Decided in:** ADR 0025.
+  repeated-key rule's table, not in each tolerance's table (ADR 0033). An exempt tolerance
+  keeps an input of its pattern while qpdf, or a majority of the engines on its row of
+  `specs/core/recovery.md`, read it as jpdf does, the reading picks one object per
+  reference, and jpdf shows every page an engine on its row shows (ADR 0039); any other
+  input is read strictly. A change that only removes inputs from an exempt tolerance keeps
+  the exemption for the rest, with no enumeration. A change that accepts a new input is
+  enumerated: ADR 0025 point 3 decides the new inputs, ADR 0039 the kept ones.
+- **Decided in:** ADR 0025; ADR 0039 (exempt tolerances).
 - **Enforced by:** nothing yet; ADR 0025 task 1 adds the first table and test (stream data
   start). Then: per tolerance, a table-driven test that reads the committed engine output and
   checks every neighborhood input (measurement). That a new tolerance has one is reviewer
-  vigilance.
+  vigilance. For an exempt tolerance, `each_tolerance_sets_exactly_its_kind` pins jpdf's
+  reading on its fixtures; the engine cells of its row are hand-run (ADR 0039).
 - **Reviewers check:** a lenient read states its pattern exactly, with no "any X" that the
   table doesn't cover; its byte classes come from the 256-value sweep through both engines,
   not from ISO 32000-2's tables; the neighborhood enumerates one value of each class at each
   place up to the look-ahead plus one, with each terminator class and the unbounded parts
   repeated; the table is the committed script's output (rerun it on a few inputs); the test
   takes expected outcomes from the table, not from the pattern; a split input is accepted only
-  under ADR 0025 point 3's exception, naming the engine whose reading it takes.
+  under ADR 0025 point 3's exception, naming the engine whose reading it takes; a PR that
+  removes inputs from an exempt tolerance names each one on which ADR 0039's three
+  conditions fail, with the engine runs, not only that the engines split.
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `specs/core/recovery.md`, `specs/core/streams.md`,
   `specs/core/xref.md`, `specs/cli/jpdf-cli.md`.
