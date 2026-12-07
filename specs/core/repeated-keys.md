@@ -117,11 +117,11 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - the trailer's `/XRefStm`: jpdf reads only whether it is there, to report
      `XRefStmIgnored`, and a repeat changes no page and no error, only that kind; #976 covers it
      with the rule's own test;
-   - a cross-reference stream dictionary's `/Type` (`is_xref_stream`): jpdf refuses every
-     cross-reference stream for now (#78), but a repeat changes which error: `/Type /XRef
-     /Type /Catalog` at the `startxref` offset is `Unsupported("cross-reference streams")` and
-     the reverse order `Malformed("expected 'xref'")`, and only the second may lead to the
-     rebuild (#577, P11). Measuring it needs a cross-reference stream fixture the engines read;
+   - a cross-reference stream dictionary's `/Type` (`xref_stream::stream_dict`): since #575
+     `/Type /XRef /Type /Catalog` at the `startxref` offset is read as a cross-reference stream
+     and the reverse order is `Malformed("expected 'xref'")`, and only the second may lead to
+     the rebuild (#577, P11); its `/W`, `/Index`, `/Size` and `/Filter` are read through
+     `Dict::get` as well. Measuring it needs a cross-reference stream fixture the engines read;
      #976 adds those rows with the typed-error assertions for both orders (its issue says so);
    - the newest trailer's `/Root` entries as the trailer `/Encrypt` check counts them (one
      reference qualifies a lone `/Encrypt null` over an older `/Encrypt`): a repeat matters

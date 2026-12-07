@@ -46,7 +46,9 @@ pub enum Tolerance {
     /// The newest trailer with an `/Encrypt` key holds a lone `null`, which makes the document
     /// unencrypted although an older trailer has an `/Encrypt` value (#861, ADR 0022 point 5).
     EncryptNullOverOlder,
-    /// A trailer has `/XRefStm`, which this reader doesn't read (§7.5.8.4; #575).
+    /// A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable
+    /// unfiltered cross-reference stream, so the table is read alone (§7.5.8.4; #575; filtered
+    /// ones until #1024).
     XRefStmIgnored,
     /// A `#` in a name not followed by two hexadecimal digits, kept as `#`, or a `#00`, read as
     /// a 0 byte (§7.3.5).

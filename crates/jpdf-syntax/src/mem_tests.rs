@@ -662,29 +662,45 @@ fn a_retry_needs_the_refused_bytes_in_the_lexing_budget() {
     }
 }
 
-/// The cross-reference stream probe at a section offset (`is_xref_stream`) passes a refused
-/// charge through as the memory limit, never as "not a section" (S3.4): each gauge read refused
-/// in turn, alone, ends the open there with the memory error; unrefused, the open is
-/// `Unsupported("cross-reference streams")`.
+/// The cross-reference stream read at a section offset (the probe, `xref_stream::stream_dict`,
+/// then the body and the entries) passes a refused charge through as the memory limit, never
+/// as "not a section" (S3.4) nor as a malformed stream: each gauge read refused in turn, alone,
+/// ends the open there with the memory error; unrefused, the file opens (#575). The same for a
+/// hybrid file's `/XRefStm` stream, never read as a stream to ignore.
 #[test]
-fn the_xref_stream_probe_propagates_a_refusal() {
+fn the_xref_stream_read_propagates_a_refusal() {
     let gauge = fake();
-    let data = b"%PDF-1.7\n1 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n9\n%%EOF\n";
-    gauge.set_room(usize::MAX);
-    assert_eq!(
-        XrefDocument::parse(data, &Limits::default()).map(|_| ()),
-        Err(SyntaxError::Unsupported("cross-reference streams"))
+    // Object 1, then the stream (object 2, `/W [1 1 1]`): 0 free, 1 at 9, 2 at its offset.
+    let mut stream = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+    let at = stream.len();
+    let offset = u8::try_from(at).expect("small");
+    stream.extend(b"2 0 obj\n<< /Type /XRef /Size 3 /W [1 1 1] /Root 1 0 R /Length 9 >>\nstream\n");
+    stream.extend([0, 0, 255, 1, 9, 0, 1, offset, 0]);
+    stream.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    // The same stream as the `/XRefStm` of a table listing object 1 alone.
+    let mut hybrid = stream[..stream.len() - format!("startxref\n{at}\n%%EOF\n").len()].to_vec();
+    let table = hybrid.len();
+    hybrid.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
+    hybrid.extend(
+        format!("trailer\n<< /Size 3 /Root 1 0 R /XRefStm {at} >>\nstartxref\n{table}\n%%EOF\n")
+            .as_bytes(),
     );
-    let total = gauge.reads();
-    assert!(total > 20, "{total} reads");
-    for k in 0..total {
-        gauge.refuse_only(k);
-        assert_eq!(
-            XrefDocument::parse(data, &Limits::default()).map(|_| ()),
-            Err(MEMORY),
-            "read {k} refused"
-        );
-        assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
+    for data in [&stream, &hybrid] {
+        gauge.set_room(usize::MAX);
+        let doc = XrefDocument::parse(data, &Limits::default()).expect("opens");
+        assert!(doc.recovery().is_intact(), "the stream was read");
+        drop(doc);
+        let total = gauge.reads();
+        assert!(total > 20, "{total} reads");
+        for k in 0..total {
+            gauge.refuse_only(k);
+            assert_eq!(
+                XrefDocument::parse(data, &Limits::default()).map(|_| ()),
+                Err(MEMORY),
+                "read {k} refused"
+            );
+            assert_eq!(gauge.reads(), k.saturating_add(1), "ended at read {k}");
+        }
     }
 }
 

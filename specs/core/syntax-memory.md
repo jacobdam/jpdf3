@@ -189,9 +189,10 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `a_retry_needs_the_refused_bytes_in_the_lexing_budget`: the same refusal with a lexing budget
   of exactly the open's 73 bytes plus 12 for each of the two resolves: at 97 the retry returns
   the value, at 96 it is `bytes lexed per document`.
-- `the_xref_stream_probe_propagates_a_refusal`: a section offset holding `1 0 obj << /Type /XRef
-  >>`, each gauge read refused in turn, alone: the memory error, ending at that read (not
-  "expected 'xref'"); unrefused, `Unsupported("cross-reference streams")`.
+- `the_xref_stream_read_propagates_a_refusal`: a file whose one section is a cross-reference
+  stream, and a hybrid file whose `/XRefStm` is that stream, each gauge read refused in turn,
+  alone: the memory error, ending at that read (not "expected 'xref'", nor the `/XRefStm`
+  ignored); unrefused, both open with the stream read (#575).
 - `a_refused_resolve_records_no_span`: object 2's entry points inside object 1's string (so
   object 2 overlaps object 1 once object 1 is read, the control); refused at each read of
   object 1's resolve, alone, and lifted, object 2 still resolves to `true`.

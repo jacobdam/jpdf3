@@ -870,6 +870,8 @@ fn startxref_at_a_non_xref_object_is_malformed() {
             offset: Some(9),
         })
     );
+    // A cross-reference stream there is read as one since #575 (`/Size 2` asks for 2 records of
+    // 4 bytes; the data is empty), and a filtered one is unsupported until its data is decoded.
     let mut stream = b"%PDF-1.7\n".to_vec();
     stream.extend(
         b"1 0 obj\n<< /Type /XRef /Size 2 /W [1 2 1] /Length 0 >>\nstream\n\nendstream\nendobj\n",
@@ -877,12 +879,22 @@ fn startxref_at_a_non_xref_object_is_malformed() {
     stream.extend(b"startxref\n9\n%%EOF\n");
     assert_eq!(
         open(&stream),
-        Err(EngineError::Unsupported("cross-reference streams"))
+        Err(EngineError::Malformed {
+            what: "cross-reference stream data too short",
+            offset: Some(9),
+        })
+    );
+    let filtered = String::from_utf8_lossy(&stream).replace("/Length 0", "/Filter /AHx /Length 0");
+    assert_eq!(
+        open(filtered.as_bytes()),
+        Err(EngineError::Unsupported("filtered cross-reference streams"))
     );
 }
 
-/// #78: a hybrid file (§7.5.8.4) is read through its classic table; `/XRefStm` is ignored, so
-/// the stream can neither override a table entry nor fill a free one.
+/// #78, #575: a hybrid file (§7.5.8.4) reads its table first, then the `/XRefStm` stream, so the
+/// stream can neither override a table entry nor fill a free one (qpdf and mutool read it so;
+/// specs/core/xref.md, Hybrid files). Its type 2 entries lose to the table's here, so no
+/// object stream is read.
 #[test]
 fn hybrid_file_is_read_through_its_table() {
     // Object 5 is a real cross-reference stream (§7.5.8), `/W [1 1 1]`, `/Index [3 2]`: object 3
