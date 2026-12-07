@@ -217,7 +217,53 @@ grep -qvE \
 CHANNEL="$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$SRC/rust-toolchain.toml")"
 [[ "$CHANNEL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "rust-toolchain.toml needs exactly one exact channel"
 BASE_ENV+=(RUSTUP_TOOLCHAIN="$CHANNEL")
-run_limited "$FETCH_LIMIT" "${BASE_ENV[@]}" /bin/sh -c 'cd "$1" && exec cargo fetch --locked -q' _ "$SCR/$SRC" \
+# The fetch has the network and the driver's permissions, so it may reach crates.io only (audit
+# 0004 AS.3, #193). --locked resolves the manifests first: a git or registry-index source named in
+# one is contacted before cargo finds the lockfile stale. So every source in Cargo.lock must be the
+# crates.io index; no manifest in the export may name a git source, a registry or a registry index;
+# and cargo must read no manifest outside the export (where a session can write one, in
+# target/scratch/ say): the root manifest is a workspace root, so cargo doesn't look above it,
+# and every string in a manifest that could be a path out of the export (absolute, from ~, or
+# with ..) stays inside it.
+# The checks are textual and strict: an escape or an inline table in Cargo.lock, and an escape or a
+# multi-line string in a manifest, are refused, since each could spell a source, key or path the
+# patterns miss. Behind them, git refuses every transport (GIT_ALLOW_PROTOCOL, through git's CLI).
+/usr/bin/python3 -I - "$SCR/$SRC" <<'PY' || fail "a Cargo source other than crates.io (or no Cargo.lock)"
+import os, re, sys
+src = sys.argv[1]
+CRATES_IO = 'source = "registry+https://github.com/rust-lang/crates.io-index"'
+def read(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+lock = read(os.path.join(src, "Cargo.lock"))
+if "\\" in lock or "{" in lock:
+    sys.exit(1)
+SOURCE = re.compile(r"""\s*["']?source["']?\s*=""")  # with no inline table, keys start lines
+if any((SOURCE.match(l) or "://" in l) and l != CRATES_IO for l in lock.splitlines()):
+    sys.exit(1)
+KEY = re.compile(r"""(^|[\s{,.])["']?(git|registry|registry-index)["']?\s*=""")
+STRING = re.compile(r""""([^"\n]*)"|'([^'\n]*)'""")
+if "[workspace]" not in read(os.path.join(src, "Cargo.toml")).splitlines():
+    sys.exit(1)  # else cargo looks above the export for a workspace root
+for root, _, files in os.walk(src):
+    for f in files:
+        if f.lower() == "cargo.toml":  # the volume is case-insensitive: cargo would open it
+            text = read(os.path.join(root, f))
+            if "\\" in text or '"""' in text or "'''" in text:
+                sys.exit(1)
+            if any(KEY.search(l) for l in text.splitlines()):
+                sys.exit(1)
+            # Any string that could name a path out of the export (a path dependency, a workspace
+            # member or root) must stay inside it.
+            for m in STRING.finditer(text):
+                s = m.group(1) if m.group(1) is not None else m.group(2)
+                if s.startswith(("/", "~")) or ".." in s:
+                    p = os.path.normpath(os.path.join(root, s))
+                    if s.startswith("~") or not (p + "/").startswith(src + "/"):
+                        sys.exit(1)
+PY
+run_limited "$FETCH_LIMIT" "${BASE_ENV[@]}" CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=jpdf-none \
+  /bin/sh -c 'cd "$1" && exec cargo fetch --locked -q' _ "$SCR/$SRC" \
   > /dev/null 2>&1 < /dev/null
 rc=$?
 [[ -e "$TMARK" ]] && fail "cargo fetch timeout after ${FETCH_LIMIT}s"
