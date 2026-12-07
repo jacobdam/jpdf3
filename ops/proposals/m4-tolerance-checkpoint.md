@@ -1,6 +1,6 @@
 # Proposal: the tolerance checkpoint moves from M1's PLAN text to the M4 gate (#1053)
 
-Status: proposed 2026-12-08 in the owner interactive session, for #1053 (option 1). It changes
+Status: proposed 2026-12-07 in the owner interactive session, for #1053 (option 1). It changes
 `ops/judge/gates.toml`, which is protected (CONSTITUTION 12), so the owner applies it with a
 signed commit.
 
