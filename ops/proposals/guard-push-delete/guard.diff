@@ -1,6 +1,6 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -543,6 +543,67 @@ def protected_tokens(tokens, cwd):
+@@ -543,6 +543,70 @@ def protected_tokens(tokens, cwd):
      return out
  
  
@@ -15,6 +15,7 @@
 +_GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 +_PUSH_BLOCKED_LONG = ("force", "force-with-lease", "force-if-includes", "mirror", "delete", "prune")
 +_GIT_WORD = re.compile(r"\bgit$")
++_PUSH_WORD = re.compile(r"push\b")
 +
 +
 +def _push_word_blocked(w):
@@ -44,8 +45,10 @@
 +                    continue
 +                if w.startswith("-"):
 +                    continue
-+                if w == "push":
++                if _PUSH_WORD.match(w):  # as the old regex: `push-x`, `push)-f` too
 +                    state = "push"
++                    if _push_word_blocked(w[4:].lstrip("()`'\"{}")):
++                        return True
 +                    continue
 +                state = None
 +            if _GIT_WORD.search(w):
@@ -68,7 +71,7 @@
  def check_bash(cmd, cwd):
      c = " ".join(cmd.split())
      low = c.lower()
-@@ -563,6 +624,8 @@ def check_bash(cmd, cwd):
+@@ -563,6 +627,8 @@ def check_bash(cmd, cwd):
      # (incl. bash -c, $(...), grep) it is blocked.
      if re.search(r"\bcmux\b", inert_c.lower()):
          raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
@@ -77,7 +80,7 @@
      # The full command, not the inert view: quoted gh text is never a command word to the
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
-@@ -573,12 +636,10 @@ def check_bash(cmd, cwd):
+@@ -573,12 +639,10 @@ def check_bash(cmd, cwd):
          raise Block("keychain access is not allowed")
      if re.search(r"\bgit\s+config\b.*\bcredential", c):
          raise Block("changing git credentials is not allowed")
@@ -93,7 +96,7 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -945,6 +1006,43 @@ def selftest():
+@@ -945,6 +1009,46 @@ def selftest():
          ("Bash", {"command": "git push origin main"}, True),
          ("Bash", {"command": "git push origin HEAD:main"}, True),
          ("Bash", {"command": "git push -u origin t/12-domain-x"}, False),
@@ -116,7 +119,10 @@
 +        ("Bash", {"command": "git --no-pager push -d origin t/12-x"}, True),
 +        ("Bash", {"command": "/usr/bin/git push origin :t/12-x"}, True),
 +        ("Bash", {"command": "ls; (git push origin :t/12-x)"}, True),
++        ("Bash", {"command": "(git push origin t/12-x --delete)"}, True),
 +        ("Bash", {"command": "git status\ngit push origin :t/12-x"}, True),
++        ("Bash", {"command": "git push-x --force"}, True),  # read as the old regex read it
++        ("Bash", {"command": "(git push)+t/12-x"}, True),
 +        ("Bash", {"command": "git config remote.origin.push :refs/heads/t/12-x"}, True),
 +        ("Bash", {"command": "git config Remote.Origin.Push '+refs/heads/*:refs/heads/*'"}, True),
 +        ("Bash", {"command": "git -c remote.origin.push=:refs/heads/t/12-x push origin"}, True),
@@ -137,7 +143,7 @@
          ("Bash", {"command": "gh pr merge 5 --squash --admin"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash"}, False),
          ("Bash", {"command": "gh auth token"}, True),
-@@ -1092,6 +1190,16 @@ def selftest():
+@@ -1092,6 +1196,16 @@ def selftest():
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
