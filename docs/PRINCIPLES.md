@@ -357,3 +357,30 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   through a helper that calls it); a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
+
+## P28. A job's result doesn't depend on the document's history; workers hold replicas; edits live in an overlay; display items name their source
+- **Invariant:** a job (one engine call the host makes, ADR 0042's operation) gives a final
+  result that depends only on the file's bytes, the limits, the overlay version and its own
+  call, after any history of other jobs and on any replica, except a
+  `LimitExceeded("memory")`. No per-job count outlives its job, and no per-document cap is
+  reset. A document is `Send` and no engine API needs `Sync`: parallelism is by replicas. The
+  base doesn't change after `open`; every edit is a transaction in the overlay; an
+  incremental save appends exactly the overlay's net change since the last save to the bytes
+  as last saved, and reopening it gives the document's values. Every display item names the
+  operator and stream that drew it.
+- **Decided in:** ADR 0043.
+- **Enforced by:** nothing yet. ADR 0043 task 1 adds the types (the job value owns the
+  per-job counters; the `Send` assertion; each `Limits` field's kind), task 2 the production
+  records and the eviction in recency order, task 4 the history harness (measurement), tasks
+  7 and 8 the overlay and the reopen harness, task 5 the provenance check; reviewer vigilance
+  for what they don't see.
+- **Reviewers check:** a new cache keeps a production record per value (each per-job charge,
+  the tolerance kinds, the spans), replays it on the value's first use in a job, and evicts
+  in recency order; no count that a job charges is kept on the document; no code reads a
+  clock to decide a result, and each new input loop's checkpoint checks the cancel signal;
+  no engine type gains a `Sync` requirement or shared mutable state between replicas; no
+  code writes the base after `open`, and every edit path goes through `commit`; a save
+  writes no byte before the last save's end; a new display item kind takes a provenance.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
+  `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
+  `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
