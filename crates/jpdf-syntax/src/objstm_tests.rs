@@ -39,15 +39,15 @@ pub(crate) fn objstm(objects: &[(u32, &str)]) -> (String, Vec<u8>) {
     (dict, format!("{table}{body}").into_bytes())
 }
 
+/// The stream number of a row that [`file_with`] writes as type 1.
+const IN_USE: u32 = u32::MAX;
+
 /// A file: object 1 the stream with dictionary entries `dict` (`/Length` added unless `dict`
 /// has one) and `data`, object 2 `extra`, then the cross-reference stream (object 3, `/W [1 4
 /// 4]`): 0 free, 1 to 3 in use, then a type 2 row per `(number, stream, index)` of
 /// `compressed`, one subsection each, `/Size` one past the largest number (a stream of
 /// [`IN_USE`] makes the row type 1, at the first `number 0 obj` in the file, generation
 /// `index`). `trailer` goes into its dictionary.
-/// The stream number of a row that [`file_with`] writes as type 1.
-const IN_USE: u32 = u32::MAX;
-
 fn file_with(
     dict: &str,
     data: &[u8],
@@ -609,8 +609,9 @@ fn a_length_read_caches_no_table() {
 }
 
 /// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is
-/// recorded, so a type 1 object inside it is malformed whichever is read first; a failed
-/// compressed resolve records nothing.
+/// recorded, so an overlap of the object stream and a type 1 object inside it is found
+/// whichever is read first (the later read is malformed); a failed compressed resolve records
+/// nothing.
 #[test]
 fn an_object_inside_the_object_stream_overlaps_it_in_either_order() {
     let (dict, body) = objstm(&USUAL);

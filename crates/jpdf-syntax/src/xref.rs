@@ -722,8 +722,9 @@ impl<'a> XrefDocument<'a> {
 
     /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7),
     /// cached with its table when `cache` is set, and the object stream's span recorded if this
-    /// call read it, as a resolve records its object's ([`Self::finish`]), so a type 1 object
-    /// overlapping the object stream is malformed whichever is read first. A failed read, or
+    /// call read it, as a resolve records its object's ([`Self::finish`]), so an overlap of the
+    /// object stream and a type 1 object is found whichever is read first: the later of the two
+    /// reads is malformed. A failed read, or
     /// one with `cache` unset (a `/Length`, whose stream's resolve may still fail; like an
     /// in-use `/Length`, it records nothing), takes back the table and span it added, so a
     /// failed resolve leaves the document as it was but for the work it spent

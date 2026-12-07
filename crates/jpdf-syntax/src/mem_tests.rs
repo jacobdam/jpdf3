@@ -772,7 +772,8 @@ const EXTRA_DIRECT: usize = 6;
 /// #576: a compressed resolve (the object stream's read, its offset table, the object
 /// and its cache entry) passes every refused charge through as the memory limit: each gauge
 /// read of the resolve refused in turn, alone, ends it there with the memory error, and leaves
-/// nothing cached and nothing charged to the retained bytes (specs/core/syntax-memory.md item 5).
+/// nothing cached, nothing charged to the retained bytes and no span recorded
+/// (specs/core/syntax-memory.md item 5).
 #[test]
 fn the_compressed_resolve_propagates_a_refusal() {
     let gauge = fake();
@@ -785,6 +786,7 @@ fn the_compressed_resolve_propagates_a_refusal() {
     gauge.set_room(usize::MAX);
     let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
     let opened = gauge.reads();
+    let spans = doc.read_state().1;
     doc.resolve(four).expect("resolves");
     let total = gauge.reads();
     drop(doc);
@@ -806,8 +808,8 @@ fn the_compressed_resolve_propagates_a_refusal() {
             "ended at read {k} of {opened}..{total}"
         );
         assert_eq!(
-            (doc.objstm_cost(1), doc.retained_bytes()),
-            (None, 0),
+            (doc.objstm_cost(1), doc.retained_bytes(), doc.read_state().1),
+            (None, 0, spans),
             "read {k} refused"
         );
     }

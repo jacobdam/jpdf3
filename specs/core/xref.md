@@ -114,8 +114,8 @@ open.
    whatever was resolved before, R1.1 of PR #1036): its header, dictionary and body as a stream
    object's, checked against the spans recorded so far and not cached. Its span is recorded
    once a compressed resolve that read it succeeds (and taken back with it if its cache entry
-   is refused), so a type 1 object overlapping `S` is `Malformed("indirect objects overlap")`
-   whichever of the two is read first (R2.1 of PR #1036); a failed compressed resolve and a
+   is refused), so an overlap of `S` and a type 1 object is found whichever of the two is read
+   first: the later read is `Malformed("indirect objects overlap")` (R2.1, R3.2 of PR #1036); a failed compressed resolve and a
    `/Length` read record nothing, as an in-use `/Length`'s read records nothing
    (specs/core/streams.md item 6). `S` at a type 2 entry, `S` itself included, is
    `Malformed("object stream in an object stream")`; a free or missing `S` is
