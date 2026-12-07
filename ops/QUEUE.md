@@ -195,4 +195,5 @@ hybrid streams #575; object streams #576; repair #577, #578; security handler R2
 R5 and R6 #910 to #912, per-object decryption #581; the `wide` run #653, #583). What put the
 mix below budget: the 9 records that are not milestone work are mostly owner-routed and own-PR
 Worker sessions on process and design PRs (#903, #917, #921, #929, #960, #965, among them) and a
-flaky fix (#892), not a short product queue: this run leaves 30 workable product issues, 3 on the exit path.
+flaky fix (#892), not a short product queue: this run leaves 30 workable product issues, 3 on
+the exit path.
