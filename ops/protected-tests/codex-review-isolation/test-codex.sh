@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Tests the pieces the proposal adds to codex-review.sh (#161). Each piece is pulled out of the
-# patched script by its exact text (so a test can't drift from the diff), then exercised.
+# Tests the pieces the proposal adds to codex-review.sh (#161). Cases 1 to 7: each piece is pulled
+# out of the patched script by its exact text (so a test can't drift from the diff), then
+# exercised. Case 8 runs the whole script with codex and cargo stubbed (wired.sh; #193).
 #   ops/protected-tests/codex-review-isolation/test-codex.sh <codex-review.sh>   (or cargo xtask protected-tests)
 # Python with tomllib (3.11+): $JPDF_TOOL_PYTHON, which the runner sets from the manifest, else python3.
 # Run from the repository root; works in target/scratch/codex-isolation-test (git-ignored).
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to patched codex-review.sh>" >&2; exit 2; }
 REPO="$(pwd -P)"; S="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+T_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"   # this script's directory (wired.sh)
 [[ -f "$REPO/rust-toolchain.toml" ]] || { echo "run from the repository root" >&2; exit 2; }
 W="$REPO/target/scratch/codex-isolation-test"
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 1
@@ -141,5 +143,76 @@ done
 # and what gets written is that one object, not a stream
 WRITE="$(extract 'T="$(mktemp .codex-review-tmp.out.XXXXXX)" && jq -s' 'T="$(mktemp')" || exit 2
 [[ "$WRITE" == *"jq -s '.[0] + {status:\"ok\",reason:\"\"}'"* ]]; ok test $? -eq 0
+
+# 8. The whole script as wired (audit 0004 AC.2, #193), with codex and cargo stubbed (wired.sh):
+# the cases above test extracted text, so deleting a flag from the Codex call or restoring the
+# AS.55 recursive chmod in the cleanup passed them all.
+. "$T_DIR/wired.sh" || exit 2
+wired_init "$S" || { echo "wired_init failed" >&2; exit 2; }
+trap wired_cleanup EXIT
+wired_repo w || { echo "wired_repo failed" >&2; exit 2; }
+wired_run w ok
+ok test "$(wired_status w)" = "$(printf 'ok\t')"
+ok test "$(jq -r .verdict "$FX/w/target/scratch/out.json")" = stub
+ok test -f "$FX/w/target/scratch/out.log"   # Codex's log (the stub writes none)
+# Every flag that sets the sandbox, the scrubbed config and the disabled features, on the real call.
+ok "${JPDF_TOOL_PYTHON:-python3}" -I -c '
+import sys
+a = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+a = [x.decode() for x in a]
+home = sys.argv[2]
+assert a[0] == "exec", a
+for f in ("--ignore-user-config", "--ignore-rules", "--ephemeral", "--strict-config", "--output-schema", "-"):
+    assert f in a, f
+def pair(k, v):
+    return any(a[i] == k and a[i + 1] == v for i in range(len(a) - 1))
+for c in ("default_permissions=\"jpdf-review\"", "permissions.jpdf-review.extends=\":workspace\"",
+          "permissions.jpdf-review.network.enabled=false", "web_search=disabled"):
+    assert pair("-c", c), c
+for d in ("apps", "plugins", "shell_snapshot", "hooks", "computer_use", "browser_use",
+          "browser_use_external", "in_app_browser", "image_generation"):
+    assert pair("--disable", d), d
+fs = [a[i + 1] for i in range(len(a) - 1) if a[i] == "-c" and a[i + 1].startswith("permissions.jpdf-review.filesystem=")]
+assert len(fs) == 1, fs
+p = fs[0].split("=", 1)[1]
+assert p.startswith("{ \":root\" = \"deny\", \":minimal\" = \"read\", \":slash_tmp\" = \"deny\""), p
+assert "\"%s/.cargo/registry\" = \"read\"" % home in p and "\"/opt/homebrew/etc" not in p, p
+cdir = [a[i + 1] for i in range(len(a) - 1) if a[i] == "-C"]
+assert len(cdir) == 1 and "/target/scratch/.codex-review-tmp.src." in cdir[0], cdir
+assert not any("sandbox" in x or "danger" in x or x in ("--full-auto", "--yolo") for x in a), a
+' "$FH/codex.argv" "$FH"
+# Codex's environment: the script's own list only (bash adds PWD, SHLVL and _), never the caller's.
+ok "${JPDF_TOOL_PYTHON:-python3}" -I -c '
+import sys
+env = dict(l.split("=", 1) for l in open(sys.argv[1]).read().splitlines() if "=" in l)
+allowed = {"HOME", "USER", "LOGNAME", "LANG", "PATH", "TMPDIR", "CARGO_TARGET_DIR",
+           "GIT_CEILING_DIRECTORIES", "RUSTUP_TOOLCHAIN", "CARGO_NET_OFFLINE",
+           "CMUX_COMPUTER_USE_MCP_DISABLED", "PWD", "SHLVL", "_", "OLDPWD"}
+assert set(env) <= allowed, set(env) - allowed
+assert env["HOME"] == sys.argv[2] and env["CARGO_NET_OFFLINE"] == "true", env
+assert env["RUSTUP_TOOLCHAIN"] == "1.100.0", env
+' "$FH/codex.env" "$FH"
+ok test ! -e "$FH/codex.sealed"                  # the stand-in manifest never reaches the export
+ok test "$(head -n 1 "$FH/codex.stdin")" = PREAMBLE-MARKER
+ok grep -qx BRIEF-MARKER "$FH/codex.stdin"
+ok test "$(cat "$FH/cargo.calls")" = "fetch --locked -q"   # one call, the real cargo never ran
+ok grep -qx RUSTUP_TOOLCHAIN=1.100.0 "$FH/cargo.env"
+ok not grep -q '^SECRET_X=' "$FH/cargo.env"
+ok grep -q '/target/scratch/.codex-review-tmp.src.[^/]*$' "$FH/cargo.cwd"
+ok test -z "$(find "$FX/w/target/scratch" -maxdepth 1 -name '.codex-review-tmp.*')"
+# A hostile Codex (AS.55): a hard link to an outside 0444 file in a read-only directory of the
+# export. The cleanup removes the export and leaves the outside file's mode alone.
+wired_run w hostile
+ok test "$(wired_status w)" = "$(printf 'ok\t')"
+ok test "$(stat -f %Lp "$FH/outside")" = 444
+ok test -z "$(find "$FX/w/target/scratch" -maxdepth 1 -name '.codex-review-tmp.*')"
+# A failing Codex: unavailable, with its exit code.
+wired_run w fail
+ok test "$(wired_status w)" = "$(printf 'unavailable\tcodex exit 7 (see target/scratch/out.log)')"
+# A committed symlink: refused before Codex runs.
+wired_repo wl ln -s ../elsewhere link || { echo "wired_repo failed" >&2; exit 2; }
+wired_run wl ok
+ok test "$(wired_status wl | cut -f1)" = unavailable
+ok test ! -e "$FH/codex.argv"
 
 echo "pass=$pass fail=$failn"; (( failn == 0 ))
