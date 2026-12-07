@@ -134,13 +134,17 @@ fn publish(outputs: &[(&Path, &str)]) -> Result<(), Error> {
 /// `build regress` (items 5 and 10): the git sources, then the archive sample against the
 /// pins (recorded instead with `--repin`).
 fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error> {
+    // Both outputs go to the real manifests directory, checked before any work (no symlink
+    // on its path, so a build never writes elsewhere in the repository).
+    let dir = archive::repo_path(root, archive::MANIFESTS_REL)?;
+    let out_pins = dir.join("archive-pins.tsv");
+    let manifest_path = dir.join("regress.tsv");
     let mut groups = Vec::new();
     for src in sources::REGRESS {
         let files = build::list_source(cache, &src)?;
         eprintln!("{}: {} PDFs", src.name, files.len());
         groups.push(build::Group::git(&src, &files));
     }
-    let pins_path = root.join(archive::PINS_REL);
     let pins = if a.repin {
         None
     } else {
@@ -157,12 +161,11 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     // Checked before either file is written: a manifest fetch would refuse is never written.
     let text = build::render(&m)?;
     let pins_text = archive::write_pins(&read);
-    let manifest_path = a.tier.manifest();
     // The manifest is renamed first: if the pins' rename then fails, the old pins stay, and
     // the next build fails on each archive they no longer match.
     let mut outputs = vec![(manifest_path.as_path(), text.as_str())];
     if a.repin {
-        outputs.push((pins_path.as_path(), pins_text.as_str()));
+        outputs.push((out_pins.as_path(), pins_text.as_str()));
     }
     publish(&outputs)?;
     let bytes: u64 = m

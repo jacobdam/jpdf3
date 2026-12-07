@@ -464,8 +464,9 @@ fn a_central_directory_outside_the_tail_is_read_by_range() {
     let log = s.log();
     let tail_start = len.checked_sub(TAIL_LEN).unwrap();
     assert!(log.contains(&(url("000"), tail_start, TAIL_LEN)), "{log:?}");
-    // The directory: one 46-byte entry and its 14-byte name, right after the 56-byte member.
-    assert!(log.contains(&(url("000"), 56, 60)), "{log:?}");
+    // The directory (one 46-byte entry and its 14-byte name, right after the 56-byte member),
+    // read through the end record and the comment.
+    assert!(log.contains(&(url("000"), 56, 60 + 22 + 65_535)), "{log:?}");
     // The pin covers the directory, the end record and the whole comment: changing one
     // comment byte, nothing else, fails a pinned build.
     let a = &s.files[&url("000")];
@@ -524,6 +525,10 @@ fn the_member_cap_is_charged_while_planning() {
 fn a_skipped_slot_never_hides_the_recorded_error() {
     let out: Vec<Option<Result<u32, String>>> = vec![None, Some(Err("item 1".into())), Some(Ok(2))];
     assert_eq!(collect(out), Err("item 1".to_string()));
+    // Two recorded errors after a skipped slot: the first in item order.
+    let out: Vec<Option<Result<u32, String>>> =
+        vec![None, Some(Err("item 1".into())), Some(Err("item 2".into()))];
+    assert_eq!(collect(out), Err("item 1".to_string()));
     let out: Vec<Option<Result<u32, String>>> = vec![Some(Ok(0)), None];
     assert_eq!(
         collect(out),
@@ -533,6 +538,22 @@ fn a_skipped_slot_never_hides_the_recorded_error() {
         collect(vec![Some(Ok::<u32, String>(0)), Some(Ok(1))]),
         Ok(vec![0, 1])
     );
+}
+
+#[test]
+fn a_directory_read_answered_from_another_offset_fails() {
+    // The directory read (outside the tail) is answered with bytes of the same length from
+    // the archive's start: they don't end with the tail's end record.
+    let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 65_535);
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    s.moved.insert(56, 0);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let want = format!(
+        "{}: directory read does not end with the tail's end record",
+        url("000")
+    );
+    assert!(e.contains(&want), "{e}");
 }
 
 #[test]

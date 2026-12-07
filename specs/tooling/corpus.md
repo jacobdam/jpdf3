@@ -212,17 +212,18 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      about 20 600 files (PLAN §6.1's ~20k; ADR 0023 item 6's estimates of 4 and 13 assumed more
      GovDocs1 PDFs per archive than there are).
    - Per sampled archive (up to `--jobs` J at once, default 8, 1–32): its length from a `HEAD`
-     request (the `Content-Length`, exactly once in the response, at most 64 KiB of headers),
-     then one ranged read of its last `min(length, 65 577)` bytes; `find_eocd` (item 9); the
-     central directory from the tail, or a second ranged read of `cd_size` bytes at
-     `cd_offset`; the git blob id of the directory followed by the end record and its comment
-     (the bytes from `cd_offset` to the end); then `parse_central_directory`. If more members
-     are sampled than a manifest holds (200 000), the build fails before any member is read
-     (counted as each archive is planned, so no archive is planned after the count passes it).
-     Then for each usable member:
-     a name not of the set's form is counted `other`; one outside the modulus is left out
-     (not counted); one with `size` > 16 MiB or `csize` > 16 MiB + 64 KiB is counted
-     `too_large` and never read (the bias ADR 0023 item 3 records); the rest are sampled.
+     request (the `Content-Length`, exactly once in the response, at most 64 KiB of headers), then
+     one ranged read of its last `min(length, 65 577)` bytes; `find_eocd` (item 9); the central
+     directory from the tail, or a second ranged read from `cd_offset` to the end (the directory,
+     the end record and its comment), which must end with the tail's end record and comment, byte
+     for byte; the git blob id of the directory followed by the end record and its comment (the
+     bytes from `cd_offset` to the end); then `parse_central_directory`. If more members are sampled
+     than a manifest holds (200 000), the build fails before any member is read (counted as each
+     archive is planned: once the count passes it, each worker stops at its next check, as below, so
+     at most one more archive per worker is planned). Then for each usable member: a name not of the
+     set's form is counted `other`; one outside the modulus is left out (not counted); one with
+     `size` > 16 MiB or `csize` > 16 MiB + 64 KiB is counted `too_large` and never read (the bias
+     ADR 0023 item 3 records); the rest are sampled.
    - Per sampled member (J at once, over all archives): a ranged read of `local_header_len`
      bytes at its header offset, `member` (item 9), a ranged read of its `csize` compressed
      bytes, decoded exactly as `fetch` decodes them (item 6, `decode_member`), whose CRC-32 must
@@ -231,25 +232,27 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      `<blob> <size> <archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>`, checked by
      item 2's rules in the merge (item 5). Nothing is cached: every build reads every sampled
      member (about 10.9 GB of compressed bytes for 12.5 GB of files).
-   - Every request runs item 6's hardened curl (no redirects, `--max-time 300`, a copy cap of
-     the expected length + 1) with `--range <a>-<b>` (and `--max-filesize <len>`), or `--head`
-     without `--max-filesize` (curl compares it with the length a `HEAD` announces); a body of
-     another length is an error. Each request is tried up to 3 times when curl fails; a body
-     past its cap is not retried. The response's `Content-Range` is not read: a host answering
-     another range of the same length is caught by the end record, the pin, a local header or
-     a member's CRC-32, not by the transport, except bytes made to pass them (under `--repin`,
-     with no pin to compare, a directory read answered with another directory whose entries
-     point at valid members is recorded as served).
+   - Every request runs item 6's hardened curl (no redirects, `--max-time 300`, a copy cap of the
+     expected length + 1) with `--range <a>-<b>` (and `--max-filesize <len>`), or `--head` without
+     `--max-filesize` (curl compares it with the length a `HEAD` announces); a body of another
+     length is an error. Each request is tried up to 3 times when curl fails; a body past its cap is
+     not retried. The response's `Content-Range` is not read: a host answering another range of the
+     same length is caught by content, not by the transport: a directory read by its end (which must
+     match the tail's), the pin, a local header (its signature and name) or a member's CRC-32. Bytes
+     made to pass all of them, or a tail answered from another offset under `--repin` (no pin to
+     compare) that still ends with a valid end record, are recorded as served.
    - **Pins** (`tools/corpus/manifests/archive-pins.tsv`): `#` comments, then one row per sampled
      archive, `url<TAB>length<TAB>end_blob` (decimal length with no leading zero, 40 lowercase hex
      digits: the git blob id of the bytes from the central directory to the end), each URL once, at
      most 1 MiB. A build reads them first, at that path only (a symlink at the file or a directory
-     on its path fails the build); an archive with no pin, a pin for an archive not sampled, a
-     length or an `end_blob` that differs from its pin fails the build, and so does a member whose
-     bytes no longer match the CRC-32 that pinned directory records: an archive changed by accident
-     stops the build instead of silently changing the sample. A change made to keep the length, the
-     pinned bytes and each CRC-32 (CRC-32 is not a cryptographic hash; a local extra field may grow
-     into unused bytes between members) is not caught; the manifest diff of the next build shows its
+     on its path fails the build; so does a symlink on the path of `tools/corpus/manifests`, where
+     both outputs are written, checked before any work; a link swapped in on the disk after the
+     check is not caught); an archive with no pin, a pin for an archive not sampled, a length or an
+     `end_blob` that differs from its pin fails the build, and so does a member whose bytes no
+     longer match the CRC-32 that pinned directory records: an archive changed by accident stops the
+     build instead of silently changing the sample. A change made to keep the length, the pinned
+     bytes and each CRC-32 (CRC-32 is not a cryptographic hash; a local extra field may grow into
+     unused bytes between members) is not caught; the manifest diff of the next build shows its
      rows. `--repin` skips the pin checks (not the CRC-32 check) and writes the file from what the
      host served (review its diff like a pin bump of item 3).
    - Header lines, one per set after the git sources':
@@ -314,16 +317,17 @@ per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1` input
 output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so 32 jobs stay under 1.1 GiB (ADR
 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB, `data` ≥ 30, member name ≤
 255 bytes. `build`: per-file cap 16 MiB; at most 200 000 sampled members and a manifest within the
-reader's caps; the archive sample (item 10) holds per job at most a 65 578-byte tail or a 2 MiB + 1
-central directory, or a member's `csize + 1` input bytes and `size` output bytes (about 32 MiB), so
-32 jobs stay under 1.1 GiB, plus the planned members (names and offsets) of at most 200 000 sampled
-members and one more archive's directory per job; a `HEAD` response is read up to 64 KiB + 1; the
-pins file up to 1 MiB + 1; `ls-tree` output is read from git in one buffer (a pinned repository
-listing, a few MB). The zip reader (item 9): a tail of at most 65 577 bytes, a central directory of
-at most 2 MiB (so at most 45 590 entries; the record's field admits 65 534), a local header read of
-30 bytes + a name of at most 65 535; every offset and length is `u64` with checked arithmetic, and
-every read is a `get` (none can panic). No panics: no `unwrap`, `expect` or indexing on
-input-derived data (workspace lints).
+reader's caps; the archive sample (item 10) holds per job at most a 65 578-byte tail or a directory
+read of at most 2 MiB + 65 557 + 1 bytes (the directory, the end record and its comment), or a
+member's `csize + 1` input bytes and `size` output bytes (about 32 MiB), so 32 jobs stay under 1.1
+GiB, plus the planned members (names and offsets) of at most 200 000 sampled members and one more
+archive's directory per job; a `HEAD` response is read up to 64 KiB + 1; the pins file up to 1
+MiB + 1; `ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB).
+The zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so at
+most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a name of
+at most 65 535; every offset and length is `u64` with checked arithmetic, and every read is a `get`
+(none can panic). No panics: no `unwrap`, `expect` or indexing on input-derived data (workspace
+lints).
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -457,9 +461,11 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   100 of each) and the member names each set accepts and refuses;
 - `HEAD` and ranged reads with the curl stand-in: the length from `Content-Length` (two or none
   refused; headers of exactly 64 KiB read, one byte more refused); the pins file of exactly 1 MiB
-  read and one byte more refused; the pins file refused through a symlinked file or directory;
-  `--head` without `--max-filesize`, a range's argv, a short body, a server ignoring the range cut
-  at `len + 1` bytes, three attempts on a curl failure, a zero-length or overflowing range refused;
+  read and one byte more refused; the pins file refused through a symlinked file or directory, and
+  the output directory through a symlinked directory; a directory read answered from another offset
+  refused; two errors after a skipped slot reporting the first; `--head` without `--max-filesize`, a
+  range's argv, a short body, a server ignoring the range cut at `len + 1` bytes, three attempts on
+  a curl failure, a zero-length or overflowing range refused;
 - the committed `regress.tsv` parses, every row's URL belongs to a pinned source or a pinned
   sampled archive, each archive row's member is one its set samples (form and modulus), and
   the header names every source and set with its `every=`, `of=`, `modulus=` and the

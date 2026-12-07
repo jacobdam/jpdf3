@@ -103,23 +103,31 @@ pub fn load_pins(path: &std::path::Path) -> Result<Vec<Pin>, Error> {
     parse_pins(&text).map_err(Error::Build)
 }
 
-/// Reads the pins file at `<root>/`[`PINS_REL`], refusing it unless its real path is that
-/// path (no symlink at the file or any directory below `root`), so a build can't be pointed
-/// at another file of the repository through a committed link.
-pub fn load_repo_pins(root: &std::path::Path) -> Result<Vec<Pin>, Error> {
-    let path = root.join(PINS_REL);
+/// The directory `build` writes its outputs to, relative to the repository root.
+pub const MANIFESTS_REL: &str = "tools/corpus/manifests";
+
+/// The real path of `<root>/<rel>`, refused unless it is that path under the real root (no
+/// symlink at it or at any directory below `root`), so a build can't be pointed at another
+/// file or directory of the repository through a committed link. A swap made on the disk
+/// after this check is not caught (specs/tooling/corpus.md item 10).
+pub fn repo_path(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, Error> {
+    let path = root.join(rel);
     let io = |source| Error::Io {
         path: path.display().to_string(),
         source,
     };
     let real = path.canonicalize().map_err(io)?;
-    let want = root.canonicalize().map_err(io)?.join(PINS_REL);
-    if real != want {
+    if real != root.canonicalize().map_err(io)?.join(rel) {
         return Err(Error::Build(format!(
-            "{PINS_REL}: not a plain file at its path (a symlink)"
+            "{rel}: not at its own path (a symlink on the way)"
         )));
     }
-    load_pins(&real)
+    Ok(real)
+}
+
+/// Reads the pins file at `<root>/`[`PINS_REL`] through [`repo_path`].
+pub fn load_repo_pins(root: &std::path::Path) -> Result<Vec<Pin>, Error> {
+    load_pins(&repo_path(root, PINS_REL)?)
 }
 
 /// Renders the pins file (the order given: the sources', then the archives').
@@ -213,14 +221,6 @@ fn plan(
     let tail_len = length.min(TAIL_LEN);
     let tail = r.read(url, length.saturating_sub(tail_len), tail_len)?;
     let eocd = zip::find_eocd(&tail, length)?;
-    let read_cd;
-    let cd = match zip::cd_in_tail(&tail, length, &eocd) {
-        Some(cd) => cd,
-        None => {
-            read_cd = r.read(url, eocd.cd_offset, eocd.cd_size)?;
-            read_cd.as_slice()
-        }
-    };
     // The pinned bytes run from the directory's start to the archive's end: the directory,
     // the end record and its comment (which ends the tail), so a member can't move by bytes
     // taken from the comment.
@@ -233,6 +233,22 @@ fn plan(
     let record = tail
         .get(tail.len().saturating_sub(record_len)..)
         .ok_or("end record outside the tail")?;
+    let read_cd;
+    let cd = match zip::cd_in_tail(&tail, length, &eocd) {
+        Some(cd) => cd,
+        None => {
+            // Read through to the end: the read must end with the tail's end record and
+            // comment, which ties it to its offset by content (a range answered from another
+            // offset, an older directory say, ends otherwise; no `Content-Range` is read).
+            let to_end = length.saturating_sub(eocd.cd_offset);
+            read_cd = r.read(url, eocd.cd_offset, to_end)?;
+            let split = usize::try_from(eocd.cd_size).map_err(|_| "directory too large")?;
+            match (read_cd.get(..split), read_cd.get(split..)) {
+                (Some(cd), Some(rest)) if rest == record => cd,
+                _ => return Err("directory read does not end with the tail's end record".into()),
+            }
+        }
+    };
     let end_blob = git_blob_id(&[cd, record].concat());
     if let Some(p) = pin
         && p.end_blob != end_blob

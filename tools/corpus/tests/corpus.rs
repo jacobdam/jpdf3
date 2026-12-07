@@ -350,12 +350,12 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
     sorted.sort_by(|a, b| a.blob.cmp(&b.blob));
     assert_eq!(sorted, m.entries, "rows are sorted by blob id");
     let archives = sampled_archive_urls();
-    let path = jpdf_corpus::repo_root().join(archive::PINS_REL);
-    let lengths: std::collections::HashMap<String, u64> = archive::load_pins(&path)
-        .unwrap()
-        .into_iter()
-        .map(|p| (p.url, p.length))
-        .collect();
+    let lengths: std::collections::HashMap<String, u64> =
+        archive::load_repo_pins(&jpdf_corpus::repo_root())
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.url, p.length))
+            .collect();
     for e in &m.entries {
         if let (Some(mb), Some((u, _))) = (&e.member, e.url.rsplit_once('#')) {
             let end = mb.data.checked_add(mb.csize).unwrap();
@@ -467,8 +467,7 @@ fn sampled_archive_urls() -> std::collections::HashSet<String> {
 
 #[test]
 fn committed_archive_pins_cover_exactly_the_sample() {
-    let path = jpdf_corpus::repo_root().join(archive::PINS_REL);
-    let pins = archive::load_pins(&path).unwrap();
+    let pins = archive::load_repo_pins(&jpdf_corpus::repo_root()).unwrap();
     let urls: std::collections::HashSet<String> = pins.iter().map(|p| p.url.clone()).collect();
     assert_eq!(pins.len(), 200);
     assert_eq!(urls, sampled_archive_urls());
@@ -491,7 +490,7 @@ fn repo_pins_refuse_a_symlink_on_their_path() {
     std::fs::create_dir_all(file.join(rel.parent().unwrap())).unwrap();
     std::os::unix::fs::symlink(&other, file.join(rel)).unwrap();
     let e = pins(&file).unwrap_err();
-    assert!(e.contains("not a plain file at its path"), "{e}");
+    assert!(e.contains("not at its own path"), "{e}");
     // A directory on the path is a link (to a directory holding a file of that name).
     let dir = d.join("dir");
     std::fs::create_dir_all(dir.join("tools/corpus")).unwrap();
@@ -501,7 +500,20 @@ fn repo_pins_refuse_a_symlink_on_their_path() {
     )
     .unwrap();
     let e = pins(&dir).unwrap_err();
-    assert!(e.contains("not a plain file at its path"), "{e}");
+    assert!(e.contains("not at its own path"), "{e}");
+    // The output directory: plain is its real path, a link is refused.
+    let out = archive::repo_path(&plain, archive::MANIFESTS_REL).unwrap();
+    assert_eq!(
+        out,
+        plain.canonicalize().unwrap().join(archive::MANIFESTS_REL)
+    );
+    let e = archive::repo_path(&dir, archive::MANIFESTS_REL)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("tools/corpus/manifests: not at its own path"),
+        "{e}"
+    );
 }
 
 #[test]
