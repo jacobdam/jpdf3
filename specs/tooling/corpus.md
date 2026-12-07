@@ -224,7 +224,7 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      id of the output. Its row is
      `<blob> <size> <archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>`, checked by
      item 2's rules in the merge (item 5). Nothing is cached: every build reads every sampled
-     member (about 11 GB).
+     member (about 12.5 GB).
    - Every request runs item 6's hardened curl (no redirects, `--max-time 300`, a copy cap of
      the expected length + 1) with `--range <a>-<b>` (and `--max-filesize <len>`), or `--head`
      without `--max-filesize` (curl compares it with the length a `HEAD` announces); a body of
@@ -377,9 +377,10 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 
 ## Performance
 `build regress` from a warm cache: a few seconds for the git sources (fsck of ~500 MB of
-packs), then the archive sample, bound by the network: about 11 GB read by range on every
-build (86 minutes with `--jobs 16` on 2026-12-07, about 12.9 GB of rows in all). `fetch regress`: bound by the network; 5 250 git files, 438 MB at the part-1
-pins (about 4 minutes with `--jobs 16` on a home connection), plus the archive rows.
+packs), then the archive sample, bound by the network: about 12.5 GB read by range on every
+build (86 minutes with `--jobs 16` on 2026-12-07). `fetch regress`: bound by the network;
+5 250 git files, 438 MB at the part-1 pins (about 4 minutes with `--jobs 16` on a home
+connection), plus 15 340 archive rows, about 12.5 GB (20 590 rows, 12.9 GB in all).
 
 ## Tests
 Unit tests (`cargo nextest run -p jpdf-corpus`):
