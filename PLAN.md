@@ -358,13 +358,21 @@ signature from the native layer is rejected.
 Each milestone ends at an **automated gate** (the nightly judge's `gates/gates.json`, criteria in protected `ops/judge/gates.toml`): judge metrics + held-out exam corpus + every user journey assigned to the milestone green (AUTOMATION.md §5.1).
 Milestones M4+ can overlap once their dependencies are met.
 
+**Thin first, complete later** (owner, 2026-12-07; #1053): M1 ships the **first apps**, a thin
+viewer end to end in both apps on the interfaces later milestones extend in final shape, with
+partial implementations (#1051); later milestones add implementations without changing callers.
+**Tolerance is a ratchet, not a blocker:** the open rate on real-world files (repair, lenient
+reads) is worked on alongside every milestone, a file the judge opened may not stop opening
+(the judge's ratchet fails it), and the rate reaches 99.5% of what qpdf opens at the M4
+checkpoint, so the long tail of broken files never holds back rendering.
+
 | M | Name | Main deliverables | Exit criteria |
 |---|---|---|---|
 | **M0** | Foundation | Workspace, protected judge + gates.toml, project CI via xtask, guard hooks, driver, `jpdf-traits`, backend crates selected + vetted, corpus tiers + exam set, bench harness, fuzz infra, Arlington ingestion, spec template, user journeys (from PDFGear research) + UI spec, judge self-tests, metrics + forecast dashboard | Judge self-tests green; judge runs end to end on a stub `jpdf-cli`; pilot fire drill passed (AUTOMATION.md §14) |
-| **M1** | Syntax & security | lexer, objects, xref (table/stream/hybrid), object streams, **repair**, all filters, standard security handler R2–R6 | `wide` corpus: 0 panics/timeouts; opens ≥ 99.5% of what qpdf opens |
-| **M2** | Rendering core | content interpreter, display list, graphics state, paths, clipping, all fonts, images, all color spaces, shadings 1–7, patterns, transparency/blend/soft masks, OCGs, annotation appearances | ≥ 95% consensus pass on `regress`; bench within 2× PDFium |
+| **M1** | Syntax, security & first apps | lexer, objects, xref (table/stream/hybrid), object streams, **repair** (common cases), Flate, standard security handler R2–R6; byte-range input (ADR 0042, #1048); the document's lifetime (#1050); **first apps** (#1051): a thin viewer in both apps, through `jpdf-engine` and both bindings, on final-shape interfaces (Flate only, no images, TrueType outlines + one fallback font, Gray/RGB/naive CMYK, no functions or shadings, a basic rasterizer, protocol v0, one annotation type, undo, incremental save) | `wide` corpus: 0 panics/timeouts; the M1 open rates of `ops/judge/gates.toml`; J-FA-01 green on web and macOS |
+| **M2** | Complete rendering | behind M1's interfaces: the remaining filters (LZW, ASCII85, ASCIIHex, RunLength, CCITT, DCT, JPX, JBIG2), full graphics state, strokes and clipping, all fonts, images, all color spaces, functions, shadings 1–7, patterns, transparency/blend/soft masks, OCGs, annotation appearances; rendered in both apps | ≥ 95% consensus pass on `regress`; bench within 2× PDFium |
 | **M3** | Text | extraction, reading order, search, selection geometry, ToUnicode/ActualText, structure tree | text metric parity with pdf.js on corpus |
-| **M4** | Engine API + Reader apps | command protocol, validation, sessions, jobs/cancel, tiles; **web reader** + **macOS reader** (XPC) | all reader features of §4; E2E green; first-page/fps targets met; **owner preview**: no open `sev:critical`/`sev:high` security issue (ADR 0009) |
+| **M4** | Engine API + Reader apps | the full command protocol on M1's protocol v0: validation, sessions, jobs/cancel, tiles; the rest of the **web reader** + **macOS reader** (XPC) | all reader features of §4; E2E green; first-page/fps targets met; **tolerance checkpoint**: opens ≥ 99.5% of what qpdf opens on `wide` (no gate reads `wide` yet; the M4 gate proposed in `ops/proposals/m4-tolerance-checkpoint.md` checks smoke ≥ 99.5%, exam ≥ 99%); **owner preview**: no open `sev:critical`/`sev:high` security issue (ADR 0009) |
 | **M5** | Annotations + basic save | all types + appearance generation, threads, flatten, XFDF; **minimal incremental save** (pulled forward so annotations persist) | journeys J-ANN-* green (annotate → save → reopen, renders in MuPDF/Poppler) |
 | **M6** | Writer & pages | full rewrite, Save As, object streams, page ops, merge/split, encrypt/permissions | `qpdf --check` clean on all outputs; re-render equal |
 | **M7** | Forms | fill/create/flatten, safe built-in calculations | form corpus round-trip; no JS executed |
@@ -379,6 +387,7 @@ Milestones M4+ can overlap once their dependencies are met.
 
 | Risk | Mitigation |
 |---|---|
+| Layers are hardened before anything calls them, so interfaces are found missing late (byte-range input, the document's lifetime: #1048, #1050) | M1's first apps run a thin slice through every layer and both apps on final-shape interfaces (#1051); tolerance is a ratchet checked at M4, not a blocker of M2 (§8) |
 | The product is never delivered (foundation and hardening work crowd out features) | M4 is the owner preview; only `crash` and `sev:high`+ security issues jump the queue, medium/low wait for M10 (ADR 0009); M0 holds only what M0's exit and M1 need |
 | Real-world PDFs break the spec constantly | repair/recovery mode is in M1, fed by the `wide` corpus and engine comparison |
 | Text editing in existing PDFs is hard (subset fonts, kerning) | font substitution with a visible warning; spec explicitly scopes "good enough" |
