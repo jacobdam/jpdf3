@@ -5,6 +5,10 @@ step 2). Product: it decides which lenient reads the engine keeps (P11, P14). A 
 merges 24 hours after the latest of: its PR marked ready, its last `ai-review` success, the
 owner's last `/release`, unless the owner comments `/hold` (ADR 0011 §7;
 ops/tick/design-technical.md step 5). The owner's `/approve` ends the window early.
+Amended 2026-12-07 (#1053, the owner's ruling, option 1): PLAN.md §8 moved "the `wide` corpus
+opens ≥ 99.5% of what qpdf opens" from M1's exit criteria to M4's tolerance checkpoint; the
+two places below that cite it as M1's exit criterion now read it as that checkpoint, and their
+reasoning is unchanged.
 
 ## The problem class
 #932 (found while listing the tolerances on main for #587, PR #931): five fixtures of

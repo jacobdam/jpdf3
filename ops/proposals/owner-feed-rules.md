@@ -1,14 +1,18 @@
 # Proposal: owner feed rules from the #263 ruling (review bodies read once, endorsed bodies, done: URL match, same-second edits)
 
-Status: proposed for #766 (route of the owner ruling
-https://github.com/jacobdam/jpdf3/issues/263#issuecomment-7424165203), 2026-12-04.
+Status: **applied** by the owner for #263, 2026-12-07, in one signed commit: the diff as is,
+the test moved over `ops/protected-tests/owner-comment-tracking/test-owner-issues.sh` (120
+passed; entry `owner-comment-tracking` unchanged), `mutants.py` removed (7 killed, 0 survived
+on the applied script), and the feed unchanged by the apply (step 6). Proposed for #766 (route
+of the owner ruling https://github.com/jacobdam/jpdf3/issues/263#issuecomment-7424165203),
+2026-12-04.
 `ops/driver/owner-issues.sh` is protected (CONSTITUTION 12), so the owner applies the diff
 [`owner-feed-rules/owner-issues.diff`](owner-feed-rules/owner-issues.diff) with a signed commit.
 It is made against main at 8a26941 (the newest change to the script is 66f4d3c); `git apply
 --check` accepts it there. Its test replaces
 `ops/protected-tests/owner-comment-tracking/test-owner-issues.sh` (ADR 0014) with
-[`owner-feed-rules/test-owner-issues.sh`](owner-feed-rules/test-owner-issues.sh); hand mutants
-are in [`owner-feed-rules/mutants.py`](owner-feed-rules/mutants.py). The unprotected text of the
+[`ops/protected-tests/owner-comment-tracking/test-owner-issues.sh`](../protected-tests/owner-comment-tracking/test-owner-issues.sh);
+hand mutants were in `owner-feed-rules/mutants.py` (removed at apply; results under Tests). The unprotected text of the
 ruling (ops/TICK.md §0 and §2 rule a, ADR 0011 §7, CLAUDE.md, specs/tooling/next-session.md) is
 in the same PR.
 
