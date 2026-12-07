@@ -106,6 +106,7 @@ dependencies = [
 name = "jpdf-filters"
 version = "0.0.0"
 dependencies = [
+ "jpdf-backends",
  "jpdf-mem",
  "jpdf-syntax",
  "jpdf-traits",

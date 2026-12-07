@@ -64,16 +64,19 @@ warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
 engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. Every row but five was on main before ADR 0025 merged (2026-12-05), so it is listed
+2 pages. Every row but six was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
-consensus table. The three later rows carry their own evidence: the stream data start (#796)
+consensus table. Three of the later rows carry their own evidence: the stream data start (#796)
 its committed engine table `crates/jpdf-syntax/tests/engines/stream_start.tsv` and the test
 that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) its
 committed engine table `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test
 that reads it, and `PermissionsOutOfRange` (#882) the probe table of
 specs/core/security-handler.md item 7, whose script and output are not committed yet (#881).
+The FlateDecode Adler-32 row (#574) has no evidence yet: the Inflate backend ignores the
+checksum, so jpdf-filters accepts it unmeasured, and #1006 measures it (specs/core/filters.md,
+Consensus behavior); nothing on the open path decodes streams yet.
 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
@@ -94,6 +97,7 @@ specs/core/security-handler.md item 7, whose script and output are not committed
 | `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |
 | `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
 | `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). | `count-wrong` (`/Count 5`) → 2, an error ("Invalid number of pages"), 2; `count-missing` and `count-indirect-free` (a reference to a free object) → 2, 1 (error), 0; `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
+| none yet, #1006 (filters) | §7.4.4.1 and RFC 1950: a zlib stream ends with the Adler-32 of its data. A FlateDecode stream whose Adler-32 is wrong decodes to its bytes (`jpdf_traits::Inflate` lets a backend ignore the checksum; the miniz adapter does). Not on the open path yet. | none yet (#1006) | the same stream with its Adler-32 (`damaged_streams` in `crates/jpdf-filters/tests/flate.rs` has both) |
 | `PermissionsOutOfRange` (crypt) | `/P` outside the signed 32-bit range is read by its low 32 bits (§7.6.4.2; the table and probe in specs/core/security-handler.md item 7). Not on the open's path until #581. | `permissions_are_the_low_32_bits` rows marked `t` | its rows without `t` (`-4`, `2147483647`) |
 
 Two fixtures set two kinds or none on purpose: `two-kinds` sets `StartxrefLayout` and

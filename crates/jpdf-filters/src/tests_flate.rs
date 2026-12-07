@@ -1,0 +1,280 @@
+//! FlateDecode in the pipeline through a fake `Inflate` (specs/core/filters.md, item 3's
+//! FlateDecode, item 4 and Tests): what the stage passes down, what it charges, and each
+//! backend result's mapping. tests/flate.rs runs the same stage through the miniz adapter.
+
+use std::cell::RefCell;
+
+use jpdf_syntax::{Dict, Object};
+use jpdf_traits::{
+    BackendError, DecodeLimits, DecodeStatus, DecodeUsage, Decoded as Inflated, FlateFormat,
+    Inflate, Limits,
+};
+
+use crate::flate::{BACKEND, CUT_SHORT, INVALID};
+use crate::tests::{dict, limits, malformed, name, names};
+use crate::{Chain, DecodeBudget, Filter, FilterError, chain};
+
+/// Returns `out` (its bytes in a buffer of capacity `capacity`, with `status`) or its error, and
+/// records each call's input, format and output cap.
+struct Fake {
+    out: Result<(Vec<u8>, usize, DecodeStatus), BackendError>,
+    calls: RefCell<Vec<(Vec<u8>, FlateFormat, usize)>>,
+}
+
+impl Fake {
+    fn new(out: Result<(Vec<u8>, usize, DecodeStatus), BackendError>) -> Self {
+        Self {
+            out,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// `bytes` decoded completely, in a buffer of exactly their length.
+    fn complete(bytes: &[u8]) -> Self {
+        Self::new(Ok((bytes.to_vec(), bytes.len(), DecodeStatus::Complete)))
+    }
+
+    fn calls(&self) -> Vec<(Vec<u8>, FlateFormat, usize)> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Inflate for Fake {
+    fn inflate(
+        &self,
+        input: &[u8],
+        format: FlateFormat,
+        limits: &DecodeLimits,
+    ) -> Result<Inflated<Vec<u8>>, BackendError> {
+        self.calls
+            .borrow_mut()
+            .push((input.to_vec(), format, limits.max_output_bytes));
+        let (bytes, capacity, status) = self.out.clone()?;
+        let mut value = Vec::with_capacity(capacity);
+        value.extend_from_slice(&bytes);
+        Ok(Inflated {
+            value,
+            status,
+            usage: DecodeUsage::default(),
+        })
+    }
+}
+
+/// `input` through the named filters (with `/DecodeParms` `parms` for every stage, if any) and
+/// `inflate`, with `limits`: the output and what the budget has left (also on an error).
+fn run(
+    filters: &str,
+    parms: Option<Dict>,
+    input: &[u8],
+    inflate: &dyn Inflate,
+    limits: &Limits,
+) -> (Result<Vec<u8>, FilterError>, u64) {
+    let mut entries = vec![("Filter", names(filters))];
+    if let Some(p) = parms {
+        let n = filters.split_whitespace().count();
+        entries.push(("DecodeParms", Object::Array(vec![Object::Dict(p); n])));
+    }
+    let d = dict(entries);
+    let mut budget = DecodeBudget::new(limits);
+    let out = chain(&d).and_then(|c| {
+        crate::decode(&c, input, limits, &mut budget, inflate).map(|o| o.data.into_owned())
+    });
+    (out, budget.remaining())
+}
+
+/// Integer entries `K=v` as a dictionary.
+fn ints(list: &str) -> Dict {
+    let mut entries = Vec::new();
+    for pair in list.split_whitespace() {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, "0"));
+        entries.push((k, Object::Integer(v.parse().unwrap_or(0))));
+    }
+    dict(entries)
+}
+
+#[test]
+fn the_stage_passes_its_input_and_cap_down_and_charges_the_output() {
+    let fake = Fake::complete(b"hello");
+    let (out, left) = run("FlateDecode", None, b"zlib", &fake, &limits(100, 1000));
+    assert_eq!(out.as_deref(), Ok(&b"hello"[..]));
+    assert_eq!(left, 1000 - 5);
+    // The zlib framing of §7.4.4.1, and the per-stream limit as the cap.
+    assert_eq!(fake.calls(), [(b"zlib".to_vec(), FlateFormat::Zlib, 100)]);
+    // After a stage that ran: its output is the input, and the cap is what the budget has left.
+    let fake = Fake::complete(b"hello");
+    let (out, left) = run(
+        "ASCIIHexDecode FlateDecode",
+        None,
+        b"7A6C>",
+        &fake,
+        &limits(100, 30),
+    );
+    assert_eq!(out.as_deref(), Ok(&b"hello"[..]));
+    assert_eq!(left, 30 - 2 - 5);
+    assert_eq!(fake.calls(), [(b"zl".to_vec(), FlateFormat::Zlib, 28)]);
+}
+
+#[test]
+fn the_output_is_charged_by_its_length_its_buffer_held_within_the_cap() {
+    // Five bytes in a buffer of 40: 5 are charged, and a cap of 40 holds the buffer.
+    let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
+    let (out, left) = run("FlateDecode", None, b"z", &fake, &limits(40, 1000));
+    assert_eq!(out.as_deref(), Ok(&b"hello"[..]));
+    assert_eq!(left, 1000 - 5);
+    // A buffer one past the cap: refused with the limit that set it, nothing charged.
+    let stream = FilterError::LimitExceeded("decoded bytes per stream");
+    let document = FilterError::LimitExceeded("decoded bytes per document");
+    for (l, want) in [
+        (limits(39, 1000), &stream),
+        (limits(39, 39), &stream),
+        (limits(1000, 39), &document),
+    ] {
+        let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
+        let (out, left) = run("FlateDecode", None, b"z", &fake, &l);
+        assert_eq!(out.as_ref(), Err(want), "{l:?}");
+        assert_eq!(left, l.max_decoded_bytes_per_document, "{l:?}");
+    }
+}
+
+#[test]
+fn a_truncated_stream_is_refused_whatever_was_decoded() {
+    let fake = Fake::new(Ok((b"partial".to_vec(), 7, DecodeStatus::Truncated)));
+    let (out, left) = run("FlateDecode", None, b"12345", &fake, &limits(100, 1000));
+    assert_eq!(out, Err(malformed(CUT_SHORT, 5)));
+    assert_eq!(left, 1000);
+}
+
+#[test]
+fn each_backend_error_maps_to_one_filter_error() {
+    let stream = FilterError::LimitExceeded("decoded bytes per stream");
+    let document = FilterError::LimitExceeded("decoded bytes per document");
+    let cases = [
+        (BackendError::Truncated, malformed(CUT_SHORT, 3)),
+        (BackendError::Malformed("bad block"), malformed(INVALID, 0)),
+        (BackendError::InvalidArgument("x"), malformed(BACKEND, 0)),
+        (
+            BackendError::Unsupported("preset dictionary"),
+            FilterError::Unsupported("preset dictionary"),
+        ),
+        (
+            BackendError::LimitExceeded("memory"),
+            FilterError::LimitExceeded("memory"),
+        ),
+        (BackendError::LimitExceeded("output"), stream.clone()),
+    ];
+    for (e, want) in cases {
+        let fake = Fake::new(Err(e.clone()));
+        let (out, left) = run("FlateDecode", None, b"abc", &fake, &limits(100, 1000));
+        assert_eq!(out, Err(want), "{e:?}");
+        assert_eq!(left, 1000, "{e:?}");
+    }
+    // The output limit is the document budget's when that set the cap (ties go to the stream).
+    for (l, want) in [(limits(100, 99), document), (limits(99, 99), stream)] {
+        let fake = Fake::new(Err(BackendError::LimitExceeded("output")));
+        let (out, _) = run("FlateDecode", None, b"abc", &fake, &l);
+        assert_eq!(out, Err(want), "{l:?}");
+    }
+}
+
+#[test]
+fn a_failed_flate_stage_keeps_the_charges_before_it() {
+    let fake = Fake::new(Err(BackendError::Malformed("bad")));
+    let (out, left) = run(
+        "ASCIIHexDecode FlateDecode",
+        None,
+        b"4142>",
+        &fake,
+        &limits(100, 1000),
+    );
+    assert_eq!(out, Err(malformed(INVALID, 0)));
+    assert_eq!(left, 1000 - 2);
+}
+
+#[test]
+fn the_predictor_runs_on_the_inflated_bytes() {
+    // PNG Up over two rows of three bytes: the second row adds the first.
+    let rows = b"\x02\x01\x02\x03\x02\x01\x01\x01";
+    let png = ints("Predictor=12 Columns=3");
+    let fake = Fake::complete(rows);
+    let (out, left) = run(
+        "FlateDecode",
+        Some(png.clone()),
+        b"z",
+        &fake,
+        &limits(100, 1000),
+    );
+    assert_eq!(out.as_deref(), Ok(&b"\x01\x02\x03\x02\x03\x04"[..]));
+    assert_eq!(left, 1000 - 8 - 6);
+    // TIFF 2 over one row of three 8-bit samples.
+    let fake = Fake::complete(b"\x01\x01\x01");
+    let tiff = ints("Predictor=2 Columns=3");
+    let (out, _) = run("FlateDecode", Some(tiff), b"z", &fake, &limits(100, 1000));
+    assert_eq!(out.as_deref(), Ok(&b"\x01\x02\x03"[..]));
+    // The predictor's cap is taken after FlateDecode's charge: 8 + 6 fits 14, not 13.
+    let fake = Fake::complete(rows);
+    let (out, _) = run(
+        "FlateDecode",
+        Some(png.clone()),
+        b"z",
+        &fake,
+        &limits(100, 14),
+    );
+    assert!(out.is_ok());
+    let fake = Fake::complete(rows);
+    let (out, left) = run("FlateDecode", Some(png), b"z", &fake, &limits(100, 13));
+    assert_eq!(
+        out,
+        Err(FilterError::LimitExceeded("decoded bytes per document"))
+    );
+    assert_eq!(left, 13 - 8);
+}
+
+#[test]
+fn parameters_are_read_before_the_backend_runs() {
+    // /EarlyChange is checked for FlateDecode too, but changes nothing.
+    for (p, want) in [
+        (
+            "Predictor=3",
+            Err(malformed("/Predictor is not 1, 2 or 10 to 15", 0)),
+        ),
+        ("Colors=0", Err(malformed("/Colors is below 1", 0))),
+        (
+            "EarlyChange=2",
+            Err(malformed("/EarlyChange is not 0 or 1", 0)),
+        ),
+        ("EarlyChange=0", Ok(b"abc".to_vec())),
+        ("EarlyChange=1", Ok(b"abc".to_vec())),
+    ] {
+        let fake = Fake::complete(b"abc");
+        let (out, _) = run(
+            "FlateDecode",
+            Some(ints(p)),
+            b"z",
+            &fake,
+            &limits(100, 1000),
+        );
+        assert_eq!(out, want, "{p}");
+        assert_eq!(fake.calls().len(), usize::from(want.is_ok()), "{p}");
+    }
+}
+
+#[test]
+fn an_image_filter_after_flate_is_left_in_rest() -> Result<(), FilterError> {
+    let d = dict(vec![("Filter", names("FlateDecode DCTDecode"))]);
+    let c = chain(&d)?;
+    let l = limits(100, 1000);
+    let mut budget = DecodeBudget::new(&l);
+    let fake = Fake::complete(b"jpeg");
+    let out = crate::decode(&c, b"z", &l, &mut budget, &fake)?;
+    assert_eq!(&*out.data, b"jpeg");
+    assert_eq!(out.rest, c.tail_from(1));
+    assert_eq!(
+        out.rest.stages().first().map(|s| s.filter),
+        Some(Filter::Dct)
+    );
+    // FlateDecode by its name alone, with no array.
+    let d = dict(vec![("Filter", name("FlateDecode"))]);
+    let out = crate::decode(&chain(&d)?, b"z", &l, &mut budget, &fake)?;
+    assert_eq!((&*out.data, out.rest), (&b"jpeg"[..], Chain::empty()));
+    Ok(())
+}

@@ -10,17 +10,20 @@
 mod ascii;
 mod chain;
 mod error;
+mod flate;
 mod lzw;
 mod mem;
 mod predict;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_flate;
+#[cfg(test)]
 mod tests_lzw;
 
 use std::borrow::Cow;
 
-use jpdf_traits::Limits;
+use jpdf_traits::{Inflate, Limits};
 
 pub use chain::{ALL_FILTERS, Chain, Filter, MAX_FILTERS, Stage, chain};
 pub use error::FilterError;
@@ -47,6 +50,14 @@ impl DecodeBudget {
     pub fn remaining(&self) -> u64 {
         self.remaining
     }
+
+    /// Charges `n` bytes a stage produced. Callers check `n` against the stage's cap first, and
+    /// the cap is at most `remaining`, so the charge never underflows.
+    fn charge(&mut self, n: usize) {
+        self.remaining = self
+            .remaining
+            .saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
+    }
 }
 
 /// A stream's data after the pipeline: `data` decoded by every stage before the first image
@@ -63,13 +74,15 @@ pub struct Decoded<'s, 'd> {
 ///
 /// - ASCIIHexDecode, ASCII85Decode, RunLengthDecode and LZWDecode are decoded here, LZWDecode
 ///   with its `/DecodeParms` (`/EarlyChange` and the predictor, read before the stage runs).
+/// - FlateDecode is decoded by `inflate`, the caller's `jpdf_traits::Inflate` adapter, with its
+///   `/DecodeParms` read as LZWDecode's are (its predictor runs the same way; `/EarlyChange` is
+///   checked but unused).
 /// - The first image filter (CCITTFaxDecode, JBIG2Decode, DCTDecode, JPXDecode) stops the
 ///   pipeline: it and the stages after it are returned in [`Decoded::rest`], to be decoded with
 ///   the image (M2).
-/// - FlateDecode is `Unsupported` until it is added (#574), Crypt until the security handler's
-///   crypt filters (#581).
+/// - Crypt is `Unsupported` until the security handler's crypt filters (#581).
 ///
-/// Each stage first counts its output, stopping at its cap: the smaller of
+/// Each stage but FlateDecode first counts its output, stopping at its cap: the smaller of
 /// `max_decoded_bytes_per_stream` and what `budget` has left (`Limits::decode_limits`). Over
 /// it the call fails with `LimitExceeded("decoded bytes per stream")` or
 /// `LimitExceeded("decoded bytes per document")`, whichever set the cap. Then the count is
@@ -79,15 +92,22 @@ pub struct Decoded<'s, 'd> {
 /// once. A stage that fails leaves the charges of the stages before it, and its own once it
 /// passed its count.
 ///
-/// A predictor (`/Predictor` 2 or 10 to 15) runs after LZWDecode as a step of the same stage,
-/// with the same count, charge, allocate and fill sequence and a cap taken after LZWDecode's
-/// charge; LZWDecode's input is dropped before the predictor's buffer is allocated, so two
-/// buffers are still the most alive at once.
+/// FlateDecode can't count its output first: `inflate` gets the stage's cap as its
+/// `max_output_bytes` and allocates as it decodes, and the output's length is charged after the
+/// call, its buffer's capacity checked against the cap (the same errors at the cap). A stream
+/// cut short is `Malformed`, even with bytes decoded before the cut (no tolerance yet,
+/// specs/core/filters.md).
+///
+/// A predictor (`/Predictor` 2 or 10 to 15) runs after LZWDecode or FlateDecode as a step of
+/// the same stage, with the same count, charge, allocate and fill sequence and a cap taken after
+/// the decoder's charge; the decoder's input is dropped before the predictor's buffer is
+/// allocated, so two buffers are still the most alive at once.
 pub fn decode<'s, 'd>(
     chain: &Chain<'d>,
     raw: &'s [u8],
     limits: &Limits,
     budget: &mut DecodeBudget,
+    inflate: &dyn Inflate,
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
     for (at, stage) in chain.stages().iter().enumerate() {
@@ -95,18 +115,20 @@ pub fn decode<'s, 'd>(
             Filter::AsciiHex => Decoder::AsciiHex,
             Filter::Ascii85 => Decoder::Ascii85,
             Filter::RunLength => Decoder::RunLength,
-            Filter::Lzw => {
+            Filter::Lzw | Filter::Flate => {
                 let p = predict::parms(stage.parms)?;
-                let out = step(&data, limits, budget, &mut |input, sink| {
-                    lzw::lzw(input, p.early_change, sink)
-                })?;
+                let out = match stage.filter {
+                    Filter::Flate => flate::flate(&data, inflate, limits, budget)?,
+                    _ => step(&data, limits, budget, &mut |input, sink| {
+                        lzw::lzw(input, p.early_change, sink)
+                    })?,
+                };
                 data = Cow::Owned(out);
                 if let Some(predictor) = p.predictor {
                     data = Cow::Owned(predicted(&predictor, &data, limits, budget)?);
                 }
                 continue;
             }
-            Filter::Flate => return Err(FilterError::Unsupported("FlateDecode")),
             Filter::Crypt => return Err(FilterError::Unsupported("Crypt filter")),
             Filter::CcittFax | Filter::Jbig2 | Filter::Dct | Filter::Jpx => {
                 return Ok(Decoded {
@@ -178,10 +200,7 @@ fn predicted(
 
 /// Charges `n` counted bytes to `budget`, then allocates them (zeroed, exact capacity).
 fn charge(n: usize, budget: &mut DecodeBudget) -> Result<Vec<u8>, FilterError> {
-    // `n <= cap <= remaining`, so the charge never underflows.
-    budget.remaining = budget
-        .remaining
-        .saturating_sub(u64::try_from(n).unwrap_or(u64::MAX));
+    budget.charge(n);
     mem::zeroed(n)
 }
 
@@ -200,6 +219,12 @@ fn over_cap(e: FilterError, limits: &Limits, budget: &DecodeBudget) -> FilterErr
     if e != ascii::OVER_CAP {
         return e;
     }
+    over_cap_error(limits, budget)
+}
+
+/// The limit that set a stage's cap: the per-stream limit when it is at most what `budget` has
+/// left (ties included), else the document budget.
+fn over_cap_error(limits: &Limits, budget: &DecodeBudget) -> FilterError {
     let per_stream = u64::try_from(limits.max_decoded_bytes_per_stream).unwrap_or(u64::MAX);
     if per_stream <= budget.remaining {
         FilterError::LimitExceeded("decoded bytes per stream")

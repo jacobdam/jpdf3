@@ -7,7 +7,7 @@ filters, Table 6), §7.4.2 (ASCIIHexDecode), §7.4.3 (ASCII85Decode), §7.4.4.2 
 (RunLengthDecode), §8.9.7 (the inline-image abbreviations, Table 92)
 Journeys: none directly (no UI); every journey that shows page content needs it (content
 streams, fonts and images are filtered)
-Status: implemented (parts 1 and 2 of 3: issues #572 and #573; FlateDecode is #574)
+Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; FlateDecode's fuzz part: #1005)
 
 ## Behavior
 Issue #572 (PLAN.md §8, M1 "all filters"). Before it, `crates/jpdf-filters` was an empty crate
@@ -37,24 +37,25 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      `Malformed`.
    - The chain is a fixed array of `MAX_FILTERS` stages (filter and parameter dictionary,
      borrowed from the dictionary): reading it allocates nothing.
-2. **The pipeline** (`jpdf_filters::decode(&Chain, raw, &Limits, &mut DecodeBudget) ->
-   Result<Decoded, FilterError>`). Runs the stages in order:
-   - ASCIIHexDecode, ASCII85Decode, RunLengthDecode and LZWDecode are decoded (item 3).
-     LZWDecode's parameters are read (item 4) before its stage runs, and its predictor, if any,
-     runs as a step of the same stage (item 4).
+2. **The pipeline** (`jpdf_filters::decode(&Chain, raw, &Limits, &mut DecodeBudget, &dyn
+   Inflate) -> Result<Decoded, FilterError>`). Runs the stages in order:
+   - ASCIIHexDecode, ASCII85Decode, RunLengthDecode, LZWDecode and FlateDecode are decoded
+     (item 3), FlateDecode by the `Inflate` the caller passes in. LZWDecode's and FlateDecode's
+     parameters are read (item 4) before the stage runs, and the predictor, if any, runs as a
+     step of the same stage (item 4).
    - The first image filter (CCITTFaxDecode, JBIG2Decode, DCTDecode, JPXDecode) stops the
      pipeline. `Decoded::rest` holds it and every stage after it, with their parameters, and
      `Decoded::data` holds the bytes decoded so far: M2 decodes them with the image's own
      dictionary (#447 to #450).
-   - FlateDecode is `Unsupported` until #574 adds it; Crypt is `Unsupported` until the
-     security handler's crypt filters (#581).
+   - Crypt is `Unsupported` until the security handler's crypt filters (#581).
    - With no stage run (an empty chain, or an image filter first), `data` borrows the raw bytes
      and nothing is charged.
-   - Each decoding stage runs its decoder twice over its input with the same code: a counting
-     pass that keeps no output and stops as soon as the count would pass the stage's cap, then
-     a filling pass into a buffer allocated at exactly the counted length. In between, the
-     count is charged to the document's budget, then the buffer is allocated through
-     `jpdf-mem`. The previous stage's buffer is dropped once the new one is written.
+   - Each decoding stage but FlateDecode (item 3) runs its decoder twice over its input with
+     the same code: a counting pass that keeps no output and stops as soon as the count would
+     pass the stage's cap, then a filling pass into a buffer allocated at exactly the counted
+     length. In between, the count is charged to the document's budget, then the buffer is
+     allocated through `jpdf-mem`. The previous stage's buffer is dropped once the new one is
+     written.
 3. **The decoders.** Each follows its clause exactly; what follows its end-of-data marker is not
    read. Every deviation is `Malformed` with the offset in the stage's input (no tolerance yet:
    see Consensus behavior).
@@ -87,7 +88,35 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      the table (above the next free entry, or equal to it with no code before it since the
      start or a clear), a code that would add an entry to a full table (entry 4095 is the
      last) instead of a 256, or no 257 before the input ends, a last code cut short included.
-4. **Parameters and predictors** (LZWDecode now; FlateDecode's #574 reads the same):
+   - **FlateDecode** (§7.4.4): the input is a zlib stream (RFC 1950 framing, §7.4.4.1), decoded
+     by the caller's `jpdf_traits::Inflate` with `FlateFormat::Zlib` and the stage's cap as
+     `DecodeLimits::max_output_bytes` (P2, P3: this crate never names a backend; the engine and
+     jpdf-cli will pass `jpdf_backends::MinizFlate`). It runs once, with no counting pass: the
+     backend allocates its output as it decodes, through `jpdf-mem`, never past the cap
+     (`Inflate`'s contract). Then the output's length is charged to the budget (item 5): the
+     budget counts bytes produced, and the miniz adapter's first buffer is 4 KiB whatever the
+     output, so charging the capacity would charge 4 KiB for a 5-byte stream. A buffer whose
+     capacity passes the cap is refused with the cap's limit (Limits), nothing charged. The
+     backend's results:
+     - `DecodeStatus::Complete`: the output.
+     - `DecodeStatus::Truncated` (bytes decoded, then the input ended before the final block or
+       the Adler-32 trailer) and `BackendError::Truncated` (nothing decodable: an empty stream,
+       a zlib header alone): `Malformed("FlateDecode: data ends before the end of the stream")`
+       at the input's length, whatever was decoded (Consensus behavior).
+     - `BackendError::Malformed`: `Malformed("FlateDecode: invalid data")` at offset 0 (the
+       backend reports no offset). A bad zlib header and a raw deflate stream with no header are
+       this error.
+     - `BackendError::LimitExceeded("memory")`: `LimitExceeded("memory")`; any other
+       `LimitExceeded`: the limit that set the cap, as for the other decoders (Limits).
+     - `BackendError::Unsupported(what)`: `Unsupported(what)`.
+     - `BackendError::InvalidArgument`: `Malformed("FlateDecode: the backend refused its
+       arguments")` at offset 0 (a backend bug: the stage passes only the input, the format and
+       the limits).
+     - A wrong Adler-32 keeps every byte: the miniz adapter doesn't compare it
+       (specs/core/backend-flate.md), and `Inflate` lets a backend ignore it but never change
+       the bytes for it. That is an accepted tolerance not yet measured (Consensus behavior).
+4. **Parameters and predictors** (LZWDecode and FlateDecode read the same entries;
+   `/EarlyChange` is checked for both and used by LZWDecode only):
    - **Table 8's entries** are read from the stage's `/DecodeParms` dictionary (none: every
      default), each through `Dict::get` with a null answer read as no entry: `/Predictor` 1, 2
      or 10 to 15 (default 1), `/Colors` 1 or more (default 1), `/BitsPerComponent` 1, 2, 4, 8
@@ -103,9 +132,10 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      size passes `u64` or `usize` is longer than any input. The output length is a whole
      number of rows times the row size, so no row-sized buffer exists: the only allocation is
      the output, after its count is checked against the cap.
-   - **The predictor step** runs on LZWDecode's output with the same sequence as a stage
-     (count up to the cap, charge, allocate exactly, fill), its cap taken after LZWDecode's
-     charge. `Malformed` (offsets in LZWDecode's output): a PNG row whose algorithm byte is
+   - **The predictor step** runs on LZWDecode's or FlateDecode's output with the same sequence
+     as a counted stage (count up to the cap, charge, allocate exactly, fill), its cap taken
+     after the decoder's charge. `Malformed` (offsets in the decoder's output): a PNG row whose
+     algorithm byte is
      above 4 (its offset), or a last row cut short, a row longer than the whole output
      included (the offset of its first byte). An empty input gives an empty output, whatever
      the row size.
@@ -137,7 +167,15 @@ be read as the consensus engines do; it is refused for the same reason. Every ac
 the tests that qpdf and mutool were run on (tests_lzw.rs names them) is read as both engines read
 it. Issue #572's text asked for `<~` to
 be read leniently; it is refused here for that reason (ADR 0025; the same choice as PR #947's
-lesson, ops/lessons/engine.md).
+lesson, ops/lessons/engine.md). The same holds for FlateDecode (part 3): a stream the backend
+reports as cut short is `Malformed` even with bytes decoded before the cut, and so is one with no
+zlib header; their measurement is #1006. Issue #574's text asked for a truncated stream to keep
+the bytes decoded so far; it is refused for the same reason. One FlateDecode deviation is
+accepted unmeasured: a wrong Adler-32 (§7.4.4.1, RFC 1950) decodes to the bytes, because the
+miniz adapter doesn't compare it and the stage can't see it (item 3). It is a tolerance (P11)
+without its P14 table, listed in specs/core/recovery.md's tolerances with no kind yet; #1006
+measures it, and refuses it if the engines don't agree on it. Nothing on the open path decodes
+streams yet.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -148,12 +186,13 @@ None (read-only).
 ## Errors
 `FilterError` (typed, hand-written `Display`, no `Box<dyn Error>`):
 - `Malformed { what, offset }`: the dictionary (offset 0) or a stage's input (the offset in that
-  stage's input; for a predictor, in LZWDecode's output) breaks §7.3.8.2 or §7.4. `what` names
-  the filter and the rule.
+  stage's input; for a predictor, in the decoder's output; for FlateDecode, item 3's) breaks
+  §7.3.8.2 or §7.4. `what` names the filter and the rule.
 - `LimitExceeded(which)`: `"filters per stream"`, `"decoded bytes per stream"`,
   `"decoded bytes per document"` or `"memory"`.
 - `Unsupported(what)`: `/F`, an indirect `/Filter` or `/DecodeParms`, an indirect entry of a
-  `/DecodeParms` dictionary that is read (item 4), FlateDecode, Crypt.
+  `/DecodeParms` dictionary that is read (item 4), Crypt, and the `Inflate` backend's own
+  `Unsupported` (item 3).
 No message holds stream bytes. The engine maps these to its own errors when it calls the
 pipeline (not yet).
 
@@ -170,46 +209,72 @@ pipeline (not yet).
   cap). The predictor step's cap is taken after LZWDecode's charge:
   `the_predictor_step_is_charged_and_capped` (8 LZWDecode bytes then 6 predicted bytes: a
   document budget of 14 decodes with nothing left, 13 fails at the predictor, 7 at LZWDecode;
-  per-stream caps of 8 and 7; no predictor charges 8 only). The predictor's output is never
+  per-stream caps of 8 and 7; no predictor charges 8 only). FlateDecode has no counting pass:
+  the cap goes down to the backend as `max_output_bytes`, and the backend's `LimitExceeded`, or
+  an output buffer whose capacity passes the cap, is the cap's error, nothing charged:
+  `the_stage_passes_its_input_and_cap_down_and_charges_the_output` (the cap after an earlier
+  stage's charge), `the_output_is_charged_by_its_length_its_buffer_held_within_the_cap` (a
+  buffer of 40 at caps of 40 and 39, both limits and the tie),
+  `each_backend_error_maps_to_one_filter_error`, and through the miniz adapter
+  `the_output_caps_hold_at_the_exact_length_and_refuse_one_below` (3000 bytes at 3000 and 2999
+  for both limits) and `a_bomb_stops_at_the_cap` (64 MiB of zeros under a 1 MiB cap). Its
+  predictor's cap is taken after its charge (`the_predictor_runs_on_the_inflated_bytes`: 8 then
+  6 bytes at a document budget of 14 and 13). The predictor's output is never
   longer than its input, so it can exceed only the document budget's cap, and its refusal
   always names the document limit.
 - **Per document:** every stage's output is charged to `DecodeBudget` before its buffer is
-  allocated, so `max_decoded_bytes_per_document` bounds the bytes all of the document's stages
-  produce, across calls and stages. It charges output only: input a stage reads without output
-  (white space) costs nothing, so the input read across calls is bounded only by how often the
-  caller decodes (each call reads at most `MAX_FILTERS` stage inputs twice, Time). A stage
-  that fails after its count keeps its charge (a refused allocation) and the stages before it
-  keep theirs; a stage over its cap is refused before any allocation or charge. Tests:
+  allocated (FlateDecode's after the backend returns it, within the cap it was given), so
+  `max_decoded_bytes_per_document` bounds the bytes all of the document's stages produce, across
+  calls and stages. It charges output only: input a stage reads without output (white space) costs
+  nothing, so the input read across calls is bounded only by how often the caller decodes (each
+  call reads at most `MAX_FILTERS` stage inputs twice, Time). A stage that fails after its count
+  keeps its charge (a refused allocation) and the stages before it keep theirs; a stage over its
+  cap is refused before any allocation or charge. Tests:
   `the_document_budget_spans_stages_and_calls`, `a_malformed_stage_keeps_the_charges_before_it`,
   `a_refused_allocation_is_the_memory_limit_after_the_charge` (over the cap with a gauge that
   refuses every allocation and counts its reads: the cap's error, no gauge read and nothing
   charged; under the cap, the memory error after a read), and
-  `crates/jpdf-filters/tests/global_meter.rs` (the process's meter: a soft cap of 2 bytes
-  decodes a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge), and
-  `a_refused_predictor_allocation_is_the_memory_limit` (a gauge refusing only its second read,
-  the predictor's buffer: the memory error after exactly 2 reads; without the predictor, 1).
+  `crates/jpdf-filters/tests/global_meter.rs` (the process's meter: a soft cap of 2 bytes decodes
+  a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge), and
+  `a_refused_predictor_allocation_is_the_memory_limit` (a gauge refusing only its second read, the
+  predictor's buffer: the memory error after exactly 2 reads; without the predictor, 1).
+  FlateDecode: `a_failed_flate_stage_keeps_the_charges_before_it`. A failed stage's own work is
+  not charged (a counting pass that reached its cap, a FlateDecode backend that decoded up to the
+  cap before failing), so many failing streams cost uncharged work; #1009 charges it.
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.
-- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each stage's output buffer, through
-  `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with `LimitExceeded("memory")`.
-  It never grows (no reallocation, specs/core/memory-budget.md's requirement on jpdf-filters) and
-  its capacity equals its length (checked in `stages_run_in_order_and_each_output_is_charged`). The
-  predictor step's output is allocated the same way. At most two stage buffers are alive at once (a
-  stage's input and its output; for LZWDecode with a predictor, LZWDecode's input is dropped before
-  the predictor's output is allocated, so its input and output, then its output and the
-  predictor's), each within the per-stream cap (128 MiB at the defaults), so 256 MiB together. That
-  fits the decode phase's 384 MiB term only because no image decoder runs during the pipeline; the
-  image path keeps every allocated input and intermediate buffer within the shared 128 MiB allowance
-  instead, while an input borrowed from the file is not charged, as `ImageInputBudget` says
-  (Requirements on future callers). The decoder loops allocate nothing (the filling pass writes into
-  the buffer), so they need no `checkpoint()`. LZWDecode's code table and string buffer are fixed
-  arrays on the stack (4096 entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors keep no
-  row buffer (the row above is read from the output). The raw bytes are borrowed from the file.
+- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each counted stage's output buffer,
+  through `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with
+  `LimitExceeded("memory")`. It never grows (no reallocation, specs/core/memory-budget.md's
+  requirement on jpdf-filters) and its capacity equals its length (checked in
+  `stages_run_in_order_and_each_output_is_charged`). The predictor step's output is allocated the
+  same way. At most two such buffers are alive at once (a stage's input and its output; for
+  LZWDecode or FlateDecode with a predictor, the decoder's input is dropped before the predictor's
+  output is allocated, so its input and output, then its output and the predictor's), each within
+  the per-stream cap (128 MiB at the defaults), so 256 MiB together. **FlateDecode is the
+  exception:** its buffer is the backend's. The miniz adapter allocates it through `jpdf-mem` and
+  grows it by doubling up to the cap (specs/core/backend-flate.md), so its capacity is at most the
+  cap (checked here too) but not its length, and its `LimitExceeded("memory")` passes through. Its
+  last growth, from a length below the cap to the cap, holds the old and the new buffer at once if
+  the reallocation is not in place: with the stage's input (an earlier stage's output; the file's
+  bytes are borrowed), less than three per-stream caps (384 MiB at the defaults) during that step,
+  against memory-budget.md's requirement that a jpdf-filters buffer never holds 1.5 × the cap during
+  a reallocation. #1008 reconciles them; nothing on the open path decodes streams yet. Its window
+  and tables are on the stack. The 256 MiB, and FlateDecode's peak, fit the decode phase's 384 MiB
+  term only because no image decoder runs during the pipeline; the image path keeps every allocated
+  input and intermediate buffer within the shared 128 MiB allowance instead, while an input borrowed
+  from the file is not charged, as `ImageInputBudget` says (Requirements on future callers). The
+  decoder loops allocate nothing (the filling pass writes into the buffer), so they need no
+  `checkpoint()`. LZWDecode's code table and string buffer are fixed arrays on the stack (4096
+  entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors keep no row buffer (the row above
+  is read from the output). The raw bytes are borrowed from the file.
 - **Time:** each pass is linear in its input and output (a repeat run is counted, not looped byte by
   byte, in the counting pass; an LZW code's string is rebuilt by walking its entries, one step per
   output byte, and the counting pass stops at the first string that passes its cap, at most 3839
-  bytes of work past it; a predictor step reads each input byte once, a TIFF sample twice). The
+  bytes of work past it; a predictor step reads each input byte once, a TIFF sample twice;
+  FlateDecode runs once, and the miniz adapter's buffer grows by doubling, so its copies are
+  linear in the output). The
   first stage reads the raw bytes (at most the file); each later stage reads the output of the stage
   before it, which can be many times the file but is at most the per-stream cap. So one call reads
   at most the file plus `MAX_FILTERS` − 1 per-stream caps, twice; the document budget bounds the
@@ -225,11 +290,10 @@ pipeline (not yet).
   cap parameter to `decode` (or a stage-at-a-time call) that lowers each stage's cap to
   `ImageInputBudget::cap`, and charges each output with `ImageInputBudget::charge_output`; the
   exact-capacity output here already meets "grow in chunks, never reserve speculatively".
-- **FlateDecode** (#574) is a stage in the same loop, charged the same way; its output length
-  is not known before it runs (Flate through `jpdf_traits::Inflate`), so it gets the stage cap
-  as its `DecodeLimits::max_output_bytes` and charges its output's capacity. It reads its
-  parameters with `predict::parms` (`/EarlyChange` unused) and runs the predictor step after
-  it as LZWDecode does.
+- **The `Inflate` a caller passes** (the engine and jpdf-cli, when they decode streams) is
+  `jpdf_backends::MinizFlate`, or another adapter that passes `jpdf_traits::conformance::flate`
+  and allocates through `jpdf-mem` (or inside an `admit` reservation of its cap, P8): this crate
+  checks the returned buffer's capacity against the cap, not how the backend got there.
 - **Crypt and decryption** (#581): decrypted output is charged as a stage's output (P12).
 - **A caller with a resolver** (jpdf-cos) that wants indirect `/Filter` or `/DecodeParms` values
   resolves them into a direct dictionary first; this crate never resolves.
@@ -237,8 +301,9 @@ pipeline (not yet).
   behavior; #985, #997).
 
 ## Security
-- Hostile bytes reach only the four decoders, the predictors and the chain and parameter
-  readers; all are safe Rust with no panicking index (`get`, `get_mut`, iterators, chunks of a
+- Hostile bytes reach only the four decoders, the predictors, the chain and parameter readers,
+  and the `Inflate` backend the caller passes (its own suite, specs/core/backend-flate.md); all
+  are safe Rust with no panicking index (`get`, `get_mut`, iterators, chunks of a
   checked nonzero size), no `unwrap` or `expect`.
 - **Arithmetic:** `Count::add` uses `checked_add` and compares with the cap; `Fill::next`
   uses `checked_add` and `get_mut` (a fill past the counted length is an error, not a panic);
@@ -281,6 +346,18 @@ pipeline (not yet).
     keeps padding bits: `tiff_predictor` (each depth, the carry both ways, padding).
   - A predictor step not charged, or capped before LZWDecode's charge:
     `the_predictor_step_is_charged_and_capped`.
+  - FlateDecode given the wrong cap (the per-stream limit after an earlier stage's charge),
+    the wrong framing or the wrong input: the fake `Inflate` records each call
+    (`the_stage_passes_its_input_and_cap_down_and_charges_the_output`).
+  - FlateDecode's output not charged, charged by capacity, or a buffer past the cap kept:
+    `the_output_is_charged_by_its_length_its_buffer_held_within_the_cap`.
+  - A truncated Flate stream accepted, or a backend error mapped to the wrong variant or limit
+    name: `a_truncated_stream_is_refused_whatever_was_decoded` and
+    `each_backend_error_maps_to_one_filter_error` (each variant, and both limit names);
+    `damaged_streams` through the miniz adapter.
+  - FlateDecode's parameters read after the backend ran, or its predictor skipped:
+    `parameters_are_read_before_the_backend_runs` (no call on a bad entry),
+    `the_predictor_runs_on_the_inflated_bytes`, `a_png_predictor_after_flate`.
   - A memory refusal swallowed: `a_refused_allocation_is_the_memory_limit_after_the_charge`
     installs a gauge that refuses every charge and expects `LimitExceeded("memory")`; a
     production build that charged another meter than the process's fails
@@ -294,10 +371,14 @@ pipeline (not yet).
   260 vs 65, 66, 258; a clear then 258 vs 65 then 258; the ISO example cut by one byte vs whole;
   algorithm byte 5 vs 4; rows of 7 vs 8 bytes; and each Table 8 value at its range's edges:
   `/Predictor` 0, 1, 2, 3, 9, 10, 15, 16; `/Colors` and `/Columns` 0 vs 1;
-  `/BitsPerComponent` 0, 1, 2, 3, 4, 8, 16, 32; `/EarlyChange` −1, 0, 1, 2).
+  `/BitsPerComponent` 0, 1, 2, 3, 4, 8, 16, 32; `/EarlyChange` −1, 0, 1, 2; for part 3: a
+  whole zlib stream vs one without its trailer, cut in half, a header alone and empty; a wrong
+  Adler-32 (kept) vs a wrong header check (refused); a buffer of capacity 40 at a cap of 40 vs
+  39; `/EarlyChange` 0 and 1 vs 2 for FlateDecode).
 - **What these tests can't see:** the process's real allocations (covered by `jpdf-mem`'s
   admission and, once the pipeline is on the jpdf-cli path, the limits harness, P8); inputs the
-  tables don't list are #986's fuzz target's, and LZWDecode's and the predictors' are #996's.
+  tables don't list are #986's fuzz target's, LZWDecode's and the predictors' are #996's, and
+  FlateDecode's are #1005's.
 
 ## Accessibility
 None (no UI).
@@ -308,7 +389,8 @@ Same on every platform; the crate has no platform code (the document budget is `
 
 ## Performance
 Two linear passes per stage plus one zero-fill of the output; no reallocation. The predictor
-step is a second such stage over LZWDecode's output. Not measured
+step is a second such stage over LZWDecode's or FlateDecode's output. FlateDecode is one pass
+through the backend, whose buffer may be reallocated as it grows. Not measured
 yet: the decoders are not on any hot path until content streams are decoded (M3).
 
 ## Tests
@@ -328,8 +410,15 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   it with; its outputs and the predictor rows were checked against qpdf 12.4.2 and mutool
   1.28.6 on 2026-12-07 (the tests' comments say which), by hand: the probe is not committed,
   and #997's committed script will cover these readings too.
+- `crates/jpdf-filters/src/tests_flate.rs`: FlateDecode through a fake `Inflate` that records
+  each call (the tests named in Limits and Security, and
+  `an_image_filter_after_flate_is_left_in_rest`).
+- `crates/jpdf-filters/tests/flate.rs`: FlateDecode through the miniz adapter (round trips of
+  streams its `Deflate` wrote, after ASCIIHexDecode too; the caps; a bomb; `damaged_streams`;
+  `a_png_predictor_after_flate`).
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that
   encodes the fuzz bytes with each filter and checks they decode back at their exact output cap;
-  #996 (part 2 of #573) adds LZWDecode and the predictors to it.
+  #996 (part 2 of #573) adds LZWDecode and the predictors to it, and #1005 (part 2 of #574)
+  FlateDecode.
