@@ -17,13 +17,14 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -669,8 +668,113 @@
+@@ -669,6 +668,145 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
 +
 +
-+# git push (#320). Each command segment of the collapsed command (split at ; & |) is read word by
++# git push (#320). Each command segment of the collapsed command (split at ; & | outside quotes and
++# not after a backslash, _segments) is read word by
 +# word, with every quote and backslash removed from each word (a $ before a quote too: $':x'),
 +# and ( ) ` { } stripped from its ends. A word ending in `git`, in any case,
 +# starts a git command; its global options are skipped (with the value of those in
@@ -31,9 +32,9 @@
 +# word is `push`, every later word of the segment is a push argument. Blocked: a long option that
 +# is a prefix of a force, mirror, delete or prune option (git takes unique prefixes: --dele), a
 +# short-option cluster holding f or d (-df), a refspec starting with + (force) or with : (an empty
-+# source deletes the remote ref; a bare : pushes every matching branch). Each comma part of a word
-+# is read as a word of its own (brace expansion: {a,:b}, {a,-d}). `git remote` and `git clone`
-+# with a --mirror prefix are
++# source deletes the remote ref; a bare : pushes every matching branch). A word that brace
++# expansion can turn into such a word is blocked too (_brace_blocked). `git remote` and `git clone`
++# with a --mirror prefix (or such a brace word) are
 +# blocked too: a mirror remote makes a later plain `git push` delete remote refs. The dashed
 +# forms (`.../git-push`) count as the subcommand. Each word is read a fixed number of times. Not
 +# a sandbox: aliases, variables, ANSI-C escapes and `git send-pack` still pass.
@@ -55,9 +56,37 @@
 +    return bool(name) and any(o.startswith(name) for o in names)
 +
 +
-+def _parts(w):
-+    # brace expansion: {a,--delete} runs as two words
-+    return [p.strip(_WORD_ENDS) for p in w.split(",")]
++_BRACE_EDGE = re.compile(r"[{,}][-:+]")
++
++
++def _brace_blocked(u):
++    # Brace expansion ({a,b} or {a..b}) builds each word from a preamble, one alternative and a
++    # postscript, so a result starts with - : or + only if the word does, or if
++    # an alternative or what follows a group starts so: {a,-d}, --{,}delete, {a,}-d, {,}:t/a.
++    # Over-reads: t/{a,b}:t/x is blocked too.
++    if "{" not in u or ("," not in u and ".." not in u):
++        return False
++    return u.startswith(("-", ":", "+")) or bool(_BRACE_EDGE.search(u))
++
++
++def _segments(c):
++    # c split at ; & | that are outside quotes and not after a backslash ('a;b' stays one word)
++    out, start, quote, esc = [], 0, None, False
++    for i, ch in enumerate(c):
++        if esc:
++            esc = False
++        elif ch == "\\" and quote != "'":
++            esc = True
++        elif quote:
++            if ch == quote:
++                quote = None
++        elif ch in "'\"":
++            quote = ch
++        elif ch in ";&|":
++            out.append(c[start:i])
++            start = i + 1
++    out.append(c[start:])
++    return out
 +
 +
 +def _push_part_blocked(p):
@@ -66,25 +95,30 @@
 +    if p.startswith("-"):
 +        return "f" in p or "d" in p
 +    return p.startswith(("+", ":"))
- 
- 
-+def _push_word_blocked(w):
-+    return any(_push_part_blocked(p) for p in _parts(w))
++
++
++
++
++def _push_pieces_blocked(w):
++    # a separator left inside a word (after an unclosed quote): the old check read the text before
++    # it, so each piece is read (--force&& as --force)
++    return any(_push_part_blocked(p.strip(_WORD_ENDS)) for p in re.split(r"[;&|]", w))
 +
 +
 +def push_blocked(c):
 +    """The reason a push (or a mirror remote) in c is blocked, or None."""
-+    for seg in re.split(r"[;&|]", c):
++    for seg in _segments(c):
 +        state, skip = None, False  # None, "git" (reading global options), "push" or "mirror"
 +        for raw in seg.split():
-+            w = _QUOTES.sub("", raw).strip(_WORD_ENDS)
++            u = _QUOTES.sub("", raw)
++            w = u.strip(_WORD_ENDS)
 +            lw = w.lower()
 +            lr = raw.strip(_WORD_ENDS + "'\"\\").lower()  # as round 1 read it: '+x'git is git too
 +            if state == "push":
-+                if _push_word_blocked(w):
++                if _push_pieces_blocked(w) or _brace_blocked(u):
 +                    return _PUSH_WHY
 +                continue
-+            if state == "mirror" and any(_long_prefix(p, ("mirror",)) for p in _parts(w)):
++            if state == "mirror" and (_long_prefix(w, ("mirror",)) or _brace_blocked(u)):
 +                return _MIRROR_WHY
 +            m = _GIT_WORD.search(lw) or _GIT_WORD.search(lr)
 +            if m and m.group(1):  # a dashed subcommand, also as an option's value: --exec-path)/git-push
@@ -101,7 +135,7 @@
 +                    continue
 +                if _PUSH_WORD.match(lw):  # as the old regex: `push-x`, `push)-f` too
 +                    state = "push"
-+                    if _push_word_blocked(w[4:].lstrip(_WORD_ENDS)):
++                    if _push_pieces_blocked(w[4:].lstrip(_WORD_ENDS)) or _brace_blocked(u[4:]):
 +                        return _PUSH_WHY
 +                    continue
 +                if lw in ("remote", "clone"):
@@ -126,12 +160,10 @@
 +        if i >= 0 and re.search(r"\.(push|mirror)\b", w[i + 7:]):
 +            return True
 +    return False
-+
-+
+ 
+ 
  def check_bash(cmd, cwd):
-     c = " ".join(cmd.split())
-     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -688,6 +792,8 @@
+@@ -688,6 +826,8 @@
      # (incl. bash -c, $(...), grep) it is blocked.
      if re.search(r"\bcmux\b", inert_c.lower()):
          raise Block("cmux control is not allowed: it can type into other terminals, including the owner's")
@@ -140,7 +172,7 @@
      # The full command, not the inert view: quoted gh text is never a command word to the
      # tokenizer, and stripping it can be fooled (#130).
      if codex_command(cmd):
-@@ -1030,6 +1136,86 @@
+@@ -1030,6 +1170,104 @@
          ("Bash", {"command": "git push origin main"}, True),
          ("Bash", {"command": "git push origin HEAD:main"}, True),
          ("Bash", {"command": "git push -u origin t/12-domain-x"}, False),
@@ -195,6 +227,20 @@
 +        ("Bash", {"command": "git-clone --mirror https://example.invalid/x.git d"}, True),
 +        ("Bash", {"command": "'+x'git push origin :t/12-x"}, True),  # as round 1 and the old regex read it
 +        ("Bash", {"command": "git REMOTE add --mirror=push m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git push origin --{,}delete t/12-x"}, True),
++        ("Bash", {"command": "echo \" git push --force&&ls"}, True),  # unclosed quote, as the old regex read it
++        ("Bash", {"command": "echo \" git push -f|ls"}, True),
++        ("Bash", {"command": "git push origin -{,}d t/12-x"}, True),
++        ("Bash", {"command": "git push origin --de{lete,lete} t/12-x"}, True),
++        ("Bash", {"command": "git push origin --de{l..l}ete t/12-x"}, True),
++        ("Bash", {"command": "git push origin 'x\\' HEAD:'a;b' :t/12-x"}, True),
++        ("Bash", {"command": "git push origin {t/12-a,}:t/12-x"}, True),
++        ("Bash", {"command": "git push origin ({a,{-d,b}})"}, True),
++        ("Bash", {"command": "git remote add --{,}mirror=push m https://example.invalid/x.git"}, True),
++        ("Bash", {"command": "git clone --mi{rror,rror} https://example.invalid/x.git d"}, True),
++        ("Bash", {"command": "git push origin HEAD:'refs/heads/a;b' :t/12-x"}, True),
++        ("Bash", {"command": "git push origin \"HEAD:refs/heads/a|b\" :t/12-x"}, True),
++        ("Bash", {"command": "git push origin HEAD:refs/heads/a\\;b :t/12-x"}, True),
 +        ("Bash", {"command": "git --no-pager push -d origin t/12-x"}, True),
 +        ("Bash", {"command": "/usr/bin/git push origin :t/12-x"}, True),
 +        ("Bash", {"command": "ls; (git push origin :t/12-x)"}, True),
@@ -223,11 +269,15 @@
 +        ("Bash", {"command": "git remote add m https://example.invalid/x.git"}, False),
 +        ("Bash", {"command": "git clone --depth 1 https://example.invalid/x.git d"}, False),
 +        ("Bash", {"command": "git remote -v; ls --mirror"}, False),
++        ("Bash", {"command": "git push origin {t/12-a,t/12-b}"}, False),
++        ("Bash", {"command": "git push origin t/12-{a..c}"}, False),
++        ("Bash", {"command": "git push origin t/12-x{a,b}"}, False),
++        ("Bash", {"command": "git push 'a'; ls -d :x"}, False),
 +        ("Bash", {"command": "gh pr comment 5 --body '%s git config remote.origin.push x'" % TAG}, False),
          ("Bash", {"command": "gh pr merge 5 --squash --admin"}, True),
          ("Bash", {"command": "gh pr merge 5 --auto --squash"}, False),
          ("Bash", {"command": "gh auth token"}, True),
-@@ -1289,6 +1475,19 @@
+@@ -1289,6 +1527,20 @@
          if time.monotonic() - t0 > 2.0:
              failures += 1
              print("FAIL: codex_command took %.1fs on %d chars" % (time.monotonic() - t0, len(pad)))
@@ -237,7 +287,8 @@
 +                "git push " + "(" * 300000, "git push " + "," * 300000, "git push " + ",:" * 150000,
 +                "git-push " * 33000, "git remote x " * 23000, "git remote " + "--m " * 75000,
 +                "remote.'" * 37000, "\\" * 300000, "git push " + "$'" * 150000,
-+                "git push " + ",-" * 150000, "git remote add " + ",--m" * 75000):
++                "git push " + ",-" * 150000, "git remote add " + ",--m" * 75000,
++                "git push '" + ";" * 300000, "git push {" + ",}-" * 100000, "\\;" * 150000):
 +        t0 = time.monotonic()
 +        push_blocked(pad + " remote.")
 +        remote_push_config(pad + " remote.")
