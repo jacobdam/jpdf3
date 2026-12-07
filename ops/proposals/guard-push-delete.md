@@ -67,8 +67,8 @@ from a local clone, but a deleted PR branch closes its PR.
    `remote.pushDefault` pass.
 3. 39 `--selftest` cases: 26 blocked (each spelling above, plus `--force-if-includes`,
    `--force-with-lease=`, a quoted `":t/12-x"`, a second refspec, a tag, a subshell (also
-   with `--delete)` glued to its bracket), a segment after `;`, a newline between two git commands, upper-case config keys, and
-   `git push-x --force` and `(git push)+t/12-x` as the old regex read them) and 13
+   with `--delete)` glued to its bracket), a segment after `;`, a newline between two git
+   commands, upper-case config keys, and `git push-x --force` and `(git push)+t/12-x` as the old regex read them) and 13
    allowed (the nearest misses: `HEAD:t/12-x`, `src:dst`, an `scp`-style URL with a colon, the
    flags sessions use, `--` before a refspec, `git -C push log -f` and `git log push -f`,
    a `-d` or `:x` after a `;`, `echo git && push --force :x`, `remote.origin.pushurl`,
@@ -88,8 +88,8 @@ these; the guard is a first layer.
 The push commands sessions run stay allowed, each a self-test case (`git push -u origin
 t/12-x`, `git push origin HEAD:t/12-x`, `git -C .claude/worktrees/x push -u origin
 t/12-x`). Text that only describes a push is blocked more often, as the old rule already did
-for `--force` or `main`: a commit message or gh post body holding `git push` followed in the same segment by a word
-starting with `:` or `+`, or a dash word holding `f` or `d`, and a command (outside gh post
+for `--force` or `main`: a commit message or gh post body holding `git push` followed in the
+same segment by a word starting with `:` or `+`, or a dash word holding `f` or `d`, and a command (outside gh post
 text) holding a `remote.<name>.push` key. ops/tick/review.md's post-trigger list names
 "git push text with force or delete flags, a `+` word, or main"; the owner's commit may add
 "a `:` word or a `remote.<name>.push` key" to it (that file is not protected; a session
