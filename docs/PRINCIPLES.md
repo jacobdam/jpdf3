@@ -382,7 +382,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Reviewers check:** every read of a cached value goes through `read(key)`, and a new cache
   stores a record with each value; a production appends an event for each charge, file read,
   tolerance kind, span, dependency read, overlay entry read and absent number looked up, and no
-  check reads a cache, its free room or the chunk store; admission reads the tally, and eviction
+  check reads a cache, its free room or the chunk store; a production catches only a
+  dependency's `Malformed` or `Unsupported`, and the overlap check runs on outer reads only;
+  admission reads the tally, and eviction
   takes only values the running job hasn't admitted, least recently used first; an overlay
   change evicts every cached value whose record names, directly or through its dependencies,
   what it changed; no count that a job charges outlives the job; a host with no user runs each
@@ -391,6 +393,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   mutable state between replicas; no code writes the base after `open`, and every edit path goes
   through `commit`; a save writes no byte before the last save's end; a new display item kind
   takes a provenance.
-- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
-  `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-filters/`,
+  `crates/jpdf-engine/`, `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-font/`,
+  `crates/jpdf-color/`, `crates/jpdf-text/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
   `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
