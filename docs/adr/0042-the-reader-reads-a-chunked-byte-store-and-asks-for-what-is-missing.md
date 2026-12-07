@@ -181,7 +181,8 @@ and who fetches**.
     chain has been read, the final result replaces it (a page whose objects resolve
     differently, or whose file the full chain sends to the rebuild with `Recovery`, is
     re-rendered), and that final result obeys the invariant. A hint table never supplies an
-    object's offset that the cross-reference doesn't also give. A broken hint table changes only the fetch order, never a final result.
+    object's offset that the cross-reference doesn't also give. A broken hint table changes only the
+    fetch order, never a final result.
 
 ## The invariant
 For any file F and any sequence of supplies, reruns and evictions that ends with every
