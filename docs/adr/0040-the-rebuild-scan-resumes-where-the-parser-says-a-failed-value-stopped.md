@@ -66,9 +66,10 @@ lexer and the stream body rule has one of these rules, decided by how the parse 
    `trailer` is found by the next search.
 2. **The grammar rejected any other token that lexed, or a regular run lexed in full is out of
    range** (a string or number where a dictionary key belongs, a `[` or `<<` as a key, an
-   unexpected `]` or `>>`, `integer out of range`, `real number out of range`): the byte after
+   unexpected `]` or `>>`, `integer out of range`, `real number out of range`, and
+   `invalid real number`, which the lexer can't reach after its numeric check): the byte after
    that token's last byte. A name is never rejected: it is a valid key and a valid value.
-3. **A token failed to lex** (an invalid hex or literal string, a lone `>`, a `)`, `{` or `}`):
+3. **A token failed to lex** (an invalid hex string, a lone `>`, a `)`, `{` or `}`):
    the first byte the token could not accept. For `<trailer` that is the `t`; for `>trailer`,
    the `t` after the `>`; for `)`, `{` or `}`, that byte itself.
 4. **A reference whose parts read but don't fit** (`invalid object reference`: `-1 0 R`,
@@ -99,8 +100,11 @@ and 5 search none of them, and rules 3 and 6 search only bytes no token accepted
 lexes once more a rejected keyword that begins with `obj` or `trailer` (`9 0 obj [ 1 0 objXXXX…`,
 `9 0 obj [ trailerXXXX…`): the next search finds it at its first byte, and the header or
 trailer check lexes the whole run. The 7-byte step-back never did that for a keyword longer
-than 7 bytes. Each byte is lexed at most once this way, since the run is then behind `lexed`,
-so the term is at most 1 per byte. Task 2 names it in the derivation and shows whether the
+than 7 bytes. Each byte is lexed at most once this way. A header or trailer check that refuses
+the run doesn't move `lexed`, but the next search starts after the matched `obj` or `trailer`,
+and every later match inside the run has a regular byte before it, so the look-back
+(`header_start`) or the trailer's byte-before check refuses it without lexing. So the term is
+at most 1 per byte. Task 2 names it in the derivation and shows whether the
 bound's constant changes.
 
 ## Enforcement
@@ -123,9 +127,9 @@ bound's constant changes.
 Task 1's unit tests build a `Resume` for each of rules 1 to 5, one per rejected token kind and
 per lexer error path, each with a near miss. Task 2's scan tests call the scan directly on one
 file per rule and assert its result (the entries kept, the root chosen, or the error), each with
-a near miss that differs by the rule's condition. For each rule, at least one file has a
-keyword (`trailer` with `/Encrypt`, or `obj`) or a `%` starting exactly at the resume point,
-so a point one byte late skips it:
+a near miss that differs by the rule's condition. For each rule but rule 5, and for each case
+of rule 6, at least one file has a keyword (`trailer` with `/Encrypt`, or `obj`) or a `%`
+starting exactly at the resume point, so a point one byte late skips it:
 - rule 1: S4.1's input (`9 0 obj [` then `trailer << /Root 1 0 R /Encrypt 9 0 R >>`, refused as
   encrypted; its control without `/Encrypt` takes the trailer's root), and `9 0 obj [ 1 0 obj`
   (object 1 is found);
@@ -137,16 +141,27 @@ so a point one byte late skips it:
   `9 0 obj >trailer << /Root 1 0 R /Encrypt 9 0 R >>` (refused as encrypted);
 - rule 4: `9 0 obj [ -1 0 R% 1 0 obj (x)\n` after a catalog 1 (the comment is skipped and the
   catalog stays the kept definition of 1; resuming one byte late finds the `obj` in it);
-- rule 5: an unterminated `(` that runs to the end of the file (nothing after it is found);
+- rule 5: `9 0 obj [ (1 0 obj)` at the end of the file, after a catalog 1 (`unterminated
+  array`; the `obj` in the closed string is in the last 7 bytes, so a 7-byte step-back or a
+  point at the `[` redefines 1, and the catalog must stay the kept definition), and an
+  unterminated `(` that runs to the end of the file (nothing after it is found);
 - rule 6: `8 0 obj << >> stream\ntrailer << /Root 1 0 R /Encrypt 9 0 R >>` with no `endstream`
   (refused as encrypted; the near miss without `/Encrypt` takes the trailer's root), and
-  `8 0 obj << >> stream  trailer << … /Encrypt 9 0 R >>` (no end-of-line marker).
+  `8 0 obj << >> stream  trailer << … /Encrypt 9 0 R >>` (no end-of-line marker); for the
+  refusal after an earlier stream with no `endstream`, a catalog 1, then
+  `8 0 obj << >> stream\nx\n` with no `endstream`, then either
+  `10 0 obj << >> stream\ntrailer << /Root 1 0 R /Encrypt 9 0 R >>` (refused as encrypted; a
+  scan that jumps past the rest of the file after the refusal opens it as plain) or
+  `10 0 obj << >> stream% 1 0 obj (x)\n` (the refusal is at the `%`, and the catalog stays the
+  kept definition of 1), each with its near miss (without `/Encrypt`; without the `%`).
 
 Task 3 opens the same inputs through `Document::open` and the CLI and asserts the whole
 outcome (pages or error, `Recovery`), with the engines' readings.
 
-Mutation: for each rule, a mutant that moves its resume point one byte later must fail at
-least one of these tests. A point one byte earlier is an equivalent mutant: the byte before
+Mutation: for each rule but rule 5, and for each case of rule 6, a mutant that moves its
+resume point one byte later must fail at least one of these tests. Rule 5's point is the end
+of the file, so a point one byte later is equivalent there (task 2's scan clamps a point to
+the end of the file and never slices past it). A point one byte earlier is an equivalent mutant: the byte before
 each point is white space, a token's last byte, a hex digit, `<`, `>` or the end-of-line
 marker, none of which can start `obj`, `trailer` or `%`, and `floor` and the look-back don't
 depend on `search`. Replacing `Resume` with the lexer's `pos()` must fail rules 1 and 3's

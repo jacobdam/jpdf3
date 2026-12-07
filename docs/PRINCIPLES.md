@@ -179,8 +179,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   signed revision is never read through the rebuilt view). After a failed value, the scan
   moves its search only to the `Resume` the parser reports, and nothing in the scan steps back
   from a lexer position by a count. A new failure path of the parser or the scan has a rule in
-  ADR 0040's list and a fixture with a near miss. No byte inside a complete string, name or
-  number is searched again, and no byte the failed parse did not accept is skipped.
+  ADR 0040's list and a fixture with a near miss. No byte inside a complete string or number is
+  searched again, and no byte after the rejected token or the reference's `R`, from the
+  rejected keyword's first byte, or from the byte that failed is skipped.
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
   `crates/jpdf-filters/`, `crates/jpdf-write/`, `crates/jpdf-edit/`, `crates/jpdf-sign/`,
   `specs/core/recovery.md`, `specs/core/streams.md`, `specs/core/xref.md`,
