@@ -117,7 +117,8 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
    - **TIFF** (`/Predictor` 2): in each row, each sample from the `/Colors`-th on adds the
      sample `/Colors` before it, modulo 2^`/BitsPerComponent` (16-bit samples are big-endian).
      The bits after a row's last sample are set to zero: qpdf 12.4.2 and mutool 1.28.6 both
-     output them so (2026-12-07), and ISO 32000-2 gives them no value.
+     output them so (2026-12-07, checked by hand; the probe is not committed, and #997's
+     committed script will cover it), and ISO 32000-2 gives them no value.
 5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_document` for one
    document (`DecodeBudget::new(&limits)`, kept by the caller across calls; neither `Copy` nor
    `Clone`, so a charge can't be lost on a copy).
@@ -170,7 +171,8 @@ pipeline (not yet).
   `the_predictor_step_is_charged_and_capped` (8 LZWDecode bytes then 6 predicted bytes: a
   document budget of 14 decodes with nothing left, 13 fails at the predictor, 7 at LZWDecode;
   per-stream caps of 8 and 7; no predictor charges 8 only). The predictor's output is never
-  longer than its input, so it reaches the per-stream cap only through the document budget.
+  longer than its input, so it can exceed only the document budget's cap, and its refusal
+  always names the document limit.
 - **Per document:** every stage's output is charged to `DecodeBudget` before its buffer is
   allocated, so `max_decoded_bytes_per_document` bounds the bytes all of the document's stages
   produce, across calls and stages. It charges output only: input a stage reads without output
@@ -189,29 +191,29 @@ pipeline (not yet).
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.
-- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each stage's output buffer,
-  through `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with
-  `LimitExceeded("memory")`. It never grows (no reallocation, specs/core/memory-budget.md's
-  requirement on jpdf-filters) and its capacity equals its length (checked in
-  `stages_run_in_order_and_each_output_is_charged`). The predictor step's output is allocated
-  the same way. At most two stage buffers are alive at once (a stage's input and its output; for
-  LZWDecode with a predictor, LZWDecode's input is dropped before the predictor's output is
-  allocated, so its input and output, then its output and the predictor's), each within the
-  per-stream cap (128 MiB at the defaults), so 256 MiB together. That fits the decode phase's 384 MiB term only because no
-  image decoder runs during the pipeline; the image path keeps every allocated input and
-  intermediate buffer within the shared 128 MiB allowance instead, while an input borrowed
-  from the file is not charged, as `ImageInputBudget` says (Requirements on future callers).
-  The decoder loops allocate nothing (the filling pass writes into the buffer), so they need no
-  `checkpoint()`. LZWDecode's code table and string buffer are fixed arrays on the stack
-  (4096 entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors keep no row buffer
-  (the row above is read from the output). The raw bytes are borrowed from the file.
-- **Time:** each pass is linear in its input and output (a repeat run is counted, not looped
-  byte by byte, in the counting pass; an LZW code's string is rebuilt by walking its entries,
-  one step per output byte, and the counting pass stops at the first string that passes its
-  cap, at most 3839 bytes of work past it; a predictor step reads each input byte once, a TIFF sample twice). The first stage reads the raw bytes (at most the file); each later
-  stage reads the output of the stage before it, which can be many times the file but is at most
-  the per-stream cap. So one call reads at most the file plus `MAX_FILTERS` − 1 per-stream caps,
-  twice; the document budget bounds the output across calls, not the input read (Per document).
+- **Memory (P8, ADR 0017):** the one runtime-sized allocation is each stage's output buffer, through
+  `jpdf-mem` (`mem::zeroed`, `try_filled`, exact capacity), refused with `LimitExceeded("memory")`.
+  It never grows (no reallocation, specs/core/memory-budget.md's requirement on jpdf-filters) and
+  its capacity equals its length (checked in `stages_run_in_order_and_each_output_is_charged`). The
+  predictor step's output is allocated the same way. At most two stage buffers are alive at once (a
+  stage's input and its output; for LZWDecode with a predictor, LZWDecode's input is dropped before
+  the predictor's output is allocated, so its input and output, then its output and the
+  predictor's), each within the per-stream cap (128 MiB at the defaults), so 256 MiB together. That
+  fits the decode phase's 384 MiB term only because no image decoder runs during the pipeline; the
+  image path keeps every allocated input and intermediate buffer within the shared 128 MiB allowance
+  instead, while an input borrowed from the file is not charged, as `ImageInputBudget` says
+  (Requirements on future callers). The decoder loops allocate nothing (the filling pass writes into
+  the buffer), so they need no `checkpoint()`. LZWDecode's code table and string buffer are fixed
+  arrays on the stack (4096 entries of 5 bytes, and 4096 bytes: 24 KiB), and the predictors keep no
+  row buffer (the row above is read from the output). The raw bytes are borrowed from the file.
+- **Time:** each pass is linear in its input and output (a repeat run is counted, not looped byte by
+  byte, in the counting pass; an LZW code's string is rebuilt by walking its entries, one step per
+  output byte, and the counting pass stops at the first string that passes its cap, at most 3839
+  bytes of work past it; a predictor step reads each input byte once, a TIFF sample twice). The
+  first stage reads the raw bytes (at most the file); each later stage reads the output of the stage
+  before it, which can be many times the file but is at most the per-stream cap. So one call reads
+  at most the file plus `MAX_FILTERS` − 1 per-stream caps, twice; the document budget bounds the
+  output across calls, not the input read (Per document).
 - **Arithmetic:** the crate denies `clippy::arithmetic_side_effects`; counts use
   `checked_add`, offsets `saturating_add` within the input's length, an ASCII85 group is
   computed in `u64` (at most 85⁵ − 1 < 2³³), the LZW bit reader holds at most 19 bits in a
@@ -324,7 +326,8 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
   `paeth_picks`, `png_left_distance`, `png_row_errors`, `tiff_predictor`) and their limits (the
   tests named in Limits). The test LZW encoder writes each code at the width the decoder reads
   it with; its outputs and the predictor rows were checked against qpdf 12.4.2 and mutool
-  1.28.6 on 2026-12-07 (the tests' comments say which).
+  1.28.6 on 2026-12-07 (the tests' comments say which), by hand: the probe is not committed,
+  and #997's committed script will cover these readings too.
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that

@@ -47,6 +47,8 @@ struct Encoded {
     bytes: Vec<u8>,
     /// A code was written that makes the decoder add an entry to a full table.
     overflowed: bool,
+    /// The offset of the byte holding the first such code's first bit.
+    overflow_at: Option<usize>,
     /// Entries the decoder holds when it reads the final 257.
     entries_at_eod: u16,
     /// The data offset at which the encoder's table first became full.
@@ -63,12 +65,16 @@ fn encode(data: &[u8], early: bool, clear_when_full: bool) -> Encoded {
     let mut table = fresh();
     let mut w = BitWriter::default();
     let (mut enc_next, mut dec_next, mut had_prev, mut overflowed) = (258u16, 258u16, false, false);
+    let mut overflow_at = None;
     w.put(256, width(dec_next, early));
     let mut emit = |w: &mut BitWriter, code: u16, dec_next: &mut u16, had_prev: &mut bool| {
+        // Complete bytes only: the code starts in the byte after them.
+        let at = w.out.len();
         w.put(code, width(*dec_next, early));
         if *had_prev {
             if *dec_next >= 4096 {
                 overflowed = true;
+                overflow_at = overflow_at.or(Some(at));
             } else {
                 *dec_next = dec_next.wrapping_add(1);
             }
@@ -105,6 +111,7 @@ fn encode(data: &[u8], early: bool, clear_when_full: bool) -> Encoded {
     Encoded {
         bytes: w.finish(),
         overflowed,
+        overflow_at,
         entries_at_eod: dec_next,
         full_at,
     }
@@ -288,10 +295,9 @@ fn a_full_table_needs_a_clear() {
             let got = lzw(&enc.bytes, early(i64::from(e)));
             if enc.overflowed {
                 refused += 1;
-                let Err(FilterError::Malformed { what, .. }) = got else {
-                    panic!("{n} {e}: {got:?}");
-                };
-                assert_eq!(what, "LZWDecode: table full without a clear code");
+                let what = "LZWDecode: table full without a clear code";
+                let at = enc.overflow_at.unwrap_or(usize::MAX);
+                assert_eq!(got, Err(malformed(what, at)), "{n} {e}");
             } else {
                 assert_eq!(got.as_deref(), Ok(part), "{n} {e}");
                 if enc.entries_at_eod == 4096 {
@@ -404,6 +410,17 @@ fn png_algorithms() {
         // Wrapping modulo 256.
         ("Colors=1", b"\x02\xf6\xff\x00", b"\x00\x13\x1e"),
     ];
+    // The first row has a zero row above it: Up is None, Average halves the left byte, Paeth
+    // takes the left byte (b = c = 0).
+    let first: &[(&[u8], &[u8])] = &[
+        (b"\x02\x05\x06\x07", b"\x05\x06\x07"),
+        (b"\x03\x05\x06\x07", b"\x05\x08\x0b"),
+        (b"\x04\x05\x06\x07", b"\x05\x0b\x12"),
+    ];
+    for &(row, want) in first {
+        let got = predicted(row, "Predictor=15 Columns=3");
+        assert_eq!(got.as_deref(), Ok(want), "{row:?}");
+    }
     for &(colors, row2, want) in cases {
         let plain = [&b"\x00\x0a\x14\x1e"[..], row2].concat();
         let parms = format!("Predictor=15 Columns=3 {colors}");
