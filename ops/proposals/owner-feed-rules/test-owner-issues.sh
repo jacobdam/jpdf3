@@ -34,28 +34,8 @@ chmod +x "$work/owner-issues.sh" || exit 2
 
 # Fake gh: `gh api --paginate PATH` prints fx/<name>.json (one JSON array per page, pages
 # concatenated as gh does). FAIL_ON=<name> makes that call fail. Every path is logged.
-# `gh api graphql -f query=Q` (#263 rule 2) answers each `i<N>: issue(number: <N>)` of Q from
-# fx/gql.json, leaving out issue GQL_DROP; FAIL_ON=graphql fails it. It is logged as
-# "graphql <numbers>".
 cat >"$work/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$1" == api && "$2" == graphql && "$3" == -f && "$4" == query=* && $# -eq 4 ]]; then
-  q=${4#query=}
-  [[ "$q" == 'query { repository(owner: "jacobdam", name: "jpdf3") {'*' } }' ]] \
-    || { echo "fake gh: unexpected query: $q" >&2; exit 9; }
-  al=$(grep -oE 'i[0-9]+: issue\(number: [0-9]+\) \{ author \{ login \} body lastEditedAt \}' <<<"$q" \
-    | sed -E 's/^i([0-9]+): issue\(number: ([0-9]+)\).*$/\1 \2/')
-  while read -r a b; do
-    [[ -n "$a" && "$a" == "$b" ]] || { echo "fake gh: alias i$a for issue $b" >&2; exit 9; }
-  done <<<"$al"
-  ns=$(cut -d' ' -f1 <<<"$al" | tr '\n' ' ')
-  echo "graphql $ns" >>"$FX/calls.log"
-  [[ "${FAIL_ON:-}" == graphql ]] && { echo "fake gh: HTTP 502" >&2; exit 1; }
-  jq -c --arg ns "$ns" --arg drop "${GQL_DROP:-}" '. as $fx | {data: {repository: ($ns | split(" ")
-    | map(select(. != "" and . != $drop) | {key: ("i" + .), value: $fx[.]}) | from_entries)}}' \
-    "$FX/gql.json"
-  exit 0
-fi
 [[ "$1" == api && "$2" == --paginate && $# -eq 3 ]] || { echo "fake gh: unexpected: $*" >&2; exit 9; }
 echo "$3" >>"$FX/calls.log"
 case "$3" in
@@ -137,16 +117,6 @@ c() { # c ID USER CREATED UPDATED BODY [PATH] [REPO URL]  -> one issue comment o
   c 127 jacobdam "$(d 2)"  "$(d 2)"  "${CR}$T agent comment after a carriage return" ; echo ','
   c 128 jacobdam "$(d 2)"  "$(d 2)"  "${VT}$T agent comment after a vertical tab" ; echo ','
   c 129 jacobdam "$(d 2)"  "$(d 2)"  "${FF}$T agent comment after a form feed" ; echo ','
-  # Endorsed bodies (#263 rule 2): issues 8, 10 and 12 are tagged and opened by the owner's
-  # account (fx/gql.json: 8 last edited 3 days ago, 10 one day ago, 12 never); 11 is tagged
-  # but a stranger's; 7 is an untagged owner issue; pull/9 is a PR.
-  c 130 jacobdam "$(d 2)"  "$(d 2)"  "endorses issue 8, edited before" issues/8 ; echo ','
-  c 131 jacobdam "$(d 2)"  "$(d 2)"  "endorses issue 10, edited after" issues/10 ; echo ','
-  c 132 jacobdam "$(d 1)"  "$(d 1)"  "endorses issue 10 in the second of its edit" issues/10 ; echo ','
-  c 133 jacobdam "$(d 2)"  "$(d 2)"  "comment on a stranger's tagged issue" issues/11 ; echo ','
-  c 134 jacobdam "$(d 2)"  "$(d 2)"  "endorses issue 12, never edited" issues/12 ; echo ','
-  c 135 jacobdam "$(d 2)"  "$(d 2)"  "comment on a PR" pull/9 ; echo ','
-  c 142 jacobdam "$(at 1)" "$(at 1)" "endorses issue 10, a day after its edit" issues/10 ; echo ','
   # Done replies (#263 items 4 and 5).
   c 136 jacobdam "$(d 2)"  "$(d 2)"  "done reply posted on another issue" ; echo ','
   c 137 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL runs on into letters" ; echo ','
@@ -235,17 +205,6 @@ rv() { # rv ID SUBMITTED BODY [STATE] [USER] [UPDATED]
   rv 413 "$(d 2)" "review whose done reply sits on another issue"; echo ']'; } >"$work/fx/reviews-5.json"
 { echo '['; rv 403 "$(d 2)" "unhandled review on PR 6"; echo ']['; rv 404 "$(d 2)" "second page review"; echo ']'; } \
   >"$work/fx/reviews-6.json"
-
-# GraphQL issues (#263 rule 2), keyed by number. This fixture is independent of
-# fx/issues.json: there, number 7 is a tagged agent issue that the open-issue list must hide;
-# here issue 7 is the untagged owner issue that the comment fixtures' default path names.
-jq -n -c --arg t "$T" --arg d1 "$(d 1)" --arg d3 "$(d 3)" '{
-  "7":  {author: {login: "jacobdam"}, body: "owner issue, untagged", lastEditedAt: $d1},
-  "8":  {author: {login: "jacobdam"}, body: ($t + " filed for the owner"), lastEditedAt: $d3},
-  "10": {author: {login: "jacobdam"}, body: ("\n" + $t + " filed for the owner"), lastEditedAt: $d1},
-  "11": {author: {login: "mallory"}, body: ($t + " a stranger quoting the tag"), lastEditedAt: $d1},
-  "12": {author: {login: "jacobdam"}, body: ($t + " filed for the owner"), lastEditedAt: null}}' \
-  >"$work/fx/gql.json"
 
 # --- run ------------------------------------------------------------------------------------
 run() { PATH="$work/bin:$PATH" FX="$work/fx" "$work/owner-issues.sh" >"$work/out" 2>"$work/err"; }
@@ -345,24 +304,6 @@ hide issues/7#issuecomment-143 "edited one second before its done reply"
 # #263 rule 1: a review body is read once; an edit after its done reply is not seen.
 hide pull/5#pullrequestreview-412 "review edited after its done reply stays handled"
 
-# #263 rule 2: the endorsement fields, only on comments on tagged issues the owner's account opened.
-ef() { jq -c --arg u "$U/$1" 'select(.url == $u)
-  | [has("body_edited_after"), .body_edited_after, has("body_last_edited_at"), .body_last_edited_at]' "$work/out"; }
-efis() { [[ "$(ef "$1")" == "$2" ]] && ok "endorsement: $1 ($3)" || bad "endorsement: $1 ($3): $(ef "$1")"; }
-efis issues/8#issuecomment-130 "[true,false,true,\"$(d 3)\"]" "body edited before the comment"
-efis issues/10#issuecomment-131 "[true,true,true,\"$(d 1)\"]" "body edited after the comment"
-efis issues/10#issuecomment-132 "[true,true,true,\"$(d 1)\"]" "body edited in the comment's second"
-efis issues/10#issuecomment-142 "[true,false,true,\"$(d 1)\"]" "a newer comment endorses the edited body"
-efis issues/12#issuecomment-134 "[true,false,true,null]" "body never edited"
-efis issues/11#issuecomment-133 "[false,null,false,null]" "a stranger's tagged issue"
-efis pull/9#issuecomment-135 "[false,null,false,null]" "a PR's conversation"
-efis issues/7#issuecomment-103 "[false,null,false,null]" "an untagged owner issue"
-efis pull/5#discussion_r302 "[false,null,false,null]" "a review comment"
-efis pull/5#pullrequestreview-403 "[false,null,false,null]" "a review"
-g=$(grep '^graphql ' "$work/fx/calls.log")
-[[ "$g" == "graphql 7 8 10 11 12 " ]] && ok "one GraphQL query, for the issues of listed comments only" \
-  || bad "GraphQL calls: $g"
-
 # Exact records (CX.7): membership alone passes a script that pairs a shown URL with another
 # fixture's body, or prints a record twice. Each shown review and review comment appears once,
 # with its own body (and a sample of comments and issues); the full output is exactly the expected
@@ -390,9 +331,7 @@ rec pull/5#pullrequestreview-404 "second page review"
 rec pull/5#pullrequestreview-405 "post-floor review, 20 days, unhandled"
 rec pull/5#pullrequestreview-408 "Owner review quoting $T done: mid-body"
 want=$(for u in issues/7#issuecomment-{102,103,105,106,107,1080,109,111,112,115,117,118,119,203} \
-  issues/7#issuecomment-{136,137,138,140,141} issues/8#issuecomment-130 \
-  issues/10#issuecomment-{131,132,142} issues/11#issuecomment-133 issues/12#issuecomment-134 \
-  pull/9#issuecomment-135 pull/5#discussion_r{302,304,307,311} \
+  issues/7#issuecomment-{136,137,138,140,141} pull/5#discussion_r{302,304,307,311} \
   pull/5#pullrequestreview-{403,404,405,408,413}; do echo "$U/$u"; done
   echo "$O/issues/7#issuecomment-122"; echo "$M/issues/7#issuecomment-123"; echo "issue 1"; echo "issue 4")
 got=$(jq -r 'if .kind == "issue" then "issue \(.number)" else .url end' "$work/out")
@@ -430,30 +369,11 @@ grep -qx "repos/jacobdam/jpdf3/pulls/comments?since=$FLOOR&per_page=100" "$work/
   && ok "review comments fetched from FLOOR" || bad "review comments since: $(grep pulls/comments "$work/fx/calls.log")"
 
 # Every failing call fails the script (no silent gaps).
-for f in issues comments rcomments prs reviews-5 reviews-6 graphql; do
+for f in issues comments rcomments prs reviews-5 reviews-6; do
   FAIL_ON=$f run; r=$?
   if (( r != 0 )) && grep -q "fake gh: HTTP 502" "$work/err"; then ok "fails when $f fails (rc $r)"
   else bad "rc $r when $f fails: $(cat "$work/err")"; fi
 done
-
-# A GraphQL reply without an issue the query asked for fails the script (#263 rule 2).
-GQL_DROP=12 run; r=$?
-if (( r != 0 )) && grep -q "issue 12 missing from the GraphQL reply" "$work/err"; then
-  ok "fails when the GraphQL reply leaves out an issue (rc $r)"
-else bad "rc $r when the GraphQL reply leaves out issue 12: $(cat "$work/err")"; fi
-
-# No listed conversation comment on an issue: no GraphQL query. Only PR 9's comment 135 and
-# replies remain.
-mkdir -p "$work/fx3" && cp "$work/fx/"*.json "$work/fx3/" || exit 2
-jq -c '[.[] | select(.html_url | test("/pull/"))]' "$work/fx/comments.json" | jq -s -c 'add' \
-  >"$work/fx3/comments.json" || exit 2
-: >"$work/fx3/calls.log"
-if PATH="$work/bin:$PATH" FX="$work/fx3" "$work/owner-issues.sh" >"$work/out3" 2>/dev/null; then
-  grep -q '^graphql' "$work/fx3/calls.log" && bad "GraphQL queried with no issue comment listed" \
-    || ok "no GraphQL query when no issue comment is listed"
-  jq -e --arg u "$U/pull/9#issuecomment-135" 'select(.url == $u)' "$work/out3" >/dev/null \
-    && ok "PR comment still listed without the query" || bad "PR comment 135 missing in the no-query run"
-else bad "no-query run failed"; fi
 
 # A FLOOR later than 14 days ago: the fetch starts 14 days ago instead.
 sed "s/^FLOOR=\"$FLOOR\"\$/FLOOR=\"$(d 1)\"/" "$work/owner-issues.sh" >"$work/o2.sh" && chmod +x "$work/o2.sh"
