@@ -38,6 +38,11 @@ After validation every command except `info` exits **3** (not implemented) witho
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
+- when that chain read is malformed (no `startxref`, an offset that holds no section, a section
+  that fails to parse, a `/Prev` loop, overlapping sections), the cross-reference rebuilt by one
+  scan of the file (specs/core/rebuild.md, ADR 0021): a file it repairs exits 0 with the
+  rebuilt view's page count; one it can't (no root found) fails with the chain read's error,
+  as before #577;
 - an unencrypted document: the trailers of the `/Prev` chain are checked newest first, each
   once its section has parsed and passed the overlap check, and the newest one with an
   `/Encrypt` key decides (#861, the owner's ruling on #842, option 1;
@@ -125,7 +130,8 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   /XRef … >>` at that offset, a cross-reference stream (§7.5.8), is `not implemented:
   cross-reference streams` (exit 3). Anything else there (an integer that starts no object,
   another object, bytes that fail to lex or parse at or after that offset, other bytes) is
-  malformed: `expected 'xref'` at that offset (exit 2). A limit hit while reading that object
+  malformed: `expected 'xref'` at that offset, which starts the rebuild (above; exit 2 with
+  that error when the rebuild finds no root). A limit hit while reading that object
   (nesting depth, string bytes, the lexing budget) is reported as that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
   one entry has the direct value `null`. Keys are unique in a well-formed dictionary
@@ -199,7 +205,7 @@ Not applicable (read-only).
 | FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
 | FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
-| malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
+| malformed file (no `startxref`, bad xref, … that the rebuild can't repair; object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
 | `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |
