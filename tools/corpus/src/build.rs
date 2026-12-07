@@ -304,4 +304,57 @@ mod tests {
             "build: the manifest is 33554433 bytes, more than 33554432"
         );
     }
+
+    /// A manifest of `rows` rows, each `blob<TAB>1<TAB>url` line `line` bytes long (the last
+    /// one `last` bytes), with no comments.
+    fn rows_of(rows: usize, line: usize, last: usize) -> crate::manifest::Manifest {
+        let entry = |i: usize, len: usize| {
+            let host = "https://raw.githubusercontent.com/";
+            // blob, tab, size, tab, host, ten digits, newline
+            let fixed = host.len().checked_add(54).unwrap();
+            let pad = "a".repeat(len.checked_sub(fixed).unwrap());
+            crate::manifest::Entry {
+                blob: format!("{i:040x}"),
+                size: 1,
+                url: format!("{host}{i:010}{pad}"),
+                member: None,
+            }
+        };
+        let entries = (0..rows)
+            .map(|i| {
+                entry(
+                    i,
+                    if i.checked_add(1) == Some(rows) {
+                        last
+                    } else {
+                        line
+                    },
+                )
+            })
+            .collect();
+        crate::manifest::Manifest {
+            comments: Vec::new(),
+            entries,
+        }
+    }
+
+    #[test]
+    fn render_refuses_what_the_reader_refuses() {
+        // Rows: 200 000 rendered, 200 001 refused.
+        let text = render(&rows_of(200_000, 100, 100)).unwrap();
+        assert_eq!(text.len(), 200_000 * 100);
+        let e = render(&rows_of(200_001, 100, 100)).unwrap_err().to_string();
+        assert_eq!(e, "build: 200001 rows, more than a manifest holds (200000)");
+        // Bytes: 16 384 lines of 2 048 bytes are exactly 32 MiB, rendered; one byte more is
+        // refused.
+        let text = render(&rows_of(16_384, 2048, 2048)).unwrap();
+        assert_eq!(text.len(), 32 << 20);
+        let e = render(&rows_of(16_384, 2048, 2049))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            e,
+            "build: the manifest is 33554433 bytes, more than 33554432"
+        );
+    }
 }

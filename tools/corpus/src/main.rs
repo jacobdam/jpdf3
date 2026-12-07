@@ -83,8 +83,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 /// Writes each `(out, text)` to a new `.tmp` file next to `out` (`create_new`, a name holding
 /// the process id, so a file or symlink planted there is never written through), and only
-/// when every one is written renames them all: a failure while staging leaves every output as
-/// it was and removes the staged files.
+/// when every one is written renames them all, in order: a failure while staging leaves every
+/// output as it was, and any failure removes the staged files not yet renamed.
 fn publish(outputs: &[(&Path, &str)]) -> Result<(), Error> {
     use std::io::Write;
     let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
@@ -119,11 +119,14 @@ fn publish(outputs: &[(&Path, &str)]) -> Result<(), Error> {
             return Err(io(e));
         }
     }
-    for (tmp, out) in &staged {
-        std::fs::rename(tmp, out).map_err(|source| Error::Io {
-            path: out.display().to_string(),
-            source,
-        })?;
+    for (i, (tmp, out)) in staged.iter().enumerate() {
+        if let Err(source) = std::fs::rename(tmp, out) {
+            unstage(staged.get(i..).unwrap_or_default());
+            return Err(Error::Io {
+                path: out.display().to_string(),
+                source,
+            });
+        }
     }
     Ok(())
 }
@@ -155,9 +158,11 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     let text = build::render(&m)?;
     let pins_text = archive::write_pins(&read);
     let manifest_path = a.tier.manifest();
+    // The manifest is renamed first: if the pins' rename then fails, the old pins no longer
+    // match what the manifest was built from, and the next build stops on them.
     let mut outputs = vec![(manifest_path.as_path(), text.as_str())];
     if a.repin {
-        outputs.insert(0, (pins_path.as_path(), pins_text.as_str()));
+        outputs.push((pins_path.as_path(), pins_text.as_str()));
     }
     publish(&outputs)?;
     let bytes: u64 = m
@@ -258,6 +263,17 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left.len(), 3, "{left:?}");
+        // The second rename fails (its target is a directory): the first output is renamed,
+        // the second's staged file removed.
+        std::fs::remove_file(&planted).unwrap();
+        let c = d.join("dir.tsv");
+        std::fs::create_dir(&c).unwrap();
+        std::fs::write(c.join("x"), "x").unwrap();
+        assert!(publish(&[(&a, "pins 2"), (&c, "manifest 2")]).is_err());
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "pins 2");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+        std::fs::remove_dir_all(&c).unwrap();
+        std::fs::write(&planted, "planted").unwrap();
         // Free: both are written.
         std::fs::remove_file(&planted).unwrap();
         publish(&[(&a, "new pins"), (&b, "new manifest")]).unwrap();

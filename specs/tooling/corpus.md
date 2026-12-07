@@ -266,7 +266,9 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      rendered and checked against the reader's caps (200 000 rows, 32 MiB) before the pins
      file or the manifest is written; each is written to a new `<name>.<pid>.tmp` file
      (`create_new`, so nothing planted there is written through), and only once both are
-     written are they renamed (a failure while writing either leaves both files as they were).
+     written are they renamed, the manifest first (a failure while writing either leaves both
+     files as they were; a failed rename leaves no staged file, and if only the pins' rename
+     fails the next build stops on the old pins).
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
@@ -462,8 +464,10 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   sampled archive, each archive row's member is one its set samples (form and modulus), and
   the header names every source and set with its `every=`, `of=`, `modulus=` and the
   `sampled=` and `too_large=` counts of the 2026-12-07 build;
-- `publish`: a taken staging name for the manifest leaves both files as they were and removes
-  the pins' staged file;
+- `publish`: a taken staging name for the second output leaves both files as they were and
+  removes the first's staged file; a failed second rename leaves the first renamed and no staged
+  file; `render` itself refuses 200 001 rows and 32 MiB + 1 bytes and renders 200 000 rows and
+  exactly 32 MiB;
 - the committed `archive-pins.tsv` parses and pins exactly the sampled archives;
 - the committed `regress.tsv`: header source lines in `REGRESS` order, then
   `REGRESS_ARCHIVES` order, their `files=` counts equal the rows per source and sum to the total;
