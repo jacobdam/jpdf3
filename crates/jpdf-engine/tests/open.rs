@@ -79,10 +79,7 @@ fn prev_loop_starts_the_rebuild() {
     // /Prev back at the same section.
     let (_, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let (looped, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), &format!("/Prev {xref_at}"));
-    assert_eq!(
-        open_cause(&looped),
-        Ok((1, Some(RebuildCause::PrevLoop)))
-    );
+    assert_eq!(open_cause(&looped), Ok((1, Some(RebuildCause::PrevLoop))));
 }
 
 #[test]

@@ -1,0 +1,383 @@
+//! The rebuild started by the chain read (ADR 0021 points 2 to 4). Spec: specs/core/rebuild.md.
+//!
+//! Each fixture's page count is what qpdf 12.4.2 (`qpdf --show-npages`), mutool 1.28.6
+//! (`mutool info`, Pages) and pdfinfo 26.11.0 (poppler, Pages) give for it, run on 2026-12-07
+//! as external programs (CONSTITUTION 16) on the bytes `JPDF_REBUILD_DUMP=<dir>` writes; the
+//! comment on each row says where an engine differs.
+
+use std::fmt::Write as _;
+
+use jpdf_engine::{Document, EngineError, Limits, RebuildCause, Recovery, Tolerance, Tolerances};
+
+const HEADER: &str = "%PDF-1.7\n";
+
+/// `n 0 obj body endobj`.
+fn obj(n: u32, body: &str) -> String {
+    format!("{n} 0 obj\n{body}\nendobj\n")
+}
+
+/// Object `n`: a page tree node with `kids` (numbers of page objects) and a correct `/Count`.
+fn pages(n: u32, kids: &[u32]) -> String {
+    let mut list = String::new();
+    for k in kids {
+        let _ = write!(list, "{k} 0 R ");
+    }
+    obj(
+        n,
+        &format!("<< /Type /Pages /Kids [{list}] /Count {} >>", kids.len()),
+    )
+}
+
+fn page(n: u32, parent: u32) -> String {
+    obj(n, &format!("<< /Type /Page /Parent {parent} 0 R >>"))
+}
+
+/// Catalog 1, page tree 2 with `count` pages numbered from 3.
+fn body(count: u32) -> String {
+    let kids: Vec<u32> = (3..count.saturating_add(3)).collect();
+    let mut out = obj(1, "<< /Type /Catalog /Pages 2 0 R >>") + &pages(2, &kids);
+    for k in kids {
+        out += &page(k, 2);
+    }
+    out
+}
+
+/// Appended to a fixture with no `startxref`: qpdf drops an object that ends the file.
+const EOF: &str = "%%EOF\n";
+
+/// The page count and the whole report, or the error, for `text`, with [`EOF`] appended when
+/// it has no `startxref`; writes those bytes to `$JPDF_REBUILD_DUMP/<name>.pdf` when that is
+/// set, for the engine runs above.
+fn open_as(name: &str, text: &str, limits: &Limits) -> Result<(usize, Recovery), EngineError> {
+    let mut bytes = text.as_bytes().to_vec();
+    if !text.contains("startxref") {
+        bytes.extend(EOF.as_bytes());
+    }
+    if let Some(dir) = std::env::var_os("JPDF_REBUILD_DUMP") {
+        let path = std::path::Path::new(&dir).join(format!("{name}.pdf"));
+        std::fs::write(path, &bytes).ok();
+    }
+    Document::open(&bytes, limits).map(|d| (d.page_count(), d.recovery()))
+}
+
+/// The chain read's error for `text` with no `startxref` (`open_as` appends [`EOF`]).
+fn no_startxref(text: &str) -> Result<(usize, Recovery), EngineError> {
+    malformed("startxref not found", text.len().saturating_add(EOF.len()))
+}
+
+fn open(name: &str, text: &str) -> Result<(usize, Recovery), EngineError> {
+    open_as(name, text, &Limits::default())
+}
+
+fn rebuilt(pages: usize, cause: RebuildCause) -> Result<(usize, Recovery), EngineError> {
+    Ok((pages, Recovery::new(Some(cause), Tolerances::NONE)))
+}
+
+fn malformed(what: &'static str, offset: usize) -> Result<(usize, Recovery), EngineError> {
+    Err(EngineError::Malformed {
+        what,
+        offset: Some(offset),
+    })
+}
+
+/// A classic table for objects 0 to `n` at `offsets`, its trailer and `startxref`.
+fn xref(offsets: &[usize], trailer: &str, at: usize) -> String {
+    let mut out = format!(
+        "xref\n0 {}\n0000000000 65535 f\r\n",
+        offsets.len().saturating_add(1)
+    );
+    for o in offsets {
+        let _ = write!(out, "{o:010} 00000 n\r\n");
+    }
+    out + &format!("trailer\n<< {trailer} >>\nstartxref\n{at}\n%%EOF\n")
+}
+
+/// Offsets of each `N 0 obj` in `text`, for objects 1 to `n`.
+fn offsets(text: &str, n: u32) -> Vec<usize> {
+    (1..=n)
+        .map(|k| {
+            text.find(&format!("\n{k} 0 obj"))
+                .map_or(0, |i| i.saturating_add(1))
+        })
+        .collect()
+}
+
+/// One fixture per cause the chain read gives (ADR 0021 point 2), each opened by the rebuild
+/// with the catalog its trailer names. All three engines read 2 pages from each.
+#[test]
+fn each_chain_cause_starts_the_rebuild() {
+    let objects = HEADER.to_owned() + &body(2);
+    let table_at = objects.len();
+    let good = objects.clone() + &xref(&offsets(&objects, 4), "/Size 5 /Root 1 0 R", table_at);
+    assert_eq!(open("intact", &good), Ok((2, Recovery::default())));
+    // No `startxref`: the file ends after the trailer.
+    let cut = good.find("startxref").unwrap_or(0);
+    let cut_file = good.get(..cut).unwrap_or_default();
+    assert_eq!(
+        open("no-startxref", cut_file),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+    // `startxref` past the end, and at the catalog's header.
+    let past = good.replace(&format!("startxref\n{table_at}\n"), "startxref\n99999\n");
+    assert_eq!(
+        open("startxref-past-end", &past),
+        rebuilt(2, RebuildCause::NoSectionAtOffset)
+    );
+    // A section that fails to parse: an entry with a bad keyword.
+    let bad = good.replacen(" 00000 n\r\n", " 00000 x\r\n", 1);
+    assert_eq!(
+        open("bad-entry", &bad),
+        rebuilt(2, RebuildCause::BadSection)
+    );
+    // A `/Prev` loop: the section names itself.
+    let looped = good.replace(
+        "/Size 5 /Root 1 0 R",
+        &format!("/Size 5 /Root 1 0 R /Prev {table_at}"),
+    );
+    assert_eq!(
+        open("prev-loop", &looped),
+        rebuilt(2, RebuildCause::PrevLoop)
+    );
+    // Overlapping sections: the older section's trailer holds a string that encloses the
+    // newer section, which `/Prev` reaches first. The older table lists every object and both
+    // trailers name the catalog; the engines don't take overlap as damage and read the chain.
+    let old_at = objects.len();
+    let full = xref(&offsets(&objects, 4), "", 0);
+    let table = full
+        .get(..full.find("trailer").unwrap_or(0))
+        .unwrap_or_default();
+    let mut overlap = objects.clone() + table + "trailer\n<< /Size 5 /Root 1 0 R /X (\n";
+    let new_at = overlap.len();
+    overlap += &format!(
+        "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 5 /Root 1 0 R /Prev {old_at} >>\n) >>\nstartxref\n{new_at}\n%%EOF\n"
+    );
+    assert_eq!(
+        open("sections-overlap", &overlap),
+        rebuilt(2, RebuildCause::SectionsOverlap)
+    );
+}
+
+/// ADR 0021 rows 1 and 2: no table and no trailer, `/Pages` defined twice: the last definition
+/// wins, with the catalog found as the `/Type /Catalog` object (row 9). qpdf and mutool read 2
+/// then 1 page; pdfinfo fails on both (no trailer).
+#[test]
+fn the_last_definition_of_a_number_wins() {
+    let mut later = HEADER.to_owned() + &obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    later += &pages(2, &[3]);
+    later += &page(3, 2);
+    later += &page(4, 2);
+    later += &pages(2, &[3, 4]);
+    assert_eq!(
+        open("later-pages-2-kids", &later),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+    let mut earlier = HEADER.to_owned() + &obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    earlier += &pages(2, &[3, 4]);
+    earlier += &page(3, 2);
+    earlier += &page(4, 2);
+    earlier += &pages(2, &[3]);
+    assert_eq!(
+        open("earlier-pages-2-kids", &earlier),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+}
+
+/// The root (ADR 0021 point 4): the newest trailer whose `/Root` is a catalog or has `/Pages`
+/// (row 8), else the last `/Type /Catalog` object, else the last untyped dictionary with
+/// `/Pages`; a trailer `/Root` that is neither is passed over.
+#[test]
+fn the_root_comes_from_the_newest_usable_trailer() {
+    // Two catalogs, 1 (one page) and 5 (two pages); the trailers name 1, then 5.
+    let mut two = HEADER.to_owned() + &body(1);
+    two += "trailer\n<< /Size 4 /Root 1 0 R >>\n";
+    two += &obj(5, "<< /Type /Catalog /Pages 6 0 R >>");
+    two += &pages(6, &[7, 8]);
+    two += &page(7, 6);
+    two += &page(8, 6);
+    // Row 8: all three engines read 2.
+    let newer = two.clone() + "trailer\n<< /Size 9 /Root 5 0 R >>\n";
+    assert_eq!(
+        open("newest-trailer", &newer),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+    // The newest trailer names a page, not a root: the older trailer's catalog 1 is used (ADR
+    // 0021 point 4). The engines take the newest trailer's `/Root` only: qpdf and pdfinfo
+    // fail, mutool reads 0 pages.
+    let unusable = two.clone() + "trailer\n<< /Size 9 /Root 7 0 R >>\n";
+    assert_eq!(
+        open("newest-root-is-a-page", &unusable),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    // No trailer: the last `/Type /Catalog` object, 5. qpdf and mutool read 2.
+    assert_eq!(
+        open(
+            "last-catalog",
+            &two.replace("trailer\n<< /Size 4 /Root 1 0 R >>\n", "")
+        ),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+}
+
+/// The third fallback: no trailer and no `/Type /Catalog` object, the last dictionary with a
+/// `/Pages` entry and no `/Type`. Near miss: with any `/Type` it is not a root, and the error
+/// that started the rebuild is returned. The engines don't take it: qpdf and pdfinfo fail on
+/// both, mutool reads 0 pages; ADR 0021 point 4 adds this fallback.
+#[test]
+fn an_untyped_dictionary_with_pages_is_the_last_fallback() {
+    let mut untyped = HEADER.to_owned() + &obj(1, "<< /Pages 2 0 R >>");
+    untyped += &pages(2, &[3]);
+    untyped += &page(3, 2);
+    // jpdf-cos reads the untyped catalog as a tolerance of its own.
+    assert_eq!(
+        open("untyped-catalog", &untyped),
+        Ok((
+            1,
+            Recovery::new(
+                Some(RebuildCause::NoStartxref),
+                Tolerances::of(&[Tolerance::CatalogType])
+            )
+        ))
+    );
+    let typed = untyped.replace("<< /Pages 2 0 R >>", "<< /Type /Other /Pages 2 0 R >>");
+    assert_eq!(open("other-type-catalog", &typed), no_startxref(&typed));
+}
+
+/// A file with no root anywhere can't be repaired: the chain read's error is returned, as
+/// before #577. qpdf and pdfinfo fail on both, mutool reads 0 pages.
+#[test]
+fn a_file_with_no_root_returns_the_chain_error() {
+    let text = HEADER.to_owned() + &pages(2, &[3]) + &page(3, 2);
+    assert_eq!(open("no-root", &text), no_startxref(&text));
+    // A trailer whose `/Root` resolves to nothing in the table.
+    let dangling = text.clone() + "trailer\n<< /Root 9 0 R >>\n";
+    assert_eq!(open("dangling-root", &dangling), no_startxref(&dangling));
+}
+
+/// A header inside an object that parsed (a string, stream data) is not a definition; a header
+/// whose object fails to parse is, and replaces an earlier one of its number (ADR 0021 point 4;
+/// specs/core/rebuild.md items 3 and 4).
+#[test]
+fn only_parsed_objects_are_definitions() {
+    let catalog = obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    // The string holds a later `2 0 obj` with two kids: not found. qpdf and mutool: 1;
+    // pdfinfo fails (no trailer).
+    let in_string = HEADER.to_owned()
+        + &catalog
+        + &pages(2, &[3])
+        + &page(3, 2)
+        + &obj(
+            5,
+            "(2 0 obj << /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>)",
+        );
+    assert_eq!(
+        open("header-in-string", &in_string),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    // The same in stream data, with an indirect `/Length` the scan can't read: the data runs
+    // to `endstream`. qpdf and mutool: 1.
+    let in_stream = HEADER.to_owned()
+        + &catalog
+        + &pages(2, &[3])
+        + &page(3, 2)
+        + "5 0 obj\n<< /Length 6 0 R >>\nstream\n2 0 obj << /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>\nendstream\nendobj\n";
+    assert_eq!(
+        open("header-in-stream", &in_stream),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    // A later `2 0 obj` that fails to parse (a keyword as a dictionary value) is the
+    // definition of 2, so the page tree is malformed. All three engines fail on it.
+    let failed =
+        HEADER.to_owned() + &catalog + &pages(2, &[3]) + &page(3, 2) + "2 0 obj\n<< /Kids endobj\n";
+    assert_eq!(
+        open("failed-later-definition", &failed),
+        malformed("unexpected keyword", failed.rfind(" endobj").unwrap_or(0))
+    );
+}
+
+/// After an object that fails to parse, the scan resumes where the parse stopped: a header
+/// whose `obj` is the failing token is found (specs/core/rebuild.md item 3). mutool reads 1;
+/// qpdf and pdfinfo fail.
+#[test]
+fn a_header_right_after_a_failed_object_is_found() {
+    let text = HEADER.to_owned()
+        + "9 0 obj\n[ 1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        + &pages(2, &[3])
+        + &page(3, 2);
+    assert_eq!(
+        open("after-failed-array", &text),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+}
+
+/// ADR 0021 point 3: until #568's design, a rebuilt document with `/Encrypt` in any trailer the
+/// scan finds, or in a cross-reference stream's dictionary, is unsupported, null values aside.
+/// A refusal on the safe side: qpdf and mutool read all four files as unencrypted, 1 page
+/// (pdfinfo: 1 for the two without a stream, fails on the other two).
+#[test]
+fn the_scan_refuses_encrypt() {
+    let text = HEADER.to_owned() + &body(1);
+    let enc = Err(EngineError::Unsupported("encrypted documents"));
+    let older = text.clone()
+        + "trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n"
+        + "trailer\n<< /Root 1 0 R >>\n";
+    assert_eq!(open("encrypt-older-trailer", &older), enc);
+    let xref_stream =
+        text.clone() + "8 0 obj\n<< /Type /XRef /Encrypt 9 0 R /Length 0 >>\nstream\n\nendstream\n";
+    assert_eq!(open("encrypt-xref-stream", &xref_stream), enc);
+    // Near misses: a null value is no entry (§7.3.7), and a stream that is not `/Type /XRef`
+    // is not a trailer.
+    let null = text.clone() + "trailer\n<< /Root 1 0 R /Encrypt null >>\n";
+    assert_eq!(
+        open("encrypt-null", &null),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    let other = text + "8 0 obj\n<< /Type /X /Encrypt 9 0 R /Length 0 >>\nstream\n\nendstream\n";
+    assert_eq!(
+        open("encrypt-other-stream", &other),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+}
+
+/// The bounds (ADR 0021 point 4): every definition recorded counts against
+/// `max_xref_entries`, and the `/Root` of at most `max_xref_sections` trailers is kept, the
+/// oldest dropped first. qpdf and mutool read the first file as 1 page; on the second, which
+/// takes ADR 0021's fallback across trailers, qpdf and pdfinfo fail and mutool reads 0.
+#[test]
+fn the_scan_keeps_to_the_limits() {
+    let text = HEADER.to_owned() + &body(1);
+    let with = |entries, sections| Limits {
+        max_xref_entries: entries,
+        max_xref_sections: sections,
+        ..Limits::default()
+    };
+    // Three definitions; a fourth, of number 1 again, still counts.
+    let again = text.clone() + &obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    assert_eq!(
+        open_as("entries-at-limit", &again, &with(4, 8)),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    assert_eq!(
+        open_as("entries-past-limit", &again, &with(3, 8)),
+        Err(EngineError::LimitExceeded("cross-reference entries"))
+    );
+    // The oldest trailer names a root that is not a catalog (`/Pages` and another `/Type`,
+    // which no fallback takes); two newer ones name nothing usable.
+    let mut ring = HEADER.to_owned() + &obj(1, "<< /Type /Other /Pages 2 0 R >>");
+    ring += &pages(2, &[3]);
+    ring += &page(3, 2);
+    ring += "trailer\n<< /Root 1 0 R >>\ntrailer\n<< /Root 3 0 R >>\ntrailer\n<< /Root 3 0 R >>\n";
+    assert_eq!(
+        open_as("roots-at-cap", &ring, &with(8, 3)),
+        Ok((
+            1,
+            Recovery::new(
+                Some(RebuildCause::NoStartxref),
+                Tolerances::of(&[Tolerance::CatalogType])
+            )
+        ))
+    );
+    assert_eq!(
+        open_as("roots-past-cap", &ring, &with(8, 2)),
+        no_startxref(&ring)
+    );
+}

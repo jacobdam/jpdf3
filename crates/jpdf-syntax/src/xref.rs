@@ -125,10 +125,11 @@ enum Mode {
 }
 
 impl<'a> XrefDocument<'a> {
-    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`. An
-    /// encrypted document is `Unsupported("encrypted documents")`, as soon as the trailer that
-    /// selects its `/Encrypt` has been read: [`XrefDocument::open`] is the reader that returns
-    /// it.
+    /// Reads `startxref`, then every cross-reference section reachable through `/Prev`; when that
+    /// chain read is `Malformed`, rebuilds the view by one scan of the file instead
+    /// (specs/core/rebuild.md). An encrypted document is `Unsupported("encrypted documents")`,
+    /// as soon as the trailer that selects its `/Encrypt` has been read: [`XrefDocument::open`]
+    /// is the reader that returns it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
         Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
     }

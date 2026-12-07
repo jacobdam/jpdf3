@@ -185,8 +185,10 @@ pub(crate) fn scan(
 }
 
 /// The header and value of the object whose `obj` keyword starts at `at`: `None` when the bytes
-/// before `obj` are not `N G` at or after the floor, or when the value fails to parse
-/// (`Malformed`; the cursor then moves past what was lexed).
+/// before `obj` are not `N G` at or after the floor. A value that fails to parse (`Malformed`)
+/// is still a definition, read as [`Value::Other`], and the cursor moves past what was lexed:
+/// the last header of a number wins even when its object is broken, as qpdf 12.4.2, mutool
+/// 1.28.6 and pdfinfo 26.11.0 read it (they fail on such a file, and so does a resolve of it).
 fn definition(
     data: &[u8],
     limits: &Limits,
@@ -229,7 +231,7 @@ fn definition(
         }
         Err(SyntaxError::Malformed { .. }) => {
             cur.failed(keyword_end, p.lexer.pos());
-            Ok(None)
+            Ok(Some((num, generation, start, Value::Other)))
         }
         Err(e) => Err(e),
     }

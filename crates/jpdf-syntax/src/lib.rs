@@ -20,6 +20,8 @@ mod mem_tests;
 mod object;
 mod recovery;
 mod scan;
+#[cfg(test)]
+mod scan_tests;
 mod stream;
 #[cfg(test)]
 mod stream_tests;

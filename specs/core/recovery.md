@@ -6,14 +6,16 @@ table), §7.5.5 (trailer), §7.5.6 (incremental updates), §7.5.8.4 (hybrid file
 (Table 21), §7.7.2 (catalog), §7.7.3 (page tree)
 Journeys: none (no UI yet; ADR 0021 Requirements on future callers 5 leaves how the apps show a
 repaired document to the first save flow)
-Status: implemented (#587, ADR 0021 task 1); no rebuild yet (#577)
+Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read is
+implemented (#577, specs/core/rebuild.md), the one started by a used entry is #999
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
 
 ## Behavior
 1. **Admission rule** (ADR 0021 point 1). Every deviation from ISO 32000-2 the reader accepts
-   is a **tolerance** listed in the table below, or the **rebuild** (#577). Anything else is
+   is a **tolerance** listed in the table below, or the **rebuild** (specs/core/rebuild.md).
+   Anything else is
    `Malformed`. A tolerance has one reading given the file's own cross-reference data: it never
    chooses between two objects for one reference. Bytes and entries the reader never looks at
    are not tolerances: what follows an object's value (a missing `endobj`), the file header
@@ -24,7 +26,9 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    ignored), an odd final digit of a hexadecimal string (§7.3.4.3), white space and comments
    between tokens (§7.2.3, §7.2.4).
 2. **The report.** `jpdf_syntax::Recovery` holds the rebuild's cause (`RebuildCause`, the causes
-   of ADR 0021 point 2; always `None` until #577) and a `Tolerances` set: one bit per kind of
+   of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference,
+   specs/core/rebuild.md, and then the tolerances the chain read and the scan noted are dropped
+   with the chain's view) and a `Tolerances` set: one bit per kind of
    the exhaustive enum `Tolerance` (15 kinds, `Tolerance::ALL`), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
