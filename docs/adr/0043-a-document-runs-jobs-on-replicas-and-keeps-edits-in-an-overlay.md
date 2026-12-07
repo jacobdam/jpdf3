@@ -136,9 +136,9 @@ what an output item names about its input**.
      point 7) is never cached. A new value evicts the least recently used values until it
      fits. Eviction never takes a newer value before an older one, and a hit touches the
      values the miss would have, so a value the job used earlier is evicted only by values
-     the job used since. Whether a job hits or re-parses therefore depends on the job's own calls. Values
-     from earlier jobs are older and go first. This replaces specs/core/resolve-cache.md's
-     admit-until-full rule.
+     the job used since. Whether a job hits or re-parses therefore depends on the job's own
+     calls. Values from earlier jobs are older and go first. This replaces
+     specs/core/resolve-cache.md's admit-until-full rule.
    - **Overlap is checked within a job.** A parsed or replayed span is checked against the
      spans of the cross-reference sections and trailers `open` read (fixed when `open` ends,
      the same on every replica) and the spans the job itself has parsed or replayed. Objects
