@@ -133,10 +133,10 @@ what an output item names about its input**.
      cost doesn't fit beside the document's non-evictable charges (`XrefDocument::retain`: the
      encrypted open's dictionary, `/ID` and exempt set; the rebuild scan's state and record
      from the scan's start until `open`'s job ends, so a rerun never restarts it, ADR 0042
-     point 7) is never cached. A new value evicts the least recently used values until it fits. Eviction
-     never takes a newer value before an older one, and a hit touches the values the miss
-     would have, so a value the job used earlier is evicted only by values the job used
-     since. Whether a job hits or re-parses therefore depends on the job's own calls. Values
+     point 7) is never cached. A new value evicts the least recently used values until it
+     fits. Eviction never takes a newer value before an older one, and a hit touches the
+     values the miss would have, so a value the job used earlier is evicted only by values
+     the job used since. Whether a job hits or re-parses therefore depends on the job's own calls. Values
      from earlier jobs are older and go first. This replaces specs/core/resolve-cache.md's
      admit-until-full rule.
    - **Overlap is checked within a job.** A parsed or replayed span is checked against the
