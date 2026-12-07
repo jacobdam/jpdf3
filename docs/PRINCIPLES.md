@@ -378,16 +378,17 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   7 and 8 the overlay and the reopen harness, task 5 the provenance check; reviewer vigilance
   for what they don't see.
 - **Reviewers check:** a new cache keeps a production record per value (each per-job charge,
-  the tolerance kinds, the spans and the values its production read), every read goes
+  the tolerance kinds, the spans, the values and overlay entries its production read), and an
+  overlay change evicts every cached value whose record names what it changed; every read goes
   through the one cache path, a hit replays the record and its unstamped dependencies on the
   value's first use in a run, stamps name engine run numbers, never a host id, and eviction
-  is in recency order; no count that a job charges is kept on the document, and a rerun
-  starts the job's counts at zero (where P27's per-run charge line differs, ADR 0043 point 4
-  governs); a host with no user runs each command as one job; no code reads a clock to
-  decide a result, and each new input loop's checkpoint checks the cancel signal; no engine
-  type gains a `Sync` requirement or shared mutable state between replicas; no code writes
-  the base after `open`, and every edit path goes through `commit`; a save writes no byte
-  before the last save's end; a new display item kind takes a provenance.
+  takes only ended jobs' values, in recency order; no count that a job charges is kept on the
+  document, and a rerun starts the job's counts at zero (where P27's per-run charge line
+  differs, ADR 0043 point 4 governs); a host with no user runs each command as one job; no code
+  reads a clock to decide a result, and each new input loop's checkpoint checks the cancel
+  signal; no engine type gains a `Sync` requirement or shared mutable state between replicas;
+  no code writes the base after `open`, and every edit path goes through `commit`; a save
+  writes no byte before the last save's end; a new display item kind takes a provenance.
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
   `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
   `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
