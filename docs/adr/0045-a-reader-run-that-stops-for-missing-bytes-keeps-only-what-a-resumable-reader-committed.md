@@ -77,39 +77,56 @@ and **where a rerun may resume**.
    operation. A document has one operation in progress at a time: `begin` with another `op`
    while one is in progress cancels it first (point 5), so the host finishes or cancels one
    operation before it begins another (Requirements on future callers point 3).
+   `XrefDocument` holds the `FileBytes` and the current view of the file: the cross-reference
+   entries and trailer `open` read, or, once `open` decides to rebuild, the rebuilt ones (ADR
+   0021 points 2 and 5, P11).
 4. **A run that ends in `NeedData` leaves the document as it was at its last commit point.**
    All state a run can write lives in one value, `DocState`, which `XrefDocument` owns: every
    cache (objects, object-stream tables, cross-reference sections), the spans, `retained`, the
    lexing budget's `used`, `objects` and `noted`, `Recovery`, the rebuild decision and every
-   resumable reader's continuation (point 6). Every other field of `XrefDocument` is set at open
-   and never written again, except the chunk store. When a run ends in `NeedData`, `DocState`
+   resumable reader's continuation (point 6). Every other field of `XrefDocument` is set when
+   its view is built and never written again, except the chunk store's chunks, pins and recency
+   (point 8), which no restore touches. When a run ends in `NeedData`, `DocState`
    is put back to what it was at the operation's last commit point: the operation's `begin`, or
    the last commit point a resumable reader made in it (point 6). Nothing else is kept; the chunk
    store alone keeps what was supplied. So a rerun repeats exactly the work since that point and
    charges it once, whatever kind of state the work wrote: this rule has no list of kinds.
    The engine restores `DocState` from an undo log of the writes made since the last commit
-   point (an insert is undone by removing its key, a counter by its old value), charged through
-   `jpdf-mem`; the log is emptied at each commit point and at `end`. A run that ends otherwise
+   point, charged through `jpdf-mem` and emptied at each commit point, at `end` and at
+   `cancel`. It holds every counter's value at the commit point, once (a counter written per
+   byte or token adds nothing to it), and one key per insert into or removal from a map of
+   `DocState` (an insert is undone by removing its key, a removal by putting the value back).
+   The maps it can name are bounded by limits the document already has: cached objects and
+   object-stream tables by `max_retained_bytes_per_document`, sections by `max_xref_sections`,
+   entries and spans by `max_xref_entries`, the walk's nodes by `max_pages`. Task 10 adds that
+   term to P8's derivation. A run that ends otherwise
    (a value or another error) keeps its writes, as today: `LexBudget::restore`'s rule for a
    failed resolve is unchanged.
-5. **A cancelled operation leaves nothing.** `cancel` puts `DocState` back to what it was at the
-   operation's `begin`, its commit points included, so an operation counts only once it ends.
-   For this the undo log keeps every write since `begin` until `end` or `cancel`, and a commit
-   point only marks where a rerun resumes (point 6). So an interrupted operation is as if it had
-   never begun, and a host that interleaves operations gets the results of the operations it
+5. **A cancelled operation is a run that is never rerun.** `cancel` puts `DocState` back to
+   its last commit point, as a run ending in `NeedData` does, and ends the operation. Only
+   `open` has commit points (point 6), and a cancelled `open` leaves no document: the host
+   drops it. Every other operation goes back to its `begin`, so it is as if it had never
+   begun, and a host that interleaves operations gets the results of the operations it
    finished, in the order it finished them.
 6. **Only a resumable reader has commit points, and a rerun resumes at the last one.** A
    resumable reader keeps its continuation in `DocState` and continues from it after a supply,
    instead of starting over. There are two:
    - **The rebuild scan** (ADR 0040), which reads the whole file forward: a commit point at the
-     decision to rebuild (with every charge the operation made up to it, so the failed chain
-     read stays charged once) and after each value the scan finishes, at the position where
-     ADR 0040 resumes.
+     decision to rebuild and after each value the scan finishes, at the position where ADR 0040
+     resumes. The decision builds the new view as ADR 0021 points 2 and 5 say: it drops the old
+     view and every cache, span and walk continuation of it, keeps the counters with every
+     charge the operation made up to it (P11's one lexing budget, carried over, so the failed
+     chain read stays charged once) and the noted tolerances, and starts the scan; the old
+     view's caches are never read again. After the scan, `open` reads the catalog and walks
+     the page tree from the start on the rebuilt view, as ADR 0021 does.
    - **The page tree walk** (`jpdf_cos::flat_page_tree`, which `Document::open` runs), which
      resolves every page object: a commit point after each node it finishes. Its continuation
-     (the pending kids, the counts and the tolerances so far: plain values of `jpdf-syntax`
-     types) is a `DocState` field that `jpdf-cos` reads and writes through `XrefDocument`
-     methods, so the walk keeps no state of its own between runs.
+     is every value the walk holds from one node to the next: the pending kids, the set of
+     nodes seen (the "page tree node appears twice" check, with its `PAGE_WALK_BYTES` charge),
+     the root and `/Pages` references, the counts, the tolerances so far and the entries it
+     reads before the loop and checks after it. Task 12 lists them from the code. They are
+     plain values of `jpdf-syntax` types in a `DocState` field that `jpdf-cos` reads and writes
+     through `XrefDocument` methods, so the walk keeps no state of its own between runs.
 
    A rerun of an operation with a commit point starts at its last commit point and runs nothing
    before it: `open` during a scan goes straight to the scan's position, and after the scan
@@ -134,10 +151,13 @@ and **where a rerun may resume**.
    is exactly `CHUNK` (or the exact remainder for the last chunk). Held chunks are charged
    through `jpdf-mem` against a new `Limits::max_resident_file_bytes` (default 64 MiB; P1 clamps
    it like every other field).
-   - **The pins are the segment's chunks.** Every chunk the current segment has read, and every
-     chunk its `NeedData` named, is pinned until the segment ends (a commit point, `end` or
-     `cancel`). A supply evicts the least recently read unpinned chunks first and never a pinned
-     one. A chunk the host supplies unasked (fetch-ahead) that can't fit without evicting a
+   - **The pins are the segment's chunks.** Every chunk the current segment has read is pinned
+     until the segment ends (a commit point, `end` or `cancel`), and so is every chunk its
+     latest `NeedData` named until the segment's reads pass it: a named chunk the next read
+     skips (the scan skipping stream data by a usable `/Length`) is unpinned then. A supply
+     evicts the least recently read unpinned chunks first and never a pinned one. The pins and
+     the recency are the chunk store's own state, outside `DocState`, so no restore (point 4)
+     drops them: a run that ends in `NeedData` keeps its segment's chunks pinned. A chunk the host supplies unasked (fetch-ahead) that can't fit without evicting a
      pinned chunk is refused with `NoRoom` and the store is unchanged.
    - **A segment whose chunks don't fit is `LimitExceeded`, in every run.** When the chunks a
      segment has read plus those its next read needs would exceed `max_resident_file_bytes` as
@@ -147,10 +167,11 @@ and **where a rerun may resume**.
      default is refused in every run instead of evicting its own first chunk forever, and so is
      a page whose content streams add up to more. A 300 MB file whose page objects are spread
      over every chunk opens: the walk's segments are one node each.
-   - **The rebuild scan's `NeedData`** names the next chunks forward, at most
-     `REBUILD_BATCH = 16` and at most the cap in chunks minus the segment's pins (at least one;
-     when not even one fits, the value is `LimitExceeded` by the rule above), so a batch never
-     evicts its own segment.
+   - **The rebuild scan's `NeedData`** names the next chunks forward from its read, at most
+     `REBUILD_BATCH = 16` and at most the cap in chunks minus the chunks the segment has read
+     (at least one; when not even one fits, the read needs a chunk past the cap, so the value is
+     `LimitExceeded` by the rule above, in every run), so a batch never evicts its own
+     segment's reads.
    - Reads take `&self` and supply takes `&mut self`, so the borrow checker ensures that no
      chunk is evicted while a read borrows it. A read across a chunk boundary is copied into a
      buffer charged through `jpdf-mem` (at most the resident cap, by the rule above). A read
@@ -190,9 +211,9 @@ and **where a rerun may resume**.
 ## The invariant
 For any file F and any sequence of supplies, reruns, evictions and cancels, each operation that
 ends (returns something other than `NeedData`) gives the result it gives on F with every chunk
-held, run after the same operations that ended before it, under the same limits. A run that
-ends in `NeedData` leaves `DocState` as it was at its operation's last commit point, and a
-cancel as it was at the operation's `begin`. Every `NeedData` names at least one chunk not held
+held, run after the same operations that ended before it, under the same limits, except `LimitExceeded("memory")`: P8's cap is shared by the whole process,
+so chunks held and copies can reach it differently. A run that ends in `NeedData`, and a cancel,
+leave `DocState` as it was at its operation's last commit point. Every `NeedData` names at least one chunk not held
 when it was returned. No code outside `FileBytes` reads the file's bytes.
 
 ## Enforcement
@@ -201,7 +222,7 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
      file except through `FileBytes::read`.
    - `NeedData` is a variant of `SyntaxError` that every `?` passes on.
    - All interior-mutable state of `XrefDocument` (every `Cell` and `RefCell`) is a field of
-     `DocState`, and `DocState`'s fields are private to one module whose writes all go through
+     `DocState`, except the chunk store's pins and recency (point 8), and `DocState`'s fields are private to one module whose writes all go through
      methods that append to the undo log. A write that skips the log has to be added to that
      module, where reviewers look (P30).
    - `supply` takes `&mut self` while reads take `&self`, so eviction can't happen during a read.
@@ -220,11 +241,10 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
      earlier arm that returns `NeedData` unchanged, such as `read_xref_stm`'s `Err(_)` arm in
      crates/jpdf-syntax/src/xref.rs, which would turn a missing `/XRefStm` chunk into
      `XRefStmIgnored`;
-   - a `Cell` or `RefCell` field in `jpdf-syntax` or `jpdf-cos` outside `DocState`'s module
-     (task 3 moves `LexBudget`'s counters and `XrefDocument`'s `spans`, `cache`, `retained`,
-     `objstms` and `loading_objstm` there). The `jpdf-mem` meters' thread-local counters in each
-     crate's `mem.rs` are not fields and stay: they count live allocations, which a restore
-     frees.
+   - a `Cell` or `RefCell` field in `jpdf-syntax` or `jpdf-cos` outside `DocState`'s module and
+     `FileBytes`'s module (task 3 moves `LexBudget`'s counters and `XrefDocument`'s `spans`,
+     `cache`, `retained`, `objstms` and `loading_objstm` into `DocState`; `FileBytes` holds the
+     pins and recency, which point 8 keeps outside the restore).
 
    Test code (`#[cfg(test)]` modules and test files) is outside it. It reads syntax, not types,
    so a site whose error is not a `SyntaxError` (today's three `try_from` sites in
@@ -237,13 +257,13 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
      each `NeedData` names, in a seeded order (forward, backward and shuffled seeds), and
      compares every operation's result and every count `DocState` reports (`used`, `objects`,
      `noted`, `retained`, `Recovery`) with the run with every chunk held under the same limits.
-   - After every run that ends in `NeedData` it compares `DocState` with a copy taken at the
-     operation's last commit point; after a cancel, with the copy taken at `begin`. A test build
+   - After every run that ends in `NeedData`, and after a cancel, it compares `DocState` with a
+     copy taken at the operation's last commit point. A test build
      of `DocState` derives `PartialEq` for this.
    - It runs each file a second time with the cap set to the largest segment of the run with
      every chunk held, so reads over many chunks are compared on their results, not only on
-     point 8's refusal, and a third time cancelling each operation after its first `NeedData`
-     and running it again.
+     point 8's refusal, and a third time cancelling each operation but `open` after its first
+     `NeedData` and running it again.
    - It fails on a difference, on a `NeedData` that names no missing chunk, or on more
      `NeedData` in a segment than that segment reads distinct chunks (point 9).
 
@@ -286,13 +306,22 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
     one is `NoRoom` with the store unchanged; with one unpinned chunk held, an unasked chunk
     evicts it;
   - with room for exactly 16 chunks beside the segment's pins, the rebuild scan's `NeedData`
-    names 16; with room for 15, it names 15; a scan value over 40 chunks at a 20-chunk cap
-    finishes within point 9's bound.
+    names 16; with room for 15, it names 15; a scan value over 40 chunks at a 48-chunk cap
+    finishes within point 9's bound; at a 4-chunk cap, a scan value that skips stream data by
+    its `/Length` from c0 to `endstream` in c9 is read in the starved run as in the run with
+    every chunk held (the named chunks it skips are unpinned).
 - The page tree walk: `open` of a fixture whose page objects lie in more chunks than the cap,
   at a 4-chunk cap, opens in the starved run and in the run with every chunk held alike, with
   the same page count and tolerances.
-- Cancel: an `open` cancelled during the scan and a page read begun in its place give the same
-  page result as on a document where that `open` was never begun.
+- The page tree walk's continuation: `/Kids [3 0 R 4 0 R 3 0 R]` with nodes 3 and 4 in
+  different chunks, starved so that a run stops at node 4, gives the run with every chunk
+  held's `Malformed("page tree node appears twice")`.
+- The rebuild decision: a file whose page 3 the walk caches from the cross-reference before
+  node 4 sends it to the rebuild, while a later unlisted definition of 3 exists, resolves 3 as
+  the rebuilt view does, starved and with every chunk held.
+- Cancel: on an opened document, a page read cancelled after its first `NeedData`, then another
+  page's read, gives the same results and counts as on a document where the first read was
+  never begun.
 
 **What broken implementations still pass:**
 - A reader whose first `NeedData` asks for every chunk of the file. The results are correct,
@@ -308,6 +337,9 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
   that call with a chunk missing.
 - A `DocState` method that writes without logging, on a path no fixture starves: the harness's
   `DocState` comparison catches it only where a fixture stops a run after that write.
+- A resumable reader whose continuation leaves out a value it holds between commit points (the
+  walk's set of nodes seen, say): the `DocState` comparison can't see a value that isn't in
+  `DocState`, so only a fixture whose dependency crosses a starved boundary catches it.
 - A reader that keeps state outside `XrefDocument` (a local `static`, a value the engine holds
   between runs): neither the lint nor the comparison sees it; reviewers (P30) do.
 
@@ -323,6 +355,7 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
 | #578 | kept | As #999 |
 | #1037 | kept, with Requirements on future callers point 2 | Decodes object-stream data that will come from a `FileSlice` |
 | #581 | kept, with Requirements on future callers point 2 | As #1037, for streams and strings |
+| #1055 | kept, with Requirements on future callers point 8 | Its ADR 0043 (PR #1059, open) amends ADR 0042, which this ADR replaces |
 | J-RD-26 | kept (journey, M4) | This ADR is its reader; its first-page view needs the design of Requirements point 6 |
 
 ## Tasks
@@ -333,11 +366,11 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
 | 3 | `jpdf-syntax`: `DocState` (point 4): every `Cell` and `RefCell` of `XrefDocument` moved into it, its write methods and undo log charged through `jpdf-mem`, `begin`, `end`, `cancel` and the commit-point and restore methods, with tests that restore after each kind of write. Behavior unchanged (no `NeedData` yet). Estimate: about 450 lines of code, 900 with tests. | #1066 |
 | 4 | `jpdf-syntax` reader, part 1 of 2: the lexer and the parser read through `FileBytes` (the lexer's `data: &'a [u8]` and the `Keyword(&'a [u8])` it borrows become owned or chunk-borrowed tokens); `XrefDocument` owns `FileBytes` and loses `'a`. Estimate: about 1,000 added; the session sizes it again before claiming. | tasks 1 and 3 |
 | 5 | `jpdf-syntax` reader, part 2 of 2: the chain read, the object-stream reader and `stream_data` (`Result<FileSlice, SyntaxError>`) pass `NeedData` on (`read_xref_stm`'s catch-all arm among them), and a run ending in `NeedData` restores `DocState` (point 4); `jpdf-engine::Document::open` takes a `FileBytes`; `jpdf-cli` supplies the file whole. Every existing test passes unchanged in meaning. Estimate: about 1,000 added. | task 4 |
-| 6 | The starved-source harness (Enforcement 3), its self-tests and the per-state fixtures (Verification). Estimate: about 500 lines of code, 1,000 with tests. | task 5 |
+| 6 | The starved-source harness (Enforcement 3), its self-tests and the per-state fixtures (Verification). It lands after the cap, the pins and both resumable readers it measures. Estimate: about 500 lines of code, 1,000 with tests. | tasks 11 and 12 |
 | 7 | The `cargo xtask` lint (Enforcement 2), its spec section and its tests. Estimate: about 300 lines of code, 700 in all. | task 5 |
 | 8 | The fuzz target that drives the harness from fuzz input (as task 2's parts). Estimate: about 300 lines. | task 6 |
-| 9 | `jpdf-engine` supply loop (`begin`, `end` and `cancel` around each operation) and `jpdf-cli` answering `NeedData` from its file by ranges, with an engine read log (the one J-RD-26 names). Estimate: about 800 added. | task 6 |
-| 10 | The resident cap, segment pins and eviction (`Limits::max_resident_file_bytes`, the `jpdf-mem` charge, point 8's `LimitExceeded` and `NoRoom`), and P8's derivation: `MemoryBudget::file` (crates/jpdf-syntax/src/budget.rs) counts `max_resident_file_bytes` for the chunks plus the same again for a cross-chunk copy plus the digest table (32 bytes per chunk) instead of `max_file_size`, and `MemoryBudget::retained` counts the undo log. Estimate: about 1,000 added. | task 9 (so `jpdf-cli` answers `NeedData` before a cap can evict what it supplied) |
+| 9 | `jpdf-engine` supply loop (`begin`, `end` and `cancel` around each operation) and `jpdf-cli` answering `NeedData` from its file by ranges, with an engine read log (the one J-RD-26 names). Estimate: about 800 added. | task 5 |
+| 10 | The resident cap, segment pins and eviction (`Limits::max_resident_file_bytes`, the `jpdf-mem` charge, point 8's `LimitExceeded` and `NoRoom`), and P8's derivation: `MemoryBudget::file` (crates/jpdf-syntax/src/budget.rs) counts `max_resident_file_bytes` for the chunks plus the same again for a cross-chunk copy plus the digest table (32 bytes per chunk) instead of `max_file_size`, and `MemoryBudget::retained` counts the undo log (point 4's bound), with a boundary test. Estimate: about 1,000 added. | task 9 (so `jpdf-cli` answers `NeedData` before a cap can evict what it supplied) |
 | 11 | The rebuild scan's resumable form (point 6: its commit points, its continuation in `DocState`, the batch of point 8), or its conversion if #1031 merged before task 4. Estimate: about 1,000 added. | task 10 |
 | 12 | The page tree walk's resumable form (point 6: `jpdf_cos::flat_page_tree` keeps its pending kids and counts in `DocState`, a commit point per node) and its fixtures. Estimate: about 700 added. | task 10 |
 | 13 | The per-chunk digests, `SourceChanged` and poisoning (point 10), with `jpdf-engine` passing its `Hasher` to `FileBytes`. Estimate: about 600 added. | task 10 |
@@ -388,6 +421,18 @@ reviewers for what those don't see.
    made resumable by an ADR that names its commit points (point 6); until then such a file is
    `LimitExceeded`.
 
+8. **ADR 0043 (PR #1059, open, design issue #1055)** was written on ADR 0042 and amends its
+   point 4. It cites ADR 0042 points 3 to 7; read against this ADR they are points 3, 4, 9, 8
+   and 6. On three decisions the two differ, and ADR 0043's next revision says for each which
+   one holds, as an amendment of this ADR's point: (a) history: ADR 0043 point 3 makes a job's
+   result independent of the jobs before it, which is stronger than this invariant's "run after
+   the same operations that ended before it" and compatible with it; (b) budgets: ADR 0043
+   point 2 keeps the lexing budget and object count per job, in a job value `begin` creates,
+   where this ADR keeps them per document in `DocState` (a job value would be part of `DocState`
+   for point 4's restore); (c) cancel: ADR 0043 point 5 keeps a cancelled job's finished values
+   cached, where this ADR's point 5 restores them away. Until such a revision merges, this ADR
+   holds.
+
 ## Consequences
 - **Easier:**
   - One rule covers every kind of state, the kinds a later reader adds included: a review of a
@@ -406,7 +451,11 @@ reviewers for what those don't see.
   - Point 8 refuses files that open today: a segment that reads more than
     `max_resident_file_bytes` (64 MiB by default), such as a page with a 100 MB image stream or
     content streams that add up to more, is `LimitExceeded("resident file bytes")`, though the
-    file is within `max_file_size`. No caller can raise the cap past its default (P1).
+    file is within `max_file_size`. No caller can raise the cap past its default (P1). Whole
+    opens are refused too: `open`'s first segment, the chain read with no commit point, whose
+    sections and `/XRefStm`s lie over more chunks than the cap; and a rebuild scan value whose
+    `/Length` is unusable, so that its search for `endstream` crosses more than 64 MiB of
+    stream data, which ADR 0040's scan rebuilds today.
 - **Not covered:**
   - J-RD-26's first-page view and its page jump during `open` (Requirements point 6), so this
     ADR alone does not give J-RD-26 its reader.

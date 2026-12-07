@@ -361,9 +361,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 ## P30. The reader reads only through `FileBytes`; a run that stops for missing bytes leaves its state as at its last commit point
 - **Invariant:** for any file and any sequence of supplies, reruns, evictions and cancels, each
   operation that ends gives the result it gives on the file with every chunk held, run after
-  the same operations that ended before it, under the same limits; a run that ends in
-  `NeedData` leaves `DocState` as it was at its operation's last commit point, and a cancel as
-  it was at the operation's `begin`; every `NeedData` names at least one chunk not held when it
+  the same operations that ended before it, under the same limits (but for
+  `LimitExceeded("memory")`); a run that ends in `NeedData`, and a cancel, leave `DocState` as it
+  was at its operation's last commit point; every `NeedData` names at least one chunk not held when it
   was returned; no code outside `FileBytes` reads the file's bytes.
 - **Decided in:** ADR 0045.
 - **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
