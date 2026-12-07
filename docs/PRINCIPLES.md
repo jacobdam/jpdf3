@@ -373,8 +373,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
   code catches `NeedData` outside the rebuild scan and the engine's supply loop, by an arm
   or by a combinator; a new count is charged once per piece of work, its charge taken back
-  when a run ends in `NeedData` without keeping the work; an operation never evicts a chunk
-  it pinned; a `NeedData` names only the chunks
+  when a run ends in `NeedData` without keeping the work; an operation is one engine call
+  between `begin` and `end`, and never evicts a chunk it pinned; a `NeedData` names only the chunks
   of the range being read (or, for the rebuild scan, its next batch), never the whole file;
   linearization data decides only fetch order, never what an object is.
 - **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-engine/`, `tools/jpdf-cli/`, `bindings/`,
