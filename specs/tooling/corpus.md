@@ -267,8 +267,8 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      file or the manifest is written; each is written to a new `<name>.<pid>.tmp` file
      (`create_new`, so nothing planted there is written through), and only once both are
      written are they renamed, the manifest first (a failure while writing either leaves both
-     files as they were; a failed rename leaves no staged file, and if only the pins' rename
-     fails the next build stops on the old pins).
+     files as they were; a failed rename leaves no staged file; if only the pins' rename fails,
+     the old pins stay and the next build fails on each archive they no longer match).
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items

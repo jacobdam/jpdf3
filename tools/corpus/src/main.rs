@@ -158,8 +158,8 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     let text = build::render(&m)?;
     let pins_text = archive::write_pins(&read);
     let manifest_path = a.tier.manifest();
-    // The manifest is renamed first: if the pins' rename then fails, the old pins no longer
-    // match what the manifest was built from, and the next build stops on them.
+    // The manifest is renamed first: if the pins' rename then fails, the old pins stay, and
+    // the next build fails on each archive they no longer match.
     let mut outputs = vec![(manifest_path.as_path(), text.as_str())];
     if a.repin {
         outputs.push((pins_path.as_path(), pins_text.as_str()));
