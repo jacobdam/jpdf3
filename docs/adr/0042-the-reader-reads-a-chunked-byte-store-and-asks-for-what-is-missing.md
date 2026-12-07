@@ -73,8 +73,10 @@ and who fetches**.
    once a run returns something other than `NeedData` (both `&mut self`, so they sit outside
    any read), and a rerun calls `begin` with the same `op`. A document has at most one
    operation in progress: `begin` with another `op` ends the earlier one (its pins go, and its
-   next call starts it over). The `jpdf-syntax` calls in between only read. There is one
-   exception, the rebuild scan (point 7).
+   next call starts it over), so a host finishes or cancels one operation on a document before
+   it begins another (Requirements on future callers point 3); point 5's bound is for an
+   operation no other `begin` interrupts. The `jpdf-syntax` calls in between only read. There
+   is one exception, the rebuild scan (point 7).
 4. **The result never depends on how the bytes arrived.** The same file gives the same result
    for every operation (objects, errors, `Recovery`, `retained_bytes` after the final run)
    whatever chunks were supplied up front, in what order, and how many reruns it took.
@@ -85,22 +87,24 @@ and who fetches**.
    against the lexing budget) and its object count (`objects`, against
    `max_objects_per_document`) are never restored, and `LexBudget::restore`, which
    `XrefDocument::resolve` calls after a failed parse, resets only the noted tolerances. Task 3
-   adds the rule: `begin` (point 3) takes a snapshot of `used` and `objects`, every piece of
-   work a run puts in a cache (an object, an object-stream table, a cross-reference section)
-   adds its charge to a kept tally, and when the run ends in `NeedData` the counts are set to
-   the snapshot plus that tally. So work the run cached stays charged once (a rerun reads it
-   from the cache), and everything else the run charged, an object too large for
-   `max_retained_bytes_per_document` that a rerun parses again or a section cut off by a
-   chunk boundary included, is charged again only when the rerun does it.
+   adds the rule: every `begin` (point 3, the first run and each rerun) takes a snapshot of
+   `used` and `objects` and starts an empty kept tally; every piece of work the run puts in a
+   cache (an object, an object-stream table, a cross-reference section) adds its own charge to
+   the tally, the bytes it lexed and the objects it counted itself, without those of a nested
+   value that is tallied on its own (an indirect `/Length` read while parsing a stream); and
+   when the run ends in `NeedData` the counts are set to the snapshot plus that tally. So work
+   the run cached stays charged once (a rerun reads it from the cache), and everything else
+   the run charged, an object too large for `max_retained_bytes_per_document` that a rerun
+   parses again or a section cut off by a chunk boundary included, is charged again only when
+   the rerun does it.
    `max_objects_per_parse` counts per parse, so a rerun starts it at zero as it does today. A
    count that grows across runs could otherwise turn a read that succeeds on the whole file
    into `LimitExceeded`.
 5. **Each `NeedData` makes progress.** A `NeedData` names only chunks not held at the time it
    is returned, and at least one of them. A supply that would add no chunk to the store is
-   refused with `NoProgress`. No chunk the operation in progress has read or been told is
-   missing is evicted before it ends (point 6), so each rerun holds strictly more of its
-   chunks than the one before, and an operation takes at most as many reruns as the file has
-   chunks.
+   refused with `NoProgress`. No chunk the operation in progress still needs (point 6's pins)
+   is evicted, so each rerun gets strictly further through the operation's reads than the one
+   before, and an operation takes at most as many reruns as the file has chunks.
 6. **What stays in memory is bounded, and only `supply` evicts.**
    `FileBytes::supply(&mut self, chunk, bytes)` is the only way bytes enter the store. It
    checks the chunk index against the chunk count, `ceil(declared length / CHUNK)`, computed
@@ -109,21 +113,30 @@ and who fetches**.
    length is exactly `CHUNK` (or the exact remainder for the last chunk). Held chunks are
    charged through `jpdf-mem` against a new `Limits::max_resident_file_bytes` (default 64 MiB;
    P1 clamps it like every other field).
-   - **The operation in progress pins its chunks.** Every chunk it has read, and every chunk a
-     `NeedData` it returned named, is pinned until it ends. A supply evicts the least recently
-     read unpinned chunks first, and never a pinned one. The named chunks always fit beside the
-     pinned ones (the next rule). A chunk the host supplies unasked (fetch-ahead) that can't
-     fit without evicting a pinned chunk is refused with `NoRoom` and the store is unchanged:
-     the cap is never passed, and the host may supply it again after the operation ends.
-   - **An operation whose chunks don't fit is `LimitExceeded`, in every run.** The chunks one
-     operation reads over all its runs are the chunks its single run reads with every byte
-     held (a cached result is never read again, and an uncached one is read from the same
-     bytes). When those chunks, as `CHUNK`s, exceed `max_resident_file_bytes`, the operation
-     returns `LimitExceeded("resident file bytes")`: in a starved run, as soon as a `NeedData`
-     would name chunks that don't fit beside the pinned ones; in a run with every byte held,
-     from the same count. So the outcome depends on the file and the limits, never on arrival,
-     and no run loops: a 100 MB image stream under the 64 MiB default is refused, in every
-     run, instead of evicting its own first chunk forever.
+   - **The operation in progress pins the chunks it will read again.** A chunk it read is
+     pinned until it ends, except that a chunk every reader of which in the operation is a
+     value now in a cache is unpinned at once (a cached value is never read again, point 3):
+     `open`'s page tree walk, which resolves and caches each page object, pins at a time only
+     the chunks of the values it is still parsing, not every page's chunk. Every chunk a
+     `NeedData` it returned named is pinned until it ends or that rule unpins it. A supply
+     evicts the least recently read unpinned chunks first, and never a pinned one. The named
+     chunks always fit beside the pinned ones (the next rule). A chunk the host supplies
+     unasked (fetch-ahead) that can't fit without evicting a pinned chunk is refused with
+     `NoRoom` and the store is unchanged: the cap is never passed, and the host may supply it
+     again after the operation ends.
+   - **An operation whose pins don't fit is `LimitExceeded`, in every run.** The run with
+     every byte held keeps the same pins by the same rule. A starved run makes the same reads
+     in the same order up to its `NeedData` (a cached result is never read again, and an
+     uncached one is read from the same bytes), so its pins plus the named chunks are the pins
+     the run with every byte held has after the same read. When they, as `CHUNK`s, would
+     exceed `max_resident_file_bytes`, the operation returns
+     `LimitExceeded("resident file bytes")`: in a starved run, as soon as a `NeedData` would
+     name chunks that don't fit beside the pinned ones; in a run with every byte held, at the
+     read that would pin past the cap. So the outcome depends on the file and the limits,
+     never on arrival, and no run loops: a 100 MB image stream under the 64 MiB default is
+     refused, in every run, instead of evicting its own first chunk forever, and so is a page
+     whose uncached content streams add up to more, while a 300 MB file whose cached page
+     objects are spread over every chunk opens.
    - Reads take `&self` and supply takes `&mut self`, so the borrow checker ensures that no
      chunk is evicted while a read borrows it. A read across a chunk boundary is copied into a
      buffer charged through `jpdf-mem` (at most the resident cap, by the rule above). A read
@@ -136,13 +149,16 @@ and who fetches**.
    ADR 0040 resumes. When a run ends in `NeedData` in the middle of a value, the work count is
    set back to its value at that committed position, so the value's bytes are charged once,
    when it finishes. The scan pins only the chunks from its committed position on (chunks
-   behind it may be evicted), and its reads are outside the pins and the chunk count of the
-   operation that started it (`open` falling back to the rebuild pins only what it read
-   before the scan and after it). So the "operation" of point 6 is, for the scan, one value: a
-   value whose chunks exceed the resident cap is `LimitExceeded` in every run. Its `NeedData`
-   names the next chunks forward, at most `REBUILD_BATCH = 16` and at most the resident cap in
-   chunks minus the chunks it holds pinned (at least one; when not even one fits, the value
-   is `LimitExceeded` by the rule above), so a batch never evicts itself. Its result obeys
+   behind it may be evicted), and its reads are outside the pins of the operation that started
+   it: when `open` falls back to the rebuild, its pins are released as the scan starts, and
+   while the scan is in progress a rerun of `open` goes straight to the scan (the document
+   holds the scan's state and the decision to rebuild), reading nothing before it; after the
+   scan, `open` pins as point 6 says. In the run with every byte held the same holds. So the
+   "operation" of point 6 is, for the scan, one value: a value whose chunks exceed the
+   resident cap is `LimitExceeded` in every run. Its `NeedData` names the next chunks forward,
+   at most `REBUILD_BATCH = 16` and at most the resident cap in chunks minus the chunks it
+   holds pinned (at least one; when not even one fits, the value is `LimitExceeded` by the
+   rule above), so a batch never evicts itself. Its result obeys
    point 4: it is the same as the scan of the whole file.
 8. **The declared length and the bytes are untrusted, and the bytes must not change.**
    - The host declares the length once, at open. A length over `max_file_size` is
@@ -176,8 +192,11 @@ and who fetches**.
     distinct result kind the caller can tell apart, outside the invariant, never cached as the
     page's result and never compared with a final one. The view writes no document state: the
     objects, object-stream tables and spans (the overlap map of crates/jpdf-syntax/src/xref.rs)
-    it reads go into a cache of its own, dropped when the full chain has been read, so nothing
-    it parsed through the first-page cross-reference reaches a final result. Once the full
+    it reads go into a cache of its own, and it charges a `LexBudget` of its own (bytes lexed,
+    objects, the noted tolerances that `XrefDocument::recovery` reports) and a retained-bytes
+    charge of its own, sized as the document's, all dropped when the full chain has been read.
+    So nothing it parsed, noted or charged through the first-page cross-reference reaches a
+    final result, `Recovery` or a document limit. Once the full
     chain has been read, the final result replaces it (a page whose objects resolve
     differently, or whose file the full chain sends to the rebuild with `Recovery`, is
     re-rendered), and that final result obeys the invariant. A hint table never supplies an
@@ -214,7 +233,8 @@ returned. No code outside `FileBytes` reads the file's bytes.
      earlier arm that returns `NeedData` unchanged, such as `read_xref_stm`'s `Err(_)` arm,
      which would turn a missing `/XRefStm` chunk into `XRefStmIgnored`.
 
-   It reads syntax, not types, so it can't tell a `Result<_, SyntaxError>` from another
+   Test code (`#[cfg(test)]` modules and test files) is outside it. It reads syntax, not
+   types, so it can't tell a `Result<_, SyntaxError>` from another
    error type. A site whose error is not a `SyntaxError` goes on the lint's allow list, by
    file and function, with that type as its reason; the list starts with today's three, each
    a `try_from` whose error is `TryFromIntError` (crates/jpdf-syntax/src/xref.rs:
@@ -254,7 +274,7 @@ returned. No code outside `FileBytes` reads the file's bytes.
     overflow; a chunk of exactly `CHUNK` bytes (the last chunk: exactly the remainder) is
     taken, one byte shorter or longer is refused;
   - `max_resident_file_bytes`: held chunks at the cap evict nothing, one chunk past evicts the
-    least recently read unpinned chunk and never a pinned one; an operation whose chunks fill
+    least recently read unpinned chunk and never a pinned one; an operation whose pins fill
     the cap exactly finishes, one chunk more is `LimitExceeded` in the starved run and in the
     run with every chunk held alike;
   - P1 clamps `max_resident_file_bytes` like every other field (the `all_fields` tests in
@@ -273,8 +293,14 @@ returned. No code outside `FileBytes` reads the file's bytes.
   `NeedData` mid-object after the run resolved an object too large to cache, must give the
   whole-file result, not `LimitExceeded`.
 - The first-page view (point 10): a linearized fixture whose first-page cross-reference and
-  main cross-reference give one object different offsets must give the final results of the
-  run with every chunk held, with no overlap error.
+  main cross-reference give one object different offsets (the first-page copy with a name
+  escape, a noted tolerance) must give the final results and `Recovery` of the run with every
+  chunk held, with no overlap error; and one whose run with every chunk held ends exactly at
+  the lexing budget must not become `LimitExceeded` after its first-page view.
+- Pins (point 6): `open` of a fixture whose cached page objects lie in more chunks than the
+  cap holds, at a 4-chunk cap, opens in the starved run and in the run with every chunk held
+  alike; and a rebuild fixture whose `open` holds pins when the scan starts gets the scan's
+  16/15 batch boundary of the boundary tests above.
 - Rebuild resumption: a starved run of the rebuild fixtures with a 4-chunk cap must finish
   with fewer than 2 × chunks supplies, and its result must equal the whole-file run; a fixture
   whose whole-file scan ends exactly at the scan's work bound, starved so that a run stops in
@@ -346,7 +372,8 @@ and by reviewers for what those don't see.
 3. **The command protocol (M4)** returns `NeedData` as a response that lists chunk ranges
    (start, length) by document handle. `SupplyData` carries one chunk per command, and the
    engine validates it as point 6 says. A cancelled job (`JobId`) drops a pending `NeedData`,
-   and its chunks are never requested again for that job.
+   and its chunks are never requested again for that job. The host finishes or cancels one
+   operation on a document before it begins another (point 3).
 4. **The native layers.**
    - They declare the length they actually know: `File.size` on web, the file handle's size
      on macOS, `Content-Length` of a validated 206 response for a remote file.
