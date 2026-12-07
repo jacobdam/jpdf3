@@ -92,6 +92,10 @@ impl Entry {
     }
 }
 
+/// What [`XrefDocument::objstm_table`] returns: the table, whether that call cached it, and
+/// the object stream's span (start, end) when that call read it.
+type TableRead = (Arc<crate::objstm::Table>, bool, Option<(usize, usize)>);
+
 /// Where [`XrefDocument::locate`] finds an object.
 enum Location {
     /// At this byte offset of the file.
@@ -717,8 +721,11 @@ impl<'a> XrefDocument<'a> {
     }
 
     /// The compressed object `r`, object `index` of the object stream numbered `stream` (§7.5.7),
-    /// cached with its table when `cache` is set. A failed read, or one with `cache` unset (a
-    /// `/Length`, whose stream's resolve may still fail), takes back the table it cached, so a
+    /// cached with its table when `cache` is set, and the object stream's span recorded if this
+    /// call read it, as a resolve records its object's ([`Self::finish`]), so a type 1 object
+    /// overlapping the object stream is malformed whichever is read first. A failed read, or
+    /// one with `cache` unset (a `/Length`, whose stream's resolve may still fail; like an
+    /// in-use `/Length`, it records nothing), takes back the table and span it added, so a
     /// failed resolve leaves the document as it was but for the work it spent
     /// (specs/core/syntax-memory.md item 5).
     fn compressed(
@@ -732,11 +739,22 @@ impl<'a> XrefDocument<'a> {
             return Err(objstm::ENCRYPTED);
         }
         let index = index.ok_or(objstm::WIDE)?;
-        let (table, added) = self.objstm_table(stream)?;
+        let (table, added, span) = self.objstm_table(stream)?;
         let got = table.slot(index, r.num).and_then(|slot| {
             let value = mem::arc(objstm::parse(self.data, slot, &self.limits, &self.budget)?)?;
             if cache {
-                self.remember(r, &value)?;
+                let recorded = match span {
+                    Some((at, end)) => {
+                        mem::btree_insert(&mut self.spans.borrow_mut(), at, end)?.is_none()
+                    }
+                    None => false,
+                };
+                if let Err(e) = self.remember(r, &value) {
+                    if let (true, Some((at, _))) = (recorded, span) {
+                        self.spans.borrow_mut().remove(&at);
+                    }
+                    return Err(e);
+                }
             }
             Ok(value)
         });
@@ -748,13 +766,13 @@ impl<'a> XrefDocument<'a> {
         got
     }
 
-    /// The offset table of the object stream numbered `stream`, and whether this call cached
-    /// it. The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an object stream's
+    /// The offset table of the object stream numbered `stream`, whether this call cached it, and
+    /// the object stream's span when this call read it (not from the cache). The stream is the object `stream 0 R` at a type 1 entry (§7.5.7: an object stream's
     /// generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is an object
     /// stream in an object stream, and a free or missing one is not there.
-    fn objstm_table(&self, stream: u32) -> Result<(Arc<objstm::Table>, bool), SyntaxError> {
+    fn objstm_table(&self, stream: u32) -> Result<TableRead, SyntaxError> {
         if let Some(table) = self.objstms.borrow().get(&stream) {
-            return Ok((Arc::clone(table), false));
+            return Ok((Arc::clone(table), false, None));
         }
         let s = ObjRef {
             num: stream,
@@ -768,7 +786,8 @@ impl<'a> XrefDocument<'a> {
             }
             Location::Null => return Err(malformed("object stream not found", 0)),
         };
-        let body = self.objstm_body(s, at)?;
+        let (body, end) = self.objstm_body(s, at)?;
+        let span = Some((at, end));
         let table = mem::arc(objstm::Table::read(
             self.data,
             &body,
@@ -778,21 +797,20 @@ impl<'a> XrefDocument<'a> {
         )?)?;
         let total = self.retained.get().saturating_add(table.retained_cost());
         if total > self.limits.max_retained_bytes_per_document {
-            return Ok((table, false));
+            return Ok((table, false, span));
         }
         mem::btree_insert(&mut self.objstms.borrow_mut(), stream, Arc::clone(&table))?;
         self.retained.set(total);
-        Ok((table, true))
+        Ok((table, true, span))
     }
 
-    /// The object stream `s` at `at`, read for its table whether or not a resolve cached it, so
-    /// its answer doesn't depend on what was resolved before: its header, its dictionary and
-    /// its body, with its `/Length` read as any stream's except that one in an object stream is
-    /// malformed (§7.5.7). Like an indirect `/Length`, it is neither recorded nor cached and goes
-    /// through no handler (a compressed object of an encrypted document is refused first), so
-    /// a failed compressed resolve leaves no span and no cache entry; it is checked against the
-    /// spans recorded so far.
-    fn objstm_body(&self, s: ObjRef, at: usize) -> Result<Stream, SyntaxError> {
+    /// The object stream `s` at `at` and where it ends, read for its table whether or not a
+    /// resolve cached it, so the `/Length` rule holds whatever was resolved before: its header,
+    /// its dictionary and its body, with its `/Length` read as any stream's except that one in an
+    /// object stream is malformed (§7.5.7). It is checked against the spans recorded so far, is
+    /// not cached and goes through no handler (a compressed object of an encrypted document is
+    /// refused first); [`Self::compressed`] records its span once the resolve succeeds.
+    fn objstm_body(&self, s: ObjRef, at: usize) -> Result<(Stream, usize), SyntaxError> {
         let not_stream = || malformed("object stream is not a stream", at);
         self.check_no_overlap(at, None)?;
         let mut p = self.open_object(s, at)?;
@@ -807,8 +825,9 @@ impl<'a> XrefDocument<'a> {
         let data = stream::read_body(&mut p.lexer, self.data, length);
         self.loading_objstm.set(was);
         let data = data?;
-        self.check_no_overlap(at, Some(p.lexer.pos()))?;
-        Ok(Stream { dict, data })
+        let end = p.lexer.pos();
+        self.check_no_overlap(at, Some(end))?;
+        Ok((Stream { dict, data }, end))
     }
 
     /// Where the in-use object `r` starts in the file, for an error about it (0 if it is not

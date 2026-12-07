@@ -42,8 +42,12 @@ pub(crate) fn objstm(objects: &[(u32, &str)]) -> (String, Vec<u8>) {
 /// A file: object 1 the stream with dictionary entries `dict` (`/Length` added unless `dict`
 /// has one) and `data`, object 2 `extra`, then the cross-reference stream (object 3, `/W [1 4
 /// 4]`): 0 free, 1 to 3 in use, then a type 2 row per `(number, stream, index)` of
-/// `compressed`, one subsection each, `/Size` one past the largest number. `trailer` goes into
-/// its dictionary.
+/// `compressed`, one subsection each, `/Size` one past the largest number (a stream of
+/// [`IN_USE`] makes the row type 1, at the first `number 0 obj` in the file, generation
+/// `index`). `trailer` goes into its dictionary.
+/// The stream number of a row that [`file_with`] writes as type 1.
+const IN_USE: u32 = u32::MAX;
+
 fn file_with(
     dict: &str,
     data: &[u8],
@@ -82,7 +86,11 @@ fn file_with(
     let mut index = String::from("0 4");
     let mut size = 4;
     for (num, stream, i) in compressed {
-        records.extend(row(2, usize::try_from(*stream).unwrap(), *i));
+        if *stream == IN_USE {
+            records.extend(row(1, find(&out, &format!("{num} 0 obj")), *i));
+        } else {
+            records.extend(row(2, usize::try_from(*stream).unwrap(), *i));
+        }
         index.push_str(&format!(" {num} 1"));
         size = size.max(num.saturating_add(1));
     }
@@ -598,4 +606,61 @@ fn a_length_read_caches_no_table() {
     let two = doc.resolve(obj(2)).unwrap();
     assert_eq!(doc.objstm_cost(1), None);
     assert_eq!(doc.retained_bytes(), retained_cost(&two));
+}
+
+/// R2.1 of PR #1036: once a compressed resolve reads its object stream, the stream's span is
+/// recorded, so a type 1 object inside it is malformed whichever is read first; a failed
+/// compressed resolve records nothing.
+#[test]
+fn an_object_inside_the_object_stream_overlaps_it_in_either_order() {
+    let (dict, body) = objstm(&USUAL);
+    let rows = [(4, 1, 0), (5, 1, 1), (7, IN_USE, 0), (8, 1, 0)];
+    let data = file(
+        &format!("{dict} /Foo (7 0 obj 9 endobj)"),
+        &body,
+        "null",
+        &rows,
+    );
+    let seven = find(&data, "7 0 obj");
+    let doc = parse(&data);
+    assert_eq!(*doc.resolve(obj(7)).unwrap(), Object::Integer(9));
+    assert_eq!(
+        doc.resolve(obj(5)),
+        Err(bad("indirect objects overlap", AT))
+    );
+    let doc = parse(&data);
+    assert!(
+        doc.resolve(obj(8)).is_err(),
+        "8 is not the table's number at 0"
+    );
+    assert_eq!(*doc.resolve(obj(7)).unwrap(), Object::Integer(9));
+    let doc = parse(&data);
+    assert_eq!(*doc.resolve(obj(4)).unwrap(), string("four"));
+    assert_eq!(
+        doc.resolve(obj(7)),
+        Err(bad("indirect objects overlap", seven))
+    );
+    assert_eq!(
+        *doc.resolve(obj(5)).unwrap(),
+        Object::Dict(crate::object::Dict(vec![(
+            b"Kid".to_vec(),
+            Object::Ref(obj(4))
+        )]))
+    );
+}
+
+/// R2.2 of PR #1036: a compressed `/Length` that is not an integer is unusable, and what its
+/// read noted (the object stream's escaped name here) is taken back with the table.
+#[test]
+fn an_unusable_compressed_length_notes_nothing() {
+    let (dict, data) = objstm(&[(4, "(x)")]);
+    let stream = "<< /Length 4 0 R >>\nstream\nabc\nendstream";
+    let data = file(&format!("{dict} /Foo#zz 1"), &data, stream, &[(4, 1, 0)]);
+    let doc = parse(&data);
+    let Object::Stream(s) = &*doc.resolve(obj(2)).unwrap() else {
+        panic!("a stream")
+    };
+    assert_eq!(doc.stream_data(s), b"abc");
+    assert_eq!(doc.recovery(), parse(&data).recovery());
+    assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
 }
