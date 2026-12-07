@@ -109,8 +109,10 @@ Measured on main's runs, except the smoke renders:
   each run renders with the runner's apt `mupdf-tools` and `poppler-utils`, unpinned, under the
   60-second tool timeouts. An Ubuntu update of either, or a file near a timeout (the MuPDF hang in
   ops/lessons/judge-ci.md), can change a PR's references against those its ratchet baseline was
-  graded with, which reads as a regression on unchanged code. `reference.json` already records
-  the tool versions (`tools`, `reference.py` `tool_versions`), so a changed version shows there.
+  graded with, which reads as a regression on unchanged code. `reference.json` records the tool
+  versions (`tools`, `reference.py` `tool_versions`) and from the apply on it travels in the
+  `judge-reference-smoke` artifact, but nothing compares them from run to run: a reader of a
+  surprising regression checks them by hand.
 
 If the 4 minutes matter, a follow-up can split `untrusted` into a build job that doesn't need
 `reference` and a short run job that does, so the renders run beside the build. This proposal
@@ -139,9 +141,9 @@ exam references. On a PR run it can also add macOS journey results. Each of thes
   counts lines reached only by a workflow step among what its measurement can't see). Filed as
   #1019. On the apply, the test plan reaches them once by hand: the empty id and a non-numeric
   id (step 4), an id from another run (step 5), and the skipped `e2e-macos` download on a PR
-  (step 2). Not reached by hand: a digest mismatch (download-artifact's own check), and a missing
-  `e2e-linux` or `e2e-macos` after its job succeeded (the upload is that job's last step, so
-  only a deletion within the run produces it; the download then fails its step).
+  (step 2), and a missing `e2e-linux` after `project-linux` succeeded (step 5: upload-artifact's
+  default `if-no-files-found: warn` lets the job pass with no artifact, and the download then
+  fails its step). Not reached by hand: a digest mismatch (download-artifact's own check).
 
 ## Test plan (owner, on the apply PR)
 
@@ -155,7 +157,9 @@ exam references. On a PR run it can also add macOS journey results. Each of thes
    verdict mentions a cache; `untrusted` still restores (or saves) `corpus-smoke-…`; the verdict
    report matches the previous run's on unchanged code (same smoke and probe counts); on this
    `pull_request` run the `e2e-macos` step is skipped and the macOS journeys read as unknown.
-   The `reference.json` tool versions match the previous nightly's (Cost).
+   No earlier run uploaded a `reference.json` (the smoke one lived in the cache, the exam one
+   never leaves its job), so compare the `Setting up mupdf-tools` and `Setting up poppler-utils`
+   versions in this run's `Install reference tools` log with the previous run's (Cost).
 3. A `workflow_dispatch` run on main after the merge: the verdict's `Exam corpus + references
    (nightly)` step runs, the exam aggregate and gates appear in the summary as before, the
    `e2e-macos` step runs, and the reference job has no exam step. If a main push run has
@@ -163,7 +167,10 @@ exam references. On a PR run it can also add macOS journey results. Each of thes
 4. Fail-closed checks, once, in a scratch branch off the apply PR: set the verdict's `REF_ID` env
    to `""`, then to `abc`, and see `no reference artifact id: ''` and `...: 'abc'` fail the job.
 5. In the same scratch branch, set both the `REF_ID` env and `artifact-ids:` to the
-   `judge-reference-smoke` id of an earlier run, and see the download step fail.
+   `judge-reference-smoke` id of an earlier run, and see the download step fail. Then, with the
+   ids restored, make `project-linux` remove `e2e-linux` after `cargo xtask ci linux` (a `run:
+   rm -rf e2e-linux` step before its upload): the job passes with an upload warning and the
+   verdict's `e2e-linux` download fails.
 6. Record the measured `reference` duration and the run's total against run 47766559389 in
    #252's apply comment.
 
