@@ -352,6 +352,9 @@ fn encrypt_comes_from_the_newest_trailer() {
         ),
         (vec!["/Encrypt (x)", ""], "/Root 1 0 R", Some(absent)),
         (vec!["/Encrypt 99 0 R", ""], "/Root 1 0 R", Some(absent)),
+        // A middle trailer's value that is not a dictionary (S1.1 of PR #1043; the engine
+        // table's two-revision `string | absent | ref` row is `u u u`).
+        (vec!["", "/Encrypt (x)", ""], "/Root 1 0 R", Some(absent)),
         // Older trailers with no value: nothing ignored, nothing reported.
         (
             vec!["/Encrypt null", ""],

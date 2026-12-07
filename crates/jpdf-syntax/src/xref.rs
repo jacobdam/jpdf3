@@ -354,10 +354,11 @@ impl<'a> XrefDocument<'a> {
                     }
                     if !trailer.newest {
                         // Reached only when the newest trailer has no `/Encrypt` value and not
-                        // one `/Root` reference. The engines don't agree there (pdfinfo reads
-                        // some of these files as encrypted, qpdf and mutool fail on most,
-                        // tests/engines/encrypt_trailers.tsv), so neither reading is a
-                        // tolerance (P14, ADR 0025): refused.
+                        // one `/Root` reference (tests/engines/encrypt_trailers.tsv). Mostly the
+                        // engines split there (qpdf and mutool find no `/Root`, pdfinfo reads
+                        // the older `/Encrypt`), and a refusal is no tolerance (P14, ADR 0025);
+                        // where all three open it (`/Root null /Root 1 0 R`, the last entry)
+                        // the refusal is P22's first-entry rule, as for the lone null (#739).
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));
@@ -376,8 +377,7 @@ impl<'a> XrefDocument<'a> {
             } else if let Some(kind) = encrypt_decided
                 && section_trailer.get(b"Encrypt").is_some()
             {
-                // Without the newest trailer's reading, this older value would have been
-                // refused.
+                // The newest trailer's reading left this older value unread.
                 seen = seen.with(kind);
             }
             if selects_here {

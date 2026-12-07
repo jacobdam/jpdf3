@@ -753,7 +753,8 @@ fn the_stream_read_is_inside_the_lexing_budget() {
 /// stream. A stream over a table whose trailer has `/Encrypt 9 0 R`: with the stream's own
 /// `/Root 1 0 R` and no `/Encrypt`, the document is plain with `EncryptAbsentOverOlder`, as
 /// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (2026-12-07: not encrypted, 1
-/// page); without that `/Root` it decides nothing and the older value is refused.
+/// page); without that `/Root` it decides nothing and the older value is refused (there qpdf
+/// finds no `/Root`, mutool no page tree, and pdfinfo opens it: the engines split).
 #[test]
 fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
     let build = |root: &str| {

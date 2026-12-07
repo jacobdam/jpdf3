@@ -130,6 +130,8 @@ majority, which also keeps the view of a readable cross-reference that serves th
    0022 point 5 now decides which trailer counts, the newest with an `/Encrypt` key (in the
    scan, the last in file order first), so a lone `/Encrypt null` there, when the newest
    trailer has exactly one `/Root` key whose value is a reference, leaves older `/Encrypt` unread.
+   Amended 2026-12-07 (#869, option 1): the newest trailer decides, so no `/Encrypt` key there,
+   with that `/Root`, leaves older `/Encrypt` unread too (ADR 0022 point 5).
 4. **The scan.** At most once per open: a repair of a repair never runs.
    - It finds `N G obj` headers, parses each object it finds once and continues after the
      object's end (stream data skipped by #571's rule), so a header inside an object that

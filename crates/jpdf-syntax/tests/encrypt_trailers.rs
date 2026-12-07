@@ -384,7 +384,7 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
     // Three revisions, with one /Root reference (2 shapes): a newest lone null or a newest
     // trailer without /Encrypt over any 9 older pairs (18); with the 11 others, a newest one
     // without /Encrypt or a lone null over older and middle ones without it or with a lone
-    // null (4).
+    // null (2 newest shapes times 4 pairs).
     assert_eq!(
         (opened, opened_without_root, opened_three),
         (28, 28 + 11 * 4, 2 * 18 + 11 * 2 * 4)

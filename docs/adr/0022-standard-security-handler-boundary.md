@@ -12,9 +12,9 @@ of revisions 2 to 4 by its leading bytes: qpdf 12.4.2 and mutool 1.28.6 both ref
 bytes, so P14 rules that tolerance out, and any other length is `Malformed`
 (specs/core/security-handler.md item 7; #881 measures the short `/U` both engines open).
 Amended 2026-12-07 (#1042, the owner's ruling on #869, option 1): point 5, only the newest
-trailer decides; an update trailer without `/Encrypt` makes the document unencrypted, as one
-with `/Encrypt null` does, and an older trailer's `/Encrypt` is never the encryption
-dictionary, so that tolerance kind is gone.
+trailer decides; an update trailer without `/Encrypt`, with exactly one `/Root` reference,
+makes the document unencrypted, as one with `/Encrypt null` does, and an older trailer's
+`/Encrypt` is never the encryption dictionary, so that tolerance kind is gone.
 Amended 2026-12-06 (ADR 0037, the owner's ruling on #953): no wasm-bindgen. Point 1's JS
 `string` reaches the engine as UTF-8 bytes made by `TextEncoder`, which also turns a lone
 surrogate into U+FFFD; the rest of point 1 is unchanged.
@@ -153,8 +153,9 @@ scheme), and the one place where the decryption rule is applied.
    opens a file of that table whose `/Root` is that page tree node.
    Without one `/Root` reference the newest trailer decides nothing (a duplicate `/Root` key
    never lets it decide, a refusal on the safe side), and an older trailer's `/Encrypt` value
-   is refused (`Unsupported`): there the engines split, and an older trailer's value is never
-   read as the encryption dictionary. In a rebuilt
+   is refused (`Unsupported`): there the engines mostly split, and where all three open the
+   file (`/Root null /Root 1 0 R`) P22's first-entry rule refuses it (#739); an older
+   trailer's value is never read as the encryption dictionary. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.
    The objects of older revisions are then read as they are written, undecrypted, as those

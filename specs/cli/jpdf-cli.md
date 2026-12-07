@@ -143,9 +143,10 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, it is still exit 3. So is an update without `/Encrypt`, with its one `/Root`
-  reference, over an older non-null `/Encrypt`, whatever trailers lie between (#869, the
-  owner's ruling, option 1; exit 3 before it); without that `/Root`, it is still exit 3. A newest
+  `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its one `/Root`
+  reference, over an older non-null `/Encrypt`, whatever trailers lie between, is an
+  unencrypted document (#869, the owner's ruling, option 1; exit 3 before it, unless a lone
+  null between decided); without that `/Root`, it is still exit 3. A newest
   `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt`
   key in the trailer that decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
@@ -204,7 +205,7 @@ Not applicable (read-only).
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
 | `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |
-| unsupported structure (xref stream, a non-null `/Encrypt` or a duplicate `/Encrypt` key in the trailer that decides, read without an earlier error: the newest with the key, or an older one when a lone null decides nothing (Behavior); nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
+| unsupported structure (xref stream, a non-null `/Encrypt` or a duplicate `/Encrypt` key in the trailer that decides, read without an earlier error: the newest, or an older one when the newest decides nothing (Behavior); nested page tree) | 3 | `jpdf-cli: not implemented: <what>` |
 | any non-`info` command | 3 | `jpdf-cli: not implemented: <command>` |
 
 Every failure prints exactly one line (#557), followed by the memory report only when

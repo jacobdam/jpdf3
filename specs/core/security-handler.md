@@ -151,9 +151,11 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - *Only the newest trailer's.* When the newest trailer decides nothing (no value and not
      one `/Root` reference), an older trailer's value is
      `Unsupported("/Encrypt only in an older trailer")` at the newest older trailer with an
-     `/Encrypt` key, after its duplicate key check; a lone null there is no entry. There the
-     engines split (qpdf and mutool find no `/Root` for most shapes, pdfinfo reads the older
-     `/Encrypt`), so P14 admits neither reading, and an older trailer's `/Encrypt` is never the
+     `/Encrypt` key, after its duplicate key check; a lone null there is no entry. For most
+     such `/Root` shapes the engines split (qpdf and mutool find no `/Root`, pdfinfo reads the
+     older `/Encrypt`), and a refusal needs no engine table (P14). For `/Root null /Root 1 0 R`
+     all three open the file unencrypted (they keep the last entry), and the refusal is P22's
+     first-entry rule (#739), as for a lone null. An older trailer's `/Encrypt` is never the
      encryption dictionary (#869). In the committed `/Encrypt` engine table, 308 of 2899 rows
      are this refusal.
    - *Where the dictionary is* (point 5's location checks): a direct dictionary in that trailer
