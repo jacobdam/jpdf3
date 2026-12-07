@@ -475,27 +475,30 @@ the highest in either file or in an open PR (P18).
   `ops/protected-tests/guard-*/**`.
 
 ## P26. A guard rule against a remote ref write reads only plain words; a command naming a push that holds any shell construct is blocked
-- **Invariant:** for every guard rule that stops a remote ref write (a push rule): (1) it fires
-  when the inert view, with every character but ASCII letters, digits, whitespace, `.` and `-`
-  removed and lowercased, holds `push`, `send-pack`, `mirror` or `remote.`; (2) a command it
-  fires on passes only if every character of its inert view is an ASCII letter, a digit, a
-  space or one of `. _ / @ = + : -`; (3) on such a command, every word from the first one
-  holding `git` is read with no subcommand position or value-skip list, and a word starting
-  with `+`, `:` or `=`, a long option whose name is a prefix of `delete`, `force`,
-  `force-with-lease`, `force-if-includes`, `mirror` or `prune`, a short-option word holding `d`
-  or `f`, or a word holding `alias.` blocks; any word holding `remote.` and then `.push` or
-  `.mirror` blocks; (4) ADR 0038 clauses 1 and 3 hold; (5) its residual list names only ADR
-  0038 clause 4's kinds.
+- **Invariant:** for every guard rule that stops a remote ref write (a push rule), over the
+  command text with only a single plain tagged gh post's title and body removed: (1) it fires
+  when that text, with backslash-newlines and then every character but ASCII letters, digits,
+  whitespace, `.` and `-` removed and lowercased, holds `push`, `send-pack`, `mirror`,
+  `remote.`, `refs`, `delete-branch` or the words `gh pr close`; (2) a command it fires on
+  passes only if every character of the text is an ASCII letter, a digit, the space or one of
+  `. _ / @ = + : -`; (3) on such a command every word, lowercased, is read with no subcommand
+  position, value-skip list or `git` anchor, and a word starting with `+`, `:` or `=`, a long
+  option whose name is a prefix of `delete`, `delete-branch`, `force`, `force-with-lease`,
+  `force-if-includes`, `mirror` or `prune`, a short-option word holding `d` or `f`, a word
+  holding `alias.` or `git/refs`, or one holding `remote.` and then `.push` or `.mirror`
+  blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the commands it fires on;
+  (5) its residual list names only the kinds ADR 0041 clause 5 lists.
 - **Decided in:** ADR 0041.
-- **Enforced by:** nothing yet; ADR 0041's task 1 adds the self-test cases (a gate, through an
-  `ops/proposals/` file), and task 2 proposes the server-side ruleset. The rest is reviewer
-  vigilance.
+- **Enforced by:** nothing yet; ADR 0041's tasks 1 and 3 add the self-test cases (a gate,
+  through `ops/proposals/` files), and task 2 proposes the server-side ruleset. The rest is
+  reviewer vigilance.
 - **Reviewers check:** a push rule reads no quote, escape, expansion, substitution or separator
   (a reading that turns a block into a pass is a defect, whatever it gets right); each closed
-  list has a case per entry and each character outside the plain set has a blocked case; a
-  finding that writes a remote ref through something on the residual list is at most a minor
-  and goes to task 2's layer, while a reproduced write that clauses 1 to 3 should block, or that
-  isn't on the list, is a defect of the rule; a false positive is listed, not fixed by reading
-  the shell.
+  list has a case per entry, each character outside the plain set has a blocked case, clause
+  1's cleaning and both lowercasings each have a case a rule without them allows, and
+  the cap has a case at it and one past it; a finding that writes a remote ref through
+  something on the residual list is at most a minor and goes to task 2's layer, while a
+  reproduced write that clauses 1 to 3 should block, or that isn't on the list, is a defect of
+  the rule; a false positive is listed, not fixed by reading the shell.
 - **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/proposals/guard-*/**`,
   `ops/protected-tests/guard-*/**`, `ops/proposals/agent-branch-ruleset*`.
