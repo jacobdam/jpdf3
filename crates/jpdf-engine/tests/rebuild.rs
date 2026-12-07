@@ -274,12 +274,16 @@ fn only_parsed_objects_are_definitions() {
         rebuilt(1, RebuildCause::NoStartxref)
     );
     // The same in stream data, with an indirect `/Length` the scan can't read: the data runs
-    // to `endstream`. qpdf and mutool: 1.
+    // to `endstream`. The embedded `2 0 obj` lists two distinct pages, so each engine's count
+    // shows which definition it used (S1.9): mutool reads 1 (the object before the stream),
+    // qpdf 2 (it takes the header in the stream data), pdfinfo fails (no trailer). jpdf reads
+    // it as mutool does (ADR 0021 point 4: stream data is skipped).
     let in_stream = HEADER.to_owned()
         + &catalog
         + &pages(2, &[3])
         + &page(3, 2)
-        + "5 0 obj\n<< /Length 6 0 R >>\nstream\n2 0 obj << /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>\nendstream\nendobj\n";
+        + &page(4, 2)
+        + "5 0 obj\n<< /Length 6 0 R >>\nstream\n2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendstream\nendobj\n";
     assert_eq!(
         open("header-in-stream", &in_stream),
         rebuilt(1, RebuildCause::NoStartxref)
@@ -385,5 +389,165 @@ fn the_scan_keeps_to_the_limits() {
     assert_eq!(
         open_as("roots-past-cap", &ring, &with(8, 2)),
         no_startxref(&ring)
+    );
+}
+
+/// A comment outside any object runs to the end of its line, and a `/` before a keyword makes
+/// it a name: neither is a header or a trailer (S1.4). Near misses: the same text right after
+/// the comment's line ends, or after a name and a line break. qpdf and mutool read each count
+/// below (pdfinfo fails on all: no trailer), except `trailer-after-name`, which both read as 2
+/// unencrypted pages (their object 9 is missing): jpdf refuses it, the scan's refusal on the
+/// safe side (`the_scan_refuses_encrypt`).
+#[test]
+fn comments_and_names_hold_no_keywords() {
+    let text = HEADER.to_owned() + &body(2);
+    let commented = text.clone() + "% 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n";
+    assert_eq!(
+        open("header-in-comment", &commented),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+    let after = text.clone() + "% x\n" + &pages(2, &[3]);
+    assert_eq!(
+        open("header-after-comment", &after),
+        rebuilt(1, RebuildCause::NoStartxref)
+    );
+    let name = text.clone() + "/trailer << /Encrypt 9 0 R >>\n";
+    assert_eq!(
+        open("trailer-as-name", &name),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+    let after_name = text.clone() + "/x\ntrailer << /Encrypt 9 0 R >>\n";
+    assert_eq!(
+        open("trailer-after-name", &after_name),
+        Err(EngineError::Unsupported("encrypted documents"))
+    );
+    let number_name = text.clone() + "/2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n";
+    assert_eq!(
+        open("header-number-as-name", &number_name),
+        rebuilt(2, RebuildCause::NoStartxref)
+    );
+}
+
+/// ADR 0022 point 5 over the scan's trailers (ADR 0021 point 3; S1.5): the newest trailer with
+/// an `/Encrypt` key decides, so a lone null there, when the newest trailer has exactly one
+/// `/Root` reference, leaves an older `/Encrypt` unread. Near misses: no `/Root` or two in the
+/// newest trailer, `/Encrypt` twice, a newer non-null value. qpdf, mutool and pdfinfo read all
+/// six files as 1 unencrypted page (their object 9 is missing); the near misses are the chain
+/// read's refusals on the safe side (ADR 0022 point 5), kept by the scan.
+#[test]
+fn a_newer_null_encrypt_decides_in_the_scan() {
+    let text = HEADER.to_owned() + &body(1);
+    let older = "trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n";
+    let enc = Err(EngineError::Unsupported("encrypted documents"));
+    let null_over = Ok((
+        1,
+        Recovery::new(
+            Some(RebuildCause::NoStartxref),
+            Tolerances::of(&[Tolerance::EncryptNullOverOlder]),
+        ),
+    ));
+    let decides = text.clone() + older + "trailer\n<< /Root 1 0 R /Encrypt null >>\n";
+    assert_eq!(open("null-over-older", &decides), null_over);
+    // The null in a middle trailer, the newest with one `/Root` and no `/Encrypt`.
+    let middle =
+        text.clone() + older + "trailer\n<< /Encrypt null >>\n" + "trailer\n<< /Root 1 0 R >>\n";
+    assert_eq!(open("null-in-middle", &middle), null_over);
+    for (name, newest) in [
+        ("null-no-root", "trailer\n<< /Encrypt null >>\n"),
+        (
+            "null-two-roots",
+            "trailer\n<< /Root 1 0 R /Root 1 0 R /Encrypt null >>\n",
+        ),
+        (
+            "null-twice",
+            "trailer\n<< /Root 1 0 R /Encrypt null /Encrypt null >>\n",
+        ),
+        (
+            "value-over-null",
+            "trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n",
+        ),
+    ] {
+        let first = if name == "value-over-null" {
+            "trailer\n<< /Root 1 0 R /Encrypt null >>\n"
+        } else {
+            older
+        };
+        assert_eq!(open(name, &(text.clone() + first + newest)), enc, "{name}");
+    }
+}
+
+/// ADR 0021 point 4: every trailer dictionary takes a slot in the ring of `max_xref_sections`,
+/// so a newer trailer without `/Root` drops the oldest's root (S1.6). qpdf, mutool and pdfinfo
+/// read both files as 1 page; ADR 0021 point 4's cap is jpdf's bound.
+#[test]
+fn a_trailer_without_root_takes_a_slot() {
+    let mut text = HEADER.to_owned() + &obj(1, "<< /Type /Other /Pages 2 0 R >>");
+    text += &pages(2, &[3]);
+    text += &page(3, 2);
+    text += "trailer\n<< /Root 1 0 R >>\ntrailer\n<< /Size 7 >>\n";
+    let with = |sections| Limits {
+        max_xref_sections: sections,
+        ..Limits::default()
+    };
+    assert_eq!(
+        open_as("rootless-at-cap", &text, &with(2)),
+        Ok((
+            1,
+            Recovery::new(
+                Some(RebuildCause::NoStartxref),
+                Tolerances::of(&[Tolerance::CatalogType])
+            )
+        ))
+    );
+    assert_eq!(
+        open_as("rootless-past-cap", &text, &with(1)),
+        no_startxref(&text)
+    );
+}
+
+/// The look-back before `obj` takes any run of white space (S1.7), and at most 10 digits for
+/// each number (specs/core/rebuild.md item 2): the catalog's header with 33 spaces in either
+/// place, and its number with 10 digits, is found; with 11 digits it is not, and the file has
+/// no root. qpdf and mutool read 1 page from both white-space files; on the digit files mutool
+/// reads 1 and qpdf fails (pdfinfo fails on all four: no trailer), so the 11-digit bound is
+/// jpdf's (a `u32` has 10 digits).
+#[test]
+fn the_header_look_back_takes_long_white_space() {
+    let text = HEADER.to_owned() + &body(1);
+    let spaces = " ".repeat(33);
+    for (name, header) in [
+        ("space-before-generation", format!("1{spaces}0 obj")),
+        ("space-before-obj", format!("1 0{spaces}obj")),
+        ("ten-digit-number", "0000000001 0 obj".to_owned()),
+    ] {
+        let padded = text.replacen("1 0 obj", &header, 1);
+        assert_eq!(
+            open(name, &padded),
+            rebuilt(1, RebuildCause::NoStartxref),
+            "{name}"
+        );
+    }
+    let eleven = text.replacen("1 0 obj", "00000000001 0 obj", 1);
+    assert_eq!(open("eleven-digit-number", &eleven), no_startxref(&eleven));
+}
+
+/// ADR 0021 row 7: with a readable chain, its table decides, even when the file holds a later
+/// definition the table never lists; once only the chain is damaged, the scan's last
+/// definition does (S1.11). qpdf, mutool and pdfinfo read 2, then 1.
+#[test]
+fn a_readable_table_takes_precedence_over_later_definitions() {
+    let objects = HEADER.to_owned() + &body(2);
+    let listed = offsets(&objects, 4);
+    let with_later = objects + &pages(2, &[3]);
+    let table_at = with_later.len();
+    let good = with_later + &xref(&listed, "/Size 5 /Root 1 0 R", table_at);
+    assert_eq!(
+        open("table-over-later", &good),
+        Ok((2, Recovery::default()))
+    );
+    let damaged = good.replace(&format!("startxref\n{table_at}\n"), "startxref\n99999\n");
+    assert_eq!(
+        open("later-after-damage", &damaged),
+        rebuilt(1, RebuildCause::NoSectionAtOffset)
     );
 }

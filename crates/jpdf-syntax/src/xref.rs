@@ -185,8 +185,8 @@ impl<'a> XrefDocument<'a> {
     /// The rebuild (ADR 0021 points 2 and 4; specs/core/rebuild.md): the scan's view replaces
     /// the whole cross-reference, carrying the lexing budget the chain read spent. With no
     /// `/Root` found, `error`, the chain read's, is returned. The tolerances the chain read and
-    /// the scan noted are dropped with the chain's view: only what is read from the rebuilt
-    /// view counts.
+    /// the scan's parses noted are dropped with the chain's view: only what is read from the
+    /// rebuilt view counts, and the scan's own reading of its trailers' `/Encrypt`.
     fn rebuild(
         data: &'a [u8],
         limits: &Limits,
@@ -203,7 +203,7 @@ impl<'a> XrefDocument<'a> {
             limits: limits.clone(),
             entries: view.entries,
             trailer: view.trailer,
-            tolerances: Tolerances::NONE,
+            tolerances: view.tolerances,
             rebuilt: Some(cause),
             budget,
             spans: RefCell::new(BTreeMap::new()),
@@ -2178,7 +2178,9 @@ mod tests {
         }
         // After a newer /Encrypt null, an older trailer with /Encrypt is still parsed and
         // checked: its malformed /Prev is the chain read's answer. Since #577 that starts the
-        // rebuild, whose scan refuses the /Encrypt it finds (ADR 0021 point 3).
+        // rebuild, whose scan applies the same newest-first rule (ADR 0022 point 5, S1.5): the
+        // newer lone null decides, the file has no object 1 for its `/Root`, so the chain
+        // read's error is returned.
         let data = chain(&[
             "/Size 1 /Encrypt 9 0 R /Prev (x)",
             "/Size 1 /Root 1 0 R /Encrypt null",
@@ -2189,7 +2191,7 @@ mod tests {
         );
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            encrypted
+            Err(malformed("/Prev is not an integer", 9))
         );
         // And the chain limits still count it (S1.4): two one-entry sections parse at a limit
         // of 2 sections and 2 entries, and each limit at 1 is refused.

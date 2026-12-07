@@ -7,25 +7,32 @@ use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, Parser, Token, is_regular, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
+use crate::recovery::{Tolerance, Tolerances};
 use crate::stream;
 use crate::xref::{Entry, newest_per_number};
 
-/// The longest run of white space the look-back before `obj` steps over, between the
-/// generation and `obj` and between the number and the generation (specs/core/rebuild.md
-/// item 2).
-const MAX_SPACE: usize = 32;
+/// The look-back before `obj` steps over any run of white space, between the generation and
+/// `obj` and between the number and the generation (specs/core/rebuild.md item 2): it stops at
+/// the first byte that is neither, at the latest at the previous keyword the search found, so
+/// no byte is looked back over twice (S1.7).
+const MAX_SPACE: usize = usize::MAX;
 /// The longest run of digits the look-back reads for the number and for the generation: an
 /// object number fits in 10 digits (`u32`), a generation in 5, leading zeros allowed up to 10.
 const MAX_DIGITS: usize = 10;
 
 const OBJ: &[u8] = b"obj";
 const TRAILER: &[u8] = b"trailer";
+/// A comment outside any object: the rest of its line is not searched (S1.4).
+const COMMENT: &[u8] = b"%";
 
 /// The view the scan built: one in-use entry per number (the last definition in file order)
 /// and a trailer holding `/Root` alone.
 pub(crate) struct Rebuilt {
     pub(crate) entries: Vec<Entry>,
     pub(crate) trailer: Dict,
+    /// [`Tolerance::EncryptNullOverOlder`] when the newest trailer's lone null left an older
+    /// `/Encrypt` unread, as the chain read notes it.
+    pub(crate) tolerances: Tolerances,
 }
 
 /// A definition whose value is a dictionary that could be the document's root.
@@ -43,9 +50,10 @@ struct Mark {
 }
 
 /// The `/Root` references of the newest `cap` trailers found, in a ring: a push past `cap`
-/// overwrites the oldest (ADR 0021 point 4).
+/// overwrites the oldest (ADR 0021 point 4). Every trailer dictionary takes a slot, `None`
+/// when it names no root, so a newer trailer without `/Root` still drops the oldest (S1.6).
 struct Roots {
-    refs: Vec<ObjRef>,
+    refs: Vec<Option<ObjRef>>,
     /// The slot the next push overwrites once the ring is full: the oldest.
     next: usize,
     cap: usize,
@@ -60,7 +68,7 @@ impl Roots {
         }
     }
 
-    fn push(&mut self, r: ObjRef) -> Result<(), SyntaxError> {
+    fn push(&mut self, r: Option<ObjRef>) -> Result<(), SyntaxError> {
         if self.refs.len() < self.cap {
             return mem::push(&mut self.refs, r);
         }
@@ -75,7 +83,61 @@ impl Roots {
     /// The kept references, newest first.
     fn newest_first(&self) -> impl Iterator<Item = ObjRef> + '_ {
         let (newer, older) = self.refs.split_at(self.next.min(self.refs.len()));
-        newer.iter().rev().chain(older.iter().rev()).copied()
+        newer
+            .iter()
+            .rev()
+            .chain(older.iter().rev())
+            .filter_map(|r| *r)
+    }
+}
+
+/// What the `/Encrypt` keys of the trailers found say, in file order (ADR 0022 point 5 over the
+/// scan's view, ADR 0021 point 3; S1.5). A trailer here is a `trailer` dictionary or a
+/// cross-reference stream's dictionary.
+#[derive(Default)]
+struct Encryption {
+    /// The newest trailer has exactly one `/Root` key and its value is a reference.
+    newest_root_is_one_ref: bool,
+    /// The newest trailer with an `/Encrypt` key holds one, whose value is `null`.
+    newest_key_is_lone_null: bool,
+    /// Some trailer has a non-null `/Encrypt` value or the key twice.
+    any_value: bool,
+}
+
+impl Encryption {
+    /// Records the trailer dictionary `d`, newer than every one recorded before.
+    fn record(&mut self, d: &Dict) {
+        let mut roots = d.0.iter().filter(|(k, _)| k == b"Root");
+        self.newest_root_is_one_ref = matches!(
+            (roots.next(), roots.next()),
+            (Some((_, Object::Ref(_))), None)
+        );
+        let keys = d.0.iter().filter(|(k, _)| k == b"Encrypt").count();
+        if keys == 0 {
+            return;
+        }
+        // `get` reads a null value as no entry (§7.3.7).
+        let lone_null = keys == 1 && d.get(b"Encrypt").is_none();
+        self.newest_key_is_lone_null = lone_null;
+        self.any_value |= !lone_null;
+    }
+
+    /// A lone `null` in the newest trailer with the key decides when the newest trailer has
+    /// one `/Root` reference, and older values are not read (the tolerance it returns notes
+    /// that); otherwise a null is no entry and any value refuses the document (a rebuilt
+    /// document is never decrypted).
+    fn check(&self) -> Result<Tolerances, SyntaxError> {
+        if self.newest_root_is_one_ref && self.newest_key_is_lone_null {
+            return Ok(if self.any_value {
+                Tolerances::of(&[Tolerance::EncryptNullOverOlder])
+            } else {
+                Tolerances::NONE
+            });
+        }
+        if self.any_value {
+            return Err(SyntaxError::Unsupported("encrypted documents"));
+        }
+        Ok(Tolerances::NONE)
     }
 }
 
@@ -99,6 +161,8 @@ struct Cursor {
     /// Set once a stream's data had no `endstream` after it: from there on no stream can end,
     /// so a later stream is refused without searching again.
     no_endstream_from: Option<usize>,
+    /// The trailers' `/Encrypt` keys so far.
+    encryption: Encryption,
 }
 
 impl Cursor {
@@ -143,14 +207,25 @@ pub(crate) fn scan(
         search: 0,
         floor: 0,
         no_endstream_from: None,
+        encryption: Encryption::default(),
     };
     loop {
         let mut finder = Parser::new(data, cur.search, limits, budget);
-        let Some((at, which)) = finder.lexer.find_first_of(&[OBJ, TRAILER])? else {
+        let Some((at, which)) = finder.lexer.find_first_of(&[OBJ, TRAILER, COMMENT])? else {
             break;
         };
         let keyword_end = finder.lexer.pos();
         cur.search = keyword_end;
+        if which == 2 {
+            // ISO 32000-2 §7.2.4: a comment runs to the end of its line. Its `obj` and
+            // `trailer` are not keywords, and no header starts inside it (S1.4).
+            if finder.lexer.find_first_of(&[b"\n", b"\r"])?.is_none() {
+                break;
+            }
+            cur.search = finder.lexer.pos();
+            cur.floor = cur.floor.max(cur.search);
+            continue;
+        }
         if which == 0 {
             let found = definition(data, limits, budget, at, &mut cur)?;
             if let Some((num, generation, start, value)) = found {
@@ -170,6 +245,7 @@ pub(crate) fn scan(
             roots.push(root)?;
         }
     }
+    let tolerances = cur.encryption.check()?;
     // Every `Ok` comes after a check of every byte charged (ADR 0021 point 4): the last search
     // checked, and so does this.
     Parser::new(data, 0, limits, budget).lexer.check_budget()?;
@@ -186,6 +262,7 @@ pub(crate) fn scan(
     Ok(Some(Rebuilt {
         entries,
         trailer: Dict(trailer),
+        tolerances,
     }))
 }
 
@@ -243,8 +320,9 @@ fn definition(
 }
 
 /// Where the header `N G` before the `obj` at `at` starts: back over white space, digits,
-/// white space and digits, each run at most `MAX_SPACE` or `MAX_DIGITS` bytes and at least one,
-/// preceded by the start of the file or a byte that is not regular, and never before `floor`.
+/// white space and digits, each run at least one byte (white space of any length, digits at most
+/// `MAX_DIGITS`), preceded by the start of the file or a byte that is neither regular nor `/`,
+/// and never before `floor`.
 /// Also returns how many bytes it looked at, which the caller charges.
 fn header_start(data: &[u8], at: usize, floor: usize) -> (Option<usize>, usize) {
     let mut i = at;
@@ -272,7 +350,8 @@ fn header_start(data: &[u8], at: usize, floor: usize) -> (Option<usize>, usize) 
         run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
         let before = i.checked_sub(1).and_then(|b| data.get(b)).copied();
         before_read = before.is_some();
-        if before.is_some_and(is_regular) {
+        // A `/` before the number makes it part of a name (S1.4).
+        if before.is_some_and(|b| is_regular(b) || b == b'/') {
             return None;
         }
         Some(i)
@@ -289,12 +368,11 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
     if !p.lexer.eat_keyword(b"stream")? {
         return Ok(Value::Dict(dict));
     }
-    // ISO 32000-2 §7.5.8.2: a cross-reference stream's dictionary is a trailer; its `/Encrypt`
-    // makes the document encrypted (ADR 0021 point 3). Checked before the body is read, so a
-    // stream cut before its `endstream` is refused too (R1.1).
-    let xref_stream = dict.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]);
-    if xref_stream && dict.get(b"Encrypt").is_some() {
-        return Err(SyntaxError::Unsupported("encrypted documents"));
+    // ISO 32000-2 §7.5.8.2: a cross-reference stream's dictionary is a trailer, whose
+    // `/Encrypt` counts as a `trailer` dictionary's does (ADR 0021 point 3). Recorded before
+    // the body is read, so a stream cut before its `endstream` counts too (R1.1).
+    if dict.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]) {
+        cur.encryption.record(&dict);
     }
     let at = p.lexer.pos();
     if cur.no_endstream_from.is_some_and(|from| at >= from) {
@@ -314,9 +392,9 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
     Ok(Value::Other)
 }
 
-/// The `/Root` reference of the `trailer` dictionary whose keyword starts at `at`, when it has
-/// one. A trailer with `/Encrypt` is `Unsupported` (ADR 0021 point 3: until #568's design says
-/// which `/Encrypt` a rebuilt document uses).
+/// The `trailer` dictionary whose keyword starts at `at`: `Some` with its `/Root` reference,
+/// if any, when it parsed as a dictionary. Its `/Encrypt` keys are recorded in the cursor
+/// (ADR 0021 point 3: until #568's design says which `/Encrypt` a rebuilt document uses).
 fn trailer(
     data: &[u8],
     limits: &Limits,
@@ -324,7 +402,7 @@ fn trailer(
     at: usize,
     keyword_end: usize,
     cur: &mut Cursor,
-) -> Result<Option<ObjRef>, SyntaxError> {
+) -> Result<Option<Option<ObjRef>>, SyntaxError> {
     if at < cur.lexed {
         return Ok(None);
     }
@@ -333,7 +411,8 @@ fn trailer(
     Parser::new(data, at, limits, budget)
         .lexer
         .charge_read(usize::from(before.is_some()))?;
-    if before.is_some_and(is_regular) {
+    // After `/` it is a name (S1.4).
+    if before.is_some_and(|b| is_regular(b) || b == b'/') {
         return Ok(None);
     }
     let mut p = Parser::new(data, at, limits, budget);
@@ -348,13 +427,11 @@ fn trailer(
             let Object::Dict(d) = object else {
                 return Ok(None);
             };
-            if d.get(b"Encrypt").is_some() {
-                return Err(SyntaxError::Unsupported("encrypted documents"));
-            }
-            Ok(match d.get(b"Root") {
+            cur.encryption.record(&d);
+            Ok(Some(match d.get(b"Root") {
                 Some(Object::Ref(r)) => Some(*r),
                 _ => None,
-            })
+            }))
         }
         Err(SyntaxError::Malformed { .. }) => {
             cur.failed(keyword_end, p.lexer.pos(), p.lexer.reach());
