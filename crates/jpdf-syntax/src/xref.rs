@@ -357,8 +357,11 @@ impl<'a> XrefDocument<'a> {
                         // one `/Root` reference (tests/engines/encrypt_trailers.tsv). Mostly the
                         // engines split there (qpdf and mutool find no `/Root`, pdfinfo reads
                         // the older `/Encrypt`), and a refusal is no tolerance (P14, ADR 0025);
-                        // where all three open it (`/Root null /Root 1 0 R`, the last entry)
-                        // the refusal is P22's first-entry rule, as for the lone null (#739).
+                        // where all three open it, the refusal is the gate's: for
+                        // `/Root null /Root 1 0 R` (they keep the last entry) by P22's
+                        // first-entry rule, as for the lone null (#739), and for a direct catalog
+                        // dictionary (over an older value other than object 9 or a direct
+                        // dictionary) because that `/Root` is not a reference.
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));

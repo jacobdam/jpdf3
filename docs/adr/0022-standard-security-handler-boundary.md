@@ -154,8 +154,9 @@ scheme), and the one place where the decryption rule is applied.
    Without one `/Root` reference the newest trailer decides nothing (a duplicate `/Root` key
    never lets it decide, a refusal on the safe side), and an older trailer's `/Encrypt` value
    is refused (`Unsupported`): there the engines mostly split, and where all three open the
-   file (`/Root null /Root 1 0 R`) P22's first-entry rule refuses it (#739); an older
-   trailer's value is never read as the encryption dictionary. In a rebuilt
+   file the gate refuses it (`/Root null /Root 1 0 R` by P22's first-entry rule, #739; a
+   direct catalog dictionary as `/Root` because it is not a reference); an older trailer's
+   value is never read as the encryption dictionary. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.
    The objects of older revisions are then read as they are written, undecrypted, as those
