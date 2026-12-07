@@ -64,11 +64,11 @@ warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
 engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. Every row but five was on main before ADR 0025 merged (2026-12-05), so it is listed
+2 pages. Every row but six was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
-consensus table. The three later rows carry their own evidence: the stream data start (#796)
+consensus table. Three of the later rows carry their own evidence: the stream data start (#796)
 its committed engine table `crates/jpdf-syntax/tests/engines/stream_start.tsv` and the test
 that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) its
 committed engine table `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test
