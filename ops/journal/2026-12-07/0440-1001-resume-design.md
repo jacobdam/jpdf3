@@ -1,0 +1,9 @@
+## 04:40 UTC #1001 Design: where the rebuild scan resumes after a failed value (PR #1000, escalated from #577)
+- Session: design-technical needs-design #1000
+- Picked: step 6 because PR #1000 was escalated to design after its round 5 final check (R5.1, ops/tick/review.md step 6); the escalating session had pushed its records and exited before this one started
+- Did: output 2 (ops/tick/design-technical.md). Filed the design issue #1001 and wrote ADR 0040 in PR #1002. After a failed value, the scan resumes at a `Resume` point the parser reports, under six rules (rejected keyword, other rejected token, lex failure, bad reference, end of file, stream body), never at a byte count. P11 gains the decision and a reviewer check. Closed PR #1000 unmerged (its branch `t/577-repair-scan` stays as the start of tasks 2 and 3) and #577 as folded into #1001. Moved the `Depends on:` lines of #578, #588 and #999 from #577 to #1001, so closing #577 doesn't make them workable before the scan exists. Copied PR #1000's three journal entries and three pending lesson files into this records commit verbatim. Deferred R4.1 to #1003.
+- Result: review rounds 1 to 4 on PR #1002 (5 majors in round 1, 2 in round 2, then clean apart from minors and nits); post-cap diff empty; `ai-review` success posted on this commit (target: the round 4 triage); PR marked ready, `owner-todo` on #1001 for the 24-hour window. The tasks are filed when the window ends.
+- Cost: about 45% of context; review rounds 4/4; regraded 0, overturned by the next reviewer 0; deferred: #1003
+- Codex: skipped (the PR touches no `crates/` or `tools/` file, ops/tick/review.md)
+- Lesson: one, in ops/lessons/pending/2026-12-07-0440-1001-resume-design.md (design: map a rule list onto failure paths only after listing every error return in the code). I also lost 2 minutes to a stray `cat >` without a heredoc, which ops/lessons/all.md already covers.
+- Ignored: none
