@@ -976,8 +976,17 @@ fn directory_ending_past_4_gib() {
     p32(&mut tail, cd_size);
     p32(&mut tail, cd_offset);
     p16(&mut tail, 0);
+    // The directory's 51 bytes sit right before the record, inside the tail (S7.4).
+    let dir_at = sub(sub(65_577, 22), 51);
+    for (i, b) in tail[dir_at..sub(65_577, 22)].iter_mut().enumerate() {
+        *b = u8::try_from(add(i, 1)).unwrap();
+    }
     let e = find_eocd(&tail, archive_len).unwrap();
     assert_eq!((e.cd_offset, e.cd_size), (0xFFFF_FFFE, 51));
+    assert_eq!(
+        cd_in_tail(&tail, archive_len, &e),
+        Some(&tail[dir_at..sub(65_577, 22)])
+    );
     for size in [50u32, 52] {
         let mut t = tail.clone();
         put32(&mut t, sub(65_577, 10), size);
@@ -1006,9 +1015,17 @@ fn most_minimal_entries_under_the_cap() {
 
 #[test]
 fn extra_field_cut_with_no_comment() {
-    // The second entry of two() ends in its 4-byte extra field, no comment: one byte less is
-    // a truncation (S6.5).
-    let z = build(0, &two(), b"");
+    // The second entry of two() ends in its extra field (2 or 4 bytes), no comment: one byte
+    // less is a truncation (S6.5, S7.6).
+    for extra in [2, 4] {
+        let mut ms = two();
+        ms[1].cd_extra = extra;
+        extra_field_cut(&ms);
+    }
+}
+
+fn extra_field_cut(ms: &[M]) {
+    let z = build(0, ms, b"");
     let e = z.eocd().unwrap();
     assert_eq!(
         parse_central_directory(z.cd(), &e).unwrap().members.len(),
@@ -1038,6 +1055,10 @@ fn longest_kept_name_through_the_local_header() {
     let mm = member(&z.bytes[..285], entry, &e).unwrap();
     assert_eq!((mm.data, mm.csize), (285, 3));
     err(member(&z.bytes[..284], entry, &e), "name differs");
+    // The full header with only the name's last byte changed (S7.7).
+    let mut header = z.bytes[..285].to_vec();
+    header[284] = b'm';
+    err(member(&header, entry, &e), "name differs");
 }
 
 #[test]
@@ -1082,4 +1103,62 @@ fn every_skip_reason_checks_the_extent() {
             "entry 2: member runs past",
         );
     }
+}
+
+#[test]
+fn empty_archive() {
+    // A 22-byte archive: only the record, every field 0 (S7.3).
+    let z = build(0, &[], b"");
+    assert_eq!(z.bytes.len(), 22);
+    let e = z.eocd().unwrap();
+    assert_eq!((e.entries, e.cd_offset, e.cd_size), (0, 0, 0));
+    assert_eq!(
+        parse_central_directory(z.cd(), &e).unwrap(),
+        Directory::default()
+    );
+}
+
+#[test]
+fn most_kept_entries_under_the_cap() {
+    // 41 120 kept entries (5-digit names, 1-byte stored files, 51 directory bytes each) fill
+    // the directory to 2 097 120 bytes; every one is a member (S7.5).
+    let mut ms = Vec::new();
+    let mut size = 0usize;
+    while add(size, add(CD_ENTRY_LEN, 5)) <= 2_097_140 {
+        let x = m(&format!("{:05}", ms.len()), b"1");
+        size = add(size, add(CD_ENTRY_LEN, x.name.len()));
+        ms.push(x);
+    }
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    assert_eq!((ms.len(), e.cd_size), (41_120, 2_097_120));
+    let dir = parse_central_directory(z.cd(), &e).unwrap();
+    assert_eq!(dir.skipped, Skips::default());
+    assert_eq!(dir.members.len(), ms.len());
+}
+
+#[test]
+fn stored_empty_entry_extent() {
+    // A stored empty file last: its header and name end exactly at the directory and it is an
+    // empty skip; its offset one byte later runs past it (S7.8).
+    let mut ms = two();
+    let mut x = m("empty.pdf", b"");
+    x.size = 0;
+    ms.push(x);
+    let z = build(0, &ms, b"");
+    let e = z.eocd().unwrap();
+    assert_eq!(
+        parse_central_directory(z.cd(), &e).unwrap().skipped.empty,
+        1
+    );
+    let mut cd = z.cd().to_vec();
+    let third = add(
+        add(CD_ENTRY_LEN, ms[0].name.len()),
+        add(add(CD_ENTRY_LEN, ms[1].name.len()), ms[1].cd_extra),
+    );
+    put32(&mut cd, add(third, 42), n32(add(z.headers[2], 1)));
+    err(
+        parse_central_directory(&cd, &e),
+        "entry 2: member runs past",
+    );
 }
