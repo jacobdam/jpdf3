@@ -1,0 +1,122 @@
+//! Stream bodies: from the `stream` keyword to `endstream`. ISO 32000-2 §7.3.8.
+//! Spec: specs/core/streams.md.
+
+use std::ops::Range;
+
+use crate::error::{SyntaxError, malformed};
+use crate::lexer::Lexer;
+use crate::object::{Dict, Object};
+
+const ENDSTREAM: &[u8] = b"endstream";
+
+/// What a stream's `/Length` entry gives, once an indirect value is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Length {
+    /// An integer (negative and huge values included; [`read_body`] checks them).
+    Value(i64),
+    /// Missing, not an integer, or an indirect reference that doesn't resolve to one.
+    Unusable,
+}
+
+/// The `/Length` of `dict`: direct, or through `indirect` for a reference (§7.3.8.2 allows an
+/// indirect object). `indirect` returns `Length::Unusable` for a reference whose value isn't
+/// an integer.
+pub(crate) fn length_of(
+    dict: &Dict,
+    indirect: impl FnOnce(crate::ObjRef) -> Result<Length, SyntaxError>,
+) -> Result<Length, SyntaxError> {
+    match dict.get(b"Length") {
+        Some(Object::Integer(n)) => Ok(Length::Value(*n)),
+        Some(Object::Ref(r)) => indirect(*r),
+        _ => Ok(Length::Unusable),
+    }
+}
+
+/// Reads a stream body. `lexer` stands just after the `stream` keyword; on success the lexer
+/// stands just after `endstream`, and the result is the raw data's byte range in `data`.
+/// `length` gives the `/Length` ([`length_of`]); it is called only once the end-of-line
+/// marker is found.
+///
+/// 1. The end-of-line marker after `stream` is skipped (`Lexer::skip_stream_eol`); with none,
+///    the object is `Malformed` (reference engines read it two ways).
+/// 2. A usable `/Length` is trusted when the data it spans ends inside the file and is followed,
+///    after white space, by the bytes `endstream` (§7.3.8.1).
+/// 3. Otherwise (missing, not an integer, negative, past the end of the file, or not followed
+///    by `endstream`), the data runs to the first `endstream` after its start, minus one
+///    end-of-line marker before it (CRLF, LF or CR). The search is charged to the document's
+///    lexing budget, which bounds it. No `endstream` before the end of the file is `Malformed`.
+pub(crate) fn read_body(
+    lexer: &mut Lexer<'_, '_>,
+    data: &[u8],
+    length: impl FnOnce() -> Result<Length, SyntaxError>,
+) -> Result<Range<usize>, SyntaxError> {
+    if !lexer.skip_stream_eol()? {
+        return Err(malformed("no end-of-line marker after stream", lexer.pos()));
+    }
+    let start = lexer.pos();
+    // Read only now, so a stream with no marker is refused before its length object is read.
+    if let Length::Value(n) = length()?
+        && let Some(end) = usize::try_from(n)
+            .ok()
+            .and_then(|n| start.checked_add(n))
+            .filter(|end| *end <= data.len())
+    {
+        lexer.seek(end);
+        lexer.skip_whitespace()?;
+        if lexer.eat_literal(ENDSTREAM)? {
+            return Ok(start..end);
+        }
+        lexer.seek(start);
+    }
+    let Some(keyword) = lexer.find(ENDSTREAM)? else {
+        return Err(malformed("stream without endstream", start));
+    };
+    Ok(start..strip_eol(data, start, keyword))
+}
+
+/// The end of data that runs from `start` to `keyword`, without one end-of-line marker before
+/// `keyword` (§7.3.8.1: the marker before `endstream` is not data).
+fn strip_eol(data: &[u8], start: usize, keyword: usize) -> usize {
+    let before = |n: usize| {
+        keyword
+            .checked_sub(n)
+            .filter(|at| *at >= start)
+            .and_then(|at| data.get(at..keyword).map(|b| (at, b)))
+    };
+    match (before(2), before(1)) {
+        (Some((at, b"\r\n")), _) => at,
+        (_, Some((at, b"\n" | b"\r"))) => at,
+        _ => keyword,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_eol_removes_one_marker_inside_the_data_only() {
+        // (data, start, keyword offset, expected end)
+        let cases: &[(&[u8], usize, usize)] = &[
+            (b"ab\r\nendstream", 0, 2),
+            (b"ab\nendstream", 0, 2),
+            (b"ab\rendstream", 0, 2),
+            (b"ab\n\nendstream", 0, 3),
+            (b"ab\n\r\nendstream", 0, 3),
+            (b"abendstream", 0, 2),
+            // The marker is only stripped inside the data: empty data stays empty.
+            (b"\nendstream", 1, 1),
+            (b"\r\nendstream", 2, 2),
+            (b"\r\nendstream", 1, 1),
+        ];
+        for (data, start, want) in cases {
+            let keyword = data.len() - ENDSTREAM.len();
+            assert_eq!(
+                strip_eol(data, *start, keyword),
+                *want,
+                "{:?}",
+                String::from_utf8_lossy(data)
+            );
+        }
+    }
+}

@@ -11,3 +11,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jpdf-mem = { path = "../jpdf-mem" }
+jpdf-syntax = { path = "../jpdf-syntax" }
+jpdf-traits = { path = "../jpdf-traits" }
+
+[dev-dependencies]
+# The Flate adapter, in the integration tests only (tests/flate.rs): the crate itself never
+# names a backend (P2, P3; the caller passes its `Inflate` in).
+jpdf-backends = { path = "../jpdf-backends" }

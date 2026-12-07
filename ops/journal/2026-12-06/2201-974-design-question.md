@@ -1,0 +1,9 @@
+## 22:01 UTC #974 Design question: how PR #977 finishes after its final check (S5.1)
+- Session: design-technical needs-design #977
+- Picked: step 6 because PR #977 (#974, the repeated-key engine table, part 1 of #739) was escalated to design after its round-5 final check reported S5.1 [major] (spec wording)
+- Did: claimed #974 (resume checks: no Design question, no Design ruling, no `Designed in: #974` issue; the escalating session's record commit 77ff572 was pushed at 21:54, so no session was still on it). Checked S5.1 against the code: `SizeMissing` is set only from the kept `/Size` (crates/jpdf-syntax/src/xref.rs:255-257), and `trailer.Root:nn` fails with "trailer /Root is not a reference" (crates/jpdf-cos/src/lib.rs:78), so the finding is correct. Took output 4: a false spec statement is a major that the audience cap (ADR 0010 point 1) does not lower and that no principle puts out of scope, so no ruling; a split needs a new line; output 2 (an ADR for the class of prose generalizations over the table, seen on PR #870 too) would close a reviewed PR for one clause, so it is offered as an option instead. Posted the Design question on #974 (https://github.com/jacobdam/jpdf3/issues/974#issuecomment-7465780996): 1 fix S5.1 with the quoted wording, then one delta review (recommended); 2 the same fix, merged without a round (#976 rewrites item 4); 3 merge as is, S5.1 to #976; 4 design the class. Added `owner-todo` to #974, removed `needs-design` from PR #977 (still a draft with `ai-review` failure on 77ff572).
+- Result: waiting on owner: a comment on #974 naming the option. This records PR: `ai-review` success posted on its record commit, auto-merge on.
+- Cost: about 25% of context; review rounds n/a; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no `crates/` or `tools/` change)
+- Lesson: none
+- Ignored: none

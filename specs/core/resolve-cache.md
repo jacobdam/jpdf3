@@ -31,7 +31,9 @@ resolve callers exist.
    - plus the `Arc` allocation: two counters and the root `Object` (48 bytes, a 64-byte chunk);
    - plus every heap allocation below it, **by capacity**: string and name buffers, array
      buffers (`capacity × size_of::<Object>()`), dictionary buffers (`capacity ×
-     size_of::<(Vec<u8>, Object)>()`) and their keys.
+     size_of::<(Vec<u8>, Object)>()`) and their keys; for a stream (#571), its box
+     (`size_of::<Stream>()`) and its dictionary's buffers, not its data, which is a range of the
+     file (specs/core/streams.md).
    - Every allocation is charged as a glibc chunk (`alloc_bytes`, since #109): an 8-byte header,
      rounded up to 16, at least 32 bytes. A 1-byte name costs 32. So the retained budget (128 MiB since #146) is real
      memory on the judge's Linux, not a sum of capacities.

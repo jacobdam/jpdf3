@@ -4,8 +4,9 @@ Area: tooling
 ISO 32000-2 clauses: none (development tool; it never parses PDF bytes)
 Journeys: none (development tool; PLAN §6.1 "Corpora", issue #22)
 Status: implemented (regress tier from pinned git test suites; archive-member rows and their
-ranged fetch, ADR 0023 items 1 to 4, #651); GovDocs1/SafeDocs sampling and the `wide` shards
-are planned (ADR 0023, issues #652 to #654; see Planned)
+ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will use, item 9,
+#652); GovDocs1/SafeDocs sampling and the `wide` shards are planned (ADR 0023, issues #940,
+#941, #653 and #654; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -147,15 +148,62 @@ are planned (ADR 0023, issues #652 to #654; see Planned)
    `*.part` files; they are never read (the bench reads `*.pdf` only).
 8. **Repository root** is found at compile time (`CARGO_MANIFEST_DIR/../..`), so the tool
    always reads the manifests of the checkout it was built from.
+9. **The bounded zip reader** (`tools/corpus/src/zip.rs`, ADR 0023 item 5) is the only code that
+   parses zip structures. It works on bytes the caller reads by range (no network of its own, no
+   zip crate) and treats them as hostile input; `build` will call it from #940, and until then
+   nothing does. Each failure below is an error naming the problem (an archive error: the
+   archive is not sampled, it is never guessed at).
+   - **End record** (`find_eocd`): `tail` must be exactly the archive's last
+     `min(length, 65 577)` bytes (22 + the longest comment, 65 535, + the 20-byte zip64 locator,
+     so the locator check always has its bytes; ADR 0023's amendment of 2026-12-07).
+     A candidate is a `PK\x05\x06` signature whose record, with the comment length it states,
+     ends exactly at the archive's end; none is an error, and more than one (a fake record in a
+     real one's comment) is an error. Then: a zip64 locator signature starting exactly 20 bytes
+     before it is an error; both disk numbers must be 0; the two entry counts must agree;
+     `0xFFFF` entries or a `0xFFFFFFFF` directory size or offset (zip64 sentinels) is an error,
+     so the field admits at most 65 534 entries; the central directory is at most 2 MiB and
+     must end exactly at the record (`cd_offset + cd_size`, checked). An entry takes at least
+     46 bytes, so the 2 MiB cap holds at most 45 590 entries.
+   - **Central directory** (`cd_in_tail` gives it from the tail when the tail holds it, else
+     the caller reads `cd_size` bytes at `cd_offset`; `parse_central_directory`, which checks
+     the 2 MiB cap again for an `Eocd` the caller built): exactly
+     `cd_size` bytes holding exactly the stated number of entries, each with its signature, a
+     start disk of 0, no `0xFFFFFFFF` size or offset, its fixed part, name, extra field and
+     comment inside the directory, and no byte after the last. Every entry, skipped or not, must
+     end at or before the directory's start: `offset + 30 + name length + csize ≤ cd_offset`
+     (checked; the local extra field is checked by the local header read). A stored entry that
+     no skip below takes and whose two sizes differ is an error (a skipped one is not checked:
+     a ZipCrypto stored entry has `csize = size + 12`).
+   - **Skips**, each counted once under the first reason in this order (the source's header
+     line will show the counts): a directory (raw name bytes ending `/`, whatever their
+     encoding); encrypted (general-purpose bit 0, 6 or 13); a data descriptor (bit 3); any other
+     flag but bits 1, 2 and 11 (bit 5, patched data, say: APPNOTE 4.4.4); a method other than 0
+     and 8; a name the row form
+     refuses (item 2: not UTF-8, not 1 to 255 bytes of printable ASCII, `;`, `#`, a leading
+     `/`, a `..` segment); an empty file (size 0, stored or deflated: a row needs `size ≥ 1`).
+     Bits 1 and 2 (deflate's compression option) and 11 (UTF-8 names), the ones GovDocs1 and
+     SafeDocs set, are allowed.
+   - **Local header** (`member`): the caller reads `local_header_len` = 30 + the name's length
+     at the entry's offset (the extra field's length is read from the header, its bytes are
+     never read). The signature, flags, method, CRC-32, both
+     sizes and the name must match the central directory (no data descriptor, so the local
+     values are real). `data` = offset + 30 + name length + local extra length, checked, and
+     `data + csize ≤ cd_offset`; an empty compressed stream (`csize` 0) is an error, since a row
+     needs `csize ≥ 1`. The result holds the fields of the row's `#zip=` fragment (item 2), but
+     the reader doesn't apply item 2's size bounds (`size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB):
+     the caller (#940) applies them before it fetches a member or writes a row.
+   Checked by hand on 2026-12-06 against GovDocs1 `001.zip` (977 entries: 976 members, 1
+   directory skipped, 284 `.pdf`, as ADR 0023's table says) and SafeDocs `0000.zip` (1 000
+   members): the range given for `001/001024.pdf` inflated to its 339 738 bytes, `%PDF-1.5`.
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
 above stay true until each part lands. No manifest has archive rows yet: `build` writes git
 rows only until part 3.
-- `build` reading archive central directories with its own bounded reader, pinned archives,
-  and the GovDocs1/SafeDocs sample that brings `regress` to about 20k (items 5 and 6; #652),
-  of which `cargo xtask nightly` runs a fixed part each night and the whole tier weekly
-  (item 9; #652);
+- `build` reading archive central directories by range with item 9's reader, pinned
+  archives, and the GovDocs1/SafeDocs sample that brings `regress` to about 20k (ADR 0023
+  items 5 and 6; #940), of which `cargo xtask nightly` runs a fixed part each night and the
+  whole tier weekly (ADR 0023 item 9; #941);
 - the `wide-NNNN` shards from SafeDocs, disjoint from `regress`, under
   `tools/corpus/manifests/wide/` (item 7; #653);
 - OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
@@ -192,7 +240,11 @@ not capped (the deadline bounds it).
 input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so
 32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤
 16 MiB + 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB;
-`ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). No
+`ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
+zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so
+at most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a
+name of at most 65 535; every offset and length is `u64` with checked arithmetic, and every
+read is a `get` (none can panic). No
 panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
@@ -216,6 +268,24 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   user `.curlrc`; the URL is passed with `--url` after encoding, so it can't be read as a
   curl option. git: HTTPS only (`protocol.allow=never`), no hooks, an allow-listed cache
   config (specs/tooling/arlington.md item 2).
+- **Zip structures** (item 9) are hostile input: a crafted archive can't make the reader panic,
+  allocate more than the slices it is given plus the member list and each returned member's name
+  (and short-lived error and name-check strings, each bounded by a name's 65 535 bytes), or name a
+  range outside the bytes before the central directory; an archive it can't read without guessing
+  (several end records, zip64, multi-disk, a short tail, entries that disagree) is refused, never
+  repaired. Self-check: 51 hand mutants of `zip.rs` on 2026-12-06 (each check removed or moved by
+  one: the candidate count, the locator, each disk number, the counts, each sentinel, the size cap
+  in both functions, the end-at-record check, the tail length, the entry bounds, each skip, each
+  pair of neighbouring skips swapped, the allowed flags (bit 14 added), the encrypted bits, a
+  stored-size check before the skips or moved up by one, a directory or encrypted entry extent
+  without `csize`, the data descriptor only with allowed flags, bit 14 allowed for stored entries,
+  the raw-name directory test, each local field, the extra length in `data`, the empty stream, each
+  of the four signatures, a locator or directory at the tail's first byte) each fail a test; 12 more
+  on 2026-12-07 (the counts compared one way, the directory end summed in 32 bits, more than 4 096
+  entries refused, an extra field cut with no comment clamped, the name read capped at 254, no
+  extent check for flag, method, name and empty skips; then zero entries refused, the tail start
+  taken in 32 bits, more than 4 096 members refused, the clamp for extra fields under 4 bytes, the
+  name compared to byte 284, no extent check for stored empty files) each fail a test added for it.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
 - **CONSTITUTION 8–11:** `tools/corpus` is tooling, so rules 8 and 11 don't bind it and rule 9
@@ -296,3 +366,36 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
 - CLI parsing: usage errors (exit 2), unknown tier.
+- zip reader (`zip_tests.rs`; archives written byte by byte in the test, signatures as literal
+  bytes, not the reader's constants): an archive written by Python's `zipfile` (a stored, a deflated
+  member and a directory, as hex); a built archive read end to end (members' bytes found from the
+  ranges, the local extra field skipped, the central one not counted); the tail one byte short or
+  long of a small archive, and 65 576, 65 577 and 65 578 bytes of a long one; a central directory
+  inside and outside the tail, and starting at the tail's first byte and one byte before it; the
+  record one byte short of or past the end, an empty input; a fake record in the comment (error) and
+  its near misses (a comment length one too long, a bare signature); a locator signature 20 bytes
+  before the record (error) and 21 (accepted), and at the tail's first byte under a 65 535-byte
+  comment (error); each record field (each disk number, the counts, each sentinel, the directory one
+  byte longer or shorter, the offset one lower, the counts differing either way) and `0xFFFE` in the
+  count fields accepted by `find_eocd`; a directory ending past 4 GiB (offset `0xFFFFFFFE`, size 51)
+  accepted, found in the tail, and sizes 50 and 52 refused; an empty 22-byte archive; a directory of
+  exactly 2 MiB accepted and 2 MiB + 1 refused, also through a caller-made `Eocd`, and 45 590
+  entries of 46 bytes accepted and 45 591 refused, and 44 620 kept entries in exactly 2 MiB; the
+  wrong slice length, more and fewer entries than stated, an entry cut in its fixed part, name,
+  extra field (2 or 4 bytes, no comment) or comment, a bad signature; each entry sentinel, a start
+  disk of 1, a usable stored entry with two sizes, and a ZipCrypto stored entry (`csize = size +
+  12`) and a data-descriptor one with two sizes skipped, not refused, as are ones skipped for their
+  name, a flag, as a directory or as empty (their usable sibling kept); a member ending exactly at
+  the directory accepted and one byte past refused (by offset and by `csize`), and a skipped
+  directory entry one byte past refused (by offset, and a deflated one by `csize`), and an encrypted
+  one by `csize`, and one skipped for a flag, its method, its name or as empty by `csize`, and a
+  stored empty one by offset; each of the 16 flag bits alone on a stored and a deflated member (its
+  counter, or kept for bits 1, 2 and 11); every skip reason with its precedence (a directory that is
+  encrypted, an encrypted entry with a data descriptor, a flag with method 9, a data descriptor with
+  bit 5, method 9 with a refused name, a refused name that is empty), a legacy-encoded directory
+  name, flag bits 4, 5, 12 and 15, methods 1, 9 and 12, eight refused names, empty stored and
+  deflated files, a 255-byte name, a 1-byte file and allowed flags kept; each local field that must
+  match, a header cut in its fixed part or its name, a 65 535-byte local extra field ending exactly
+  at the directory and one byte past it, a local extra field pushing the data past the directory (by
+  one byte, and `0xFFFF`), the read length (285 bytes for a 255-byte name, 284 refused, as is its
+  last name byte changed), an empty compressed stream.
