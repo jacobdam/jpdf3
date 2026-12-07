@@ -314,7 +314,8 @@ fn check_sampled(sampled: usize) -> Result<(), String> {
 }
 
 /// Runs `f` over `items` on `jobs` threads, results in item order; after the first error
-/// the remaining items are not started and the first error (in item order) is returned.
+/// no worker starts another item, except one whose check had already passed (in flight), and
+/// the first error (in item order) is returned.
 fn par_map<T: Sync, R: Send>(
     items: &[T],
     jobs: usize,
@@ -328,8 +329,10 @@ fn par_map<T: Sync, R: Send>(
         for _ in 0..jobs.clamp(1, fetch::MAX_JOBS).min(items.len().max(1)) {
             s.spawn(|| {
                 loop {
-                    // Claim, then check: an item claimed after a failure is recorded is never
-                    // started (only items already started when it fails are in flight).
+                    // A worker checks the failure flag after each claim: once it is set, no
+                    // worker passes the check again. A worker that passed it just before the
+                    // failure was recorded still starts its item (in flight, like items
+                    // already started).
                     let i = next.fetch_add(1, Ordering::SeqCst);
                     if failed.load(Ordering::SeqCst) {
                         break;

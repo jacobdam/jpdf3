@@ -256,8 +256,9 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      summed).
    - Any failure (a request after its attempts, an archive the reader refuses, a member whose
      bytes don't decode) fails the build, naming the archive and the member: the build never
-     writes a manifest with a guessed or missing part. Once a failure is recorded, no worker
-     starts another archive or member (those already started finish). The manifest is
+     writes a manifest with a guessed or missing part. Once a failure is recorded, each worker
+     stops at its next check (one per archive or member it takes); work already past its check
+     (at most one item per worker, `--jobs` in all) still runs and finishes. The manifest is
      rendered and checked against the reader's caps (200 000 rows, 32 MiB) before the pins
      file or the manifest is written; each is written to a new `<name>.<pid>.tmp` file
      (`create_new`, so nothing planted there is written through) and renamed.
