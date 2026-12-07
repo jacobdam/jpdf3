@@ -7,7 +7,7 @@ use jpdf_syntax::{Dict, Object};
 use jpdf_traits::Limits;
 
 use crate::lzw::width;
-use crate::tests::{dict, limits, malformed, name, reference};
+use crate::tests::{NoFlate, dict, limits, malformed, name, reference};
 use crate::{DecodeBudget, FilterError, chain};
 
 /// ISO 32000-2 §7.4.4.2's example: 45 45 45 45 45 65 45 45 45 66 encoded as the codes 256 45
@@ -153,7 +153,7 @@ fn lzw_with(
     }
     let d = dict(entries);
     let mut budget = DecodeBudget::new(limits);
-    let out = crate::decode(&chain(&d)?, input, limits, &mut budget)?;
+    let out = crate::decode(&chain(&d)?, input, limits, &mut budget, &NoFlate)?;
     Ok((out.data.into_owned(), budget.remaining()))
 }
 

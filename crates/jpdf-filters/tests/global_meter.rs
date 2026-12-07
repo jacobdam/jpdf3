@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use jpdf_backends::MinizFlate;
 use jpdf_filters::{DecodeBudget, FilterError, chain, decode};
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 use jpdf_syntax::{Dict, Object};
@@ -47,7 +48,7 @@ fn the_process_gauge_bounds_the_public_api() {
     ] {
         GAUGE.0.store(room, SeqCst);
         let mut budget = DecodeBudget::new(&l);
-        let got = decode(&c, b"4142>", &l, &mut budget).map(|o| o.data.into_owned());
+        let got = decode(&c, b"4142>", &l, &mut budget, &MinizFlate).map(|o| o.data.into_owned());
         assert_eq!(got, want, "room {room}");
         assert_eq!(budget.remaining(), 998, "room {room}");
     }
