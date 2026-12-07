@@ -2325,9 +2325,9 @@ mod tests {
     /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a lone `/Encrypt null` there,
     /// when it has exactly one `/Root` key whose value is a reference, makes the document
     /// unencrypted, and older trailers' `/Encrypt` are not read; without that `/Root` it decides
-    /// nothing and an older value is unsupported (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked once its section has parsed and passed the
-    /// overlap check, so an error met first (a limit, a malformed or overlapping section) is the
-    /// answer instead.
+    /// nothing and an older value is unsupported (specs/cli/jpdf-cli.md, ADR 0022 point 5). The
+    /// entry is checked once its section has parsed and passed the overlap check, so an error
+    /// met first (a limit, a malformed or overlapping section) is the answer instead.
     #[test]
     fn newest_trailer_with_encrypt_decides() {
         let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));

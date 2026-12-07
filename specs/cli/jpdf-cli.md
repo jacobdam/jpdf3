@@ -145,9 +145,9 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. So is an update without `/Encrypt`, with its one `/Root`
   reference, over an older non-null `/Encrypt`, whatever trailers lie between (#869, the
-  owner's ruling, option 1; exit 3 before it); without that `/Root`, it is still exit 3. A newest `/Encrypt 9 0 R` over an older
-  `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt` key in the trailer that
-  decides. An indirect `/Encrypt` is not resolved: any
+  owner's ruling, option 1; exit 3 before it); without that `/Root`, it is still exit 3. A newest
+  `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt`
+  key in the trailer that decides. An indirect `/Encrypt` is not resolved: any
   reference counts as present (exit 3), even one to a free object, which the three engines
   open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). The stream's
@@ -470,8 +470,8 @@ Self-check (#77):
   older real `/Encrypt` and the update's lone null, the engines split (or, for `2 0 R`, all
   three fail), except `/Root null /Root 1 0 R`, which they read as `/Root 1 0 R` and the
   reader refuses (#739). Three revisions with the newest `/Root 1 0 R`: it opens exactly the
-  files all three engines open unencrypted (four of them were refused before #869). Every other row is
-  pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
+  files all three engines open unencrypted (four of them were refused before #869). Every other row
+  is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
   or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
   newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a

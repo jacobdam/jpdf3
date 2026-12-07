@@ -64,20 +64,20 @@ warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
 engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. Every row but six was on main before ADR 0025 merged (2026-12-05), so it is listed
+2 pages. Every row but seven was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
-consensus table. Three of the later rows carry their own evidence: the stream data start (#796)
+consensus table. Four of the later rows carry their own evidence: the stream data start (#796)
 its committed engine table `crates/jpdf-syntax/tests/engines/stream_start.tsv` and the test
-that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) its
-committed engine table `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test
-that reads it, and `PermissionsOutOfRange` (#882) the probe table of
-specs/core/security-handler.md item 7, whose script and output are not committed yet (#881).
-The FlateDecode Adler-32 row (#574) has no evidence yet: the Inflate backend ignores the
-checksum, so jpdf-filters accepts it unmeasured, and #1006 measures it (specs/core/filters.md,
-Consensus behavior); nothing on the open path decodes streams yet.
-
+that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) and
+`EncryptAbsentOverOlder` (#1042) their committed engine table
+`crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test that reads it, and
+`PermissionsOutOfRange` (#882) the probe table of specs/core/security-handler.md item 7, whose
+script and output are not committed yet (#881). The FlateDecode Adler-32 row (#574) has no evidence
+yet: the Inflate backend ignores the checksum, so jpdf-filters accepts it unmeasured, and #1006
+measures it (specs/core/filters.md, Consensus behavior); nothing on the open path decodes streams
+yet. 
 | Kind (crate) | Deviation and jpdf's reading | Fixture → engines | Near miss (sets nothing) |
 |---|---|---|---|
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
@@ -87,7 +87,8 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: the newest has none, or its first one is not usable, and a later entry of that trailer or an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first` |
 | `SizeMissing` (syntax) | No trailer of the chain has an integer `/Size` (Table 15: required); nothing reads `/Size`. | `no-size`, `size-not-integer` → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `intact` |
 | `SizeTooSmall` (syntax) | An in-use or compressed (type 2, #575) entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
-| `EncryptNullOverOlder` (syntax) | The newest trailer with an `/Encrypt` key holds a lone `null` and has one `/Root` reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
+| `EncryptNullOverOlder` (syntax) | The newest trailer holds a lone `/Encrypt null` and has one `/Root` reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
+| `EncryptAbsentOverOlder` (syntax) | §7.5.6: an update trailer repeats the previous trailer's entries. The newest trailer has no `/Encrypt` key and has one `/Root` reference, which makes the document unencrypted (the owner's ruling on #869, option 1; ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which was refused before #869. | `encrypt-absent-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-absent-over-older-null` (the older trailer's lone null) |
 | `XRefStmIgnored` (syntax) | A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable unfiltered cross-reference stream (§7.5.8.4): an offset that holds none, is negative, past the end, inside a section read or at white space before a stream (#1027), a value that isn't an integer, a malformed stream, an indirect `/Length` (#1027), or a filtered one until #1024; the table is read alone, as before #575 (specs/core/xref.md, Hybrid files). A stream's own `/XRefStm` is not read and sets nothing. | `xrefstm` (an offset that holds no stream) → 2 (qpdf reconstructs), 2 (mutool repairs), 2; the cases of `a_hybrid_files_stream_comes_after_its_table` | `xrefstm-null`; a readable stream (H1 of specs/core/xref.md) |
 | none yet, #980 (syntax) | The stream data start (specs/core/streams.md item 4, ADR 0025 point 5): §7.3.8.1 puts CRLF or LF after `stream`; the data also starts after `SP*` then CR LF, LF, CR, a single HT or FF whose next byte is not in W (HT, LF, VT, FF, CR, SP), or, after at least one SP, a single VT whose next byte is not in W. | `crates/jpdf-syntax/tests/engines/stream_start.tsv` (31,398 inputs): every accepted input starts where qpdf and mutool both start it | its split rows (a tab then a space, a NUL alone), refused as `Malformed` |
 | none yet, #980 (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with bytes glued after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23 | `endstream` followed by white space |
