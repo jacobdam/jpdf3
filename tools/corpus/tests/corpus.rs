@@ -427,10 +427,21 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
             "source {} {} files={rows} archives=100 every={} of={} modulus={} sampled=",
             s.name, s.base, s.every, s.archives, s.modulus
         );
-        assert!(
-            m.comments.iter().any(|c| c.starts_with(&line)),
-            "header misses {line}"
-        );
+        let c = m.comments.iter().find(|c| c.starts_with(&line));
+        let c = c.unwrap_or_else(|| panic!("header misses {line}"));
+        // The counts the build of 2026-12-07 recorded (sampled before the dedupe; members
+        // over the size bounds): a rebuild that changes them updates this table.
+        let count = |k: &str| {
+            let v = c.split(' ').find_map(|w| w.strip_prefix(k)).unwrap();
+            v.parse::<usize>().unwrap()
+        };
+        let want = match s.name {
+            "govdocs1" => (7762, 1),
+            "safedocs" => (7581, 111),
+            other => panic!("no recorded counts for {other}"),
+        };
+        assert_eq!((count("sampled="), count("too_large=")), want, "{}", s.name);
+        assert!(count("sampled=") >= rows, "{}", s.name);
     }
     for s in sources::REGRESS {
         let line = format!("source {} {} {} files=", s.name, s.repo, s.commit);
@@ -461,6 +472,36 @@ fn committed_archive_pins_cover_exactly_the_sample() {
     let urls: std::collections::HashSet<String> = pins.iter().map(|p| p.url.clone()).collect();
     assert_eq!(pins.len(), 200);
     assert_eq!(urls, sampled_archive_urls());
+}
+
+#[test]
+fn repo_pins_refuse_a_symlink_on_their_path() {
+    let d = scratch("pins-link");
+    let other = d.join("other.tsv");
+    std::fs::write(&other, "# not the pins\n").unwrap();
+    let pins = |root: &Path| archive::load_repo_pins(root).map_err(|e| e.to_string());
+    // A plain file at the path is read.
+    let plain = d.join("plain");
+    let rel = Path::new(archive::PINS_REL);
+    std::fs::create_dir_all(plain.join(rel.parent().unwrap())).unwrap();
+    std::fs::write(plain.join(rel), "# pins\n").unwrap();
+    assert_eq!(pins(&plain), Ok(vec![]));
+    // The file is a link to another file.
+    let file = d.join("file");
+    std::fs::create_dir_all(file.join(rel.parent().unwrap())).unwrap();
+    std::os::unix::fs::symlink(&other, file.join(rel)).unwrap();
+    let e = pins(&file).unwrap_err();
+    assert!(e.contains("not a plain file at its path"), "{e}");
+    // A directory on the path is a link (to a directory holding a file of that name).
+    let dir = d.join("dir");
+    std::fs::create_dir_all(dir.join("tools/corpus")).unwrap();
+    std::os::unix::fs::symlink(
+        plain.join(rel.parent().unwrap()),
+        dir.join(rel.parent().unwrap()),
+    )
+    .unwrap();
+    let e = pins(&dir).unwrap_err();
+    assert!(e.contains("not a plain file at its path"), "{e}");
 }
 
 #[test]

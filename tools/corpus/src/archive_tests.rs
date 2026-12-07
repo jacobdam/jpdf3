@@ -466,6 +466,73 @@ fn a_central_directory_outside_the_tail_is_read_by_range() {
     assert!(log.contains(&(url("000"), tail_start, TAIL_LEN)), "{log:?}");
     // The directory: one 46-byte entry and its 14-byte name, right after the 56-byte member.
     assert!(log.contains(&(url("000"), 56, 60)), "{log:?}");
+    // The pin covers the directory, the end record and the whole comment: changing one
+    // comment byte, nothing else, fails a pinned build.
+    let a = &s.files[&url("000")];
+    assert_eq!(pins[0].end_blob, git_blob_id(&a[56..]));
+    let mut b = a.clone();
+    let last = sub(b.len(), 1);
+    b[last] = b'd';
+    s.files.insert(url("000"), b);
+    let e = sample(&s, &[source(1)], Some(&pins), 1)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("end record blob id is"), "{e}");
+}
+
+#[test]
+fn the_member_cap_is_charged_while_planning() {
+    // Six archives of distinct even-numbered members (34 000 entries of 60 bytes fit a
+    // directory under 2 MiB): 200 000 sampled in all are read. With one more, and two more
+    // archives after them, one job fails at the sixth archive's plan: only the first six
+    // archives' lengths, tails and directories are requested, no member and no later archive.
+    let names: Vec<&'static str> = (0..200_001u32)
+        .map(|i| {
+            &*Box::leak(
+                format!("000/{:06}.pdf", i.checked_mul(2).unwrap() % 1_000_000).into_boxed_str(),
+            )
+        })
+        .collect();
+    for (total, ok) in [(200_000, true), (200_001, false)] {
+        let mut s = Served::default();
+        for (k, chunk) in names[..total].chunks(34_000).enumerate() {
+            let ms: Vec<M> = chunk.iter().map(|nm| stored(nm, b"%")).collect();
+            s.files.insert(url(&format!("{k:03}")), archive(&ms, 0));
+        }
+        if ok {
+            let (groups, _) = sample(&s, &[source(6)], None, 4).unwrap();
+            assert_eq!(groups[0].rows.len(), total);
+        } else {
+            for k in ["006", "007"] {
+                let last = archive(&[stored("000/999998.pdf", b"%")], 0);
+                s.files.insert(url(k), last);
+            }
+            let got = sample(&s, &[source(8)], None, 1);
+            let e = got.unwrap_err().to_string();
+            assert!(
+                e.contains("200001 members sampled, more than a manifest holds"),
+                "{e}"
+            );
+            let log = s.log();
+            assert_eq!(log.len(), 6 * 3, "{} requests", log.len());
+            assert!(log.iter().all(|(u, _, _)| u < &url("006")));
+        }
+    }
+}
+
+#[test]
+fn a_skipped_slot_never_hides_the_recorded_error() {
+    let out: Vec<Option<Result<u32, String>>> = vec![None, Some(Err("item 1".into())), Some(Ok(2))];
+    assert_eq!(collect(out), Err("item 1".to_string()));
+    let out: Vec<Option<Result<u32, String>>> = vec![Some(Ok(0)), None];
+    assert_eq!(
+        collect(out),
+        Err("stopped after an earlier error".to_string())
+    );
+    assert_eq!(
+        collect(vec![Some(Ok::<u32, String>(0)), Some(Ok(1))]),
+        Ok(vec![0, 1])
+    );
 }
 
 #[test]

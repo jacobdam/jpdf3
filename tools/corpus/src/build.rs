@@ -140,24 +140,36 @@ pub fn merge(tier: &str, groups: &[Group]) -> Result<Manifest, Error> {
     Ok(Manifest { comments, entries })
 }
 
-/// Renders the manifest, refusing one with more than `max_rows` rows or `max_bytes` bytes
-/// (the reader's caps, specs/tooling/corpus.md Limits), so `build` never writes a manifest
-/// `fetch` would refuse.
-pub fn render(m: &Manifest, max_bytes: u64, max_rows: usize) -> Result<String, Error> {
-    if m.entries.len() > max_rows {
-        return Err(Error::Build(format!(
-            "{} rows, more than a manifest holds ({max_rows})",
-            m.entries.len()
-        )));
-    }
+/// Renders the manifest, refusing one the reader would refuse (specs/tooling/corpus.md
+/// Limits), so `build` never writes a manifest `fetch` would refuse.
+pub fn render(m: &Manifest) -> Result<String, Error> {
+    check_rows(m.entries.len())?;
     let text = crate::manifest::write(m);
-    let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
-    if len > max_bytes {
+    check_bytes(u64::try_from(text.len()).unwrap_or(u64::MAX))?;
+    Ok(text)
+}
+
+/// More rows than the reader's [`MAX_ROWS`](crate::manifest::MAX_ROWS) fail the build.
+fn check_rows(rows: usize) -> Result<(), Error> {
+    let max = crate::manifest::MAX_ROWS;
+    if rows > max {
         return Err(Error::Build(format!(
-            "the manifest is {len} bytes, more than {max_bytes}"
+            "{rows} rows, more than a manifest holds ({max})"
         )));
     }
-    Ok(text)
+    Ok(())
+}
+
+/// A manifest over the reader's [`MAX_MANIFEST_BYTES`](crate::manifest::MAX_MANIFEST_BYTES)
+/// fails the build.
+fn check_bytes(len: u64) -> Result<(), Error> {
+    let max = crate::manifest::MAX_MANIFEST_BYTES;
+    if len > max {
+        return Err(Error::Build(format!(
+            "the manifest is {len} bytes, more than {max}"
+        )));
+    }
+    Ok(())
 }
 
 /// Fetches (once) and verifies a source's pinned commit, then lists its PDFs.
@@ -280,12 +292,16 @@ mod tests {
         );
         let text = crate::manifest::write(&m);
         assert_eq!(crate::manifest::parse("m", text.as_bytes()).unwrap(), m);
-        // The caps, at the limit and one past it.
-        let len = u64::try_from(text.len()).unwrap();
-        assert_eq!(render(&m, len, 2).unwrap(), text);
-        let e = render(&m, len.checked_sub(1).unwrap(), 2).unwrap_err();
-        assert!(e.to_string().contains("more than"), "{e}");
-        let e = render(&m, len, 1).unwrap_err();
-        assert!(e.to_string().contains("2 rows, more than"), "{e}");
+        assert_eq!(render(&m).unwrap(), text);
+        // The reader's caps, at the limit and one past it.
+        assert!(check_rows(200_000).is_ok());
+        let e = check_rows(200_001).unwrap_err().to_string();
+        assert_eq!(e, "build: 200001 rows, more than a manifest holds (200000)");
+        assert!(check_bytes(32 << 20).is_ok());
+        let e = check_bytes((32 << 20) + 1).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "build: the manifest is 33554433 bytes, more than 33554432"
+        );
     }
 }

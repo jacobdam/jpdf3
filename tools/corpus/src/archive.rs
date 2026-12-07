@@ -103,6 +103,25 @@ pub fn load_pins(path: &std::path::Path) -> Result<Vec<Pin>, Error> {
     parse_pins(&text).map_err(Error::Build)
 }
 
+/// Reads the pins file at `<root>/`[`PINS_REL`], refusing it unless its real path is that
+/// path (no symlink at the file or any directory below `root`), so a build can't be pointed
+/// at another file of the repository through a committed link.
+pub fn load_repo_pins(root: &std::path::Path) -> Result<Vec<Pin>, Error> {
+    let path = root.join(PINS_REL);
+    let io = |source| Error::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    let real = path.canonicalize().map_err(io)?;
+    let want = root.canonicalize().map_err(io)?.join(PINS_REL);
+    if real != want {
+        return Err(Error::Build(format!(
+            "{PINS_REL}: not a plain file at its path (a symlink)"
+        )));
+    }
+    load_pins(&real)
+}
+
 /// Renders the pins file (the order given: the sources', then the archives').
 pub fn write_pins(pins: &[Pin]) -> String {
     let mut out = String::from(
@@ -303,7 +322,8 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// More members sampled than a manifest holds fail the build before any member is read.
+/// More members sampled than a manifest holds fail the build, checked as each archive is
+/// planned (before any member is read).
 fn check_sampled(sampled: usize) -> Result<(), String> {
     if sampled > MAX_ROWS {
         return Err(format!(
@@ -351,13 +371,23 @@ fn par_map<T: Sync, R: Send>(
         }
     });
     let out = out.into_inner().unwrap_or_else(PoisonError::into_inner);
+    collect(out)
+}
+
+/// The results in item order, or the first error recorded in item order: a slot a worker
+/// skipped after a failure never hides that failure, wherever its item is.
+fn collect<R>(out: Vec<Option<Result<R, String>>>) -> Result<Vec<R>, String> {
     let mut done = Vec::with_capacity(out.len());
+    let mut skipped = false;
     for slot in out {
         match slot {
             Some(Ok(v)) => done.push(v),
             Some(Err(m)) => return Err(m),
-            None => return Err("stopped after an earlier error".into()),
+            None => skipped = true,
         }
+    }
+    if skipped {
+        return Err("stopped after an earlier error".into());
     }
     Ok(done)
 }
@@ -385,6 +415,7 @@ pub fn sample(
             return Err(Error::Build(format!("{extra}: pinned but not sampled")));
         }
     }
+    let sampled = AtomicUsize::new(0);
     let planned = par_map(&archives, jobs, |(s, url)| {
         let pin = match &by_url {
             Some(map) => match map.get(url.as_str()) {
@@ -394,14 +425,14 @@ pub fn sample(
             None => None,
         };
         let src = sources.get(*s).ok_or("no source")?;
-        plan(r, src, url, pin).map_err(|m| format!("{url}: {m}"))
+        let p = plan(r, src, url, pin).map_err(|m| format!("{url}: {m}"))?;
+        // Charged as each archive is planned, so at most one planned archive per job is held
+        // past the cap, and no member is read when the sample is over it.
+        let n = p.members.len();
+        check_sampled(sampled.fetch_add(n, Ordering::SeqCst).saturating_add(n))?;
+        Ok(p)
     })
     .map_err(Error::Build)?;
-    let sampled = planned
-        .iter()
-        .map(|p| p.members.len())
-        .fold(0, usize::saturating_add);
-    check_sampled(sampled).map_err(Error::Build)?;
     let work: Vec<(usize, &CdEntry)> = planned
         .iter()
         .enumerate()

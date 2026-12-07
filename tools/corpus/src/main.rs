@@ -81,29 +81,51 @@ fn parse(args: &[String]) -> Result<Args, String> {
     })
 }
 
-/// Writes `text` to `out` through a `.tmp` file and a rename.
-/// The `.tmp` file is new (`create_new`, a name holding the process id), so a file or
-/// symlink planted at a fixed name is never written through.
-fn write_atomic(out: &Path, text: &str) -> Result<(), Error> {
+/// Writes each `(out, text)` to a new `.tmp` file next to `out` (`create_new`, a name holding
+/// the process id, so a file or symlink planted there is never written through), and only
+/// when every one is written renames them all: a failure while staging leaves every output as
+/// it was and removes the staged files.
+fn publish(outputs: &[(&Path, &str)]) -> Result<(), Error> {
     use std::io::Write;
-    let tmp = out.with_extension(format!("tsv.{}.tmp", std::process::id()));
-    let io = |source| Error::Io {
-        path: out.display().to_string(),
-        source,
+    let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
+    let unstage = |staged: &[(PathBuf, &Path)]| {
+        for (tmp, _) in staged {
+            let _ = std::fs::remove_file(tmp);
+        }
     };
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(io)?;
-    if let Err(e) = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-    {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(io(e));
+    for &(out, text) in outputs {
+        let tmp = out.with_extension(format!("tsv.{}.tmp", std::process::id()));
+        let io = |source| Error::Io {
+            path: out.display().to_string(),
+            source,
+        };
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp);
+        let mut file = match file {
+            Ok(f) => f,
+            Err(e) => {
+                unstage(&staged);
+                return Err(io(e));
+            }
+        };
+        staged.push((tmp, out));
+        if let Err(e) = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            unstage(&staged);
+            return Err(io(e));
+        }
     }
-    std::fs::rename(&tmp, out).map_err(io)
+    for (tmp, out) in &staged {
+        std::fs::rename(tmp, out).map_err(|source| Error::Io {
+            path: out.display().to_string(),
+            source,
+        })?;
+    }
+    Ok(())
 }
 
 /// `build regress` (items 5 and 10): the git sources, then the archive sample against the
@@ -119,7 +141,7 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     let pins = if a.repin {
         None
     } else {
-        Some(archive::load_pins(&pins_path)?)
+        Some(archive::load_repo_pins(root)?)
     };
     let reader = archive::Curl(fetch::Options {
         jobs: a.jobs,
@@ -130,11 +152,14 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     groups.extend(archive_groups);
     let m = build::merge(a.tier.name(), &groups)?;
     // Checked before either file is written: a manifest fetch would refuse is never written.
-    let text = build::render(&m, manifest::MAX_MANIFEST_BYTES, manifest::MAX_ROWS)?;
+    let text = build::render(&m)?;
+    let pins_text = archive::write_pins(&read);
+    let manifest_path = a.tier.manifest();
+    let mut outputs = vec![(manifest_path.as_path(), text.as_str())];
     if a.repin {
-        write_atomic(&pins_path, &archive::write_pins(&read))?;
+        outputs.insert(0, (pins_path.as_path(), pins_text.as_str()));
     }
-    write_atomic(&a.tier.manifest(), &text)?;
+    publish(&outputs)?;
     let bytes: u64 = m
         .entries
         .iter()
@@ -209,6 +234,36 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<Args, String> {
         parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn publish_stages_every_output_before_renaming_any() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/publish-test");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("pins.tsv"), d.join("regress.tsv"));
+        std::fs::write(&a, "old pins").unwrap();
+        std::fs::write(&b, "old manifest").unwrap();
+        // The manifest's staging name is taken: nothing is renamed, the pins' staged file is
+        // removed, the planted file is left alone.
+        let planted = b.with_extension(format!("tsv.{}.tmp", std::process::id()));
+        std::fs::write(&planted, "planted").unwrap();
+        assert!(publish(&[(&a, "new pins"), (&b, "new manifest")]).is_err());
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "old pins");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "old manifest");
+        assert_eq!(std::fs::read_to_string(&planted).unwrap(), "planted");
+        let mut left: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 3, "{left:?}");
+        // Free: both are written.
+        std::fs::remove_file(&planted).unwrap();
+        publish(&[(&a, "new pins"), (&b, "new manifest")]).unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "new pins");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "new manifest");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
     }
 
     #[test]
