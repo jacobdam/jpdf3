@@ -259,8 +259,17 @@ fn null_values_in_update_trailers() {
         )),
         Err(EngineError::Unsupported("encrypted documents"))
     );
-    // Near misses: an update without /Encrypt takes the older one, and a newer /Encrypt over an
-    // older null is still refused.
+    // #869 (owner ruling, option 1; ADR 0022 point 5): an update without /Encrypt, with its
+    // own /Root, makes the document unencrypted the same way, as the three engines read it.
+    assert_eq!(
+        open(&update_of(
+            &encrypted,
+            &format!("/Root 1 0 R /Prev {enc_xref}")
+        )),
+        Ok(2)
+    );
+    // Near misses: without its own /Root that update decides nothing, so the older /Encrypt
+    // is refused, and a newer /Encrypt over an older null is still refused.
     let enc = Err(EngineError::Unsupported("encrypted documents"));
     assert_eq!(
         open(&update_of(&encrypted, &format!("/Prev {enc_xref}"))),

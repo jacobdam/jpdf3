@@ -226,8 +226,10 @@ impl<'a> XrefDocument<'a> {
         // `max_xref_sections`, with the `/Prev` chain's.
         let mut stm_tried: HashMap<usize, bool> = HashMap::new();
         let mut stm_read: usize = 0;
-        // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
-        let mut encrypt_decided = false;
+        // Set once the newest trailer has made the document unencrypted, to the tolerance kind
+        // an older trailer's `/Encrypt` value then sets: `EncryptNullOverOlder` for a lone
+        // `/Encrypt null` there, `EncryptAbsentOverOlder` for no `/Encrypt` key there.
+        let mut encrypt_decided: Option<Tolerance> = None;
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
         // first section is read.
         let mut newest_root_is_one_ref: Option<bool> = None;
@@ -312,17 +314,20 @@ impl<'a> XrefDocument<'a> {
                     seen = seen.with(Tolerance::XRefStmIgnored);
                 }
             }
-            // The newest trailer with an `/Encrypt` key decides; a non-null value there is
-            // unsupported (`parse`) or selected (`open`), and a duplicate key there (#739) is
-            // unsupported either way. A lenient read (CONSTITUTION 17; #861, ADR
-            // 0022 point 5): a lone `null` there, when the newest trailer of the chain has
-            // exactly one `/Root` key and its value is a reference, is an unencrypted document,
-            // so older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
-            // (tests/engines/encrypt_trailers.tsv). That departs from §7.3.7, by which a null is
-            // no entry. Without that `/Root` a lone null is no entry and decides nothing. A
-            // duplicate `/Root` key in the newest trailer, whatever its values, disqualifies the
-            // null (a refusal on the safe side); separately, the trailer lookup (`fill_from`)
-            // keeps the first `/Root` entry whose value is a reference, newest trailer first.
+            // The newest trailer decides (ADR 0022 point 5; #861, and the owner's ruling on #869,
+            // option 1). A non-null `/Encrypt` value there is unsupported (`parse`) or selected
+            // (`open`), and a duplicate key there (#739) is unsupported either way. With no
+            // `/Encrypt` value there (no key, or a lone `null`), when that trailer has exactly
+            // one `/Root` key and its value is a reference, the document is unencrypted and
+            // older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
+            // (tests/engines/encrypt_trailers.tsv). Both are lenient reads (CONSTITUTION 17): an
+            // update trailer repeats the previous one's entries (§7.5.6), and by §7.3.7 a null
+            // is no entry. Without that `/Root` the newest trailer decides nothing, and the
+            // newest older trailer with an `/Encrypt` key is read as before #869: a lone null
+            // there is no entry, a value there is refused (below). A duplicate `/Root` key in
+            // the newest trailer, whatever its values, is not that `/Root` (a refusal on the
+            // safe side); separately, the trailer lookup (`fill_from`) keeps the first `/Root`
+            // entry whose value is a reference, newest trailer first.
             let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
                 let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
                 matches!(
@@ -333,10 +338,8 @@ impl<'a> XrefDocument<'a> {
             // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
             // looked at, and only their entries and `/ID` are read.
             let mut selects_here = false;
-            if selected.is_none()
-                && !encrypt_decided
-                && section_trailer.0.iter().any(|(k, _)| k == b"Encrypt")
-            {
+            let has_key = section_trailer.0.iter().any(|(k, _)| k == b"Encrypt");
+            if selected.is_none() && encrypt_decided.is_none() && (has_key || trailer.newest) {
                 let keys = section_trailer
                     .0
                     .iter()
@@ -351,20 +354,29 @@ impl<'a> XrefDocument<'a> {
                         return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
                     }
                     if !trailer.newest {
-                        // ADR 0022 point 5 reads it from this older trailer, a tolerance the
-                        // engines don't share (they read the file unencrypted, #869): refused
-                        // until #869 and #948 decide it (P14).
+                        // Reached only when the newest trailer has no `/Encrypt` value and not
+                        // one `/Root` reference. The engines don't agree there (pdfinfo reads
+                        // some of these files as encrypted, qpdf and mutool fail on most,
+                        // tests/engines/encrypt_trailers.tsv), so neither reading is a
+                        // tolerance (P14, ADR 0025): refused.
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));
                     }
                     selects_here = true;
-                } else {
-                    encrypt_decided = root_ok;
+                } else if trailer.newest && root_ok {
+                    encrypt_decided = Some(if has_key {
+                        Tolerance::EncryptNullOverOlder
+                    } else {
+                        Tolerance::EncryptAbsentOverOlder
+                    });
                 }
-            } else if encrypt_decided && section_trailer.get(b"Encrypt").is_some() {
-                // Without the lone null's reading, this older value would have been refused.
-                seen = seen.with(Tolerance::EncryptNullOverOlder);
+            } else if let Some(kind) = encrypt_decided
+                && section_trailer.get(b"Encrypt").is_some()
+            {
+                // Without the newest trailer's reading, this older value would have been
+                // refused.
+                seen = seen.with(kind);
             }
             if selects_here {
                 let value = take_value(&mut section_trailer, b"Encrypt");
@@ -2307,13 +2319,11 @@ mod tests {
         );
     }
 
-    /// #559 item 15, #861: the newest trailer of the `/Prev` chain with an `/Encrypt` key
-    /// decides. A non-null value there is unsupported; a trailer without the key leaves it to
-    /// the older trailers, since an update can't show that the older revisions' objects are not
-    /// encrypted; a lone `/Encrypt null` there, when the newest trailer has exactly one `/Root`
-    /// key whose value is a reference, makes the document unencrypted, and older trailers'
-    /// `/Encrypt` are not read; without that `/Root` it decides nothing (specs/cli/jpdf-cli.md,
-    /// ADR 0022 point 5). The entry is checked once its section has parsed and passed the
+    /// #559 item 15, #861, #869: the newest trailer of the `/Prev` chain decides. A non-null
+    /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a lone `/Encrypt null` there,
+    /// when it has exactly one `/Root` key whose value is a reference, makes the document
+    /// unencrypted, and older trailers' `/Encrypt` are not read; without that `/Root` it decides
+    /// nothing and an older value is unsupported (specs/cli/jpdf-cli.md, ADR 0022 point 5). The entry is checked once its section has parsed and passed the
     /// overlap check, so an error met first (a limit, a malformed or overlapping section) is the
     /// answer instead.
     #[test]
@@ -2336,13 +2346,17 @@ mod tests {
         }
         let data = updated("/Size 2 /Root 1 0 R", "/Size 2");
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
+        // #869: no key in an update trailer with one /Root reference decides (the nearest
+        // miss, that trailer without /Root, is the first row above).
+        let data = updated("/Size 2 /Root 1 0 R /Encrypt 9 0 R", "/Size 2 /Root 1 0 R");
+        assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
         let data = updated(
             "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // A null in a trailer whose own /Root is absent, null, not a reference or a duplicate
-        // key (R2.1) decides nothing, so the older /Encrypt is refused.
+        // A null or no key in a trailer whose own /Root is absent, null, not a reference or a
+        // duplicate key (R2.1) decides nothing, so the older /Encrypt is refused.
         let roots = [
             "",
             "/Root null",
@@ -2354,15 +2368,17 @@ mod tests {
             .into_iter()
             .chain(["/Root null /Root 1 0 R", "/Root 1 0 R /Root 1 0 R"])
         {
-            let data = updated(
-                "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
-                &format!("/Size 2 {root} /Encrypt null"),
-            );
-            assert_eq!(
-                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-                encrypted,
-                "{root}"
-            );
+            for encrypt in ["/Encrypt null", ""] {
+                let data = updated(
+                    "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
+                    &format!("/Size 2 {root} {encrypt}"),
+                );
+                assert_eq!(
+                    XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                    encrypted,
+                    "{root} {encrypt}"
+                );
+            }
         }
         // Three-section chains, oldest first, one row per shape of each trailer's /Encrypt:
         // absent (`-`), a lone null (`N`), a reference (`E`), a duplicate key (`NN`: null twice,
@@ -2381,7 +2397,8 @@ mod tests {
         let rows = "E,-,- enc  -,E,- enc  -,-,E enc  E,-,N ok  E,N,- enc  N,-,- ok  E,N,E enc \
                     N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN enc  E,-,EN enc \
                     N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok \
-                    E,N,R ok  N,E,R enc";
+                    E,N,R ok  N,E,R ok  E,E,R ok  E,-,R ok  -,E,R ok  EN,-,R ok  E,R,- enc \
+                    E,R,N ok";
         let mut rows = rows.split_whitespace();
         while let (Some(trailers), Some(answer)) = (rows.next(), rows.next()) {
             let trailers: Vec<&str> = trailers.split(',').map(shape).collect();
