@@ -357,3 +357,27 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   through a helper that calls it); a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
+
+## P30. The reader reads only through `FileBytes`; a run that stops for missing bytes leaves its state as at its last commit point
+- **Invariant:** for any file and any sequence of supplies, reruns, evictions and cancels, each
+  operation that ends gives the result it gives on the file with every chunk held, run after
+  the same operations that ended before it, under the same limits; a run that ends in
+  `NeedData` leaves `DocState` as it was at its operation's last commit point, and a cancel as
+  it was at the operation's `begin`; every `NeedData` names at least one chunk not held when it
+  was returned; no code outside `FileBytes` reads the file's bytes.
+- **Decided in:** ADR 0045.
+- **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
+  `FileBytes`; its mutable state is `DocState`, written only through logged methods), task 6
+  the starved-source harness (measurement), task 7 the `cargo xtask` lint on `NeedData` arms,
+  catch-all error arms and `Cell`/`RefCell` fields outside `DocState`; reviewer vigilance for
+  what they don't see.
+- **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
+  code catches `NeedData` outside the engine's supply loop, by an arm or by a combinator; every
+  write a reader makes that outlives a run goes through a `DocState` method that logs it, and
+  no reader keeps state between runs anywhere else; only the readers ADR 0045 point 6 names
+  (or a later ADR adds) have commit points, and a rerun runs nothing before the last one; a
+  `NeedData` names only the chunks of the range being read (or, for the rebuild scan, its next
+  batch), never the whole file; linearization data decides only fetch order, never what an
+  object is.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
