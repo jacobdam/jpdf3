@@ -168,7 +168,7 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      must end exactly at the record (`cd_offset + cd_size`, checked). An entry takes at least
      46 bytes, so the 2 MiB cap holds at most 45 590 entries.
    - **Central directory** (`cd_in_tail` gives it from the tail when the tail holds it, else
-     the caller reads `cd_size` bytes at `cd_offset`; `parse_central_directory`, which checks
+     the caller reads it by range, as item 10 does; `parse_central_directory`, which checks
      the 2 MiB cap again for an `Eocd` the caller built): exactly
      `cd_size` bytes holding exactly the stated number of entries, each with its signature, a
      start disk of 0, no `0xFFFFFFFF` size or offset, its fixed part, name, extra field and
@@ -215,15 +215,15 @@ sample and the `wide` shards are planned (ADR 0023, issues #941, #653 and #654; 
      request (the `Content-Length`, exactly once in the response, at most 64 KiB of headers), then
      one ranged read of its last `min(length, 65 577)` bytes; `find_eocd` (item 9); the central
      directory from the tail, or a second ranged read from `cd_offset` to the end (the directory,
-     the end record and its comment), which must end with the tail's end record and comment, byte
-     for byte; the git blob id of the directory followed by the end record and its comment (the
-     bytes from `cd_offset` to the end); then `parse_central_directory`. If more members are sampled
-     than a manifest holds (200 000), the build fails before any member is read (counted as each
-     archive is planned: once the count passes it, each worker stops at its next check, as below, so
-     at most one more archive per worker is planned). Then for each usable member: a name not of the
-     set's form is counted `other`; one outside the modulus is left out (not counted); one with
-     `size` > 16 MiB or `csize` > 16 MiB + 64 KiB is counted `too_large` and never read (the bias
-     ADR 0023 item 3 records); the rest are sampled.
+     the end record and its comment), which must end with the whole tail, byte for byte; the git
+     blob id of the directory followed by the end record and its comment (the bytes from `cd_offset`
+     to the end); then `parse_central_directory`. If more members are sampled than a manifest holds
+     (200 000), the build fails before any member is read (counted as each archive is planned: once
+     the count passes it, its plan fails, and after that failure is recorded each worker stops at
+     its next check, as below, so at most one more archive per worker is planned). Then for each
+     usable member: a name not of the set's form is counted `other`; one outside the modulus is left
+     out (not counted); one with `size` > 16 MiB or `csize` > 16 MiB + 64 KiB is counted `too_large`
+     and never read (the bias ADR 0023 item 3 records); the rest are sampled.
    - Per sampled member (J at once, over all archives): a ranged read of `local_header_len`
      bytes at its header offset, `member` (item 9), a ranged read of its `csize` compressed
      bytes, decoded exactly as `fetch` decodes them (item 6, `decode_member`), whose CRC-32 must

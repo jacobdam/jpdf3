@@ -131,14 +131,51 @@ fn publish(outputs: &[(&Path, &str)]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Where `build regress` writes: the real manifests directory, checked when the build starts
+/// (no symlink on its path, so a build never writes elsewhere in the repository).
+struct Outputs {
+    manifest: PathBuf,
+    pins: PathBuf,
+}
+
+impl Outputs {
+    fn at(root: &Path) -> Result<Self, Error> {
+        let dir = archive::repo_path(root, archive::MANIFESTS_REL)?;
+        Ok(Self {
+            manifest: dir.join("regress.tsv"),
+            pins: dir.join("archive-pins.tsv"),
+        })
+    }
+
+    /// Publishes the manifest and, when repinning, the pins, the manifest first. If the
+    /// pins can't be published, the previous manifest (read before, up to the reader's cap)
+    /// is written back, so the old pair stays.
+    fn publish(&self, manifest: &str, pins: Option<&str>) -> Result<(), Error> {
+        let Some(p) = pins else {
+            return publish(&[(self.manifest.as_path(), manifest)]);
+        };
+        let mut old = Vec::new();
+        let cap = manifest::MAX_MANIFEST_BYTES.saturating_add(1);
+        let read = std::fs::File::open(&self.manifest)
+            .and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, cap), &mut old));
+        let done = publish(&[
+            (self.manifest.as_path(), manifest),
+            (self.pins.as_path(), p),
+        ]);
+        if done.is_err()
+            && read.is_ok()
+            && let Ok(old) = String::from_utf8(old)
+        {
+            publish(&[(self.manifest.as_path(), old.as_str())])?;
+        }
+        done
+    }
+}
+
 /// `build regress` (items 5 and 10): the git sources, then the archive sample against the
 /// pins (recorded instead with `--repin`).
 fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error> {
-    // Both outputs go to the real manifests directory, checked before any work (no symlink
-    // on its path, so a build never writes elsewhere in the repository).
-    let dir = archive::repo_path(root, archive::MANIFESTS_REL)?;
-    let out_pins = dir.join("archive-pins.tsv");
-    let manifest_path = dir.join("regress.tsv");
+    let out = Outputs::at(root)?;
     let mut groups = Vec::new();
     for src in sources::REGRESS {
         let files = build::list_source(cache, &src)?;
@@ -161,13 +198,7 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
     // Checked before either file is written: a manifest fetch would refuse is never written.
     let text = build::render(&m)?;
     let pins_text = archive::write_pins(&read);
-    // The manifest is renamed first: if the pins' rename then fails, the old pins stay, and
-    // the next build fails on each archive they no longer match.
-    let mut outputs = vec![(manifest_path.as_path(), text.as_str())];
-    if a.repin {
-        outputs.push((out_pins.as_path(), pins_text.as_str()));
-    }
-    publish(&outputs)?;
+    out.publish(&text, a.repin.then_some(pins_text.as_str()))?;
     let bytes: u64 = m
         .entries
         .iter()
@@ -283,6 +314,41 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "new pins");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "new manifest");
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn outputs_are_checked_and_the_manifest_renamed_first() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/outputs-test");
+        let _ = std::fs::remove_dir_all(&d);
+        let (root, linked) = (d.join("root"), d.join("linked"));
+        std::fs::create_dir_all(root.join(archive::MANIFESTS_REL)).unwrap();
+        std::fs::create_dir_all(linked.join("tools/corpus")).unwrap();
+        let real = root.join(archive::MANIFESTS_REL);
+        std::os::unix::fs::symlink(&real, linked.join(archive::MANIFESTS_REL)).unwrap();
+        let e = Outputs::at(&linked).err().unwrap().to_string();
+        assert!(
+            e.contains("tools/corpus/manifests: not at its own path"),
+            "{e}"
+        );
+        let out = Outputs::at(&root).unwrap();
+        // The pins' target is a directory, so its rename fails after the manifest's: the
+        // previous manifest is written back.
+        std::fs::write(&out.manifest, "old manifest").unwrap();
+        std::fs::create_dir(&out.pins).unwrap();
+        std::fs::write(out.pins.join("x"), "x").unwrap();
+        assert!(out.publish("new manifest", Some("new pins")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&out.manifest).unwrap(),
+            "old manifest"
+        );
+        // Without pins only the manifest is written.
+        std::fs::remove_dir_all(&out.pins).unwrap();
+        out.publish("manifest 2", None).unwrap();
+        assert!(!out.pins.exists());
+        assert_eq!(
+            std::fs::read_to_string(&out.manifest).unwrap(),
+            "manifest 2"
+        );
     }
 
     #[test]

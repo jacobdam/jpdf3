@@ -136,6 +136,8 @@ struct Served {
     log: Mutex<Vec<(String, u64, u64)>>,
     /// A read asked at the key is served from the value: a host answering the wrong range.
     moved: HashMap<u64, u64>,
+    /// A read asked at the key is answered with the value: a host serving older bytes.
+    answers: HashMap<u64, Vec<u8>>,
 }
 
 impl Served {
@@ -160,6 +162,9 @@ impl Ranges for Served {
     fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
         self.log.lock().unwrap().push((url.to_string(), start, len));
         let f = self.files.get(url).ok_or("HTTP 404")?;
+        if let Some(b) = self.answers.get(&start) {
+            return Ok(b.clone());
+        }
         let (s, l) = (n(*self.moved.get(&start).unwrap_or(&start)), n(len));
         f.get(s..add(s, l))
             .map(<[u8]>::to_vec)
@@ -543,16 +548,23 @@ fn a_skipped_slot_never_hides_the_recorded_error() {
 #[test]
 fn a_directory_read_answered_from_another_offset_fails() {
     // The directory read (outside the tail) is answered with bytes of the same length from
-    // the archive's start: they don't end with the tail's end record.
+    // the archive's start: they don't end with the tail.
     let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 65_535);
     let mut s = Served::default();
     s.files.insert(url("000"), a);
     s.moved.insert(56, 0);
     let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
-    let want = format!(
-        "{}: directory read does not end with the tail's end record",
-        url("000")
-    );
+    let want = format!("{}: directory read does not end with the tail", url("000"));
+    assert!(e.contains(&want), "{e}");
+    // Same end record and comment, but a directory byte the tail also holds differs (the
+    // last byte of the entry's name).
+    let mut s = Served::default();
+    let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 65_535);
+    let mut older = a[56..].to_vec();
+    older[59] = b'X';
+    s.files.insert(url("000"), a);
+    s.answers.insert(56, older);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
     assert!(e.contains(&want), "{e}");
 }
 

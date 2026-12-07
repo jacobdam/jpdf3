@@ -237,15 +237,15 @@ fn plan(
     let cd = match zip::cd_in_tail(&tail, length, &eocd) {
         Some(cd) => cd,
         None => {
-            // Read through to the end: the read must end with the tail's end record and
-            // comment, which ties it to its offset by content (a range answered from another
-            // offset, an older directory say, ends otherwise; no `Content-Range` is read).
+            // Read through to the end: the read must end with the whole tail, which ties it to
+            // its offset by content (a range answered from another offset, an older directory
+            // say, ends otherwise; no `Content-Range` is read).
             let to_end = length.saturating_sub(eocd.cd_offset);
             read_cd = r.read(url, eocd.cd_offset, to_end)?;
             let split = usize::try_from(eocd.cd_size).map_err(|_| "directory too large")?;
-            match (read_cd.get(..split), read_cd.get(split..)) {
-                (Some(cd), Some(rest)) if rest == record => cd,
-                _ => return Err("directory read does not end with the tail's end record".into()),
+            match read_cd.get(..split) {
+                Some(cd) if read_cd.ends_with(&tail) => cd,
+                _ => return Err("directory read does not end with the tail".into()),
             }
         }
     };
