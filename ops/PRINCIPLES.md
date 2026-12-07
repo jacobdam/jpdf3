@@ -484,10 +484,10 @@ the highest in either file or in an open PR (P18).
   lowercased, is read with no subcommand position, value-skip list or `git` anchor, and a word
   starting with `+`, `:` or `=`, a long option whose name is a prefix of `delete`, `force`,
   `force-with-lease`, `force-if-includes`, `mirror` or `prune`, a short-option word holding `d`
-  or `f`, a word holding `alias.`, or one holding `remote.` and then `.push` or `.mirror`
-  blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the commands it fires on; (5)
-  its residual list names only the kinds ADR 0041 clause 5 lists; a ref write through gh is left
-  to the gh rules and task 2's ruleset.
+  or `f`, a word holding `alias.` or forty `0`s in a row, or one holding `remote.` and then
+  `.push` or `.mirror` blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the
+  commands it fires on; (5) its residual list names only the kinds ADR 0041 clause 5 lists; a ref
+  write through gh is left to task 2's ruleset.
 - **Decided in:** ADR 0041.
 - **Enforced by:** nothing yet; ADR 0041's task 1 adds the self-test cases (a gate,
   through an `ops/proposals/` file), and task 2 proposes the server-side ruleset. The rest is

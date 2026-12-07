@@ -90,7 +90,8 @@ gh is left to the guard's gh rules and to task 2's ruleset, clause 5):
      prefix of an entry of a closed list: `delete`, `force`, `force-with-lease`,
      `force-if-includes`, `mirror`, `prune` (git takes a unique prefix);
    - is a short-option word (one `-` and more characters) that holds `d` or `f`;
-   - holds `alias.` (a git alias set in the command);
+   - holds `alias.` (a git alias set in the command), or forty `0`s in a row (the all-zero object
+     id, which git reads as an empty source, so `0…0:t/a` with 40 or 64 zeros deletes `t/a`);
    - holds `remote.` and, later, `.push` or `.mirror` (a key set or read through `git config`,
      `-c`, `--config-env` or the `GIT_CONFIG_KEY_<n>` variables).
 
@@ -111,10 +112,11 @@ gh is left to the guard's gh rules and to task 2's ruleset, clause 5):
    config file; a script or an interpreter's code the command runs from a file; a tool outside the
    rule's closed list (a config file written by another tool or an editor, a program that pushes by
    itself, and gh's own ref writes: a `gh api` call that deletes, renames or force-updates a ref in
-   any spelling, `gh pr close` with `-d` in any argument order, a gh alias, which the guard's gh
-   rules check as they do today and task 2's ruleset refuses on the server). Any other kind needs
-   this ADR amended. A reproduced remote ref write that clause 1, 2 or 3 should have blocked, or
-   that is not on the list, is a defect of the rule.
+   any spelling, `gh pr close` with `-d` in any argument order, a gh alias; today the guard stops
+   none of these but a `gh api` write whose plain path holds `/git/`, and until task 2's ruleset is
+   applied nothing refuses them on the server). Any other kind needs this ADR amended. A reproduced
+   remote ref write that clause 1, 2 or 3 should have blocked, or that is not on the list, is a
+   defect of the rule.
 
 A reviewer can say "this diff breaks it" for a concrete input: a command whose cleaned text holds
 a trigger entry and a character outside the plain set, and that passes; a plain command with a word
@@ -125,7 +127,7 @@ block into a pass.
 1. **Types:** none. The guard is a Python hook over untyped text.
 2. **A gate:** the guard's self-test, run by its `ops/protected-tests/` entry (P5), gets for the
    push rule: one blocked case per entry of each closed list (each trigger entry, each long option,
-   `d` and `f` in a cluster, `+`, `:`, `=`, `alias.`, `.push` and `.mirror` after
+   `d` and `f` in a cluster, `+`, `:`, `=`, `alias.`, forty `0`s, `.push` and `.mirror` after
    `remote.`); one blocked case per ASCII character outside the plain set, each in an otherwise
    plain push of a branch (the printable ones written as one space-split string, ops/TICK.md §0;
    the tab, the newline and the other control characters built with `chr()`); cases that pin clause
@@ -138,8 +140,8 @@ block into a pass.
    timing unit at the cap for each input class (a plain command, a command that fails clause 2 at
    its last character); and the nearest misses that stay allowed (the plain pushes sessions use:
    `git push -u origin t/12-x`, `git -C <dir> push origin HEAD:t/12-x`). Task 1 writes it, in its
-   proposal (protected, CONSTITUTION 12). ADR 0038
-   task 1's variant generator, once on main, covers the requoted and wrapped forms too.
+   proposal (protected, CONSTITUTION 12). ADR 0038 task 1's variant generator, once on main, covers
+   the requoted and wrapped forms too.
 3. **A measurement:** none: a guard rule has no running property a harness could measure. The
    layer the residual falls to is task 2's ruleset, which comes with a test plan the owner runs
    (the agent doesn't change repository settings).
@@ -153,12 +155,12 @@ words both read (as PR #1020 ran it) finds none that only the old check blocks, 
 plain tagged gh post whose body names a forced push: the old check reads the whole command, the new
 rule doesn't read a post's body (clause 1), and that difference is expected. Mutants that put a
 model back, or drop a step, fail a case: admitting one more character to the plain set (its
-per-character case), collapsing whitespace before clause 2 (the tab and newline cases), testing
-the trigger on the text before clause 1's removal (`git pu''sh`), keeping backslash-newlines (the
+per-character case), collapsing whitespace before clause 2 (the tab and newline cases), testing the
+trigger on the text before clause 1's removal (`git pu''sh`), keeping backslash-newlines (the
 continuation case), not lowercasing (`GIT PUSH`, `REMOTE.origin.MIRROR`), starting clause 3 at a
-`git` word or after a subcommand word (`../g push`, and `git --attr-source x push origin
-:t/12-x`, PR #1020's R1.1), a value-skip list, removing a long-option entry or the `=` start test,
-and a cap off by one (the boundary pair).
+`git` word or after a subcommand word (`../g push`, and `git --attr-source x push origin :t/12-x`,
+PR #1020's R1.1), a value-skip list, removing a long-option entry, the `=` start test or the
+forty-zeros test (`git push origin <40 zeros>:t/12-x`), and a cap off by one (the boundary pair).
 
 What still passes: a plain-set character the shell expands in a way no case shows, a git
 option that deletes or forces a remote ref under a name no closed list holds (a future release),
@@ -200,10 +202,10 @@ P26, added to ops/PRINCIPLES.md:
 >   lowercased, is read with no subcommand position, value-skip list or `git` anchor, and a word
 >   starting with `+`, `:` or `=`, a long option whose name is a prefix of `delete`, `force`,
 >   `force-with-lease`, `force-if-includes`, `mirror` or `prune`, a short-option word holding `d`
->   or `f`, a word holding `alias.`, or one holding `remote.` and then `.push` or `.mirror`
->   blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the commands it fires on; (5)
->   its residual list names only the kinds ADR 0041 clause 5 lists; a ref write through gh is left
->   to the gh rules and task 2's ruleset.
+>   or `f`, a word holding `alias.` or forty `0`s in a row, or one holding `remote.` and then
+>   `.push` or `.mirror` blocks; (4) ADR 0038 clauses 1 and 3 hold, with a length cap on the
+>   commands it fires on; (5) its residual list names only the kinds ADR 0041 clause 5 lists; a ref
+>   write through gh is left to task 2's ruleset.
 > - **Decided in:** ADR 0041.
 > - **Enforced by:** nothing yet; ADR 0041's task 1 adds the self-test cases (a gate,
 >   through an `ops/proposals/` file), and task 2 proposes the server-side ruleset. The rest is
