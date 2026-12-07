@@ -88,8 +88,8 @@ enum Value {
 
 /// The scan's position rules (specs/core/rebuild.md item 3).
 struct Cursor {
-    /// Bytes before it are not lexed again for a value: the end of the last object or trailer
-    /// that parsed, or the furthest point a failed parse reached.
+    /// Bytes before it are not lexed again for a value: the furthest point the last object or
+    /// trailer's parse reached, look-aheads included (`Lexer::reach`).
     lexed: usize,
     /// Where the next keyword search starts.
     search: usize,
@@ -102,19 +102,24 @@ struct Cursor {
 }
 
 impl Cursor {
-    /// After a value or trailer that parsed and ended at `end`.
-    fn parsed(&mut self, end: usize) {
-        self.lexed = self.lexed.max(end);
-        self.search = self.search.max(end);
+    /// After a value or trailer that parsed and ended at `end`, its parse's look-aheads having
+    /// reached `reach` (white space and comments after the value, a short token they rewound
+    /// over). The search resumes at `reach`, so an `obj` in a comment the look-ahead stepped
+    /// over is not searched again (R1.2); a header may still start after `end`.
+    fn parsed(&mut self, end: usize, reach: usize) {
+        let reach = reach.max(end);
+        self.lexed = self.lexed.max(reach);
+        self.search = self.search.max(reach);
         self.floor = self.floor.max(end);
     }
 
-    /// After a value or trailer that failed with the lexer at `reached`; the keyword that
-    /// started it ended at `keyword_end`. The search resumes up to 3 bytes before `reached`, so
-    /// an `obj` that was the failing token is found as the next header.
-    fn failed(&mut self, keyword_end: usize, reached: usize) {
-        self.lexed = self.lexed.max(reached);
-        let back = self.lexed.saturating_sub(OBJ.len());
+    /// After a value or trailer that failed with the lexer at `pos`, its look-aheads having
+    /// reached `reach`; the keyword that started it ended at `keyword_end`. The search resumes
+    /// up to 3 bytes before `pos`, so an `obj` that was the failing token is found as the next
+    /// header.
+    fn failed(&mut self, keyword_end: usize, pos: usize, reach: usize) {
+        self.lexed = self.lexed.max(reach).max(pos);
+        let back = pos.saturating_sub(OBJ.len());
         self.search = self.search.max(back).max(keyword_end);
         self.floor = self.floor.max(keyword_end);
     }
@@ -226,11 +231,11 @@ fn definition(
     };
     match value(&mut p, data, cur) {
         Ok(v) => {
-            cur.parsed(p.lexer.pos());
+            cur.parsed(p.lexer.pos(), p.lexer.reach());
             Ok(Some((num, generation, start, v)))
         }
         Err(SyntaxError::Malformed { .. }) => {
-            cur.failed(keyword_end, p.lexer.pos());
+            cur.failed(keyword_end, p.lexer.pos(), p.lexer.reach());
             Ok(Some((num, generation, start, Value::Other)))
         }
         Err(e) => Err(e),
@@ -258,23 +263,25 @@ fn header_start(data: &[u8], at: usize, floor: usize) -> (Option<usize>, usize) 
         }
         (n > 0).then_some(())
     };
+    // The byte before the number, when it is read, is charged too (S1.1).
+    let mut before_read = false;
     let found = (|| {
         run(&mut i, MAX_SPACE, is_whitespace)?;
         run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
         run(&mut i, MAX_SPACE, is_whitespace)?;
         run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
         let before = i.checked_sub(1).and_then(|b| data.get(b)).copied();
+        before_read = before.is_some();
         if before.is_some_and(is_regular) {
             return None;
         }
         Some(i)
     })();
-    (found, looked)
+    (found, looked.saturating_add(usize::from(before_read)))
 }
 
-/// The value after a header, and a stream's body (stepped over by #571's rule: a direct
-/// `/Length` followed by `endstream`, else the first `endstream`; an indirect `/Length` can't be
-/// read before the view exists, so it is unusable here).
+/// The value after a header, and a stream's body, which runs to the first `endstream` after
+/// it (#571's rule with an unusable `/Length`, specs/core/rebuild.md item 4).
 fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value, SyntaxError> {
     let Object::Dict(dict) = p.parse_object()? else {
         return Ok(Value::Other);
@@ -282,11 +289,20 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
     if !p.lexer.eat_keyword(b"stream")? {
         return Ok(Value::Dict(dict));
     }
+    // ISO 32000-2 §7.5.8.2: a cross-reference stream's dictionary is a trailer; its `/Encrypt`
+    // makes the document encrypted (ADR 0021 point 3). Checked before the body is read, so a
+    // stream cut before its `endstream` is refused too (R1.1).
+    let xref_stream = dict.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]);
+    if xref_stream && dict.get(b"Encrypt").is_some() {
+        return Err(SyntaxError::Unsupported("encrypted documents"));
+    }
     let at = p.lexer.pos();
     if cur.no_endstream_from.is_some_and(|from| at >= from) {
         return Err(malformed(stream::NO_ENDSTREAM, at));
     }
-    let length = || stream::length_of(&dict, |_| Ok(stream::Length::Unusable));
+    // The scan doesn't trust `/Length`: probing a direct length at a later offset can look over
+    // the same bytes once per stream (S1.3), so the data runs to the first `endstream`.
+    let length = || Ok(stream::Length::Unusable);
     match stream::read_body(&mut p.lexer, data, length) {
         Ok(_) => {}
         Err(SyntaxError::Malformed { what, .. }) if what == stream::NO_ENDSTREAM => {
@@ -294,12 +310,6 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
             return Err(malformed(what, at));
         }
         Err(e) => return Err(e),
-    }
-    // ISO 32000-2 §7.5.8.2: a cross-reference stream's dictionary is a trailer; its `/Encrypt`
-    // makes the document encrypted (ADR 0021 point 3).
-    let xref_stream = dict.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]);
-    if xref_stream && dict.get(b"Encrypt").is_some() {
-        return Err(SyntaxError::Unsupported("encrypted documents"));
     }
     Ok(Value::Other)
 }
@@ -315,8 +325,15 @@ fn trailer(
     keyword_end: usize,
     cur: &mut Cursor,
 ) -> Result<Option<ObjRef>, SyntaxError> {
+    if at < cur.lexed {
+        return Ok(None);
+    }
     let before = at.checked_sub(1).and_then(|b| data.get(b)).copied();
-    if at < cur.lexed || before.is_some_and(is_regular) {
+    // The byte before the keyword is read, so it is charged (S1.1).
+    Parser::new(data, at, limits, budget)
+        .lexer
+        .charge_read(usize::from(before.is_some()))?;
+    if before.is_some_and(is_regular) {
         return Ok(None);
     }
     let mut p = Parser::new(data, at, limits, budget);
@@ -327,7 +344,7 @@ fn trailer(
     }
     match p.parse_object() {
         Ok(object) => {
-            cur.parsed(p.lexer.pos());
+            cur.parsed(p.lexer.pos(), p.lexer.reach());
             let Object::Dict(d) = object else {
                 return Ok(None);
             };
@@ -340,7 +357,7 @@ fn trailer(
             })
         }
         Err(SyntaxError::Malformed { .. }) => {
-            cur.failed(keyword_end, p.lexer.pos());
+            cur.failed(keyword_end, p.lexer.pos(), p.lexer.reach());
             Ok(None)
         }
         Err(e) => Err(e),

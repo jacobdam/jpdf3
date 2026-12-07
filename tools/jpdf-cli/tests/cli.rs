@@ -251,7 +251,7 @@ fn argument_errors_exit_2_with_empty_stdout() -> io::Result<()> {
     Ok(())
 }
 
-/// A file cut inside its `startxref` offset was exit 2 until #577; its objects are all there, so
+/// A file cut after its `startxref` keyword (the offset missing) was exit 2 until #577; its objects are all there, so
 /// the rebuild opens it, and a damaged file the rebuild opens exits 0 (ADR 0021 point 6;
 /// specs/core/rebuild.md).
 #[test]

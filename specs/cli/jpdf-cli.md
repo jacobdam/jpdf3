@@ -146,7 +146,8 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
+  integer`, as is `/Prev null /Prev null`: a bad section, which since #577 starts the rebuild
+  (exit 0 when it repairs the file, else exit 2 with that error; specs/core/rebuild.md). An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. A middle update's lone null, under newer trailers without

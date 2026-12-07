@@ -324,6 +324,12 @@ fn the_scan_refuses_encrypt() {
     let xref_stream =
         text.clone() + "8 0 obj\n<< /Type /XRef /Encrypt 9 0 R /Length 0 >>\nstream\n\nendstream\n";
     assert_eq!(open("encrypt-xref-stream", &xref_stream), enc);
+    // The same stream cut before its `endstream` (a truncated encrypted file, R1.1), refused on
+    // the safe side: mutool names its encryption object and reads 1 page (the object is
+    // missing); qpdf and pdfinfo read 1 page, unencrypted.
+    let cut = text.clone()
+        + "8 0 obj\n<< /Type /XRef /Encrypt 9 0 R /Root 1 0 R /Length 100 >>\nstream\nabcdef";
+    assert_eq!(open("encrypt-xref-stream-cut", &cut), enc);
     // Near misses: a null value is no entry (§7.3.7), and a stream that is not `/Type /XRef`
     // is not a trailer.
     let null = text.clone() + "trailer\n<< /Root 1 0 R /Encrypt null >>\n";

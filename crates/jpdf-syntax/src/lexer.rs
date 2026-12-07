@@ -413,8 +413,8 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// starts, and returns it with the needle's index (the first that matches there). Charged
     /// and bounded like `find`: every byte up to the needle's end, and a needle must end within
     /// what the lexing budget has left. Not found: the bytes searched are charged, the position
-    /// is unchanged and the answer is `None`. Each byte is looked at once per needle, so the work
-    /// is linear in the bytes searched.
+    /// is unchanged and the answer is `None`. Each position is compared with each needle, so
+    /// the work is linear in the bytes searched (at most the needles' total length per byte).
     pub(crate) fn find_first_of(
         &mut self,
         needles: &[&[u8]],
@@ -446,6 +446,18 @@ impl<'a, 'b> Lexer<'a, 'b> {
         }
         self.check()?;
         Ok(None)
+    }
+
+    /// The furthest position this lexer has lexed to: its position, or the end of a white-space
+    /// and comment run a look-ahead skipped and rewound over (`skipped`), whichever is later. A
+    /// look-ahead also rewinds over at most one short token after such a run, which this
+    /// doesn't count.
+    pub(crate) fn reach(&self) -> usize {
+        self.skipped
+            .iter()
+            .flatten()
+            .map(|(_, end)| *end)
+            .fold(self.pos, usize::max)
     }
 
     /// Charges `n` bytes the caller read from the data without lexing them (the rebuild's

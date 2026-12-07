@@ -23,9 +23,9 @@ fn charged(data: &[u8]) -> usize {
 
 /// The units the work bound is tested on: fake headers nested in unterminated strings, arrays
 /// and dictionaries, bare `obj` and `trailer` keywords, streams with no `endstream`, values
-/// that end before a fake header, closed strings, and headers padded to the look-back's
-/// longest runs.
-const UNITS: [&[u8]; 10] = [
+/// that end before a fake header, closed strings, headers padded to the look-back's longest
+/// runs, and values followed by a comment that runs to the end of the file's one line.
+const UNITS: [&[u8]; 12] = [
     b"9 0 obj (",
     b"9 0 obj <<",
     b"obj ",
@@ -36,6 +36,10 @@ const UNITS: [&[u8]; 10] = [
     b"9 0 obj [ 9 0 obj ",
     b"9 0 obj << /A 1 8 0 obj ",
     b"9                                0                                obj ",
+    // A comment after a value, all on one line: the look-ahead steps over the rest of the line,
+    // whose `obj`s are not searched again (R1.2).
+    b"9 0 obj 7 %",
+    b"9 0 obj << >> %",
 ];
 
 /// ADR 0021 point 4: the scan's work is linear in the file's size. Each unit repeated n, 2n and

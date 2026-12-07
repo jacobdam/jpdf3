@@ -38,8 +38,10 @@ specs/core/recovery.md.
    before it is not regular and it lexes as the keyword `trailer`.
 3. **Positions.** The scan keeps three positions. `lexed`: bytes before it are never lexed again
    for a value. `search`: where the next search starts. `floor`: a header starts at or after it.
-   - A value or trailer dictionary that parses and ends at `e` moves all three to `e`, so a
-     header inside it (in a string, in stream data) is not found.
+   - A value or trailer dictionary that parses and ends at `e` moves `floor` to `e`, and
+     `lexed` and `search` to the furthest point its parse's look-aheads reached (the white space
+     and comments after it), so a header inside it (in a string, in stream data) or in a comment
+     right after it is not found.
    - One that fails (`Malformed`) with the lexer at `r` moves `lexed` to `r`, `search` to
      `r − 3` (but never before the failed keyword's end), and `floor` to the failed keyword's end.
      So an `obj` that was the failing token (`9 0 obj [ 1 0 obj`) starts the next header, and a
@@ -51,8 +53,9 @@ specs/core/recovery.md.
    to parse is still the definition (a resolve of it is then that object's `Malformed`), as
    qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (they fail on `failed-later-definition`).
    A dictionary followed by `stream` has its body stepped over by #571's rule
-   (specs/core/streams.md): a direct `/Length` followed by `endstream`, else the first `endstream`
-   after the data; an indirect `/Length` is unusable here (no view exists yet). A stream with no
+   (specs/core/streams.md) with its `/Length` read as unusable: the data runs to the first
+   `endstream` after it. A direct `/Length` is not probed, since probing it at a later offset can
+   look over the same bytes once per stream (S1.3); an indirect one can't be read yet. A stream with no
    `endstream` after it is a failed value, and since no later stream can end either, every later
    stream fails at once, without searching again.
 5. **Trailer and root** (ADR 0021 point 4). Each `trailer` dictionary that parses gives its
@@ -99,12 +102,14 @@ No new `Limits` field (ADR 0021 point 4).
 - **Work bound.** The scan charges at most 4 bytes per byte of the file: a byte between objects
   is searched once (twice for the at most 3 bytes `search` steps back after a failure), and when
   it is part of a header it is looked back over once and lexed once more; a byte inside a value
-  is lexed once (the reference and `stream` look-aheads re-lex at most a white-space run and 7
-  bytes at a value's end); a stream with no `endstream` charges the rest of the file once, and
+  is lexed once (the reference and `stream` look-aheads after a value step over a white-space
+  and comment run, and the search resumes after it, so only the short tokens they rewind over,
+  bounded by the lexer's look-ahead caps, are lexed again); a stream with no `endstream` charges the rest of the file once, and
   only the first such stream searches. Test `the_scan_is_linear_on_hostile_shapes`: ten shapes
   (fake headers nested in unterminated strings, arrays and dictionaries, bare `obj` and
   `trailer`, streams with no `endstream`, values ending before a fake header, closed strings,
-  headers padded to the look-back's longest runs) at 500, 1000 and 1500 repeats add the same
+  headers padded to the look-back's longest runs, values followed by a comment to the end of
+  the file's one line) at 500, 1000 and 1500 repeats add the same
   charge per 500, and stay under 4 × their length; so does a stream with no `endstream` followed
   by padded headers. With the chain read and the walk also drawing from the budget
   (`lex_budget_factor` 4 by default), such a shape can end at `LimitExceeded`: a wrongly
@@ -132,7 +137,11 @@ No new `Limits` field (ADR 0021 point 4).
   picks between definitions of one number only by file order; nothing else chooses.
 - **Encryption.** A rebuilt document is never decrypted: any `/Encrypt` the scan finds refuses
   it. qpdf and mutool read the four `the_scan_refuses_encrypt` files as unencrypted; the refusal
-  is on the safe side until #568's design says which `/Encrypt` a rebuilt document uses.
+  is on the safe side until #568's design says which `/Encrypt` a rebuilt document uses. A
+  cross-reference stream's `/Encrypt` is read before its body, so a stream cut before its
+  `endstream` is refused too. Not refused: a `trailer` dictionary that fails to parse (a file
+  cut inside it) is stepped over even when it held `/Encrypt`, so such a file opens as plain,
+  as qpdf and mutool read it (pdfinfo reads it as encrypted; R1.3).
 - **Arithmetic.** Positions use `saturating_*` and `checked_*`; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
   values is formed.
