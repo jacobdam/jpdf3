@@ -115,7 +115,11 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    - a span parsed (an object's byte range);
    - a value read through the value cache (point 4), by its key;
    - an overlay entry read, and a lookup of an object number that neither the overlay nor the
-     base holds.
+     base holds;
+   - a mark, where a production takes a snapshot of the tolerance kinds (`LexBudget::noted`),
+     and a take-back, which puts the tally's tolerance kinds back to what they were at that
+     mark (`XrefDocument::indirect_length` takes back what an unusable length's read noted,
+     whether its own parse or a dependency's record noted it).
 
    The engine keeps only what the checks need of it, the **tally**: the per-job counters, the
    tolerance kinds noted, the spans, the current segment's chunk set (the union of the file
@@ -125,9 +129,9 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    (point 9 below), the retained cap's admission (point 5) and the overlap check (point 6). Each
    check is made at the event that feeds it (a charge is checked as it is made), so the order of
    the events decides which check fails first. A per-call limit (per parse, per stream) reads
-   only its own call's count, as today. A tolerance kind a production takes back
-   (`XrefDocument::indirect_length` restores what an unusable length's read noted) leaves the
-   tally and the record too. The tally is a field of ADR 0045's `DocState` that `begin` sets to
+   only its own call's count, as today. A mark and its take-back are kept in the record like any
+   event, so a replay takes back what the dependency's own record noted again (R2.1 of PR
+   #1069). The tally is a field of ADR 0045's `DocState` that `begin` sets to
    zero.
 4. **A miss appends its production; a hit appends its record, which is the same events.**
    Every read of a value, inside another value's production or not, goes through one path,
@@ -189,8 +193,11 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
    replay ends, each span event it appended, in order, is checked against the spans of the
    cross-reference sections and trailers `open` read (fixed when `open` ends, the same on every
    replica) and the spans already in the tally, then added to the tally. An overlap makes the
-   outer read `Malformed("indirect objects overlap")`. Objects that only different jobs read are
-   not checked against each other. The overlap check bounds re-parsing within a job (xref.rs:
+   outer read `Malformed("indirect objects overlap")`, and the tally's spans, tolerance kinds,
+   admitted set and admitted total go back to what they were when that outer read began (its
+   charges and file reads stay: that work was done). So a later outer read of a value the
+   failed read admitted reads it in full and is checked again, as today's resolve is. Objects
+   that only different jobs read are not checked against each other. The overlap check bounds re-parsing within a job (xref.rs:
    "about one pass over the file"), and each job's own lexing budget bounds each job. A caller
    that catches an outer read's `Malformed` (the walk's `read_for_report`) branches on the
    tally, which is the same on every replica; only a production must not, and it can't (point
@@ -372,6 +379,8 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
 | A rerun after `NeedData` | point 8: ADR 0045's restore covers the tally | starved runs with a warm cache |
 | A cancel | point 7: ADR 0045's restore | a cancelled job, then the same call as a new job |
 | The rebuild scan's state (R4.4) | point 5: a view, never a value; no replay | jobs on a rebuilt file and on a chain file |
+| A dependency's tolerance kind that its reader takes back (R2.1 of PR #1069) | point 3: a mark and a take-back event in the record | the R2.1 `/Length` object at an offset before its token, valued `/Foo` |
+| An outer read that fails the overlap check (R2.2 of PR #1069) | point 6: the tally's spans, kinds and admissions go back to the read's start | resolve 9, then S, then 7, in the R1.1 file |
 | A production branching on a caught dependency error (R1.1 of PR #1069) | point 4: only byte-decided errors are caught; point 6: overlap on outer reads | the R1.1 stream, cached by one job and read after an overlapping object by another |
 
 ## The invariant
@@ -461,7 +470,13 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
   - R1.1 of PR #1069: a stream S with `/Length 7 0 R`, where 7 holds the right length and S's
     data holds `endstream` earlier, and a string object 9 whose span covers 7's offset. A job
     that reads S alone, and a job that reads 9 and then S, each give the same result on a fresh
-    replica and on one where the other job ran first.
+    replica and on one where the other job ran first. In the same file, a job that resolves 9,
+    then S, then 7 gets `Malformed("indirect objects overlap")` for 7, as a job resolving 9 then
+    7 does (R2.2 of PR #1069).
+  - R2.1 of PR #1069: a stream S with `/Length 7 0 R`, where 7's offset points at the
+    whitespace before `7 0 obj` (`OffsetBeforeToken`) and 7's value is `/Foo`, and the same with
+    7 truncated after its header: a job that resolves S reports no tolerance kind on a fresh
+    replica and on one where an earlier job resolved S.
 - Overlay dependencies (point 12): a base stream with `/Length 7 0 R`, cached, then a commit that
   changes object 7, a job that reads the stream again, then an undo; after the commit and after
   the undo, the replica that cached it, a new replica given the delta to that version, and the
@@ -533,7 +548,7 @@ miss and a hit build the same way, there is nothing left for a hit to imitate.
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
 | 1 | M1, `jpdf-syntax`: the tally's per-job counters and kinds in `DocState`, zero at `begin` (point 9 (b)); `max_objects_per_document` renamed `max_objects_per_job`; each `Limits` field's kind (Enforcement 1); `jpdf-engine` brackets `open` as a job and `jpdf-cli` runs each command as one job (point 2); the `Send` assertion; the boundary tests of the per-job counters and the one-job test of Verification; the `LimitExceeded` kinds renamed with their limits ("bytes lexed per job", "decoded bytes per job"); the text of specs/core/limits-ceiling.md, specs/core/recovery.md (kinds noted after `open` go with the job's result, point 6), specs/core/streams.md, specs/core/filters.md, specs/core/memory-budget.md, specs/core/xref.md (per-job budgets) and specs/core/backend-traits.md (caches per replica, point 10). Estimate: about 450 lines of code, so 900 with tests. | #1068, and the issue of ADR 0045's task 3 (`DocState`) |
-| 2 | M1, `jpdf-syntax`: `read(key)` as the one path for objects and object-stream tables (an indirect `/Length` included), the events, records and their replay, the admitted set and admission from the tally, eviction in recency order across both caches, the overlap check against the tally (points 3 to 6); specs/core/resolve-cache.md rewritten for it. Estimate: about 650 lines of code, 1,300 with tests. | task 1 |
+| 2 | M1, `jpdf-syntax`: `read(key)` as the one path for objects and object-stream tables (an indirect `/Length` included), the events, records and their replay, the admitted set and admission from the tally, eviction in recency order across both caches, the overlap check on outer reads with its restore of the tally (points 3 to 6), marks and take-backs, the held value of a replay charged through `jpdf-mem` and counted in P8's derivation (point 4), and the lint allow list of ADR 0045 Enforcement 2 extended to the value cache's module (point 9 (c)); specs/core/resolve-cache.md rewritten for it. Estimate: about 650 lines of code, 1,300 with tests. | task 1 |
 | 3 | M1, `jpdf-syntax`: file read events in the tally and the resident check on them (point 9 (d)), with the R4.1, R5.1 and boundary cases. Estimate: about 200 lines of code, 450 with tests. | task 2, and the issue of ADR 0045's task 10 (the resident cap) |
 | 4 | M1, `jpdf-syntax`, `jpdf-filters` and `jpdf-engine`: `DecodeBudget` per job (`max_decoded_bytes_per_job`) as tally events, the cancel signal at every budget checkpoint, `Cancelled` in `SyntaxError`, `FilterError` and `EngineError` followed by ADR 0045's `cancel`, and the fake signal's tests (point 7). Estimate: about 400 lines of code, 800 with tests. | task 1 |
 | 5 | M1: the history harness as the second axis of ADR 0045's starved-source harness (Enforcement 3), its self-test, the table's cases (Verification) and the two-thread replica pair, as integration tests of `jpdf-engine` that the project test run picks up. Estimate: about 500 lines of code, 1,000 with tests. | tasks 3, 4, and the issue of ADR 0045's task 6 (the harness) |

@@ -378,7 +378,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `begin`; the `Send` assertion; each `Limits` field's kind), task 2 `read(key)`, the records
   and the admission from the tally, task 3 the resident check on the tally, task 5 the history
   harness (measurement), tasks 8 and 9 the overlay and the reopen harness, task 6 the provenance
-  check; reviewer vigilance for what they don't see.
+  check; reviewer vigilance for what they don't see. The value cache's module holds
+  interior-mutable state outside `DocState` (ADR 0046 point 9 (c)): P30's lint allows it, and
+  P30's "no state between runs anywhere else" reads with that exception.
 - **Reviewers check:** every read of a cached value goes through `read(key)`, and a new cache
   stores a record with each value; a production appends an event for each charge, file read,
   tolerance kind, span, dependency read, overlay entry read and absent number looked up, and no
