@@ -167,7 +167,7 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      checks: an indirect dictionary at a type 2 entry of a cross-reference stream is
      `Malformed("/Encrypt in an object stream")`, and a reference among its values to an
      object at one is `Malformed("/Encrypt references an object in an object stream")`, both
-     before anything is resolved (#575; test `encryption_and_object_streams`). A reference to a
+     before any of its values is resolved (#575; test `encryption_and_object_streams`). A reference to a
      free or missing number is not one.
    - *Which `/ID`* (point 5): `first_id()` is the first element of the `/ID` of the trailer the
      `/Encrypt` came from, the newest: a trailer "has" one when `Dict::get(ID)` (P22) reads an

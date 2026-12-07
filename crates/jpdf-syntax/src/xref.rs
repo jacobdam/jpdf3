@@ -207,9 +207,9 @@ impl<'a> XrefDocument<'a> {
         // inserts, specs/core/syntax-memory.md).
         let mut visited: HashMap<usize, ()> = HashMap::new();
         let mut total_entries: usize = 0;
-        // `/XRefStm` streams read so far: each counts as a section against
-        // `max_xref_sections`, with the `/Prev` chain's.
-        let mut stm_sections: usize = 0;
+        // Offsets of the `/XRefStm` streams read so far: each counts as a section against
+        // `max_xref_sections`, with the `/Prev` chain's, and is read once.
+        let mut stm_read: HashMap<usize, ()> = HashMap::new();
         // Set once the newest trailer's `/Encrypt null` has made the document unencrypted.
         let mut encrypt_decided = false;
         // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
@@ -226,7 +226,7 @@ impl<'a> XrefDocument<'a> {
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
-            if visited.len().saturating_add(stm_sections) > limits.max_xref_sections {
+            if visited.len().saturating_add(stm_read.len()) > limits.max_xref_sections {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
             // Sections, like objects, never overlap in a well-formed file; hostile files stack
@@ -258,20 +258,31 @@ impl<'a> XrefDocument<'a> {
                 let read = match section_trailer.get(b"XRefStm") {
                     None => true,
                     Some(Object::Integer(at)) => match usize::try_from(*at) {
+                        // A stream an earlier table named was read then: its entries are
+                        // already in, ahead of this older table's, so nothing changes.
+                        Ok(at) if stm_read.contains_key(&at) => true,
                         Ok(at) => {
-                            stm_sections = stm_sections.saturating_add(1);
-                            if visited.len().saturating_add(stm_sections) > limits.max_xref_sections
-                            {
-                                return Err(SyntaxError::LimitExceeded("cross-reference sections"));
-                            }
-                            read_xref_stm(
+                            let read = read_xref_stm(
                                 src,
                                 at,
                                 &mut spans,
                                 &mut entries,
                                 &mut total_entries,
-                                &mut seen,
-                            )?
+                            )?;
+                            // Counted once read, so an ignored `/XRefStm` counts nothing (R1.1
+                            // of PR #1026); at most one stream is read past the limit, and its
+                            // entries are within `max_xref_entries`.
+                            if read {
+                                mem::hash_insert(&mut stm_read, at, ())?;
+                                if visited.len().saturating_add(stm_read.len())
+                                    > limits.max_xref_sections
+                                {
+                                    return Err(SyntaxError::LimitExceeded(
+                                        "cross-reference sections",
+                                    ));
+                                }
+                            }
+                            read
                         }
                         Err(_) => false,
                     },
@@ -917,20 +928,19 @@ struct Source<'d, 'b> {
 /// section it overlaps, a malformed stream, a filtered one until #1024) leaves `entries`,
 /// `total_entries`, `spans`, `seen` and the lexer's noted tolerances as they were and is
 /// `false`: the table is read alone ([`Tolerance::XRefStmIgnored`]). A limit is returned as it
-/// is. A stream read from an offset at white space before its header notes
-/// [`Tolerance::OffsetBeforeToken`], as qpdf, mutool and pdfinfo read it.
+/// is.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
     spans: &mut BTreeMap<usize, usize>,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
-    seen: &mut Tolerances,
 ) -> Result<bool, SyntaxError> {
     if at >= src.data.len() || overlaps(spans, at, None) {
         return Ok(false);
     }
     let (kept, counted, noted) = (entries.len(), *total_entries, src.budget.noted());
+    // A stream section notes no layout tolerance (`seen` is for tables).
     let mut here = Tolerances::NONE;
     let read = parse_section(src, at, Want::Stream, entries, total_entries, &mut here).and_then(
         |section| {
@@ -951,7 +961,6 @@ fn read_xref_stm(
         }
     };
     mem::btree_insert(spans, at, end)?;
-    *seen = seen.union(here);
     Ok(true)
 }
 
@@ -1021,6 +1030,13 @@ fn parse_section(
                     Want::Stream => malformed("expected a cross-reference stream", offset),
                 });
             };
+            // `OffsetBeforeToken` has no engine table for stream sections yet (P14, #1027):
+            // refused, as every stream section was before #575 (R1.3 of PR #1026).
+            if starts_before_token(data, offset) {
+                return Err(SyntaxError::Unsupported(
+                    "cross-reference stream offset before its object",
+                ));
+            }
             let end = xref_stream::read_body_and_entries(
                 &mut p,
                 data,
@@ -1030,9 +1046,6 @@ fn parse_section(
                 entries,
                 total_entries,
             )?;
-            if starts_before_token(data, offset) {
-                *seen = seen.with(Tolerance::OffsetBeforeToken);
-            }
             return Ok(Section {
                 trailer: dict,
                 end,

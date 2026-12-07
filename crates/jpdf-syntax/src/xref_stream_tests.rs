@@ -8,6 +8,8 @@ use crate::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, Tolerances, 
 const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 const NONE: Tolerances = Tolerances::NONE;
 const ENTRIES: SyntaxError = SyntaxError::LimitExceeded("cross-reference entries");
+const SECTIONS: SyntaxError = SyntaxError::LimitExceeded("cross-reference sections");
+const COMPRESSED: SyntaxError = SyntaxError::Unsupported("compressed objects");
 
 fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
@@ -110,6 +112,11 @@ fn records(offsets: &[usize], at: usize) -> Vec<u8> {
         d.extend(recs(&[(1, *o, 0)]));
     }
     d
+}
+
+/// A file of `bodies` whose one section is a stream of the usual records with `dict`.
+fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
+    stream_file(bodies, dict, records)
 }
 
 fn parse(data: &[u8]) -> Result<XrefDocument<'_>, SyntaxError> {
@@ -233,7 +240,7 @@ fn index_pairs_are_checked() {
         "past",
     );
     // `/Index` absent or null: `[0 Size]`.
-    let full = |dict: &str| stream_file(&[CATALOG], &format!("{dict} /W [1 4 1]"), records);
+    let full = |dict: &str| usual(&[CATALOG], &format!("{dict} /W [1 4 1]"));
     assert!(parse(&full("/Size 3")).is_ok());
     assert!(parse(&full("/Size 3 /Index null")).is_ok());
     for size in ";/Size -1;/Size (3);/Size 3.0".split(';') {
@@ -294,7 +301,7 @@ fn entry_types_resolve_as_table_18_says() {
     let past = NONE.with(Tolerance::OffsetPastEnd);
     let null = Ok(Object::Null);
     let header = |o: usize| Err(bad("object header does not match xref", o));
-    let compressed = Err(SyntaxError::Unsupported("compressed objects"));
+    let compressed = Err(COMPRESSED);
     let big = u64::from(u32::MAX);
     for (kind, f2, f3, generation, want) in [
         (1, at, 0, 0, (string("two"), NONE)),
@@ -363,21 +370,16 @@ fn compressed_entries_are_objects_for_size_and_lengths() {
         ])
     });
     let doc = parse(&data).expect("opens");
-    assert_eq!(
-        doc.recovery().tolerances(),
-        NONE.with(Tolerance::SizeTooSmall)
-    );
-    assert_eq!(
-        value(&doc, 2),
-        Err(SyntaxError::Unsupported("compressed objects"))
-    );
+    let small = NONE.with(Tolerance::SizeTooSmall);
+    assert_eq!(doc.recovery().tolerances(), small);
+    assert_eq!(value(&doc, 2), Err(COMPRESSED));
 }
 
 /// `/Filter`: absent, null or an empty array reads the data as it is; anything else is
 /// `Unsupported` until #1024 runs the filter pipeline.
 #[test]
 fn a_filtered_stream_is_unsupported() {
-    let with = |f: &str| stream_file(&[CATALOG], &format!("/Size 3 /W [1 4 1] {f}"), records);
+    let with = |f: &str| usual(&[CATALOG], &format!("/Size 3 /W [1 4 1] {f}"));
     for filter in ";/Filter null;/Filter []".split(';') {
         assert!(parse(&with(filter)).is_ok(), "{filter:?}");
     }
@@ -386,19 +388,28 @@ fn a_filtered_stream_is_unsupported() {
     }
 }
 
-/// §7.5.8.2 makes the dictionary's values direct: an indirect `/Length` is unusable, so the
-/// data runs to `endstream` (specs/core/streams.md item 3) whatever the object says: the data's
-/// real length (18) and one less.
+/// §7.5.8.2 makes the dictionary's values direct; how the engines read an indirect `/Length`
+/// is not measured (#1027), so it is `Unsupported`, whatever the object says (the data's
+/// real length, 18, or one less). A stream section at an offset before its object is too, and
+/// with neither the file opens (R1.3, R1.7 of PR #1026).
 #[test]
-fn an_indirect_length_is_unusable() {
+fn unmeasured_stream_readings_are_unsupported() {
+    let indirect = SyntaxError::Unsupported("indirect /Length of a cross-reference stream");
     for length in [&b"18"[..], b"17"] {
-        let data = stream_file(
-            &[CATALOG, length],
-            "/Size 4 /W [1 4 1] /Length 2 0 R",
-            records,
-        );
-        assert!(value_in(&data, 2).is_ok_and(|v| v.as_integer().is_some()));
+        let data = usual(&[CATALOG, length], "/Size 4 /W [1 4 1] /Length 2 0 R");
+        assert_eq!(parse_err(&data), indirect);
     }
+    let data = usual(&[CATALOG, b"18"], "/Size 4 /W [1 4 1]");
+    assert!(parse(&data).is_ok());
+    let at = stream_at(&data);
+    let early = String::from_utf8_lossy(&data)
+        .replace(
+            &format!("startxref\n{at}\n"),
+            &format!("startxref\n{}\n", at - 1),
+        )
+        .into_bytes();
+    let before = SyntaxError::Unsupported("cross-reference stream offset before its object");
+    assert_eq!(parse_err(&early), before);
 }
 
 /// `max_xref_entries` counts every `/Index` subsection and every section of a chain, tables
@@ -424,11 +435,7 @@ fn the_entry_limit_counts_streams_and_tables() {
     assert_eq!(value_in(&out, 2), string("two"));
     assert_eq!(with_limits(&out, 6, 2), Err(ENTRIES));
     // A count past the limit fails on the count, with no data behind it.
-    let huge = stream_file(
-        &[CATALOG],
-        "/Size 3 /W [1 4 1] /Index [0 3 3 2097150]",
-        records,
-    );
+    let huge = usual(&[CATALOG], "/Size 3 /W [1 4 1] /Index [0 3 3 2097150]");
     assert_eq!(parse_err(&huge), ENTRIES);
 }
 
@@ -474,10 +481,8 @@ fn prev_chains_mix_tables_and_streams() {
         &d,
     );
     tail(&mut looped, at);
-    assert_eq!(
-        parse_err(&looped),
-        bad("/Prev loop in cross-reference chain", at)
-    );
+    let looping = bad("/Prev loop in cross-reference chain", at);
+    assert_eq!(parse_err(&looped), looping);
 }
 
 /// A hybrid file: objects 1 (catalog), 2 and 4 (written twice, `(stream)` then `(table)`); the
@@ -537,16 +542,15 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     assert_eq!(read("", stm, "ok"), (string("stream"), NONE));
     assert_eq!(read("free", stm, "ok"), (null.clone(), NONE));
     assert_eq!(read("used", stm, "ok"), (string("table"), NONE));
-    // An offset at the white space before the stream's header (qpdf, mutool and pdfinfo read
-    // the stream).
+    // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
+    // fails after its records are read (`long`) contributes nothing, its records included. An
+    // offset at the white space before the stream's header is refused until #1027
+    // measures it (qpdf, mutool and pdfinfo read the stream from one LF early).
     let at = stream_at(&hybrid("", "", "ok"));
     let before = format!("/XRefStm {}", at.saturating_sub(1));
-    let ws = NONE.with(Tolerance::OffsetBeforeToken);
-    assert_eq!(read("", &before, "ok"), (string("stream"), ws));
-    // Each `/XRefStm` that isn't a readable stream: the table alone, the kind set. A stream that
-    // fails after its records are read (`long`) contributes nothing, its records included.
     let inside = format!("/XRefStm {}", at.saturating_add(1));
     for (xrefstm, data) in [
+        (before.as_str(), "ok"),
         (inside.as_str(), "ok"),
         ("/XRefStm 9", "ok"),
         ("/XRefStm 999999", "ok"),
@@ -565,6 +569,47 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     }
     // `/XRefStm null` is no entry: nothing is set.
     assert_eq!(read("", "/XRefStm null", "ok"), (null, NONE));
+}
+
+/// A failed `/XRefStm` takes back its records' count, and an ignored one counts as no section
+/// (R1.1, R1.2 of PR #1026): the table (3 entries), the `long` stream (2, counted, then failed)
+/// and an older table (1) at `/Prev` open at `max_xref_entries` 5, which they couldn't with the
+/// stream's 2 still counted; 4 fails on the stream's count. An `/XRefStm` past the end or at
+/// an object that is no stream opens at `max_xref_sections` 1.
+#[test]
+fn an_ignored_xrefstm_counts_nothing() {
+    let with_prev = |prev: usize| hybrid("", &format!("/XRefStm {{at}} /Prev {prev:010}"), "long");
+    let older = with_prev(0).len();
+    let mut data = with_prev(older);
+    assert_eq!(data.len(), older);
+    data.extend(b"xref\n7 1\n0000000009 00000 n\r\ntrailer\n<< /Size 8 >>\n");
+    assert_eq!(with_limits(&data, 5, 9), Ok(()));
+    assert_eq!(with_limits(&data, 4, 9), Err(ENTRIES));
+    for xrefstm in ["/XRefStm 999999", "/XRefStm 9"] {
+        let data = hybrid("", xrefstm, "ok");
+        assert_eq!(with_limits(&data, 9, 1), Ok(()), "{xrefstm}");
+    }
+}
+
+/// A stream two tables name (an update that copies `/XRefStm`) is read once: it counts once as
+/// a section and its entries once (R1.4 of PR #1026).
+#[test]
+fn a_stream_named_twice_is_read_once() {
+    let with_prev = |prev: usize| hybrid("", &format!("/XRefStm {{at}} /Prev {prev:010}"), "ok");
+    let older = with_prev(0).len();
+    let mut data = with_prev(older);
+    let at = stream_at(&data);
+    data.extend(
+        format!("xref\n3 1\n0000000009 00000 n\r\ntrailer\n<< /Size 6 /XRefStm {at} >>\n")
+            .as_bytes(),
+    );
+    // 3 + 2 + 1 entries; 2 tables and 1 stream.
+    assert_eq!(with_limits(&data, 6, 3), Ok(()));
+    assert_eq!(with_limits(&data, 6, 2), Err(SECTIONS));
+    assert_eq!(value_in(&data, 4), string("stream"));
+    // No tolerance but the older table's place after `%%EOF`.
+    let layout = NONE.with(Tolerance::StartxrefLayout);
+    assert_eq!(parse(&data).expect("opens").recovery().tolerances(), layout);
 }
 
 /// A filtered `/XRefStm` is ignored until #1024 (the table read alone, as before #575), and a
@@ -594,15 +639,12 @@ fn a_hybrid_stream_that_is_filtered_or_over_a_limit() {
     let flate = filtered("/Filter /FlateDecode");
     let doc = parse(&flate).expect("opens");
     assert_eq!(value(&doc, 2), Ok(Object::Null));
-    assert_eq!(
-        doc.recovery().tolerances(),
-        NONE.with(Tolerance::XRefStmIgnored)
-    );
+    let ignored = NONE.with(Tolerance::XRefStmIgnored);
+    assert_eq!(doc.recovery().tolerances(), ignored);
     // 2 table entries and 2 stream entries: 4 opens, 3 fails; the stream counts as a section.
     assert_eq!(with_limits(&plain, 4, 2), Ok(()));
     assert_eq!(with_limits(&plain, 3, 2), Err(ENTRIES));
-    let sections = SyntaxError::LimitExceeded("cross-reference sections");
-    assert_eq!(with_limits(&plain, 4, 1), Err(sections));
+    assert_eq!(with_limits(&plain, 4, 1), Err(SECTIONS));
 }
 
 /// ADR 0022 point 5: an encryption dictionary in an object stream, or a reference in it to an
@@ -630,14 +672,18 @@ fn encryption_and_object_streams() {
         }
     };
     assert_eq!(open("/Encrypt 2 0 R", ""), Ok(()));
-    assert_eq!(
-        open("/Encrypt 4 0 R", ""),
-        Err("/Encrypt in an object stream")
-    );
+    let inside = Err("/Encrypt in an object stream");
+    assert_eq!(open("/Encrypt 4 0 R", ""), inside);
     let referencing = Err("/Encrypt references an object in an object stream");
     assert_eq!(open("/Encrypt 2 0 R", "/X 4 0 R "), referencing);
     // A reference to a free number is not one in an object stream.
     assert_eq!(open("/Encrypt 2 0 R", "/X 9 0 R "), Ok(()));
+    // A direct dictionary in the stream's dictionary: the same check over its values (R1.6).
+    let direct = |extra: &str| {
+        format!("/Encrypt << /Filter /Standard /V 1 /R 2 /O <00> /U <00> /P -4 {extra}>>")
+    };
+    assert_eq!(open(&direct(""), ""), Ok(()));
+    assert_eq!(open(&direct("/X 4 0 R "), ""), referencing);
 }
 
 /// The lexing budget covers the stream read on every outcome, as the look-ahead's (ADR 0021,

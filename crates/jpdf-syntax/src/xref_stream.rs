@@ -43,7 +43,7 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
 
 /// Reads the rest of the cross-reference stream at `offset`, whose dictionary `dict` the parser
 /// stands after: the `stream` keyword, the body (§7.3.8; a `/Length` that is a reference is
-/// unusable, since §7.5.8.2 makes every value of this dictionary direct), then its entries,
+/// `Unsupported`, since §7.5.8.2 makes every value of this dictionary direct), then its entries,
 /// appended to `entries` in file order. Returns the offset just past `endstream`.
 pub(crate) fn read_body_and_entries(
     p: &mut Parser<'_, '_>,
@@ -58,12 +58,25 @@ pub(crate) fn read_body_and_entries(
         p.lexer.check_budget()?;
         return Err(malformed("cross-reference stream without data", offset));
     }
-    let length = || stream::length_of(dict, |_| Ok(stream::Length::Unusable));
+    // §7.5.8.2 makes every value here direct; how the engines read an indirect `/Length` is not
+    // measured yet (#1027), so it is refused, as every stream section was before #575.
+    let mut indirect = false;
+    let length = || {
+        stream::length_of(dict, |_| {
+            indirect = true;
+            Ok(stream::Length::Unusable)
+        })
+    };
     let body = stream::read_body(&mut p.lexer, data, length)?;
     // Every byte lexed up to here was checked (the lexer checks before it answers); the data
     // itself is not lexed: it is read below at constant work per entry, `max_xref_entries`
     // entries at most.
     p.lexer.check_budget()?;
+    if indirect {
+        return Err(SyntaxError::Unsupported(
+            "indirect /Length of a cross-reference stream",
+        ));
+    }
     let end = p.lexer.pos();
     match dict.get(b"Filter") {
         None => {}

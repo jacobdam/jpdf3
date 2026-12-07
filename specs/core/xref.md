@@ -15,12 +15,16 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
 1. **What is a stream section.** At a `startxref` or `/Prev` offset, an integer, then `G obj`,
    then a dictionary whose `/Type` (read by `Dict::get`, P22) is the name `XRef`. Anything else
    there is `Malformed("expected 'xref'")` at the offset, as before (#78); bytes that fail to
-   lex or parse in this look-ahead are that answer too, and a limit met in it is the limit.
+   lex or parse in this look-ahead are that answer too, and a limit met in it is the limit. An
+   offset at white space or a comment before a stream's `N G obj` is `Unsupported("cross-reference
+   stream offset before its object")`: `OffsetBeforeToken` has no engine table for streams yet
+   (#1027), and every stream section was refused before #575.
 2. **The body.** After the dictionary, the keyword `stream` (else `Malformed("cross-reference
    stream without data")`), then the body read as every stream's is (specs/core/streams.md:
    end-of-line after `stream`, a usable `/Length` followed by `endstream`, else the first
-   `endstream`). §7.5.8.2 makes every value of this dictionary direct, so a `/Length` that is a
-   reference is unusable (the data runs to `endstream`); the reference is not resolved.
+   `endstream`). §7.5.8.2 makes every value of this dictionary direct; a `/Length` that is a
+   reference is not resolved and is `Unsupported("indirect /Length of a cross-reference
+   stream")` until #1027 measures how the engines read it.
 3. **The filter.** `/Filter` absent, null or `[]`: the data is read as it is. Anything else is
    `Unsupported("filtered cross-reference streams")` (exit 3) until #1024 decodes the data
    through the filter pipeline (jpdf-filters, FlateDecode with its predictor the common case).
@@ -79,13 +83,16 @@ The engines, probed with hand-built unfiltered files (qpdf 12.4.2, mutool 1.28.6
 | H1: object 4 only in the stream | the stream's | the stream's | the stream's | the stream's |
 | H2: object 4 free in the table (`f`, generation 0 or 65535), in use in the stream | null | null | rebuilds, reads another definition | null |
 | H3: object 4 in use in both, at different offsets | the table's | the table's | the table's | the table's |
-| H1 with `/XRefStm` one byte early (at the newline before the header) | the stream's | the stream's | the stream's | the stream's, `OffsetBeforeToken` |
+| H1 with `/XRefStm` one byte early (at the newline before the header) | the stream's | the stream's | the stream's | null, `XRefStmIgnored` (refused until #1027 measures the neighbours) |
 
 The stream's dictionary is not a trailer: its `/Prev`, `/Root` and other entries are not read.
-It counts as a section against `max_xref_sections` and its span joins the sections'. An
-`/XRefStm` that is not a readable unfiltered stream (negative, not an integer, past the end,
-inside a section read, at bytes that are not a cross-reference stream, a malformed stream, a
-filtered one until #1024) leaves the entries, counts, spans and noted tolerances as they were
+Once read, it counts as a section against `max_xref_sections` (an ignored one counts nothing)
+and its span joins the sections'. A stream an older table's `/XRefStm` names again (an update
+that copies the trailer) is not read again: its entries are already in, ahead of that table's,
+and it counts once. An `/XRefStm` that is not a readable unfiltered stream (negative, not an
+integer, past the end, inside a section read, at bytes that are not a cross-reference stream,
+at white space before one, a malformed stream, an indirect `/Length`, a filtered one until
+#1024) leaves the entries, counts, spans and noted tolerances as they were
 and sets `XRefStmIgnored`: the table is read alone, as every hybrid file was before #575 (the
 existing tolerance, specs/core/recovery.md). A limit met while reading it fails the open. A
 stream section's own `/XRefStm` is not read.
@@ -108,8 +115,10 @@ prints its pages. A `Malformed` chain read is a rebuild cause once #577 lands (A
   records are read. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
   stream on a table; a count of 2^21 − 2 with no data behind it fails on the count) and
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails).
-- `max_xref_sections`: `/Prev` sections plus `/XRefStm` streams read. Test:
-  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails).
+- `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read. Tests:
+  `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
+  `a_stream_named_twice_is_read_once` (3 opens, 2 fails), `an_ignored_xrefstm_counts_nothing`
+  (an ignored `/XRefStm` opens at 1; a failed stream's count is taken back: 5 opens, 4 fails).
 - The lexing budget: the look-ahead, `stream`, the body's end search; the data is not lexed but
   read at constant work per record. Test: `the_stream_read_is_inside_the_lexing_budget` (one
   row per exit: no end-of-line, no `endstream`, bad `/W`, filtered, opens; each at `n − 1` and
