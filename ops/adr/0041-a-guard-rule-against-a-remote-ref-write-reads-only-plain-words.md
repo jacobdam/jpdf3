@@ -97,7 +97,8 @@ a push refspec or mirror flag set through config; a "push rule"):
    blocks a command, it blocks that command with any text before or after it and with any word
    requoted or a character escaped (clause 2 makes this hold by construction: every separator,
    quote and escape is outside the plain set); its time is linear in the command's length with
-   no file-system call; a command over the guard's length cap blocks; an exception blocks.
+   no file-system call; a command over a fixed length blocks (task 1 sets that cap: the hook has
+   none for Bash commands today); an exception blocks.
 5. **Residual.** What the rule doesn't see is listed in its proposal, and only these kinds, ADR
    0038 clause 4's, may be listed: an entry of the trigger list built at run time from text
    that doesn't hold it after clause 1's removal (brace expansion or a range, a glob, a variable,
