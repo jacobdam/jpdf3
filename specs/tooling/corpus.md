@@ -295,26 +295,26 @@ Not applicable (development tool).
 - Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` out of range,
   a cache inside the repository): the problem and the usage line, exit 2.
 
-## Limits Manifests are committed but still parsed as outside input: ≤ 32 MiB per manifest file
-(read bounded at the cap + 1 byte), ≤ 200 000 rows, URL ≤ 2048 bytes, size ≤ 64 MiB per row. The
-copy cap (with `curl --max-filesize` where curl enforces it) and the length check bound every
-download: `size + 1` and `size` for a git row, `csize + 1` and `csize` for an archive row (whose
-`csize` may exceed `size`); `--max-time 300` bounds its time. `build`: each git call has a 600 s
-deadline and a 1000 bytes/s for 60 s low-speed cutoff; pack size is not capped (the deadline bounds
-it). `fetch` memory per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1` input
-bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so 32 jobs stay
-under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB, `data` ≥
-30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB; at most 200 000 sampled members and a
-manifest within the reader's caps; the archive sample (item 10) holds per job at most a 65 578-byte
-tail or a 2 MiB + 1 central directory, or a member's `csize + 1` input bytes and `size` output bytes
-(about 32 MiB), so 32 jobs stay under 1.1 GiB, plus the planned members of every sampled archive
-(names and offsets, a few MB); a `HEAD` response is read up to 64 KiB + 1; the pins file up to 1 MiB
-+ 1; `ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
-zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so at
-most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a name of
-at most 65 535; every offset and length is `u64` with checked arithmetic, and every read is a `get`
-(none can panic). No panics: no `unwrap`, `expect` or indexing on input-derived data (workspace
-lints).
+## Limits
+Manifests are committed but still parsed as outside input: ≤ 32 MiB per manifest file (read bounded
+at the cap + 1 byte), ≤ 200 000 rows, URL ≤ 2048 bytes, size ≤ 64 MiB per row. The copy cap (with
+`curl --max-filesize` where curl enforces it) and the length check bound every download: `size + 1`
+and `size` for a git row, `csize + 1` and `csize` for an archive row (whose `csize` may exceed
+`size`); `--max-time 300` bounds its time. `build`: each git call has a 600 s deadline and a 1000
+bytes/s for 60 s low-speed cutoff; pack size is not capped (the deadline bounds it). `fetch` memory
+per job: a git row, the 64 KiB buffer; an archive row, at most `csize + 1` input bytes plus `size`
+output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, about 32 MiB), so 32 jobs stay under 1.1 GiB (ADR
+0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB, `data` ≥ 30, member name ≤
+255 bytes. `build`: per-file cap 16 MiB; at most 200 000 sampled members and a manifest within the
+reader's caps; the archive sample (item 10) holds per job at most a 65 578-byte tail or a 2 MiB + 1
+central directory, or a member's `csize + 1` input bytes and `size` output bytes (about 32 MiB), so
+32 jobs stay under 1.1 GiB, plus the planned members of every sampled archive (names and offsets, a
+few MB); a `HEAD` response is read up to 64 KiB + 1; the pins file up to 1 MiB + 1; `ls-tree` output
+is read from git in one buffer (a pinned repository listing, a few MB). The zip reader (item 9): a
+tail of at most 65 577 bytes, a central directory of at most 2 MiB (so at most 45 590 entries; the
+record's field admits 65 534), a local header read of 30 bytes + a name of at most 65 535; every
+offset and length is `u64` with checked arithmetic, and every read is a `get` (none can panic). No
+panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
 - **Sealed tier:** fetch takes a tier name, never a path, and the table holds no sealed entry,
@@ -437,13 +437,13 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   member changed behind its pins (a stored one, and a deflated one that still inflates) failing the
   CRC-32 check; 200 000 sampled members accepted and 200 001 refused; the manifest caps at the limit
   and one past it (`render`); CRC-32 check values; `csize` exactly 16 MiB + 64 KiB (a 2-byte file
-  padded with empty stored blocks) sampled and read; a central directory outside the tail (a 65
-  535-byte comment) read by range; a deflate stream that never ends, a missing archive and a non-zip
-  naming the archive and member; `par_map` order and its stop after an error, with one worker and
-  with four; the pins file round trip and each bad row (two or four columns, a leading zero, 0, an
-  uppercase or short blob id, a URL twice); the archive URLs (both layouts, the folder boundary at
-  999/1000, the last archives 990 and 7920, 100 of each) and the member names each set accepts and
-  refuses;
+  padded with empty stored blocks) sampled and read; a central directory outside the tail (a
+  65 535-byte comment) read by range; a deflate stream that never ends, a missing archive and a
+  non-zip naming the archive and member; `par_map` order and its stop after an error, with one
+  worker and with four; the pins file round trip and each bad row (two or four columns, a leading
+  zero, 0, an uppercase or short blob id, a URL twice); the archive URLs (both layouts, the folder
+  boundary at 999/1000, the last archives 990 and 7920, 100 of each) and the member names each set
+  accepts and refuses;
 - `HEAD` and ranged reads with the curl stand-in: the length from `Content-Length` (two or none
   refused; headers of exactly 64 KiB read, one byte more refused); the pins file of exactly 1 MiB
   read and one byte more refused; `--head` without `--max-filesize`, a range's argv, a short body, a
