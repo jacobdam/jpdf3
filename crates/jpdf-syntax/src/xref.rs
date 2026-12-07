@@ -2413,39 +2413,40 @@ mod tests {
             };
             assert_eq!(got, want, "{trailers:?}");
         }
-        // After a newer /Encrypt null, an older trailer with /Encrypt is still parsed and
-        // checked: its malformed /Prev is the answer.
-        let data = chain(&[
-            "/Size 1 /Encrypt 9 0 R /Prev (x)",
-            "/Size 1 /Root 1 0 R /Encrypt null",
-        ]);
-        assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            Err(malformed("/Prev is not an integer", 9))
-        );
-        // And the chain limits still count it (S1.4): two one-entry sections parse at a limit
-        // of 2 sections and 2 entries, and each limit at 1 is refused.
-        let data = chain(&[
-            "/Size 1 /Encrypt 9 0 R",
-            "/Size 1 /Root 1 0 R /Encrypt null",
-        ]);
-        let with = |sections, entries| {
-            let limits = Limits {
-                max_xref_sections: sections,
-                max_xref_entries: entries,
-                ..Limits::default()
+        // After a deciding newest trailer (a lone /Encrypt null, or no /Encrypt key since #869;
+        // S1.3 of PR #1043), an older trailer with /Encrypt is still parsed and checked: its
+        // malformed /Prev is the answer.
+        for enc in ["/Encrypt null", ""] {
+            let newest = format!("/Size 1 /Root 1 0 R {enc}");
+            let data = chain(&["/Size 1 /Encrypt 9 0 R /Prev (x)", &newest]);
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                Err(malformed("/Prev is not an integer", 9)),
+                "{enc}"
+            );
+            // And the chain limits still count it (S1.4): two one-entry sections parse at a
+            // limit of 2 sections and 2 entries, and each limit at 1 is refused.
+            let data = chain(&["/Size 1 /Encrypt 9 0 R", &newest]);
+            let with = |sections, entries| {
+                let limits = Limits {
+                    max_xref_sections: sections,
+                    max_xref_entries: entries,
+                    ..Limits::default()
+                };
+                XrefDocument::parse(&data, &limits).map(|_| ())
             };
-            XrefDocument::parse(&data, &limits).map(|_| ())
-        };
-        assert_eq!(with(2, 2), Ok(()));
-        assert_eq!(
-            with(1, 2),
-            Err(SyntaxError::LimitExceeded("cross-reference sections"))
-        );
-        assert_eq!(
-            with(2, 1),
-            Err(SyntaxError::LimitExceeded("cross-reference entries"))
-        );
+            assert_eq!(with(2, 2), Ok(()), "{enc}");
+            assert_eq!(
+                with(1, 2),
+                Err(SyntaxError::LimitExceeded("cross-reference sections")),
+                "{enc}"
+            );
+            assert_eq!(
+                with(2, 1),
+                Err(SyntaxError::LimitExceeded("cross-reference entries")),
+                "{enc}"
+            );
+        }
         let data = chain(&["/Size 1", "/Size 1", "/Size 1"]);
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
         // The overlap check comes first: an older trailer with `/Encrypt` whose string encloses
@@ -2461,17 +2462,22 @@ mod tests {
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
             Err(malformed("cross-reference sections overlap", old))
         );
-        // And after a deciding null in the newer trailer (S2.6).
-        let mut data = b"%PDF-1.7\n".to_vec();
-        data.extend(b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Encrypt 9 0 R /X (\n");
-        let new = data.len();
-        data.extend(b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Root 1 0 R ");
-        data.extend(format!("/Encrypt null /Prev {old} >>\n) >>\n").as_bytes());
-        data.extend(format!("startxref\n{new}\n%%EOF\n").as_bytes());
-        assert_eq!(
-            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-            Err(malformed("cross-reference sections overlap", old))
-        );
+        // And after a deciding newer trailer (S2.6; no key: S1.3 of PR #1043).
+        for enc in ["/Encrypt null ", ""] {
+            let mut data = b"%PDF-1.7\n".to_vec();
+            data.extend(
+                b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Encrypt 9 0 R /X (\n",
+            );
+            let new = data.len();
+            data.extend(b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Root 1 0 R ");
+            data.extend(format!("{enc}/Prev {old} >>\n) >>\n").as_bytes());
+            data.extend(format!("startxref\n{new}\n%%EOF\n").as_bytes());
+            assert_eq!(
+                XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+                Err(malformed("cross-reference sections overlap", old)),
+                "{enc}"
+            );
+        }
     }
 
     /// #78: an in-use entry whose offset is at or past the end of the file reads as free, so

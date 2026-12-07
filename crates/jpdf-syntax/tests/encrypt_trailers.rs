@@ -28,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Dict, Limits, ObjRef, Opened, SyntaxError, XrefDocument};
+use jpdf_syntax::{Dict, Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -223,6 +223,42 @@ fn open_agrees_with_parse(
     }
 }
 
+/// An opened row (S1.2 of PR #1043) reads page 3 from the newest update, whose `/MediaBox`
+/// width is 20 plus the number of middle updates (`build`), and reports the newest trailer's
+/// reading exactly when an older trailer has an `/Encrypt` value it left unread:
+/// `EncryptAbsentOverOlder` for no key there, `EncryptNullOverOlder` for a lone null.
+fn opened_reads_the_newest_revision(
+    doc: &XrefDocument<'_>,
+    (old, mid, new): (&str, &str, &str),
+    at: &str,
+) {
+    let width = if mid == "none" { 20 } else { 21 };
+    let page = doc.resolve(ObjRef {
+        num: 3,
+        generation: 0,
+    });
+    let got = page
+        .as_ref()
+        .ok()
+        .and_then(|o| o.as_dict())
+        .and_then(|d| d.get(b"MediaBox"));
+    let want = Object::Array([0, 0, width, 20].into_iter().map(Object::Integer).collect());
+    assert_eq!(got, Some(&want), "{at}");
+    let value = |s: &str| !matches!(s, "none" | "absent" | "null");
+    let ignored = value(old) || value(mid);
+    let kinds = doc.recovery().tolerances();
+    assert_eq!(
+        kinds.contains(Tolerance::EncryptAbsentOverOlder),
+        ignored && new == "absent",
+        "{at}"
+    );
+    assert_eq!(
+        kinds.contains(Tolerance::EncryptNullOverOlder),
+        ignored && new == "null",
+        "{at}"
+    );
+}
+
 #[test]
 fn trailer_encrypt_reading_matches_the_engine_table() {
     let encrypted = Err(SyntaxError::Unsupported("encrypted documents"));
@@ -258,6 +294,9 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             )
             .or_insert(0) += 1;
         answers.insert((old, mid, new, root_name), got.is_ok());
+        if let Ok(doc) = XrefDocument::parse(&data, &Limits::default()) {
+            opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
+        }
         if got.is_ok() {
             assert!(
                 !engines.contains(&"e"),
