@@ -41,12 +41,13 @@ starts and whether it lexed. The lexer reports none of these.**
   failing one when that token is short: `)` and ` >>` add up to 4 bytes, so 3 bytes of a closed
   string are searched again (R5.1).
 - No count is right for both. The bytes before the lexer's position can belong to the failing
-  token, to white space or a comment before it, or to the tail of a complete string, name or
-  number. A count can't tell these apart.
+  token, to white space or a comment before it, or to the tail of a complete string or number.
+  A count can't tell these apart.
 - The other parts of the fix can't tell them apart either. `Malformed`'s offset means different
   things for different errors. For a token the grammar rejects, it is the position before the
   white space that precedes the token (`Parser::next_in_container`). For a token that fails to
-  lex, it is the token's first byte. `Lexer::reach` covers look-aheads, not the failing token.
+  lex, it is the token's first byte, except for a hex string, where it is the byte after `<`
+  (`Lexer::hex_string`). `Lexer::reach` covers look-aheads, not the failing token.
   So the next round would have found the next shape: a string rejected as a dictionary key
   (`<< (1 0 obj) /X 1 >>`), or a hex string that fails on its first byte (`<trailer << … >>`).
 
@@ -57,77 +58,108 @@ compute for itself.
 ## The invariant
 When a value or trailer dictionary fails to parse with `Malformed`, the parser reports one
 resume point, and the scan moves `search` and `lexed` to that point and to no other (`search`
-never before the failed keyword's end, as now). The point depends on how the parse failed:
+never before the failed keyword's end, as now). Every `Malformed` path of the parser, the
+lexer and the stream body rule has one of these rules, decided by how the parse failed:
 
 1. **The grammar rejected a keyword token** (`obj`, `trailer`, `endobj`, any regular run that
-   isn't `true`, `false`, `null` or the tail of a reference): the keyword's first byte. A
-   failing `obj` or `trailer` is found by the next search.
-2. **The grammar rejected any other token that lexed** (a string, name or number where a
-   dictionary key belongs, an unexpected `]` or `>>`, a `[` or `<<` as a key): the byte after
-   that token's last byte.
-3. **A token failed to lex** (an invalid or unterminated string, a lone `>`, a `)`, `{` or `}`):
-   the first byte the token could not accept. That is the end of the file for an unterminated
-   string.
-4. **A stream's data has no `endstream` after it**: the data's first byte, as now.
+   isn't `true`, `false`, `null` or a number): the keyword's first byte. A failing `obj` or
+   `trailer` is found by the next search.
+2. **The grammar rejected any other token that lexed, or a regular run lexed in full is out of
+   range** (a string or number where a dictionary key belongs, a `[` or `<<` as a key, an
+   unexpected `]` or `>>`, `integer out of range`, `real number out of range`): the byte after
+   that token's last byte. A name is never rejected: it is a valid key and a valid value.
+3. **A token failed to lex** (an invalid hex or literal string, a lone `>`, a `)`, `{` or `}`):
+   the first byte the token could not accept. For `<trailer` that is the `t`; for `>trailer`,
+   the `t` after the `>`; for `)`, `{` or `}`, that byte itself.
+4. **A reference whose parts read but don't fit** (`invalid object reference`: `-1 0 R`,
+   `1 70000 R`; the look-ahead has read `G R` and not rewound): the byte after the `R`.
+5. **The end of the file inside a value** (`unexpected end of file`, `unterminated array`,
+   `unterminated dictionary`, and an unterminated string, whose last byte is the file's): the
+   end of the file. Nothing is left to search.
+6. **A stream body failed** (ISO 32000-2 §7.3.8): the first byte after `stream` that the body
+   rule did not accept. That is the data's first byte when the data has no `endstream` after
+   it; the byte where the end-of-line marker was missing (`stream  trailer`: the `t`); and the
+   byte after `stream` when the stream is refused without a search because an earlier stream
+   had no `endstream` (`no_endstream_from`, specs/core/rebuild.md item 4). Today the scan
+   resumes 7 bytes before each of these points (`Cursor::failed`), which searches only bytes
+   that can't start a keyword, so the effect is the same.
 
 Two things follow from these rules, and a reviewer can test each with one input:
-- **No re-search inside a complete token.** No byte inside a string, name or number that
-  lexed completely is searched again for `obj`, `trailer` or `%`.
-- **No skipped keyword.** The bytes the failed parse did not accept, from the rejected token or
-  the byte that failed to lex, are all searched.
+- **No re-search inside a complete token.** No byte inside a string or number that lexed
+  completely, or inside a reference's parts, is searched again for `obj`, `trailer` or `%`.
+- **No skipped keyword.** Every byte after the rejected token (rules 2 and 4), from the
+  rejected keyword's first byte (rule 1), or from the byte that failed (rules 3 and 6) is
+  searched.
 
-The work bound of ADR 0021 point 4 gains no new term. Its derivation in specs/core/rebuild.md
-(PR #1000's branch) already counts one search of the bytes `search` steps back over after a
-failure, which were lexed in the failed value and never searched before. Rule 1 searches a
-subset of those bytes again: the rejected keyword's own. Rules 2 and 4 search none of them, and
-rule 3 searches only bytes no token accepted.
+The work bound of ADR 0021 point 4 stays linear, with one named term. Its derivation in
+specs/core/rebuild.md (PR #1000's branch) already counts one search of the bytes `search`
+steps back over after a failure, which were lexed in the failed value and never searched
+before. Rule 1 searches a subset of those bytes again: the rejected keyword's own. Rules 2, 4
+and 5 search none of them, and rules 3 and 6 search only bytes no token accepted. Rule 1 also
+lexes once more a rejected keyword that begins with `obj` or `trailer` (`9 0 obj [ 1 0 objXXXX…`,
+`9 0 obj [ trailerXXXX…`): the next search finds it at its first byte, and the header or
+trailer check lexes the whole run. The 7-byte step-back never did that for a keyword longer
+than 7 bytes. Each byte is lexed at most once this way, since the run is then behind `lexed`,
+so the term is at most 1 per byte. Task 2 names it in the derivation and shows whether the
+bound's constant changes.
 
 ## Enforcement
-1. **Types** (used). The parser's failure reports a `Resume` value. Only the lexer can build
-   one, at a token boundary it saw. The scan's cursor takes a `Resume` after a failed value and
-   has no other way to move `search` or `lexed` after a failure. The match that builds a
-   `Resume` from a rejected token is exhaustive over `Token`, so a new token kind needs a
-   decision under rules 1 and 2 to compile. No subtraction from a lexer position remains in the
-   scan.
+1. **Types** (used). The parser's failure reports a `Resume` value. Only the lexer and the
+   stream body rule can build one, through one constructor per rule (an enum with six variants),
+   each at a point it saw. The scan's cursor takes a `Resume` after a failed value and has no
+   other way to move `search` or `lexed` after a failure. Every `Malformed` the parser returns
+   carries a `Resume`, so a new failure path has to pick a rule to compile. No subtraction
+   from a lexer position remains in the scan.
 2. **Lint or gate** (not used). No lint can tell a resume point computed from a position from
    one the parser reported. The type in level 1 removes the API for it instead.
-3. **Measurement** (used, already there). The scan's work-bound test (`BOUND` in
+3. **Measurement** (used). The scan's work-bound test (`BOUND` in
    `crates/jpdf-syntax/src/scan_tests.rs` on PR #1000's branch) measures bytes charged per byte
-   on its mixed shapes, including a rejected-keyword mix. It must pass with the bound it has
-   today.
-4. **Reviewer vigilance**: P11's added check (below). It covers a new failure path of the
-   parser or the scan that a future change adds outside the type, such as a new stream body
-   rule.
+   on its mixed shapes. Task 2 adds a long rejected keyword that begins with `obj` and one that
+   begins with `trailer` to its shapes (rule 1's lexing term).
+4. **Reviewer vigilance**: P11's added check (below). It covers a failure path that a future
+   change adds outside the type, such as a new stream body rule.
 
 ## Verification
-Task 1's unit tests build a `Resume` for each of rules 1 to 3. Task 2's scan tests open one file per rule
-through the scan, each with a near miss that differs by the rule's condition, and assert the
-whole outcome (pages or error, `Recovery`):
-- rule 1: S4.1's `a_trailer_after_a_failed_object_is_read` and its unencrypted control,
-  `9 0 obj [ 1 0 obj`, and `9 0 obj [ endobj` (no header is found);
-- rule 2: R5.1's input (`9 0 obj\n[ (1 0 obj) >>\n` after a catalog 1 with 2 pages, opening
-  with 2 pages), the same with a `trailer` after the array, `<< (1 0 obj) /X 1 >>` (a string
-  rejected as a key), and `<< 1 0 obj` (the number `1` rejected as a key; the search
-  resumes after it and object 1 is found);
-- rule 3: `<trailer << /Root 1 0 R /Encrypt 9 0 R >>` (the hex string fails at `t`, the trailer
-  is read and the file is refused as encrypted), and an unterminated `(` that runs to the end
-  of the file;
-- rule 4: the existing `stream_data_holds_no_trailer` rows and the stream with no `endstream`.
+Task 1's unit tests build a `Resume` for each of rules 1 to 5, one per rejected token kind and
+per lexer error path, each with a near miss. Task 2's scan tests call the scan directly on one
+file per rule and assert its result (the entries kept, the root chosen, or the error), each with
+a near miss that differs by the rule's condition. For each rule, at least one file has a
+keyword (`trailer` with `/Encrypt`, or `obj`) or a `%` starting exactly at the resume point,
+so a point one byte late skips it:
+- rule 1: S4.1's input (`9 0 obj [` then `trailer << /Root 1 0 R /Encrypt 9 0 R >>`, refused as
+  encrypted; its control without `/Encrypt` takes the trailer's root), and `9 0 obj [ 1 0 obj`
+  (object 1 is found);
+- rule 2: `9 0 obj [ >>trailer << /Root 1 0 R /Encrypt 9 0 R >>` and
+  `9 0 obj << (x)trailer << /Root 1 0 R /Encrypt 9 0 R >>` (refused as encrypted), R5.1's input
+  (`9 0 obj\n[ (1 0 obj) >>\n` after a catalog 1 with 2 pages: the catalog stays the kept
+  definition of 1), and `<< (1 0 obj) /X 1 >>` (a string rejected as a key, not searched);
+- rule 3: `9 0 obj <trailer << /Root 1 0 R /Encrypt 9 0 R >>` and
+  `9 0 obj >trailer << /Root 1 0 R /Encrypt 9 0 R >>` (refused as encrypted);
+- rule 4: `9 0 obj [ -1 0 R% 1 0 obj (x)\n` after a catalog 1 (the comment is skipped and the
+  catalog stays the kept definition of 1; resuming one byte late finds the `obj` in it);
+- rule 5: an unterminated `(` that runs to the end of the file (nothing after it is found);
+- rule 6: `8 0 obj << >> stream\ntrailer << /Root 1 0 R /Encrypt 9 0 R >>` with no `endstream`
+  (refused as encrypted; the near miss without `/Encrypt` takes the trailer's root), and
+  `8 0 obj << >> stream  trailer << … /Encrypt 9 0 R >>` (no end-of-line marker).
 
-Mutation: for each rule, a mutant that moves its resume point by one byte either way must fail
-at least one of these tests. Replacing `Resume` with the lexer's `pos()` must fail rules 1
-and 3's tests, and a 7-byte step-back must fail rule 2's.
+Task 3 opens the same inputs through `Document::open` and the CLI and asserts the whole
+outcome (pages or error, `Recovery`), with the engines' readings.
+
+Mutation: for each rule, a mutant that moves its resume point one byte later must fail at
+least one of these tests. A point one byte earlier is an equivalent mutant: the byte before
+each point is white space, a token's last byte, a hex digit, `<`, `>` or the end-of-line
+marker, none of which can start `obj`, `trailer` or `%`, and `floor` and the look-back don't
+depend on `search`. Replacing `Resume` with the lexer's `pos()` must fail rules 1 and 3's
+tests, and a 7-byte step-back must fail rule 2's R5.1 test.
 
 **What a broken implementation still passes:**
 - A `Resume` built from `Malformed`'s offset for rule 1 instead of the keyword's first byte.
   That offset is the position before the white space and comments that precede the token. The
   scan skips a comment by its own rule, so both points find the same keywords.
-- A resume point that is off by one on a lexer error path the scan tests don't reach, such as
-  `>trailer` or `{trailer`. Task 1's unit tests cover each lexer error path, and the scan tests
-  cover one input per rule.
-- The reference look-ahead (`Lexer::reference_tail`) rewinds and never fails with `Malformed`,
-  so a failure after it is rule 1's or rule 2's on a token lexed by the normal path.
-  `9 0 obj [ 1 0 obj` covers it.
+- A point one byte early, for any rule (the equivalent mutants above).
+- A point that is wrong on a lexer error path that the scan tests don't reach but task 1's
+  unit tests do, if the unit test asserts the wrong point. The unit tests and the scan tests
+  are written from this ADR, not from each other.
 - A damaged file whose only catalog is in the bytes an unterminated string swallowed. That is
   a reading question, and the `wide` corpus run measures it (#583).
 
@@ -148,12 +180,14 @@ and before the scan exists.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | jpdf-syntax: the parser reports where a failed parse resumes (`Resume`, rules 1 to 3; the lexer records the failing token's first byte and kind); unit tests per rejected token kind and per lexer error path, each with its near miss. About 350 lines | #1001 |
-| 2 | Repair 1/2, part 1a: the rebuild scan (`scan.rs`, its unit tests, the stream length check, specs/core/rebuild.md) from PR #1000's head b029922, with `Cursor::failed` taking a `Resume` (R5.1, R5.2 fixed) and the Verification fixtures of rules 1 to 4. About 1400 lines, most of it reviewed in PR #1000 | task 1 |
-| 3 | Repair 1/2, part 1b: wire the scan into the chain read (`XrefDocument::rebuild`, the `Malformed` trigger and its `RebuildCause`) with the engine and CLI fixtures against qpdf, mutool and pdfinfo (`crates/jpdf-engine/tests/rebuild.rs`, exit 3 in specs/cli/jpdf-cli.md) from PR #1000's head. About 1150 lines | task 2 |
+| 1 | jpdf-syntax: the parser reports where a failed parse resumes (`Resume`, rules 1 to 5; every `Malformed` of the parser and lexer carries one); unit tests per rejected token kind and per lexer error path, each with its near miss. About 400 lines | #1001 |
+| 2 | Repair 1/2, part 1a: the rebuild scan (`scan.rs`, the stream length check and rule 6's `Resume`, specs/core/rebuild.md) from PR #1000's head b029922, with `Cursor::failed` taking a `Resume` (R5.1, R5.2 fixed). Its tests call the scan directly (entries, root, error), as Verification lists them, and the work-bound test runs on the scan with rule 1's long keywords. About 1400 lines, most of it reviewed in PR #1000 | task 1 |
+| 3 | Repair 1/2, part 1b: wire the scan into the chain read (`XrefDocument::rebuild`, the `Malformed` trigger and its `RebuildCause`) with the engine and CLI fixtures against qpdf, mutool and pdfinfo (`crates/jpdf-engine/tests/rebuild.rs`, Verification's inputs through `Document::open`, exit 3 in specs/cli/jpdf-cli.md) from PR #1000's head. About 1150 lines | task 2 |
 
-Tasks 2 and 3 carry #577's scope and acceptance tests. If one can't be tested without the
-other's wiring, the Worker that claims it splits it again by ops/TICK.md §0.
+Tasks 2 and 3 carry #577's scope and acceptance tests. The tests on PR #1000's branch that go
+through `XrefDocument::parse` (`scan_tests.rs`) move to task 3 or are rewritten on the scan in
+task 2. If a task still can't be tested without the other's wiring, the Worker that claims it
+splits it again by ops/TICK.md §0.
 
 ## What reviewers check against
 P11 (docs/PRINCIPLES.md) gains this decision and check:
@@ -161,18 +195,19 @@ P11 (docs/PRINCIPLES.md) gains this decision and check:
 - **Reviewers check** (added): after a failed value, the scan moves its search only to the
   `Resume` the parser reports. Nothing in the scan steps back from a lexer position by a count.
   A new failure path of the parser or the scan has a rule in ADR 0040's list and a fixture
-  with a near miss. No byte inside a complete string, name or number is searched again, and no
-  byte the failed parse did not accept is skipped.
+  with a near miss. No byte inside a complete string or number is searched again, and no byte
+  after the rejected token or the reference's `R`, from the rejected keyword's first byte, or
+  from the byte that failed is skipped.
 
 Paths: P11's, unchanged (`crates/jpdf-syntax/` among them).
 
 ## Requirements on future callers
 - Any later scan that resynchronizes after a parse failure takes its point from `Resume`. This
   includes #578's object streams found by the scan and a future rebuild of a content stream.
-- A new token kind or lexer error gives its `Resume` under rules 1 to 3, or this ADR gains a
-  rule first.
+- A new token kind, lexer error or grammar error gives its `Resume` under rules 1 to 5, or
+  this ADR gains a rule first.
 - A new stream body rule (#578's broken `/Length` in an object stream) states its own resume
-  point the way rule 4 does, with a fixture.
+  point the way rule 6 does, with a fixture whose keyword starts at that point.
 
 ## Consequences
 - Easier: the scan's position rules lose their arithmetic, and the next reviewer checks one
