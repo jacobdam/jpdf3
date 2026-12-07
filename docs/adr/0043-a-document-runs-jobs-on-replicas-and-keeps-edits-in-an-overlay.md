@@ -46,7 +46,7 @@ its lifetime:
 
 ADR 0042 (#1048, PR #1049, proposed) decides the byte input under all this: a chunked
 `FileBytes`, `NeedData`, and operations bracketed by `begin` and `end`. This ADR decides what
-runs on top of it, and the two agree (point 2).
+runs on top of it, and the two agree (points 1, 2 and 4).
 
 The class: **nothing decides which state belongs to the file, which to one piece of work, and
 which to the user's edits, so each later caller (the renderer's jobs, the worker pool, the
@@ -86,7 +86,7 @@ what an output item names about its input**.
    - **Per document** (state the document holds; never reset): `max_file_size`,
      `max_xref_entries`, `max_xref_sections`, `max_pages`,
      `max_retained_bytes_per_document`, ADR 0042's `max_resident_file_bytes`, and the new
-     `max_overlay_bytes` (point 9).
+     `max_overlay_bytes` (point 10).
    - **Per job** (work; each job starts at zero): the lexing budget (`lex_budget` of the file
      size, as today), the object count (`max_objects_per_document`, renamed
      `max_objects_per_job`, default unchanged) and the decoded bytes
@@ -96,33 +96,45 @@ what an output item names about its input**.
      stay as they are.
 
    Every `Limits` field has exactly one kind, and P1 clamps every field as today. The per-job
-   counters live in a job value that `begin` creates and `end` drops. ADR 0042 point 4 (a run
-   ending in `NeedData` keeps only the charges of work it cached) applies to the job's
-   counters. P11's "one lexing budget, carried over" into the rebuild holds within `open`'s
-   job, where the rebuild runs.
+   counters live in a job value that `begin` creates and `end` drops. P11's "one lexing
+   budget, carried over" into the rebuild holds within `open`'s job, where the rebuild runs.
+   A host with no user to cancel its work (`jpdf-cli`, the judge's commands, the limits
+   harness, the fuzz targets) runs each command as one job, so one command's total work keeps
+   today's bound (Requirements on future callers point 8).
 3. **A job's result doesn't depend on the document's history.** A job's final result (any
    result but `NeedData` and `Cancelled`) depends only on the file's bytes, the limits, the
-   overlay version (point 10) and the job's own call. It does not depend on which jobs ran
-   before, on what the caches hold, or on which replica ran it. The one exception is
-   `LimitExceeded("memory")`: P8's cap is shared by the whole process (point 7). Three rules
-   give this:
-   - **A cache hit replays what the miss would have charged.** Every cached value (an
-     object, an object-stream table, and every later cache: decoded streams, fonts, glyphs,
-     images) keeps its production record. The record holds the charge to each per-job
-     counter (bytes lexed, objects, decoded bytes), the tolerance kinds noted, and the byte
-     spans recorded while producing it. A record holds only its own work: a compressed
-     object's record leaves out its object-stream table, which has its own record. The first
-     time a job uses a cached value, the engine replays the record into the job. That
+   overlay's state (its net entries, point 11) and the job's own call. It does not depend on
+   which jobs ran before, on what the caches hold, or on which replica ran it. The one
+   exception is `LimitExceeded("memory")`: P8's cap is shared by the whole process
+   (point 8). Four rules give this:
+   - **A cache hit acts as the miss would, except for the parsing.** Every cached value (an
+     object, an object-stream table, the rebuild scan's committed state, and every later
+     cache: decoded streams, fonts, glyphs, images) keeps its production record. The record
+     holds the charge to each per-job counter (bytes lexed, objects, decoded bytes) of its
+     own work, the tolerance kinds noted, the byte spans recorded, and, in the order they
+     were read, the values its production read through the cache (its dependencies: the
+     object-stream table of a compressed object, the object of an indirect `/Length`). Every
+     read of a value, inside another value's production or not, goes through one path: a
+     miss parses, charges, caches and records; a hit on a value not yet stamped in the run
+     first reads each dependency through that same path (a cached one is touched and replayed
+     if not stamped, an evicted one is read again), then replays the value's own record: it
      charges each count (and can fail the job with the same `LimitExceeded` the parse would
-     give), notes the kinds, and checks the spans (third rule). The value is then stamped
-     with the job, and a later use in the same job replays nothing. A re-parse after eviction
-     charges what it really lexes, because it is real work.
+     give), notes the kinds, checks the spans (the fourth rule) and moves the value to the
+     most recent place. So the job's charges, kinds, spans and cache recency after a hit are
+     those after the miss. The value is then stamped with the run, and a later use in the run
+     replays nothing. A re-parse after eviction charges what it really lexes, because it is
+     real work.
+   - **The stamp belongs to one run, and the engine names it.** Every `begin`, a rerun's
+     included, starts a new run number the engine assigns (never the host's `JobId`), so
+     stamps from earlier runs and other jobs count as no stamp. A host can't reuse an id to
+     skip a replay.
    - **The retained cache evicts the least recently used value first.** Objects and
      object-stream tables share one recency order and one retained-cost total. A value whose
      cost doesn't fit beside the document's non-evictable charges (`XrefDocument::retain`: the
-     encrypted open's dictionary, `/ID` and exempt set) is never cached. A new value evicts
-     the least recently used values until it fits. Eviction never takes a newer value before
-     an older one, so a value the job used earlier is evicted only by values the job used
+     encrypted open's dictionary, `/ID` and exempt set; the rebuild scan's state while the
+     scan is in progress, so a rerun never restarts it, ADR 0042 point 7) is never cached. A new value evicts the least recently used values until it fits. Eviction
+     never takes a newer value before an older one, and a hit touches the values the miss
+     would have, so a value the job used earlier is evicted only by values the job used
      since. Whether a job hits or re-parses therefore depends on the job's own calls. Values
      from earlier jobs are older and go first. This replaces specs/core/resolve-cache.md's
      admit-until-full rule.
@@ -135,7 +147,20 @@ what an output item names about its input**.
 
    `Recovery` stays fixed when `open` returns (`Document::recovery`). A later job reports the
    tolerance kinds its own parses and replays noted, with its result.
-4. **Time is bounded by cancellation, not by a clock.** No engine code reads the time to
+4. **A rerun is the job started again, and this amends ADR 0042.** When a run ends in
+   `NeedData` (or `Cancelled`, point 5), the job's counters go back to zero and its stamps
+   lapse (the next `begin` names a new run). The rerun replays what is still cached and
+   parses the rest, so by point 3 it charges exactly what the run with every byte held
+   charges, however many runs it took and whatever was evicted between them. This replaces
+   ADR 0042 point 4's snapshot and kept tally, and keeps that point's rule that a result
+   never depends on how the bytes arrived. ADR 0042's other points read with eviction:
+   point 3's "parsed results already cached stay cached" holds until a value is evicted;
+   point 6's "a cached value is never read again" holds while it stays cached, and an
+   evicted value is read again like any uncached one, pinning its chunks again while it is
+   parsed; point 7's committed scan state is a cached value whose record a rerun replays. A
+   read that a rerun skips because its value is cached is a read the run with every byte
+   held makes, so point 5's bound (at most one rerun per read) holds.
+5. **Time is bounded by cancellation, not by a clock.** No engine code reads the time to
    decide a result: a time limit would make results depend on the machine. A job checks a
    cancel signal at every budget checkpoint (`LexBudget::check` and its counterparts in
    `jpdf-filters` and later crates), which P8 already makes every input loop's checkpoint. On
@@ -144,13 +169,13 @@ what an output item names about its input**.
    dropped, values it finished stay cached with their records, and a later job replays them.
    On the web, a running job can't see a cancel (sharing memory needs COOP/COEP, which
    #1052 option 1 rules out). The host drops queued jobs, and ends a running job past its
-   deadline by terminating that Worker and opening a new replica (point 6).
+   deadline by terminating that Worker and opening a new replica (point 7).
 
 ### B. Replicas (gap 2)
-5. **A document is `Send` and never needs `Sync`.** Its caches stay `RefCell` and `Cell`. A
+6. **A document is `Send` and never needs `Sync`.** Its caches stay `RefCell` and `Cell`. A
    document can move to the thread that runs it, and no engine type is shared between
    threads except the cancel signal.
-6. **Parallelism is by replicas.** A replica is a document opened with `open` from the same
+7. **Parallelism is by replicas.** A replica is a document opened with `open` from the same
    bytes and limits as the first, owned by one worker: a Web Worker on the web, a thread of
    the XPC helper on macOS, a thread of `jpdf-cli`. Replicas share no engine state. By
    point 3, every replica gives every job the same result, so the host may send a page's jobs
@@ -162,7 +187,7 @@ what an output item names about its input**.
      native threads needs a later ADR backed by a bench.
    - A cheaper replica (a copy of `open`'s result instead of a second `open`) is allowed
      later, if the harness of Enforcement 3 shows it equal. It is not decided here.
-7. **Replicas multiply the per-document memory.** On the web each Worker is its own WASM
+8. **Replicas multiply the per-document memory.** On the web each Worker is its own WASM
    instance, with its own memory and its own cap. In the XPC helper and `jpdf-cli`, all
    replicas share the process's cap (P8). The pool picks its size so that N replicas'
    per-document caps (`max_retained_bytes_per_document`, `max_resident_file_bytes`,
@@ -172,19 +197,22 @@ what an output item names about its input**.
    running.
 
 ### C. Edits (gap 3)
-8. **The base never changes; edits live in an overlay.** A document is a base, the revision
+9. **The base never changes; edits live in an overlay.** A document is a base, the revision
    `open` read (ADR 0042's reader of the newest revision, unchanged after `open`), plus an
    overlay: a map from object number to `Changed(value)`, `Deleted` or `New(value)`.
    `resolve` reads the overlay first, then the base. New objects take numbers from the
-   larger of the trailer's `/Size` and the highest entry plus one (ISO 32000-2 §7.5.4,
-   §7.5.6). Overlay reads charge no lexing.
-9. **The overlay is memory the document can't evict.** Its values and the undo records of
-   point 10 are charged through `jpdf-mem` against the new per-document
-   `Limits::max_overlay_bytes`. They can't be read back from the file. When a commit would
+   larger of the trailer's `/Size` (ISO 32000-2 §7.5.5) and the highest entry plus one
+   (§7.5.6). Overlay reads charge no lexing.
+10. **The overlay is memory the document can't evict.** Its values and the undo records of
+   point 11 are charged through `jpdf-mem` against the new per-document
+   `Limits::max_overlay_bytes` (default 128 MiB, the same as
+   `max_retained_bytes_per_document`). They can't be read back from the file. When a commit would
    pass the cap, the oldest undo records are dropped first: the user loses the oldest undo
    steps, never an edit. A transaction that doesn't fit with no undo records left is refused
-   with `LimitExceeded("overlay bytes")`, and the overlay is unchanged.
-10. **Every edit is one transaction; undo and redo move whole transactions.** An edit command
+   with `LimitExceeded("overlay bytes")`, and the overlay is unchanged. Only the primary
+   (point 14) keeps undo records; a replica holds the net overlay alone, never more than the
+   primary's, so a delta the primary took fits on a replica under the same cap.
+11. **Every edit is one transaction; undo and redo move whole transactions.** An edit command
     (an annotation tool in M5, a form fill in M7, a page operation in M6, a content edit in M8)
     builds one transaction: the overlay entries it sets, each with the entry's previous state.
     `commit(&mut self, transaction)` applies it whole or, on any error, not at all (PLAN §2.1:
@@ -194,14 +222,18 @@ what an output item names about its input**.
     point** is the version at the last save (or at `open`). The document is unedited exactly
     when its overlay's net state equals the state at the save point, so undoing back to the
     save point makes it unedited again.
-11. **An incremental save writes only the overlay's change since the last save.** Its output
+12. **An incremental save writes only the overlay's change since the last save.** Its output
     is the bytes as last saved, unchanged, followed by one update section
     (ISO 32000-2 §7.5.6). The section holds exactly the entries whose net state differs from
     the last save: changed and new values as objects, deleted ones as free entries with the
-    generation incremented (§7.5.4). It ends with a cross-reference section of the kind of
-    the newest one the base read (a table, or a stream, §7.5.8) and a trailer whose `/Prev` is
-    the previous `startxref`, with `/Size` raised to cover new numbers and the other entries
-    of the newest trailer kept, the second `/ID` string replaced (§14.4).
+    generation incremented (§7.5.4), computed with checked arithmetic: an object whose
+    generation is already 65,535 gets a free entry that keeps 65,535, and its number is
+    never reused (§7.5.4). It ends with a cross-reference section of the kind of the newest
+    one the base read (a table, or a stream, §7.5.8) and a trailer that holds `/Size` (raised
+    to cover new numbers, §7.5.5), `/Prev` (the previous `startxref`), `/Root`, and, when the
+    newest trailer has them, `/Info`, `/Encrypt` and `/ID` (the first string kept, the second
+    replaced, §14.4). A cross-reference stream writes its own stream entries (§7.5.8.2).
+    Nothing else of the newest trailer is copied, `/XRefStm` included.
     - The engine never touches the file system (PLAN §2.1). Under ADR 0042 it doesn't hold
       every byte, so it returns the tail and the host appends it.
     - An unedited document's save returns an empty tail.
@@ -212,25 +244,31 @@ what an output item names about its input**.
     - Opening the saved bytes gives, for every object number of the base or the overlay, the
       value the document's `resolve` gives.
     - Write strictly (CONSTITUTION 17): a base `open` read through the rebuild (`Recovery`
-      with a rebuild cause, ADR 0021) can't take an incremental save, because its own
-      cross-reference is what other readers repair differently. That save returns
-      `Unsupported("incremental save of a rebuilt file")`, and the full rewrite (M6) saves it.
-12. **Some edits need a full rewrite.** A transaction may be marked rewrite-only: a
+      with a rebuild cause, ADR 0021), or with any tolerance kind noted while reading the
+      cross-reference chain and trailers (before the page tree walk), can't take an
+      incremental save. Its own cross-reference is what other readers read differently, and
+      the appended `/Prev` would hand them that chain. That save returns
+      `Unsupported("incremental save of a repaired cross-reference")`, and the full rewrite
+      (M6) saves it. A tolerance inside an object the chain located doesn't refuse it: the
+      update doesn't change how other readers find that object.
+13. **Some edits need a full rewrite.** A transaction may be marked rewrite-only: a
     redaction (M8), a change of encryption or permissions (M6). An incremental save of an
     overlay whose net state holds one is refused with a typed error, since the old bytes would
     keep what was removed. The full rewrite (M6) writes the merged view.
-13. **Edits reach every replica in one order.** Edit commands run on one replica, the
+14. **Edits reach every replica in one order.** Edit commands run on one replica, the
     primary. Every commit, undo and redo there produces an overlay delta: the entries it sets
     and the version it leads to, as bytes in the command protocol's format. The host forwards
     each delta to the other replicas. Each validates it like any host input (CONSTITUTION 5)
-    and applies it only if it follows the replica's own version. A job names the overlay
-    version it is for, and a replica at another version refuses it with `StaleVersion`, so a
-    host never shows a page drawn from two versions. A replica that fails to apply a delta is
-    dropped and replaced: a new `open`, then one delta from version 0, which the primary
-    exports.
+    and applies it only if it follows the replica's own version. A replica follows one
+    primary, so within that primary's history a version names one overlay state (two
+    histories from one `open` can share a version number with different states, and no
+    replica mixes them). A job names the overlay version it is for, and a replica at another
+    version refuses it with `StaleVersion`, so a host never shows a page drawn from two
+    versions. A replica that fails to apply a delta is dropped and replaced: a new `open`,
+    then one delta from version 0, which the primary exports.
 
 ### D. Provenance (gap 4)
-14. **Every display item names its source.** Every item of the display list carries a
+15. **Every display item names its source.** Every item of the display list carries a
     provenance:
     - the content stream it came from, as a chain from the page down: the page's
       `/Contents` index, then for each nested stream (a Form XObject, a pattern, a Type 3
@@ -245,7 +283,7 @@ what an output item names about its input**.
     producer can leave it out.
 
 ## The invariant
-1. A job's final result is a function of the file's bytes, the limits, the overlay version
+1. A job's final result is a function of the file's bytes, the limits, the overlay's state
    and the job's call. It is the same after any history of other jobs (cancelled ones
    included) and on any replica, except a `LimitExceeded("memory")`.
 2. No per-job count outlives its job, and no per-document cap is ever reset.
@@ -300,13 +338,28 @@ what an output item names about its input**.
 - The history harness has a self-test that breaks two things on purpose. A resolve whose hit
   charges nothing (today's) must fail the harness on at least one fixture: one whose job fits
   the budget set to its fresh charge only with a warm cache. A cache that admits until full
-  (today's) must fail it at the small retained cap.
+  (today's) must fail it at the small retained cap. Its fixtures include a compressed object
+  cached by an earlier job whose object-stream table is evicted, and a stream with an
+  indirect `/Length` whose object a later read in the same job resolves directly, each with
+  a span another object of the job overlaps (point 3's dependencies).
+- Reruns (point 4): a job that replays a value cached by an earlier job and then ends in
+  `NeedData`, and one that caches a value, evicts it inside the same run and then ends in
+  `NeedData`, each starved at each per-job limit set to the charge of the run with every
+  byte held, give that run's result. A host that sends a job's `JobId` again after it ended
+  gets every replay charged again (the stamps name engine run numbers).
+- The one-job host (point 2): a `jpdf-cli` command over a two-page fixture whose pages share
+  one Flate stream, with `max_decoded_bytes_per_job` set to the stream's decoded size, is
+  `LimitExceeded` on the second page's decode, as it is today per document.
 - Exact-boundary tests:
   - each per-job limit at its value passes and one below fails, in a job run after another
     job that used most of it (which proves the reset);
   - `max_overlay_bytes`: a commit that fills the cap exactly is taken, one byte more drops the
     oldest undo record, and with no undo record left it is `LimitExceeded("overlay bytes")`
     with the overlay unchanged;
+  - `max_retained_bytes_per_document`: cached values and a new value that together fill the
+    cap exactly evict nothing, one byte more evicts the least recently used value; a value
+    whose cost equals the cap minus `retain`'s charges is cached, one byte more is never
+    cached;
   - P1 clamps the renamed and new fields (the `all_fields` tests in
     crates/jpdf-traits/src/limits.rs).
 - Cancel: a fake signal that fires at checkpoint k, for every k of a fixture's job, gives
@@ -316,9 +369,13 @@ what an output item names about its input**.
 - Saving:
   - a known-answer fixture whose tail is compared byte for byte;
   - undo back to the save point gives an empty tail;
-  - a deleted object becomes a free entry with its generation incremented;
+  - a deleted object becomes a free entry with its generation incremented, and one at
+    generation 65,535 a free entry that keeps 65,535;
+  - a hybrid base's update copies no `/XRefStm`, and a stream base's update writes its own
+    `/W`, `/Index` and `/Length`;
   - an encrypted fixture's tail opens in qpdf with the password;
-  - a rebuilt base and a rewrite-only transaction are each refused with their typed errors.
+  - a rebuilt base, a base with a cross-reference tolerance and a rewrite-only transaction
+    are each refused with their typed errors.
 
 **What broken implementations still pass:**
 - A production record that leaves out one kind (the tolerance kinds, say) passes the history
@@ -335,27 +392,27 @@ what an output item names about its input**.
 ## Issues in the group
 | Issue | Outcome | Why |
 |---|---|---|
-| #1050 | closed by this ADR's PR | Its four gaps are points 1 to 14 |
-| #1052 | closed by this ADR's PR | Point 6 records option 1; task 6 changes PLAN §5 and §9 to match |
+| #1050 | closed by this ADR's PR | Its four gaps are points 1 to 15 |
+| #1052 | closed by this ADR's PR | Points 6 and 7 record option 1; task 6 changes PLAN §5 and §9 to match |
 | #1055 | the design issue, closed by this ADR's PR | — |
-| #1048 (PR #1049) | kept | ADR 0042's operation is this ADR's job (point 1); its point 4 applies to the job's counters (point 2) |
+| #1048 (PR #1049) | kept | ADR 0042's operation is this ADR's job (point 1); point 4 replaces its point 4's kept tally and reads its points 3, 6 and 7 with eviction |
 | #1051 | kept | The first apps build on this ADR's interfaces in thin form; its split depends on the tasks below |
-| #73 | kept, with point 4 | A render call gets the cancel signal of task 3 |
-| #84 | kept | "Undo everywhere" is a journey gap (M4); point 10 is the engine side |
+| #73 | kept, with point 5 | A render call gets the cancel signal of task 3 |
+| #84 | kept | "Undo everywhere" is a journey gap (M4); point 11 is the engine side |
 
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | M1, `jpdf-syntax`: the job value (`begin` and `end`, or ADR 0042's if its task 3 merged first) holding the bytes-lexed and object counters moved out of `LexBudget`; `max_objects_per_document` renamed `max_objects_per_job`; each `Limits` field's kind (Enforcement 1); `jpdf-engine` brackets `open` as a job; the `Send` assertion; the boundary tests of the per-job counters and specs/core/limits-ceiling.md's text. Estimate: about 450 lines of code, so 900 with tests. | #1055 |
-| 2 | M1, `jpdf-syntax`: production records on cached objects and object-stream tables, the job stamp and the replay, eviction in recency order across both caches, and the overlap check within a job against `open`'s spans (point 3); specs/core/resolve-cache.md rewritten for it. Estimate: about 600 lines of code, 1,200 with tests. | task 1 |
-| 3 | M1, `jpdf-filters` and `jpdf-engine`: `DecodeBudget` per job (`max_decoded_bytes_per_job`), the cancel signal at every budget checkpoint, `Cancelled` in each crate's error enum, and the fake signal's tests (point 4). Estimate: about 400 lines of code, 800 with tests. | task 1 |
+| 1 | M1, `jpdf-syntax`: the job value (`begin` and `end`, or ADR 0042's if its task 3 merged first) holding the bytes-lexed and object counters moved out of `LexBudget`; `max_objects_per_document` renamed `max_objects_per_job`; each `Limits` field's kind (Enforcement 1); `jpdf-engine` brackets `open` as a job and `jpdf-cli` runs each command as one job (point 2); the `Send` assertion; the boundary tests of the per-job counters and the one-job test of Verification; specs/core/limits-ceiling.md's and specs/core/recovery.md's text (kinds noted after `open` go with the job's result, point 3). Estimate: about 450 lines of code, so 900 with tests. | #1055 |
+| 2 | M1, `jpdf-syntax`: production records (with their dependencies) on cached objects and object-stream tables, every read through the one cache path (an indirect `/Length` included), the run number and stamp, the replay, eviction in recency order across both caches, the overlap check within a job against `open`'s spans (point 3) and the rerun rule (point 4); specs/core/resolve-cache.md rewritten for it. Estimate: about 600 lines of code, 1,200 with tests. | task 1 |
+| 3 | M1, `jpdf-syntax`, `jpdf-filters` and `jpdf-engine`: `DecodeBudget` per job (`max_decoded_bytes_per_job`), the cancel signal at every budget checkpoint, `Cancelled` in `SyntaxError`, `FilterError` and `EngineError`, and the fake signal's tests (point 5). Estimate: about 400 lines of code, 800 with tests. | task 1 |
 | 4 | M1: the history harness (Enforcement 3), its self-test (Verification) and the two-thread replica pair, as integration tests of `jpdf-engine` that the project test run picks up. Estimate: about 500 lines of code, 1,000 with tests. | tasks 2, 3 |
 | 5 | M2: the provenance check (Enforcement 3) over the display list's fixtures, and its mutation run. Estimate: about 400 lines. | the display list's first issue (#1051's split or M2) |
 | 6 | M1, PLAN.md: §5's WASM target measured on several single-threaded Workers (replicas), §9's WASM risk row's mitigation (no COOP/COEP hosting: replicas, cancel by terminating a Worker), §2.2's per-job budget line. Estimate: about 30 lines. | #1055 |
-| 7 | M5, `jpdf-edit`: the overlay, transactions, undo and redo, the version and save point, `max_overlay_bytes` with the undo-record drop (points 8 to 10), and `resolve` through the overlay. Estimate: about 600 lines of code, 1,200 with tests. | task 1 |
-| 8 | M5, `jpdf-write`: incremental save of a plain document (point 11 without encryption, point 12's refusals) and the reopen harness with `qpdf --check`. Estimate: about 650 lines of code, 1,300 with tests. | task 7 |
-| 9 | M5, `jpdf-write`: the tail of an encrypted document (point 11's encryption bullet), with the qpdf password check. Estimate: about 600 added. | task 8 |
-| 10 | M5: overlay deltas (point 13): export, validation and apply, `StaleVersion` on jobs, and the replacement of a failed replica; the delta's protocol message lands with the command protocol. Estimate: about 1,100 added. | task 7 |
+| 7 | M5, `jpdf-edit`: the overlay, transactions, undo and redo, the version and save point, `max_overlay_bytes` with the undo-record drop (points 9 to 11), and `resolve` through the overlay. Estimate: about 600 lines of code, 1,200 with tests. | task 1 |
+| 8 | M5, `jpdf-write`: incremental save of a plain document (point 12 without encryption, point 13's refusals) and the reopen harness with `qpdf --check`. Estimate: about 650 lines of code, 1,300 with tests. | task 7 |
+| 9 | M5, `jpdf-write`: the tail of an encrypted document (point 12's encryption bullet), with the qpdf password check. Estimate: about 300 lines of code, 600 with tests. | task 8 |
+| 10 | M5: overlay deltas (point 14): export, validation and apply, `StaleVersion` on jobs, and the replacement of a failed replica; the delta's protocol message lands with the command protocol. Estimate: about 550 lines of code, 1,100 with tests. | task 7 |
 
 Tasks 7 to 10 are M5 work, as #1050 option 1 says. #1051 (M1, the owner's option 1 there)
 needs an overlay, one transaction kind, undo and an incremental save for one annotation type.
@@ -385,14 +442,17 @@ so the two can't drift: the invariant above, enforced by Enforcement 1 and 3 (ta
 5. **The native pools** (the XPC helper, `jpdf-cli`) size N so that N replicas' per-document
    caps plus their jobs' working memory fit under P8's soft cap, and retry a job refused with
    `LimitExceeded("memory")` on a replica with no other job running.
-6. **The display list, from its first commit** (#1051's first apps or M2), carries point 14's
+6. **The display list, from its first commit** (#1051's first apps or M2), carries point 15's
    provenance on every item, nested streams as chains, and counts its provenance bytes in the
    display list's own limits.
 7. **Every edit command** (M5 annotations, M6 page operations, M7 forms, M8 content edits) is
    a transaction through `commit`, and none writes the base. M8's redaction is rewrite-only,
    and its spec decides which undo records the full rewrite drops, so a later save can't
-   bring back removed content. M9's signing relies on point 11: an incremental save never
+   bring back removed content. M9's signing relies on point 12: an incremental save never
    changes a byte the last save wrote, so earlier signatures' `/ByteRange`s stay intact.
+8. **A host with no user to cancel** (`jpdf-cli`, the judge's commands, the limits harness,
+   the fuzz targets) runs each command as one job, so the per-job budgets bound the whole
+   command as the per-document ones do today.
 
 ## Consequences
 - **Easier:**
@@ -408,6 +468,12 @@ so the two can't drift: the invariant above, enforced by Enforcement 1 and 3 (ta
   - The resolve cache gains eviction, so specs/core/resolve-cache.md's "contents depend only
     on resolve order" no longer holds. Its replacement, results that don't depend on the
     contents, is what Enforcement 3 measures.
+  - Per-job budgets give up the engine's bound on a document's total work over its life. A
+    hostile file can make every job cost its whole budget (4 × the file size lexed, 4 GiB
+    decoded): an app that renders 10,000 pages, each naming one stream that decodes to the
+    per-stream maximum, does 10,000 jobs' worth of work. Each job stays bounded, the user
+    and the host's cancellation (point 5) bound how many run, and a host with no user runs
+    one job per command (point 2).
   - Replicas multiply per-document memory and repeat `open`'s work, the rebuild scan
     included, once per worker.
   - On the web, cancelling a running job costs a Worker and a new `open`.
