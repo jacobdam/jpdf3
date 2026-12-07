@@ -86,8 +86,10 @@ lexer and the stream body rule has one of these rules, decided by how the parse 
    that can't start a keyword, so the effect is the same.
 
 Two things follow from these rules, and a reviewer can test each with one input:
-- **No re-search inside a complete token.** No byte inside a string or number that lexed
-  completely, or inside a reference's parts, is searched again for `obj`, `trailer` or `%`.
+- **No re-search inside a complete token.** No byte inside a string, name or number that
+  lexed completely, or inside a reference's parts, is searched again for `obj`, `trailer` or
+  `%`. No rule resumes inside a name, and a name holds no white space or delimiter, so no header
+  or trailer can be found in one.
 - **No skipped keyword.** Every byte after the rejected token (rules 2 and 4), from the
   rejected keyword's first byte (rule 1), or from the byte that failed (rules 3 and 6) is
   searched.
@@ -144,7 +146,9 @@ starting exactly at the resume point, so a point one byte late skips it:
 - rule 5: `9 0 obj [ (1 0 obj)` at the end of the file, after a catalog 1 (`unterminated
   array`; the `obj` in the closed string is in the last 7 bytes, so a 7-byte step-back or a
   point at the `[` redefines 1, and the catalog must stay the kept definition), and an
-  unterminated `(` that runs to the end of the file (nothing after it is found);
+  unterminated `(` that runs to the end of the file and ends with ` 1 0 obj`, after a catalog 1
+  (`9 0 obj (x 1 0 obj`: a step-back of 3 bytes or more finds that `obj`, and the catalog must
+  stay the kept definition of 1);
 - rule 6: `8 0 obj << >> stream\ntrailer << /Root 1 0 R /Encrypt 9 0 R >>` with no `endstream`
   (refused as encrypted; the near miss without `/Encrypt` takes the trailer's root), and
   `8 0 obj << >> stream  trailer << … /Encrypt 9 0 R >>` (no end-of-line marker); for the
@@ -161,9 +165,9 @@ outcome (pages or error, `Recovery`), with the engines' readings.
 Mutation: for each rule but rule 5, and for each case of rule 6, a mutant that moves its
 resume point one byte later must fail at least one of these tests. Rule 5's point is the end
 of the file, so a point one byte later is equivalent there (task 2's scan clamps a point to
-the end of the file and never slices past it). A point one byte earlier is an equivalent mutant: the byte before
-each point is white space, a token's last byte, a hex digit, `<`, `>` or the end-of-line
-marker, none of which can start `obj`, `trailer` or `%`, and `floor` and the look-back don't
+the end of the file and never slices past it). A point one byte earlier is an equivalent
+mutant: the byte before each point is white space, a token's last byte, a hex digit, `<`, `>`
+or the end-of-line marker, none of which can start `obj`, `trailer` or `%`, and `floor` and the look-back don't
 depend on `search`. Replacing `Resume` with the lexer's `pos()` must fail rules 1 and 3's
 tests, and a 7-byte step-back must fail rule 2's R5.1 test.
 
@@ -210,9 +214,9 @@ P11 (docs/PRINCIPLES.md) gains this decision and check:
 - **Reviewers check** (added): after a failed value, the scan moves its search only to the
   `Resume` the parser reports. Nothing in the scan steps back from a lexer position by a count.
   A new failure path of the parser or the scan has a rule in ADR 0040's list and a fixture
-  with a near miss. No byte inside a complete string or number is searched again, and no byte
-  after the rejected token or the reference's `R`, from the rejected keyword's first byte, or
-  from the byte that failed is skipped.
+  with a near miss. No byte inside a complete string, name or number, or inside a reference's
+  parts, is searched again, and no byte after the rejected token or the reference's `R`, from
+  the rejected keyword's first byte, or from the byte that failed is skipped.
 
 Paths: P11's, unchanged (`crates/jpdf-syntax/` among them).
 
