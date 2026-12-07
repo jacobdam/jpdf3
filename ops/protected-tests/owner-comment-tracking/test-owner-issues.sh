@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md, applied in 66f4d3c).
+# Tests for ops/driver/owner-issues.sh (ops/proposals/owner-comment-tracking.md, applied in 66f4d3c;
+# ops/proposals/owner-feed-rules.md, #263).
 # Runs a copy of the script against a fake `gh` that serves fixture pages; touches no network
 # and no protected path.
 #   usage: test-owner-issues.sh [script]   (default: the live ops/driver/owner-issues.sh;
@@ -115,7 +116,21 @@ c() { # c ID USER CREATED UPDATED BODY [PATH] [REPO URL]  -> one issue comment o
   c 126 jacobdam "$(d 2)"  "$(d 2)"  "${TB}$T agent comment after a tab" ; echo ','
   c 127 jacobdam "$(d 2)"  "$(d 2)"  "${CR}$T agent comment after a carriage return" ; echo ','
   c 128 jacobdam "$(d 2)"  "$(d 2)"  "${VT}$T agent comment after a vertical tab" ; echo ','
-  c 129 jacobdam "$(d 2)"  "$(d 2)"  "${FF}$T agent comment after a form feed"
+  c 129 jacobdam "$(d 2)"  "$(d 2)"  "${FF}$T agent comment after a form feed" ; echo ','
+  # Done replies (#263 items 4 and 5).
+  c 136 jacobdam "$(d 2)"  "$(d 2)"  "done reply posted on another issue" ; echo ','
+  c 137 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL runs on into letters" ; echo ','
+  c 138 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL runs on into -2" ; echo ','
+  c 139 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a parenthesis" ; echo ','
+  c 140 jacobdam "$(d 3)"  "$(d 1)"  "edited in the second of its done reply" ; echo ','
+  c 141 jacobdam "$(d 3)"  "$(at 86399)" "edited one second after its done reply" ; echo ','
+  c 143 jacobdam "$(d 3)"  "$(at 86401)" "edited one second before its done reply" ; echo ','
+  c 144 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a tab" ; echo ','
+  c 145 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a comma" ; echo ','
+  c 146 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a semicolon" ; echo ','
+  c 147 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a colon" ; echo ','
+  c 148 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by an exclamation mark" ; echo ','
+  c 149 jacobdam "$(d 2)"  "$(d 2)"  "done reply URL followed by a question mark"
   echo ']['
   c 201 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-104
 waiting on owner: nothing" ; echo ','
@@ -125,10 +140,26 @@ waiting on owner: nothing" ; echo ','
   c 205 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-108" ; echo ','
   c 206 jacobdam "$(d 1)" "$(d 1)" "$T picked up, see below
 $T done: $U/issues/7#issuecomment-109" ; echo ','
-  c 207 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/9#issuecomment-110." ; echo ','
+  c 207 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/9#issuecomment-110." pull/9 ; echo ','
   c 208 jacobdam "$(d 1)" "$(d 1)" "$T done: https://github.com/other/repo/issues/7#issuecomment-111" ; echo ','
-  c 209 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#discussion_r301" ; echo ','
-  c 210 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-401" ; echo ','
+  c 209 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#discussion_r301" pull/5 ; echo ','
+  c 210 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-401" pull/5 ; echo ','
+  c 217 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-136" issues/8 ; echo ','
+  c 218 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-137extra" ; echo ','
+  c 219 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-138-2" ; echo ','
+  c 221 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-139) and more" ; echo ','
+  c 222 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-140" ; echo ','
+  c 223 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-141" ; echo ','
+  c 224 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-143" ; echo ','
+  c 225 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#discussion_r311" issues/7 ; echo ','
+  c 226 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-412" pull/5 ; echo ','
+  c 227 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/pull/5#pullrequestreview-413" issues/7 ; echo ','
+  c 228 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-144	waiting on owner: nothing" ; echo ','
+  c 229 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-145, see above" ; echo ','
+  c 230 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-146; see above" ; echo ','
+  c 231 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-147: see above" ; echo ','
+  c 232 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-148!" ; echo ','
+  c 233 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-149?" ; echo ','
   c 211 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-119" ; echo ','
   c 212 jacobdam "$(d 1)" "$(d 1)" "$T done: $U/issues/7#issuecomment-120" ; echo ','
   c 213 jacobdam "$(d 2)" "$(d 2)" "$T done: $U/issues/7#issuecomment-121" ; echo ','
@@ -151,13 +182,16 @@ rc() { # rc ID CREATED BODY [USER] [UPDATED]
   rc 307 "$(d 2)" "Owner inline note quoting $T done: mid-body"; echo ',';
   rc 308 "$(d 2)" "${SP}$T agent inline note after a space"; echo ',';
   rc 309 "$(d 2)" "${NL}$T agent inline note after a newline"; echo ',';
-  rc 310 "$(d 2)" "${TB}$T agent inline note after a tab"; echo ']'; } >"$work/fx/rcomments.json"
+  rc 310 "$(d 2)" "${TB}$T agent inline note after a tab"; echo ',';
+  rc 311 "$(d 2)" "inline note whose done reply sits on another issue"; echo ']'; } >"$work/fx/rcomments.json"
 
 echo '[{"number":5},{"number":6}]' >"$work/fx/prs.json"
-rv() { # rv ID SUBMITTED BODY [STATE] [USER]
+rv() { # rv ID SUBMITTED BODY [STATE] [USER] [UPDATED]
   jq -n -c --arg id "$1" --arg s "$2" --arg b "$3" --arg st "${4:-COMMENTED}" --arg u "${5:-jacobdam}" \
+    --arg up "${6:-}" \
     '{html_url: ("'"$U"'/pull/5#pullrequestreview-" + $id), pull_request_url: "api/5", state: $st,
-      user: {login: $u}, submitted_at: $s, body: $b}'
+      user: {login: $u}, submitted_at: $s, body: $b}
+      + (if $up == "" then {} else {updated_at: $up} end)'
 }
 { echo '['; rv 401 "$(d 2)" "handled review"; echo ','; rv 402 "$(d 2)" ""; echo ',';
   rv 405 "$(d 20)" "post-floor review, 20 days, unhandled"; echo ',';
@@ -166,7 +200,9 @@ rv() { # rv ID SUBMITTED BODY [STATE] [USER]
   rv 408 "$(d 2)" "Owner review quoting $T done: mid-body"; echo ',';
   rv 409 "$(d 2)" "${SP}$T agent review after a space"; echo ',';
   rv 410 "$(d 2)" "${NL}$T agent review after a newline"; echo ',';
-  rv 411 "$(d 2)" "${TB}$T agent review after a tab"; echo ']'; } >"$work/fx/reviews-5.json"
+  rv 411 "$(d 2)" "${TB}$T agent review after a tab"; echo ',';
+  rv 412 "$(d 2)" "handled review, edited after its done reply" COMMENTED jacobdam "$(at 3600)"; echo ',';
+  rv 413 "$(d 2)" "review whose done reply sits on another issue"; echo ']'; } >"$work/fx/reviews-5.json"
 { echo '['; rv 403 "$(d 2)" "unhandled review on PR 6"; echo ']['; rv 404 "$(d 2)" "second page review"; echo ']'; } \
   >"$work/fx/reviews-6.json"
 
@@ -245,6 +281,29 @@ show pull/5#discussion_r304 "pre-floor review comment edited inside the window"
 hide pull/5#discussion_r305 "pre-floor review comment outside the window"
 show pull/5#pullrequestreview-405 "post-floor review, 20 days old"
 
+# #263 item 4: a done reply counts only in the conversation its URL names, and only when the URL
+# ends at the end of the text, whitespace or . , ; : ! ? )
+show issues/7#issuecomment-136 "done reply posted on another issue does not count"
+show issues/7#issuecomment-137 "done for ...-137extra does not handle ...-137"
+show issues/7#issuecomment-138 "done for ...-138-2 does not handle ...-138"
+hide issues/7#issuecomment-139 "done followed by a parenthesis"
+hide issues/7#issuecomment-144 "done followed by a tab"
+hide issues/7#issuecomment-145 "done followed by a comma"
+hide issues/7#issuecomment-146 "done followed by a semicolon"
+hide issues/7#issuecomment-147 "done followed by a colon"
+hide issues/7#issuecomment-148 "done followed by an exclamation mark"
+hide issues/7#issuecomment-149 "done followed by a question mark"
+show pull/5#discussion_r311 "review comment's done reply on another issue does not count"
+show pull/5#pullrequestreview-413 "review's done reply on another issue does not count"
+hide pull/5#discussion_r301 "review comment handled on its PR's conversation"
+hide pull/5#pullrequestreview-401 "review handled on its PR's conversation"
+# #263 item 5: an edit in the second of the done reply is pending again.
+show issues/7#issuecomment-140 "edited in the second of its done reply"
+show issues/7#issuecomment-141 "edited one second after its done reply"
+hide issues/7#issuecomment-143 "edited one second before its done reply"
+# #263 rule 1: a review body is read once; an edit after its done reply is not seen.
+hide pull/5#pullrequestreview-412 "review edited after its done reply stays handled"
+
 # Exact records (CX.7): membership alone passes a script that pairs a shown URL with another
 # fixture's body, or prints a record twice. Each shown review and review comment appears once,
 # with its own body (and a sample of comments and issues); the full output is exactly the expected
@@ -272,7 +331,8 @@ rec pull/5#pullrequestreview-404 "second page review"
 rec pull/5#pullrequestreview-405 "post-floor review, 20 days, unhandled"
 rec pull/5#pullrequestreview-408 "Owner review quoting $T done: mid-body"
 want=$(for u in issues/7#issuecomment-{102,103,105,106,107,1080,109,111,112,115,117,118,119,203} \
-  pull/5#discussion_r{302,304,307} pull/5#pullrequestreview-{403,404,405,408}; do echo "$U/$u"; done
+  issues/7#issuecomment-{136,137,138,140,141} pull/5#discussion_r{302,304,307,311} \
+  pull/5#pullrequestreview-{403,404,405,408,413}; do echo "$U/$u"; done
   echo "$O/issues/7#issuecomment-122"; echo "$M/issues/7#issuecomment-123"; echo "issue 1"; echo "issue 4")
 got=$(jq -r 'if .kind == "issue" then "issue \(.number)" else .url end' "$work/out")
 [[ "$(sort <<<"$got")" == "$(sort <<<"$want")" ]] && ok "output is exactly the $(wc -l <<<"$want" | tr -d ' ') expected records" \
