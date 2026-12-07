@@ -357,3 +357,21 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   through a helper that calls it); a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
+
+## P29. A tool checks its repository paths once, from a lexical root; a change to the checkout during its run is the isolation layer's
+- **Invariant:** a development tool that reads or writes a file under `tools/corpus/manifests/`
+  takes the checkout root from its crate path lexically, refuses before its first read or write a
+  path with a symlink at any component below the root, uses the path it checked without
+  resolving it again by another name, and names no input bytes in an error about a repository
+  input. It doesn't defend against another process changing the checkout during its run; reads
+  that such a process makes are the isolation layer's (ADR 0038 clause 4, #988).
+- **Decided in:** ADR 0044.
+- **Enforced by:** types (the checked path is what a command takes; ADR 0044 task 1); the rest
+  is reviewer vigilance.
+- **Reviewers check:** every read or write of a repository path goes through the check, once, and
+  uses its result; the root is not resolved through `..` on the disk; an error about a repository
+  input holds no field value or line text; each refusal has a test with a harmless stand-in link
+  (never the sealed manifest or a protected path). A finding that needs a link present before
+  the run is a defect of the tool; one that needs another process to change the checkout during
+  the run is at most a minor and goes to the isolation work (#988).
+- **Paths:** `tools/corpus/`, `specs/tooling/corpus.md`.
