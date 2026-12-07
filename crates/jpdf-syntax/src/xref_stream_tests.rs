@@ -752,27 +752,32 @@ fn the_stream_read_is_inside_the_lexing_budget() {
 /// #869 (R1.4 and S1.1 of PR #1043): the newest section decides whether it is a table or a
 /// stream. A stream over a table whose trailer has `/Encrypt 9 0 R`: with the stream's own
 /// `/Root 1 0 R` and no `/Encrypt`, the document is plain with `EncryptAbsentOverOlder`, as
-/// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (2026-12-07: not encrypted, 2
-/// pages); without that `/Root` it decides nothing and the older value is refused.
+/// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it (2026-12-07: not encrypted, 1
+/// page); without that `/Root` it decides nothing and the older value is refused.
 #[test]
 fn a_newest_stream_without_encrypt_decides_as_a_table_does() {
     let build = |root: &str| {
         let mut out = b"%PDF-1.7\n".to_vec();
         let one = put(&mut out, 1, CATALOG);
-        let two = put(&mut out, 2, b"<< /Type /Pages /Kids [] /Count 0 >>");
+        let two = put(&mut out, 2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        let three = put(
+            &mut out,
+            3,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+        );
         let table = put_table(
             &mut out,
             0,
-            &[one, two],
+            &[one, two, three],
             b"",
-            "/Size 3 /Root 1 0 R /Encrypt 9 0 R",
+            "/Size 4 /Root 1 0 R /Encrypt 9 0 R",
         );
         let at = out.len();
         let d = recs(&[(1, at, 0)]);
         put_stream(
             &mut out,
-            3,
-            &format!("/Size 4 /W [1 4 1] /Index [3 1] {root} /Prev {table}"),
+            4,
+            &format!("/Size 5 /W [1 4 1] /Index [4 1] {root} /Prev {table}"),
             &d,
         );
         tail(&mut out, at);
