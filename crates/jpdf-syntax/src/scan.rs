@@ -539,7 +539,42 @@ fn fallbacks(kept: &[u32], marks: &[Mark]) -> (Option<Mark>, Option<Mark>, usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, fallbacks, header_start};
+    use super::{Mark, fallbacks, header_start, scan};
+    use crate::lexer::LexBudget;
+    use crate::{Limits, SyntaxError};
+
+    /// The scan passes the budget left to the look-back (R3.1): a header padded with a 100 000
+    /// byte run, at a budget the forward search spends exactly at `obj`, ends at the budget's
+    /// error with one byte charged past it, not the run; with room for the run, the look-back
+    /// charges all of it (the header is found, the file has no root).
+    #[test]
+    fn the_scan_stops_the_look_back_at_the_budget() {
+        let mut data = b"9 0".to_vec();
+        data.extend(vec![b' '; 100_000]);
+        data.extend(b"obj");
+        let run = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            let budget = LexBudget::new(data.len(), &limits);
+            (
+                scan(&data, &limits, &budget).map(|r| r.is_some()),
+                budget.used(),
+            )
+        };
+        assert_eq!(
+            run(data.len()),
+            (
+                Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+                data.len() + 1
+            )
+        );
+        let (found, used) = run(usize::MAX / 2);
+        assert_eq!(found, Ok(false));
+        assert!(used >= data.len() + 100_006, "{used}");
+    }
 
     /// The look-back reads at most what the budget has left, plus one byte, which makes the
     /// caller's charge fail (S2.2): a header padded with a long white-space run, at a budget

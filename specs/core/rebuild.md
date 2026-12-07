@@ -118,13 +118,16 @@ No new `Limits` field (ADR 0021 point 4).
   `the_reads_before_a_keyword_are_charged`: one leading byte adds 3 and 2, with the same
   boundary). The look-back reads at most the bytes the budget has left plus one, so it stops
   at the budget, not after a long run (S2.2; test `scan::tests::the_look_back_stops_at_the_budget`:
-  a 100 000-byte run at 0, 1 and 10 bytes left reads 1, 2 and 11 bytes). The chain read's
+  a 100 000-byte run at 0, 1 and 10 bytes left reads 1, 2 and 11 bytes; R3.1, test
+  `scan::tests::the_scan_stops_the_look_back_at_the_budget`: through the scan, a budget the
+  search spends at `obj` ends one byte past it, and with room the whole run is charged). The chain read's
   charges and objects are kept (test `the_rebuild_keeps_the_chain_reads_charges`: a `/Prev`
   loop that read its section charges exactly that section's 63 bytes from `xref` to `>>` more
   than the same bytes with an unreachable `startxref`, each file opens at its charge and fails
   one byte under, and it needs exactly 3 more objects; S2.5).
-- **Work bound.** The scan charges at most 8 bytes per byte of the file, the sum of what each
-  step can charge a byte: one search at most once, the keyword search or a stream's search for
+- **Work bound.** The scan charges at most 9 bytes per byte of the file: at most 8 from the
+  sum of what each step below can charge a byte, and under 1 more from the stream length
+  checks, which can land on bytes already at their other maximums (R3.3): one search at most once, the keyword search or a stream's search for
   its `endstream` (the search resumes after the stream; the at most 3 bytes `search` steps
   back after a failure are the `obj` searched again, counted with the header); the one search
   of a stream with no `endstream` at most once more (only the first such stream searches); the
@@ -137,14 +140,16 @@ No new `Limits` field (ADR 0021 point 4).
   `9 0 obj [` charges 4.4 bytes per byte after a stream with no `endstream`, past the 4 this
   spec stated before); and a stream's length check at most 13 bytes (up to 4 of white space and the
   9 compared with `endstream`, charged also when they differ) for an object of at least 27 bytes
-  (`0 0 obj<</Length 0>>stream` and its end-of-line marker), under 1 per byte. A
+  (`0 0 obj<</Length 0>>stream` and its end-of-line marker), under 1 per byte (test
+  `a_missed_length_charges_its_check`: a length that lands on 2 spaces and `zz` charges 11
+  more than the unusable `-1`, one that lands on `zz` 9 more, each at its exact budget). A
   comment's line is searched once; white space and comments a look-ahead steps over are not
   searched again. Test `the_scan_is_linear_on_hostile_shapes`: fifteen units (fake headers
   nested in unterminated strings, arrays and dictionaries, bare `obj` and `trailer`, a stream
   with no `endstream`, values ending before a fake header, a closed string, a header padded with
   64-byte white-space runs, two values followed by a comment to the end of the file's one line,
   a fake header in a comment, and names spelling `trailer`, `obj` and a header's number) at
-  500, 1000 and 1500 repeats add the same charge per 500, and stay under 8 × their length; so
+  500, 1000 and 1500 repeats add the same charge per 500, and stay under 9 × their length; so
   do four mixes after a stream with no `endstream`: padded headers, failed arrays, references
   and integer runs. Test `stream_lengths_add_no_work`: streams whose direct `/Length` points
   into one white-space run stay under the bound, and add the same charge each time the stream

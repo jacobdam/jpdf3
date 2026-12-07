@@ -49,7 +49,7 @@ const UNITS: [&[u8]; 15] = [
 
 /// The bound specs/core/rebuild.md (Limits, Work bound) states: bytes charged per byte of the
 /// file, beyond the root's own.
-const BOUND: usize = 8;
+const BOUND: usize = 9;
 
 /// ADR 0021 point 4: the scan's work is linear in the file's size. Each unit repeated n, 2n and
 /// 3n times adds exactly the same charge per n (no term grows with the count), and the whole
@@ -252,4 +252,38 @@ fn stream_lengths_add_no_work() {
         c.push(used);
     }
     assert_eq!(c[1] - c[0], c[2] - c[1]);
+}
+
+/// A direct `/Length` that misses `endstream` charges the white space it steps over (at most
+/// 4 bytes) and the 9 bytes compared with `endstream` (R3.2), against the same file with the
+/// unusable length `-1` (the same tokens): landing on 2 spaces and `zz` adds 11, landing on
+/// `zz` adds 9; each file opens at exactly its charge and fails one byte under.
+#[test]
+fn a_missed_length_charges_its_check() {
+    let file = |length: &str| {
+        let mut data = ROOT.to_vec();
+        data.extend(
+            format!("9 0 obj << /Length {length} >> stream\nab  zz\nendstream endobj\n").as_bytes(),
+        );
+        data
+    };
+    let unusable = charged(&file("-1"));
+    assert_eq!(charged(&file("02")), unusable + 2 + 9);
+    assert_eq!(charged(&file("04")), unusable + 9);
+    for data in [file("02"), file("04"), file("-1")] {
+        let used = charged(&data);
+        let with = |slack| {
+            let limits = Limits {
+                lex_budget_factor: 0,
+                lex_budget_slack: slack,
+                ..Limits::default()
+            };
+            XrefDocument::parse(&data, &limits).map(|d| d.read_state().0)
+        };
+        assert_eq!(with(used), Ok(used));
+        assert_eq!(
+            with(used - 1),
+            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        );
+    }
 }
