@@ -13,7 +13,7 @@ it (task 4, #513, specs/core/syntax-memory.md), and so do jpdf-traits' runtime m
 jpdf-cos and jpdf-cli's file read and argument list (task 5, #514, specs/core/runtime-memory.md;
 jpdf-engine has no runtime-sized allocation); task 6 adds the lint that makes it the only path, and task 7 adds the allocator (`jpdf-alloc`)
 whose counter feeds it: jpdf-cli installs it (#516, specs/core/allocator.md). A binary that
-installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
+installs no gauge (the test binaries) passes every soft-cap check (item 1).
 
 1. **`Gauge`** (`pub trait Gauge: Sync`): `counted() -> usize`, the bytes the global allocator
    has handed out and not taken back, and `hard_cap() -> usize`, the hard cap `H` in bytes.
@@ -21,8 +21,9 @@ installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
    - **One-time install:** `install(&'static dyn Gauge) -> Result<(), AlreadyInstalled>`. The
      first call wins; every later call returns `AlreadyInstalled` and changes nothing. There is
      no uninstall.
-   - **No gauge installed:** every soft-cap check passes, and only `try_reserve` (std's
-     fallible allocation) can refuse.
+   - **No gauge installed:** every soft-cap check passes. A helper can still refuse: with
+     `MemError::Overflow` when a size in bytes doesn't fit `usize` (item 5), and with
+     `MemError::Alloc` when std's fallible allocation (`try_reserve`) refuses.
 2. **The soft cap** `S = H − SOFT_CAP_MARGIN`, `SOFT_CAP_MARGIN` = 128 MiB (134 217 728 bytes),
    saturating at 0 when `H` is smaller. A check of `request` bytes passes when
    `counted + reserved + request ≤ S` and returns `MemError::SoftCap { requested }` when the sum
@@ -33,7 +34,8 @@ installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
    check and the reservation, so two `admit` calls never pass on the same room, even when a
    reservation is taken and released between another admit's read and its reservation
    (`admits_never_pass_on_the_same_room`). The lock guards no data, so a poisoned lock is
-   taken as it is. Releases don't take it: they only lower the total, and a compare-and-swap
+   taken as it is. An admit tries the lock first, and in test builds counts the times it found
+   it taken before waiting for it (`waited`), so a test knows a thread is blocked on it. Releases don't take it: they only lower the total, and a compare-and-swap
    that loses to one retries with the lower value. The helpers of item 5 admit their request
    and hold the reservation while they allocate (`helpers_hold_their_reservation_while_allocating`),
    so concurrent helpers never pass on the same room either: once a helper's allocation
@@ -78,9 +80,9 @@ installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
    | `try_filled(x, n) -> Vec<T>`, `T: Copy` | `try_with_capacity(n)` | `resize_with(n, || x)` into reserved room |
    | `try_collect(iter) -> Vec<T>` | `try_with_capacity(lower size hint)`, then `try_push` per item | as those |
    | `try_box(x) -> Box<T>` | `size_of::<T>()` | `Box::new` (std has no stable fallible `Box`) |
-   | `try_arc(x) -> Arc<T>` | `size_of::<T>() + 2 × size_of::<usize>()` (the two counts) | `Arc::new` (no stable fallible `Arc`) |
-   | `try_btree_insert(&mut BTreeMap, k, v) -> Option<V>` | one internal node: `11 × (size_of::<K>() + size_of::<V>()) + 13 × size_of::<usize>()` | `insert` (no fallible B-tree API) |
-   | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4, all saturating (an estimate only makes a refusal likelier) | `HashMap::try_reserve` |
+   | `try_arc(x) -> Arc<T>` | the strong and weak counts (`2 × size_of::<usize>()`), then `T` at its alignment, padded to the larger alignment: std's `ArcInner`, `repr(C)` in that order (a 64-byte value aligned to 64 is 128 bytes, not 80) | `Arc::new` (no stable fallible `Arc`) |
+   | `try_btree_insert(&mut BTreeMap, k, v) -> Option<V>` | an estimate of one internal node: a leaf (the parent pointer, two `u16` fields `parent_idx` and `len`, 11 keys, 11 values), then 12 edge pointers, each part placed as `repr(C)` places it (`Layout::extend`, padded): 240 bytes for `(u32, u64)`, std's node size there (audit 0007); std doesn't fix a leaf's field order, so its size can differ for other types | `insert` (no fallible B-tree API) |
+   | `try_hash_reserve(&mut HashMap, additional)` | 0 when `len + additional ≤ capacity`, else the new table: `buckets × (size_of::<(K, V)>() + 1)`, `buckets` the next power of two of `2 × (len + additional)`, at least 4, all saturating (an estimate: hashbrown's control bytes and alignment can make the table larger, below) | `HashMap::try_reserve` |
    | `try_hash_insert(&mut HashMap, k, v) -> Option<V>` | `try_hash_reserve(map, 1)` | `insert` into reserved room |
 
    **Copies, not clones.** The two helpers that duplicate elements take `T: Copy` and copy with
@@ -97,7 +99,11 @@ installs no gauge (the test binaries) has only `try_reserve` to refuse (item 1).
    stays amortized linear. Zero-sized types never allocate: their capacity is `usize::MAX`.
    On refusal the vector or map is unchanged and the value passed in is dropped.
 
-   **The node and table sizes are admission estimates.** A check charges nothing that lasts:
+   **The node and table sizes are admission estimates.** The `Box` and `Arc` requests are
+   their allocation's layout; the B-tree node and the hash table are estimates, which a node
+   laid out differently, a split's second node or a table's control bytes can pass (an
+   empty `HashMap<u32, u32>`'s first insert: 36 bytes admitted, 44 to 52 used, audit 0007
+   AC.3). A check charges nothing that lasts:
    the gauge counts the bytes really handed out once the allocation happens (task 7). For the
    structures without a fallible std API (B-tree nodes, `Box`, `Arc`), and for the bytes a
    B-tree split or a hash table's control bytes add beyond the estimate, the 128 MiB between
@@ -154,8 +160,10 @@ total is exact), and std's fallible APIs take the place of the panicking ones.
 
 ## Security
 Self-check:
-- **Arithmetic:** every product (`n × size_of`, the node formula, the growth) uses
-  `checked_mul`/`checked_add` (overflow is `MemError::Overflow`), except the hash table
+- **Arithmetic:** every product (`n × size_of`, the growth) uses
+  `checked_mul`/`checked_add`, and the node and `Arc` layouts use `Layout::extend`, which
+  refuses a size past `isize::MAX` (each is `MemError::Overflow`;
+  `layouts_past_isize_are_overflow`), except the hash table
   estimate and the doubled capacity, which saturate; the soft-cap sum saturates
   (item 2); the reserved total uses `checked_add` and its release `saturating_sub`. The crate
   inherits the workspace's `arithmetic_side_effects = "deny"`.
@@ -185,10 +193,12 @@ Self-check:
     way; the `Vec`, `Box` and `Arc` helpers run no caller code while they allocate, so nothing
     observes the hold there. All of them share `admit` with the tested path.
   - A meter without the admission lock: caught by `admits_never_pass_on_the_same_room` (a
-    gauge that pauses the first admit's read until a second admit has marked itself started
-    from its own thread and had 100 ms to run; a second thread that doesn't start within 10 s
-    fails the test). A second thread delayed more than 100 ms between its start and its
-    `admit` would let the test pass without the lock: the test is timing-based, not a proof.
+    gauge that pauses the first admit's read until the second admit has either counted itself
+    as waiting for the lock (`waited`, item 3) or finished; with the lock it waits and is
+    refused, without it it finishes first and the first admit passes on its stale read). The
+    test waits on events, not on time: each wait fails the test after 10 s instead of hanging
+    it, also when the gauge is never read (no gauge installed, a check that skips the gauge).
+    A meter that takes the lock but never counts a wait fails it after the 10 s.
   - Nothing here sees whether the gauge's `counted()` is true: that is `jpdf-alloc`'s tests
     (task 7) and the measurement (task 8).
 - **Filters, gates, parsers:** `install`'s once rule has a should-reject case (the second call)
@@ -217,7 +227,12 @@ one admission (so one lock); growth is amortized as std's, so a `try_push` loop 
 log₂ n times.
 
 ## Tests
-Unit tests in `crates/jpdf-mem/src/tests.rs` with fake gauges on local meters (item 6), named
-in Limits above; `crates/jpdf-mem/tests/global.rs` checks the global meter in one test: checks
-pass and std refuses before any install, the first install succeeds, the second returns
-`AlreadyInstalled`, and the free functions then refuse at `S + 1` and pass at `S`.
+Unit tests in `crates/jpdf-mem/src/tests.rs` with fake gauges on local meters (item 6; the
+lock test's meter is a static its gauge reads), named in Limits and Security above, plus
+`meter_debug_shows_the_gauge_and_the_reserved_total`; `crates/jpdf-mem/tests/global.rs`
+checks the global meter in one test: checks pass and std refuses before any install, the
+first install succeeds, the second returns `AlreadyInstalled`, and the free functions then
+refuse at `S + 1` and pass at `S`. In the same test each free function shows its effect with
+room (the element pushed, the entry inserted, the capacity grown, amortized or exact) and its
+refusal with none, the vector or map unchanged, so a free function that returns `Ok` without
+calling its method fails (the `cargo mutants` survivors of audit 0007, #637).
