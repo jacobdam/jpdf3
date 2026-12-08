@@ -1,22 +1,20 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -300,4 +300,15 @@
-             return None
-         d = parent
-+
-+
+@@ -302,17 +302,46 @@
+ 
+ 
 +def fold(s):
 +    """A path folded the way a case-insensitive APFS volume (the Mac's default) compares names, as
 +    far as the protected list needs (#817, audit 0008 CX.14; #963): on such a volume
 +    CONSTITUTION.MD, crates/jpdf-alloc/src/SYS.RS and .GitHub/ open the protected files. Every
-+    protected name is ASCII; the non-ASCII characters APFS takes for ASCII letters casefold to
-+    them: U+017F for s and U+212A for k, and ligatures for two letters (U+FB06 for st). Full folding maps a few more names together than APFS does
-+    (ß and ss), none of them protected. On a case-sensitive volume an alias is another file, and
-+    the guard blocks it too; no tracked file is one."""
++    protected name is ASCII, and casefold maps each non-ASCII character APFS takes for ASCII
++    letters to the letters APFS takes it for (checked from U+0080 to U+2FFFF: U+00DF, U+1E9E,
++    U+017F, U+212A and the ligatures U+FB00 to U+FB06). On a case-sensitive volume an alias is
++    another file, and the guard blocks it too; no tracked file is one."""
 +    return s.casefold()
- 
- 
-@@ -305,14 +316,32 @@
++
++
+ def is_protected_rel(rel):
      if rel is None or rel.startswith("../"):
          return False
 -    return any(rel == p.rstrip("/") or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED)
@@ -55,7 +53,20 @@
 +    return False
  
  
-@@ -834,4 +863,9 @@
+@@ -654,5 +683,11 @@
+             targets = args
+             if prog == "cp":
+-                targets = [a for a in args if not a.startswith("-")][-1:]
++                # a link copy (-l, -s, --link, --symbolic-link, abbreviated or clustered) makes
++                # every operand writable through the link: check them all (PR #1099 R2.2, R3.2)
++                link = any(a.startswith("-") and not a.startswith("--") and ("l" in a or "s" in a)
++                           or a.startswith("--") and len(a) > 2
++                           and any(w.startswith(a[2:].split("=")[0]) for w in ("link", "symbolic-link"))
++                           for a in args)
++                targets = args if link else [a for a in args if not a.startswith("-")][-1:]
+             if protected_tokens(targets, cwd):
+                 raise Block("modifying protected paths is not allowed (CONSTITUTION 12)")
+@@ -834,4 +869,9 @@
      root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
      R = lambda p: os.path.join(root, p)  # noqa: E731
 +    import atexit, tempfile  # a symlink to ~/.claude in a temp directory, removed at exit
@@ -65,7 +76,7 @@
 +    atexit.register(lambda: (os.unlink(home_link), os.rmdir(link_dir)))
      cases = [
          # (tool, input, should_block)
-@@ -925,4 +959,47 @@
+@@ -925,4 +965,58 @@
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/memory/note.md"), "content": "n"}, False),
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
 +        # Case and Unicode aliases of protected paths (#817 CX.14, #963): one per entry, and near misses.
@@ -111,5 +122,16 @@
 +        ("Bash", {"command": "rm ops/Judge/verdict.py"}, True),
 +        ("Bash", {"command": "git checkout -- constitution.md"}, True),
 +        ("Bash", {"command": "cp x ops/Proposals/y.md"}, False),
++        ("Bash", {"command": "cp -l ~/.claude/settings.json target/scratch/x"}, True),
++        ("Bash", {"command": "cp -al ~/.claude target/scratch/x"}, True),
++        ("Bash", {"command": "cp -s ~/.claude/settings.json target/scratch/x"}, True),
++        ("Bash", {"command": "cp --link ~/.claude/settings.json target/scratch/x"}, True),
++        ("Bash", {"command": "cp --li ~/.claude/settings.json target/scratch/x"}, True),
++        ("Bash", {"command": "cp --symbolic-link ~/.claude/settings.json target/scratch/x"}, True),
++        ("Bash", {"command": "cp -l CONSTITUTION.md target/scratch/x"}, True),
++        ("Bash", {"command": "cp ~/.claude/settings.json target/scratch/x"}, False),
++        ("Bash", {"command": "cp -p ~/.claude/settings.json target/scratch/x"}, False),
++        ("Bash", {"command": "cp --preserve=mode ~/.claude/settings.json target/scratch/x"}, False),
++        ("Bash", {"command": "cp -l target/scratch/a target/scratch/x"}, False),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "fn f(){ unsafe { } }"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "// unsafe is banned\nfn f() { let s = \"unsafe\"; }"}, False),
