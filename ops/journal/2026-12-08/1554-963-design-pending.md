@@ -1,0 +1,9 @@
+## 15:54 UTC #963 Not worked: its fix is task 1 of the pending ADR 0047; frozen with design-pending
+- Session: worker ready #963
+- Picked: i because the capacity split made Ops due (2 of the newest 12 work records are Ops, against a share of 1 in 4) and #963 was the lowest-numbered ready ops-sev:high issue
+- Did: read #963 and #817. #817 (the same case-folding mechanism) was folded into design issue #1117, and PR #1118's ADR 0047 names #963 in its issue table ("kept; task 1 closes it"): task 1 re-proposes PR #1099's part B, which folds the case of every protected entry. That task is filed only once the design is accepted (ops/tick/design-technical.md step 5), and PR #1118 waits in its owner window (#1117 owner-todo), so a proposal written now would duplicate task 1 and could conflict with the ADR. Commented on #963 ([comment](https://github.com/jacobdam/jpdf3/issues/963#issuecomment-7522682788)) and swapped `ready` for `design-pending`. The `design-pending` label did not exist, though ops/TICK.md, ops/tick/planner.md and `xtask/src/next_session.rs` (`NOT_READY_LABELS`) treat it as a skip label, so I created it. After that, `cargo xtask status`'s next step is `worker ready #987`. Removed the merged worktrees on t/1066-design-window-record (PR #1166) and t/1066-range-reads-commit (PR #1067), as the brief's Notes said.
+- Result: records PR only; no work PR. #963 waits for ADR 0047's task 1, and its PR closes #963. If PR #1118 closes unmerged, a Planner should restore `ready` on #963 (said in the comment).
+- Cost: about 10% of context; review rounds n/a; regraded 0, overturned 0; deferred: none
+- Codex: skipped (no review round)
+- Lesson: none new. The overlap note was already in the Planner's 12-07 comment on #963 and in ADR 0047's issue table, but nothing took the issue out of the ready queue when it was folded into the design.
+- Ignored: none
