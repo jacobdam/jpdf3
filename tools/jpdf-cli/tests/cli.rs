@@ -251,6 +251,41 @@ fn argument_errors_exit_2_with_empty_stdout() -> io::Result<()> {
     Ok(())
 }
 
+/// A file cut after its `startxref` keyword (the offset missing) was exit 2 until #1032; its
+/// objects are all there, so the rebuild opens it, and a damaged file the rebuild opens exits 0
+/// (ADR 0021 point 6; specs/core/rebuild.md).
+#[test]
+fn a_file_cut_after_its_objects_is_rebuilt() -> io::Result<()> {
+    let valid = minimal_pdf(3);
+    let f = temp_file(&valid[..valid.len() - 10])?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 3}\n");
+    Ok(())
+}
+
+/// A file with no `startxref` whose newest trailer has an `/Encrypt` value: the rebuild refuses
+/// it (a rebuilt document is never decrypted, specs/core/rebuild.md item 5), so `info` exits 3
+/// as for any encrypted document. Near miss: the same trailer without `/Encrypt` is rebuilt
+/// (exit 0).
+#[test]
+fn a_rebuild_that_finds_encrypt_exits_3() -> io::Result<()> {
+    let valid = minimal_pdf(1);
+    let cut = valid
+        .windows(9)
+        .position(|w| w == b"startxref")
+        .expect("a startxref");
+    for (extra, want) in [("/Encrypt 9 0 R", 3), ("", 0)] {
+        let mut bytes = valid[..cut].to_vec();
+        bytes.extend(format!("trailer\n<< /Root 1 0 R {extra} >>\n%%EOF\n").as_bytes());
+        let f = temp_file(&bytes)?;
+        let o = cli(&["info", f.to_str().unwrap()])?;
+        assert_eq!(code(&o), Some(want), "{extra}: {o:?}");
+        assert_eq!(o.stdout.is_empty(), want != 0, "{extra}: {o:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn bad_input_files_exit_2_or_3() -> io::Result<()> {
     let valid = minimal_pdf(3);
@@ -259,7 +294,6 @@ fn bad_input_files_exit_2_or_3() -> io::Result<()> {
         b"not a pdf at all".to_vec(),
         vec![0u8; 10_000],
         valid[..valid.len() / 2].to_vec(),
-        valid[..valid.len() - 10].to_vec(),
     ];
     // An xref stream: valid PDF, not implemented yet.
     inputs.push(b"%PDF-1.7\n1 0 obj\n<</Type/XRef>>\nendobj\nstartxref\n9\n%%EOF\n".to_vec());

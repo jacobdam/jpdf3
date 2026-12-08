@@ -73,7 +73,8 @@ const SPLIT: &str = "\
 /// the one-entry files (`-`, `a`, `b`, `n`) whose reading jpdf gives it today (none: `*`):
 /// - `Dict::get` reads the first entry, a null included, so `ab` reads as `a`;
 /// - `update.Prev:na` and `:nn` read as `b`: `Dict::get` answers the first null, which is
-///   "/Prev is not an integer", the error `/N` gives;
+///   "/Prev is not an integer", the chain read's error `/N` gives, which since #1032 starts the
+///   rebuild (`rebuilt BadSection`);
 /// - `TrailerParts::fill_from` keeps the first usable `/Root` (a reference) and `/Size` (an
 ///   integer), skipping a null or another type with `TrailerEntryFallback`, so
 ///   the `na` rows of the `/Root` and `/Size` keys and the `ba` rows of the keys whose `b` is
@@ -240,19 +241,28 @@ fn fnv1a64(data: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// jpdf's reading: the page count and the tolerance kinds, or the error.
+/// jpdf's reading: the page count, the tolerance kinds and the rebuild's cause, or the error.
 fn jpdf(data: &[u8]) -> String {
     let limits = Limits::default();
     let opened = XrefDocument::parse(data, &limits)
         .map_err(jpdf_cos::CosError::from)
         .and_then(|doc| {
             let (pages, walked) = jpdf_cos::flat_page_tree(&doc, &limits)?;
-            Ok((pages, doc.recovery().adding(walked).tolerances()))
+            Ok((pages, doc.recovery().adding(walked)))
         });
     match opened {
-        Ok((pages, tolerances)) => {
-            let kinds: Vec<String> = tolerances.iter().map(|k| format!("{k:?}")).collect();
-            format!("{pages} {}", kinds.join(","))
+        // Since #1032 a file whose chain read is malformed (`update.Prev`'s `/N`) is rebuilt;
+        // the cause is part of the reading, so the rebuilt view is told from the chain's.
+        Ok((pages, recovery)) => {
+            let kinds: Vec<String> = recovery
+                .tolerances()
+                .iter()
+                .map(|k| format!("{k:?}"))
+                .collect();
+            match recovery.rebuild() {
+                None => format!("{pages} {}", kinds.join(",")),
+                Some(cause) => format!("{pages} {} rebuilt {cause:?}", kinds.join(",")),
+            }
         }
         Err(e) => format!("x {e}"),
     }
@@ -432,8 +442,8 @@ fn like(key: &str, reading: &str) -> String {
     }
 }
 
-/// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds or
-/// error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
+/// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds,
+/// rebuild or error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
 /// files (a nested page tree), so on those two keys only a null entry tells a repeat's
 /// readings apart (`trailer.Encrypt:an` is refused, as `a` is, while `n` opens).

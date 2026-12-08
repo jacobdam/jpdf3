@@ -290,7 +290,9 @@ impl<T> Entry<T> {
     ) -> Result<T, CosError> {
         match self {
             Self::Value(t) => Ok(t),
-            Self::Indirect(r) => match doc.resolve(r) {
+            // A miss here is no used entry: it never starts the rebuild (specs/core/rebuild.md
+            // item 1).
+            Self::Indirect(r) => match doc.resolve_for_report(r) {
                 Ok(v) => Ok(read(Some(&*v))),
                 Err(SyntaxError::Malformed { .. }) => Ok(unread),
                 Err(e) => Err(e.into()),

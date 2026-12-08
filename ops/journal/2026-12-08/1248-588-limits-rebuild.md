@@ -1,0 +1,9 @@
+## 12:48 UTC #588 Repair: cargo xtask limits rebuild cases (ADR 0021 task 2)
+- Session: worker ready #588
+- Picked: i because the capacity split chose the product queue (4 of the newest 12 work records are Ops) and #588 was its lowest-numbered ready `exit-path` issue; its `Depends on:` #567, #1032 and #999 are closed
+- Did: PR #1146: four cases in `cargo xtask limits` (specs/tooling/limits.md item 4): `rebuild-entries` (no `startxref`, exactly 2^21 headers, exit 0), `rebuild-entries-over` (one more, `limit exceeded: cross-reference entries`), `rebuild-strings` (no `startxref`, strings to the target holding nested fake `3 0 obj (` headers, exit 0), `rebuild-used` (the page's entry holds the page tree's offset, so the walk's miss rebuilds over a whole file of strings, exit 0). New test `the_rebuild_classes_take_their_trigger` (page counts, rebuild causes `NoStartxref`/`UsedEntry`, near misses). Baselines measured with the release `jpdf-cli` on the Mac mini (macOS 26.5.1) and in a `rust:1.100.0` container under colima, at 64 and 500 MiB: every new case reached its verdict, 1.8 to 3.5 s at 500, Linux VmPeak 552 to 565 MB, macOS footprint at most 1053 MB. Specs limits.md, ci-linux.md, nightly.md, core/rebuild.md. Moved the pending lesson 2026-12-08-1150 into ops/lessons/engine.md. Removed the merged worktree of t/999-rebuild-used (scheduler note).
+- Result: PR #1146, 2 review rounds, round 2 clean; `ai-review` success posted on this commit, auto-merge on
+- Cost: about 45% of the session's context; review rounds 2/4; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (the diff touches no `crates/` or `tools/` file)
+- Lesson: a script that inserted table rows in place of one indented row left the new rows without the list item's indent (R1.2): pending lesson file
+- Ignored: none
