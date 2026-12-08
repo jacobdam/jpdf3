@@ -857,7 +857,7 @@ impl Steps for Real<'_> {
             .load(self.corpus_root)
             .map_err(|e| Step::Failed(e.to_string()))?;
         let entries = night_rows(m.entries, self.opts.limit);
-        let dir = jpdf_corpus::sub_dir(&cache, Tier::Regress.name())
+        let dir = jpdf_corpus::sub_dir(&cache, &Tier::Regress.name())
             .map_err(|e| Step::Failed(e.to_string()))?;
         Ok(Corpus { entries, dir })
     }

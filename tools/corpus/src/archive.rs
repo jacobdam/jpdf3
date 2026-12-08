@@ -64,10 +64,16 @@ pub struct Pin {
     pub line: usize,
 }
 
-/// Parses the pins file: `#` comments, then `url<TAB>length<TAB>end_blob` rows, each URL once.
-/// An error names the line and what was wrong with it, never bytes of the line (ADR 0044
-/// clause 4).
+/// Parses the regress pins file ([`parse_pins_at`] with [`PINS_REL`]).
+#[cfg(test)]
 pub(crate) fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
+    parse_pins_at(text, PINS_REL)
+}
+
+/// Parses the pins file at `rel`: `#` comments, then `url<TAB>length<TAB>end_blob` rows, each
+/// URL once. An error names the file's path and line and what was wrong with the line, never
+/// bytes of it (ADR 0044 clause 4).
+pub(crate) fn parse_pins_at(text: &str, rel: &str) -> Result<Vec<Pin>, String> {
     let mut seen = HashSet::new();
     let mut pins = Vec::new();
     for (i, line) in text.lines().enumerate() {
@@ -75,7 +81,7 @@ pub(crate) fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
             continue;
         }
         let line_no = i.saturating_add(1);
-        let bad = |m: &str| format!("{PINS_REL}:{line_no}: {m}");
+        let bad = |m: &str| format!("{rel}:{line_no}: {m}");
         let [url, length, end_blob] = line.split('\t').collect::<Vec<_>>()[..] else {
             return Err(bad("expected url<TAB>length<TAB>end_blob"));
         };
@@ -100,26 +106,41 @@ pub(crate) fn parse_pins(text: &str) -> Result<Vec<Pin>, String> {
     Ok(pins)
 }
 
-/// Reads the pins file of the checkout at `root` as a repository input (P29: no link at any
-/// component of its path, one hard link, at most [`MAX_PINS_BYTES`]) and parses it.
+/// Reads the regress pins file of the checkout at `root` ([`load_pins_at`] with [`PINS_REL`]).
 pub fn load_pins(root: &Path) -> Result<Vec<Pin>, Error> {
-    let input = jpdf_fsio::read_repo_input(root, Path::new(PINS_REL), MAX_PINS_BYTES)
-        .map_err(Error::Repo)?;
-    pins_from(&input)
+    load_pins_at(root, PINS_REL)
 }
 
-/// Parses pins read as a repository input (only `jpdf_fsio::read_repo_input` makes one, so no
-/// pins are parsed from a file opened another way; ADR 0044 Enforcement 1).
+/// Reads the pins file at `rel` in the checkout at `root` as a repository input (P29: no link
+/// at any component of its path, one hard link, at most [`MAX_PINS_BYTES`]) and parses it.
+pub fn load_pins_at(root: &Path, rel: &str) -> Result<Vec<Pin>, Error> {
+    let input =
+        jpdf_fsio::read_repo_input(root, Path::new(rel), MAX_PINS_BYTES).map_err(Error::Repo)?;
+    pins_from_at(&input, rel)
+}
+
+/// Parses regress pins read as a repository input ([`pins_from_at`] with [`PINS_REL`]).
 pub fn pins_from(input: &RepoInput) -> Result<Vec<Pin>, Error> {
-    let text = std::str::from_utf8(input.bytes())
-        .map_err(|_| Error::Build(format!("{PINS_REL}: not UTF-8")))?;
-    parse_pins(text).map_err(Error::Build)
+    pins_from_at(input, PINS_REL)
 }
 
-/// Renders the pins file (the order given: the sources', then the archives').
+/// Parses pins read as a repository input from `rel` (only `jpdf_fsio::read_repo_input` makes
+/// one, so no pins are parsed from a file opened another way; ADR 0044 Enforcement 1).
+pub fn pins_from_at(input: &RepoInput, rel: &str) -> Result<Vec<Pin>, Error> {
+    let text = std::str::from_utf8(input.bytes())
+        .map_err(|_| Error::Build(format!("{rel}: not UTF-8")))?;
+    parse_pins_at(text, rel).map_err(Error::Build)
+}
+
+/// Renders the regress pins file ([`write_pins_for`] the `regress` tier).
 pub fn write_pins(pins: &[Pin]) -> String {
-    let mut out = String::from(
-        "# Archive pins of the regress tier. Written by `jpdf-corpus build regress --repin`; do not edit.\n\
+    write_pins_for(pins, "regress")
+}
+
+/// Renders the pins file of `tier` (the order given: the sources', then the archives').
+pub fn write_pins_for(pins: &[Pin], tier: &str) -> String {
+    let mut out = format!(
+        "# Archive pins of the {tier} tier. Written by `jpdf-corpus build {tier} --repin`; do not edit.\n\
          # Spec: specs/tooling/corpus.md item 10. A build whose archive length, or bytes from the\n\
          # central directory to the end, differ from the pin fails.\n\
          # columns: url<TAB>length<TAB>git blob id of the bytes from the central directory to the end\n",
@@ -163,11 +184,25 @@ impl Counts {
         k.empty = k.empty.saturating_add(s.empty);
     }
 
-    /// The header line's text after `files=N`.
+    /// The header line's text after `files=N`. A set that doesn't start at archive 0, ends
+    /// before the last archive or leaves archives out (a `wide` shard) also gives
+    /// ` first=<n> last=<n> except_every=<n>` after `every=`; the regress sets' lines are as
+    /// before.
     pub fn header_tail(&self, src: &ArchiveSource) -> String {
         let s = &self.skipped;
+        let end = src.end.min(src.archives);
+        let range = if src.first != 0 || end != src.archives || src.except_every != 0 {
+            format!(
+                " first={} last={} except_every={}",
+                src.first,
+                end.saturating_sub(1),
+                src.except_every
+            )
+        } else {
+            String::new()
+        };
         format!(
-            " archives={} every={} of={} modulus={} sampled={} too_large={} other={} \
+            " archives={} every={}{range} of={} modulus={} sampled={} too_large={} other={} \
              skipped: directory={} encrypted={} data_descriptor={} flags={} method={} name={} \
              empty={} license: {}",
             src.sampled().count(),
@@ -211,13 +246,14 @@ fn plan(
     src: &ArchiveSource,
     url: &str,
     pin: Option<&Pin>,
+    pins_rel: &str,
 ) -> Result<Planned, String> {
     let length = r.length(url)?;
     if let Some(p) = pin
         && p.length != length
     {
         return Err(format!(
-            "length is {length}, not the pinned length ({PINS_REL}:{})",
+            "length is {length}, not the pinned length ({pins_rel}:{})",
             p.line
         ));
     }
@@ -266,7 +302,7 @@ fn plan(
     {
         return Err(format!(
             "central directory and end record blob id is {end_blob}, not the pinned one \
-             ({PINS_REL}:{})",
+             ({pins_rel}:{})",
             p.line
         ));
     }
@@ -422,14 +458,26 @@ fn collect<R>(out: Vec<Option<Result<R, String>>>) -> Result<Vec<R>, String> {
     Ok(done)
 }
 
-/// Plans the sample of `sources` (ADR 0023 item 6): one [`Planned`] per sampled archive, in
-/// source order, then archive order. With `pins`, every sampled archive must have one, none may
-/// be left over, and each must match; `None` takes them from the host (`--repin`). More than
-/// [`MAX_ROWS`] sampled members fail it, charged as each archive is planned.
+/// [`plan_sample_at`] with the regress pins file's path in its errors.
 pub fn plan_sample(
     r: &dyn Ranges,
     sources: &[ArchiveSource],
     pins: Option<&[Pin]>,
+    jobs: usize,
+) -> Result<Vec<Planned>, Error> {
+    plan_sample_at(r, sources, pins, PINS_REL, jobs)
+}
+
+/// Plans the sample of `sources` (ADR 0023 items 6 and 7): one [`Planned`] per sampled archive,
+/// in source order, then archive order. With `pins` (read from `pins_rel`, which errors name),
+/// every sampled archive must have one, none may be left over, and each must match; `None`
+/// takes them from the host (`--repin`). More than [`MAX_ROWS`] sampled members fail it,
+/// charged as each archive is planned.
+pub fn plan_sample_at(
+    r: &dyn Ranges,
+    sources: &[ArchiveSource],
+    pins: Option<&[Pin]>,
+    pins_rel: &str,
     jobs: usize,
 ) -> Result<Vec<Planned>, Error> {
     let by_url: Option<HashMap<&str, &Pin>> =
@@ -445,7 +493,7 @@ pub fn plan_sample(
         if let Some(extra) = ps.iter().find(|p| !wanted.contains(p.url.as_str())) {
             // The pins file's line, not its URL: an error holds no bytes of a repository input.
             return Err(Error::Build(format!(
-                "{PINS_REL}:{}: pinned but not sampled",
+                "{pins_rel}:{}: pinned but not sampled",
                 extra.line
             )));
         }
@@ -460,7 +508,7 @@ pub fn plan_sample(
             None => None,
         };
         let src = sources.get(*s).ok_or("no source")?;
-        let p = plan(r, *s, src, url, pin).map_err(|m| format!("{url}: {m}"))?;
+        let p = plan(r, *s, src, url, pin, pins_rel).map_err(|m| format!("{url}: {m}"))?;
         // Charged as each archive is planned, so at most one planned archive per job is held
         // past the cap, and no member is read when the sample is over it.
         let n = p.members.len();
@@ -491,11 +539,27 @@ pub fn sample(
     pins: Option<&[Pin]>,
     jobs: usize,
 ) -> Result<(Vec<Group>, Vec<Pin>), Error> {
-    let planned = plan_sample(r, sources, pins, jobs)?;
+    sample_at(r, sources, pins, PINS_REL, jobs)
+}
+
+/// [`sample`] with pins read from `pins_rel`, which its errors name (a `wide` shard's pins).
+pub fn sample_at(
+    r: &dyn Ranges,
+    sources: &[ArchiveSource],
+    pins: Option<&[Pin]>,
+    pins_rel: &str,
+    jobs: usize,
+) -> Result<(Vec<Group>, Vec<Pin>), Error> {
+    let planned = plan_sample_at(r, sources, pins, pins_rel, jobs)?;
     let work: Vec<(&Planned, &CdEntry)> = planned
         .iter()
         .flat_map(|p| p.members.iter().map(move |e| (p, e)))
         .collect();
+    eprintln!(
+        "archives: {} planned, {} members to read",
+        planned.len(),
+        work.len()
+    );
     let done = AtomicUsize::new(0);
     let rows = par_map(&work, jobs, |(p, e)| {
         let row = member_row(r, p, e).map_err(|m| format!("{}: {}: {m}", p.url, e.name))?;

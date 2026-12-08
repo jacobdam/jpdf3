@@ -125,9 +125,9 @@ pub enum Layout {
     SafeDocs,
 }
 
-/// One archive set sampled into a tier (ADR 0023 items 5 and 6): every `every`-th of its
-/// `archives` archives, and in each the `.pdf` members whose file number is divisible by
-/// `modulus`.
+/// One archive set sampled into a tier (ADR 0023 items 5 to 7): every `every`-th archive
+/// from `first` up to (not including) `end`, leaving out those divisible by `except_every`
+/// (when not 0), and in each the `.pdf` members whose file number is divisible by `modulus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchiveSource {
     /// Short name for the header line.
@@ -137,8 +137,15 @@ pub struct ArchiveSource {
     pub layout: Layout,
     /// Archives in the set, numbered from 0.
     pub archives: u32,
-    /// Archive step: archives `0, every, 2 × every, …` below `archives` are sampled.
+    /// The first archive considered.
+    pub first: u32,
+    /// One past the last archive considered (at most `archives`).
+    pub end: u32,
+    /// Archive step: archives `first, first + every, …` below `end` are sampled.
     pub every: u32,
+    /// When not 0, archives whose number is divisible by this are left out (a `wide` shard
+    /// leaves out the regress archives, ADR 0023 item 7).
+    pub except_every: u32,
     /// Member file numbers divisible by this are sampled.
     pub modulus: u64,
     /// Terms note for the header line.
@@ -149,7 +156,10 @@ impl ArchiveSource {
     /// Numbers of the sampled archives, in order.
     pub fn sampled(&self) -> impl Iterator<Item = u32> + use<> {
         let every = usize::try_from(self.every.max(1)).unwrap_or(usize::MAX);
-        (0..self.archives).step_by(every)
+        let except = self.except_every;
+        (self.first..self.end.min(self.archives))
+            .step_by(every)
+            .filter(move |n| except == 0 || n.checked_rem(except) != Some(0))
     }
 
     /// The URL of archive `n`.
@@ -199,7 +209,10 @@ pub const REGRESS_ARCHIVES: [ArchiveSource; 2] = [
         base: "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/",
         layout: Layout::GovDocs1,
         archives: 1000,
+        first: 0,
+        end: 1000,
         every: 10,
+        except_every: 0,
         modulus: 3,
         license: "Digital Corpora: freely redistributable to the best of their knowledge",
     },
@@ -208,8 +221,117 @@ pub const REGRESS_ARCHIVES: [ArchiveSource; 2] = [
         base: "https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/",
         layout: Layout::SafeDocs,
         archives: 7933,
+        first: 0,
+        end: 7933,
         every: 80,
+        except_every: 0,
         modulus: 13,
         license: "Common Crawl terms of use",
     },
 ];
+
+/// SafeDocs archives per `wide` shard (ADR 0023 item 7).
+pub const WIDE_ARCHIVES_PER_SHARD: u32 = 64;
+
+/// The last `wide` shard: SafeDocs' 7 933 archives in shards of 64 (the last one short).
+pub const WIDE_SHARDS: u16 = 124;
+
+/// The archive set of shard `wide-<shard>` (ADR 0023 item 7): the SafeDocs archives numbered
+/// `64 × (shard − 1)` to `64 × shard − 1` (the last shard ends at the set's last archive),
+/// leaving out the regress archives (those divisible by the regress step, 80), with every
+/// `.pdf` member named the set's way (modulus 1). `None` outside `1..=`[`WIDE_SHARDS`].
+pub fn wide_source(shard: u16) -> Option<ArchiveSource> {
+    if !(1..=WIDE_SHARDS).contains(&shard) {
+        return None;
+    }
+    let [_, safedocs] = REGRESS_ARCHIVES;
+    let first = u32::from(shard.checked_sub(1)?).checked_mul(WIDE_ARCHIVES_PER_SHARD)?;
+    Some(ArchiveSource {
+        first,
+        end: first
+            .saturating_add(WIDE_ARCHIVES_PER_SHARD)
+            .min(safedocs.archives),
+        every: 1,
+        except_every: safedocs.every,
+        modulus: 1,
+        ..safedocs
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn archives(s: &ArchiveSource) -> Vec<u32> {
+        s.sampled().collect()
+    }
+
+    /// The regress sample is the one ADR 0023 item 6 fixes: 100 archives of each set.
+    #[test]
+    fn regress_archives_are_every_tenth_and_eightieth() {
+        let [gov, safe] = REGRESS_ARCHIVES;
+        let g = archives(&gov);
+        assert_eq!((g.len(), g[0], g[1], g[99]), (100, 0, 10, 990));
+        let s = archives(&safe);
+        assert_eq!((s.len(), s[0], s[1], s[99]), (100, 0, 80, 7920));
+    }
+
+    /// ADR 0023 item 7: each shard's 64 archives minus the regress ones, shards disjoint from
+    /// each other and from regress, covering every other SafeDocs archive exactly once.
+    #[test]
+    fn wide_shards_partition_the_non_regress_archives() {
+        let one = wide_source(1).unwrap();
+        assert_eq!(
+            archives(&one),
+            (1..64).collect::<Vec<_>>(),
+            "0000 is regress"
+        );
+        assert_eq!(
+            (one.modulus, one.name, one.base),
+            (1, "safedocs", REGRESS_ARCHIVES[1].base)
+        );
+        let two = archives(&wide_source(2).unwrap());
+        assert_eq!((two.len(), two[0], two[62]), (63, 64, 127));
+        assert!(!two.contains(&80), "0080 is regress");
+        assert!(two.contains(&79) && two.contains(&81));
+        let last = archives(&wide_source(WIDE_SHARDS).unwrap());
+        assert_eq!((last[0], *last.last().unwrap()), (7872, 7932));
+        assert_eq!(last.len(), 60, "7872..=7932 without 7920");
+        // A shard whose range holds no multiple of 80 keeps all 64 (0005: 256 to 319).
+        assert_eq!(
+            archives(&wide_source(5).unwrap()),
+            (256..320).collect::<Vec<_>>()
+        );
+        let sizes: Vec<usize> = (1..=WIDE_SHARDS)
+            .map(|n| archives(&wide_source(n).unwrap()).len())
+            .collect();
+        let count = |k| sizes.iter().filter(|&&s| s == k).count();
+        assert_eq!((count(63), count(64), count(60)), (99, 24, 1));
+        assert_eq!(wide_source(0), None);
+        assert_eq!(wide_source(WIDE_SHARDS + 1), None);
+        let regress: Vec<u32> = archives(&REGRESS_ARCHIVES[1]);
+        let mut seen = std::collections::HashSet::new();
+        for n in 1..=WIDE_SHARDS {
+            for a in archives(&wide_source(n).unwrap()) {
+                assert!(seen.insert(a), "archive {a} in two shards");
+                assert!(!regress.contains(&a), "archive {a} is regress");
+            }
+        }
+        assert_eq!(seen.len() + regress.len(), 7933);
+        // A shard past the set's end would have no archives; the last one has some.
+        assert!(u32::from(WIDE_SHARDS) * WIDE_ARCHIVES_PER_SHARD >= 7933);
+        assert!(u32::from(WIDE_SHARDS - 1) * WIDE_ARCHIVES_PER_SHARD < 7933);
+    }
+
+    /// Modulus 1 takes every member named the set's way, and only those.
+    #[test]
+    fn wide_takes_every_safedocs_pdf() {
+        let s = wide_source(3).unwrap();
+        for name in "0000001.pdf 0000013.PDF 1234567.pdf".split(' ') {
+            assert!(s.takes(name), "{name}");
+        }
+        for name in "000001.pdf 00000001.pdf 0000001.txt 000/000001.pdf a000001.pdf".split(' ') {
+            assert!(!s.takes(name), "{name}");
+        }
+    }
+}

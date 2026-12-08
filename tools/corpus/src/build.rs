@@ -110,6 +110,18 @@ impl Group {
 /// Merges per-source rows in priority order, keeping the first occurrence of each blob,
 /// and returns the manifest (rows sorted by blob id).
 pub fn merge(tier: &str, groups: &[Group]) -> Result<Manifest, Error> {
+    merge_after(tier, &[], groups)
+}
+
+/// [`merge`], leaving out every blob id of the `prior` manifests (each named by its path
+/// relative to the repository root): a `wide` shard after `regress` and the earlier shards
+/// (ADR 0023 item 7). Each prior manifest gets the header line
+/// `excludes <path> rows=<its rows>`, after the first two lines.
+pub fn merge_after(
+    tier: &str,
+    prior: &[(&str, &Manifest)],
+    groups: &[Group],
+) -> Result<Manifest, Error> {
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     let mut comments = vec![
@@ -117,6 +129,10 @@ pub fn merge(tier: &str, groups: &[Group]) -> Result<Manifest, Error> {
         "Spec: specs/tooling/corpus.md. Files are fetched, never committed (CONSTITUTION 18)."
             .to_string(),
     ];
+    for (rel, m) in prior {
+        seen.extend(m.entries.iter().map(|e| e.blob.clone()));
+        comments.push(format!("excludes {rel} rows={}", m.entries.len()));
+    }
     for g in groups {
         let mut taken = 0usize;
         for r in &g.rows {

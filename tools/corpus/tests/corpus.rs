@@ -265,7 +265,7 @@ fn a_fifo_in_the_cache_is_replaced_not_read() {
 /// canonical: the read refuses a checkout reached through a link.
 #[test]
 fn manifest_load_refuses_non_regular_files() {
-    let rel = Tier::Regress.manifest_rel();
+    let rel = &Tier::Regress.manifest_rel();
     let make = |name: &str| {
         let root = scratch(name).canonicalize().unwrap();
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
@@ -299,7 +299,7 @@ fn manifest_load_refuses_non_regular_files() {
 /// refused before parsing.
 #[test]
 fn manifest_size_cap() {
-    let rel = Tier::Regress.manifest_rel();
+    let rel = &Tier::Regress.manifest_rel();
     let root = scratch("manifest-cap").canonicalize().unwrap();
     std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
     let cap = usize::try_from(manifest::MAX_MANIFEST_BYTES).unwrap();

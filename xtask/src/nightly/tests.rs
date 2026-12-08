@@ -1116,7 +1116,7 @@ mod driver;
 fn corpus_step_refuses_a_linked_manifest() {
     use std::os::unix::fs::symlink;
     let base = scratch("corpus-links").canonicalize().unwrap();
-    let rel = Tier::Regress.manifest_rel();
+    let rel = &Tier::Regress.manifest_rel();
     let make = |name: &str, bytes: &str| {
         let root = base.join(name);
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();

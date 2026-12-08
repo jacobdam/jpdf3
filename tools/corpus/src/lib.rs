@@ -71,29 +71,54 @@ impl std::error::Error for Error {
 pub enum Tier {
     Smoke,
     Regress,
+    /// Shard `wide-NNNN` (ADR 0023 item 7), `1..=`[`sources::WIDE_SHARDS`].
+    Wide(u16),
 }
 
 impl Tier {
+    /// The tier named `name`: `smoke`, `regress`, or `wide-` and exactly four ASCII digits
+    /// naming a shard from 1 to [`sources::WIDE_SHARDS`]. A name is never a path.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "smoke" => Some(Self::Smoke),
             "regress" => Some(Self::Regress),
-            _ => None,
+            _ => {
+                let digits = name.strip_prefix("wide-")?;
+                if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let n: u16 = digits.parse().ok()?;
+                (1..=sources::WIDE_SHARDS)
+                    .contains(&n)
+                    .then_some(Self::Wide(n))
+            }
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Smoke => "smoke",
-            Self::Regress => "regress",
+            Self::Smoke => "smoke".into(),
+            Self::Regress => "regress".into(),
+            Self::Wide(n) => format!("wide-{n:04}"),
         }
     }
 
     /// The manifest path relative to the repository root.
-    pub fn manifest_rel(self) -> &'static str {
+    pub fn manifest_rel(self) -> String {
         match self {
-            Self::Smoke => "ops/judge/corpus/smoke.tsv",
-            Self::Regress => "tools/corpus/manifests/regress.tsv",
+            Self::Smoke => "ops/judge/corpus/smoke.tsv".into(),
+            Self::Regress => "tools/corpus/manifests/regress.tsv".into(),
+            Self::Wide(n) => format!("{WIDE_DIR_REL}/{n:04}.tsv"),
+        }
+    }
+
+    /// The archive pins `build` checks and `--repin` writes, relative to the repository root
+    /// (none for `smoke`, which this tool never builds).
+    pub fn pins_rel(self) -> Option<String> {
+        match self {
+            Self::Smoke => None,
+            Self::Regress => Some(archive::PINS_REL.into()),
+            Self::Wide(n) => Some(format!("{WIDE_DIR_REL}/{n:04}-pins.tsv")),
         }
     }
 
@@ -103,13 +128,16 @@ impl Tier {
     pub fn load(self, root: &Path) -> Result<manifest::Manifest, Error> {
         let input = jpdf_fsio::read_repo_input(
             root,
-            Path::new(self.manifest_rel()),
+            Path::new(&self.manifest_rel()),
             manifest::MAX_MANIFEST_BYTES,
         )
         .map_err(Error::Repo)?;
         manifest::load(&input)
     }
 }
+
+/// The directory of the `wide` shards' manifests and pins, relative to the repository root.
+pub const WIDE_DIR_REL: &str = "tools/corpus/manifests/wide";
 
 /// The checkout this tool was built from (item 8): this crate's directory with its last two
 /// components removed lexically, so a link at `tools/corpus` can't move it (ADR 0044 clause 1).
@@ -232,6 +260,37 @@ mod tests {
         for t in [Tier::Smoke, Tier::Regress] {
             let path = repo_root().join(t.manifest_rel());
             assert!(path.is_file(), "{}", path.display());
+        }
+    }
+
+    /// ADR 0023 item 7: `wide-` and four digits from 0001 to the last shard, nothing else; the
+    /// name maps to the shard's paths under `tools/corpus/manifests/wide/` only.
+    #[test]
+    fn wide_shard_names() {
+        let last = format!("wide-{:04}", sources::WIDE_SHARDS);
+        assert_eq!(Tier::parse("wide-0001"), Some(Tier::Wide(1)));
+        assert_eq!(Tier::parse("wide-0042"), Some(Tier::Wide(42)));
+        assert_eq!(Tier::parse(&last), Some(Tier::Wide(sources::WIDE_SHARDS)));
+        let past = format!("wide-{:04}", sources::WIDE_SHARDS + 1);
+        for bad in "wide-0000 wide-1 wide-001 wide-00001 Wide-0001 wide_0001 wide-+001 \
+                    wide-00a1 wide-0001/ wide-9999 wide- -0001 wide-0001.tsv wide-\u{0661}001"
+            .split(' ')
+            .filter(|s| !s.is_empty())
+            .chain([past.as_str(), "wide-0001 ", " wide-0001", "wide--001"])
+        {
+            assert_eq!(Tier::parse(bad), None, "{bad:?}");
+        }
+        let t = Tier::Wide(7);
+        assert_eq!(t.name(), "wide-0007");
+        assert_eq!(t.manifest_rel(), "tools/corpus/manifests/wide/0007.tsv");
+        assert_eq!(
+            t.pins_rel().as_deref(),
+            Some("tools/corpus/manifests/wide/0007-pins.tsv")
+        );
+        assert_eq!(Tier::Regress.pins_rel().as_deref(), Some(archive::PINS_REL));
+        assert_eq!(Tier::Smoke.pins_rel(), None);
+        for t in [Tier::Smoke, Tier::Regress, Tier::Wide(1), Tier::Wide(99)] {
+            assert_eq!(Tier::parse(&t.name()), Some(t));
         }
     }
 
