@@ -963,13 +963,46 @@ fn without_mergeable(p: &Value) -> Value {
     }
 }
 
-/// The numbers of the PRs in `holds.json` whose newest owner command is a `/hold` (#295). A
-/// command is what `.github/workflows/owner-commands.yml` acts on: an owner-account comment
-/// whose body starts with `/hold` or `/release` and doesn't contain the tag, both ignoring case
-/// (Actions' `startsWith` and `contains` do; ASCII case here, R1.1). The workflow then holds when
-/// the body starts with `/hold` exactly and releases otherwise, so `/Hold` is a release. Newest is
-/// the largest `createdAt` (GitHub's `YYYY-MM-DDTHH:MM:SSZ`, so text order is time order); on a
-/// tie, the later in the list.
+/// An owner command on a PR (#630): `/hold` and `/release` (the owner-commands workflow's),
+/// and `/approve` (#372).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Command {
+    Hold,
+    Release,
+    Approve,
+}
+
+/// The one command reader (#630, audit 0007 AS.1): the command a comment is, if any. A command is
+/// an owner-account comment without the tag (ASCII case; Actions' `contains` ignores case) whose
+/// first word is `/hold`, `/release` or `/approve` in any ASCII case, exactly: the word ends at
+/// ASCII whitespace or the end of the body, so `/Hold` is a hold and `/holdx`, `/hold,`,
+/// `/release-notes` and `/approved` are no command, never a release. The body's first character
+/// is the word's (` /hold` is no command, as for Actions' `startsWith`).
+/// ops/proposals/owner-command-word.md makes `.github/workflows/owner-commands.yml` read the same.
+fn owner_command(login: Option<&str>, body: &str) -> Option<Command> {
+    if login != Some(OWNER)
+        || body
+            .to_ascii_lowercase()
+            .contains(&TAG.to_ascii_lowercase())
+    {
+        return None;
+    }
+    let word = body
+        .split(|c: char| c.is_ascii_whitespace())
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match word.as_str() {
+        "/hold" => Some(Command::Hold),
+        "/release" => Some(Command::Release),
+        APPROVE => Some(Command::Approve),
+        _ => None,
+    }
+}
+
+/// The numbers of the PRs in `holds.json` whose newest `/hold` or `/release` (`owner_command`) is
+/// a `/hold` (#295). Newest is the largest `createdAt` (GitHub's `YYYY-MM-DDTHH:MM:SSZ`, so text
+/// order is time order); on a tie, the later in the list.
 fn held_prs(text_: &str) -> Result<Vec<u64>, String> {
     Ok(newest_commands(text_)?
         .into_iter()
@@ -995,12 +1028,11 @@ fn newest_commands(text_: &str) -> Result<Vec<(u64, String, bool)>, String> {
                 Value::Null => None,
                 a => Some(text(a, "login", what)?),
             };
-            let lower = body.to_ascii_lowercase();
-            let command = lower.starts_with("/hold") || lower.starts_with("/release");
-            if login != Some(OWNER) || lower.contains(&TAG.to_ascii_lowercase()) || !command {
-                continue;
-            }
-            let hold = body.starts_with("/hold");
+            let hold = match owner_command(login, body) {
+                Some(Command::Hold) => true,
+                Some(Command::Release) => false,
+                Some(Command::Approve) | None => continue,
+            };
             let at = text(c, "createdAt", what)?;
             // A release's time starts the design window (#314), so it must compare as time.
             if !valid_floor(at) {
@@ -1022,20 +1054,8 @@ fn newest_commands(text_: &str) -> Result<Vec<(u64, String, bool)>, String> {
     Ok(out)
 }
 
-/// An owner `/approve` (#372): an owner-account comment without the tag (ASCII case, as the
-/// command rule above) whose body starts with `/approve` in any ASCII case, followed by the end
-/// or ASCII whitespace (so `/approved` is no approval).
-fn approve_command(login: Option<&str>, body: &str) -> bool {
-    let lower = body.to_ascii_lowercase();
-    login == Some(OWNER)
-        && !lower.contains(&TAG.to_ascii_lowercase())
-        && lower
-            .strip_prefix(APPROVE)
-            .is_some_and(|rest| rest.chars().next().is_none_or(|c| c.is_ascii_whitespace()))
-}
-
-/// For each PR in `holds.json` whose newest owner command, `/approve` (`approve_command`)
-/// counted with `/hold` and `/release` (`newest_commands`' rule), is an `/approve`: its
+/// For each PR in `holds.json` whose newest owner command (`owner_command`: `/approve`,
+/// `/hold` or `/release`) is an `/approve`: its
 /// `createdAt` and `url` (#372; an approval needs a string `url`, which step 1 matches). Newest is the largest `createdAt`; on a tie, the later in the list. A
 /// `/release` or `/hold` after it ends the approval; it never releases a hold (the hold rule
 /// ignores it).
@@ -1052,19 +1072,11 @@ fn approvals(text_: &str) -> Result<std::collections::BTreeMap<u64, (String, Str
                 Value::Null => None,
                 a => Some(text(a, "login", what)?),
             };
-            let lower = body.to_ascii_lowercase();
-            let approve = approve_command(login, body);
-            let url = if approve {
-                Some(text(c, "url", what)?)
-            } else {
-                None
+            let url = match owner_command(login, body) {
+                Some(Command::Approve) => Some(text(c, "url", what)?),
+                Some(Command::Hold | Command::Release) => None,
+                None => continue,
             };
-            let other = login == Some(OWNER)
-                && !lower.contains(&TAG.to_ascii_lowercase())
-                && (lower.starts_with("/hold") || lower.starts_with("/release"));
-            if !approve && !other {
-                continue;
-            }
             let at = text(c, "createdAt", what)?;
             if !valid_floor(at) {
                 return Err(format!(

@@ -1,0 +1,36 @@
+--- a/.github/workflows/owner-commands.yml
++++ b/.github/workflows/owner-commands.yml
+@@ -20,6 +20,8 @@
+ 
+ jobs:
+   command:
++    # startsWith ignores case and matches a prefix, so /HOLD, /holdx and /release-notes all start
++    # the job; its script decides which command, if any, the comment is (#630).
+     if: >-
+       github.event.issue.pull_request &&
+       github.event.comment.user.login == 'jacobdam' &&
+@@ -47,9 +49,23 @@
+             s=$(gh pr view "$PR" --json isDraft,autoMergeRequest --jq '"\(.isDraft) \(.autoMergeRequest != null)"') || return 0
+             read -r draft auto <<<"$s" || true
+           }
++          # #630 (audit 0007 AS.1): the command is the body's first word, in any ASCII case,
++          # exactly. The word ends at ASCII whitespace (space, tab, LF, FF, CR: Rust's
++          # is_ascii_whitespace, as owner_command in xtask/src/next_session.rs reads it) or at the
++          # end, so /Hold holds, and /holdx, /hold, and /release-notes are no command: the PR is
++          # left as it is, never released.
++          ws=$' \t\n\f\r'
++          word=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"${BODY%%[$ws]*}")
++          case "$word" in
++            /hold | /release) ;;
++            *)
++              gh pr comment "$PR" --body "🤖 jpdf-agent no command applied: the first word must be /hold or /release (any case), followed by a space, a line break or the end. This PR is unchanged."
++              exit 0
++              ;;
++          esac
+           err=""
+           readstate
+-          if [[ "$BODY" == /hold* ]]; then
++          if [[ "$word" == /hold ]]; then
+             if [[ "$auto" != false ]]; then
+               gh pr merge "$PR" --disable-auto || err="${err}disabling auto-merge failed. "
+             fi
