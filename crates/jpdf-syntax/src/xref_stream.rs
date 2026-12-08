@@ -90,9 +90,9 @@ pub(crate) fn read_body_and_entries(
 
 /// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
 /// appended to `entries`. A type 1 offset at or past the end of the file stays in use, as in a
-/// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index` subsection's count
-/// is added to `total_entries` against `max_xref_entries` once its records are found in the
-/// data, before they are read.
+/// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index`
+/// subsection's count is added to `total_entries` against `max_xref_entries` once its records
+/// are found in the data, before they are read.
 pub(crate) fn read_entries(
     raw: &[u8],
     dict: &Dict,

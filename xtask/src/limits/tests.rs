@@ -375,9 +375,9 @@ fn results_json_has_the_spec_shape() {
 }
 
 /// End to end through the memory wrapper (on macOS, `/usr/bin/time -l`) with a fake `jpdf-cli`
-/// that checks the variables the harness sets, writes a report line and refuses every file as
-/// overlapping (or, under `JPDF_MEM_CAP_MIB=129`, as over the memory limit, after Perl holds
-/// 64 MB), against a baseline under a scratch root: `nested-strings` is within its baseline,
+/// that checks the variables the harness sets, writes a report line and refuses every file
+/// with `nested-strings`' message (or, under `JPDF_MEM_CAP_MIB=129`, as over the memory limit,
+/// after Perl holds 64 MB), against a baseline under a scratch root: `nested-strings` is within its baseline,
 /// `shared-body` is missing from the platform's entry, `memory-cap` passes its baseline, and
 /// the rest fail their verdicts; on macOS `memory-cap`'s footprint then fails a baseline of 1.
 #[cfg(unix)]
@@ -396,7 +396,7 @@ fn run_with_a_fake_cli_writes_the_results() {
            exec perl -e '$x = \"a\" x 64000000; exit 2'\n\
          fi\n\
          [ \"${JPDF_MEM_CAP_MIB-unset}\" = unset ] || exit 9\n\
-         echo 'jpdf-cli: malformed PDF: indirect objects overlap at byte 1' >&2\n\
+         echo 'jpdf-cli: malformed PDF: page tree kid is not a dictionary' >&2\n\
          echo 'jpdf-cli: memory: peak 5 bytes, cap 1610612736 bytes, VmPeak 4 kB' >&2\n\
          exit 2\n",
     )

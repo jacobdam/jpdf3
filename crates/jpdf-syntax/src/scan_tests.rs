@@ -6,7 +6,9 @@
 use crate::lexer::LexBudget;
 use crate::scan::scan;
 use crate::xref::chain_charges;
-use crate::{Limits, Object, RebuildCause, SyntaxError, Tolerance, Tolerances, XrefDocument};
+use crate::{
+    Limits, ObjRef, Object, RebuildCause, SyntaxError, Tolerance, Tolerances, XrefDocument,
+};
 
 /// What a scan answers, compared whole: the kept definitions as `(number, offset, generation)`,
 /// the root `(number, generation)` and the tolerances; `None` when no root was found.
@@ -495,4 +497,118 @@ fn the_rebuild_keeps_the_chain_reads_charges() {
         parse(&objects(least - 1)),
         Err(SyntaxError::LimitExceeded("objects per document"))
     );
+}
+
+/// [`ROOT`] with a table listing objects 1 to 3, object 1's entry at object 2's header when
+/// `missed` (so it doesn't hold its object), and `/Root 1 0 R`.
+fn root_listed(missed: bool) -> Vec<u8> {
+    let at = |n: &[u8]| ROOT.windows(n.len()).position(|w| w == n).unwrap_or(0);
+    let (one, two, three) = (at(b"1 0 obj"), at(b"2 0 obj"), at(b"3 0 obj"));
+    let one = if missed { two } else { one };
+    let mut data = ROOT.to_vec();
+    let table = data.len();
+    data.extend(b"xref\n0 4\n0000000000 65535 f\r\n");
+    for o in [one, two, three] {
+        data.extend(format!("{o:010} 00000 n\r\n").as_bytes());
+    }
+    data.extend(
+        format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+    );
+    data
+}
+
+const CATALOG_REF: ObjRef = ObjRef {
+    num: 1,
+    generation: 0,
+};
+
+/// The used-entry rebuild (specs/core/rebuild.md item 1, Limits) draws on what the chain read
+/// and the reads before it spent: at exactly those bytes plus the scan's it answers the rebuilt
+/// view, one less is the limit; and the same for the objects built before it plus the least
+/// the scan needs.
+#[test]
+fn the_used_entry_rebuild_keeps_what_was_spent() {
+    let data = root_listed(true);
+    let run = |limits: &Limits| {
+        let doc = XrefDocument::parse(&data, limits)?;
+        let missed = doc.resolve(CATALOG_REF).map(|_| ());
+        assert_eq!(
+            missed,
+            Err(SyntaxError::Malformed {
+                what: "object header does not match xref",
+                offset: ROOT.windows(7).position(|w| w == b"2 0 obj").unwrap_or(0),
+            })
+        );
+        let spent = (doc.read_state().0, doc.objects_built());
+        let rebuilt = doc.rebuild_used_entry()?;
+        Ok::<_, SyntaxError>((spent, rebuilt.recovery().rebuild()))
+    };
+    let ((bytes, objects), cause) = run(&Limits::default()).expect("rebuilds");
+    assert_eq!(cause, Some(RebuildCause::UsedEntry));
+    assert!(bytes > 0 && objects > 0, "{bytes} {objects}");
+    let scan_bytes = charged(&data);
+    let slack = |slack| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: slack,
+        ..Limits::default()
+    };
+    let rebuilt = |r: Result<_, _>| r.map(|(_, cause)| cause);
+    assert_eq!(
+        rebuilt(run(&slack(bytes + scan_bytes))),
+        Ok(Some(RebuildCause::UsedEntry))
+    );
+    assert_eq!(
+        rebuilt(run(&slack(bytes + scan_bytes - 1))),
+        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+    );
+    let max_objects = |n| Limits {
+        max_objects_per_document: n,
+        ..Limits::default()
+    };
+    let least = least_objects(&data) + objects;
+    assert_eq!(
+        rebuilt(run(&max_objects(least))),
+        Ok(Some(RebuildCause::UsedEntry))
+    );
+    assert_eq!(
+        rebuilt(run(&max_objects(least - 1))),
+        Err(SyntaxError::LimitExceeded("objects per document"))
+    );
+}
+
+/// The used-entry rebuild runs only on a view that missed an entry and wasn't rebuilt: one with
+/// no miss, or a rebuilt one (whose miss is never kept as a trigger), is returned as it is;
+/// and a report read's miss is never kept, while an earlier miss stays.
+#[test]
+fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
+    let limits = Limits::default();
+    let intact = root_listed(false);
+    let doc = XrefDocument::parse(&intact, &limits).expect("parses");
+    assert!(doc.resolve(CATALOG_REF).is_ok());
+    assert!(!doc.missed_entry());
+    let same = doc.rebuild_used_entry().expect("as it is");
+    assert_eq!(same.recovery().rebuild(), None);
+    // A chain read that fails: the rebuilt view never misses, even where a read fails.
+    let mut cut = ROOT.to_vec();
+    cut.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+    let doc = XrefDocument::parse(&cut, &limits).expect("rebuilds");
+    let absent = ObjRef {
+        num: 9,
+        generation: 0,
+    };
+    assert_eq!(*doc.resolve(absent).expect("null"), Object::Null);
+    assert!(!doc.missed_entry());
+    let same = doc.rebuild_used_entry().expect("as it is");
+    assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
+    // A report read's miss is not kept; after a used read's miss, a report read keeps it.
+    let missed = root_listed(true);
+    let doc = XrefDocument::parse(&missed, &limits).expect("parses");
+    assert!(doc.resolve_for_report(CATALOG_REF).is_err());
+    assert!(!doc.missed_entry());
+    assert!(doc.resolve(CATALOG_REF).is_err());
+    assert!(doc.missed_entry());
+    assert!(doc.resolve_for_report(CATALOG_REF).is_err());
+    assert!(doc.missed_entry());
+    let rebuilt = doc.rebuild_used_entry().expect("rebuilds");
+    assert_eq!(rebuilt.recovery().rebuild(), Some(RebuildCause::UsedEntry));
 }

@@ -1,4 +1,5 @@
-//! The rebuild started by the chain read (ADR 0021 points 2 to 4). Spec: specs/core/rebuild.md.
+//! The rebuild started by the chain read and by an entry the open uses (ADR 0021 points 2 to 4).
+//! Spec: specs/core/rebuild.md.
 //!
 //! Each fixture's page count is what qpdf 12.4.2 (`qpdf --show-npages`), mutool 1.28.6
 //! (`mutool info`, Pages) and pdfinfo 26.11.0 (poppler, Pages) give for it, run on 2026-12-07
@@ -828,4 +829,170 @@ fn the_report_holds_what_the_view_reads() {
             )
         ))
     );
+}
+
+/// `text` with a classic table listing objects 1 to `n` at `offsets(text, n)`, each changed by
+/// `moved` (object, new offset) first, and `/Size n+1 /Root 1 0 R`.
+fn listed(text: &str, n: u32, moved: &[(usize, usize)]) -> String {
+    let mut at = offsets(text, n);
+    for (k, o) in moved {
+        if let Some(slot) = at.get_mut(k.saturating_sub(1)) {
+            *slot = *o;
+        }
+    }
+    let trailer = format!("/Size {} /Root 1 0 R", n.saturating_add(1));
+    text.to_owned() + &xref(&at, &trailer, text.len())
+}
+
+/// An entry the walk uses that doesn't hold its object starts the rebuild (ADR 0021 point 2's
+/// second trigger, rows 3 and 5; specs/core/rebuild.md item 1), and the scan's view replaces
+/// the whole table: a later definition of the page tree (kid 4 only) that no section lists is
+/// read only then (row 7). Page 3, which the first walk read, has a `#zz` name escape: that
+/// walk's `NameEscape` is dropped with its view. Cases: page 4's entry at page 3's header
+/// (row 3), at the end of the file and past `u32` (row 5), inside page 3's dictionary (an
+/// object read before: `indirect objects overlap`), and the catalog's entry at the page tree's
+/// header. The engines read the intact file as 2 pages, and differ on the damaged ones, since
+/// the two page trees give each one a different reading: qpdf 12.4.2 reads 2 (it rebuilds at
+/// the bad entry but keeps the page tree it read before, a merge ADR 0021 point 2 rules out)
+/// except for the catalog's entry, 1 (nothing was read before); mutool 1.28.6 reads 1 at the
+/// end and past `u32`, which it repairs at open, and 2 at a header or inside page 3, which it
+/// doesn't check; pdfinfo 26.11.0 reads 2 except for the catalog's entry, 1. With no later
+/// definition (`used-past-end-found`, `used-at-bad-token`), all three read 2.
+#[test]
+fn a_used_entry_that_holds_no_object_starts_the_rebuild() {
+    let objects = (HEADER.to_owned() + &body(2)).replacen(
+        "/Type /Page /Parent",
+        "/A#zz 1 /Type /Page /Parent",
+        1,
+    ) + &pages(2, &[4]);
+    let at = offsets(&objects, 4);
+    let (tree, three) = (at[1], at[2]);
+    assert_eq!(
+        open("used-intact", &listed(&objects, 4, &[])),
+        Ok((
+            2,
+            Recovery::with_tolerances(Tolerances::of(&[Tolerance::NameEscape]))
+        ))
+    );
+    let end = listed(&objects, 4, &[]).len();
+    for (name, moved) in [
+        ("used-at-other-header", (4, three)),
+        ("used-at-end", (4, end)),
+        ("used-past-u32", (4, 9_999_999_999)),
+        ("used-inside-object", (4, three.saturating_add(12))),
+        ("used-catalog-at-tree", (1, tree)),
+    ] {
+        assert_eq!(
+            open(name, &listed(&objects, 4, &[moved])),
+            rebuilt(1, RebuildCause::UsedEntry),
+            "{name}"
+        );
+    }
+    // Row 5 without a later definition: the scan finds the page where it is. And page 4's
+    // entry at a `)` between objects, a header that fails to lex.
+    let plain = HEADER.to_owned() + &body(2);
+    let end = listed(&plain, 4, &[]).len();
+    assert_eq!(
+        open("used-past-end-found", &listed(&plain, 4, &[(4, end)])),
+        rebuilt(2, RebuildCause::UsedEntry)
+    );
+    let junk = plain.clone() + ")\n";
+    assert_eq!(
+        open("used-at-bad-token", &listed(&junk, 4, &[(4, plain.len())])),
+        rebuilt(2, RebuildCause::UsedEntry)
+    );
+}
+
+/// An entry nothing resolves is never checked, so a bad one changes nothing, and #78's
+/// `OffsetPastEnd` is gone (ADR 0021 rows 4 and 10): object 5, unused, at the end of the file
+/// or at the catalog's header, with and without a later definition of the page tree that no
+/// section lists. qpdf 12.4.2 and pdfinfo 26.11.0 read all four as 2 pages; mutool 1.28.6
+/// repairs the two with the entry at the end, reading 2 and, with the later definition, 1
+/// (row 10), and reads the two at the catalog's header as 2.
+#[test]
+fn an_unused_bad_entry_changes_nothing() {
+    let plain = HEADER.to_owned() + &body(2) + &obj(5, "<< >>");
+    let later = plain.clone() + &pages(2, &[3]);
+    for (name, text) in [("unused", &plain), ("unused-later", &later)] {
+        let end = listed(text, 5, &[]).len();
+        let catalog = offsets(text, 1)[0];
+        for (case, moved) in [("at-end", end), ("at-catalog", catalog)] {
+            assert_eq!(
+                open(&format!("{name}-{case}"), &listed(text, 5, &[(5, moved)])),
+                Ok((2, Recovery::default())),
+                "{name} {case}"
+            );
+        }
+    }
+}
+
+/// Page 3's `/Type` is object 6, a stream (so page 3 is read as untyped, `UntypedPage`), whose
+/// `/Length` is object 5, whose entry holds no object (at page 4's header): the stream's length
+/// is recovered by #571's search, so the walk reads on, and the rebuild
+/// starts once it ends `Ok` or `Malformed` (a kid that is not a dictionary, a kid whose value
+/// fails to parse after its header). A limit or an unsupported feature is final (ADR 0021
+/// point 3): with page 4 a nested page tree, `Unsupported("nested page trees")`, where the
+/// rebuilt view, whose later page tree lists page 3 alone, would open. With object 5's entry
+/// right, each opens or fails without a rebuild. qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0
+/// read all eight files as 2 pages: none of them resolves page 3's `/Type`, so none meets the
+/// bad entry, and none rejects a nested page tree.
+#[test]
+fn the_walk_ends_before_the_rebuild() {
+    let file = |four: &str, broken: bool| {
+        let text = HEADER.to_owned()
+            + &obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            + &pages(2, &[3, 4])
+            + &obj(3, "<< /Type 6 0 R /Parent 2 0 R >>")
+            + &obj(4, four)
+            + &obj(5, "2")
+            + &obj(6, "<< /Length 5 0 R >>\nstream\nxx\nendstream")
+            + &pages(2, &[3]);
+        let four_at = offsets(&text, 4)[3];
+        let moved: &[(usize, usize)] = if broken { &[(5, four_at)] } else { &[] };
+        listed(&text, 6, moved)
+    };
+    let untyped = Tolerances::of(&[Tolerance::UntypedPage]);
+    let rebuilt_one = Ok((1, Recovery::new(Some(RebuildCause::UsedEntry), untyped)));
+    let page = "<< /Type /Page /Parent 2 0 R >>";
+    let nested = "<< /Type /Pages /Kids [] /Count 0 >>";
+    let bad_value = "<< /Type /Page ) >>";
+    for (name, four, intact, damaged) in [
+        (
+            "walk-ok",
+            page,
+            Ok((2, Recovery::with_tolerances(untyped))),
+            rebuilt_one.clone(),
+        ),
+        (
+            "walk-not-dict",
+            "7",
+            Err(EngineError::Malformed {
+                what: "page tree kid is not a dictionary",
+                offset: None,
+            }),
+            rebuilt_one.clone(),
+        ),
+        (
+            "walk-bad-value",
+            bad_value,
+            malformed(
+                "unexpected delimiter",
+                file(bad_value, false).find(") >>").unwrap_or(0),
+            ),
+            rebuilt_one.clone(),
+        ),
+        (
+            "walk-unsupported",
+            nested,
+            Err(EngineError::Unsupported("nested page trees")),
+            Err(EngineError::Unsupported("nested page trees")),
+        ),
+    ] {
+        assert_eq!(
+            open(&format!("{name}-intact"), &file(four, false)),
+            intact,
+            "{name}"
+        );
+        assert_eq!(open(name, &file(four, true)), damaged, "{name}");
+    }
 }

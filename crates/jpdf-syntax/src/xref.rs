@@ -709,6 +709,12 @@ impl<'a> XrefDocument<'a> {
             .map(|t| t.retained_cost())
     }
 
+    /// Objects built so far, against `max_objects_per_document` (tests).
+    #[cfg(test)]
+    pub(crate) fn objects_built(&self) -> usize {
+        self.budget.objects()
+    }
+
     /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
     /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]

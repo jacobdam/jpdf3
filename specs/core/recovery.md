@@ -6,8 +6,9 @@ table), §7.5.5 (trailer), §7.5.6 (incremental updates), §7.5.8.4 (hybrid file
 (Table 21), §7.7.2 (catalog), §7.7.3 (page tree)
 Journeys: none (no UI yet; ADR 0021 Requirements on future callers 5 leaves how the apps show a
 repaired document to the first save flow)
-Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read is
-implemented (#1032, specs/core/rebuild.md), the one started by a used entry is #999
+Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
+(#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
+#999 removed `OffsetPastEnd` (ADR 0021 point 7)
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
@@ -88,7 +89,6 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
 | `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr`, `entry-last-bare-lf` (only the last entry) → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
 | `OffsetBeforeToken` (syntax) | A `startxref`, `/Prev` or in-use entry offset at white space or a `%` before the `xref` keyword or the `N G obj` header it leads to (a stream section's header excepted: refused until #1027 measures it, specs/core/xref.md), which the reader skips as it skips white space between tokens. | `startxref-offset-at-eol` → 2 (qpdf warns "extraneous whitespace seen before xref"), 2, 2; `object-offset-at-eol` → 2, 2, 2 | `intact` |
-| `OffsetPastEnd` (syntax) | An in-use entry whose offset is at or past the end of the file (or past `u32`) is read as free, so a reference to it is null (#78; #577 removes this tolerance). Set when such an entry is the newest for its number. | `past-end-unused` (object 5, unused) → 2 (qpdf warns), 2 (mutool repairs), 2 | `past-end-replaced` (an update's entry replaces it) |
 | `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: the newest has none, or its first one is not usable, and a later entry of that trailer or an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first` |
 | `SizeMissing` (syntax) | No trailer of the chain has an integer `/Size` (Table 15: required); nothing reads `/Size`. | `no-size`, `size-not-integer` → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `intact` |
 | `SizeTooSmall` (syntax) | An in-use or compressed (type 2, #575) entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
@@ -137,9 +137,8 @@ bytes from the keyword to the end, inside the 64 KiB window `find_startxref` sea
 search is not charged to the lexing budget, as before); `entry_is_record` at most 21 bytes
 around each entry (the 18 before its keyword's end, the 2 after, and for a subsection's first
 entry the byte before those 18), not charged either: constant work per entry, so at most
-21 × `max_xref_entries` bytes per document. The past-end and
-`/Size` checks are one pass each over the deduplicated entries (at most `max_xref_entries`),
-after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
+21 × `max_xref_entries` bytes per document. The `/Size` check is one pass over the
+deduplicated entries (at most `max_xref_entries`), after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
 budget, objects per document, retained bytes, `jpdf-mem`).
 
 ## Security

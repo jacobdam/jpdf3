@@ -765,3 +765,30 @@ fn a_selected_encrypt_is_never_rebuilt_away() {
     );
     assert_eq!(opened(&plain), Ok(()));
 }
+
+/// An encrypted view that missed an entry is never rebuilt (specs/core/rebuild.md item 1): the
+/// scan's view would drop its `/Encrypt`, so `rebuild_used_entry` refuses it.
+#[test]
+fn an_encrypted_view_is_never_rebuilt_for_a_used_entry() {
+    let (mut data, _) = one(&format!("{ID} /Encrypt 4 0 R"));
+    let at = data
+        .windows(7)
+        .position(|w| w == b"3 0 obj")
+        .expect("object 3");
+    data[at] = b'9';
+    let handler = Stars {
+        exempt: Vec::new(),
+        seen: Arc::new(Mutex::new(Vec::new())),
+        fail: false,
+    };
+    let doc = encrypted(&data).attach(Box::new(handler));
+    assert_eq!(
+        doc.resolve(obj(3)).map(|_| ()),
+        Err(malformed("object header does not match xref", at))
+    );
+    assert!(doc.missed_entry());
+    assert_eq!(
+        doc.rebuild_used_entry().map(|_| ()),
+        Err(SyntaxError::Unsupported("encrypted documents"))
+    );
+}

@@ -5,9 +5,9 @@ ISO 32000-2 clauses: §7.2.4 (comments), §7.3.10 (indirect objects), §7.3.8 (s
 §7.5.4 to §7.5.6 (cross-reference table, trailer, incremental updates), §7.5.8.2
 (cross-reference stream dictionary)
 Journeys: none (no UI; ADR 0021 Requirements on future callers 5)
-Status: implemented for the chain read's trigger: the scan (items 2 to 5; #1031, ADR 0040 task
-2), the trigger (item 1) and the view (item 6; #1032, ADR 0040 task 3). The used-entry trigger,
-entries counted as read and `/Prev 0` are #999
+Status: implemented: the scan (items 2 to 5; #1031, ADR 0040 task 2), the chain read's trigger
+(item 1) and the view (item 6; #1032, ADR 0040 task 3), the used-entry trigger (item 1, #999).
+Entries counted as read and `/Prev 0` are #1141
 
 Decided in ADR 0021 (points 2 to 5) and ADR 0040 (where the scan resumes after a failed value);
 P11 is the principle reviewers check. The report it sets is specs/core/recovery.md.
@@ -35,8 +35,32 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    nothing (point 3). So is a `Malformed` older section after `open` has selected an
    `/Encrypt` value (`parse` refuses at that value): it is `Unsupported("encrypted
    documents")`, never rebuilt, so the selected value is never dropped (test
-   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`). `RebuildCause::UsedEntry` is
-   set by no reader yet (#999).
+   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`).
+
+   **The used entry** (ADR 0021 point 2's second trigger; #999). A read of an object's header
+   on the file's own cross-reference (a resolve, and the reads it makes on the way, such as an
+   indirect `/Length`) that finds the in-use entry not holding its object keeps that read's
+   `Malformed` error as the view's missed entry
+   (`XrefDocument::missed_entry`). An entry doesn't hold its object when its offset is inside
+   an object read before (`indirect objects overlap`: by §7.3.10 objects don't overlap, so the
+   bytes there aren't read), when the header there fails to lex, or when it isn't `N G obj`
+   with the entry's number and generation (`object header does not match xref`), an offset at
+   or past the end of the file included. Such an entry stays in use (past `u32`, kept as
+   `u32::MAX`), where #78 read it as free (`OffsetPastEnd`, removed; ADR 0021 point 7). A
+   limit met while reading the header is no miss. The report reads of specs/core/recovery.md
+   item 4 go through `XrefDocument::resolve_for_report`, which keeps no miss, so a report read
+   never switches the view, as that item says (test
+   `recovery::the_report_reads_never_fail_the_open`).
+
+   `jpdf_engine::Document::open` walks the view; when the walk ends `Ok` or `Malformed` with a
+   miss kept, it drops the view, calls `XrefDocument::rebuild_used_entry` (the scan, items 2
+   to 5, with `RebuildCause::UsedEntry`) and walks the rebuilt view. A walk that ends at a
+   limit or an unsupported feature is final (point 3). A rebuilt view never keeps a miss, so
+   the rebuild runs at most once, and nothing reads the view after `open` returns (point 5).
+   An entry nothing reads is never checked, so a bad one changes nothing (ADR 0021 rows 4 and
+   10). `rebuild_used_entry` returns a view with no miss, or a rebuilt one, as it is, and
+   refuses an encrypted one, `Unsupported("encrypted documents")`: the scan's view would drop
+   its `/Encrypt`.
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
@@ -129,7 +153,11 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    chain read and the scan's lexer noted are dropped with the chain's view, and only the scan's
    own `EncryptNullOverOlder` (item 5) and what later resolves note are kept (test
    `the_report_holds_what_the_view_reads`: a name escape in a trailer is dropped, one in the
-   catalog the walk resolves is noted). The engine and the
+   catalog the walk resolves is noted). After a used entry the view the first walk read is
+   dropped the same way, with its table, trailer, spans, cache, object streams and the
+   tolerances its reads noted, before the scan runs (test
+   `a_used_entry_that_holds_no_object_starts_the_rebuild`: page 3's `NameEscape`, which only
+   the first walk reads, is not in the report). The engine and the
    CLI read it as any document: `jpdf-cli info` prints its page count (exit 0).
 
 ## Persistence
@@ -143,9 +171,10 @@ None.
 No new error. The scan answers a view, `None` (no root), a limit, or
 `Unsupported("encrypted documents")`; a `Malformed` value or trailer is stepped over, never
 answered. So a file whose chain read is `Malformed` opens rebuilt (exit 0), or fails with the
-chain read's `Malformed` error when no root is found (exit 2, as before the rebuild), with a
-limit (exit 2), with the refusal (exit 3), or with what the page walk meets on the rebuilt view
-(a `Malformed` object, exit 2; an unsupported structure, exit 3).
+chain read's `Malformed` error when no root is found (exit 2, as before the rebuild; after a
+used entry, the missed entry's error, test `xref::tests::offset_at_end_of_file_stays_in_use`),
+with a limit (exit 2), with the refusal (exit 3), or with what the page walk meets on the
+rebuilt view (a `Malformed` object, exit 2; an unsupported structure, exit 3).
 
 ## Limits
 No new `Limits` field (ADR 0021 point 4). The tests named here are in
@@ -165,7 +194,12 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   chain read's charges and objects are kept (test `the_rebuild_keeps_the_chain_reads_charges`:
   `parse` answers the rebuilt view at exactly the chain read's bytes plus the scan's, and at
   the least object limit the scan needs plus the chain read's objects; one under either is the
-  limit).
+  limit). The used-entry rebuild keeps what the chain read and the reads before it spent too
+  (test `the_used_entry_rebuild_keeps_what_was_spent`, the same boundaries). The tests
+  `objects_nested_in_strings_are_rejected_as_overlapping` and
+  `overlapping_objects_sharing_one_body_are_rejected` (`crates/jpdf-engine/tests/open.rs`)
+  bound a whole open that rebuilds for an overlapping entry: it answers at 3 bytes lexed per
+  byte of the file and reaches the limit at 2.
 - **Work bound.** The scan charges at most 9 bytes per byte of the file: at most 8 from the
   sum of what each step below can charge a byte, and under 1 more from the stream length
   checks, which can land on bytes already at their other maximums (R3.3):
@@ -233,8 +267,9 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   place. One parsed object is alive at a time: each is dropped once its kind is read.
 
 ## Security
-- **What it can be made to do.** An attacker who damages the chain switches the view to the
-  scan's, which sees definitions no section lists (shadow attacks): that is why the cause is in
+- **What it can be made to do.** An attacker who damages the chain, or an entry the open uses,
+  switches the view to the scan's, which sees definitions no section lists (shadow attacks), as
+  in qpdf and mutool (ADR 0021 Consequences): that is why the cause is in
   `recovery()`, and why ADR 0021 Requirement 4 never reads a signed revision through it. The scan
   picks between definitions of one number only by file order; nothing else chooses.
 - **Where the search resumes** (ADR 0040). A failed value can't hide a trailer or a header from the
@@ -262,9 +297,11 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
 - **Arithmetic.** Positions use `saturating_*` and `checked_*`; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
   values is formed.
-- **What broken implementation still passes?** A scan that drops objects in a damaged region no
-  fixture has (the `wide` run, #583, shows it as a lower open rate); a shape that is quadratic and
-  that no test builds (it ends at the lexing budget, `LimitExceeded`); a resume point one byte
+- **What broken implementation still passes?** A miss on a header read that no fixture makes
+  during the walk (an object stream's own entry, read for a compressed kid); a scan that drops
+  objects in a damaged region no fixture has (the `wide` run, #583, shows it as a lower open
+  rate); a shape that is quadratic and that no test builds (it ends at the lexing budget,
+  `LimitExceeded`); a resume point one byte
   early (the byte before each point can't start `obj`, `trailer` or `%`: ADR 0040's equivalent
   mutants); a rule 1 point at `Malformed`'s offset instead of the keyword's first byte (it is
   before the white space and comments that precede the keyword, which the scan skips by its
@@ -306,7 +343,22 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   misses); each cause of item 1 (`each_chain_cause_starts_the_rebuild`,
   `a_broken_cross_reference_stream_starts_the_rebuild`, and `crates/jpdf-engine/tests/open.rs`);
   item 2, 4 and 5's fixtures (definitions, roots, encryption, limits, comments and names,
-  stream data).
+  stream data). The used entry (#999): `a_used_entry_that_holds_no_object_starts_the_rebuild`
+  (rows 3 and 5: an entry at another object's header, at the end of the file, past `u32`,
+  inside an object read before, at a token that fails to lex, and the catalog's; the scan's
+  later page tree replaces the table's, and the first walk's tolerance is dropped);
+  `an_unused_bad_entry_changes_nothing` (rows 4 and 10); `the_walk_ends_before_the_rebuild`
+  (a miss on an indirect `/Length` whose stream recovers, then a walk that ends `Ok`, at a kid
+  that is not a dictionary, at a value that fails to parse, each rebuilt, and at a nested page
+  tree, `Unsupported` and final; each near miss with the entry right). The engines differ on
+  the used-entry fixtures, each test's comment says where: qpdf keeps the objects it read
+  before it rebuilds, a merge point 2 rules out.
+- `crates/jpdf-syntax/src/scan_tests.rs` `the_used_entry_rebuild_keeps_what_was_spent` and
+  `the_used_entry_rebuild_runs_once_and_only_after_a_miss` (no miss, a rebuilt view, a report
+  read's miss before and after a used one); `xref::tests::offset_at_end_of_file_stays_in_use`;
+  `encrypted_tests::an_encrypted_view_is_never_rebuilt_for_a_used_entry`;
+  `crates/jpdf-engine/tests/open.rs` `xref_offset_past_end_of_file_starts_the_rebuild` and
+  `out_of_range_xref_offset_starts_the_rebuild`.
 - `crates/jpdf-syntax/src/scan_tests.rs` `the_rebuild_keeps_the_chain_reads_charges` (Limits).
   The chain read's own exit paths and budget checks are tested on the chain read alone
   (`xref::chain_only`), since a `Malformed` answer now starts the rebuild.

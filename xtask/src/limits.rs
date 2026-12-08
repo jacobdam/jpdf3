@@ -51,14 +51,16 @@ pub const HARD_CAP_MIB: u64 = 1536;
 pub const CASES: [Case; 11] = [
     Case {
         id: "nested-strings",
-        expect: Expect::Refused("malformed PDF: indirect objects overlap"),
+        // The overlap is a missed entry, so the rebuild runs, and its view has no later kid
+        // (#999; specs/core/rebuild.md item 1).
+        expect: Expect::Refused("malformed PDF: page tree kid is not a dictionary"),
         generate: nested_strings,
         cap_mib: None,
         macos_only: false,
     },
     Case {
         id: "shared-body",
-        expect: Expect::Refused("malformed PDF: indirect objects overlap"),
+        expect: Expect::Refused("malformed PDF: page tree kid is not a dictionary"),
         generate: shared_body,
         cap_mib: None,
         macos_only: false,

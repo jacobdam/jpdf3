@@ -124,9 +124,9 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   AC.5): qpdf counts both as one page, and no stricter inference (requiring `/Parent`, say)
   has a reference engine behind it.
 - **Offsets past the end of the file.** An in-use xref entry (`n`) whose offset is at or
-  beyond the file's length can't resolve, so it is read as free and a reference to it is the
-  null object (§7.3.10), the same as an offset beyond `u32`. An offset one byte inside the
-  file is in use and is checked against the object header there.
+  beyond the file's length, or beyond `u32`, stays in use (#999; until then it was read as
+  free). An entry the open uses that doesn't hold its object, there or anywhere, starts the
+  rebuild (specs/core/rebuild.md item 1); one nothing resolves changes nothing.
 - **`startxref` (or `/Prev`) not at `xref`.** An indirect object `N G obj << … /Type /XRef … >>`
   at that offset is a cross-reference stream (§7.5.8), read as specs/core/xref.md says (#575):
   one with a `/Filter` is `not implemented: filtered cross-reference streams` (exit 3) until
@@ -581,12 +581,15 @@ holds at most one uncached parsed object.
   and comment runs between integers, or inside `num gen R`, lex in one pass plus 8 bytes (#113).
 - `crates/jpdf-engine/tests/open.rs`: page counts for 0/1/3/50 pages, `/Prev` updates, `/Prev`
   loops, lenient `/Count`, deep nesting, overflow numbers, unsupported structures, file-size and
-  page limits, objects nested in strings and kids sharing one body (overlap rejection),
-  overlapping `/Prev` sections (rejected), per-document object budget, out-of-range xref offsets (read as free).
+  page limits, objects nested in strings and kids sharing one body (overlap
+  rejection, then the rebuild a missed entry starts, #999),
+  overlapping `/Prev` sections (rejected), per-document object budget, out-of-range xref offsets
+  (`out_of_range_xref_offset_starts_the_rebuild`, #999).
   The lenient reads of #78, each with its near miss: `update_trailer_without_root_uses_the_older_root`
   (no usable `/Root` anywhere stays malformed), `kid_without_type_is_inferred_from_its_shape` (a
-  wrong `/Type` name stays malformed), `xref_offset_past_end_of_file_reads_as_null` (offsets
-  `len`, `len + 1` and `u32::MAX` are null; `len - 1` is checked against its header),
+  wrong `/Type` name stays malformed), `xref_offset_past_end_of_file_starts_the_rebuild` (#999,
+  which removed #78's reading as free: offsets `len`, `len + 1`, `u32::MAX` and `len - 1` start
+  the rebuild, which finds the page),
   `startxref_at_a_non_xref_object_is_malformed` (an `/XRef` stream object stays unsupported),
   #555's page tree checks: `indirect_kids_array_is_resolved` (the issue's file, an empty and a
   duplicate array, a non-reference kid, four values that are not an array, one of them a
