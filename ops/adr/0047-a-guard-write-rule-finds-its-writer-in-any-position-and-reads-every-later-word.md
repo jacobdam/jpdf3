@@ -89,23 +89,31 @@ For every write rule:
    where a word stands; a write the tool's own code makes (`sed`'s `w` command and `s///w` flag,
    `perl` code) is interpreter code under clause 5.
 2. **Every later word is an operand.** Every word after a writer, to the end of the command, is
-   checked: an option word from each `=`, `/`, `~` and `.` in it on (so a value attached after a
-   cluster, `-ft<dir>`, is read). An operand reaches a target, by text alone, when its casefolded
-   text (a leading `~` or `$HOME` expanded, the `/System/Volumes/Data` prefix cut, a relative
-   one joined to the `cwd` and normalized) has the home's `.claude` directory as a path prefix
-   (the memory notes excepted, as on main), or has a `PROTECTED` entry as whole path components
-   (a file entry as its last components, a directory entry as consecutive ones), wherever the
-   repository root is. A write blocks when any operand reaches a target. No operand position (a
-   copy's last word), option test (a copy's link option) or per-tool syntax turns a block into a
-   pass, so a copy out of a protected file or out of `~/.claude` blocks, as `ln` of it does on
-   main.
+   checked; an option word is checked as each suffix of its text after its leading dashes (so a
+   value attached after a letter or a cluster, `-dops/judge`, `-ft<dir>`, `--x=<dir>`, is read; a
+   rule meets clause 4 by searching the word once for each target's text, not by checking each
+   suffix apart). An operand's text is read by text alone: casefolded; `~`, `~<the user's own
+   name>`, `$HOME`, `${HOME}`, `$PWD` and `${PWD}` expanded wherever they stand (any other `$` word
+   is a name built at run time, clause 5); the `/System/Volumes/Data` prefix cut; a relative one
+   joined to the `cwd`; then normalized. It reaches a target when it is, is an ancestor of, or lies
+   under the home's `.claude` directory (the memory notes under it excepted, as on main) or a
+   `PROTECTED` entry, matched as whole path components wherever the repository root is (a file entry
+   as the text's last components, a directory entry as consecutive ones, and an ancestor as text
+   whose last components are a leading part of an entry's, such as `ops`, `crates/jpdf-alloc` or
+   `.claude`), and when it is the root of any of the repository's worktrees (one `git worktree list`
+   per command) or an ancestor of one (so `rm -rf .` from a checkout's root, the home and `/` reach
+   a target). A write blocks when any operand reaches a target. No operand position (a copy's last
+   word), option test (a copy's link option) or per-tool syntax turns a block into a pass, so a copy
+   out of a protected file or out of `~/.claude` blocks, as `ln` of it does on main, and so does a
+   move or delete of a directory that holds one.
 3. **No directory model.** A relative operand is resolved against the event's `cwd` only when no
-   word of the command can change the directory: a closed list the rule names, at least ADR 0038
-   clause 2's (`cd`, `pushd`, `popd`, `eval`, `CDPATH` in any case and form, a shell's `-c`) and
-   the option words by which a tool runs in another directory (`-C`, `--directory`,
-   `--git-dir`, `--work-tree`, in any position). Otherwise every relative operand of a writer
-   blocks, whatever directory the change names, as a relative search root does under ADR 0038
-   clause 2.
+   word of the command can change the directory or the work tree: a closed list the rule names,
+   at least ADR 0038 clause 2's (`cd`, `pushd`, `popd`, `eval`, `CDPATH` in any case and form, a
+   shell's `-c`), the option words by which a tool runs in another directory, alone or with an
+   attached value (`-C`, `--directory`, `--chdir`, `-D` and `--chdir` of `sudo`, `--git-dir`,
+   `--work-tree`, `find`'s `-execdir`), and the assignments `GIT_DIR=` and `GIT_WORK_TREE=`, each
+   in any position. Otherwise every relative operand of a writer blocks, whatever directory the
+   change names, as a relative search root does under ADR 0038 clause 2.
 4. **Bounded and fail-closed.** ADR 0038 clause 3 holds unchanged: the rule's time is linear in
    the command's length, with a fixed number of file-system calls per command (no per-word walk
    or `realpath`: clause 2 compares text, so a symlink is clause 5's), a command above a fixed
@@ -147,19 +155,21 @@ carries out.
 ## Enforcement
 1. **Types:** none. The guard is a Python hook that reads untyped text; there is no API to
    narrow.
-2. **A gate:** the guard's self-test, run by an `ops/protected-tests/` entry (P5), gets write
-   cases built like ADR 0038's variant generator: for every case expected to block on a write
-   rule, the prefixed forms (each of `(`, `{`, `!`, `exec`, `nice`, `then`, `do`, `xargs`,
-   `timeout 5`, `command`, `builtin`, `env -i` before it, with a space and joined to the writer:
-   `(cp`, `{cp`, `true&cp`, `$(cp`, a backquoted `cp`; and each separator before and after it),
-   the writer's name in upper case and as an absolute path, and the target moved to each operand
-   position (a source, a `-t` value, an `=` value, a value attached after an option cluster);
-   each blocks. When ADR 0038's task 1 (#987) has put its generator on main, task 2 extends it;
-   else task 2 adds these forms as cases of its own. Plus one case per writer, in-place spelling
-   and directory-changing word on the closed lists (each directory word before a relative write
-   that blocks), a timing unit at the length cap, a case at the cap and one past it, one case per
-   exception the hook can raise and one unreadable event. Task 2 writes it, as part of its
-   proposal (protected, CONSTITUTION 12).
+2. **A gate:** the guard's self-test, run by an `ops/protected-tests/` entry (P5), gets write cases
+   built like ADR 0038's variant generator: for every case expected to block on a write rule, the
+   prefixed forms (each of `(`, `{`, `!`, `exec`, `nice`, `then`, `do`, `xargs`, `timeout 5`,
+   `command`, `builtin`, `env -i` before it, with a space and joined to the writer: `(cp`, `{cp`,
+   `true&cp`, `$(cp`, a backquoted `cp`; and each separator before and after it), the writer's name
+   in upper case and as an absolute path, and the target moved to each operand position (a source, a
+   `-t` value, an `=` value, a value attached after an option letter or cluster, relative and
+   absolute), spelled with each home and directory variable clause 2 expands, and each target's
+   ancestors (a protected directory's leading parts, `.claude`, the home, a worktree root and `/`);
+   each blocks. When ADR 0038's task 1 (#987) has put its generator on main, task 2 extends it; else
+   task 2 adds these forms as cases of its own. Plus one case per writer, in-place spelling and
+   directory-changing word on the closed lists (each directory word before a relative write that
+   blocks), a timing unit at the length cap, a case at the cap and one past it, one case per
+   exception the hook can raise and one unreadable event. Task 2 writes it, as part of its proposal
+   (protected, CONSTITUTION 12).
 3. **A measurement:** none. The rule reads text, and the gate runs the rule on the forms that
    matter; ADR 0038's task 2 (#988) measures the isolation layer that owns the residual.
 4. **Reviewer vigilance:** P32's "Reviewers check" line, for what the gate can't reach: a
@@ -168,15 +178,15 @@ carries out.
 
 ## Verification
 Task 2's proposal replays every command of PR #1099's ledger (R2.2, R3.2, R4.1, R4.2, R5.1) and
-every command of the table above against the new rule: each blocks, or its line in the residual
-list names it (`cp $o`, `cp $'-l'`: run-time names and encodings). The gate kills the mutants that
-put the old reading back: a first-word-only finding (a prefixed case passes), an exact-spelling
-tool name (`CP` passes), a last-operand-only copy (a source or a `-t` value passes), an option
-test for links (`cp` of a `~/.claude` file passes), a whitespace-only word split (`(cp` and
-`true&cp` pass), a first-letter-only option value (`-ft<dir>` passes), and `cwd` resolution
-after a `cd` or `-C` (a relative write after `cd ~/.claude` passes). Task 1's proposal replays
-PR #1099's reviewed spellings (rounds 1 to 3) on its folded comparison and lists the reading on
-main as its residual (clause 6).
+every command of the table above against the new rule: each blocks, or its line in the residual list
+names it (`cp $o`, `cp $'-l'`: run-time names and encodings). The gate kills the mutants that put
+the old reading back: a first-word-only finding (a prefixed case passes), an exact-spelling tool
+name (`CP` passes), a last-operand-only copy (a source or a `-t` value passes), an option test for
+links (`cp` of a `~/.claude` file passes), a whitespace-only word split (`(cp` and `true&cp` pass),
+a first-letter-only option value (`-ft<dir>` or `-dops/judge` passes), an unexpanded `${HOME}` or
+`$PWD`, a descendant-only match (`rm -rf ops` passes), and `cwd` resolution after a `cd` or `-C` (a
+relative write after `cd ~/.claude` passes). Task 1's proposal replays PR #1099's reviewed spellings
+(rounds 1 to 3) on its folded comparison and lists the reading on main as its residual (clause 6).
 
 What still passes: a writer, in-place spelling or directory-changing word outside the closed
 lists, a prefix form the gate doesn't build (it uses a fixed list; zsh adds forms), and
@@ -215,35 +225,37 @@ P32, added to ops/PRINCIPLES.md:
 >   path or under `~/.claude` (a write rule; not the push rule, P26, nor the post rules): (1) the
 >   command's words are split at whitespace and the shell's control characters, with quotes and
 >   backslashes removed; it finds a writer from its closed list at any word, by the word's
->   casefolded last component, whatever comes before it, and ADR 0038 clause 1's wrapped,
->   appended and requoted forms of a blocked command block; a tool that writes only with an
->   option is a writer when that option, in any spelling and form the tool accepts, is any later
->   word; (2) every later word to the end of the command is an operand (an option word from each
->   `=`, `/`, `~` and `.` in it on), compared as text with the folded comparison, and a write
->   blocks when any operand reaches a target, with no operand position, option test or per-tool
->   syntax turning a block into a pass; (3) a relative operand is resolved against the event's
->   `cwd` only when no word can change the directory (a closed list: ADR 0038 clause 2's and the
->   `-C`, `--directory`, `--git-dir` and `--work-tree` options), else every relative operand of a
->   writer blocks; (4) ADR 0038 clause 3 holds: time linear in the command's length, a fixed
->   number of file-system calls per command, a command over a fixed length blocked, any exception
->   or unreadable event a block; (5) its residual list holds only ADR 0038 clause 4's kinds, hard
->   links that exist before the command, `/.vol` paths and, in a proposal (6) covers, the rule's
->   reading on main; (6) a proposal that changes only how paths are compared applies its
->   comparison to every operand the rule on main reads, adds no per-tool reading and no
->   file-system call per Bash operand, and lists the rule's reading on main as its residual, with
->   ADR 0047's task 2; a pass through that reading is task 2's, not a finding of the proposal.
+>   casefolded last component, whatever comes before it, and ADR 0038 clause 1's wrapped, appended
+>   and requoted forms of a blocked command block; a tool that writes only with an option is a
+>   writer when that option, in any spelling and form the tool accepts, is any later word; (2) every
+>   later word to the end of the command is an operand (an option word as each suffix after its
+>   dashes), read as casefolded text with `~`, `$HOME`, `${HOME}`, `$PWD` and `${PWD}` expanded
+>   anywhere, and a write blocks when any operand is, is an ancestor of, or lies under the home's
+>   `.claude` or a `PROTECTED` entry (as whole components), or is a worktree root or its ancestor,
+>   with no operand position, option test or per-tool syntax turning a block into a pass; (3) a
+>   relative operand is resolved against the event's `cwd` only when no word can change the
+>   directory or work tree (a closed list: ADR 0038 clause 2's, the tools' directory options alone
+>   or attached, `find -execdir`, and the `GIT_DIR` and `GIT_WORK_TREE` assignments), else every
+>   relative operand of a writer blocks; (4) ADR 0038 clause 3 holds: time linear in the command's
+>   length, a fixed number of file-system calls per command, a command over a fixed length blocked,
+>   any exception or unreadable event a block; (5) its residual list holds only ADR 0038 clause 4's
+>   kinds, hard links that exist before the command, `/.vol` paths and, in a proposal (6) covers,
+>   the rule's reading on main; (6) a proposal that changes only how paths are compared applies its
+>   comparison to every operand the rule on main reads, adds no per-tool reading and no file-system
+>   call per Bash operand, and lists the rule's reading on main as its residual, with ADR 0047's
+>   task 2; a pass through that reading is task 2's, not a finding of the proposal.
 > - **Decided in:** ADR 0047.
 > - **Enforced by:** nothing yet; ADR 0047's task 2 adds the self-test's prefixed, joined,
 >   case-changed and operand-position forms of every blocked write (a gate, through an
 >   `ops/proposals/` file). The rest is reviewer vigilance.
 > - **Reviewers check:** a write rule's proposal names its closed lists (writers, in-place
->   spellings, directory-changing words) and its residual list; each list has a case per entry;
->   each blocked case has its prefixed, joined, case-changed and operand-position forms; the
->   length cap has a case at it and one past it, and an unreadable event a case; a finding that
->   reaches a target through something on the residual list is at most a minor and goes to the
->   isolation work, while a reproduced pass that breaks clauses 1 to 4, or isn't on the list, is
->   a defect of the rule; a comparison-only proposal that adds a per-tool reading, or leaves an
->   operand the rule reads uncompared, breaks clause 6.
+>   spellings, directory-changing words) and its residual list; each list has a case per entry; each
+>   blocked case has its prefixed, joined, case-changed, operand-position, variable-spelled and
+>   ancestor forms; the length cap has a case at it and one past it, and an unreadable event a case;
+>   a finding that reaches a target through something on the residual list is at most a minor and
+>   goes to the isolation work, while a reproduced pass that breaks clauses 1 to 4, or isn't on the
+>   list, is a defect of the rule; a comparison-only proposal that adds a per-tool reading, or
+>   leaves an operand the rule reads uncompared, breaks clause 6.
 > - **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/proposals/guard-*/**`,
 >   `ops/proposals/protected-path-aliases*`, `ops/protected-tests/guard-*/**`.
 
@@ -264,13 +276,13 @@ Easier: the write rule's review has a stop condition (clauses 1 to 5 and the res
 a proposal that touches one tool can't draw one more prefixed form per round; task 1 can merge on
 its converged diff with the two changes its row names; the rule loses its per-tool syntax and
 gets shorter.
-Harder: ordinary commands block: a copy, archive or `rm -rf` whose later words name a protected
-path or `~/.claude` anywhere (`cp ops/judge/policy.py target/scratch/`,
-`tar -czf x.tgz ops/judge`, `git rm x && git log -- ops/judge/policy.py`), any relative write
-after a `cd` or a `-C` (`cd wt && rm -rf target/scratch/x`, `git -C wt rm x`), a path that
-holds a protected entry's components outside the repository (`/tmp/x/ops/judge/y`), and any
-command holding a writer word followed by a protected path, such as a `grep` for `rm` in a
-protected file. Sessions pay
-for that with the Read and Grep tools, Write, and absolute paths. Not covered: writes through
-anything clause 5 lists, until the isolation layer is on (#988); the read rules (P25), the push
-rule (P26) and the post rules.
+Harder: ordinary commands block: a copy, archive or `rm -rf` whose later words name a protected path
+or `~/.claude` anywhere (`cp ops/judge/policy.py target/scratch/`, `tar -czf x.tgz ops/judge`, `git
+rm x && git log -- ops/judge/policy.py`), any relative write after a `cd` or a `-C` (`cd wt && rm
+-rf target/scratch/x`, `git -C wt rm x`), a path that holds a protected entry's components outside
+the repository (`/tmp/x/ops/judge/y`), a delete or move of a directory that holds a target (`rm -rf
+crates`, `rm -rf .` at a checkout's root), and any command holding a writer word followed by a
+protected path, such as a `grep` for `rm` in a protected file. Sessions pay for that with the Read
+and Grep tools, Write, and absolute paths. Not covered: writes through anything clause 5 lists,
+until the isolation layer is on (#988); the read rules (P25), the push rule (P26) and the post
+rules.
