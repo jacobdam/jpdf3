@@ -233,7 +233,7 @@ pipeline (not yet).
   cap is refused before any allocation. Tests:
   `the_document_budget_spans_stages_and_calls`, `a_malformed_stage_keeps_the_charges_before_it`,
   `a_refused_allocation_is_the_memory_limit_after_the_charge` (over the cap with a gauge that
-  refuses every allocation and counts its reads: the cap's error, no gauge read and nothing
+  refuses every allocation and counts its reads: the cap's error, no gauge read, its cap of 1
   charged; under the cap, the memory error after a read), and
   `crates/jpdf-filters/tests/global_meter.rs` (the process's meter: a soft cap of 2 bytes decodes
   a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge), and
@@ -255,17 +255,21 @@ pipeline (not yet).
   - **A FlateDecode stage** whose backend returns a stream cut short (`DecodeStatus::Truncated`):
     charged the bytes decoded, within the cap.
   - Its buffer past the cap: charged the buffer's length, within the cap.
-  - A backend error (every `BackendError` variant): the backend reports no length with an error,
-    so the stage is charged the most a zlib stream of the input's length can decode to, 1032
-    bytes per input byte, within the cap (`flate::failed_work`). 1032 is deflate's largest
-    ratio (RFC 1951): in a dynamic block a one-bit literal/length code for length 258 (code 285,
-    no extra bits, §3.2.5) and a one-bit code for the only distance code (distance 1, no extra
-    bits; one distance code is one bit, §3.2.7), so each 2 bits give at most 258 bytes. It
-    overcharges a stream that fails early (a bad zlib header in a 1 KiB stream is charged about
-    1 MiB), which only a document of about 4000 such streams notices at the defaults (4 GiB), and
-    then as a
-    `LimitExceeded("decoded bytes per document")` on later decodes, never a wrong output. Its
-    zero-filled buffer space past the output is not charged, as for a stage that decodes.
+  - `BackendError::Truncated`: nothing was decodable (`Inflate`'s contract; the miniz adapter
+    returns it only with no byte written), so nothing is charged.
+  - Any other backend error: the backend reports no length with it, so the stage is charged
+    the most a zlib stream of the input's length can decode to, 1032 bytes per input byte,
+    within the cap (`flate::failed_work`). 1032 is deflate's largest ratio (RFC 1951): in a
+    dynamic block a one-bit literal/length code for length 258 (code 285, no extra bits,
+    §3.2.5) and a one-bit code for the only distance code (distance 1, no extra bits; one
+    distance code is one bit, §3.2.7), so each 2 bits give at most 258 bytes. It overcharges a
+    stream that fails early (a bad zlib header in a 1 KiB stream is charged about 1 MiB), which
+    only a document of about 4000 such streams notices at the defaults (4 GiB). At worst, a
+    stream of at least 130 056 bytes (128 MiB / 1032, rounded up) that fails at once is charged
+    the whole per-stream cap, so 32 of them spend the default budget and every later decode of
+    the document fails. Either way it shows as a `LimitExceeded("decoded bytes per document")`
+    on later decodes, never a wrong output. Its zero-filled buffer space past the output is not
+    charged, as for a stage that decodes.
   - A parameter error (item 4) or `Unsupported` stage before its decoder runs: no work, nothing
     charged.
 
@@ -278,9 +282,10 @@ pipeline (not yet).
   `a_failed_flate_stage_is_charged_its_work` (one input byte under caps of 2000, 1032 and 1031;
   the order row for a backend limit and for a buffer past the cap; a buffer and a cut stream
   longer than the cap), `each_backend_error_maps_to_one_filter_error` (each variant charged
-  3 × 1032), and through the miniz adapter `the_output_caps_hold_at_the_exact_length_and_refuse_one_below`
-  and `a_bomb_stops_at_the_cap` (each refusal charged its cap) and `tests/global_meter.rs` (a
-  refused buffer charged its cap of 2).
+  3 × 1032, `Truncated` 0), and through the miniz adapter
+  `the_output_caps_hold_at_the_exact_length_and_refuse_one_below` and `a_bomb_stops_at_the_cap`
+  (each refusal charged its cap) and `tests/global_meter.rs` (a refused buffer charged its cap
+  of 2).
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.

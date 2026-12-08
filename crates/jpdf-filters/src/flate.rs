@@ -22,12 +22,16 @@ pub(crate) const BACKEND: &str = "FlateDecode: the backend refused its arguments
 /// or code does better: a stored block copies its bytes, and every code has at least one bit.
 pub(crate) const MAX_RATIO: usize = 1032;
 
-/// What a FlateDecode stage that failed with a backend error is charged: the most a zlib stream
-/// of `input_len` bytes can decode to before any failure ([`MAX_RATIO`] per byte), within the
-/// stage's `cap`, which the backend never decodes past. The backend reports no length with an
-/// error, so this bound stands for the bytes it produced.
-pub(crate) fn failed_work(input_len: usize, cap: usize) -> usize {
-    input_len.saturating_mul(MAX_RATIO).min(cap)
+/// What a FlateDecode stage that failed with backend error `e` is charged. `Truncated` means
+/// nothing was decodable (`jpdf_traits::Inflate`), so 0. Every other error reports no length,
+/// so the most a zlib stream of `input_len` bytes can decode to before any failure
+/// ([`MAX_RATIO`] per byte), within the stage's `cap`, which the backend never decodes past,
+/// stands for the bytes it produced.
+pub(crate) fn failed_work(e: &BackendError, input_len: usize, cap: usize) -> usize {
+    match e {
+        BackendError::Truncated => 0,
+        _ => input_len.saturating_mul(MAX_RATIO).min(cap),
+    }
 }
 
 /// One FlateDecode stage over `input`: the zlib stream (§7.4.4.1) inflated by `inflate` with the
@@ -56,8 +60,9 @@ pub(crate) fn flate(
     let decoded = match inflate.inflate(input, FlateFormat::Zlib, &decode_limits) {
         Ok(decoded) => decoded,
         Err(e) => {
+            let work = failed_work(&e, input.len(), cap);
             let e = backend_error(e, input, limits, budget);
-            budget.charge(failed_work(input.len(), cap));
+            budget.charge(work);
             return Err(e);
         }
     };

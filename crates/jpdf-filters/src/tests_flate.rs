@@ -165,11 +165,16 @@ fn each_backend_error_maps_to_one_filter_error() {
     ];
     for (e, want) in cases {
         // Each error is charged the most 3 input bytes decode to, 3 × 1032, within the cap of
-        // 10 000 (#1009).
+        // 10 000, but `Truncated`, which means nothing was decoded, 0 (#1009).
+        let charged = if e == BackendError::Truncated {
+            0
+        } else {
+            3096
+        };
         let fake = Fake::new(Err(e.clone()));
         let (out, left) = run("FlateDecode", None, b"abc", &fake, &limits(10_000, 100_000));
         assert_eq!(out, Err(want), "{e:?}");
-        assert_eq!(left, 100_000 - 3096, "{e:?}");
+        assert_eq!(left, 100_000 - charged, "{e:?}");
     }
     // The output limit is the document budget's when that set the cap (ties go to the stream).
     for (l, want) in [(limits(100, 99), document), (limits(99, 99), stream)] {
