@@ -827,7 +827,9 @@ fn string_objects(o: &mut Out, target: u64, first: u64, tail: u64, nested: bool)
         let content = room.min(MAX_STRING);
         o.text(&format!("{n} 0 obj ("))?;
         if nested {
-            let k = content / (len(FAKE_HEADER).saturating_add(1));
+            let k = content
+                .checked_div(len(FAKE_HEADER).saturating_add(1))
+                .unwrap_or(0);
             o.fill_pattern(FAKE_HEADER, k)?;
             o.fill(b')', k)?;
         } else {

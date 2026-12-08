@@ -2,7 +2,7 @@
 
 Area: tooling
 ISO 32000-2 clauses: §7.3.4.2 (literal strings), §7.3.10 (indirect objects), §7.5.4–§7.5.6 (xref tables, trailer, incremental updates), §7.7.3 (page tree); the files are hostile, so most of them break these clauses on purpose
-Journeys: none (development tool; issues #25, #517 and #518, ADR 0017 §4, specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1)
+Journeys: none (development tool; issues #25, #517, #518 and #588, ADR 0017 §4, ADR 0021 task 2, specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1)
 Status: implemented
 
 ## Behavior
@@ -34,8 +34,10 @@ Status: implemented
    file of ≤ 512 MiB is on disk at a time.
 4. **Cases** (T = the target size in bytes). Each hostile class is the scaled form of an
    engine test in crates/jpdf-engine/tests/open.rs; its counts stay under every limit except the
-   one it is built to reach, so the expected error names the defence it checks. The last
-   four are ADR 0017 §4's memory cases (#517; `re-resolve`, macOS only, #518).
+   one it is built to reach, so the expected error names the defence it checks.
+   `memory-cap`, `cache-history`, `many-small` and `re-resolve` are ADR 0017 §4's memory
+   cases (#517; `re-resolve`, macOS only, #518); the four `rebuild-` cases are ADR 0021 task
+   2's (#588): each makes the rebuild scan (specs/core/rebuild.md) read the whole file.
 
    | id | file | expected |
    |---|---|---|
@@ -48,14 +50,20 @@ Status: implemented
    | `long-comment` | a one-page file whose catalog dictionary holds one comment line of about T bytes before `/Pages` | exit 0 |
    | `memory-cap` | `long-comment`'s file, run under `JPDF_MEM_CAP_MIB=129` (jpdf-cli's floor: the soft cap is 1 MiB, so the read of a 64 MiB file is already refused) | exit 2, `limit exceeded: memory` |
    | `cache-history` | #146's history: 16 array pages whose integer arrays double from 1024 items to 2^20 − 2048 (ten pages) and stay there (six), each array's vector growing by doubling while it is parsed and the page then held in the resolve cache; then string pages that double from 1 MiB to 32 MiB − 4096 bytes and stay there while they fit in T; a header comment pads the rest (about 7.3 M objects, under the 20 M per document) | exit 0 |
-   | `many-small` | 19 pages, each one array of 2^20 − 2048 one-byte names (`/a`, two file bytes and one heap block each): about 19.9 M objects, the most whole pages under the 20 M objects-per-document limit, so the C allocator's per-block overhead, which the counter doesn't see, is largest per counted byte; a header comment pads to T | exit 0 |
+   | `rebuild-entries` | no `startxref` and 2^21 headers (`max_xref_entries`): a one-page document (catalog, page tree, page) and then `N 0 obj null endobj` for N from 4 to 2^21, after a header comment that pads to T; the chain read finds no `startxref`, the scan records every header and takes the catalog as the root (specs/core/rebuild.md items 1 and 5) | exit 0 |
+| `rebuild-entries-over` | `rebuild-entries` with one header more (N to 2^21 + 1) | exit 2, `limit exceeded: cross-reference entries` |
+| `rebuild-strings` | no `startxref`: the one-page document, then string objects 4, 5, … to T, each a literal string of at most 32 MiB − 4096 bytes holding `3 0 obj (` k times and then k closing parentheses (balanced); a fake header the scan found would be the last definition of the page, a string | exit 0 |
+| `rebuild-used` | a valid chain whose entry for the page holds the page tree's offset (`2 0 obj`, a used entry whose header doesn't match, specs/core/rebuild.md item 1), the one-page document and then string objects of `u` bytes to T: the page walk's resolve misses, and the rebuild scans the whole file and keeps the trailer's `/Root` | exit 0 |
+| `many-small` | 19 pages, each one array of 2^20 − 2048 one-byte names (`/a`, two file bytes and one heap block each): about 19.9 M objects, the most whole pages under the 20 M objects-per-document limit, so the C allocator's per-block overhead, which the counter doesn't see, is largest per counted byte; a header comment pads to T | exit 0 |
    | `re-resolve` (macOS only) | #165's re-resolve probe (ADR 0017 §4): 136 filler pages, each holding a string of 1 MiB − 4096 bytes (136 MiB, past the 128 MiB retained budget, so the resolve cache is full with less than one filler of room left), then 64 pages whose `/Type` is a reference to one string of 16 MiB + 64 KiB, which the page walk resolves once per page and, not fitting the cache, parses again each time; its buffer grows by doubling to 32 MiB, the buffer of #165's 2^20-slot object; a header comment pads to max(T, 320 MiB) | exit 0 |
 
    `nested-strings`, `shared-body`, `stacked-prev`, `cache-history`, `many-small` and
    `re-resolve` reach their target through a comment line after the header that the engine
    never lexes (objects are found through the xref): there the size stresses reading and
-   holding the file, while the attack itself is the structure after it. The other five classes
-   are their target size.
+   holding the file, while the attack itself is the structure after it. The two
+   `rebuild-entries` cases pad through such a comment too, which the scan reads once (it
+   searches a comment's line for its end, specs/core/rebuild.md item 2). The other seven
+   classes are their target size; `rebuild-strings` and `rebuild-used` lex it as strings.
 
    `re-resolve` is built to #165's measured profile whatever `--mib` is (ADR 0017 §4): at least
    64 resolves, where #165's growth of about 34 MB per resolve would pass the 2 GiB − 64 MiB
@@ -149,7 +157,10 @@ Status: implemented
    and 500 for every case (`re-resolve` under `macos` only), measured for #517 on Linux in a
    `rust:1.100.0` container (with the pinned 1.100.1 toolchain) and on the Mac mini (macOS
    26); the footprints, and `re-resolve`'s counted peaks, for #518 on the Mac mini (macOS
-   26.5.1), where the other cases' counted peaks matched #517's to the byte. The counted peak
+   26.5.1), where the other cases' counted peaks matched #517's to the byte. The four `rebuild-`
+   cases' entries were measured for #588 the same way (Linux in a `rust:1.100.0` container on
+   the Mac mini, macOS on the Mac mini, macOS 26.5.1); at 500 their Linux `VmPeak`s were 552 to
+   565 MB and their footprints at most 1053 MB (`rebuild-strings` and `rebuild-used`), under the ceiling. The counted peak
    of this single-threaded run is the same on every run of one build with one work-file path
    (the Linux reruns measured matched to the byte), and three runs of each footprint at 64
    differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is
@@ -245,12 +256,25 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   object is cached and the tight budget is enough. The release sizes on the release engine
   are the run's: its counted peak (502 MB at 64 on the Mac mini: the 320 MiB file, the 128 MiB
   cache and the object) shows the cache full and the object parsed.
+- The rebuild cases (`the_rebuild_classes_take_their_trigger`): `rebuild-entries` has exactly
+  `max_xref_entries`' default headers (2^21, asserted against `Limits::default()`) and
+  `rebuild-entries-over` one more, and neither has `startxref`; at 4 MiB `rebuild-entries` and
+  `rebuild-strings` open with one page and the rebuild cause `NoStartxref`, `rebuild-strings`
+  with its fake headers in one string, and `rebuild-used` with one page and `UsedEntry`. The
+  near misses: `rebuild-strings` with its first fake header's opening parenthesis removed
+  (and one close, so the rest stays balanced) is refused with `malformed PDF: page tree kid is
+  not a dictionary`, so a fake header the scan found would change the verdict; `rebuild-used`
+  with the page's entry holding the page's own offset opens with no rebuild.
+  `every_case_ends_as_expected_on_the_engine` refuses `rebuild-entries-over` with its error and
+  opens the other three at 64 MiB.
 - Loops: the generators loop over counts derived from T (at most about 26 M xref entries,
   written 4096 at a time) and over fixed counts; none reads input. The report parser reads the
   kept 4 KiB of stderr; the baseline parser is `jpdf_testgen::json`'s (depth-bounded).
 - Time: about 12 s for the first seven cases at 500 MiB on a Linux dev machine (writing 3.5 GB
   plus the runs); the three memory cases add about 3.5 s of runs (2.3 s, 1.3 s and 0.02 s in a
-  Linux container on the Mac mini). Each run is bounded by its 20 s limit.
+  Linux container on the Mac mini). The four `rebuild-` cases add about 10 s of runs at 500
+  (3.1 s, 3.1 s, 2.0 s and 1.9 s in that container; 3.5 s, 3.5 s, 1.8 s and 1.9 s on the Mac
+  mini), and about 2 s at 64 (#588). Each run is bounded by its 20 s limit.
 
 ## Security
 - Inputs: the two flags, the baseline file (a repository file, parsed strictly: item 6) and
@@ -290,6 +314,12 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
     500, `re-resolve` under macos only, and a footprint for every macos case).
   - Still passing: a hostile allocation history that no case reproduces (ADR 0017
     Verification), and a counted peak that grows by less than 10 % + 1 MiB.
+  - A `jpdf-cli` without the rebuild exits 2 on the three exit-0 `rebuild-` cases
+    (`wrong_exit`); a scan that searched inside a closed string would find `rebuild-strings`'
+    fake headers (`wrong_error`, the near miss above); a scan that counted one header too few
+    or too many against `max_xref_entries` fails one of the `rebuild-entries` pair. Still
+    passing: a rebuild that opens the three files with the wrong page, since the run checks
+    the exit code only (the page counts and causes are the tests' job, above).
   - On macOS, a `time` that writes no footprint line makes every case `no_report`; a
     footprint parsed from another line (the maximum resident set size) fails
     `the_footprint_line_is_parsed_exactly`. A `re-resolve` whose object came to fit the cache
@@ -316,8 +346,10 @@ of the two differ by a few hundred bytes (the work file's path and the platform'
 covers.
 
 ## Performance
-About 16 s at 500 MiB, about 5 s at 64 (item "Limits"). On macOS `re-resolve` adds about 4 s
-of run and the writing of a 320 MiB file: about 13 s at 64 on the Mac mini, all eleven cases. Disk: one file of ≤ 512 MiB at a time.
+About 16 s at 500 MiB, about 5 s at 64 (item "Limits"), before the four `rebuild-` cases,
+which add their runs and the writing of 2 GB at 500 (256 MiB at 64). On macOS `re-resolve`
+adds about 4 s of run and the writing of a 320 MiB file: about 13 s at 64 on the Mac mini, the
+eleven cases before #588. Disk: one file of ≤ 512 MiB at a time.
 
 ## Tests
 `xtask/src/limits/tests.rs`: `parses_flags_and_defaults`, `usage_errors`,
@@ -331,7 +363,7 @@ of run and the writing of a 320 MiB file: about 13 s at 64 on the Mac mini, all 
 `the_report_line_is_parsed_exactly`, `memory_rules_hold_at_their_exact_boundaries`,
 `macos_footprint_rules_hold_at_their_exact_boundaries`, `the_footprint_line_is_parsed_exactly`,
 `runs_go_through_time_on_macos_only`, `re_resolve_parses_its_object_once_per_page`,
-`re_resolve_sizes_sit_where_the_spec_says`,
+`re_resolve_sizes_sit_where_the_spec_says`, `the_rebuild_classes_take_their_trigger`,
 `baselines_are_keyed_by_platform_and_target`, `the_committed_baseline_covers_every_case`. The
 `ci linux` step: `xtask/src/ci_linux.rs` `limits_outcomes` and the step order tests; the
 `ci macos` step: `xtask/src/ci_macos/tests.rs` (specs/tooling/ci-macos.md, Tests). The nightly's exit
