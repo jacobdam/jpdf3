@@ -41,11 +41,9 @@ pub(crate) enum Kind {
     /// Free (a table's `f`, a stream's type 0), or a stream entry of an unknown type, which
     /// §7.5.8.3 reads as a reference to the null object.
     Free,
-    /// In use at `offset`, inside the file.
+    /// In use at `offset`: inside the file, or at or past its end (`u32::MAX` for an offset
+    /// past `u32`), where a resolve finds no object (specs/core/rebuild.md item 1).
     InUse,
-    /// An in-use entry whose offset is at or past the end of the file, read as free
-    /// ([`Tolerance::OffsetPastEnd`]).
-    PastEnd,
     /// A stream's type 2 entry: object `generation` of the object stream `offset` (§7.5.8.3),
     /// read through `objstm.rs` (§7.5.7).
     Compressed,
@@ -57,10 +55,6 @@ pub(crate) enum Kind {
 impl Entry {
     pub(crate) fn free(num: u32) -> Self {
         Self::with(num, 0, 0, Kind::Free)
-    }
-
-    pub(crate) fn past_end(num: u32, generation: u16) -> Self {
-        Self::with(num, 0, generation, Kind::PastEnd)
     }
 
     pub(crate) fn in_use(num: u32, offset: u32, generation: u16) -> Self {
@@ -192,6 +186,10 @@ pub struct XrefDocument<'a> {
     /// may not be in an object stream (§7.5.7), so reading one can't reach another object
     /// stream.
     loading_objstm: Cell<bool>,
+    /// Whether a read found an in-use entry not holding its object ([`Self::open_object`]): the
+    /// used-entry trigger of the rebuild (ADR 0021 point 2). Not part of the view: the entries
+    /// and the trailer never change.
+    missed: Cell<bool>,
 }
 
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
@@ -327,6 +325,7 @@ impl<'a> XrefDocument<'a> {
             encrypted: chain.selected.is_some(),
             objstms: RefCell::new(BTreeMap::new()),
             loading_objstm: Cell::new(false),
+            missed: Cell::new(false),
         };
         Ok((doc, chain.selected))
     }
@@ -345,11 +344,22 @@ impl<'a> XrefDocument<'a> {
         cause: RebuildCause,
         error: SyntaxError,
     ) -> Result<Self, SyntaxError> {
+        Self::rebuilt_by_scan(data, limits, budget, cause)?.ok_or(error)
+    }
+
+    /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
+    /// root.
+    fn rebuilt_by_scan(
+        data: &'a [u8],
+        limits: &Limits,
+        budget: LexBudget,
+        cause: RebuildCause,
+    ) -> Result<Option<Self>, SyntaxError> {
         let Some(view) = scan::scan(data, limits, &budget)? else {
-            return Err(error);
+            return Ok(None);
         };
         budget.restore(Tolerances::NONE);
-        Ok(Self {
+        Ok(Some(Self {
             data,
             limits: limits.clone(),
             entries: view.entries,
@@ -364,7 +374,8 @@ impl<'a> XrefDocument<'a> {
             encrypted: false,
             objstms: RefCell::new(BTreeMap::new()),
             loading_objstm: Cell::new(false),
-        })
+            missed: Cell::new(false),
+        }))
     }
 
     /// The chain read: `startxref`, then every cross-reference section reachable through
@@ -588,11 +599,6 @@ impl<'a> XrefDocument<'a> {
         let trailer = trailer.into_dict()?;
         // ISO 32000-2 §7.5.6: sections were read newest first, so the newest entry wins.
         newest_per_number(&mut entries)?;
-        // Over the newest entry of each number only: an older entry an update replaced is not
-        // read.
-        if entries.iter().any(|e| e.kind == Kind::PastEnd) {
-            seen = seen.with(Tolerance::OffsetPastEnd);
-        }
         let top_in_use = entries
             .iter()
             .rev()
@@ -659,6 +665,46 @@ impl<'a> XrefDocument<'a> {
         Recovery::new(self.rebuilt, self.tolerances.union(self.budget.noted()))
     }
 
+    /// Whether a read on the file's own cross-reference found an in-use entry that doesn't hold
+    /// its object: no `N G obj` with the entry's number and generation at its offset, an offset
+    /// at or past the end of the file included, or an offset inside an object read before
+    /// (specs/core/rebuild.md item 1). Always `false` on a rebuilt view, so the rebuild runs at
+    /// most once.
+    pub fn missed_entry(&self) -> bool {
+        self.rebuilt.is_none() && self.missed.get()
+    }
+
+    /// The rebuild started by an entry the open used (ADR 0021 point 2's second trigger;
+    /// specs/core/rebuild.md item 1), for `jpdf_engine::Document::open` once its walk has ended
+    /// `Ok` or `Malformed` with [`Self::missed_entry`] set. This view's table, cache and spans
+    /// are dropped before the scan runs (one table alive at a time), and the scan draws on the
+    /// lexing budget and the object count spent so far, as the chain read's rebuild does. With
+    /// no root found it answers `None`: the caller answers what it read without the rebuild
+    /// (specs/core/rebuild.md item 1). A view with no missed entry, or one already rebuilt, is
+    /// returned as it is; an encrypted one is `Unsupported("encrypted documents")`, since the
+    /// scan's view would drop its `/Encrypt`.
+    pub fn rebuild_used_entry(self) -> Result<Option<Self>, SyntaxError> {
+        if !self.missed_entry() {
+            return Ok(Some(self));
+        }
+        if self.encrypted || self.decryptor.is_some() {
+            return Err(SyntaxError::Unsupported("encrypted documents"));
+        }
+        // `this` goes out of scope at the end of the block: every field not moved out (the
+        // table, the trailer, the cache, the spans, the object streams) is dropped there.
+        let (data, limits, budget) = {
+            let this = self;
+            let Self {
+                data,
+                limits,
+                budget,
+                ..
+            } = this;
+            (data, limits, budget)
+        };
+        Self::rebuilt_by_scan(data, &limits, budget, RebuildCause::UsedEntry)
+    }
+
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
     pub fn retained_bytes(&self) -> u64 {
         self.retained.get()
@@ -672,6 +718,12 @@ impl<'a> XrefDocument<'a> {
             .borrow()
             .get(&stream)
             .map(|t| t.retained_cost())
+    }
+
+    /// Objects built so far, against `max_objects_per_document` (tests).
+    #[cfg(test)]
+    pub(crate) fn objects_built(&self) -> usize {
+        self.budget.objects()
     }
 
     /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
@@ -702,13 +754,23 @@ impl<'a> XrefDocument<'a> {
             }
             Location::Null => return mem::arc(Object::Null),
         };
-        self.check_no_overlap(offset, None)?;
         let noted = self.budget.noted();
         let parsed = self.parse_at(r, offset);
         if parsed.is_err() {
             self.budget.restore(noted);
         }
         parsed
+    }
+
+    /// [`Self::resolve`] for a read that only feeds the recovery report (specs/core/recovery.md
+    /// item 4): an entry it finds not holding its object, its own or one it reads on the way
+    /// (an indirect `/Length`), is not kept as a missed entry, so a report read never starts
+    /// the rebuild (specs/core/rebuild.md item 1). A miss recorded before it stays.
+    pub fn resolve_for_report(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
+        let before = self.missed.get();
+        let got = self.resolve(r);
+        self.missed.set(before);
+        got
     }
 
     /// The raw (still encoded) data of a stream this document returned: the bytes of the file
@@ -752,20 +814,37 @@ impl<'a> XrefDocument<'a> {
         matches!(self.locate(r), Location::Compressed { .. })
     }
 
-    /// Reads the `N G obj` header of `r` at `offset`; the returned parser stands before the
-    /// object's value. The caller has checked that no parsed object covers `offset`.
+    /// Reads the `N G obj` header of `r` at `offset`, the offset of `r`'s in-use entry; the
+    /// returned parser stands before the object's value. An offset inside an object parsed
+    /// before is not read (`indirect objects overlap`). When the entry doesn't hold its object
+    /// (that overlap, a header that doesn't match or fails to lex, an offset at or past the end
+    /// of the file), the view keeps that it missed an entry
+    /// ([`Self::missed_entry`]; specs/core/rebuild.md item 1); a limit is not a miss.
     fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
-        let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
-        let header = (
-            p.lexer.next_token()?,
-            p.lexer.next_token()?,
-            p.lexer.next_token()?,
-        );
-        match header {
-            (Some(Token::Integer(n)), Some(Token::Integer(g)), Some(Token::Keyword(b"obj")))
-                if n == i64::from(r.num) && g == i64::from(r.generation) => {}
-            _ => return Err(malformed("object header does not match xref", offset)),
-        }
+        let header = self.check_no_overlap(offset, None).and_then(|()| {
+            let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
+            let header = (
+                p.lexer.next_token()?,
+                p.lexer.next_token()?,
+                p.lexer.next_token()?,
+            );
+            match header {
+                (
+                    Some(Token::Integer(n)),
+                    Some(Token::Integer(g)),
+                    Some(Token::Keyword(b"obj")),
+                ) if n == i64::from(r.num) && g == i64::from(r.generation) => Ok(p),
+                _ => Err(malformed("object header does not match xref", offset)),
+            }
+        });
+        let p = match header {
+            Ok(p) => p,
+            Err(e @ SyntaxError::Malformed { .. }) => {
+                self.missed.set(true);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         if starts_before_token(self.data, offset) {
             self.budget.note(Tolerance::OffsetBeforeToken);
         }
@@ -866,8 +945,7 @@ impl<'a> XrefDocument<'a> {
             Location::Null => return unusable,
         };
         let noted = self.budget.noted();
-        let read = self.check_no_overlap(offset, None).and_then(|()| {
-            let mut p = self.open_object(l, offset)?;
+        let read = self.open_object(l, offset).and_then(|mut p| {
             let mut value = p.parse_object()?;
             self.check_no_overlap(offset, Some(p.lexer.pos()))?;
             if let Some(decryptor) = &self.decryptor {
@@ -983,7 +1061,6 @@ impl<'a> XrefDocument<'a> {
     /// refused first); [`Self::compressed`] records its span once the resolve succeeds.
     fn objstm_body(&self, s: ObjRef, at: usize) -> Result<(Stream, usize), SyntaxError> {
         let not_stream = || malformed("object stream is not a stream", at);
-        self.check_no_overlap(at, None)?;
         let mut p = self.open_object(s, at)?;
         let Object::Dict(dict) = p.parse_object()? else {
             return Err(not_stream());
@@ -1464,18 +1541,16 @@ fn parse_section(
             let parsed = match entry {
                 (Some(Token::Integer(o)), Some(Token::Integer(g)), Some(Token::Keyword(k))) => {
                     match (u32::try_from(o), u16::try_from(g), k) {
-                        (Ok(offset), Ok(generation), b"n")
-                            if usize::try_from(offset).is_ok_and(|o| o < data.len()) =>
-                        {
+                        // An offset at or past the end of the file stays in use: a resolve of it
+                        // finds no object, which starts the rebuild during the open and is
+                        // `Malformed` after it (ADR 0021 points 2, 5 and 7; #999).
+                        (Ok(offset), Ok(generation), b"n") => {
                             Some(Entry::in_use(num, offset, generation))
                         }
-                        // An offset at or past the end of the file cannot resolve either: read it
-                        // as free (a reference to it is null, ISO 32000-2 §7.3.10), as below (#78).
-                        (Ok(_), Ok(generation), b"n") => Some(Entry::past_end(num, generation)),
-                        // An offset beyond any accepted file cannot resolve: read it as free
-                        // (a reference to it is null, ISO 32000-2 §7.3.10) instead of failing.
+                        // An offset past `u32` is past the end of any accepted file: kept as
+                        // `u32::MAX`, which is past it too.
                         (Err(_), Ok(generation), b"n") if o > 0 => {
-                            Some(Entry::past_end(num, generation))
+                            Some(Entry::in_use(num, u32::MAX, generation))
                         }
                         (_, Ok(_), b"f") => Some(Entry::free(num)),
                         _ => None,
@@ -2692,11 +2767,13 @@ mod tests {
         }
     }
 
-    /// #78: an in-use entry whose offset is at or past the end of the file reads as free, so
-    /// the reference is null; one byte before the end it is in use and checked against the
-    /// header there.
+    /// #999 (ADR 0021 point 7, which removes #78's reading as free): an in-use entry whose
+    /// offset is at or past the end of the file stays in use, with no tolerance; its resolve
+    /// finds no object, which is the view's missed entry, as is a header that doesn't match one
+    /// byte before the end. An offset past `u32` is kept as `u32::MAX`. With no root in the
+    /// file, the rebuild it starts answers `None`.
     #[test]
-    fn offset_at_end_of_file_reads_as_free() {
+    fn offset_at_end_of_file_stays_in_use() {
         let l = Limits::default();
         let with_entry = |offset: usize| {
             let mut data = b"%PDF-1.7\n".to_vec();
@@ -2710,20 +2787,36 @@ mod tests {
             data
         };
         let len = with_entry(0).len();
-        for offset in [len, len + 1, usize::try_from(u32::MAX).expect("fits")] {
+        let max = usize::try_from(u32::MAX).expect("fits");
+        for (offset, at) in [
+            (len, len),
+            (len + 1, len + 1),
+            (max, max),
+            (9_999_999_999, max),
+            (len - 1, len - 1),
+        ] {
             let data = with_entry(offset);
             let doc = XrefDocument::parse(&data, &l).expect("parses");
-            assert_eq!(
-                *doc.resolve(obj(1)).expect("null"),
-                Object::Null,
-                "{offset}"
-            );
+            assert!(!doc.missed_entry(), "{offset}");
+            let miss = malformed("object header does not match xref", at);
+            assert_eq!(doc.resolve(obj(1)), Err(miss), "{offset}");
+            assert!(doc.missed_entry(), "{offset}");
+            assert!(doc.recovery().is_intact(), "{offset}");
+            assert!(matches!(doc.rebuild_used_entry(), Ok(None)), "{offset}");
         }
-        let data = with_entry(len - 1);
-        let doc = XrefDocument::parse(&data, &l).expect("parses");
-        assert_eq!(
-            doc.resolve(obj(1)),
-            Err(malformed("object header does not match xref", len - 1))
-        );
+    }
+
+    /// A rebuilt view never starts a second rebuild (at most once, ADR 0021 point 4): with its
+    /// miss flag set, `missed_entry` is `false` and `rebuild_used_entry` returns it as it is.
+    #[test]
+    fn a_rebuilt_view_is_never_rebuilt() {
+        let mut data = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n".to_vec();
+        data.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("rebuilds");
+        assert_eq!(doc.recovery().rebuild(), Some(RebuildCause::NoStartxref));
+        doc.missed.set(true);
+        assert!(!doc.missed_entry());
+        let same = doc.rebuild_used_entry().expect("as it is").expect("a view");
+        assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
     }
 }
