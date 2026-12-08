@@ -1,10 +1,13 @@
 # Repeated dictionary keys: the engine table
 
-Area: syntax (`crates/jpdf-cos/tests/`, measuring `crates/jpdf-syntax` and `crates/jpdf-cos`)
+Area: syntax (`crates/jpdf-cos/tests/`, measuring `crates/jpdf-syntax` and `crates/jpdf-cos`;
+`crates/jpdf-crypt/tests/`, measuring `crates/jpdf-crypt`)
 ISO 32000-2 clauses: §7.3.7 (dictionaries), §7.5.5 (trailer), §7.5.6 (incremental updates),
-§7.7.2 (catalog), §7.7.3 (page tree)
+§7.7.2 (catalog), §7.7.3 (page tree), §7.6.2 Table 20 and §7.6.4 Table 21 (the encryption
+dictionary), §7.6.5 (crypt filters), §14.4 (file identifiers)
 Journeys: none (no UI; the reading of a malformed file)
-Status: implemented (#974, part 1 of #739: the table; the rule is #976)
+Status: implemented (#974, part 1 of #739: the table, items 1 to 6; #975, part 2: the
+encryption dictionary's rows, items 7 to 11; the rule is #976)
 
 Decided in ADR 0033 (Decision points 1 and 2) and P22: how a key that appears more than once in
 a dictionary is read is one rule in jpdf-syntax, measured by its own P14 table. #739 owns the
@@ -114,7 +117,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    compared with the one-entry files of the same key only.
 6. **Keys left out, and where they are measured:**
    - the trailer's `/ID`: jpdf reads it only for an encrypted document, where it feeds the file
-     key, so its rows are #975's, with the encryption dictionary's;
+     key, so its rows are #975's (item 8's `trailer.ID`);
    - the trailer's `/XRefStm`: jpdf reads only whether it is there, to report
      `XRefStmIgnored`, and a repeat changes no page and no error, only that kind; #976 covers it
      with the rule's own test;
@@ -129,11 +132,100 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      only with that combination, which needs two revisions with `/Encrypt`, and
      crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv measures it (its `ref-null` and
      `null-ref` `/Root` rows); #976 makes it one rule with `Dict::get`;
-   - the keys jpdf-crypt reads (the encryption dictionary, its `/CF` and a `/CF` entry): #975;
+   - the keys jpdf-crypt reads (the encryption dictionary, its `/CF` and a `/CF` entry): #975
+     (items 7 to 11);
    - `XrefDocument::open`'s selected `/Encrypt` value and first `/ID` element (`take_value`,
      `take_first_id`), which `jpdf_cos::flat_page_tree`'s path (`parse`) doesn't call: #975
-     and #976;
+     measures them (item 8's `trailer.Encrypt` and `trailer.ID`), and #976 makes them one rule
+     with `Dict::get`;
    - the `Dict::get` calls in tests (`lexer.rs`, `boundary_tests.rs`, `xref.rs`).
+7. **The encryption dictionary's script (#975).** `crates/jpdf-crypt/tests/engines/repeated_keys.py`
+   builds one encrypted file per row and records how qpdf 12.4.2, mutool 1.28.6 and pdfinfo
+   26.11.0 read it with the user password `user`, with the owner password `owner` and with no
+   password, in `repeated_keys.tsv` next to it (the versions are its first line; a row is the
+   key, the shape, the password, the `fnv` and the three readings). The shapes are item 1's. Each
+   file is a one-page document (width 103) whose trailer has `/Encrypt 9 0 R` and an `/ID`;
+   object 9 is a revision 4 dictionary (`r4`: `/V 4`, `/CF << /StdCF << /CFM /V2 /Length 16 >>
+   >>`, `/StmF` and `/StrF` `/StdCF`) or, for the row whose key jpdf-crypt reads for `/V 2` only
+   (`/Length`), a revision 3 one (`r3`: `/V 2`, 128 bits). The script computes `/O` and `/U`
+   itself, by ISO 32000-2 §7.6.4.3 Algorithms 2, 3 and 5 with hashlib's MD5 and its own RC4, so
+   that both passwords open the base file; the reader controls (Security) check that they do. A
+   reading is item 2's: the page widths, `e` (the engine refused the password it was given, or
+   asked for one) or `x` (an error, or no page). The files hold no string or stream to
+   decrypt, so a reading shows whether the engine authenticated the password and read the page
+   tree, not how it decrypts.
+8. **The keys** are every key `dict::parse` in jpdf-crypt reads for revisions 2 to 4, and the
+   two trailer entries `XrefDocument::open` selects for it (`take_value` for `/Encrypt`,
+   `take_first_id` for `/ID`). Revision 2 reads a subset of the `r4` keys (no `/CF`, `/StmF`,
+   `/StrF`, `/EFF` or `/EncryptMetadata`) by the same lookups, so it has no rows of its own.
+
+   | Row key | Dictionary | `a` | `b` |
+   |---|---|---|---|
+   | `r4.Filter` | the `r4` encryption dictionary | `/Standard` | `/Foo` |
+   | `r4.V` | same | `4` | `2` |
+   | `r4.R` | same | `4` | `2` |
+   | `r4.P` | same | `-4` | `-8` (another file key) |
+   | `r4.O` | same | the computed `/O` | 32 bytes `11` (another file key) |
+   | `r4.U` | same | the computed `/U` | 32 bytes `22` |
+   | `r4.EncryptMetadata` | same (absent in the base file) | `true` | `false` (another file key) |
+   | `r4.CF` | same | `<< /StdCF << /CFM /V2 /Length 16 >> >>` | `<< /StdCF << /CFM /Foo >> >>` |
+   | `r4.StmF`, `r4.StrF` | same | `/StdCF` | `/Foo` (not in `/CF`) |
+   | `r4.EFF` | same (absent in the base file) | `/StdCF` | `/Foo` |
+   | `stdcf.CFM` | the `/StdCF` entry of `r4`'s `/CF` | `/V2` | `/Foo` |
+   | `stdcf.Length` | same | `16` | `5` |
+   | `r3.Length` | the `r3` encryption dictionary | `128` | `40` (another file key) |
+   | `trailer.ID` | the trailer | `[<00…0f> <00…0f>]` | `[<10…1f> <10…1f>]` (another file key) |
+   | `trailer.Encrypt` | same | `9 0 R` | `8 0 R` (object 9 with `/U` 32 bytes `22`) |
+
+9. **What the table shows** (`crates/jpdf-crypt/tests/repeated_keys.rs` asserts each):
+   - Each engine reads every repeat (16 keys, 8 shapes, 3 passwords: 1152 readings) as it reads
+     the file with the last entry alone, a null included, as in item 3.
+   - On 17 key and password pairs (`DISTINGUISHED`) every engine reads `a` and `b`
+     differently, so there `ab` never reads as `a`: `r4.Filter` with each password, and
+     `r4.P`, `r4.O`, `r4.U`, `r4.EncryptMetadata`, `r3.Length`, `trailer.ID` and
+     `trailer.Encrypt` with the user or the owner password. On the other pairs at least one
+     engine reads `a` and `b` alike (with no password, every engine refuses `a` and one at
+     least refuses `b` too; with a password, all three open `/V 2` over `/R 4`, `/EFF /Foo`, and the `r4.CF` and `stdcf.CFM` `b` files;
+     pdfinfo opens `/R 2`, qpdf and pdfinfo `/StmF /Foo` and `/StrF /Foo`, qpdf a `/StdCF`
+     `/Length 5`).
+   - The engines read 91 repeat rows differently from each other (`SPLIT`), each exactly as its
+     last entry alone: they split on what a value means (with `/V` null or missing, qpdf fails,
+     mutool refuses the password and pdfinfo opens the file), never on which entry a repeat
+     reads.
+   - A lone null reads as no entry in every engine, row and password.
+   - Byte-identical files read alike with each password: the base file is the `a` row of the
+     `r4` keys but `/EncryptMetadata` and `/EFF` (their `-` row), of both `stdcf` keys and of
+     both `trailer` keys, and reads `103` with either password and `e` with none, as the
+     script's controls do.
+10. **What jpdf reads today.** jpdf's reading is `XrefDocument::open`, then `jpdf_crypt::unlock`
+   with the row's password: which password unlocked the file (`User`, `Owner`), or the error.
+   It reads `a` and `b` differently on 41 key and password pairs (`JPDF_DISTINGUISHED`): the
+   `b` of a scheme or crypt filter key (`/Filter`, `/V`, `/R`, `/CF`, `/StmF`, `/StrF`, `/EFF`,
+   `/StdCF`'s `/CFM` and `/Length`) is malformed or unsupported with every password; a `b` that
+   changes the file key or the `/U` it is checked against (`/P`, `/O`, `/U`, `/EncryptMetadata`,
+   `r3`'s `/Length`, `/ID`, `8 0 R`), only with a password (with none, `a` and `b` both need
+   one). Today:
+   - a repeat whose first entry is `a` or `b` reads as the file with that entry alone, since
+     `Dict::get` answers the first entry;
+   - a repeat whose first entry is null (`na`, `nn`) reads as `Dict::get`'s `Some(Null)`, the
+     same for both shapes: jpdf-crypt refuses it as a value of the wrong type (for `/U`,
+     "/U not 32 bytes"; for `/V`, "an integer entry is not an integer"), as no one-entry file
+     reads, and `take_first_id` reads it as no `/ID` ("encrypted document without a first /ID
+     string"), as the `-` and `n` files read;
+   - `XrefDocument::open` refuses every repeated trailer `/Encrypt`, `aa` included, as
+     `Unsupported("duplicate /Encrypt key")`.
+   So 280 of the 384 repeat rows read unlike their last entry alone (`JPDF_UNLIKE_LAST` pins the
+   count per key); #976 changes them on purpose, from this table.
+11. **PR #888's revision 5 and 6 rows.** `crates/jpdf-crypt/tests/engines/r56_repeats.txt`
+   copies lines 74 to 85 of `crates/jpdf-crypt/probe/r56.txt` at fc026eb (branch
+   `t/580-r6`), with the edit each row makes (`r56.py` lines 252 to 265 there): qpdf 12.4.2 and
+   mutool 1.28.6, the user password only. Both engines refuse `udupwrong`, `odupwrong` and
+   `u49dupwrong` (the last `/U` or `/O` is `/Wrong`), both open `udupright`, `udupsame`,
+   `pdupsame`, `lengthdup`, `foodup`, `u49dupright`, `emnulldup` and `cfreorder`, and they split
+   on `pdupwrong` (`/P -4 /P /Wrong`: qpdf refuses, mutool opens with a warning), as a last-entry
+   reading and item 9 have it. #976 reads them as the engines agree and refuses `pdupwrong`
+   (ADR 0033 Decision point 2). jpdf-crypt refuses revisions 5 and 6 on main
+   (`Unsupported`), so the test checks the record, not jpdf.
 
 ## Persistence
 Nothing is written. A writer never writes a key twice (ADR 0033 Requirements on future
@@ -145,11 +237,12 @@ None.
 ## Errors
 None added. The test runs no engine: it reads the committed table. Rerunning the script needs
 qpdf, mutool and pdfinfo on `PATH`; it stops with a message when its reader controls fail
-(item 1 of Security).
+(items 1 and 5 of Security).
 
 ## Limits
-No `Limits` change and no new input path. The files are under 1 KiB. The script runs 192 rows
-times 3 engines (about 3 s on the mini).
+No `Limits` change and no new input path. The files are under 1 KiB. Part 1's script runs 192 rows
+times 3 engines (about 3 s on the mini); part 2's runs 192 files times 3 passwords times 3
+engines (about 13 s).
 
 ## Security
 Nothing is read differently, so nothing new is accepted or refused. What the table is for:
@@ -180,11 +273,31 @@ Self-check:
      that comes to read as its last entry, or as other one-entry files than it lists, fails
      it. A row whose reading changes to another one that matches the same one-entry files
      (another error text no one-entry file gives) still passes.
-- **Filters and rules:** the engine test's comparison is per engine, per key, per shape; the
-  distinguished-key checks (the engines' and jpdf's), the split rows and the lone-null check
-  each pin their exact set.
+  5. Part 2's script (#975) reads three control files with each password before any row, in
+     the same two directories: the base file (`103` with `user` and with `owner`, `e` with none),
+     the base file with a wrong `/U` (`e` with each) and a cut file (`x`), and stops if any
+     engine reads one otherwise. So `/O` and `/U` that the script computed wrong, or a reader
+     that took a refused password for an error (or the reverse), stop it.
+  6. Part 2's table not made by its test's files, or a "last entry" claim that holds because
+     the values don't matter: as in items 2 and 3, each row's `fnv` is checked, the rows are
+     exactly 16 × 12 × 3, and `DISTINGUISHED` pins the 17 key and password pairs where every
+     engine reads `a` and `b` differently, with `ab` unlike `a` there.
+  7. Part 2's pins of jpdf: `jpdf_reads_a_repeated_key_as_its_first_entry_today` checks every
+     repeat row against the reading of its first entry (or the null-first and `/Encrypt`
+     readings item 10 names), and `JPDF_UNLIKE_LAST` pins the count per key, so a row that comes
+     to read as its last entry fails both. A change that moves a row from one reading of its
+     first entry to another the model allows (another error text for a null first, on a key
+     other than `/ID`) still passes the model; the per-key count catches it only if the row
+     then reads as its last entry.
+- **Secrets (P12):** part 2's test gives password text to `jpdf_crypt::unlock` only and reads
+  back which password unlocked the file; it reads no key. The passwords and keys are test
+  data of files we made.
+- **Filters and rules:** the engine test's comparison is per engine, per key, per shape (and,
+  in part 2, per password); the distinguished-key checks (the engines' and jpdf's), the split
+  rows and the lone-null check each pin their exact set.
 - **What the tests can't see:** whether the engines read keys this table leaves out (item 6)
-  by the same rule; the encryption dictionary (#975).
+  by the same rule; how an engine decrypts a string or stream under a repeated crypt filter
+  key (part 2's files hold none, item 7); revision 5 and 6 keys beyond item 11's record.
 
 ## Accessibility
 None.
@@ -206,3 +319,14 @@ None.
   and `b` differs, so the row test below shows which entry jpdf took there)
 - `jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes`
 - `jpdf_readings_the_letters_dont_name_are_pinned`
+
+Part 2, `crates/jpdf-crypt/tests/repeated_keys.rs`:
+- `table_has_this_tests_rows_each_tied_to_its_file`
+- `every_engine_reads_a_repeated_key_as_its_last_entry`
+- `the_engines_split_on_a_repeat_only_where_they_split_on_its_last_entry`
+- `every_engine_reads_a_lone_null_as_no_entry`
+- `identical_files_read_alike`
+- `jpdf_tells_a_from_b_on_the_keys_it_reads`
+- `jpdf_reads_a_repeated_key_as_its_first_entry_today`
+- `jpdf_reads_these_repeat_rows_unlike_their_last_entry`
+- `the_revision_5_and_6_rows_agree_but_pdupwrong`
