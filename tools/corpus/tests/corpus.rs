@@ -9,7 +9,7 @@ use std::time::Duration;
 use jpdf_corpus::fetch::{Options, Report, fetch, select};
 use jpdf_corpus::manifest::{self, Entry, Member, Method};
 use jpdf_corpus::sha1::git_blob_id;
-use jpdf_corpus::{Tier, sources};
+use jpdf_corpus::{Error, Tier, repo_root, sources};
 
 #[cfg(test)]
 fn scratch(name: &str) -> PathBuf {
@@ -240,38 +240,60 @@ fn a_fifo_in_the_cache_is_replaced_not_read() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// `manifest::load` refuses a FIFO or a directory from the opened handle, and a FIFO with no
-/// writer doesn't block the open (specs/tooling/fsio.md).
+/// `Tier::load` refuses a FIFO or a directory at the manifest from the opened handle, and a
+/// FIFO with no writer doesn't block the open (specs/tooling/fsio.md, ADR 0044). The root is
+/// canonical: the read refuses a checkout reached through a link.
 #[test]
 fn manifest_load_refuses_non_regular_files() {
-    let d = scratch("manifest-fifo");
-    let dir = d.join("dir.tsv");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut refused = vec![dir];
-    // Only where the open is non-blocking; a plain open of a FIFO blocks by design elsewhere.
-    if jpdf_fsio::OPEN_FLAGS.is_some() {
-        let fifo = d.join("fifo.tsv");
-        let st = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap();
-        assert!(st.success());
-        refused.push(fifo);
-    }
-    for p in refused {
+    let rel = Tier::Regress.manifest_rel();
+    let make = |name: &str| {
+        let root = scratch(name).canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+        root
+    };
+    let dir_root = make("manifest-dir");
+    std::fs::create_dir(dir_root.join(rel)).unwrap();
+    let fifo_root = make("manifest-fifo");
+    let st = std::process::Command::new("mkfifo")
+        .arg(fifo_root.join(rel))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    for root in [dir_root, fifo_root] {
         let (tx, rx) = std::sync::mpsc::channel();
-        let p2 = p.clone();
+        let r2 = root.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(manifest::load(&p2).map_err(|e| e.to_string()));
+            let _ = tx.send(Tier::Regress.load(&r2).map_err(|e| e.to_string()));
         });
         let r = rx
             .recv_timeout(Duration::from_secs(30))
-            .expect("manifest::load blocked");
+            .expect("the manifest read blocked");
         let e = r.unwrap_err();
         assert!(e.contains("not a regular file"), "{e}");
-        assert!(e.contains(&p.display().to_string()), "{e}");
+        assert!(e.contains(&root.join(rel).display().to_string()), "{e}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
-    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The manifest cap is inclusive: a manifest of `MAX_MANIFEST_BYTES` parses, one byte more is
+/// refused before parsing.
+#[test]
+fn manifest_size_cap() {
+    let rel = Tier::Regress.manifest_rel();
+    let root = scratch("manifest-cap").canonicalize().unwrap();
+    std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+    let cap = usize::try_from(manifest::MAX_MANIFEST_BYTES).unwrap();
+    std::fs::write(root.join(rel), vec![b'#'; cap]).unwrap();
+    assert_eq!(Tier::Regress.load(&root).unwrap().comments.len(), 1);
+    std::fs::write(root.join(rel), vec![b'#'; cap + 1]).unwrap();
+    match Tier::Regress.load(&root) {
+        Err(Error::Repo(e)) => assert!(
+            matches!(e.kind, jpdf_fsio::ReadErrorKind::TooLarge(n) if n == manifest::MAX_MANIFEST_BYTES),
+            "{e}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -325,7 +347,7 @@ fn missing_curl_is_a_download_failure() {
 
 #[test]
 fn committed_regress_manifest_matches_the_pinned_sources() {
-    let m = manifest::load(&Tier::Regress.manifest()).unwrap();
+    let m = Tier::Regress.load(&repo_root()).unwrap();
     assert!(m.entries.len() > 5000, "{}", m.entries.len());
     let mut sorted = m.entries.clone();
     sorted.sort_by(|a, b| a.blob.cmp(&b.blob));
@@ -387,7 +409,7 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
 
 #[test]
 fn smoke_manifest_parses_with_the_same_rules() {
-    let m = manifest::load(&Tier::Smoke.manifest()).unwrap();
+    let m = Tier::Smoke.load(&repo_root()).unwrap();
     assert!(m.entries.len() > 1000, "{}", m.entries.len());
 }
 

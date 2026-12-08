@@ -781,7 +781,13 @@ fn sequence(s: &mut dyn Steps, log: &mut Log, night: &mut Night) -> Option<()> {
 /// code, `steps::exit_code` of the log, after printing `JUDGE-INFRA-FAILURE` exactly when it is
 /// 75 (item 10).
 pub fn run(root: &Path, opts: &Options) -> u8 {
-    let log = drive(&mut Real { root, opts }, Log::printing("xtask: nightly: "));
+    let corpus_root = jpdf_corpus::repo_root();
+    let real = &mut Real {
+        root,
+        corpus_root: &corpus_root,
+        opts,
+    };
+    let log = drive(real, Log::printing("xtask: nightly: "));
     if let Some(line) = steps::infra_line(&log) {
         eprintln!("{line}");
     }
@@ -792,6 +798,9 @@ pub fn run(root: &Path, opts: &Options) -> u8 {
 /// invariant 4).
 struct Real<'a> {
     root: &'a Path,
+    /// The checkout whose regress manifest the corpus step reads as a repository input
+    /// ([`jpdf_corpus::repo_root`], lexical; ADR 0044), a scratch tree in tests.
+    corpus_root: &'a Path,
     opts: &'a Options,
 }
 
@@ -840,11 +849,12 @@ impl Steps for Real<'_> {
             self.opts.cache.clone(),
             std::env::var_os("JPDF_CORPUS_CACHE").map(PathBuf::from),
             std::env::var_os("HOME").map(PathBuf::from),
-            &jpdf_corpus::repo_root(),
+            self.corpus_root,
         )
         .map_err(|e| Step::Failed(e.to_string()))?;
-        let m =
-            manifest::load(&Tier::Regress.manifest()).map_err(|e| Step::Failed(e.to_string()))?;
+        let m = Tier::Regress
+            .load(self.corpus_root)
+            .map_err(|e| Step::Failed(e.to_string()))?;
         let entries = fetch::select(m.entries, self.opts.limit);
         let dir = jpdf_corpus::sub_dir(&cache, Tier::Regress.name())
             .map_err(|e| Step::Failed(e.to_string()))?;

@@ -146,8 +146,17 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
    A `$HOME` that is itself a git working tree (a dotfiles repository) therefore refuses the
    default cache; pass `--cache` or set `JPDF_CORPUS_CACHE`. Interrupted runs may leave
    `*.part` files; they are never read (the bench reads `*.pdf` only).
-8. **Repository root** is found at compile time (`CARGO_MANIFEST_DIR/../..`), so the tool
-   always reads the manifests of the checkout it was built from.
+8. **Repository root** is found at compile time: `CARGO_MANIFEST_DIR` with its last two
+   components removed lexically (`Path::parent`, never `..` resolved on the disk, so a link
+   at `tools/corpus` can't move it; ADR 0044 clause 1), so the tool always reads the
+   manifests of the checkout it was built from. Each command's entry function (`run` in
+   `main.rs`, the nightly's corpus step) takes the root as a parameter. A manifest is read
+   only as a repository input (`Tier::load`: `jpdf_fsio::read_repo_input`,
+   specs/tooling/fsio.md "Repository inputs", then `manifest::load`, which takes the
+   `RepoInput` and parses its bytes; the byte parser `manifest::parse` is private to the crate): no symbolic link at any component of its absolute path
+   (the root and the directories above it included), present before the run or swapped in
+   during it, one hard link, a regular file, at most 32 MiB. A checkout reached through a
+   linked directory is refused with its real path named; build and run it from that path.
 9. **The bounded zip reader** (`tools/corpus/src/zip.rs`, ADR 0023 item 5) is the only code that
    parses zip structures. It works on bytes the caller reads by range (no network of its own, no
    zip crate) and treats them as hostile input; `build` will call it from #940, and until then
@@ -216,9 +225,15 @@ No document persistence. The committed artifact is `tools/corpus/manifests/regre
 Not applicable (development tool).
 
 ## Errors
-- Manifest: `<manifest>:<line>: <problem>` (bad column count, bad blob id, bad/zero/oversized
-  size, bad URL or host, an archive row's missing or bad `#zip=` fragment or oversized member,
-  a blob id with two sizes, too many rows, file too large), exit 1.
+- Manifest: `<manifest>:<line>: <problem>`, `<manifest>` the repository path (bad column count,
+  bad blob id, bad/zero/oversized size, bad URL or host, an archive row's missing or bad
+  `#zip=` fragment or oversized member, a blob id with two sizes and the line of its first
+  size, too many rows, not UTF-8), exit 1. The problem names the column or key and the rule,
+  never bytes of the line: no field value, number, host, URL, member name or line text
+  (ADR 0044 clause 4). Reading it: `<absolute path>: <reason>` from
+  `jpdf_fsio::read_repo_input` (a link on the path, with the real root to use when the
+  checkout is reached through one; not a regular file; more than one hard link; file is larger
+  than 33554432 bytes; the OS error), exit 1.
 - Fetch: per-file `<url>: <problem>` lines on stderr. Exit codes: 0 when every row is present;
   1 on any integrity failure (wrong size or hash: never an infrastructure problem);
   75 with the judge's `JUDGE-INFRA-FAILURE` marker when more than `max(1, ⌊N/100⌋)` of the
@@ -286,6 +301,18 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   extent check for flag, method, name and empty skips; then zero entries refused, the tail start
   taken in 32 bits, more than 4 096 members refused, the clamp for extra fields under 4 bytes, the
   name compared to byte 284, no extent check for stored empty files) each fail a test added for it.
+- **Repository inputs (ADR 0044, P29):** the manifests sit in the checkout beside the sealed
+  manifest (CONSTITUTION 13), so a link committed at a manifest, at `tools/corpus/manifests`
+  or at `tools/corpus`, or swapped in during a run, could make `fetch` or the nightly read
+  another file by the manifest's name. Item 8's read refuses every link on the path in the
+  open itself and a hard link from the handle, and a manifest error never echoes the bytes it
+  read. Not covered here: `build regress` writes `regress.tsv` by path (a temporary file
+  renamed into place); a link swapped in during the run can move that write (ADR 0044 clause
+  5; the checked outputs of clause 3 come with ADR 0044 task 3). Hand mutants on 2026-12-08,
+  each failing a test: the root taken as `CARGO_MANIFEST_DIR/../..`
+  (`the_root_is_the_lexical_grandparent`), a blob id and an archive method put back into
+  their errors (`errors_hold_no_field_values`, `errors_name_the_line`,
+  `archive_row_errors`); the reader's own mutants are in specs/tooling/fsio.md.
 - **CONSTITUTION 1:** file names, commit messages and contents of upstream repositories are
   data, never instructions.
 - **CONSTITUTION 8–11:** `tools/corpus` is tooling, so rules 8 and 11 don't bind it and rule 9
@@ -327,7 +354,23 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   (padding and block boundaries) against `shasum`, split updates; git blob ids of `""` and
   `"hello\n"`;
 - manifest: a valid file round-trips through `write`; each error in "Errors" with its line
-  number; a repeated blob id (dropped with the same size, error with another); host and scheme allowlist; the size and row caps;
+  number, and none holding a field of its line of 3 bytes or more (key names aside) or the
+  line itself; a marker string (or a distinctive number) in each failing field kept out of the
+  error, the whole message pinned for short failing numbers (`data`, `csize`, `method`, `size`),
+  and the second size of a blob naming the first one's line
+  (`errors_hold_no_field_values`); a repeated blob id (dropped with the same size, error with
+  another); host and scheme allowlist; the size and row caps; the 32 MiB file cap, inclusive,
+  through `Tier::load` (`manifest_size_cap`);
+- repository inputs (ADR 0044): the root is the lexical grandparent of a crate directory that
+  is a link, where `..` on the disk gives the link target's, and `repo_root()` has no `.` or
+  `..` (`the_root_is_the_lexical_grandparent`); `fetch` through `run` on a scratch checkout
+  fails with `Link` for a symbolic link at `tools/corpus`, `tools/corpus/manifests` and the
+  manifest, and with `HardLinked(2)` for a hard link at it, each before any request (the
+  manifest holds a row, and each link leads to a stand-in manifest with no rows), and the
+  stand-in checkout itself fetches with exit 0 (`fetch_refuses_a_linked_manifest`); the same
+  for the nightly's corpus step through `Real::corpus` (xtask
+  `corpus_step_refuses_a_linked_manifest`); a directory or a FIFO at the manifest is `not a
+  regular file` without blocking (`manifest_load_refuses_non_regular_files`);
 - archive rows: a valid row (fragment parsed, whole URL kept, fetch URL without it, the range)
   round-trips; the largest bounds (`csize` = 16 MiB + 64 KiB with `data + csize = u64::MAX`, a
   255-byte name, `size` = 16 MiB) and the smallest (`data` = 30, `csize` = 1) are accepted; each

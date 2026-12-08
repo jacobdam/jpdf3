@@ -34,6 +34,8 @@ pub enum Error {
         path: String,
         source: std::io::Error,
     },
+    /// A repository input refused or unreadable under P29 (ADR 0044; `jpdf_fsio`).
+    Repo(jpdf_fsio::ReadError),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +49,7 @@ impl fmt::Display for Error {
             Self::Build(m) => write!(f, "build: {m}"),
             Self::Usage(m) => write!(f, "{m}"),
             Self::Io { path, source } => write!(f, "{path}: {source}"),
+            Self::Repo(e) => write!(f, "{e}"),
         }
     }
 }
@@ -55,6 +58,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
+            Self::Repo(e) => Some(e),
             _ => None,
         }
     }
@@ -91,14 +95,33 @@ impl Tier {
         }
     }
 
-    pub fn manifest(self) -> PathBuf {
-        repo_root().join(self.manifest_rel())
+    /// Reads the tier's manifest from the checkout at `root` as a repository input (P29:
+    /// no link at any component of its path, one hard link, at most
+    /// [`manifest::MAX_MANIFEST_BYTES`]) and parses it.
+    pub fn load(self, root: &Path) -> Result<manifest::Manifest, Error> {
+        let input = jpdf_fsio::read_repo_input(
+            root,
+            Path::new(self.manifest_rel()),
+            manifest::MAX_MANIFEST_BYTES,
+        )
+        .map_err(Error::Repo)?;
+        manifest::load(&input)
     }
 }
 
-/// The checkout this tool was built from (item 8).
+/// The checkout this tool was built from (item 8): this crate's directory with its last two
+/// components removed lexically, so a link at `tools/corpus` can't move it (ADR 0044 clause 1).
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo gives an absolute crate path, which always has two parents. Should it not, the
+    // `..` spelling is kept: the repository-input read refuses it (no `..` in a root).
+    lexical_root(crate_dir).unwrap_or_else(|| crate_dir.join("../.."))
+}
+
+/// The directory two components above `crate_dir`, by removing them from the path
+/// (`Path::parent`), never by resolving `..` on the disk.
+pub fn lexical_root(crate_dir: &Path) -> Option<PathBuf> {
+    crate_dir.parent()?.parent().map(Path::to_path_buf)
 }
 
 /// Resolves the cache directory (item 7): `--cache`, `$JPDF_CORPUS_CACHE`, or
@@ -205,8 +228,35 @@ mod tests {
             assert_eq!(Tier::parse(other), None, "{other}");
         }
         for t in [Tier::Smoke, Tier::Regress] {
-            assert!(t.manifest().is_file(), "{}", t.manifest().display());
+            let path = repo_root().join(t.manifest_rel());
+            assert!(path.is_file(), "{}", path.display());
         }
+    }
+
+    /// ADR 0044 clause 1: a crate directory reached through a link still gives its lexical
+    /// grandparent, where resolving `..` on the disk would give the link target's.
+    #[test]
+    fn the_root_is_the_lexical_grandparent() {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("jpdf-corpus-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("other/tools/corpus")).unwrap();
+        std::fs::create_dir_all(base.join("checkout/tools")).unwrap();
+        let crate_dir = base.join("checkout/tools/corpus");
+        std::os::unix::fs::symlink(base.join("other/tools/corpus"), &crate_dir).unwrap();
+        assert_eq!(lexical_root(&crate_dir), Some(base.join("checkout")));
+        let resolved = crate_dir.join("../..").canonicalize().unwrap();
+        assert_eq!(resolved, base.join("other"), "what `..` on the disk gives");
+        assert_eq!(lexical_root(Path::new("/corpus")), None);
+        let root = repo_root();
+        assert!(root.components().all(|c| matches!(
+            c,
+            std::path::Component::RootDir | std::path::Component::Normal(_)
+        )));
+        assert!(root.join("tools/corpus/Cargo.toml").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

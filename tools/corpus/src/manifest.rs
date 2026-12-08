@@ -1,8 +1,8 @@
 //! Manifest format (specs/tooling/corpus.md, item 2): the judge's three-column TSV.
 
 use std::collections::HashMap;
-use std::io::Read;
-use std::path::Path;
+
+use jpdf_fsio::RepoInput;
 
 use crate::Error;
 use crate::sources::{ALLOWED_HOSTS, ARCHIVE_HOSTS, MAX_BUILD_FILE};
@@ -92,31 +92,11 @@ pub struct Manifest {
     pub entries: Vec<Entry>,
 }
 
-/// Reads and parses a manifest file (read bounded at the cap + 1 byte). The open never
-/// waits for a FIFO writer where `jpdf_fsio::OPEN_FLAGS` is set (specs/tooling/fsio.md), and anything but a regular file is refused from the opened
-/// handle.
-pub fn load(path: &Path) -> Result<Manifest, Error> {
-    let name = path.display().to_string();
-    let io = |source| Error::Io {
-        path: name.clone(),
-        source,
-    };
-    let file = jpdf_fsio::open_nonblocking(path).map_err(io)?;
-    if !file.metadata().map_err(io)?.is_file() {
-        return Err(io(std::io::Error::other("not a regular file")));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
-        return Err(manifest_err(
-            &name,
-            0,
-            format!("file is larger than {MAX_MANIFEST_BYTES} bytes"),
-        ));
-    }
-    parse(&name, &bytes)
+/// Parses a manifest read as a repository input (ADR 0044: only `jpdf_fsio::read_repo_input`
+/// makes a `RepoInput`, so no manifest is parsed from a file opened another way). Errors name
+/// the repository path.
+pub fn load(input: &RepoInput) -> Result<Manifest, Error> {
+    parse(&input.path().display().to_string(), input.bytes())
 }
 
 fn manifest_err(name: &str, line: usize, message: String) -> Error {
@@ -127,12 +107,13 @@ fn manifest_err(name: &str, line: usize, message: String) -> Error {
     }
 }
 
-/// Parses manifest bytes; `name` is used in errors.
-pub fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
+/// Parses manifest bytes; `name` is used in errors. An error names the line and what was wrong
+/// with it, never bytes of the line (no field value, ADR 0044 clause 4).
+pub(crate) fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
     let text = std::str::from_utf8(bytes)
         .map_err(|e| manifest_err(name, 0, format!("not UTF-8 ({e})")))?;
     let mut out = Manifest::default();
-    let mut seen = HashMap::new();
+    let mut seen: HashMap<&str, (u64, usize)> = HashMap::new();
     for (i, line) in text.split('\n').enumerate() {
         let lineno = i.saturating_add(1);
         let err = |m: String| manifest_err(name, lineno, m);
@@ -156,20 +137,24 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
         let member = check_url(url).map_err(&err)?;
         if member.is_some() && size > MAX_MEMBER_BYTES {
             return Err(err(format!(
-                "archive member size {size} is larger than {MAX_MEMBER_BYTES}"
+                "archive member size is larger than {MAX_MEMBER_BYTES}"
             )));
         }
         // The judge's smoke manifest lists a few files under two names: the same blob and
         // size again is dropped; the same blob with another size is an error.
         match seen.get(blob) {
-            Some(&first) if first == size => continue,
-            Some(_) => return Err(err(format!("blob id {blob} listed with two sizes"))),
+            Some(&(first, _)) if first == size => continue,
+            Some(&(_, at)) => {
+                return Err(err(format!(
+                    "blob id listed with two sizes (first at line {at})"
+                )));
+            }
             None => {}
         }
         if out.entries.len() >= MAX_ROWS {
             return Err(err(format!("more than {MAX_ROWS} rows")));
         }
-        seen.insert(blob, size);
+        seen.insert(blob, (size, lineno));
         out.entries.push(Entry {
             blob: blob.to_string(),
             size,
@@ -188,7 +173,7 @@ fn check_blob(blob: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err(format!("bad blob id {blob:?} (40 lowercase hex digits)"))
+        Err("bad blob id (40 lowercase hex digits)".into())
     }
 }
 
@@ -201,9 +186,10 @@ fn parse_decimal(text: &str) -> Option<u64> {
 }
 
 fn parse_size(size: &str) -> Result<u64, String> {
-    let n = parse_decimal(size).ok_or_else(|| format!("bad size {size:?}"))?;
+    let n =
+        parse_decimal(size).ok_or("bad size (a decimal number with no sign or leading zero)")?;
     if n > MAX_ENTRY_BYTES {
-        return Err(format!("size {n} is larger than {MAX_ENTRY_BYTES}"));
+        return Err(format!("size is larger than {MAX_ENTRY_BYTES}"));
     }
     Ok(n)
 }
@@ -219,26 +205,22 @@ pub fn check_url(url: &str) -> Result<Option<Member>, String> {
     if url.chars().any(char::is_control) {
         return Err("URL contains a control character".into());
     }
-    let rest = url
-        .strip_prefix("https://")
-        .ok_or_else(|| format!("URL {url:?} is not https://"))?;
-    let (host, path) = rest
-        .split_once('/')
-        .ok_or_else(|| format!("URL {url:?} has no path"))?;
+    let rest = url.strip_prefix("https://").ok_or("URL is not https://")?;
+    let (host, path) = rest.split_once('/').ok_or("URL has no path")?;
     if ARCHIVE_HOSTS.contains(&host) {
         let (path, fragment) = path
             .rsplit_once('#')
-            .ok_or_else(|| format!("archive URL {url:?} has no #zip= fragment"))?;
+            .ok_or("archive URL has no #zip= fragment")?;
         if path.is_empty() {
-            return Err(format!("URL {url:?} has no path"));
+            return Err("URL has no path".into());
         }
         return parse_fragment(fragment).map(Some);
     }
     if !ALLOWED_HOSTS.contains(&host) {
-        return Err(format!("host {host:?} is not allowed"));
+        return Err("URL host is not allowed".into());
     }
     if path.is_empty() {
-        return Err(format!("URL {url:?} has no path"));
+        return Err("URL has no path".into());
     }
     Ok(None)
 }
@@ -246,7 +228,7 @@ pub fn check_url(url: &str) -> Result<Option<Member>, String> {
 /// Parses `zip=<member name>;data=<offset>;csize=<bytes>;method=<0|8>`, keys in that order
 /// (ADR 0023 item 1). The name holds no `;`, so the split is exact.
 fn parse_fragment<'a>(fragment: &'a str) -> Result<Member, String> {
-    let bad = |what: &str| format!("bad #zip= fragment {fragment:?}: {what}");
+    let bad = |what: &str| format!("bad #zip= fragment: {what}");
     let parts: Vec<&str> = fragment.split(';').collect();
     let [name, data, csize, method] = parts[..] else {
         return Err(bad("expected zip=;data=;csize=;method="));
@@ -259,22 +241,20 @@ fn parse_fragment<'a>(fragment: &'a str) -> Result<Member, String> {
     check_member_name(name).map_err(|m| bad(&m))?;
     let number = |part: &'a str, key: &str| {
         let text = value(part, key)?;
-        parse_decimal(text).ok_or_else(|| bad(&format!("bad number {text:?} after {key}")))
+        parse_decimal(text).ok_or_else(|| bad(&format!("bad number after {key}")))
     };
     let data = number(data, "data=")?;
     let csize = number(csize, "csize=")?;
     let method = match value(method, "method=")? {
         "0" => Method::Stored,
         "8" => Method::Deflate,
-        other => return Err(bad(&format!("method {other:?} is not 0 or 8"))),
+        _ => return Err(bad("method is not 0 or 8")),
     };
     if data < MIN_MEMBER_DATA {
-        return Err(bad(&format!("data {data} is less than {MIN_MEMBER_DATA}")));
+        return Err(bad(&format!("data is less than {MIN_MEMBER_DATA}")));
     }
     if csize > MAX_MEMBER_CSIZE {
-        return Err(bad(&format!(
-            "csize {csize} is larger than {MAX_MEMBER_CSIZE}"
-        )));
+        return Err(bad(&format!("csize is larger than {MAX_MEMBER_CSIZE}")));
     }
     if data.checked_add(csize).is_none() {
         return Err(bad("data + csize overflows"));
@@ -294,14 +274,10 @@ pub(crate) fn check_member_name(name: &str) -> Result<(), String> {
         return Err(format!("member name is not 1 to {MAX_MEMBER_NAME} bytes"));
     }
     if !name.bytes().all(|b| (b' '..=b'~').contains(&b)) || name.contains([';', '#']) {
-        return Err(format!(
-            "member name {name:?} is not printable ASCII without ; or #"
-        ));
+        return Err("member name is not printable ASCII without ; or #".into());
     }
     if name.starts_with('/') || name.split('/').any(|seg| seg == "..") {
-        return Err(format!(
-            "member name {name:?} starts with / or has a .. segment"
-        ));
+        return Err("member name starts with / or has a .. segment".into());
     }
     Ok(())
 }
@@ -347,6 +323,21 @@ mod tests {
 
     fn row(blob: &str, size: &str, url: &str) -> String {
         format!("{blob}\t{size}\t{url}\n")
+    }
+
+    /// ADR 0044 clause 4: the message holds no field of the failing (last) line of 3 bytes
+    /// or more, nor the line itself.
+    fn no_field_in(text: &str, message: &str) {
+        let line = text.lines().last().unwrap_or_default();
+        assert!(!message.contains(line), "{message}");
+        // Key names (and parts of them, as `size` of `csize`) are the format's, not values.
+        let keys = "zip data csize method";
+        for field in line
+            .split(['\t', '#', ';', '='])
+            .filter(|f| f.len() >= 3 && !keys.contains(f))
+        {
+            assert!(!message.contains(field), "{field:?} in {message}");
+        }
     }
 
     fn err_of(text: &str) -> (usize, String) {
@@ -444,6 +435,7 @@ mod tests {
             let (line, message) = err_of(&text);
             assert!(message.contains(want), "{text:?}: {message}");
             assert_eq!(line, text.lines().count(), "{text:?}");
+            no_field_in(&text, &message);
         }
         let (_, m) = err_of(&row(B1, "5", "https://raw.githubusercontent.com/a\u{7}"));
         assert!(m.contains("control"), "{m}");
@@ -503,23 +495,109 @@ mod tests {
         );
     }
 
+    /// A marker string in each field that can fail never reaches the error (ADR 0044
+    /// clause 4), and neither does a failing number.
     #[test]
-    fn file_size_cap() {
-        let dir = std::env::temp_dir().join(format!("jpdf-corpus-cap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("big.tsv");
-        std::fs::write(
-            &p,
-            vec![b'#'; usize::try_from(MAX_MANIFEST_BYTES).unwrap() + 1],
-        )
-        .unwrap();
-        match load(&p) {
-            Err(Error::Manifest {
-                line: 0, message, ..
-            }) => assert!(message.contains("larger")),
-            other => panic!("{other:?}"),
+    fn errors_hold_no_field_values() {
+        const MK: &str = "MARKERxyz";
+        let git = "https://raw.githubusercontent.com/o/r/c/f.pdf";
+        let a = |frag: &str| format!("{ARCH}#{frag}");
+        let ok = "data=30;csize=1;method=8";
+        let rows = [
+            row(&format!("{MK}{}", &B1[9..]), "5", git),
+            row(B1, &format!("5{MK}"), git),
+            row(B1, "99999999999", git),
+            row(B1, "5", &format!("http://{MK}/a")),
+            row(B1, "5", &format!("https://{MK}.example/a")),
+            row(
+                B1,
+                "5",
+                &format!("https://raw.githubusercontent.com/{MK}\u{7}"),
+            ),
+            row(
+                B1,
+                "5",
+                &format!("https://digitalcorpora.s3.amazonaws.com/{MK}"),
+            ),
+            row(B1, "5", &a(&format!("zip={MK}é;{ok}"))),
+            row(B1, "5", &a(&format!("zip=../{MK};{ok}"))),
+            row(B1, "5", &a(&format!("zip=a;data=0{MK};csize=1;method=8"))),
+            row(B1, "5", &a(&format!("zip=a;data=30;csize=1;method={MK}"))),
+            row(B1, "5", &a(&format!("{MK}=a;{ok}"))),
+            row(B1, "5", &a("zip=a;data=29;csize=1;method=8")),
+            row(B1, "5", &a("zip=a;data=30;csize=99999999999;method=8")),
+            row(B1, "16777299", &a(&format!("zip=a;{ok}"))),
+            format!("{}{}", row(B1, "5", git), row(B1, "77777", git)),
+        ];
+        for text in rows {
+            let (_, message) = err_of(&text);
+            for leak in [MK, "29;", "99999999999", "16777299", "77777", "\u{7}"] {
+                assert!(!message.contains(leak), "{leak:?} in {message}");
+            }
+            no_field_in(&text, &message);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        // Short numbers can't be told apart by a marker: the whole message is pinned.
+        for (frag, want) in [
+            (
+                "zip=a;data=29;csize=1;method=8",
+                "bad #zip= fragment: data is less than 30",
+            ),
+            (
+                "zip=a;data=30;csize=0;method=8",
+                "bad #zip= fragment: bad number after csize=",
+            ),
+            (
+                "zip=a;data=07;csize=1;method=8",
+                "bad #zip= fragment: bad number after data=",
+            ),
+            (
+                "zip=a;data=30;csize=1;method=1",
+                "bad #zip= fragment: method is not 0 or 8",
+            ),
+            (
+                "zip=a;data=30;csize=1;method=08",
+                "bad #zip= fragment: method is not 0 or 8",
+            ),
+        ] {
+            assert_eq!(
+                err_of(&row(B1, "5", &a(frag))),
+                (1, want.to_string()),
+                "{frag}"
+            );
+        }
+        assert_eq!(
+            err_of(&row(
+                B1,
+                "5",
+                &a(&format!("zip=a;data={};csize=1;method=8", u64::MAX))
+            )),
+            (1, "bad #zip= fragment: data + csize overflows".to_string())
+        );
+        assert_eq!(
+            err_of(&row(B1, "5", &a("zip=a;data=30;csize=+1;method=8"))),
+            (1, "bad #zip= fragment: bad number after csize=".to_string())
+        );
+        for (size, want) in [
+            (
+                "+5",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
+            (
+                "0",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
+            (
+                "05",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
+        ] {
+            assert_eq!(err_of(&row(B1, size, git)), (1, want.to_string()), "{size}");
+        }
+        let (line, m) = err_of(&format!("{}\n{}", row(B1, "5", git), row(B1, "6", git)));
+        assert_eq!(
+            (line, m.as_str()),
+            (3, "blob id listed with two sizes (first at line 1)")
+        );
     }
 
     const ARCH: &str =
@@ -612,17 +690,14 @@ mod tests {
                 f(&format!("zip={};{ok}", char::from(0xe9))),
                 "not printable ASCII",
             ),
-            (
-                f("zip=a;data=29;csize=1;method=8"),
-                "data 29 is less than 30",
-            ),
+            (f("zip=a;data=29;csize=1;method=8"), "data is less than 30"),
             (
                 f("zip=a;data=030;csize=1;method=8"),
-                "bad number \"030\" after data=",
+                "bad number after data=",
             ),
             (
                 f("zip=a;data=30;csize=0;method=8"),
-                "bad number \"0\" after csize=",
+                "bad number after csize=",
             ),
             (f("zip=a;data=30;csize=+1;method=8"), "bad number"),
             (f("zip=a;data=30;csize=;method=8"), "bad number"),
@@ -641,10 +716,7 @@ mod tests {
                 f(&format!("zip=a;data={};csize=1;method=8", u64::MAX)),
                 "data + csize overflows",
             ),
-            (
-                f("zip=a;data=30;csize=1;method=1"),
-                "method \"1\" is not 0 or 8",
-            ),
+            (f("zip=a;data=30;csize=1;method=1"), "method is not 0 or 8"),
             (f("zip=a;data=30;csize=1;method=08"), "is not 0 or 8"),
             (
                 "http://digitalcorpora.s3.amazonaws.com/x.zip#zip=a;data=30;csize=1;method=8"
@@ -666,6 +738,7 @@ mod tests {
             let (line, message) = err_of(&text);
             assert!(message.contains(want), "{url:?}: {message}");
             assert_eq!(line, 1, "{url:?}");
+            no_field_in(&text, &message);
         }
         // The 2048-byte URL limit counts the whole URL, fragment included.
         let frag = format!("#zip=a;{ok}");
@@ -685,7 +758,7 @@ mod tests {
         let url = f(&format!("zip=a;{ok}"));
         let (_, m) = err_of(&row(B1, "16777217", &url));
         assert!(
-            m.contains("archive member size 16777217 is larger than 16777216"),
+            m.contains("archive member size is larger than 16777216") && !m.contains("16777217"),
             "{m}"
         );
         assert!(
