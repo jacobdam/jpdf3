@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::Limits;
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
-use crate::lexer::{LexBudget, Parser, Token, is_whitespace};
+use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
 use crate::objstm;
@@ -1210,7 +1210,7 @@ fn parse_section(
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
     let first = match p.lexer.next_token() {
-        Err(SyntaxError::Malformed { .. }) => None,
+        Err(ParseError::Malformed { .. }) => None,
         other => other?,
     };
     match first {

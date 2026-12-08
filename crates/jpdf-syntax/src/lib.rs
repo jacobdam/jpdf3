@@ -22,6 +22,8 @@ mod objstm;
 #[cfg(test)]
 mod objstm_tests;
 mod recovery;
+#[cfg(test)]
+mod resume_tests;
 mod stream;
 #[cfg(test)]
 mod stream_tests;
