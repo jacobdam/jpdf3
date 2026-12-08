@@ -260,7 +260,8 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     target before any replay runs: through the wrapper a failed `exec` would read as a failed
     target), a log that can't be created or a replay that can't start is an error,
     `replay: <error>`, kept only when the pass had none; the targets that failed before it still
-    count. With no target started there is no replay and no build.
+    count. With no target started there is no replay and no build. The replay checks only each
+    exit status: it records no counted or OS peak and has no baseline (P8's "Not yet").
     Status: a failure before any target ran (no project, a failed install, list or build, a
     seed that can't be written), a target that couldn't start, a log that couldn't be
     created, a replay error, or an artifact that couldn't be copied is `failed`, a tool
@@ -452,8 +453,11 @@ when the wrapper is used). A usage error prints the problem and the usage line.
 - Fuzz: `--fuzz-seconds` ≤ 3600 per target (libFuzzer's `-max_total_time`), so the pass takes
   ⌈targets / cores⌉ × S plus the build; ≤ 100 artifacts copied per target. The replay runs
   each corpus file once, ≤ 10 s each (a slower one fails its target), under the 2 GiB
-  address-space limit and 2048 MB RSS; its time is the corpus size, which the pass bounds (the
-  inputs it kept in S seconds, ≤ 4096 bytes each), plus a second build of the targets.
+  address-space limit and 2048 MB RSS, plus a second build of the targets. Its time is the
+  corpus size: on CI, which starts from the seeds each night, the pass bounds it (the inputs it
+  kept in S seconds, ≤ 4096 bytes each); a local `fuzz/corpus/` grows across runs
+  (specs/tooling/fuzz.md, Persistence), so a local replay runs every earlier run's inputs too,
+  with no overall time limit.
 - Exact-boundary tests: `--limit` 200 000 passes and 200 001 fails, 0 fails; `--max-minutes`
   1440 passes, 1441 and 0 fail; `--bench-minutes` 0 and 120 pass, 121 fails, and 1 gives a
   60 s limit; `--fuzz-seconds` 0 and 3600 pass, 3601 fails; a bench sample of exactly 20

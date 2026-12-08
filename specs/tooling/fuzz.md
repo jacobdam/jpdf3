@@ -174,8 +174,8 @@ without seeds (≈ 1150 with seeds).
 - `xtask/src/fuzz.rs` `every_target_installs_the_capped_allocator`: each of the five target
   files named in `fuzz/Cargo.toml` has exactly one `#[global_allocator]`, directly above
   `static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);`,
-  and exactly one `fuzz_target!`, whose `init` installs the gauge (a text check: the targets
-  build only on nightly). `crates/jpdf-alloc` `the_fuzz_cap_is_1024_mib` pins the value.
+  and exactly one line that starts with `fuzz_target!(` (unindented), whose `init` installs the
+  gauge (a text check: the targets build only on nightly). `crates/jpdf-alloc` `the_fuzz_cap_is_1024_mib` pins the value.
   #519's PR records a hand probe: `engine_open` built without a sanitizer with an extra
   allocation of 8 × the first byte MiB passes at 800 MiB and, at 1120 MiB, aborts with
   `memory allocation of 1174405120 bytes failed` and a saved `crash-…` artifact.
