@@ -180,7 +180,10 @@ fn source(archives: u32) -> ArchiveSource {
         base: BASE,
         layout: Layout::GovDocs1,
         archives,
+        first: 0,
+        end: archives,
         every: 1,
+        except_every: 0,
         modulus: 2,
         license: "test terms",
     }
@@ -644,7 +647,10 @@ fn two_sources_keep_their_archives_and_counts_apart() {
         base: safe_base,
         layout: Layout::SafeDocs,
         archives: 1,
+        first: 0,
+        end: 1,
         every: 1,
+        except_every: 0,
         modulus: 3,
         license: "other terms",
     };
@@ -904,4 +910,94 @@ fn errors_name_the_member() {
         url("000")
     );
     assert!(e.contains(&want), "{e}");
+}
+
+/// ADR 0023 item 7 end to end with served archives: shard 2 reads archives 0064 to 0127 but
+/// never 0080 (a regress archive), takes every member named the SafeDocs way at modulus 1,
+/// and its merge leaves out the blob ids of the prior manifests (regress and earlier shards)
+/// and files repeated across archives. Its pins errors name the shard's pins file, and its
+/// pins file says its tier.
+#[test]
+fn a_wide_shard_samples_its_archives_and_skips_prior_blobs() {
+    let src = crate::sources::wide_source(2).unwrap();
+    let mut s = Served::default();
+    for k in 64..128u32 {
+        let own = format!("{k:07}.pdf").leak();
+        let text = format!("%PDF-1.4 wide {k}");
+        let members = [
+            stored(own, text.as_bytes()),
+            stored("0000001.pdf", b"%PDF-1.4 in every archive"),
+            stored("readme.txt", b"other"),
+        ];
+        s.files.insert(src.archive_url(k), archive(&members, 0));
+    }
+    let rel = crate::Tier::Wide(2).pins_rel().unwrap();
+    let (groups, pins) = sample_at(&s, &[src], None, &rel, 4).unwrap();
+    let [g] = &groups[..] else {
+        panic!("one group")
+    };
+    assert_eq!(g.rows.len(), 63 * 2, "two members of 63 archives");
+    let skipped = src.archive_url(80);
+    assert!(
+        s.log().iter().all(|(u, _, _)| *u != skipped),
+        "0080 is regress"
+    );
+    assert_eq!(pins.len(), 63);
+    assert!(g.tail.starts_with(
+        " archives=63 every=1 first=64 last=127 except_every=80 of=7933 modulus=1 sampled=126 \
+         too_large=0 other=63 "
+    ));
+    // The merge after a prior manifest holding archive 0064's own file and nothing else.
+    let prior_entry = |text: &str| Entry {
+        blob: git_blob_id(text.as_bytes()),
+        size: 0,
+        url: String::new(),
+        member: None,
+    };
+    let prior = crate::manifest::Manifest {
+        comments: Vec::new(),
+        entries: vec![prior_entry("%PDF-1.4 wide 64")],
+    };
+    let m = crate::build::merge_after("wide-0002", &[("regress.tsv", &prior)], &groups).unwrap();
+    // 62 own files (0064's is in the prior manifest) and the shared file once.
+    assert_eq!(m.entries.len(), 63);
+    assert!(m.entries.iter().all(|e| e.blob != prior.entries[0].blob));
+    assert_eq!(m.comments[2], "excludes regress.tsv rows=1");
+    assert!(
+        m.comments[3].contains(" files=63 archives=63 "),
+        "{:?}",
+        m.comments
+    );
+    // Its pins: written for the tier, read back, and checked with its path in the errors.
+    let text = write_pins_for(&pins, "wide-0002");
+    assert!(text.starts_with(
+        "# Archive pins of the wide-0002 tier. Written by `jpdf-corpus build wide-0002 --repin`"
+    ));
+    assert_eq!(parse_pins_at(&text, &rel).unwrap(), pins_of_lines(&pins, 5));
+    let mut bad = parse_pins_at(&text, &rel).unwrap();
+    bad[1].length = bad[1].length.saturating_add(1);
+    let e = plan_sample_at(&s, &[src], Some(&bad), &rel, 2)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.ends_with("not the pinned length (tools/corpus/manifests/wide/0002-pins.tsv:6)"),
+        "{e}"
+    );
+    let e = parse_pins_at("x\n", &rel).unwrap_err();
+    assert!(
+        e.starts_with("tools/corpus/manifests/wide/0002-pins.tsv:1: "),
+        "{e}"
+    );
+    assert!(plan_sample_at(&s, &[src], Some(&bad[..62]), &rel, 2).is_err());
+}
+
+/// `pins` with their `line` set as a pins file whose first row is line `first` gives them.
+fn pins_of_lines(pins: &[Pin], first: usize) -> Vec<Pin> {
+    pins.iter()
+        .enumerate()
+        .map(|(i, p)| Pin {
+            line: add(first, i),
+            ..p.clone()
+        })
+        .collect()
 }

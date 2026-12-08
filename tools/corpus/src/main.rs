@@ -8,8 +8,8 @@ use jpdf_corpus::{
     Error, Tier, archive, build, fetch, manifest, repo_root, resolve_cache, sources, sub_dir,
 };
 
-const USAGE: &str = "usage: jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]\n       \
-     jpdf-corpus fetch <smoke|regress> [--cache DIR] [--limit N] [--jobs J]";
+const USAGE: &str = "usage: jpdf-corpus build <regress|wide-NNNN> [--cache DIR] [--jobs J] [--repin]\n       \
+     jpdf-corpus fetch <smoke|regress|wide-NNNN> [--cache DIR] [--limit N] [--jobs J]";
 
 /// The judge's infrastructure marker (CONTRACT; `ops/judge/lib/common.py`).
 const INFRA_MARKER: &str = "JUDGE-INFRA-FAILURE";
@@ -32,8 +32,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     let tier_name = it.next().ok_or("missing tier")?;
     let tier = Tier::parse(tier_name).ok_or_else(|| format!("unknown tier {tier_name:?}"))?;
-    if command == "build" && tier != Tier::Regress {
-        return Err(format!("build supports only regress, not {tier_name:?}"));
+    if command == "build" && tier == Tier::Smoke {
+        return Err(format!(
+            "build supports only regress and wide-NNNN, not {tier_name:?}"
+        ));
     }
     let (mut cache, mut limit, mut jobs, mut repin) = (None, None, None, false);
     while let Some(flag) = it.next() {
@@ -81,7 +83,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     })
 }
 
-/// Refuses an output of `build regress` (ADR 0044 clause 3): walking `rel` below `root` one
+/// Refuses an output of `build` (ADR 0044 clause 3): walking `rel` below `root` one
 /// component at a time with `symlink_metadata` (which never follows a link), a symbolic link
 /// at any component, a directory component that is not a directory, or an output present that
 /// is not a regular file. An output not yet written is checked through its directory.
@@ -165,23 +167,66 @@ fn publish(outputs: &[(&Path, &[u8])]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Where `build regress` writes (ADR 0044 clause 3): the manifest and the pins under `root`.
+/// Creates the directory `rel` below `root` if it is missing, each component checked first with
+/// `symlink_metadata` like [`check_output`]'s, and made with `create_dir`, which never follows a
+/// link (one planted there meanwhile fails it). The `wide` directory is the only one made.
+fn make_dir(root: &Path, rel: &str) -> Result<(), Error> {
+    let mut at = root.to_path_buf();
+    for part in Path::new(rel).components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err(Error::Build(format!("{rel}: not a plain relative path")));
+        };
+        at.push(name);
+        let io = |source| Error::Io {
+            path: at.display().to_string(),
+            source,
+        };
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+                return Err(Error::Build(format!(
+                    "{}: not a plain directory; outputs are written only through plain \
+                     directories (ADR 0044 clause 3)",
+                    at.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&at).map_err(io)?;
+            }
+            Err(e) => return Err(io(e)),
+        }
+    }
+    Ok(())
+}
+
+/// Where `build <tier>` writes (ADR 0044 clause 3): the tier's manifest and pins under `root`.
 /// The only constructor, [`Outputs::check`], checks both paths before any work, and writes go
 /// only through the paths it checked.
 struct Outputs {
     root: PathBuf,
+    manifest_rel: String,
+    pins_rel: String,
     manifest: PathBuf,
     pins: PathBuf,
 }
 
 impl Outputs {
-    fn check(root: &Path) -> Result<Self, Error> {
-        check_output(root, Tier::Regress.manifest_rel())?;
-        check_output(root, archive::PINS_REL)?;
+    fn check(root: &Path, tier: Tier) -> Result<Self, Error> {
+        let manifest_rel = tier.manifest_rel();
+        let pins_rel = tier
+            .pins_rel()
+            .ok_or_else(|| Error::Usage(format!("{} is not built", tier.name())))?;
+        if matches!(tier, Tier::Wide(_)) {
+            make_dir(root, jpdf_corpus::WIDE_DIR_REL)?;
+        }
+        check_output(root, &manifest_rel)?;
+        check_output(root, &pins_rel)?;
         Ok(Self {
             root: root.to_path_buf(),
-            manifest: root.join(Tier::Regress.manifest_rel()),
-            pins: root.join(archive::PINS_REL),
+            manifest: root.join(&manifest_rel),
+            pins: root.join(&pins_rel),
+            manifest_rel,
+            pins_rel,
         })
     }
 
@@ -195,7 +240,7 @@ impl Outputs {
         };
         let old = jpdf_fsio::read_repo_input(
             &self.root,
-            Path::new(Tier::Regress.manifest_rel()),
+            Path::new(&self.manifest_rel),
             manifest::MAX_MANIFEST_BYTES,
         );
         let done = publish(&[
@@ -218,32 +263,50 @@ impl Outputs {
     }
 }
 
-/// `build regress` (items 5 and 10): the outputs checked and the pins read (unless
-/// `--repin`) before any request, then the git sources, then the archive sample.
-fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error> {
-    let out = Outputs::check(root)?;
+/// `build <tier>` (items 5, 10 and 11): the outputs checked and every repository input read
+/// (the pins unless `--repin`; for a `wide` shard, `regress.tsv` and each earlier shard's
+/// manifest) before any request, then the tier's sources, archives read through `reader`
+/// ([`archive::Curl`] in [`run`]; tests pass one that records each request).
+fn build_tier(
+    a: &Args,
+    cache: &Path,
+    root: &Path,
+    reader: &dyn archive::Ranges,
+) -> Result<ExitCode, Error> {
+    let out = Outputs::check(root, a.tier)?;
     let pins = if a.repin {
         None
     } else {
-        Some(archive::load_pins(root)?)
+        Some(archive::load_pins_at(root, &out.pins_rel)?)
     };
-    let mut groups = Vec::new();
-    for src in sources::REGRESS {
-        let files = build::list_source(cache, &src)?;
-        eprintln!("{}: {} PDFs", src.name, files.len());
-        groups.push(build::Group::git(&src, &files));
-    }
-    let reader = archive::Curl(fetch::Options {
-        jobs: a.jobs,
-        ..fetch::Options::default()
-    });
-    let (archive_groups, served) =
-        archive::sample(&reader, &sources::REGRESS_ARCHIVES, pins.as_deref(), a.jobs)?;
-    groups.extend(archive_groups);
-    let m = build::merge(a.tier.name(), &groups)?;
+    let tier = a.tier.name();
+    let (m, served) = match a.tier {
+        Tier::Wide(n) => {
+            let prior = wide_prior(root, n)?;
+            let src =
+                sources::wide_source(n).ok_or_else(|| Error::Usage(format!("no shard {tier}")))?;
+            let (groups, served) =
+                archive::sample_at(reader, &[src], pins.as_deref(), &out.pins_rel, a.jobs)?;
+            let named: Vec<(&str, &manifest::Manifest)> =
+                prior.iter().map(|(rel, m)| (rel.as_str(), m)).collect();
+            (build::merge_after(&tier, &named, &groups)?, served)
+        }
+        _ => {
+            let mut groups = Vec::new();
+            for src in sources::REGRESS {
+                let files = build::list_source(cache, &src)?;
+                eprintln!("{}: {} PDFs", src.name, files.len());
+                groups.push(build::Group::git(&src, &files));
+            }
+            let (archive_groups, served) =
+                archive::sample(reader, &sources::REGRESS_ARCHIVES, pins.as_deref(), a.jobs)?;
+            groups.extend(archive_groups);
+            (build::merge(&tier, &groups)?, served)
+        }
+    };
     // Checked before either file is written: a manifest `fetch` would refuse is never written.
     let text = build::render(&m)?;
-    let pins_text = archive::write_pins(&served);
+    let pins_text = archive::write_pins_for(&served, &tier);
     out.publish(&text, a.repin.then_some(pins_text.as_str()))?;
     let bytes: u64 = m
         .entries
@@ -252,10 +315,22 @@ fn build_regress(a: &Args, cache: &Path, root: &Path) -> Result<ExitCode, Error>
         .fold(0, u64::saturating_add);
     eprintln!(
         "{}: {} files, {bytes} bytes",
-        a.tier.manifest_rel(),
+        out.manifest_rel,
         m.entries.len()
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// The manifests shard `wide-<n>` leaves out (ADR 0023 item 7): `regress.tsv`, then each
+/// earlier shard's, every one read as a repository input and required (a missing earlier
+/// shard fails the build, so a shard never repeats a file an earlier one holds).
+fn wide_prior(root: &Path, n: u16) -> Result<Vec<(String, manifest::Manifest)>, Error> {
+    let mut prior = vec![(Tier::Regress.manifest_rel(), Tier::Regress.load(root)?)];
+    for k in 1..n {
+        let t = Tier::Wide(k);
+        prior.push((t.manifest_rel(), t.load(root)?));
+    }
+    Ok(prior)
 }
 
 /// The command on the checkout at `root` (in `main`, [`repo_root`]; ADR 0044 Enforcement 1:
@@ -268,11 +343,15 @@ fn run(a: Args, root: &Path) -> Result<ExitCode, Error> {
         root,
     )?;
     if a.command == "build" {
-        return build_regress(&a, &cache, root);
+        let reader = archive::Curl(fetch::Options {
+            jobs: a.jobs,
+            ..fetch::Options::default()
+        });
+        return build_tier(&a, &cache, root, &reader);
     }
     let m = a.tier.load(root)?;
     let entries = fetch::select(m.entries, a.limit);
-    let dir = sub_dir(&cache, a.tier.name())?;
+    let dir = sub_dir(&cache, &a.tier.name())?;
     let opts = fetch::Options {
         jobs: a.jobs,
         ..fetch::Options::default()
@@ -335,7 +414,7 @@ mod tests {
             .unwrap()
             .join(format!("jpdf-corpus-run-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let rel = Tier::Regress.manifest_rel();
+        let rel = &Tier::Regress.manifest_rel();
         let make = |name: &str, bytes: &str| {
             let root = base.join(name);
             std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
@@ -407,7 +486,7 @@ mod tests {
     fn build_refuses_links_before_any_request() {
         use std::os::unix::fs::symlink;
         let base = scratch("build-links");
-        let (manifest_rel, pins_rel) = (Tier::Regress.manifest_rel(), archive::PINS_REL);
+        let (manifest_rel, pins_rel) = (&Tier::Regress.manifest_rel(), archive::PINS_REL);
         let make = |name: &str| {
             let root = base.join(name);
             std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
@@ -467,12 +546,177 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // Without links: both outputs pass the check (and missing ones too), the pins are read.
-        assert!(Outputs::check(&stand_in).is_ok());
+        assert!(Outputs::check(&stand_in, Tier::Regress).is_ok());
         assert_eq!(archive::load_pins(&stand_in).unwrap(), []);
         let empty = base.join("empty");
         std::fs::create_dir_all(empty.join("tools/corpus/manifests")).unwrap();
-        assert!(Outputs::check(&empty).is_ok());
+        assert!(Outputs::check(&empty, Tier::Regress).is_ok());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// An archive host that answers nothing and counts the requests made to it.
+    #[derive(Default)]
+    struct NoHost(std::sync::atomic::AtomicUsize);
+
+    impl NoHost {
+        fn refuse(&self, url: &str) -> String {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            format!("no host: {url}")
+        }
+
+        fn requests(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl archive::Ranges for NoHost {
+        fn length(&self, url: &str) -> Result<u64, String> {
+            Err(self.refuse(url))
+        }
+
+        fn read(&self, url: &str, _: u64, _: u64) -> Result<Vec<u8>, String> {
+            Err(self.refuse(url))
+        }
+    }
+
+    /// ADR 0044 Verification for `build wide-NNNN` through its entry function, and ADR 0023
+    /// item 7's inputs: a symbolic link at `regress.tsv`, at an earlier shard's manifest, at
+    /// the shard's pins or manifest, or at the `wide` directory, a hard link at an input, and a
+    /// missing earlier shard or pins file, each fail the build with no request made (each link
+    /// leads to a stand-in tree of plain files). The same tree without them passes every check
+    /// and makes its first request: the length of the shard's first archive.
+    #[test]
+    fn build_wide_reads_every_input_before_any_request() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("build-wide");
+        let regress = &Tier::Regress.manifest_rel();
+        let (earlier, out, pins) = (
+            &Tier::Wide(1).manifest_rel(),
+            &Tier::Wide(2).manifest_rel(),
+            &Tier::Wide(2).pins_rel().unwrap(),
+        );
+        let make = |name: &str| {
+            let root = base.join(name);
+            std::fs::create_dir_all(root.join(jpdf_corpus::WIDE_DIR_REL)).unwrap();
+            for (rel, text) in [(regress, "# r\n"), (earlier, "# w1\n"), (pins, "# p\n")] {
+                std::fs::write(root.join(rel), text).unwrap();
+            }
+            root
+        };
+        let stand_in = make("stand-in");
+        std::fs::write(stand_in.join(out), "# out\n").unwrap();
+        let cache = base.join("cache").display().to_string();
+        let build = |root: &Path, extra: &[&str]| {
+            let mut args = vec!["build", "wide-0002", "--cache", &cache];
+            args.extend(extra);
+            let host = NoHost::default();
+            let a = p(&args).unwrap();
+            let c = resolve_cache(a.cache.clone(), None, None, root).unwrap();
+            let got = build_tier(&a, &c, root, &host);
+            (got, host.requests())
+        };
+        let refused = |root: &Path, extra: &[&str]| {
+            let (got, requests) = build(root, extra);
+            let e = got.unwrap_err();
+            assert_eq!(requests, 0, "a request was made: {e}");
+            e
+        };
+        let link_kind = |e: Error| match e {
+            Error::Repo(r) => r.kind,
+            other => panic!("{other:?}"),
+        };
+        for (i, part) in [regress, earlier].into_iter().enumerate() {
+            for extra in [&[][..], &["--repin"][..]] {
+                let root = make(&format!("input{i}{}", extra.len()));
+                std::fs::remove_file(root.join(part)).unwrap();
+                symlink(stand_in.join(part), root.join(part)).unwrap();
+                let k = link_kind(refused(&root, extra));
+                assert!(matches!(k, jpdf_fsio::ReadErrorKind::Link { .. }), "{k:?}");
+            }
+        }
+        // The pins are an input without --repin and an output with it; the manifest an output.
+        for (i, (part, extra)) in [(pins, &[][..]), (pins, &["--repin"][..]), (out, &[][..])]
+            .into_iter()
+            .enumerate()
+        {
+            let root = make(&format!("output{i}"));
+            let _ = std::fs::remove_file(root.join(part));
+            symlink(stand_in.join(part), root.join(part)).unwrap();
+            let e = refused(&root, extra).to_string();
+            assert!(
+                e.contains(": a symbolic link; outputs are written"),
+                "{part}: {e}"
+            );
+        }
+        let root = make("dir");
+        std::fs::rename(root.join(jpdf_corpus::WIDE_DIR_REL), base.join("moved")).unwrap();
+        symlink(base.join("moved"), root.join(jpdf_corpus::WIDE_DIR_REL)).unwrap();
+        let e = refused(&root, &["--repin"]).to_string();
+        assert!(e.contains("wide: not a plain directory;"), "{e}");
+        for (i, part) in [regress, earlier, pins].into_iter().enumerate() {
+            let root = make(&format!("hard{i}"));
+            std::fs::hard_link(root.join(part), base.join(format!("second{i}"))).unwrap();
+            let k = link_kind(refused(&root, &[]));
+            assert!(
+                matches!(k, jpdf_fsio::ReadErrorKind::HardLinked(2)),
+                "{k:?}"
+            );
+        }
+        // A missing earlier shard (even with --repin), and missing pins without --repin.
+        for (i, (part, extra)) in [(earlier, &["--repin"][..]), (pins, &[][..])]
+            .into_iter()
+            .enumerate()
+        {
+            let root = make(&format!("missing{i}"));
+            std::fs::remove_file(root.join(part)).unwrap();
+            let k = link_kind(refused(&root, extra));
+            assert!(
+                matches!(k, jpdf_fsio::ReadErrorKind::Io(_)),
+                "{part}: {k:?}"
+            );
+        }
+        // Pins without the shard's archives: refused by the plan, still before any request.
+        let e = refused(&make("unpinned"), &[]).to_string();
+        assert!(
+            e.contains("0064.zip: not pinned (--repin records it)"),
+            "{e}"
+        );
+        // The tree without links: the first request is the shard's first archive's length.
+        let (got, requests) = build(&make("clean"), &["--repin"]);
+        let e = got.unwrap_err().to_string();
+        assert!(requests >= 1, "{e}");
+        assert!(
+            e.contains("no host: https://digitalcorpora.s3.amazonaws.com/"),
+            "{e}"
+        );
+        assert!(e.contains("/zipfiles/0000-0999/0064.zip: no host: "), "{e}");
+        // Shard 1 needs no earlier shard, and the `wide` directory is made when missing.
+        let root = base.join("first");
+        std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
+        std::fs::write(root.join(regress), "# r\n").unwrap();
+        let host = NoHost::default();
+        let a = p(&["build", "wide-0001", "--repin", "--cache", &cache]).unwrap();
+        let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+        let e = build_tier(&a, &c, &root, &host).unwrap_err().to_string();
+        assert!(host.requests() >= 1, "{e}");
+        assert!(root.join(jpdf_corpus::WIDE_DIR_REL).is_dir());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// `make_dir` makes a missing directory and refuses a link or a file at a component.
+    #[test]
+    fn make_dir_refuses_links_and_files() {
+        let d = scratch("make-dir");
+        make_dir(&d, "a/b").unwrap();
+        assert!(d.join("a/b").is_dir());
+        make_dir(&d, "a/b").unwrap();
+        std::os::unix::fs::symlink(d.join("a"), d.join("l")).unwrap();
+        assert!(make_dir(&d, "l/b").is_err());
+        assert!(!d.join("a/b/b").exists());
+        std::fs::write(d.join("f"), "x").unwrap();
+        assert!(make_dir(&d, "f/b").is_err());
+        assert!(make_dir(&d, "../x").is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -512,7 +756,7 @@ mod tests {
     fn a_failed_pins_publish_writes_the_old_manifest_back() {
         let root = scratch("outputs");
         std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
-        let out = Outputs::check(&root).unwrap();
+        let out = Outputs::check(&root, Tier::Regress).unwrap();
         // The pins' target is a directory, so its rename fails after the manifest's: the
         // previous manifest is written back.
         std::fs::write(&out.manifest, "old manifest").unwrap();
@@ -592,6 +836,13 @@ mod tests {
         );
         let a = p(&["build", "regress", "--repin", "--jobs", "32"]).unwrap();
         assert_eq!((a.jobs, a.repin), (32, true));
+        let a = p(&["build", "wide-0001", "--repin"]).unwrap();
+        assert_eq!(
+            (a.command.as_str(), a.tier, a.repin),
+            ("build", Tier::Wide(1), true)
+        );
+        let a = p(&["fetch", "wide-0124", "--limit", "5"]).unwrap();
+        assert_eq!((a.tier, a.limit), (Tier::Wide(124), Some(5)));
     }
 
     #[test]
@@ -602,7 +853,11 @@ mod tests {
             (&["fetch"][..], "missing tier"),
             (&["fetch", "exam"][..], "unknown tier"),
             (&["fetch", "ops/judge/corpus/smoke.tsv"][..], "unknown tier"),
-            (&["build", "smoke"][..], "only regress"),
+            (&["build", "smoke"][..], "only regress and wide-NNNN"),
+            (&["build", "wide-0000"][..], "unknown tier"),
+            (&["fetch", "wide-0125"][..], "unknown tier"),
+            (&["fetch", "wide-1"][..], "unknown tier"),
+            (&["fetch", "wide-0001", "--repin"][..], "unknown flag"),
             (&["build", "regress", "--limit", "3"][..], "unknown flag"),
             (&["fetch", "smoke", "--jobs", "0"][..], "bad --jobs"),
             (&["fetch", "smoke", "--jobs", "33"][..], "bad --jobs"),
