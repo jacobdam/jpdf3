@@ -3,7 +3,8 @@
 //! counts from the triage comment it links (#373) only when every push to the PR's head branch
 //! at or after that comment's time holds record changes only (ops/tick/review.md's post-cap
 //! terms): first-parent commits that change only `ops/journal/` files and add or edit pending
-//! lesson files not on origin/main, and merges whose remerge-diff touches only those. Otherwise
+//! lesson files not on origin/main, and merges of a commit on origin/main whose remerge-diff
+//! touches only those (a merge of any other commit never counts, R1.1). Otherwise
 //! it counts from the status's own time, so a session that re-posts a success linking an old
 //! triage after another push restarts the window and loses an earlier approval.
 //!
@@ -202,7 +203,7 @@ pub(super) fn live_member(
         })?
         .trim()
         .to_owned();
-    if github_head.is_some_and(|h| h != head) {
+    if !head_current(&head, github_head) {
         return Ok(String::new());
     }
     let pages = gh(&format!(
@@ -220,6 +221,12 @@ pub(super) fn live_member(
             .collect();
         format!(r#","pushes":[{}]"#, items.join(","))
     }))
+}
+
+/// Whether the fetched head is the one GitHub has now (`headRefOid`; `None`: not read, as in a
+/// fixture written before #631, so the fetched head stands). A stale fetch is not (R1.4).
+fn head_current(fetched: &str, github_head: Option<&str>) -> bool {
+    github_head.is_none_or(|h| h == fetched)
 }
 
 /// The pending lesson files on origin/main, for [`record_change`].
@@ -431,6 +438,9 @@ mod tests {
             .args(args)
             .current_dir(dir)
             .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+            // R2.2: no user or system config (signing, hooks) changes these commits.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
         assert!(
@@ -462,6 +472,9 @@ mod tests {
                 .args(args)
                 .current_dir(&dir)
                 .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+                // R2.2: no user or system config (signing, hooks) changes these commits.
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .output()
                 .map_err(|e| Error::Unknown(e.to_string()))?;
             if o.status.success() {
@@ -544,6 +557,8 @@ mod tests {
         let _ = std::process::Command::new("git")
             .args(["merge", "-q", "--no-edit", &main3])
             .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
         std::fs::write(dir.join("src/a.rs"), "7").unwrap();
@@ -572,6 +587,14 @@ mod tests {
             &none
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn head_current_compares_with_github() {
+        assert!(head_current("a1", Some("a1")));
+        assert!(head_current("a1", None));
+        assert!(!head_current("a1", Some("b2")));
+        assert!(!head_current("a1", Some("")));
     }
 
     #[test]

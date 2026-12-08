@@ -1373,8 +1373,8 @@ never 2 (no command ran).
     path rule, the chain from creation to head, the activity pages, the triage comparison, and,
     in a scratch repository, the per-push git test: a record commit; a code commit; a clean
     merge of main; that merge amended with code; a clean `--no-ff` merge of a code commit not on
-    main; a resolved conflicted merge of main; non-ids and an unknown id); its `gh api` command
-    line and the `headRefOid` comparison are not. On 2026-12-08 a probe of the live member for the
+    main; a resolved conflicted merge of main; non-ids and an unknown id; the `headRefOid`
+    comparison, `head_current`); its `gh api` command line is not. On 2026-12-08 a probe of the live member for the
     branches of PRs #1069 and #1067 printed seven pushes each, chained to the fetched heads:
     #1069's last push (00:16:30, a journal file) a record change after its 00:16:10 triage, so
     its window keeps the triage's time as before; its 00:15:08 merge of origin/main resolved
