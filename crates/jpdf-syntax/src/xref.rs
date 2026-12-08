@@ -226,10 +226,6 @@ struct Chain {
     selected: Option<EncryptEntry>,
 }
 
-/// The message of the error that a section offset holding neither the `xref` keyword nor a
-/// cross-reference stream gives: [`RebuildCause::NoSectionAtOffset`].
-const EXPECTED_XREF: &str = "expected 'xref'";
-
 /// The chain read alone, without the rebuild a `Malformed` answer starts (tests of the chain
 /// read's own exit paths and budget checks), and the cause it set. `select`: as `open` reads
 /// it, else as `parse`.
@@ -242,7 +238,8 @@ pub(crate) fn chain_only(
     let budget = LexBudget::new(data.len(), limits);
     let mode = if select { Mode::Select } else { Mode::Refuse };
     let mut cause = RebuildCause::NoStartxref;
-    let got = XrefDocument::read_chain(data, limits, mode, &budget, &mut cause).map(|_| ());
+    let got =
+        XrefDocument::read_chain(data, limits, mode, &budget, &mut cause, &mut false).map(|_| ());
     (got, cause)
 }
 
@@ -252,7 +249,7 @@ pub(crate) fn chain_only(
 pub(crate) fn chain_charges(data: &[u8], limits: &Limits) -> (usize, usize) {
     let budget = LexBudget::new(data.len(), limits);
     let mut cause = RebuildCause::NoStartxref;
-    let _ = XrefDocument::read_chain(data, limits, Mode::Refuse, &budget, &mut cause);
+    let _ = XrefDocument::read_chain(data, limits, Mode::Refuse, &budget, &mut cause, &mut false);
     (budget.used(), budget.objects())
 }
 
@@ -300,8 +297,15 @@ impl<'a> XrefDocument<'a> {
         let budget = LexBudget::new(data.len(), limits);
         // The step of the chain read under way: the cause of a `Malformed` error from it.
         let mut cause = RebuildCause::NoStartxref;
-        let chain = match Self::read_chain(data, limits, mode, &budget, &mut cause) {
+        let mut selected = false;
+        let chain = match Self::read_chain(data, limits, mode, &budget, &mut cause, &mut selected) {
             Ok(chain) => chain,
+            // `open` read on past a selected `/Encrypt` value, which `parse` refuses as soon as it
+            // is read: a `Malformed` older section after it is refused the same way, not
+            // rebuilt, so the selected value is never dropped (the scan may not see its trailer).
+            Err(SyntaxError::Malformed { .. }) if selected => {
+                return Err(SyntaxError::Unsupported("encrypted documents"));
+            }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
                 return Self::rebuild(data, limits, budget, cause, e).map(|doc| (doc, None));
@@ -365,13 +369,15 @@ impl<'a> XrefDocument<'a> {
 
     /// The chain read: `startxref`, then every cross-reference section reachable through
     /// `/Prev`. Before each step it sets `cause` to the [`RebuildCause`] a `Malformed` error
-    /// from that step is (specs/core/rebuild.md item 1).
+    /// from that step is (specs/core/rebuild.md item 1). It sets `selected_value` once it has selected
+    /// an `/Encrypt` value (`Mode::Select`).
     fn read_chain(
         data: &[u8],
         limits: &Limits,
         mode: Mode,
         budget: &LexBudget,
         cause: &mut RebuildCause,
+        selected_value: &mut bool,
     ) -> Result<Chain, SyntaxError> {
         let (mut offset, startxref_intact) = find_startxref(data, limits, budget, cause)?;
         let mut seen = Tolerances::NONE;
@@ -425,15 +431,8 @@ impl<'a> XrefDocument<'a> {
                 &mut entries,
                 &mut total_entries,
                 &mut seen,
-            )
-            .inspect_err(|e| {
-                *cause = match e {
-                    SyntaxError::Malformed { what, .. } if *what == EXPECTED_XREF => {
-                        RebuildCause::NoSectionAtOffset
-                    }
-                    _ => RebuildCause::BadSection,
-                };
-            })?;
+                cause,
+            )?;
             let (mut section_trailer, end) = (section.trailer, section.end);
             if overlaps(&spans, offset, Some(end)) {
                 *cause = RebuildCause::SectionsOverlap;
@@ -554,6 +553,7 @@ impl<'a> XrefDocument<'a> {
                 seen = seen.with(kind);
             }
             if selects_here {
+                *selected_value = true;
                 let value = take_value(&mut section_trailer, b"Encrypt");
                 selected = Some(EncryptEntry {
                     value,
@@ -1306,14 +1306,23 @@ fn read_xref_stm(
     let (kept, noted) = (entries.len(), src.budget.noted());
     // A stream section notes no layout tolerance (`seen` is for tables).
     let mut here = Tolerances::NONE;
-    let read = parse_section(src, at, Want::Stream, entries, total_entries, &mut here).and_then(
-        |section| {
-            if overlaps(spans, at, Some(section.end)) {
-                return Err(malformed("cross-reference sections overlap", at));
-            }
-            Ok(section.end)
-        },
-    );
+    // An `/XRefStm` that can't be read starts no rebuild (`false` below), so its cause is unused.
+    let mut cause = RebuildCause::NoSectionAtOffset;
+    let read = parse_section(
+        src,
+        at,
+        Want::Stream,
+        entries,
+        total_entries,
+        &mut here,
+        &mut cause,
+    )
+    .and_then(|section| {
+        if overlaps(spans, at, Some(section.end)) {
+            return Err(malformed("cross-reference sections overlap", at));
+        }
+        Ok(section.end)
+    });
     let end = match read {
         Ok(end) => end,
         Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
@@ -1349,7 +1358,10 @@ struct Section {
 /// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`; or
 /// §7.5.8: a cross-reference stream (`N G obj << /Type /XRef … >> stream … endstream`), whose
 /// dictionary is the trailer. Entries are appended to `entries` in file order (deduplicated by
-/// the caller); the layout tolerances a table meets go in `seen`.
+/// the caller); the layout tolerances a table meets go in `seen`. `cause` is the
+/// [`RebuildCause`] a `Malformed` error is (specs/core/rebuild.md item 1): `NoSectionAtOffset`
+/// until the offset holds the `xref` keyword or a cross-reference stream's dictionary, then
+/// `BadSection`.
 fn parse_section(
     src: Source<'_, '_>,
     offset: usize,
@@ -1357,12 +1369,14 @@ fn parse_section(
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
     seen: &mut Tolerances,
+    cause: &mut RebuildCause,
 ) -> Result<Section, SyntaxError> {
     let Source {
         data,
         limits,
         budget,
     } = src;
+    *cause = RebuildCause::NoSectionAtOffset;
     let mut p = Parser::new(data, offset, limits, budget);
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
@@ -1372,6 +1386,7 @@ fn parse_section(
     };
     match first {
         Some(Token::Keyword(b"xref")) if want == Want::Section => {
+            *cause = RebuildCause::BadSection;
             if starts_before_token(data, offset) {
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
             }
@@ -1389,10 +1404,11 @@ fn parse_section(
             p.lexer.check_budget()?;
             let Some(dict) = dict else {
                 return Err(match want {
-                    Want::Section => malformed(EXPECTED_XREF, offset),
+                    Want::Section => malformed("expected 'xref'", offset),
                     Want::Stream => malformed("expected a cross-reference stream", offset),
                 });
             };
+            *cause = RebuildCause::BadSection;
             // `OffsetBeforeToken` has no engine table for stream sections yet (P14, #1027):
             // refused, as every stream section was before #575 (R1.3 of PR #1026).
             if starts_before_token(data, offset) {

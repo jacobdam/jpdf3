@@ -17,21 +17,25 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    and `XrefDocument::open` starts the rebuild, at most once per open (nothing reads the chain
    again after it), with the cause of the step that failed (`RebuildCause`, ADR 0021 point 2).
    Every `Malformed` the chain read returns comes from one of these steps
-   (`XrefDocument::read_chain` sets the cause before each):
+   (`XrefDocument::read_chain` sets the cause before each, and `parse_section` moves it from
+   `NoSectionAtOffset` to `BadSection` once the offset holds a section):
 
    | Step | Cause |
    |---|---|
    | no `startxref` in the last 64 KiB | `NoStartxref` |
    | the `startxref` offset is not a number (or fails to lex), or is past the end | `NoSectionAtOffset` |
-   | a `startxref` or `/Prev` offset whose first token is not `xref` and doesn't start a cross-reference stream's dictionary, or fails to lex (`expected 'xref'`) | `NoSectionAtOffset` |
-   | a section that fails to parse after its first token: a table's subsections, entries or trailer, a cross-reference stream's dictionary, data or records; a `/Prev` that is not a non-negative integer | `BadSection` |
+   | a `startxref` or `/Prev` offset that holds neither the `xref` keyword nor `N G obj` with a dictionary that parses and has `/Type /XRef` (a token that fails to lex, another keyword, an object whose dictionary fails to parse or has another type: `expected 'xref'`) | `NoSectionAtOffset` |
+   | a section that fails to parse once it is one (after `xref`, or after a cross-reference stream's dictionary parsed): a table's subsections, entries or trailer; a stream dictionary's values (`/W`, `/Index`, `/Size`), its data or records; a `/Prev` that is not a non-negative integer | `BadSection` |
    | a `/Prev` that comes back to a section read | `PrevLoop` |
    | two sections that overlap | `SectionsOverlap` |
 
    A hybrid file's `/XRefStm` that can't be read is no error (`XRefStmIgnored`), so it starts
    nothing. A `LimitExceeded` or `Unsupported` error (encrypted documents, a filtered
    cross-reference stream, a stream section's offset before its object) is final and starts
-   nothing (point 3). `RebuildCause::UsedEntry` is set by no reader yet (#999).
+   nothing (point 3). So is a `Malformed` older section after `open` has selected an
+   `/Encrypt` value (`parse` refuses at that value): it is `Unsupported("encrypted
+   documents")`, never rebuilt, so the selected value is never dropped (test
+   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`). `RebuildCause::UsedEntry` is set by no reader yet (#999).
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
