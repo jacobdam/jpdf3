@@ -1,0 +1,26 @@
+# PR #888's revision 5 and 6 probe rows for a key twice (#975, part 2 of #739; ADR 0033 Decision
+# point 2), copied from crates/jpdf-crypt/probe/r56.txt lines 74 to 85 at
+# fc026eb858d059d50c4be2441aa7c3b3de7016bf (branch t/580-r6): qpdf 12.4.2 and mutool 1.28.6,
+# each file opened with the user password. Each file is r56.py's base file r6pmis (revision 6,
+# /P -4, a /Perms that records -3392, hence qpdf's /Perms warning) with one entry rewritten
+# (r56.py lines 252 to 265 there; U and O are the base file's 48-byte values):
+#   udupwrong   /U <U> /U /Wrong          udupright   /U /Wrong /U <U>
+#   odupwrong   /O <O> /O /Wrong          pdupwrong   /P -4 /P /Wrong
+#   udupsame    /U <U> /U <U>             pdupsame    /P -4 /P -4
+#   lengthdup   /Length 256 /Length 40    foodup      /Foo 1 /Foo 2
+#   u49dupwrong /U <U ff> /U /Wrong       u49dupright /U /Wrong /U <U ff>
+#   emnulldup   /EncryptMetadata null /EncryptMetadata null
+#   cfreorder   /CF << /StdCF << /CFM /AESV3 /Length 32 >> >>
+#               /CF << /StdCF << /Length 32 /CFM /AESV3 >> >>
+udupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing user password
+udupright user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+odupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing owner password
+pdupwrong user    | qpdf: refuses                              | mutool: opens (warns)
+udupsame  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+pdupsame  user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+lengthdup user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+foodup    user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+u49dupwrong user    | qpdf: refuses                              | mutool: refuses: encryption dictionary missing user password
+u49dupright user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+emnulldup user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens
+cfreorder user    | qpdf: opens key bb2da178 (warns: /Perms)   | mutool: opens

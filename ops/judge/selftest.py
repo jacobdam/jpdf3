@@ -153,6 +153,17 @@ def gate_unit(tmp: Path) -> None:
     _, f = run({**zero, "open_sev_medium": 1})
     expect(f is not None and not any("open_sev_" in s for s in f["M4"]) and f["M10"] == ["open_sev_medium = 1 > 0"],
            "gate: open_sev_medium = 1 passes M4, fails M10 exactly")
+    # The M4 tolerance checkpoint (PLAN.md §8, #1053): each open-rate line passes M4 at its limit
+    # and fails exactly M4 one step below it, where M1 to M3 still pass.
+    for pre, lim, below in (("smoke", 0.995, 0.994), ("exam", 0.99, 0.989)):
+        for got, failing in ((lim, []), (below, [f"{pre}_open_rate = {below} < {lim}"])):
+            C.dump(d / "smoke.json", {"metrics": {**smoke, **({"open_rate": got} if pre == "smoke" else {})}, "journeys": {}})
+            C.dump(d / "exam.json", {"metrics": {**exam, **({"open_rate": got} if pre == "exam" else {})}})
+            _, f = run(zero)
+            expect(f is not None and f["M3"] == [] and f["M4"] == failing,
+                   f"gate: {pre}_open_rate = {got} {'fails' if failing else 'passes'} M4 exactly")
+    C.dump(d / "smoke.json", {"metrics": smoke, "journeys": {}})
+    C.dump(d / "exam.json", {"metrics": exam})
     want = [f"{k} = None > 0" for k in ("open_sev_critical", "open_sev_high", "open_sev_unlabeled")]
     partial = dict(zero)
     del partial["open_sev_medium"]

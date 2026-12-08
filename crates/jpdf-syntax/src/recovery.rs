@@ -1,8 +1,9 @@
 //! The recovery report: what a reader accepted that ISO 32000-2 doesn't allow. ADR 0021 point 6;
 //! the tolerances, their readings and their fixtures are listed in specs/core/recovery.md.
 
-/// Why the rebuild replaced the file's cross-reference (ADR 0021 point 2). No reader starts the
-/// rebuild yet (#577 builds it), so [`Recovery::rebuild`] is always `None` today.
+/// Why the rebuild replaced the file's cross-reference (ADR 0021 point 2; specs/core/rebuild.md
+/// item 1): the chain read's causes, and [`RebuildCause::UsedEntry`], set by
+/// `jpdf_engine::Document::open` through [`crate::XrefDocument::rebuild_used_entry`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RebuildCause {
     /// No `startxref` keyword in the last 64 KiB.
@@ -15,7 +16,7 @@ pub enum RebuildCause {
     PrevLoop,
     /// Two sections that overlap.
     SectionsOverlap,
-    /// An entry the open used whose offset doesn't hold its object.
+    /// An entry the open used whose offset doesn't hold its object (#999).
     UsedEntry,
 }
 
@@ -33,8 +34,6 @@ pub enum Tolerance {
     /// A `startxref`, `/Prev` or entry offset at white space or a comment before the `xref`
     /// keyword or the object header it points to (§7.5.4, §7.5.5).
     OffsetBeforeToken,
-    /// An in-use entry whose offset is at or past the end of the file, read as free (#78).
-    OffsetPastEnd,
     /// The `/Root` or `/Size` the reader keeps is not the newest trailer's own first entry: the
     /// newest has none, or a first one that is not usable, and a later entry or an older
     /// trailer gives it (§7.5.6; #78).
@@ -75,11 +74,10 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
-        Self::OffsetPastEnd,
         Self::TrailerEntryFallback,
         Self::SizeMissing,
         Self::SizeTooSmall,
@@ -99,7 +97,6 @@ impl Tolerance {
             Self::StartxrefLayout => 0,
             Self::XrefEntryLayout => 1,
             Self::OffsetBeforeToken => 2,
-            Self::OffsetPastEnd => 3,
             Self::TrailerEntryFallback => 4,
             Self::SizeMissing => 5,
             Self::SizeTooSmall => 6,
@@ -166,6 +163,14 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// A report with the rebuild's cause, if any, and the given tolerances.
+    pub const fn new(rebuild: Option<RebuildCause>, tolerances: Tolerances) -> Self {
+        Self {
+            rebuild,
+            tolerances,
+        }
+    }
+
     /// A report with no rebuild and the given tolerances.
     pub const fn with_tolerances(tolerances: Tolerances) -> Self {
         Self {

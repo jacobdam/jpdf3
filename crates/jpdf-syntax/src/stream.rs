@@ -3,11 +3,15 @@
 
 use std::ops::Range;
 
-use crate::error::{SyntaxError, malformed};
-use crate::lexer::Lexer;
+use crate::error::SyntaxError;
+use crate::lexer::{Lexer, ParseError, Resume};
 use crate::object::{Dict, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
+
+/// The error of a stream with no `endstream` after its data: the rebuild scan reads it to know
+/// that no later stream can end either (specs/core/rebuild.md item 4).
+pub(crate) const NO_ENDSTREAM: &str = "stream without endstream";
 
 /// What a stream's `/Length` entry gives, once an indirect value is resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +54,32 @@ pub(crate) fn read_body(
     data: &[u8],
     length: impl FnOnce() -> Result<Length, SyntaxError>,
 ) -> Result<Range<usize>, SyntaxError> {
+    Ok(read_body_within(lexer, data, length, None)?)
+}
+
+/// [`read_body`] with at most `gap` bytes of white space between the data a usable `/Length`
+/// spans and `endstream` (step 2), for the rebuild scan (specs/core/rebuild.md item 4): its
+/// check at the length's end then reads at most `gap` + 9 bytes, all charged, also when
+/// `endstream` is not there, so the checks of all streams together are linear in the file.
+/// More white space than `gap` falls to step 3's search. `None`: any white space, as
+/// `read_body`.
+///
+/// A malformed body carries rule 6 of ADR 0040's resume point, the first byte after `stream`
+/// that this rule did not accept: where the end-of-line marker is missing (after the spaces
+/// step 1 stepped over), or the data's first byte when no `endstream` follows it.
+pub(crate) fn read_body_within(
+    lexer: &mut Lexer<'_, '_>,
+    data: &[u8],
+    length: impl FnOnce() -> Result<Length, SyntaxError>,
+    gap: Option<usize>,
+) -> Result<Range<usize>, ParseError> {
     if !lexer.skip_stream_eol()? {
-        return Err(malformed("no end-of-line marker after stream", lexer.pos()));
+        let at = lexer.pos();
+        return Err(ParseError::Malformed {
+            what: "no end-of-line marker after stream",
+            offset: at,
+            resume: Resume::stream_body(at),
+        });
     }
     let start = lexer.pos();
     // Read only now, so a stream with no marker is refused before its length object is read.
@@ -62,16 +90,41 @@ pub(crate) fn read_body(
             .filter(|end| *end <= data.len())
     {
         lexer.seek(end);
-        lexer.skip_whitespace()?;
+        match gap {
+            None => lexer.skip_whitespace()?,
+            Some(gap) => lexer.skip_whitespace_at_most(gap)?,
+        }
         if lexer.eat_literal(ENDSTREAM)? {
             return Ok(start..end);
+        }
+        if gap.is_some() {
+            // `eat_literal` charges nothing when the bytes differ; the scan charges what it
+            // compared.
+            lexer.charge_read(ENDSTREAM.len())?;
         }
         lexer.seek(start);
     }
     let Some(keyword) = lexer.find(ENDSTREAM)? else {
-        return Err(malformed("stream without endstream", start));
+        return Err(ParseError::Malformed {
+            what: NO_ENDSTREAM,
+            offset: start,
+            resume: Resume::stream_body(start),
+        });
     };
     Ok(start..strip_eol(data, start, keyword))
+}
+
+/// The rebuild scan's refusal of a stream after an earlier one had no `endstream`
+/// (specs/core/rebuild.md item 4): no `endstream` can follow, so the body is not searched.
+/// `lexer` stands just after the `stream` keyword, as for [`read_body_within`]; rule 6's point
+/// is that position, where this rule stopped, read here so the caller passes no offset.
+pub(crate) fn refused(lexer: &Lexer<'_, '_>) -> ParseError {
+    let at = lexer.pos();
+    ParseError::Malformed {
+        what: NO_ENDSTREAM,
+        offset: at,
+        resume: Resume::stream_body(at),
+    }
 }
 
 /// The end of data that runs from `start` to `keyword`, without one end-of-line marker before

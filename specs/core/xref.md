@@ -55,8 +55,9 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
    - type 0: free (fields 2 and 3 not read);
    - type 1: in use at field 2 with generation field 3 (more than 65535 is `Malformed("invalid
      cross-reference stream entry")`, as a table's generation past `u16` is malformed); an
-     offset at or past the end of the file, or past `u32`, is read as free with
-     `OffsetPastEnd`, exactly as a table's entry is;
+     offset at or past the end of the file stays in use (past `u32`, kept as `u32::MAX`),
+     exactly as a table's entry does: a resolve of it finds no object (specs/core/rebuild.md
+     item 1; #999);
    - type 2: object `field 3` of the object stream `field 2` (a stream number past `u32` is
      malformed), resolved as Object streams below says; only a reference of generation 0
      matches it (§7.5.7), any other generation is null. An index past 65535 is kept as a kind

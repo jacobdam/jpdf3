@@ -38,6 +38,14 @@ After validation every command except `info` exits **3** (not implemented) witho
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
+- when that chain read is malformed (no `startxref`, an offset that holds no section, a section
+  that fails to parse, a `/Prev` loop, overlapping sections), the cross-reference rebuilt by one
+  scan of the file (specs/core/rebuild.md, ADR 0021, ADR 0040; #1032): a file it repairs exits
+  0 with the rebuilt view's page count; one whose scan finds an `/Encrypt` value it refuses is
+  `not implemented: encrypted documents` (exit 3); one it can't repair (no root found) fails
+  with the chain read's error (exit 2), as before the rebuild. The malformed answers named
+  below for the chain read are the rebuild's start: each is the answer only when the rebuild
+  finds no root;
 - an unencrypted document: the trailers of the `/Prev` chain are checked newest first, each
   once its section has parsed and passed the overlap check, and the newest trailer decides
   (#861, the owner's ruling on #842, option 1; #869, the owner's ruling, option 1;
@@ -116,15 +124,16 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   AC.5): qpdf counts both as one page, and no stricter inference (requiring `/Parent`, say)
   has a reference engine behind it.
 - **Offsets past the end of the file.** An in-use xref entry (`n`) whose offset is at or
-  beyond the file's length can't resolve, so it is read as free and a reference to it is the
-  null object (§7.3.10), the same as an offset beyond `u32`. An offset one byte inside the
-  file is in use and is checked against the object header there.
+  beyond the file's length, or beyond `u32`, stays in use (#999; until then it was read as
+  free). An entry the open uses that doesn't hold its object, there or anywhere, starts the
+  rebuild (specs/core/rebuild.md item 1); one nothing resolves changes nothing.
 - **`startxref` (or `/Prev`) not at `xref`.** An indirect object `N G obj << … /Type /XRef … >>`
   at that offset is a cross-reference stream (§7.5.8), read as specs/core/xref.md says (#575):
   one with a `/Filter` is `not implemented: filtered cross-reference streams` (exit 3) until
   its data is decoded (#1024), and a malformed one is exit 2. Anything else there (an integer
   that starts no object, another object, bytes that fail to lex or parse at or after that
-  offset, other bytes) is malformed: `expected 'xref'` at that offset (exit 2). A limit hit
+  offset, other bytes) is malformed: `expected 'xref'` at that offset, which starts the rebuild
+  (above; exit 2 with that error when it finds no root). A limit hit
   while reading that object (nesting depth, string bytes, the lexing budget) is reported as
   that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
@@ -140,7 +149,10 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
+  integer`, as is `/Prev null /Prev null`: a bad section, which since #1032 starts the rebuild
+  (exit 0 when it repairs the file, as for the one-page files of
+  `crates/jpdf-engine/tests/open.rs`; exit 3 when the scan finds an `/Encrypt` value it
+  refuses; exit 2 with the chain read's error when it finds no root). An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its one `/Root`
@@ -201,7 +213,7 @@ Not applicable (read-only).
 | FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
 | FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
-| malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
+| malformed file (no `startxref`, bad xref, … that the rebuild can't repair; object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
 | `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |
@@ -569,12 +581,15 @@ holds at most one uncached parsed object.
   and comment runs between integers, or inside `num gen R`, lex in one pass plus 8 bytes (#113).
 - `crates/jpdf-engine/tests/open.rs`: page counts for 0/1/3/50 pages, `/Prev` updates, `/Prev`
   loops, lenient `/Count`, deep nesting, overflow numbers, unsupported structures, file-size and
-  page limits, objects nested in strings and kids sharing one body (overlap rejection),
-  overlapping `/Prev` sections (rejected), per-document object budget, out-of-range xref offsets (read as free).
+  page limits, objects nested in strings and kids sharing one body (overlap
+  rejection, then the rebuild a missed entry starts, #999),
+  overlapping `/Prev` sections (rejected), per-document object budget, out-of-range xref offsets
+  (`out_of_range_xref_offset_starts_the_rebuild`, #999).
   The lenient reads of #78, each with its near miss: `update_trailer_without_root_uses_the_older_root`
   (no usable `/Root` anywhere stays malformed), `kid_without_type_is_inferred_from_its_shape` (a
-  wrong `/Type` name stays malformed), `xref_offset_past_end_of_file_reads_as_null` (offsets
-  `len`, `len + 1` and `u32::MAX` are null; `len - 1` is checked against its header),
+  wrong `/Type` name stays malformed), `xref_offset_past_end_of_file_starts_the_rebuild` (#999,
+  which removed #78's reading as free: offsets `len`, `len + 1`, `u32::MAX` and `len - 1` start
+  the rebuild, which finds the page),
   `startxref_at_a_non_xref_object_is_malformed` (an `/XRef` stream object stays unsupported),
   #555's page tree checks: `indirect_kids_array_is_resolved` (the issue's file, an empty and a
   duplicate array, a non-reference kid, four values that are not an array, one of them a

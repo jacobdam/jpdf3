@@ -1,8 +1,7 @@
 # Proposal: the tolerance checkpoint moves from M1's PLAN text to the M4 gate (#1053)
 
-Status: proposed 2026-12-07 in the owner interactive session, for #1053 (option 1). It changes
-`ops/judge/gates.toml`, which is protected (CONSTITUTION 12), so the owner applies it with a
-signed commit.
+Status: **applied** by the owner for #1053 (#1061), 2026-12-08, in one signed commit: the gates
+line and the `gate_unit` cases as proposed (`smoke_open_rate = 0.995`, `exam_open_rate = 0.99`).
 
 ## Problem
 PLAN.md §8 used to give M1 the exit "opens ≥ 99.5% of what qpdf opens", while the M1 gate in

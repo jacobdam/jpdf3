@@ -51,8 +51,10 @@ impl DecodeBudget {
         self.remaining
     }
 
-    /// Charges `n` bytes a stage produced. Callers check `n` against the stage's cap first, and
-    /// the cap is at most `remaining`, so the charge never underflows.
+    /// Charges `n` bytes a stage produced, or, for a stage that failed, the bound on what it
+    /// produced before failing (specs/core/filters.md, Limits, Per document). Callers keep `n`
+    /// within the stage's cap, and the cap is at most `remaining`, so the charge never
+    /// underflows.
     fn charge(&mut self, n: usize) {
         self.remaining = self
             .remaining
@@ -89,14 +91,19 @@ pub struct Decoded<'s, 'd> {
 /// charged to `budget` and a buffer of exactly that length is allocated (through `jpdf-mem`,
 /// `LimitExceeded("memory")` when refused) and filled. The stage's input buffer is dropped once
 /// the output is written, so at most two buffers, each within the per-stream cap, are alive at
-/// once. A stage that fails leaves the charges of the stages before it, and its own once it
-/// passed its count.
+/// once. A stage that fails leaves the charges of the stages before it, and is charged for its
+/// own work: a counting pass that stops at its cap is charged the cap (it read its input up to
+/// there), one that fails otherwise the count it reached; a stage that fails after its count
+/// keeps that charge (#1009). The error is chosen before the failed stage's charge, so the
+/// charge never changes which limit it names.
 ///
 /// FlateDecode can't count its output first: `inflate` gets the stage's cap as its
 /// `max_output_bytes` and allocates as it decodes, and the output's length is charged after the
 /// call, its buffer's capacity checked against the cap (the same errors at the cap). A stream
 /// cut short is `Malformed`, even with bytes decoded before the cut (no tolerance yet,
-/// specs/core/filters.md).
+/// specs/core/filters.md), and is charged the bytes decoded; a buffer past the cap is charged
+/// its length, within the cap; a backend error, which reports no length, is charged the most a
+/// zlib stream of the input's length can decode to, within the cap (`flate::failed_work`).
 ///
 /// A predictor (`/Predictor` 2 or 10 to 15) runs after LZWDecode or FlateDecode as a step of
 /// the same stage, with the same count, charge, allocate and fill sequence and a cap taken after
@@ -170,7 +177,9 @@ fn step(
 ) -> Result<Vec<u8>, FilterError> {
     let cap = limits.decode_limits(budget.remaining).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
-    decoder(input, &mut count).map_err(|e| over_cap(e, limits, budget))?;
+    if let Err(e) = decoder(input, &mut count) {
+        return Err(failed(e, &count, limits, budget));
+    }
     let mut out = charge(count.n, budget)?;
     let mut fill = ascii::Fill {
         buf: &mut out,
@@ -190,9 +199,9 @@ fn predicted(
 ) -> Result<Vec<u8>, FilterError> {
     let cap = limits.decode_limits(budget.remaining).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
-    predictor
-        .count(input, &mut count)
-        .map_err(|e| over_cap(e, limits, budget))?;
+    if let Err(e) = predictor.count(input, &mut count) {
+        return Err(failed(e, &count, limits, budget));
+    }
     let mut out = charge(count.n, budget)?;
     predictor.fill(input, &mut out)?;
     Ok(out)
@@ -213,13 +222,24 @@ fn run(decoder: Decoder, input: &[u8], sink: &mut dyn ascii::Sink) -> Result<(),
     }
 }
 
-/// The limit a counting pass that stopped at its cap hit: the per-stream limit when it set the
-/// cap (ties included), else the document budget. Other errors pass through.
-fn over_cap(e: FilterError, limits: &Limits, budget: &DecodeBudget) -> FilterError {
-    if e != ascii::OVER_CAP {
-        return e;
-    }
-    over_cap_error(limits, budget)
+/// A counting pass that failed with `e`: its error, then its work charged to `budget`. One that
+/// stopped at its cap fails with the limit that set the cap (the per-stream limit, ties
+/// included, else the document budget) and is charged the cap, which its pass read up to,
+/// whatever count it held before the step that would pass it. Any other error passes through
+/// and is charged the count reached. The error is chosen before the charge.
+fn failed(
+    e: FilterError,
+    count: &ascii::Count,
+    limits: &Limits,
+    budget: &mut DecodeBudget,
+) -> FilterError {
+    let (e, work) = if e == ascii::OVER_CAP {
+        (over_cap_error(limits, budget), count.cap)
+    } else {
+        (e, count.n)
+    };
+    budget.charge(work);
+    e
 }
 
 /// The limit that set a stage's cap: the per-stream limit when it is at most what `budget` has
