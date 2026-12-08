@@ -168,12 +168,13 @@ Each round K runs in this order:
      on the same lines count once. Before fixing it, re-read the ADR or spec clause the code
      serves, and give the triage line one of: `fixed in <sha> (required: <quoted clause, or
      the rejected regrade or dispute>)`, `narrowed in <sha>: <the claim or code removed>`, or
-     `redesigned in <sha>: <the one change>`. A fix or redesign that changes behavior gets a test that fails before it and
-     passes after (both runs in the triage line); a narrowing that removes code or a claim needs
-     none. From the second second-generation finding on the same thread (one check, mechanism
-     or claim, across rounds), a fix or redesign also says in its triage line why narrowing
-     doesn't answer it: the clause, or the rejected regrade or dispute that made the fix
-     mandatory (ADR 0010 rule 3). Regrading or disputing it stays open as for any finding.
+     `redesigned in <sha>: <the one change>`. A fix or redesign that changes behavior gets a
+     test that fails before it and passes after (both runs in the triage line); a narrowing
+     that removes code or a claim needs none. From the second second-generation finding on the
+     same thread (one check, mechanism or claim, across rounds), a fix or redesign also says in
+     its triage line why narrowing doesn't answer it: the clause, or the rejected regrade or
+     dispute that made the fix mandatory (ADR 0010 rule 3). Regrading or disputing it stays
+     open as for any finding.
 5. **K < 4: re-review** (round K+1, a fresh reviewer, delta brief) if a blocker or major was
    fixed, regraded or disputed, or the fixes changed code, tests or logic beyond wording; else
    post `ai-review` (below) with `target_url` set to the URL that `gh pr comment` printed for
