@@ -13,6 +13,7 @@ pub mod fetch;
 pub mod generate;
 pub mod model;
 pub mod parse;
+pub mod pdf;
 pub mod samples;
 pub mod sha1;
 pub mod values;

@@ -33,7 +33,11 @@ Status: implemented
 3. **Seeds.** `tools/jpdf-testgen` (workspace crate, no dependencies) writes small PDFs whose
    xref offsets are correct by construction: 0/1/3-page files, a 2-update incremental file, a
    nested page tree, and a truncated file (`engine_open`); three chunk-format inputs
-   (`engine_objects`); `syntax_resolve` gets both sets; `backend_flate` gets four template
+   (`engine_objects`), plus the Arlington set (specs/tooling/arlington.md item 13: the minimal
+   and full sample of every Arlington object at PDF 2.0, links 3 levels deep, in the chunk
+   format, at most 4096 bytes each; 670 from the vendored model, built offline by
+   `xtask::fuzz::arlington_seeds`, written like the others under the git-ignored
+   `fuzz/corpus/`); `syntax_resolve` gets all three sets; `backend_flate` gets four template
    inputs (literals, copies, a stored block, a copy too far back), whose streams CPython's `zlib`
    read once as their tests say; `backend_crypto` gets four (AES-128 with a partial last block,
    AES-256 with whole blocks, a 256-byte RC4 key, a header with no payload). The same generator writes the test files
@@ -102,6 +106,8 @@ Not applicable (tooling).
 - Targets do not compile: `fuzz targets do not build with nightly-2026-11-20 (a build failure, not a crash)`, exit 1.
 - `fuzz/` not formatted (`ci linux` only): exit 1.
 - Unknown `--target`: lists the known targets, exit 1.
+- The vendored Arlington model doesn't load: `xtask: fuzz: arlington seeds: <problem>`, exit 1,
+  before any target runs.
 - Bad arguments: the problem and the usage line, exit 2 (`--seconds` outside 1–3600, unknown flag, missing value).
 - Crash/hang/OOM: `crash, hang or out-of-memory in [targets]; artifacts are in fuzz/artifacts/ …`, exit 1.
 
@@ -155,7 +161,9 @@ without seeds (≈ 1150 with seeds).
   2000 deterministic pseudo-random inputs (up to 4 KiB, dense in 0xFF and PDF tokens) give
   correct offsets and open without panicking, raw and through the template.
 - `xtask/src/fuzz.rs` unit tests: argument parsing (bounds, unknown flags), every target in
-  `fuzz/Cargo.toml` has seeds, seed writing keeps fuzzer-found files; `jobs` (cores capped by
+  `fuzz/Cargo.toml` has seeds, each target gets its own set and only `engine_objects` and
+  `syntax_resolve` the Arlington set, `arlington_seeds` equals the library's set and fails
+  outside a checkout, seed writing keeps fuzzer-found files; `jobs` (cores capped by
   targets, at least 1); `fuzz_run_args` (the exact `cargo fuzz run` arguments with the judge's
   limits); `run_all` with `sh` commands: a batch of 2 runs at the same time (each waits for
   the other's marker file), with 1 job they run one at a time in order, every failure is
