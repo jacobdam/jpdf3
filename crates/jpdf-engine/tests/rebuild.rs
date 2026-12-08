@@ -1003,6 +1003,23 @@ fn the_walk_ends_before_the_rebuild() {
         open("walk-ok-then-unsupported", &later),
         Err(EngineError::Unsupported("nested page trees"))
     );
+    // And a limit: at the least `max_objects_per_document` that opens the damaged `walk-ok`
+    // file, the rebuilt view's page; one less stops the walk of the rebuilt view, which builds
+    // the open's last objects, and the limit is the answer, not the first walk's 2 pages.
+    let damaged = file(page, true);
+    let at = |n: usize| {
+        let limits = Limits {
+            max_objects_per_document: n,
+            ..Limits::default()
+        };
+        open_as("walk-ok", &damaged, &limits)
+    };
+    let least = (1..1000).find(|n| at(*n).is_ok()).unwrap_or(0);
+    assert_eq!(at(least), rebuilt_one);
+    assert_eq!(
+        at(least - 1),
+        Err(EngineError::LimitExceeded("objects per document"))
+    );
 }
 
 /// A file with only a cross-reference stream, whose catalog, page tree and page are compressed

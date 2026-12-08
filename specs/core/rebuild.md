@@ -63,13 +63,14 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    `a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first`: the scan's fallback root names a
    compressed page tree): the open takes one whole view's answer, never objects of both. A walk,
    first or second, that ends at a limit or an unsupported feature is final (point 3; test
-   `the_walk_ends_before_the_rebuild`, `walk-ok-then-unsupported`). A rebuilt view never keeps a
-   miss, so the rebuild runs at most once, and nothing reads the view after `open` returns (point
-   5). An entry nothing reads is never checked, so a bad one changes nothing (ADR 0021 rows 4 and
-   10). `rebuild_used_entry` returns a view with no miss, or a rebuilt one, as it is, and refuses an
-   encrypted one, `Unsupported("encrypted documents")`: the scan's view would drop its `/Encrypt`.
-   Until #578 the scan reads no object stream and takes no `/Root` from a cross-reference stream
-   dictionary, so when it does find a root, a compressed object is null in its view.
+   `the_walk_ends_before_the_rebuild`, `walk-ok-then-unsupported`, and a `max_objects_per_document`
+   one under what the rebuilt walk needs). A rebuilt view never keeps a miss, so the rebuild runs at
+   most once, and nothing reads the view after `open` returns (point 5). An entry nothing reads is
+   never checked, so a bad one changes nothing (ADR 0021 rows 4 and 10). `rebuild_used_entry`
+   returns a view with no miss, or a rebuilt one, as it is, and refuses an encrypted one,
+   `Unsupported("encrypted documents")`: the scan's view would drop its `/Encrypt`. Until #578 the
+   scan reads no object stream and takes no `/Root` from a cross-reference stream dictionary, so
+   when it does find a root, a compressed object is null in its view.
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
