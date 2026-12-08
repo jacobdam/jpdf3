@@ -197,9 +197,10 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      `r4.P`, `r4.O`, `r4.U`, `r4.EncryptMetadata`, `r3.Length`, `r2.U`, `trailer.ID` and
      `trailer.Encrypt` with the user or the owner password. On the other pairs at least one
      engine reads `a` and `b` alike (with no password, every engine refuses `a` and one at
-     least refuses `b` too; with a password, all three open `/V 2` over `/R 4`, `/EFF /Foo`,
-     and the `r4.CF`, `cf.StdCF` and `stdcf.CFM` `b` files; pdfinfo opens `/R 2`, qpdf and
-     pdfinfo `/StmF /Foo` and `/StrF /Foo`, qpdf a `/StdCF` `/Length 5`). With revision 2,
+     least refuses `b` too; with a password, all three show the page of `/V 2` over `/R 4`,
+     `/EFF /Foo`, and the `r4.CF`, `cf.StdCF` and `stdcf.CFM` `b` files; pdfinfo shows it for
+     `/R 2`, qpdf and pdfinfo for `/StmF /Foo` and `/StrF /Foo`, qpdf for a `/StdCF`
+     `/Length 5`). With revision 2,
      `r2.U:ab` is refused with both passwords by every engine and `r2.U:ba` opened.
    - The engines read 111 repeat rows differently from each other (`SPLIT`), each exactly as its
      last entry alone: they split on what a value means (with `/V` null or missing, qpdf fails,
@@ -309,9 +310,10 @@ Self-check:
      `/Encrypt`'s), and `JPDF_UNLIKE_LAST` pins the count per key, so a row that comes to read
      as its last entry fails both, and `jpdf_unlocks_the_base_files_by_password` pins the whole
      reading (`User`, `Owner`, a password required) of each base file and its `aa` repeat, so a
-     reading that reported every unlock as `User` fails. A row whose first entry is `a` or `b` is compared with that
-     entry's one-entry file only, so a change that reads both differently but alike still
-     passes the model (the one-entry readings are not this table's question, item 5);
+     reading that reported every unlock as `User` fails. A row whose first entry is `a` or `b`
+     is compared with that entry's one-entry file only, so a change that reads both differently
+     but alike still passes the model (the one-entry readings are not this table's question,
+     item 5);
      `jpdf_tells_a_from_b_on_the_keys_it_reads` catches it where `a` and `b` then read alike.
 - **Secrets (P12):** part 2's test gives password text to `jpdf_crypt::unlock` only and reads
   back which password unlocked the file; it reads no key. The passwords and keys are test
