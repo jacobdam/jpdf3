@@ -129,6 +129,10 @@ pub enum ReadErrorKind {
     HardLinked(u64),
     /// The file holds more than this many bytes (the caller's cap).
     TooLarge(u64),
+    /// Opened again after the read, the name led to another file, or the file had gained a
+    /// name: the input changed during the read (a hard link's other name removed after the
+    /// open, say).
+    Changed,
     /// This target has no no-link open (no flag values, or no `/proc/self/fd`).
     Unsupported(&'static str),
     /// Any other open or read error, unchanged.
@@ -160,6 +164,11 @@ impl fmt::Display for ReadError {
                 write!(f, "has {n} hard links (a repository input has one)")
             }
             ReadErrorKind::TooLarge(cap) => write!(f, "file is larger than {cap} bytes"),
+            ReadErrorKind::Changed => write!(
+                f,
+                "the file changed during the read (opened again, the name led to another file \
+                 or the file had another name)"
+            ),
             ReadErrorKind::Unsupported(why) => write!(f, "{why}"),
             ReadErrorKind::Io(e) => write!(f, "{e}"),
         }
@@ -178,7 +187,9 @@ impl std::error::Error for ReadError {
 /// Reads the repository input `root/rel` under P29: opened with no symbolic link at any
 /// component of its absolute path (the root and the directories above it included), with
 /// [`crate::OPEN_FLAGS`], then refused from the opened handle unless it is a regular file with
-/// exactly one link, and read up to `cap` bytes (`cap + 1` refuses it).
+/// exactly one link, and read up to `cap` bytes (`cap + 1` refuses it). Then the path is opened
+/// again the same way, and the bytes are kept only if that open reaches the same file (device
+/// and inode) and it still has one link.
 ///
 /// `root` must be absolute with no `.` or `..` component (take it lexically from the crate
 /// path); `rel` must be relative with only plain names.
@@ -186,13 +197,24 @@ pub fn read_repo_input(root: &Path, rel: &Path, cap: u64) -> Result<RepoInput, R
     read_with(root, rel, cap, &mut |_| {})
 }
 
-/// [`read_repo_input`], calling `after_dir` with each directory's absolute path right after
-/// the Linux walk opened it (the swap test's hook; never called on macOS).
+/// The points of a read where the tests' hook runs, to stage a change at each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step<'a> {
+    /// The Linux walk has just opened this directory (never on macOS).
+    Dir(&'a Path),
+    /// The file is open; its handle is not checked yet.
+    Opened,
+    /// The bytes are read; the path is not opened again yet.
+    Read,
+}
+
+/// [`read_repo_input`], calling `hook` at each [`Step`] of the first open and the read (the
+/// second open, which checks the binding, calls nothing).
 pub(crate) fn read_with(
     root: &Path,
     rel: &Path,
     cap: u64,
-    after_dir: &mut dyn FnMut(&Path),
+    hook: &mut dyn FnMut(Step<'_>),
 ) -> Result<RepoInput, ReadError> {
     let path = root.join(rel);
     let fail = |kind| ReadError {
@@ -212,7 +234,7 @@ pub(crate) fn read_with(
             "a repository path must be relative, with only names",
         )));
     }
-    let file = open_no_links(&path, after_dir).map_err(|e| {
+    let open_err = |e| {
         fail(match e {
             Open::Link => ReadErrorKind::Link {
                 real_root: root.canonicalize().ok().filter(|r| r != root),
@@ -220,7 +242,9 @@ pub(crate) fn read_with(
             Open::Unsupported(why) => ReadErrorKind::Unsupported(why),
             Open::Io(e) => ReadErrorKind::Io(e),
         })
-    })?;
+    };
+    let file = open_no_links(&path, &mut |p| hook(Step::Dir(p))).map_err(open_err)?;
+    hook(Step::Opened);
     let meta = file.metadata().map_err(|e| fail(ReadErrorKind::Io(e)))?;
     if !meta.is_file() {
         return Err(fail(ReadErrorKind::NotRegular));
@@ -229,9 +253,18 @@ pub(crate) fn read_with(
     if links != 1 {
         return Err(fail(ReadErrorKind::HardLinked(links)));
     }
-    let bytes = read_capped(file, cap)
+    let bytes = read_capped(&file, cap)
         .map_err(|e| fail(ReadErrorKind::Io(e)))?
         .ok_or_else(|| fail(ReadErrorKind::TooLarge(cap)))?;
+    hook(Step::Read);
+    // The binding (S1.1 of PR #1127): a second name removed between the open and the check
+    // above leaves a handle with one link to a file the name no longer leads to. Opened again
+    // with no link on the path, the name must lead to the same file, still with one link.
+    let again = open_no_links(&path, &mut |_| {}).map_err(open_err)?;
+    let now = again.metadata().map_err(|e| fail(ReadErrorKind::Io(e)))?;
+    if file_id(&now) != file_id(&meta) || link_count(&now) != 1 {
+        return Err(fail(ReadErrorKind::Changed));
+    }
     Ok(RepoInput {
         rel: rel.to_path_buf(),
         bytes,
@@ -267,6 +300,18 @@ fn link_count(meta: &std::fs::Metadata) -> u64 {
 #[cfg(not(unix))]
 fn link_count(_: &std::fs::Metadata) -> u64 {
     1
+}
+
+/// The file's device and inode.
+#[cfg(unix)]
+fn file_id(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+fn file_id(_: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
 }
 
 enum Open {
@@ -393,6 +438,155 @@ mod tests {
             let exact = vec![b'y'; usize::try_from(cap).unwrap()];
             assert_eq!(read_capped(&exact[..], cap).unwrap(), Some(exact.clone()));
         }
+        // The largest cap: `cap + 1` saturates instead of wrapping to a zero-byte read.
+        assert_eq!(
+            read_capped(&b"z"[..], u64::MAX).unwrap(),
+            Some(b"z".to_vec())
+        );
+    }
+
+    /// Where there is no no-link open (no values for the target, or not unix), every read is
+    /// `Unsupported`, never a read by another open. Portable: it runs on every target.
+    #[test]
+    fn unsupported_targets_refuse() {
+        if cfg!(unix) && NO_LINK_FLAGS.is_some() && crate::OPEN_FLAGS.is_some() {
+            return;
+        }
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("fsio-unsupported-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("input.tsv"), b"original").unwrap();
+        let got = read_repo_input(&root, Path::new("input.tsv"), 100);
+        assert!(
+            matches!(
+                got,
+                Err(ReadError {
+                    kind: ReadErrorKind::Unsupported(_),
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// The binding check (PR #1127 S1.1): a change staged at each hook between the first open and
+/// the second makes the read fail; the bytes of another file are never returned.
+#[cfg(all(test, unix))]
+mod binding_tests {
+    use super::*;
+    use std::fs;
+
+    /// A checkout stand-in with `input.tsv` (b"original") and `other.tsv` (b"OTHER").
+    fn tree(name: &str) -> io::Result<PathBuf> {
+        let root = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("fsio-bind-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("input.tsv"), b"original")?;
+        fs::write(root.join("other.tsv"), b"OTHER")?;
+        Ok(root)
+    }
+
+    fn read(root: &Path, at: Step<'static>, change: &dyn Fn()) -> Result<Vec<u8>, ReadError> {
+        read_with(root, Path::new("input.tsv"), 100, &mut |step| {
+            if step == at {
+                change();
+            }
+        })
+        .map(|i| i.bytes().to_vec())
+    }
+
+    fn kind(r: &Result<Vec<u8>, ReadError>) -> String {
+        match r {
+            Ok(b) => format!("read {:?}", String::from_utf8_lossy(b)),
+            Err(e) => format!("{:?}", e.kind),
+        }
+    }
+
+    #[test]
+    fn a_second_name_removed_after_the_open_is_refused() {
+        if NO_LINK_FLAGS.is_none() {
+            return;
+        }
+        // `input.tsv` is a hard link to `other.tsv`; right after the open, its own name goes.
+        let root = tree("unlinked").unwrap();
+        fs::remove_file(root.join("input.tsv")).unwrap();
+        fs::hard_link(root.join("other.tsv"), root.join("input.tsv")).unwrap();
+        let input = root.join("input.tsv");
+        let got = read(&root, Step::Opened, &|| fs::remove_file(&input).unwrap());
+        assert!(
+            matches!(&got, Err(ReadError { kind: ReadErrorKind::Io(e), .. }) if e.kind() == io::ErrorKind::NotFound),
+            "{}",
+            kind(&got)
+        );
+        // The same, with the name made again from the other file (two names at the check).
+        fs::hard_link(root.join("other.tsv"), &input).unwrap();
+        let other = root.join("other.tsv");
+        let relink = || {
+            fs::remove_file(&input).unwrap();
+            fs::hard_link(&other, &input).unwrap();
+        };
+        let got = read(&root, Step::Opened, &relink);
+        assert!(
+            matches!(
+                got,
+                Err(ReadError {
+                    kind: ReadErrorKind::HardLinked(2),
+                    ..
+                })
+            ),
+            "{}",
+            kind(&got)
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_name_moved_or_linked_during_the_read_is_refused() {
+        if NO_LINK_FLAGS.is_none() {
+            return;
+        }
+        // After the read, another file is renamed over the name: another inode.
+        let root = tree("moved").unwrap();
+        let (input, other) = (root.join("input.tsv"), root.join("other.tsv"));
+        let got = read(&root, Step::Read, &|| fs::rename(&other, &input).unwrap());
+        assert!(
+            matches!(
+                got,
+                Err(ReadError {
+                    kind: ReadErrorKind::Changed,
+                    ..
+                })
+            ),
+            "{}",
+            kind(&got)
+        );
+        // After the read, the file gains a second name: the same inode with two links.
+        let root = tree("linked").unwrap();
+        let (input, second) = (root.join("input.tsv"), root.join("second.tsv"));
+        let got = read(&root, Step::Read, &|| {
+            fs::hard_link(&input, &second).unwrap()
+        });
+        assert!(
+            matches!(
+                got,
+                Err(ReadError {
+                    kind: ReadErrorKind::Changed,
+                    ..
+                })
+            ),
+            "{}",
+            kind(&got)
+        );
+        // With nothing changed, the same reads return the bytes.
+        fs::remove_file(&second).unwrap();
+        assert_eq!(read(&root, Step::Read, &|| {}).unwrap(), b"original");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 
@@ -403,9 +597,15 @@ mod linux_tests {
 
     /// ADR 0044 Verification: each directory the walk has already opened is replaced, right
     /// after its open, by a link to a stand-in tree holding other bytes; the walk then goes on
-    /// relative to the directory it opened, so the read returns the original bytes.
+    /// relative to the directory it opened, so it never reads the stand-in: the read returns
+    /// the original bytes or fails with `Link` (the second open, which checks the binding,
+    /// meets the swapped-in link). A walk that looked a name up through the link would read
+    /// the stand-in, and its second open would reach the same stand-in file.
     #[test]
     fn a_directory_swapped_after_its_open_is_not_followed() {
+        if NO_LINK_FLAGS.is_none() {
+            return;
+        }
         let base = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -428,7 +628,8 @@ mod linux_tests {
             let (target, replacement) = (under(&root), under(&stand_in));
             let moved = base.join(format!("t{i}/moved"));
             let mut seen = Vec::new();
-            let got = read_with(&root, rel, 100, &mut |p| {
+            let got = read_with(&root, rel, 100, &mut |step| {
+                let Step::Dir(p) = step else { return };
                 seen.push(p.to_path_buf());
                 if p == target {
                     fs::rename(&target, &moved).unwrap();
@@ -442,6 +643,10 @@ mod linux_tests {
             );
             match got {
                 Ok(input) => assert_eq!(input.bytes(), b"original", "{swapped:?}"),
+                Err(ReadError {
+                    kind: ReadErrorKind::Link { .. },
+                    ..
+                }) => {}
                 Err(e) => panic!("{swapped:?}: {e}"),
             }
         }

@@ -565,7 +565,15 @@ mod tests {
                 "{frag}"
             );
         }
+        assert_eq!(
+            err_of(&row(B1, "5", &a("zip=a;data=30;csize=+1;method=8"))),
+            (1, "bad #zip= fragment: bad number after csize=".to_string())
+        );
         for (size, want) in [
+            (
+                "+5",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
             (
                 "0",
                 "bad size (a decimal number with no sign or leading zero)",

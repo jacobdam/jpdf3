@@ -69,7 +69,13 @@ fetch` and `cargo xtask nightly`; docs/adr/0044-a-tool-opens-its-repository-inpu
    is `HardLinked(n)`.
 4. **The read is capped:** at most `cap + 1` bytes are read (`take`), and more than `cap`
    is `TooLarge(cap)`.
-5. **The result:** `RepoInput` holds the bytes and `rel`. Its fields are private and
+5. **The binding is checked after the read:** the path is opened again the same way (no link
+   on it), and the bytes are kept only if that open reaches the same file (device and inode)
+   and it still has one link; otherwise `Changed`, or the second open's own error (`Link`,
+   `NotFound`). A hard link whose other name stays while the input's own name is removed after
+   the first open (the handle then shows one link) fails here: the name leads nowhere or to
+   another file.
+6. **The result:** `RepoInput` holds the bytes and `rel`. Its fields are private and
    `read_repo_input` is its only constructor (no `Default`, `From` or `Clone`), so a function
    that takes a `RepoInput` (`jpdf_corpus::manifest::load`) parses only bytes read this way.
 
@@ -91,13 +97,14 @@ map it to their own messages, as before.
 (repository inputs are read with no link on their path, ADR 0044)`, followed by `; the
 checkout is reached through a link: use its real path <canonical root>` when the root's
 canonical path differs from it; `not a regular file`; `has <n> hard links (a repository input
-has one)`; `file is larger than <cap> bytes`; the `Unsupported` reason; or the OS error
+has one)`; `file is larger than <cap> bytes`; `the file changed during the read (opened again,
+the name led to another file or the file had another name)`; the `Unsupported` reason; or the OS error
 unchanged (`NotFound`, …). No reason holds bytes of the file.
 
 ## Limits
 None of its own. Callers keep their caps (`take(cap + 1)` reads, size checks); this crate only
 changes whether the open can block. `read_repo_input` reads at most the caller's `cap + 1`
-bytes into one buffer; the walk holds at most two directory handles at a time.
+bytes into one buffer; the walk holds at most two directory handles at a time, and the second open (item 5) runs while the first file handle is still open.
 
 ## Security
 - Threat: a path swapped for a FIFO between a caller's type check and its open blocks a plain
@@ -139,17 +146,20 @@ bytes into one buffer; the walk holds at most two directory handles at a time.
   (`repo_input_has_one_constructor`); `O_PATH` dropped from the
   directory opens (`a_search_only_directory_is_passed`, run as uid 1000 in the container); the
   `take` dropped from the capped read (`the_read_stops_one_byte_past_the_cap`). Dropping the `nlink`
-  check fails `a_hard_link_is_refused` by its expected kind. Still passing: wrong flag values
+  check fails `a_hard_link_is_refused` by its expected kind. The second open dropped fails both
+  `binding_tests`; its comparison dropped fails `a_name_moved_or_linked_during_the_read_is_refused`. Still passing: wrong flag values
   for a listed architecture CI doesn't run (only macOS aarch64, Linux x86_64 and aarch64 are
   pinned by `no_link_flags_are_known_on_ci_targets`), and a write moved by a link (ADR 0044
   clause 5: this crate reads only).
-- Not defended (repository inputs): a second name removed between the open and the handle
-  check. A process that writes the checkout during the run can make the input a hard link to
-  another file, let the open take it, then remove the input's own name, so the handle shows one
-  link. That process could as well copy or move the other file's bytes to the input's name,
-  which no check at open time can tell from a real input; git commits no hard link, so no
-  committed input reaches this path. It is the same concurrent writer as ADR 0044 clause 5's
-  residual.
+- Hard links during the run (PR #1127 S1.1): a process writing the checkout can make the
+  input a hard link to another file and remove the input's own name after the open, so the
+  handle shows one link; Behavior item 5's second open then finds no file or another one. Not
+  defended: a writer that lands three steps each in its own window of the read (the input's
+  name removed before the handle check, made again from the other file before the second open,
+  and removed again between the second open and its handle check), since a name and a link
+  count are never read in one call. Such a writer could as well copy or move the other file's
+  bytes to the input's name, which no check can tell from a real input; git commits no hard
+  link, so no committed input reaches either path.
 - What the tests can't see (repository inputs): a link swapped in between the macOS open's
   own component lookups is the kernel's to refuse (one `open(2)`); the swap test stages the
   Linux race at each directory deterministically through a test-only hook in the walk.
@@ -191,22 +201,32 @@ One flag on an open; nothing measurable.
   second name is gone); `a_directory_or_a_fifo_is_refused` (`NotRegular`, the FIFO within 30 s);
   `a_search_only_directory_is_passed` (a mode 0311 directory on the path: read, and a link below
   it still refused; as root the mode is ignored, so CI's unprivileged runner and a non-root
-  container run are what show it); `unsupported_targets_refuse` (where `NO_LINK_FLAGS` or
-  `OPEN_FLAGS` is `None`, a read is `Unsupported`; the other tests return early there, and
-  the file is unix only); `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a `.` first, inner or
-  last in the root or the path,
-  an absolute or empty path); `repo_input_has_one_constructor` (an over-read of `src/`: only
+  container run are what show it); `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a `.` first, inner or
+  last in the root or the path, an absolute or empty path; a name starting with dots,
+  `tools/.hidden/..x.tsv`, reads, in `a_tree_without_links_reads`). The file is unix only, and
+  its reading tests return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`: only
   `lib.rs` and `repo.rs`; every line that declares a function pinned by its exact text, so a new
   function, which any further constructor needs however the type is spelled, fails it until the
   list is updated; no type alias, `macro_rules` or `include!`; private fields, no derive but
   `Debug`, no trait impl for the type).
 - `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
   `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
-  refused; exactly `cap` bytes are kept.
+  refused; exactly `cap` bytes are kept; a 1-byte input at cap `u64::MAX` is read (the `+ 1`
+  saturates).
+- `tools/fsio/src/repo.rs` `unsupported_targets_refuse` (every target): where there is no
+  no-link open (not unix, or `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`), a read is
+  `Unsupported`; elsewhere it returns at once.
+- `tools/fsio/src/repo.rs` `binding_tests` (unix, a test-only hook at each step of the read):
+  `a_second_name_removed_after_the_open_is_refused` (the input a hard link to `other.tsv`, its
+  own name removed right after the open: `NotFound` from the second open, never `other.tsv`'s
+  bytes; removed and made again from `other.tsv`: `HardLinked(2)`);
+  `a_name_moved_or_linked_during_the_read_is_refused` (after the read, `other.tsv` renamed over
+  the name, or a second name added: `Changed`; with nothing changed, the bytes).
 - `tools/fsio/src/repo.rs` `a_directory_swapped_after_its_open_is_not_followed` (Linux only):
   for the root, `tools`, `tools/corpus` and `tools/corpus/manifests` in turn, the directory is
   renamed away and replaced by a link to a stand-in tree with other bytes right after the walk
-  opened it; the read returns the original bytes, and the hook saw the directory.
+  opened it; the read returns the original bytes or fails with `Link` (Behavior item 5's second
+  open meets the swapped-in link), never the stand-in's bytes, and the hook saw the directory.
 - `xtask/src/web.rs` `reads_results_files`: a directory and a FIFO at the results path give
   `<path>: not a regular file` without blocking (the FIFO half only where `OPEN_FLAGS` is
   set).

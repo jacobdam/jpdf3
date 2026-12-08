@@ -1,6 +1,7 @@
 //! specs/tooling/fsio.md "Tests", repository inputs (ADR 0044 Verification): every tree is a
 //! scratch tree of harmless stand-ins. Unix only; on a unix target without a no-link open
-//! (`NO_LINK_FLAGS` is `None`) only `unsupported_targets_refuse` runs its check.
+//! (`NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`) the tests that read return at once, and the
+//! portable `unsupported_targets_refuse` in `src/repo.rs` checks the refusal there.
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
@@ -51,28 +52,6 @@ fn is_link(r: &Result<Vec<u8>, ReadError>) -> bool {
 /// Whether this target has the no-link open; the tests that read return early where it hasn't.
 fn supported() -> bool {
     jpdf_fsio::NO_LINK_FLAGS.is_some() && jpdf_fsio::OPEN_FLAGS.is_some()
-}
-
-/// Where there is no no-link open, every read is `Unsupported`, never a read by another open.
-#[test]
-fn unsupported_targets_refuse() {
-    if supported() {
-        return;
-    }
-    let d = scratch("unsupported").unwrap();
-    let root = tree(&d, "root", b"original").unwrap();
-    let got = read(&root, REL);
-    assert!(
-        matches!(
-            got,
-            Err(ReadError {
-                kind: ReadErrorKind::Unsupported(_),
-                ..
-            })
-        ),
-        "{got:?}"
-    );
-    fs::remove_dir_all(&d).unwrap();
 }
 
 /// A directory on the path with search but no read permission (mode 0311) doesn't stop the
@@ -135,6 +114,9 @@ fn no_link_flags_are_known_on_ci_targets() {
 /// A plain tree reads; its path and bytes come back; the cap is inclusive.
 #[test]
 fn a_tree_without_links_reads() {
+    if !supported() {
+        return;
+    }
     let d = scratch("plain").unwrap();
     let root = tree(&d, "root", b"0123456789").unwrap();
     let input = read_repo_input(&root, Path::new(REL), 10).unwrap();
@@ -147,6 +129,10 @@ fn a_tree_without_links_reads() {
         }) => assert_eq!(path, root.join(REL)),
         other => panic!("{other:?}"),
     }
+    // Names that start with a dot are plain names: only `.` and `..` themselves are refused.
+    fs::create_dir_all(root.join("tools/.hidden")).unwrap();
+    fs::write(root.join("tools/.hidden/..x.tsv"), b"dotted").unwrap();
+    assert_eq!(read(&root, "tools/.hidden/..x.tsv").unwrap(), b"dotted");
     let e = read(&root, "tools/corpus/manifests/missing.tsv").unwrap_err();
     assert!(
         matches!(&e.kind, ReadErrorKind::Io(io) if io.kind() == std::io::ErrorKind::NotFound),
@@ -160,6 +146,9 @@ fn a_tree_without_links_reads() {
 /// and holds none of the bytes.
 #[test]
 fn a_link_at_any_component_is_refused() {
+    if !supported() {
+        return;
+    }
     let d = scratch("links").unwrap();
     let elsewhere = tree(&d, "elsewhere", b"STAND-IN BYTES").unwrap();
     let parts = ["tools", "tools/corpus", "tools/corpus/manifests", REL];
@@ -196,6 +185,9 @@ fn a_link_at_any_component_is_refused() {
 /// path; the same tree under that real path reads.
 #[test]
 fn a_tree_under_a_linked_directory_is_refused() {
+    if !supported() {
+        return;
+    }
     let d = scratch("under").unwrap();
     let real = tree(&d, "real", b"original").unwrap();
     symlink(&d, d.join("via")).unwrap();
@@ -221,6 +213,9 @@ fn a_tree_under_a_linked_directory_is_refused() {
 /// read; with the second name removed the file reads again.
 #[test]
 fn a_hard_link_is_refused() {
+    if !supported() {
+        return;
+    }
     let d = scratch("hard").unwrap();
     let root = tree(&d, "root", b"original").unwrap();
     fs::hard_link(root.join(REL), d.join("second-name")).unwrap();
@@ -240,6 +235,9 @@ fn a_hard_link_is_refused() {
 /// writer, doesn't block the open.
 #[test]
 fn a_directory_or_a_fifo_is_refused() {
+    if !supported() {
+        return;
+    }
     let d = scratch("types").unwrap();
     let root = tree(&d, "root", b"original").unwrap();
     fs::create_dir(root.join("tools/corpus/manifests/dir.tsv")).unwrap();
@@ -355,10 +353,18 @@ fn repo_input_has_one_constructor() {
         "repo.rs: fn plain_or_root(c: Component<'_>) -> bool {",
         "repo.rs: fn link_count(meta: &std::fs::Metadata) -> u64 {",
         "repo.rs: fn link_count(_: &std::fs::Metadata) -> u64 {",
+        "repo.rs: fn file_id(meta: &std::fs::Metadata) -> (u64, u64) {",
+        "repo.rs: fn file_id(_: &std::fs::Metadata) -> (u64, u64) {",
         "repo.rs: fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
         "repo.rs: fn open_no_links(_: &Path, _: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
         "repo.rs: fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {",
         "repo.rs: fn the_read_stops_one_byte_past_the_cap() {",
+        "repo.rs: fn unsupported_targets_refuse() {",
+        "repo.rs: fn tree(name: &str) -> io::Result<PathBuf> {",
+        "repo.rs: fn read(root: &Path, at: Step<'static>, change: &dyn Fn()) -> Result<Vec<u8>, ReadError> {",
+        "repo.rs: fn kind(r: &Result<Vec<u8>, ReadError>) -> String {",
+        "repo.rs: fn a_second_name_removed_after_the_open_is_refused() {",
+        "repo.rs: fn a_name_moved_or_linked_during_the_read_is_refused() {",
         "repo.rs: fn a_directory_swapped_after_its_open_is_not_followed() {",
     ];
     assert_eq!(got, want, "the functions of tools/fsio/src");
