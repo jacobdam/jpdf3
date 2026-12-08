@@ -16,9 +16,8 @@
 //!   engines unless its last entry alone splits them the same way (`SPLIT`);
 //! - jpdf (`XrefDocument::open`, then `jpdf_crypt::unlock` with the password) unlocks the base
 //!   files as the password says, tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and
-//!   reads each repeat as its first entry today (`NULL_FIRST`, the repeated `/Encrypt`), so the
-//!   rows `JPDF_UNLIKE_LAST` counts read unlike their last entry alone: part 3 (#976) changes
-//!   them on purpose;
+//!   reads each repeat as the file with its last entry alone (`Dict::get`'s rule since part 3,
+//!   #976);
 //! - PR #888's revision 5 and 6 probe rows, recorded in `R56` with their source, agree in both
 //!   engines but `pdupwrong`.
 
@@ -502,19 +501,6 @@ const JPDF_DISTINGUISHED: &str = "\
     r3.Length:user r3.Length:owner r2.U:user r2.U:owner trailer.ID:user trailer.ID:owner \
     trailer.Encrypt:user trailer.Encrypt:owner";
 
-/// What jpdf reads for each of the one-entry files and passwords, or `*`.
-fn like(key: &str, pw: &str, reading: &str) -> String {
-    let same: String = ["-", "a", "b", "n"]
-        .into_iter()
-        .filter(|s| jpdf(&build(key, s), pw) == reading)
-        .collect();
-    if same.is_empty() {
-        "*".to_owned()
-    } else {
-        same
-    }
-}
-
 #[test]
 fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
     let mut distinguished = Vec::new();
@@ -528,118 +514,41 @@ fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
     assert_eq!(distinguished.join(" "), words(JPDF_DISTINGUISHED));
 }
 
-/// jpdf's error for a repeat whose first entry is null (`na`, `nn`), with every password.
-const NULL_FIRST: [(&str, &str); 17] = [
-    (
-        "r4.Filter",
-        "malformed encryption dictionary: /Filter is not a name",
-    ),
-    ("r4.V", INTEGER),
-    ("r4.R", INTEGER),
-    ("r4.P", INTEGER),
-    ("r4.O", "malformed encryption dictionary: /O not 32 bytes"),
-    ("r4.U", "malformed encryption dictionary: /U not 32 bytes"),
-    (
-        "r4.EncryptMetadata",
-        "malformed encryption dictionary: /EncryptMetadata is not a boolean",
-    ),
-    (
-        "r4.CF",
-        "malformed encryption dictionary: /CF is not a dictionary",
-    ),
-    (
-        "cf.StdCF",
-        "malformed encryption dictionary: a /CF entry is not a dictionary",
-    ),
-    ("r4.StmF", FILTER_NAME),
-    ("r4.StrF", FILTER_NAME),
-    ("r4.EFF", FILTER_NAME),
-    (
-        "stdcf.CFM",
-        "malformed encryption dictionary: /CFM is not a name",
-    ),
-    (
-        "stdcf.Length",
-        "malformed encryption dictionary: crypt filter /Length is not an integer",
-    ),
-    ("r3.Length", INTEGER),
-    ("r2.U", "malformed encryption dictionary: /U not 32 bytes"),
-    (
-        "trailer.ID",
-        "not implemented: encrypted document without a first /ID string",
-    ),
-];
-const INTEGER: &str = "malformed encryption dictionary: an integer entry is not an integer";
-const FILTER_NAME: &str = "malformed encryption dictionary: /StmF, /StrF or /EFF is not a name";
-
-/// jpdf reads a repeat today as `Dict::get` answers it, the first entry (#558, part 1's
-/// finding for the other dictionaries):
-/// - a first entry `a` or `b`: the repeat reads as the file with that entry alone;
-/// - a first null (`na`, `nn`): `Dict::get` answers `Some(Null)`, which jpdf-crypt reads as a
-///   value of the wrong type (`NULL_FIRST` pins each error), as no one-entry file reads (`*`);
-///   `take_first_id` reads it as no `/ID`, as the `-` and `n` files read (`-n`);
-/// - the trailer's `/Encrypt`: `XrefDocument::open` refuses every repeat, `aa` included, as
-///   `Unsupported("duplicate /Encrypt key")`.
+/// P22's rule (#976): jpdf reads every repeat row, with each password, as the file with its last
+/// entry alone, as each engine does (`every_engine_reads_a_repeated_key_as_its_last_entry`).
+/// Before #976, 319 of the 432 rows read otherwise: `Dict::get` answered the first entry (a
+/// first null as `Some(Null)`, which jpdf-crypt refused as a value of the wrong type), and
+/// `XrefDocument::open` refused every repeated trailer `/Encrypt` as
+/// `Unsupported("duplicate /Encrypt key")`, `aa` included. On the keys `JPDF_DISTINGUISHED`
+/// names, the last entry is told from the first: `r2.U:ab`, which every engine refuses with
+/// both passwords, is refused (`b`'s `/U` doesn't match), and `r2.U:ba` unlocks.
 #[test]
-fn jpdf_reads_a_repeated_key_as_its_first_entry_today() {
+fn jpdf_reads_a_repeated_key_as_its_last_entry() {
+    let mut differ = Vec::new();
     let mut checked = 0;
     for (k, _, _) in KEYS {
         for s in repeats() {
             for pw in PASSWORDS {
-                let reading = jpdf(&build(k, s), pw);
-                let first = s.get(..1).unwrap_or_default();
-                if k == "trailer.Encrypt" {
-                    assert_eq!(
-                        reading, "x not implemented: duplicate /Encrypt key",
-                        "{s} {pw}"
-                    );
-                } else if first == "n" {
-                    let error = NULL_FIRST
-                        .iter()
-                        .find(|(key, _)| *key == k)
-                        .map(|(_, e)| *e)
-                        .unwrap_or_default();
-                    assert_eq!(reading, format!("x {error}"), "{k} {s} {pw}");
-                    let want = if k == "trailer.ID" { "-n" } else { "*" };
-                    assert_eq!(like(k, pw, &reading), want, "{k} {s} {pw}");
-                } else {
-                    assert_eq!(reading, jpdf(&build(k, first), pw), "{k} {s} {pw}");
+                if jpdf(&build(k, s), pw) != jpdf(&build(k, &last(s)), pw) {
+                    differ.push(format!("{k}:{s}:{pw}"));
                 }
                 checked += 1;
             }
         }
     }
+    assert_eq!(differ, Vec::<String>::new());
     assert_eq!(checked, 18 * 8 * 3);
-}
-
-/// Per key, how many of its 24 repeat rows (8 shapes, 3 passwords) jpdf reads unlike the file
-/// with their last entry alone: the rows #976 changes on purpose. By
-/// `jpdf_reads_a_repeated_key_as_its_first_entry_today`, a row reads like its last entry
-/// alone exactly where its first entry's reading (a first null's, for `na` and `nn`) is the
-/// last entry's.
-const JPDF_UNLIKE_LAST: &str = "\
-    r4.Filter=21 r4.V=21 r4.R=21 r4.P=18 r4.O=18 r4.U=18 r4.EncryptMetadata=12 r4.CF=21 \
-    r4.StmF=15 r4.StrF=15 r4.EFF=15 cf.StdCF=21 stdcf.CFM=15 stdcf.Length=15 r3.Length=16 \
-    r2.U=18 trailer.ID=15 trailer.Encrypt=24";
-
-#[test]
-fn jpdf_reads_these_repeat_rows_unlike_their_last_entry() {
-    let mut counts = Vec::new();
-    let mut total = 0;
-    for (k, _, _) in KEYS {
-        let mut n = 0;
-        for s in repeats() {
-            for pw in PASSWORDS {
-                if jpdf(&build(k, s), pw) != jpdf(&build(k, &last(s)), pw) {
-                    n += 1;
-                }
-            }
-        }
-        counts.push(format!("{k}={n}"));
-        total += n;
+    for pw in ["user", "owner"] {
+        assert_eq!(
+            jpdf(&build("r2.U", "ab"), pw),
+            "x incorrect password",
+            "{pw}"
+        );
+        assert_eq!(
+            jpdf(&build("r2.U", "ba"), pw),
+            jpdf(&build("r2.U", "a"), pw)
+        );
     }
-    assert_eq!(counts.join(" "), words(JPDF_UNLIKE_LAST));
-    assert_eq!(total, 319);
 }
 
 /// PR #888's revision 5 and 6 rows for a key twice, recorded with their source (ADR 0033

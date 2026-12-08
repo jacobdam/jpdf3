@@ -728,11 +728,20 @@ fn engine_errors_map_to_their_exit_codes() -> io::Result<()> {
     let o = cli(&["info", f.to_str().unwrap()])?;
     assert_eq!(code(&o), Some(0), "{o:?}");
     assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
-    // #559 item 1, end to end: the first of two `/Type` keys decides, so this kid is a page.
-    let f = built(&with_kid(b"<< /Type /Page /Type /Pages >>"), b"")?;
+    // #559 item 1, end to end, P22 (#976): the last of two `/Type` keys decides, as qpdf, mutool
+    // and pdfinfo read it (before #976, the first), so this kid is a page...
+    let f = built(&with_kid(b"<< /Type /Pages /Type /Page >>"), b"")?;
     let o = cli(&["info", f.to_str().unwrap()])?;
     assert_eq!(code(&o), Some(0), "{o:?}");
     assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"pages\": 1}\n");
+    // ... and this one a node, which the flat walk doesn't read (exit 3).
+    let f = built(&with_kid(b"<< /Type /Page /Type /Pages >>"), b"")?;
+    let o = cli(&["info", f.to_str().unwrap()])?;
+    assert_eq!(code(&o), Some(3), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "jpdf-cli: not implemented: nested page trees\n"
+    );
     Ok(())
 }
 

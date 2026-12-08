@@ -250,18 +250,21 @@ fn the_encryption_dictionary_is_direct_or_an_indirect_dictionary() {
     // An indirect dictionary without references: itself alone.
     let (data, _) = one(&format!("{ID} /Encrypt 3 0 R"));
     assert_eq!(encrypted(&data).exempt().collect::<Vec<_>>(), [obj(3)]);
-    // A duplicate key where it decides, whatever the values; one key opens.
-    for keys in [
-        "/Encrypt 4 0 R /Encrypt 4 0 R",
-        "/Encrypt 4 0 R /Encrypt null",
-        "/Encrypt null /Encrypt 4 0 R",
+    // A duplicate key is read by its last entry (P22, #976; before it, every duplicate where
+    // it decides was `Unsupported("duplicate /Encrypt key")`): a last reference is selected,
+    // whatever the first entry is, and a last null is no value, so the document is plain.
+    for (keys, selected) in [
+        ("/Encrypt 4 0 R /Encrypt 4 0 R", Some(obj(4))),
+        ("/Encrypt null /Encrypt 4 0 R", Some(obj(4))),
+        ("/Encrypt 3 0 R /Encrypt 4 0 R", Some(obj(4))),
+        ("/Encrypt 4 0 R /Encrypt 3 0 R", Some(obj(3))),
+        ("/Encrypt 4 0 R /Encrypt null", None),
     ] {
         let (data, _) = one(&format!("{ID} {keys}"));
-        assert_eq!(
-            opened(&data),
-            Err(SyntaxError::Unsupported("duplicate /Encrypt key")),
-            "{keys}"
-        );
+        match selected {
+            Some(r) => assert_eq!(encrypted(&data).encryption_ref(), Some(r), "{keys}"),
+            None => assert_eq!(plain(&data).recovery(), Recovery::default(), "{keys}"),
+        }
     }
     // A resolve error of the dictionary's object is the open's.
     let mut objects = OBJECTS;
@@ -281,8 +284,8 @@ fn the_id_is_the_encrypt_trailers_first_string() {
     let refused = Err(SyntaxError::Unsupported(
         "encrypted document without a first /ID string",
     ));
-    let missing = "|/ID <01>|/ID []|/ID [1 2]|/ID [5 0 R]|/ID null|/ID null /ID [<01>]|\
-                   /ID [[<01>]]|/ID 6 0 R";
+    let missing = "|/ID <01>|/ID []|/ID [1 2]|/ID [5 0 R]|/ID null|/ID [<01>] /ID null|\
+                   /ID [<01>] /ID 5|/ID [[<01>]]|/ID 6 0 R";
     for id in missing.split('|') {
         // Another trailer's /ID, newer or older, is not read.
         let (data, _) = file(
@@ -298,7 +301,10 @@ fn the_id_is_the_encrypt_trailers_first_string() {
         ("[<01>]", &[1u8][..]),
         ("[<01> 5]", &[1]),
         ("[<> <01>]", &[]),
-        ("[<01>] /ID null", &[1]),
+        // A repeated /ID is read by its last entry (P22, #976; before it, the first: `null
+        // /ID [<01>]` was no /ID, and `[<01>] /ID null` was `<01>`).
+        ("null /ID [<01>]", &[1]),
+        ("[<02>] /ID [<01>]", &[1]),
         ("[(ab) (cd)]", b"ab"),
     ] {
         let (data, _) = file(
@@ -315,8 +321,8 @@ fn the_id_is_the_encrypt_trailers_first_string() {
 }
 
 /// ADR 0022 point 5 over a chain, oldest trailer first: the newest trailer decides (the
-/// owner's ruling on #869, option 1). With no `/Encrypt` value there (no key, or a lone null)
-/// and one `/Root` reference, the document is plain, whatever older trailers hold, and the
+/// owner's ruling on #869, option 1). With no `/Encrypt` value there (no key, or a null last
+/// entry) and a `/Root` reference (its last entry, P22), the document is plain, whatever older trailers hold, and the
 /// report names the reading that ignored an older value. Without that `/Root`, an older value
 /// is refused: the engines disagree there (P14).
 #[test]
@@ -343,12 +349,18 @@ fn encrypt_comes_from_the_newest_trailer() {
             "/Root 1 0 R",
             Some(absent),
         ),
-        // Older values the newest trailer's reading doesn't read: a duplicate key, a value
-        // that is not a dictionary, a reference to a missing object.
+        // Older values the newest trailer's reading doesn't read: a duplicate key whose last
+        // entry is a value, a value that is not a dictionary, a reference to a missing object.
+        (
+            vec!["/Encrypt null /Encrypt 4 0 R", ""],
+            "/Root 1 0 R",
+            Some(absent),
+        ),
+        // A duplicate whose last entry is null is no value (P22, #976): nothing ignored.
         (
             vec!["/Encrypt 4 0 R /Encrypt null", ""],
             "/Root 1 0 R",
-            Some(absent),
+            Some(Tolerances::NONE),
         ),
         (vec!["/Encrypt (x)", ""], "/Root 1 0 R", Some(absent)),
         (vec!["/Encrypt 99 0 R", ""], "/Root 1 0 R", Some(absent)),
@@ -379,17 +391,25 @@ fn encrypt_comes_from_the_newest_trailer() {
             "/Root 1 0 R /Encrypt null /EncryptX 1",
             Some(null),
         ),
-        // Without one /Root reference in the newest trailer, it decides nothing.
-        (vec![e.as_str(), ""], "", None),
-        (vec![e.as_str(), ""], "/Root null", None),
-        (vec![e.as_str(), ""], "/Root 1", None),
-        (vec![e.as_str(), ""], "/Root 1 0 R /Root 1 0 R", None),
-        (vec![e.as_str(), ""], "/Root null /Root 1 0 R", None),
+        // A /Root whose last entry is a reference decides as one reference does (P22, #976;
+        // before it, a duplicate /Root key decided nothing).
+        (
+            vec![e.as_str(), ""],
+            "/Root 1 0 R /Root 1 0 R",
+            Some(absent),
+        ),
+        (vec![e.as_str(), ""], "/Root null /Root 1 0 R", Some(absent)),
         (
             vec![e.as_str(), "/Encrypt null"],
             "/Root 1 0 R /Root 1 0 R",
-            None,
+            Some(null),
         ),
+        // Without a /Root reference in the newest trailer, it decides nothing.
+        (vec![e.as_str(), ""], "", None),
+        (vec![e.as_str(), ""], "/Root null", None),
+        (vec![e.as_str(), ""], "/Root 1", None),
+        (vec![e.as_str(), ""], "/Root 1 0 R /Root null", None),
+        (vec![e.as_str(), ""], "/Root 1 0 R /Root 1", None),
         (vec![e.as_str(), "/Encrypt null", ""], "", None),
     ] {
         let mut texts: Vec<String> = trailers.iter().map(|t| format!("/Size 8 {t}")).collect();
@@ -445,8 +465,23 @@ fn encrypt_comes_from_the_newest_trailer() {
     let doc = encrypted(&data);
     assert_eq!(doc.first_id(), [0x00, 0x11]);
     // Older sections are still read: a malformed /Prev there is the answer, where `parse`
-    // stops at the selecting trailer. The middle trailer's first /Prev, the one read, is `(x)`.
+    // stops at the selecting trailer. The oldest trailer's one /Prev is `(x)`. (Before #976 the
+    // middle trailer's `/Prev (x)` before the file's own /Prev was the one read; P22 reads the
+    // last: the next case.)
     let (data, sections) = file(
+        &OBJECTS,
+        &[
+            "/Size 8 /Prev (x)",
+            "/Size 8",
+            &format!("/Size 8 /Root 1 0 R {e}"),
+        ],
+    );
+    let oldest = sections.first().copied().unwrap_or_default();
+    assert_eq!(
+        opened(&data),
+        Err(malformed("/Prev is not an integer", oldest))
+    );
+    let (data, _) = file(
         &OBJECTS,
         &[
             "/Size 8",
@@ -454,11 +489,7 @@ fn encrypt_comes_from_the_newest_trailer() {
             &format!("/Size 8 /Root 1 0 R {e}"),
         ],
     );
-    let middle = sections.get(1).copied().unwrap_or_default();
-    assert_eq!(
-        opened(&data),
-        Err(malformed("/Prev is not an integer", middle))
-    );
+    assert_eq!(encrypted(&data).first_id(), [0x00, 0x11]);
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
         Err(SyntaxError::Unsupported("encrypted documents"))

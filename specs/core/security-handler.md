@@ -138,27 +138,29 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    `Unsupported("encrypted documents")` as soon as the trailer that selects its `/Encrypt` has
    been read, so `jpdf-engine` keeps exit 3 for every encrypted file until #581 calls `open`.
    - *Which `/Encrypt`* (point 5): the newest trailer of the chain decides (#869, the owner's
-     ruling, option 1). One key with a non-null value there selects it; a duplicate key there,
-     whatever its values, is `Unsupported("duplicate /Encrypt key")` (P22's first-entry rule
-     would read `/Encrypt 9 0 R /Encrypt null` as the reference, the engines the null, #739:
-     refused on the safe side). No value there (no key, or a lone `null`), with that trailer's
-     one `/Root` reference, makes the document plain, as `parse` reads it:
-     `EncryptAbsentOverOlder` (no key) or `EncryptNullOverOlder` (#861) when an older trailer
-     has a value; without that `/Root`, it decides nothing. Once a value is selected, the older
+     ruling, option 1). Each entry is read as `Dict::get` reads it (P22: a repeated key's last
+     entry, none when that is null, as qpdf, mutool and pdfinfo read every repeat of
+     specs/core/repeated-keys.md's tables; #976). A non-null `/Encrypt` value there selects it
+     (before #976 a duplicate key there was `Unsupported("duplicate /Encrypt key")`). No value
+     there (no key, or a null last entry), with that trailer's `/Root` a reference, makes the
+     document plain, as `parse` reads it: `EncryptAbsentOverOlder` (no key) or
+     `EncryptNullOverOlder` (#861) when an older trailer has a value; without that `/Root`, it
+     decides nothing. Once a value is selected, the older
      trailers' `/Encrypt` are not looked at, but their sections are still read and checked, as
      for any document (a malformed older `/Prev` fails the open, where `parse` has already
      refused).
    - *Only the newest trailer's.* When the newest trailer decides nothing (no value and not
      one `/Root` reference), an older trailer's value is
      `Unsupported("/Encrypt only in an older trailer")` at the newest older trailer with an
-     `/Encrypt` key, after its duplicate key check; a lone null there is no entry. For most
-     such `/Root` shapes the engines split (qpdf and mutool find no `/Root`, pdfinfo reads the
-     older `/Encrypt`), and a refusal needs no engine table (P14). Two shapes all three open
-     unencrypted are refused by the gate itself: `/Root null /Root 1 0 R` (they keep the last
-     entry; P22's first-entry rule, #739, as for a lone null) and a direct catalog dictionary
-     as `/Root` (not a reference), in the table's `dict` rows that read `u u u`. An older trailer's
-     `/Encrypt` is never the encryption dictionary (#869). In the committed `/Encrypt` engine table,
-     308 of 2899 rows are this refusal.
+     `/Encrypt` value; a null (last) entry there is no entry. For most such `/Root` shapes the
+     engines split (qpdf and mutool find no `/Root`, pdfinfo reads the older `/Encrypt`), and a
+     refusal needs no engine table (P14). One shape all three open unencrypted is refused by
+     the gate itself: a direct catalog dictionary as `/Root` (not a reference), in the table's
+     `dict` rows that read `u u u` (`/Root null /Root 1 0 R` was the other until #976, which
+     reads it as its last entry, a reference, as the engines do). An older trailer's `/Encrypt`
+     is never the encryption dictionary (#869). In the committed `/Encrypt` engine table, 500
+     of 2899 rows are this refusal (308 before #976; of the 612 rows refused then as a
+     duplicate key, 192 are now this refusal, 182 select object 9 and 238 are plain).
    - *Where the dictionary is* (point 5's location checks): a direct dictionary in that trailer
      (`encryption_ref()` is `None`), or a reference whose object resolves, undecrypted, to a
      dictionary that is not a stream's (`encryption_ref()` is the reference). Any other value (a
@@ -176,8 +178,9 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - *Which `/ID`* (point 5): `first_id()` is the first element of the `/ID` of the trailer the
      `/Encrypt` came from, the newest: a trailer "has" one when `Dict::get(ID)` (P22) reads an
      array whose first element is a direct string. Any other value (none, a string, an empty
-     array, a first element that is a number, a reference or an array, a lone or first `null`)
-     is no `/ID`. ADR 0022 point 5 reads that as the newest other trailer's `/ID`, else the
+     array, a first element that is a number, a reference or an array, a `null` alone or as the
+     last of a repeated `/ID`) is no `/ID`. A repeated `/ID` is read by its last entry, as
+     `Dict::get` reads it (P22, #976; before it, by its first). ADR 0022 point 5 reads that as the newest other trailer's `/ID`, else the
      empty string, a tolerance kind with no engine table yet (P14), so `open` refuses it with
      `Unsupported("encrypted document without a first /ID string")` until #948 measures it;
      Table 15 requires `/ID` with `/Encrypt`. Its length is jpdf-crypt's check (item 2: at most
@@ -227,7 +230,6 @@ Not applicable.
 ## Errors
 | Error | When | Exit (CLI, #581) |
 |---|---|---|
-| `SyntaxError::Unsupported("duplicate /Encrypt key")` | item 8: the deciding trailer has two `/Encrypt` keys | 3 |
 | `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the newest trailer decides nothing (no `/Encrypt` value, not one `/Root` reference) and an older trailer has a value (#869) | 3 |
 | `SyntaxError::Unsupported("encrypted document without a first /ID string")` | item 8: the `/Encrypt` trailer has no first `/ID` string (#948) | 3 |
 | `SyntaxError::Malformed("/Encrypt is not a dictionary")` | item 8: the selected value is not a dictionary, a stream, or a reference to neither | 2 |
@@ -295,8 +297,8 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     references, one per way of not being exempt, each with the lexed bytes and retained bytes
     unchanged), and a `Debug` that printed the file fails it on the pinned text; a walk that
     stopped at the top level fails on `/CF << /StdCF 5 0 R >>` and `/O [6 0 R]`; a selection
-    that kept reading older `/Encrypt` values fails on `/Encrypt (x)` and a duplicate key in
-    an older trailer; a selection from an older trailer, and an older value read when the newest
+    that kept reading older `/Encrypt` values fails on `/Encrypt (x)` and a duplicate key whose
+    last entry is a value in an older trailer; a selection from an older trailer, and an older value read when the newest
     trailer has no `/Encrypt` and its one `/Root` reference (#869), fail
     `encrypt_comes_from_the_newest_trailer`'s chains; an `attach` that kept
     the cache fails on objects 4 and 6 (resolved before, handed over after) and on

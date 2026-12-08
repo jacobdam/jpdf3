@@ -7,15 +7,18 @@ ISO 32000-2 clauses: §7.3.7 (dictionaries), §7.5.5 (trailer), §7.5.6 (increme
 dictionary), §7.6.5 (crypt filters), §14.4 (file identifiers)
 Journeys: none (no UI; the reading of a malformed file)
 Status: implemented (#974, part 1 of #739: the table, items 1 to 6; #975, part 2: the
-encryption dictionary's rows, items 7 to 11; the rule is #976)
+encryption dictionary's rows, items 7 to 11; #976, part 3: the rule, item 12, and the
+cross-reference stream rows; the rule's recovery kind is #1120, part 4)
 
 Decided in ADR 0033 (Decision points 1 and 2) and P22: how a key that appears more than once in
 a dictionary is read is one rule in jpdf-syntax, measured by its own P14 table. #739 owns the
-rule; it is split in three parts: this table for the dictionaries jpdf-syntax and jpdf-cos
-read (#974), the encryption dictionary's rows (#975), and the rule (#976).
+rule; it is split in four parts: this table for the dictionaries jpdf-syntax and jpdf-cos
+read (#974), the encryption dictionary's rows (#975), the rule (#976), and its recovery kind
+(#1120).
 
 ## Behavior
-This part changes no reading. It adds a measurement and pins what jpdf reads today.
+Parts 1 and 2 changed no reading: they added the measurement and pinned what jpdf read then
+(items 4 and 10). Part 3 reads every repeat as the tables show the engines do (item 12).
 
 1. **The script.** `crates/jpdf-cos/tests/engines/repeated_keys.py` builds one file per row and
    records how qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read it, in
@@ -44,6 +47,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    | `page.Type` | the root's kid | `/Page` | `/Foo` |
    | `page.Type~pages` | same | `/Page` | `/Pages` |
    | `page.Kids` | an untyped kid | `[4 0 R]` | `[]` |
+   | `xrefstm.Type` | object 10, an unfiltered cross-reference stream at `startxref`, the file's one section (no trailer; #976) | `/XRef` | `/Catalog` |
 
    Page 3 is 103 wide, page 4 104, and an update rewrites page 3 at 113; the base trailer of an
    update names the second catalog (page 4), so a reader that falls back to it is told from one that
@@ -60,7 +64,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    (`pages.Count` `b`, read as `103,0`) it prints no message. One of the script's controls is the
    `pages.Kids` `-` file.
 3. **What the table shows** (`crates/jpdf-cos/tests/repeated_keys.rs` asserts each):
-   - Each engine reads every repeat (the 8 shapes with two or more entries, 16 keys, 384
+   - Each engine reads every repeat (the 8 shapes with two or more entries, 17 keys, 408
      readings) as it reads the file with the last entry alone, a null included: for the values
      the table holds (item 2), no engine reads a repeat by another rule. That is a claim per
      engine, not that the engines agree with each other.
@@ -73,11 +77,16 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - On 7 keys (`trailer.Root`, `trailer.Root~str`, `trailer.Encrypt`, `update.Root`,
      `update.Root~str`, `catalog.Pages`, `pages.Kids`) all three engines read `a` and `b`
      differently, so there the table tells the last entry from the first in every engine (`ab` never
-     reads as `a`). On the other 9, at least one engine reads `a` and `b` alike (their `a` and `b`
+     reads as `a`). On the other 10, at least one engine reads `a` and `b` alike (their `a` and `b`
      rows show which; for one, no engine refuses `/Foo` as a `/Type` or `/N` or `9` as `/Size`), so
      there a repeat of `a` and `b` shows nothing about which entry that engine took; one with a null
      can still (qpdf reads `update.Prev` `a` and `b` alike but `an` as `n`, `x`): a reading tells
-     two entries apart only where their one-entry rows read differently.
+     two entries apart only where their one-entry rows read differently. On `xrefstm.Type` every
+     engine shows page 103 for every shape: given a stream at `startxref` whose last `/Type` is
+     not `/XRef`, each repairs the file (qpdf prints "xref not found" and reconstructs, and for a
+     repeat first warns "dictionary has duplicated key /Type; last occurrence overrides earlier
+     ones"; those warnings are not in the table), so its rows show that the files open, not which
+     entry an engine took.
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
@@ -87,12 +96,13 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      and `page.Type~pages`, and the `-` row of `trailer.Encrypt`), and the base file
      (`catalog.Pages` `a`) and the second catalog (`trailer.Root` `b`) read as the script's
      controls do.
-4. **What jpdf reads today.** jpdf's reading is `XrefDocument::parse` then
-   `jpdf_cos::flat_page_tree`: the page count and the tolerance kinds, or the error. It reads `a`
-   and `b` differently on 14 of the 16 keys (all but `trailer.Encrypt` and `page.Kids`, whose `a`
-   and `b` it refuses alike), so there its reading of a repeat names the entry it took. Of the 128
-   repeat rows, 91 read unlike the file with their last entry alone (`JPDF_TODAY` lists them, each
-   with the one-entry files jpdf reads it as):
+4. **What jpdf read before #976** (item 12 is what it reads now). jpdf's reading is
+   `XrefDocument::parse` then `jpdf_cos::flat_page_tree`: the page count and the tolerance kinds,
+   or the error. It reads `a` and `b` differently on 15 of the 17 keys (all but `trailer.Encrypt`
+   and `page.Kids`, whose `a` and `b` it refuses alike; `JPDF_DISTINGUISHED`), so there its
+   reading of a repeat names the entry it took. Of the 16 keys' 128 repeat rows (part 1's), 91
+   read unlike the file with their last entry alone (part 1's `JPDF_TODAY` listed them, each with
+   the one-entry files jpdf read it as):
    - `Dict::get` answers the first entry, a null included, so `ab` reads as `a` on every key
      where jpdf reads `a` and `b` differently;
    - with a first null and a repeat, `Dict::get` answers `Some(Null)` (#558 kept it), so
@@ -110,7 +120,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      first, where `Dict::get` answers something, unless the newest trailer decided (a lone
      `/Encrypt null` or, since #869, no `/Encrypt` key, with one `/Root` reference, #861), so
      `an`, `nn` and `abn` are refused although every engine opens them.
-   #976 changes these 91 rows on purpose, from this table.
+   #976 changed these 91 rows on purpose, from this table (item 12).
 5. **Not this table's question:** how jpdf reads one entry (an update without `/Root`, a lone
    null, a missing object), where jpdf and the engines also differ on some rows (`update.Root`
    `-`: jpdf takes the base trailer's `/Root`, qpdf and mutool fail). Each repeat row is
@@ -120,24 +130,23 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      key, so its rows are #975's (item 8's `trailer.ID`);
    - the trailer's `/XRefStm`: jpdf reads only whether it is there, to report
      `XRefStmIgnored`, and a repeat changes no page and no error, only that kind; #976 covers it
-     with the rule's own test;
-   - a cross-reference stream dictionary's `/Type` (`xref_stream::stream_dict`): since #575
-     `/Type /XRef /Type /Catalog` at the `startxref` offset is read as a cross-reference stream
-     and the reverse order is `Malformed("expected 'xref'")`, and only the second may lead to
-     the rebuild (#577, P11); its `/W`, `/Index`, `/Size` and `/Filter` are read through
-     `Dict::get` as well. Measuring it needs a cross-reference stream fixture the engines read;
-     #976 adds those rows with the typed-error assertions for both orders (its issue says so);
-   - the newest trailer's `/Root` entries as the trailer `/Encrypt` check counts them (one
-     reference qualifies a lone `/Encrypt null` over an older `/Encrypt`): a repeat matters
-     only with that combination, which needs two revisions with `/Encrypt`, and
+     with two fixtures of crates/jpdf-engine/tests/recovery.rs (`xrefstm-repeat-value-last`
+     sets the kind, `xrefstm-repeat-null-last` doesn't);
+   - a cross-reference stream dictionary's `/W`, `/Index`, `/Size` and `/Filter`: read through
+     `Dict::get`, and its `/Type` is the table's `xrefstm.Type` (#976);
+   - the newest trailer's `/Root` as the trailer `/Encrypt` check reads it (a reference
+     qualifies a lone `/Encrypt null` over an older `/Encrypt`): a repeat matters only with
+     that combination, which needs two revisions with `/Encrypt`, and
      crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv measures it (its `ref-null` and
-     `null-ref` `/Root` rows); #976 makes it one rule with `Dict::get`;
+     `null-ref` `/Root` rows, with its duplicate `/Encrypt` rows); since #976 the check reads it
+     through `Dict::get`, and that test checks every such row against the row with its last
+     entry alone, in each engine and in jpdf;
    - the keys jpdf-crypt reads (the encryption dictionary, its `/CF` and a `/CF` entry): #975
      (items 7 to 11);
    - `XrefDocument::open`'s selected `/Encrypt` value and first `/ID` element (`take_value`,
      `take_first_id`), which `jpdf_cos::flat_page_tree`'s path (`parse`) doesn't call: #975
-     measures them (item 8's `trailer.Encrypt` and `trailer.ID`), and #976 makes them one rule
-     with `Dict::get`;
+     measures them (item 8's `trailer.Encrypt` and `trailer.ID`), and since #976 `take_value`
+     moves out the entry `Dict::get` reads (the last);
    - the `Dict::get` calls in tests (`lexer.rs`, `boundary_tests.rs`, `xref.rs`).
 7. **The encryption dictionary's script (#975).** `crates/jpdf-crypt/tests/engines/repeated_keys.py`
    builds one encrypted file per row and records how qpdf 12.4.2, mutool 1.28.6 and pdfinfo
@@ -214,7 +223,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
      `r4` keys but `/EncryptMetadata` and `/EFF` (their `-` row), of `cf.StdCF`, of both
      `stdcf` keys and of both `trailer` keys, and reads `103` with either password and `e` with
      none, as the script's controls do; `r4.CF` `b` is also `cf.StdCF` `b`.
-10. **What jpdf reads today.** jpdf's reading is `XrefDocument::open`, then `jpdf_crypt::unlock`
+10. **What jpdf read before #976** (item 12 is what it reads now). jpdf's reading is `XrefDocument::open`, then `jpdf_crypt::unlock`
    with the row's password: which password unlocked the file (`User`, `Owner`), or the error.
    Each revision's base file and its `aa` repeat unlock as `User` with `user`, as `Owner` with
    `owner`, and need a password with none. jpdf reads `a` and `b` differently on 46 key and
@@ -236,7 +245,7 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - `XrefDocument::open` refuses every repeated trailer `/Encrypt`, `aa` included, as
      `Unsupported("duplicate /Encrypt key")`.
    So 319 of the 432 repeat rows read unlike their last entry alone (`JPDF_UNLIKE_LAST` pins the
-   count per key); #976 changes them on purpose, from this table.
+   count per key); #976 changed them on purpose, from this table (item 12).
 11. **PR #888's revision 5 and 6 rows.** `crates/jpdf-crypt/tests/engines/r56_repeats.txt`
    copies lines 74 to 85 of `crates/jpdf-crypt/probe/r56.txt` at fc026eb (branch
    `t/580-r6`), with the edit each row makes (`r56.py` lines 252 to 265 there): qpdf 12.4.2 and
@@ -244,9 +253,38 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    `u49dupwrong` (the last `/U` or `/O` is `/Wrong`), both open `udupright`, `udupsame`,
    `pdupsame`, `lengthdup`, `foodup`, `u49dupright`, `emnulldup` and `cfreorder`, and they split
    on `pdupwrong` (`/P -4 /P /Wrong`: qpdf refuses, mutool opens with a warning), as a last-entry
-   reading and item 9 have it. #976 reads them as the engines agree and refuses `pdupwrong`
-   (ADR 0033 Decision point 2). jpdf-crypt refuses revisions 5 and 6 on main
-   (`Unsupported`), so the test checks the record, not jpdf.
+   reading and item 9 have it. Under item 12's rule jpdf reads each as its last entry, as the
+   engines agree, and `pdupwrong`'s `/P` is `/Wrong`, which jpdf-crypt refuses as not an
+   integer, so the split is refused (ADR 0033 Decision point 2). jpdf-crypt refuses revisions 5
+   and 6 on main (`Unsupported`), so the test checks the record, not jpdf.
+12. **The rule (#976; P22, ADR 0033 Decision point 1).** `Dict::get` reads a key with more
+   than one entry by its last entry, and answers no entry when that entry is null; it never
+   answers `Some(Null)`, and it compares the stored keys with the looked-up name only,
+   scanning from the last entry and stopping at the first match (at most the number of entries
+   times the name's length). The other readings become this one:
+   - `TrailerParts::fill_from` keeps a trailer's `/Root` when `Dict::get` reads a reference
+     there, and its `/Size` when it reads an integer; otherwise that trailer gives none, and an
+     older one may, with `TrailerEntryFallback` (specs/core/recovery.md). It no longer walks the
+     entries (so a repeat whose last entry is not usable is no entry, though an earlier one is,
+     and `TrailerEntryFallback` is set only for a value from an older trailer);
+   - the trailer `/Encrypt` check reads `/Encrypt` and the newest trailer's `/Root` through
+     `Dict::get`: a repeated `/Encrypt` is no longer `Unsupported("duplicate /Encrypt key")`,
+     and a repeated `/Root` whose last entry is a reference qualifies the newest trailer's
+     decision as one reference does; it still looks for an `/Encrypt` key, only to tell a
+     trailer without one (`EncryptAbsentOverOlder`) from one whose last entry is null
+     (`EncryptNullOverOlder`);
+   - `take_value` moves out the entry `Dict::get` reads (the last), for the selected
+     `/Encrypt` and `/ID`.
+   Every repeat row of both tables reads in jpdf as the file with its last entry alone, as it
+   does in each engine (`jpdf_reads_a_repeated_key_as_its_last_entry` in both tests: 136 rows
+   in part 1's, 432 in part 2's), and every duplicate row of
+   crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv reads, in each engine and in jpdf, as
+   the row with its last entry alone. Where the engines split on a repeat (part 1's 31 `SPLIT`
+   rows, part 2's 111), they split as on its last entry alone, on what that value means, not
+   on which entry they take, so the rule refuses no repeat of its own: such a row reads as jpdf
+   reads its last entry (item 5's question, unchanged), and ADR 0025 point 3's exception is not
+   used. A writer never writes a key twice (ADR 0033 Requirements on future callers).
+   The tolerance's row is in specs/core/recovery.md, with no kind until #1120.
 
 ## Persistence
 Nothing is written. A writer never writes a key twice (ADR 0033 Requirements on future
@@ -256,21 +294,43 @@ callers; CONSTITUTION 17).
 None.
 
 ## Errors
-None added. The test runs no engine: it reads the committed table. Rerunning the script needs
+None added. #976 removes `Unsupported("duplicate /Encrypt key")` (exit 3): a repeated trailer
+`/Encrypt` is read by its last entry like any key. The test runs no engine: it reads the committed table. Rerunning the script needs
 qpdf, mutool and pdfinfo on `PATH`; it stops with a message when its reader controls fail
 (items 1 and 5 of Security).
 
 ## Limits
 No `Limits` change and no new input path. Part 1's files are under 1 KiB, and its script runs
-192 rows times 3 engines (about 3 s on the mini). Part 2's files are at most 1101 bytes
+204 rows times 3 engines (about 3 s on the mini). Part 2's files are at most 1101 bytes
 (`trailer.ID` `anb`), and its script runs 216 files times 3 passwords times 3 engines (about
 15 s).
 
 ## Security
-Nothing is read differently, so nothing new is accepted or refused. What the table is for:
-the rule #976 writes from it decides which entry of a repeated `/Encrypt`, `/Root` or
-`/Pages` the reader takes, and a reading the engines don't share opens a file into a document
-another viewer shows differently (a duplicate `/Root` naming two catalogs).
+Parts 1 and 2 read nothing differently. What the table is for: the rule #976 writes from it
+decides which entry of a repeated `/Encrypt`, `/Root` or `/Pages` the reader takes, and a
+reading the engines don't share opens a file into a document another viewer shows differently
+(a duplicate `/Root` naming two catalogs).
+
+#976 (item 12) changes what is read, on purpose:
+- **Newly accepted:** a file whose repeated key's last entry is usable where its first was not
+  (`/Kids null /Kids [3 0 R]`, `/Prev null /Prev N`), and a repeated trailer `/Encrypt` whose last entry is null (the document is
+  plain, as every engine reads it) or a value (selected by `open`, refused by `parse` as any
+  encrypted document). Each such file is one the three engines open, and as they open it:
+  the reading is theirs on every row measured, so jpdf shows no document another viewer
+  doesn't (the "two catalogs" risk above is what the last-entry rule removes).
+- **Newly refused:** a file whose repeated key's last entry is not usable where its first was
+  (`/Root 1 0 R /Root 7` in a one-revision file, `/Kids [3 0 R] /Kids null`), which the
+  engines read as that last entry too (refused, or repaired by a rebuild jpdf doesn't have yet,
+  #577).
+- **Limits:** none changed. `Dict::get` scans at most every entry once per lookup and allocates
+  nothing; `fill_from` now makes two such lookups instead of walking the entries with a
+  checkpoint each, so a trailer of many junk entries reads no memory gauge there (the parse
+  that built it was charged to the lexing budget and the memory limit, entry by entry).
+  `take_value` scans from the end, as `Dict::get` does.
+- **What broken implementation still passes?** A reading that matches the last entry on every
+  shape the tables and unit tests build (up to three entries of two values and null, item 4 of
+  the self-check below) and differs on another; a caller outside jpdf-syntax that adds its own
+  repeated-key rule (P22, reviewer vigilance).
 
 Self-check:
 - **Arithmetic:** none in product code. The test's FNV-1a uses `wrapping_mul`, as
@@ -287,14 +347,19 @@ Self-check:
      second catalog's readings are pinned, and the last-entry, split and distinguished-key checks
      read the same rows).
   2. A table not made by this test's files: each row's `fnv` must equal the FNV-1a of the file
-     the test builds for it, and the test checks the set of rows is exactly its 16 × 12.
+     the test builds for it, and the test checks the set of rows is exactly its 17 × 12.
   3. A "last entry" claim that holds because the values don't matter: the 7 keys of item 3 are
      checked to be read differently for `a` and `b` in every engine, and `ab` unlike `a`.
      Replacing `last` with the first entry fails the engine test (run by hand).
-  4. A jpdf pin that holds whatever jpdf reads: `JPDF_TODAY` is compared in full, so a row
-     that comes to read as its last entry, or as other one-entry files than it lists, fails
-     it. A row whose reading changes to another one that matches the same one-entry files
-     (another error text no one-entry file gives) still passes.
+  4. A jpdf rule that holds whatever jpdf reads: `jpdf_reads_a_repeated_key_as_its_last_entry`
+     compares every repeat row's whole reading (page count and tolerance kinds, or the error)
+     with its last entry's, and `JPDF_DISTINGUISHED` pins the 15 keys where jpdf reads `a` and
+     `b` differently, so there a first-entry or first-usable rule fails it (as 91 rows did
+     before #976); `JPDF_EXACT` pins the whole reading of the rows #976 changed that no one-entry
+     comparison names, and of `xrefstm.Type:ab` and `:ba`. A rule that reads a repeat like its
+     last entry only on the shapes the table has (a fourth entry, another value type) still
+     passes; the unit test `get_answers_the_last_entry_for_every_short_sequence` covers every
+     sequence of up to three entries over two values and null.
   5. Part 2's script (#975) reads three control files with each password before any row, in
      the same two directories: the base file (`103` with `user` and with `owner`, `e` with none),
      the base file with a wrong `/U` (`e` with each) and a cut file (`x`), and stops if any
@@ -307,17 +372,15 @@ Self-check:
      password pairs where every engine reads `a` and `b` differently, with `ab` unlike `a`
      there. Outside them, a repeat is evidence for an engine only where that engine reads the
      one-entry files of its entries differently (item 9).
-  7. Part 2's pins of jpdf: `jpdf_reads_a_repeated_key_as_its_first_entry_today` checks every
-     repeat row against the reading of its first entry (or the null-first and `/Encrypt`
-     readings item 10 names, each pinned to its exact error: `NULL_FIRST` and the repeated
-     `/Encrypt`'s), and `JPDF_UNLIKE_LAST` pins the count per key, so a row that comes to read
-     as its last entry fails both, and `jpdf_unlocks_the_base_files_by_password` pins the whole
-     reading (`User`, `Owner`, a password required) of each base file and its `aa` repeat, so a
-     reading that reported every unlock as `User` fails. A row whose first entry is `a` or `b`
-     is compared with that entry's one-entry file only, so a change that reads both differently
-     but alike still passes the model (the one-entry readings are not this table's question,
-     item 5);
-     `jpdf_tells_a_from_b_on_the_keys_it_reads` catches it where `a` and `b` then read alike.
+  7. Part 2's pins of jpdf: `jpdf_reads_a_repeated_key_as_its_last_entry` checks every repeat
+     row, with each password, against its last entry's file (before #976, part 2's tests pinned
+     the first-entry reading instead: 319 rows unlike the last), and pins `r2.U:ab` (refused,
+     `incorrect password`, as every engine refuses it) and `r2.U:ba` (as `a`);
+     `jpdf_unlocks_the_base_files_by_password` pins the whole reading (`User`, `Owner`, a
+     password required) of each base file and its `aa` repeat, so a reading that reported every
+     unlock as `User` fails. A change that reads `a` and `b` alike still passes the row model
+     (the one-entry readings are not this table's question, item 5);
+     `jpdf_tells_a_from_b_on_the_keys_it_reads` catches it.
 - **Secrets (P12):** part 2's test gives password text to `jpdf_crypt::unlock` only and reads
   back which password unlocked the file; it reads no key. The passwords and keys are test
   data of files we made.
@@ -346,10 +409,12 @@ None.
 - `every_engine_reads_a_lone_null_as_no_entry_but_one`
 - `the_engines_split_on_a_repeat_only_where_they_split_on_its_last_entry`
 - `identical_files_read_alike`
-- `jpdf_tells_a_from_b_on_the_keys_it_reads` (the 14 keys where jpdf's own reading of `a`
+- `jpdf_tells_a_from_b_on_the_keys_it_reads` (the 15 keys where jpdf's own reading of `a`
   and `b` differs, so the row test below shows which entry jpdf took there)
-- `jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes`
-- `jpdf_readings_the_letters_dont_name_are_pinned`
+- `jpdf_reads_a_repeated_key_as_its_last_entry` (#976; part 1's
+  `jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes` before it)
+- `jpdf_readings_of_the_changed_rows_are_pinned` (#976; part 1's
+  `jpdf_readings_the_letters_dont_name_are_pinned` before it)
 
 Part 2, `crates/jpdf-crypt/tests/repeated_keys.rs`:
 - `table_has_this_tests_rows_each_tied_to_its_file`
@@ -358,7 +423,24 @@ Part 2, `crates/jpdf-crypt/tests/repeated_keys.rs`:
 - `every_engine_reads_a_lone_null_as_no_entry`
 - `identical_files_read_alike`
 - `jpdf_tells_a_from_b_on_the_keys_it_reads`
-- `jpdf_reads_a_repeated_key_as_its_first_entry_today`
-- `jpdf_reads_these_repeat_rows_unlike_their_last_entry`
+- `jpdf_reads_a_repeated_key_as_its_last_entry` (#976; it replaces
+  `jpdf_reads_a_repeated_key_as_its_first_entry_today` and
+  `jpdf_reads_these_repeat_rows_unlike_their_last_entry`)
+
+#976, the rule: `crates/jpdf-syntax/src/object.rs` `get_reads_the_last_entry_and_a_null_as_no_entry`,
+`get_answers_the_last_entry_for_every_short_sequence`; `crates/jpdf-syntax/src/boundary_tests.rs`
+`dict_get_returns_the_last_duplicate_key`; `crates/jpdf-syntax/src/xref.rs`
+`trailer_with_duplicate_keys_is_trimmed_to_two_entries`, `newest_trailer_with_encrypt_decides`,
+`only_an_xref_stream_object_at_startxref_is_read_as_one` and
+`only_an_xref_stream_object_at_prev_is_read_as_one` (the `/Type` repeats in both orders);
+`crates/jpdf-syntax/src/encrypted_tests.rs` (the repeated `/Encrypt`, `/ID` and `/Root`);
+`crates/jpdf-syntax/src/mem_tests.rs` `the_trailer_parts_charge_only_the_kept_keys`;
+`crates/jpdf-syntax/tests/encrypt_trailers.rs` (`duplicates_read_as_their_last_entry`) and
+`encrypt_chains.rs`; `crates/jpdf-engine/tests/open.rs` `a_duplicate_key_reads_as_its_last_entry`
+and `null_trailer_values_are_no_entry`; `crates/jpdf-engine/tests/recovery.rs` (the
+`duplicate-root-usable-last`, `update-duplicate-root-unusable-last` and `xrefstm-repeat-*`
+fixtures); `crates/jpdf-filters/src/tests.rs` (`/F`, `/Filter` and `/DecodeParms` repeats);
+`tools/jpdf-cli/tests/cli.rs` `engine_errors_map_to_their_exit_codes` (a kid's repeated
+`/Type`, end to end).
 - `jpdf_unlocks_the_base_files_by_password`
 - `the_revision_5_and_6_rows_agree_but_pdupwrong`

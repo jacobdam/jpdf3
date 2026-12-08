@@ -35,19 +35,20 @@ pub enum Tolerance {
     OffsetBeforeToken,
     /// An in-use entry whose offset is at or past the end of the file, read as free (#78).
     OffsetPastEnd,
-    /// The `/Root` or `/Size` the reader keeps is not the newest trailer's own first entry: the
-    /// newest has none, or a first one that is not usable, and a later entry or an older
-    /// trailer gives it (§7.5.6; #78).
+    /// The `/Root` or `/Size` the reader keeps is not the newest trailer's own: the newest has
+    /// none usable (its entry as `Dict::get` reads it, P22: absent, null or another type), and
+    /// an older trailer gives it (§7.5.6; #78).
     TrailerEntryFallback,
     /// No trailer of the chain has an integer `/Size` (§7.5.5, Table 15).
     SizeMissing,
     /// An in-use entry whose number is `/Size` or more (§7.5.5, Table 15; #558 item 3).
     SizeTooSmall,
-    /// The newest trailer holds a lone `/Encrypt null` and one `/Root` reference, which makes
+    /// The newest trailer's `/Encrypt` is null (alone, or the last entry of a repeated key,
+    /// P22) and its `/Root` is a reference, which makes
     /// the document unencrypted although an older trailer has an `/Encrypt` value (§7.3.7;
     /// #861, ADR 0022 point 5).
     EncryptNullOverOlder,
-    /// The newest trailer has no `/Encrypt` key and one `/Root` reference, which makes the
+    /// The newest trailer has no `/Encrypt` key and its `/Root` is a reference, which makes the
     /// document unencrypted although an older trailer has an `/Encrypt` value (§7.5.6; the
     /// owner's ruling on #869, ADR 0022 point 5).
     EncryptAbsentOverOlder,

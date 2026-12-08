@@ -340,9 +340,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 
 ## P22. A repeated dictionary key is read by one rule, in jpdf-syntax
 - **Invariant:** how a key that appears more than once in a dictionary is read is decided
-  in jpdf-syntax, for every dictionary the reader reads (`Dict::get`; `TrailerParts::fill_from`
-  and PR #870's repeated-`/Root` check are the known second readings, which #739 makes one
-  rule with it). No crate other than jpdf-syntax inspects a dictionary's entries for
+  in jpdf-syntax, for every dictionary the reader reads: `Dict::get` reads the last entry, and
+  no entry when that is null, as qpdf, mutool and pdfinfo read every repeat measured (#739,
+  #976); `TrailerParts::fill_from` and the trailer `/Encrypt` and `/ID` reads use it. No crate
+  other than jpdf-syntax inspects a dictionary's entries for
   repeated keys or refuses, compares or picks among a repeated key's values: for any key it
   reads, in a dictionary within its entry bound, its outcome with the key repeated equals
   its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
@@ -350,9 +351,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
   twice" value.
 - **Decided in:** ADR 0033.
-- **Enforced by:** nothing yet; ADR 0033 task 1 adds jpdf-crypt's equivalence test
-  (measurement) and #739 the rule's table. That no other crate scans for repeated keys is
-  reviewer vigilance.
+- **Enforced by:** measurement: the engine tables of specs/core/repeated-keys.md and their
+  tests, which check each engine and jpdf against the last-entry reading on every repeat row
+  (#974, #975, #976); ADR 0033 task 1 adds jpdf-crypt's equivalence test. That no other crate
+  scans for repeated keys is reviewer vigilance.
 - **Reviewers check:** no code outside jpdf-syntax iterates a dictionary's entries to find,
   count, compare or choose among repeated keys (counting all entries for a size bound is
   not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` (directly or

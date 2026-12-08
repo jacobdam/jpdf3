@@ -11,7 +11,9 @@ and `b`, that lead to different pages, so a reading tells which entry an engine 
   reader that falls back to the base trailer's `/Root` is told from one that takes the
   update's `1 0 R`; every other row is a one-revision file);
 - `catalog.*`: object 1, the catalog; `pages.*`: object 2, the page tree root;
-  `page.*`: object 3, the root's one kid.
+  `page.*`: object 3, the root's one kid;
+- `xrefstm.*` (#976): the dictionary of object 10, an unfiltered cross-reference stream that
+  is the file's only section (ISO 32000-2 §7.5.8), with no trailer.
 
 Objects 1 to 3 are a catalog, a root and a page (width 103); objects 5, 6 and 4 are a second
 catalog, root and page (width 104), none typed. Object 9 is a /Standard R2 encryption
@@ -56,6 +58,8 @@ KEYS = [
     ("page.Type", "/Page", "/Foo"),
     ("page.Type~pages", "/Page", "/Pages"),
     ("page.Kids", "[4 0 R]", "[]"),
+    # The stream at `startxref` is a cross-reference stream only with `/Type /XRef` (#575).
+    ("xrefstm.Type", "/XRef", "/Catalog"),
 ]
 
 # The repeat shapes: `-` no entry, `n` null; each letter is one entry, in file order.
@@ -118,6 +122,8 @@ def build(row, shape):
         offs[n] = len(data)
         data += b"%d 0 obj\n%s\nendobj\n" % (n, body)
     base = len(data)
+    if where == "xrefstm":
+        return xref_stream_file(data, offs, key, entries(shape, a, b))
     data += b"xref\n0 7\n0000000000 65535 f\r\n"
     for n in range(1, 7):
         data += b"%010d 00000 n\r\n" % offs[n]
@@ -137,6 +143,27 @@ def build(row, shape):
     vals = [v.replace("PREV", str(base)) for v in entries(shape, a, b)]
     update = [("Size", "10"), ("Root", "1 0 R"), ("Prev", str(base))]
     data += b"trailer\n%s\n" % dict_text(update, key, vals)
+    data += b"startxref\n%d\n%%%%EOF\n" % at
+    return bytes(data)
+
+
+def xref_stream_file(data, offs, key, values):
+    """`data` (objects 1 to 6 and 9 at `offs`) closed by object 10, an unfiltered
+    cross-reference stream (§7.5.8: `/W [1 4 2]`, one record per object 0 to 10, object 10 at
+    the end of the file), whose `key` has `values`; `startxref` points at it."""
+    at = len(data)
+    rows = b""
+    for n in range(11):
+        if n in offs:
+            rows += b"\x01" + offs[n].to_bytes(4, "big") + b"\x00\x00"
+        elif n == 10:
+            rows += b"\x01" + at.to_bytes(4, "big") + b"\x00\x00"
+        else:
+            rows += b"\x00" + b"\x00\x00\x00\x00" + (b"\xff\xff" if n == 0 else b"\x00\x00")
+    items = [("Type", "/XRef"), ("Size", "11"), ("W", "[1 4 2]"), ("Root", "1 0 R"),
+             ("Length", str(len(rows)))]
+    data += b"10 0 obj\n%s\nstream\n" % dict_text(items, key, values)
+    data += rows + b"\nendstream\nendobj\n"
     data += b"startxref\n%d\n%%%%EOF\n" % at
     return bytes(data)
 

@@ -308,14 +308,19 @@ fn cases() -> Option<Vec<Case>> {
             update(file(Shape::default()), "/Root 1 0 R")?,
             vec![TrailerEntryFallback],
         ),
+        // A repeated /Root is read by its last entry (P22, #976): a usable last entry is the
+        // newest trailer's own, and an unusable one is none, so the older trailer gives it.
+        // (Before #976, `duplicate-root-usable-first`, `/Root 1 0 R /Root 7`, kept the first
+        // usable entry and `duplicate-root-unusable-first`, `/Root 7 /Root 1 0 R`, set this
+        // kind.)
         (
-            "duplicate-root-usable-first",
-            file(trailer("/Size 5 /Root 1 0 R /Root 7")),
+            "duplicate-root-usable-last",
+            file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
             vec![],
         ),
         (
-            "duplicate-root-unusable-first",
-            file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
+            "update-duplicate-root-unusable-last",
+            update(file(Shape::default()), "/Size 5 /Root 1 0 R /Root 7")?,
             vec![TrailerEntryFallback],
         ),
         ("no-size", file(trailer("/Root 1 0 R")), vec![SizeMissing]),
@@ -372,6 +377,18 @@ fn cases() -> Option<Vec<Case>> {
         (
             "xrefstm-null",
             file(trailer("/Size 5 /Root 1 0 R /XRefStm null")),
+            vec![],
+        ),
+        // A repeated /XRefStm is read by its last entry (P22, #976): a value last is tried, a
+        // null last is no entry.
+        (
+            "xrefstm-repeat-value-last",
+            file(trailer("/Size 5 /Root 1 0 R /XRefStm null /XRefStm 3")),
+            vec![XRefStmIgnored],
+        ),
+        (
+            "xrefstm-repeat-null-last",
+            file(trailer("/Size 5 /Root 1 0 R /XRefStm 3 /XRefStm null")),
             vec![],
         ),
         // names (§7.3.5)
