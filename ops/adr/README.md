@@ -35,7 +35,7 @@ gets its row here, and one in docs/adr/README.md too only when it also constrain
 | 0036 | process | [0036-a-judge-check-trusts-only-unwritable-state-fails-closed-and-tests-each-failing-branch.md](0036-a-judge-check-trusts-only-unwritable-state-fails-closed-and-tests-each-failing-branch.md): A judge check trusts only state the PR can't write, fails closed on what it can't classify, and has a CI-run test that reaches each failing branch |
 | 0038 | process | [0038-a-guard-bash-rule-only-over-reads-and-isolation-closes-reads.md](0038-a-guard-bash-rule-only-over-reads-and-isolation-closes-reads.md): A guard Bash rule only over-reads, stays bounded and fails closed; isolation, not the guard, closes reads |
 | 0041 | process | [0041-a-guard-rule-against-a-remote-ref-write-reads-only-plain-words.md](0041-a-guard-rule-against-a-remote-ref-write-reads-only-plain-words.md): A guard rule against a remote ref write reads only plain words; any shell construct in a command that names a push blocks it |
-| 0048 | process | [0048-a-rejected-scope-regrade-is-a-quick-owner-question.md](0048-a-rejected-scope-regrade-is-a-quick-owner-question.md): A rejected scope regrade or dispute is a quick owner question, asked before the finding is built |
+| 0047 | process | [0047-a-guard-write-rule-finds-its-writer-in-any-position-and-reads-every-later-word.md](0047-a-guard-write-rule-finds-its-writer-in-any-position-and-reads-every-later-word.md): A guard write rule finds its writer in any position and reads every later word as an operand; a proposal that only changes how paths are compared adds no tool reading |
 
 ## Product ADRs that also constrain the process
 
