@@ -1,6 +1,6 @@
-//! Tests of the archive sample's plan and pins (specs/tooling/corpus.md item 10, "Tests").
-//! Archives are written byte by byte here and served from memory; signatures are literal
-//! bytes.
+//! Tests of `build`'s archive sample: its plan, pins and member reads (specs/tooling/corpus.md
+//! item 10, "Tests"). Archives are written byte by byte here and served from memory;
+//! signatures are literal bytes.
 
 use super::*;
 use crate::sources::{Layout, REGRESS_ARCHIVES};
@@ -85,7 +85,7 @@ fn fields(b: &mut Vec<u8>, m: &M, csize: usize) {
     p16(b, 0); // flags
     p16(b, if m.deflate { 8 } else { 0 });
     p32(b, 0); // time, date
-    p32(b, 0); // CRC-32: planning never reads it
+    p32(b, usize::try_from(crc32(&m.data)).unwrap());
     p32(b, csize);
     p32(b, m.size.unwrap_or(m.data.len()));
     p16(b, m.name.len());
@@ -674,6 +674,28 @@ fn two_sources_keep_their_archives_and_counts_apart() {
         " archives=1 every=1 of=1 modulus=3 sampled=1 too_large=0 other=1 skipped: directory=0 \
          encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: other terms"
     );
+    // The rows go to their own set's group, with that set's header line.
+    let (groups, _) = sample(&s, &sources, None, 4).unwrap();
+    let heads: Vec<_> = groups.iter().map(|g| g.head.as_str()).collect();
+    assert_eq!(
+        heads,
+        [
+            format!("source gov {BASE}"),
+            format!("source safe {safe_base}")
+        ]
+    );
+    let blobs: Vec<Vec<&str>> = groups
+        .iter()
+        .map(|g| g.rows.iter().map(|r| r.url.as_str()).collect())
+        .collect();
+    assert_eq!(blobs[0].len(), 3, "{blobs:?}");
+    assert_eq!(
+        blobs[1],
+        [format!(
+            "{safe_base}0000-0999/0000.zip#zip=0000003.pdf;data=41;csize=14;method=0"
+        )]
+    );
+    assert_eq!(groups[1].tail, counts[1].header_tail(&sources[1]));
 }
 
 #[test]
@@ -721,4 +743,165 @@ fn par_map_runs_at_most_32_workers() {
         .unwrap();
         assert_eq!(most.load(Ordering::SeqCst), fetch::MAX_JOBS, "{jobs} jobs");
     }
+}
+
+#[test]
+fn samples_reads_and_hashes_the_members() {
+    let s = two_archives();
+    let (groups, pins) = sample(&s, &[source(2)], None, 3).unwrap();
+    let [g] = &groups[..] else {
+        panic!("one group")
+    };
+    assert_eq!(g.head, format!("source gov {BASE}"));
+    let two = git_blob_id(b"%PDF-1.4 two");
+    let four = git_blob_id(b"%PDF-1.7 four, deflated");
+    let row = |blob: &str, size, archive: &str, frag: &str| Row {
+        blob: blob.to_string(),
+        size,
+        url: format!("{}#zip={frag}", url(archive)),
+    };
+    assert_eq!(
+        g.rows,
+        [
+            row(&two, 12, "000", "000/000002.pdf;data=44;csize=12;method=0"),
+            row(
+                &four,
+                23,
+                "000",
+                "000/000004.PDF;data=169;csize=28;method=8"
+            ),
+            row(&two, 12, "001", "001/000010.pdf;data=44;csize=12;method=0"),
+        ]
+    );
+    assert_eq!(
+        g.tail,
+        " archives=2 every=1 of=2 modulus=2 sampled=3 too_large=1 other=1 skipped: directory=1 \
+         encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: test terms"
+    );
+    let (l0, l1) = (s.len(&url("000")), s.len(&url("001")));
+    let lengths: Vec<_> = pins.iter().map(|p| (p.url.clone(), p.length)).collect();
+    assert_eq!(lengths, [(url("000"), l0), (url("001"), l1)]);
+    // Per archive: its length, its whole tail (both archives are short), then per sampled
+    // member its 44-byte local header and its data; nothing for the odd, the other and the
+    // too-large members.
+    let mut want = vec![
+        (url("000"), 0, 0),
+        (url("000"), 0, l0),
+        (url("000"), 0, 44),
+        (url("000"), 44, 12),
+        (url("000"), 125, 44),
+        (url("000"), 169, 28),
+        (url("001"), 0, 0),
+        (url("001"), 0, l1),
+        (url("001"), 0, 44),
+        (url("001"), 44, 12),
+    ];
+    want.sort();
+    assert_eq!(s.log(), want);
+    // The pin is the blob id of the bytes from the central directory (the six entries) to
+    // the end (the 22-byte end record); a second run against the pins gives the same groups.
+    let a0 = &s.files[&url("000")];
+    let names = 14 + 14 + 14 + 15 + 4 + 14;
+    let end = &a0[sub(a0.len(), add(22, add(6 * 46, names)))..];
+    assert_eq!(&end[..4], b"PK\x01\x02");
+    assert_eq!(pins[0].end_blob, git_blob_id(end));
+    assert_eq!(sample(&s, &[source(2)], Some(&pins), 1).unwrap().0, groups);
+    // The merge drops the repeated file and counts the rows it kept.
+    let m = crate::build::merge("regress", &groups).unwrap();
+    assert_eq!(m.entries.len(), 2);
+    let line = format!("source gov {BASE} files=2 archives=2 ");
+    assert!(m.comments[2].starts_with(&line), "{:?}", m.comments);
+}
+
+#[test]
+fn crc32_matches_known_values() {
+    // The check value of CRC-32/ISO-HDLC, and a member of the Python-written zip of
+    // zip_tests.rs (`a/one.pdf`, CRC-32 0x9bafa321 by Python's zipfile).
+    assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32(b"%PDF-1.0 stored\n"), 0x9BAF_A321);
+    assert_eq!(crc32(b""), 0);
+}
+
+#[test]
+fn a_member_changed_behind_its_pins_fails_the_crc_check() {
+    // Same length, same central directory and local header: only member bytes differ, a
+    // stored member and a deflated one (inside its stored block, so it still inflates).
+    for (m, at) in [
+        (stored("000/000002.pdf", b"%PDF-1.4 two"), 44),
+        (deflated("000/000002.pdf", b"%PDF-1.4 two"), 49),
+    ] {
+        let mut a = archive(&[m], 0);
+        let mut s = Served::default();
+        s.files.insert(url("000"), a.clone());
+        let (_, pins) = sample(&s, &[source(1)], None, 1).unwrap();
+        a[at] = b'#';
+        s.files.insert(url("000"), a);
+        let e = sample(&s, &[source(1)], Some(&pins), 1)
+            .unwrap_err()
+            .to_string();
+        let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
+        assert!(e.contains(&want), "{e}");
+    }
+}
+
+#[test]
+fn a_range_answered_from_another_offset_fails_the_crc_check() {
+    // Two stored members of the same length: the host answers the first data read with the
+    // second member's bytes.
+    let a = archive(
+        &[
+            stored("000/000002.pdf", b"%PDF-1.4 two"),
+            stored("000/000003.pdf", b"%PDF-1.4 six"),
+        ],
+        0,
+    );
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    s.moved.insert(44, 100);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let want = format!("{}: 000/000002.pdf: CRC-32 is ", url("000"));
+    assert!(e.contains(&want), "{e}");
+}
+
+#[test]
+fn csize_at_its_bound_is_sampled() {
+    // 2 data bytes in a non-final stored block, 3 368 548 empty non-final stored blocks, an
+    // empty final one: exactly 16 MiB + 64 KiB compressed bytes for a 2-byte file.
+    let mut raw = vec![0, 2, 0, 0xFD, 0xFF, b'%', b'P'];
+    for _ in 0..3_368_548 {
+        raw.extend_from_slice(&[0, 0, 0, 0xFF, 0xFF]);
+    }
+    raw.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+    assert_eq!(w(raw.len()), MAX_MEMBER_CSIZE);
+    let mut m = deflated("000/000002.pdf", b"%P");
+    m.raw = Some(raw);
+    let mut s = Served::default();
+    s.files.insert(url("000"), archive(&[m], 0));
+    let (groups, _) = sample(&s, &[source(1)], None, 1).unwrap();
+    let rows: Vec<_> = groups[0]
+        .rows
+        .iter()
+        .map(|r| (r.size, r.blob.clone()))
+        .collect();
+    assert_eq!(rows, [(2, git_blob_id(b"%P"))]);
+    assert!(
+        s.log().contains(&(url("000"), 44, MAX_MEMBER_CSIZE)),
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
+fn errors_name_the_member() {
+    // A deflated member whose only block is not the final one: the stream never ends.
+    let mut a = archive(&[deflated("000/000002.pdf", b"%PDF-1.4 two")], 0);
+    a[44] = 0;
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    let e = sample(&s, &[source(1)], None, 1).unwrap_err().to_string();
+    let want = format!(
+        "{}: 000/000002.pdf: deflate stream is truncated",
+        url("000")
+    );
+    assert!(e.contains(&want), "{e}");
 }

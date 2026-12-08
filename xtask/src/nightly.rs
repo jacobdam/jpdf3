@@ -856,7 +856,7 @@ impl Steps for Real<'_> {
         let m = Tier::Regress
             .load(self.corpus_root)
             .map_err(|e| Step::Failed(e.to_string()))?;
-        let entries = fetch::select(m.entries, self.opts.limit);
+        let entries = night_rows(m.entries, self.opts.limit);
         let dir = jpdf_corpus::sub_dir(&cache, Tier::Regress.name())
             .map_err(|e| Step::Failed(e.to_string()))?;
         Ok(Corpus { entries, dir })
@@ -1001,6 +1001,17 @@ impl Steps for Real<'_> {
             &night,
         )
     }
+}
+
+/// The manifest's git rows: archive rows (ADR 0023) are left out until #941 picks the fixed
+/// part of them the nightly runs (spec item 3), so the night never downloads the whole sample.
+fn git_rows(entries: Vec<manifest::Entry>) -> Vec<manifest::Entry> {
+    entries.into_iter().filter(|e| e.member.is_none()).collect()
+}
+
+/// The rows a night runs: the git rows, then `--limit` over them in blob-id order.
+fn night_rows(entries: Vec<manifest::Entry>, limit: Option<usize>) -> Vec<manifest::Entry> {
+    fetch::select(git_rows(entries), limit)
 }
 
 /// The rows as jobs: a row whose cached file fails the blob check is missing (spec item 3).

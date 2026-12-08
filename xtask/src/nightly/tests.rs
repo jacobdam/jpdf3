@@ -959,6 +959,35 @@ fn only_verified_files_become_runnable_jobs() {
 }
 
 #[test]
+fn the_night_takes_git_rows_only() {
+    let row = |url: &str| {
+        let member = manifest::check_url(url).unwrap();
+        manifest::Entry {
+            blob: "0".repeat(40),
+            size: 1,
+            url: url.to_string(),
+            member,
+        }
+    };
+    let git = row("https://raw.githubusercontent.com/o/r/c/a#zip=x;data=30;csize=1;method=0.pdf");
+    let archive =
+        row("https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0");
+    assert!(git.member.is_none() && archive.member.is_some());
+    let kept = git_rows(vec![archive.clone(), git.clone(), archive.clone()]);
+    assert_eq!(kept, std::slice::from_ref(&git));
+    // `--limit` counts git rows only, even when an archive row sorts first.
+    let mut first = archive;
+    first.blob = "0".repeat(40);
+    let mut git = git;
+    git.blob = "5".repeat(40);
+    let mut later = git.clone();
+    later.blob = "f".repeat(40);
+    let rows = vec![later.clone(), first, git.clone()];
+    assert_eq!(night_rows(rows.clone(), Some(1)), [git.clone()]);
+    assert_eq!(night_rows(rows, None), [git, later]);
+}
+
+#[test]
 fn the_memory_probe_decides_the_wrapper() {
     assert_eq!(memory_limit_allowed(true, true), Ok(true));
     assert_eq!(memory_limit_allowed(true, false), Ok(true));

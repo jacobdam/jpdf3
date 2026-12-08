@@ -39,8 +39,10 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
 3. **Files.** The tier is always `regress` (`tools/corpus/manifests/regress.tsv`, through
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's
-   parser and limits, the rows are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads
-   what the cache lacks (8 jobs, its usual checks and retries). Then every row's
+   parser and limits; its archive rows (ADR 0023, `#zip=` members) are left out until #941 picks
+   the fixed part of them a night runs, so a night never downloads the whole sample (`--limit`
+   counts the git rows only); the rows are selected (item 1), and `jpdf_corpus::fetch::fetch`
+   downloads what the cache lacks (8 jobs, its usual checks and retries). Then every row's
    `<cache>/regress/<blob>.pdf` is checked again with `jpdf_corpus::fetch::is_verified` (a
    regular file with the manifest's size and git blob id; a FIFO doesn't block it). A row that
    fails the check is **missing**: it is listed in the results and never run, so a stale or
@@ -631,7 +633,8 @@ missing binary that stops it before any run, no replay with no target started, a
 into the pass's report in a table (no double entry, target order, a replay error kept only
 when the pass had none)), `xtask/src/nightly.rs` unit tests (argument parsing and boundaries, the deadline, the classifier
 and memory wrapper with fake `jpdf-cli` scripts, missing files, the results JSON, the previous-file
-validator, the diff), `tools/bench/src/engine.rs`
+validator, the diff, the git rows a night takes and `--limit` over them, an archive row
+sorting first, `the_night_takes_git_rows_only`), `tools/bench/src/engine.rs`
 `run_child_reports_the_exit_code_or_the_signal`, `tools/corpus/tests/corpus.rs`
 `is_verified_accepts_only_the_exact_file`. The limits part (item 11): `xtask/src/limits/tests.rs`
 (specs/tooling/limits.md "Tests"). The order and the exit code (items 10, 11, 12 and 15):

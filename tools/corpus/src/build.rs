@@ -1,4 +1,5 @@
-//! `build`: regress manifest from pinned git sources (specs/tooling/corpus.md, items 3 and 5).
+//! `build`: regress manifest from pinned git sources and sampled archives
+//! (specs/tooling/corpus.md, items 3, 5 and 10).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -69,9 +70,46 @@ pub fn select_pdfs(listing: &[u8]) -> Result<Vec<TreeFile>, String> {
     Ok(out)
 }
 
-/// Merges per-source selections in priority order, keeping the first occurrence of each blob,
+/// One manifest row before the merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub blob: String,
+    pub size: u64,
+    pub url: String,
+}
+
+/// One source's rows and its header line, `<head> files=<taken><tail>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// `source <name> <repo> <commit>` for a git source, `source <name> <base>` for an
+    /// archive set.
+    pub head: String,
+    /// The rest of the line after the count (from ` license:` for a git source).
+    pub tail: String,
+    pub rows: Vec<Row>,
+}
+
+impl Group {
+    /// A git source's rows (item 3).
+    pub fn git(src: &Source, files: &[TreeFile]) -> Self {
+        Self {
+            head: format!("source {} {} {}", src.name, src.repo, src.commit),
+            tail: format!(" license: {}", src.license),
+            rows: files
+                .iter()
+                .map(|f| Row {
+                    blob: f.blob.clone(),
+                    size: f.size,
+                    url: src.url(&f.path),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Merges per-source rows in priority order, keeping the first occurrence of each blob,
 /// and returns the manifest (rows sorted by blob id).
-pub fn merge(tier: &str, sources: &[(Source, Vec<TreeFile>)]) -> Result<Manifest, Error> {
+pub fn merge(tier: &str, groups: &[Group]) -> Result<Manifest, Error> {
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     let mut comments = vec![
@@ -79,31 +117,59 @@ pub fn merge(tier: &str, sources: &[(Source, Vec<TreeFile>)]) -> Result<Manifest
         "Spec: specs/tooling/corpus.md. Files are fetched, never committed (CONSTITUTION 18)."
             .to_string(),
     ];
-    for (src, files) in sources {
+    for g in groups {
         let mut taken = 0usize;
-        for f in files {
-            if !seen.insert(f.blob.clone()) {
+        for r in &g.rows {
+            if !seen.insert(r.blob.clone()) {
                 continue;
             }
-            let url = src.url(&f.path);
-            crate::manifest::check_url(&url)
-                .map_err(|m| Error::Build(format!("{}: {}: {m}", src.name, f.path)))?;
+            let member = crate::manifest::check_url(&r.url)
+                .map_err(|m| Error::Build(format!("{}: {}: {m}", g.head, r.url)))?;
             entries.push(Entry {
-                blob: f.blob.clone(),
-                size: f.size,
-                url,
-                member: None,
+                blob: r.blob.clone(),
+                size: r.size,
+                url: r.url.clone(),
+                member,
             });
             taken = taken.saturating_add(1);
         }
-        comments.push(format!(
-            "source {} {} {} files={taken} license: {}",
-            src.name, src.repo, src.commit, src.license
-        ));
+        comments.push(format!("{} files={taken}{}", g.head, g.tail));
     }
     comments.push("columns: git_blob_sha1<TAB>size<TAB>url".to_string());
     entries.sort_by(|a, b| a.blob.cmp(&b.blob));
     Ok(Manifest { comments, entries })
+}
+
+/// Renders the manifest, refusing one the reader would refuse (specs/tooling/corpus.md
+/// Limits), so `build` never writes a manifest `fetch` would refuse.
+pub fn render(m: &Manifest) -> Result<String, Error> {
+    check_rows(m.entries.len())?;
+    let text = crate::manifest::write(m);
+    check_bytes(u64::try_from(text.len()).unwrap_or(u64::MAX))?;
+    Ok(text)
+}
+
+/// More rows than the reader's [`MAX_ROWS`](crate::manifest::MAX_ROWS) fail the build.
+fn check_rows(rows: usize) -> Result<(), Error> {
+    let max = crate::manifest::MAX_ROWS;
+    if rows > max {
+        return Err(Error::Build(format!(
+            "{rows} rows, more than a manifest holds ({max})"
+        )));
+    }
+    Ok(())
+}
+
+/// A manifest over the reader's [`MAX_MANIFEST_BYTES`](crate::manifest::MAX_MANIFEST_BYTES)
+/// fails the build.
+fn check_bytes(len: u64) -> Result<(), Error> {
+    let max = crate::manifest::MAX_MANIFEST_BYTES;
+    if len > max {
+        return Err(Error::Build(format!(
+            "the manifest is {len} bytes, more than {max}"
+        )));
+    }
+    Ok(())
 }
 
 /// Fetches (once) and verifies a source's pinned commit, then lists its PDFs.
@@ -195,8 +261,8 @@ mod tests {
         let m = merge(
             "regress",
             &[
-                (s[0], vec![f("a.pdf", B), f("b.pdf", B)]),
-                (s[4], vec![f("c d.pdf", A), f("e.pdf", B)]),
+                Group::git(&s[0], &[f("a.pdf", B), f("b.pdf", B)]),
+                Group::git(&s[4], &[f("c d.pdf", A), f("e.pdf", B)]),
             ],
         )
         .unwrap();
@@ -226,5 +292,69 @@ mod tests {
         );
         let text = crate::manifest::write(&m);
         assert_eq!(crate::manifest::parse("m", text.as_bytes()).unwrap(), m);
+        assert_eq!(render(&m).unwrap(), text);
+        // The reader's caps, at the limit and one past it.
+        assert!(check_rows(200_000).is_ok());
+        let e = check_rows(200_001).unwrap_err().to_string();
+        assert_eq!(e, "build: 200001 rows, more than a manifest holds (200000)");
+        assert!(check_bytes(32 << 20).is_ok());
+        let e = check_bytes((32 << 20) + 1).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "build: the manifest is 33554433 bytes, more than 33554432"
+        );
+    }
+
+    /// A manifest of `rows` rows, each `blob<TAB>1<TAB>url` line `line` bytes long (the last
+    /// one `last` bytes), with no comments.
+    fn rows_of(rows: usize, line: usize, last: usize) -> crate::manifest::Manifest {
+        let entry = |i: usize, len: usize| {
+            let host = "https://raw.githubusercontent.com/";
+            // blob, tab, size, tab, host, ten digits, newline
+            let fixed = host.len().checked_add(54).unwrap();
+            let pad = "a".repeat(len.checked_sub(fixed).unwrap());
+            crate::manifest::Entry {
+                blob: format!("{i:040x}"),
+                size: 1,
+                url: format!("{host}{i:010}{pad}"),
+                member: None,
+            }
+        };
+        let entries = (0..rows)
+            .map(|i| {
+                entry(
+                    i,
+                    if i.checked_add(1) == Some(rows) {
+                        last
+                    } else {
+                        line
+                    },
+                )
+            })
+            .collect();
+        crate::manifest::Manifest {
+            comments: Vec::new(),
+            entries,
+        }
+    }
+
+    #[test]
+    fn render_refuses_what_the_reader_refuses() {
+        // Rows: 200 000 rendered, 200 001 refused.
+        let text = render(&rows_of(200_000, 100, 100)).unwrap();
+        assert_eq!(text.len(), 200_000 * 100);
+        let e = render(&rows_of(200_001, 100, 100)).unwrap_err().to_string();
+        assert_eq!(e, "build: 200001 rows, more than a manifest holds (200000)");
+        // Bytes: 16 384 lines of 2 048 bytes are exactly 32 MiB, rendered; one byte more is
+        // refused.
+        let text = render(&rows_of(16_384, 2048, 2048)).unwrap();
+        assert_eq!(text.len(), 32 << 20);
+        let e = render(&rows_of(16_384, 2048, 2049))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            e,
+            "build: the manifest is 33554433 bytes, more than 33554432"
+        );
     }
 }

@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use jpdf_corpus::fetch::{Options, Report, fetch, select};
+use jpdf_corpus::fetch::{Options, Report, content_length, fetch, read_range, select};
 use jpdf_corpus::manifest::{self, Entry, Member, Method};
 use jpdf_corpus::sha1::git_blob_id;
 use jpdf_corpus::{Error, Tier, archive, repo_root, sources};
@@ -24,7 +24,10 @@ fn scratch(name: &str) -> PathBuf {
 /// `--range` when given), logs each argv line to `<dir>/log`. Names starting with `fail` exit
 /// 22, `big` exit 63, `flaky` fail once, `flood` write without end (an old curl that ignores
 /// `--max-filesize` without a Content-Length), and `whole` ignore `--range` (a server that
-/// answers 200 with the whole archive).
+/// answers 200 with the whole archive). With `--head` it prints response headers with the
+/// file's length (names starting with `twice` give two `Content-Length` lines, `nolen` none,
+/// `zero`, `lead` and `word` a length of `0`, `01000` and `ten`, and `padN` a padding header
+/// that makes the response exactly N bytes for a 1000-byte file).
 #[cfg(test)]
 fn fake_curl(dir: &Path) -> PathBuf {
     let script = format!(
@@ -32,8 +35,9 @@ fn fake_curl(dir: &Path) -> PathBuf {
 echo "$*" >> '{d}/log'
 url=
 range=
+head=
 while [ $# -gt 0 ]; do
-  case "$1" in --url) url=$2; shift;; --range) range=$2; shift;; esac
+  case "$1" in --url) url=$2; shift;; --range) range=$2; shift;; --head) head=1;; esac
   shift
 done
 name=${{url##*/}}
@@ -45,6 +49,22 @@ case "$name" in
   whole*) range=;;
 esac
 [ -f '{d}/serve/'"$name" ] || exit 22
+if [ -n "$head" ]; then
+  len=$(wc -c < '{d}/serve/'"$name" | tr -d ' ')
+  printf 'HTTP/1.1 200 OK\r\n'
+  case "$name" in
+    twice*) printf 'Content-Length: %s\r\ncontent-length: %s\r\n' "$len" "$len";;
+    nolen*) ;;
+    zero*) printf 'Content-Length: 0\r\n';;
+    lead*) printf 'Content-Length: 01000\r\n';;
+    word*) printf 'Content-Length: ten\r\n';;
+    pad*) printf 'content-length: %s\r\nX: ' "$len"
+      head -c $((${{name#pad}} - 46)) /dev/zero | tr '\0' a; printf '\r\n';;
+    *) printf 'Accept-Ranges: bytes\r\ncontent-length: %s\r\n' "$len";;
+  esac
+  printf '\r\n'
+  exit 0
+fi
 if [ -n "$range" ]; then
   first=${{range%-*}}; last=${{range#*-}}
   tail -c +$((first + 1)) '{d}/serve/'"$name" | head -c $((last - first + 1))
@@ -348,15 +368,40 @@ fn missing_curl_is_a_download_failure() {
 #[test]
 fn committed_regress_manifest_matches_the_pinned_sources() {
     let m = Tier::Regress.load(&repo_root()).unwrap();
-    assert!(m.entries.len() > 5000, "{}", m.entries.len());
+    let git = m.entries.iter().filter(|e| e.member.is_none()).count();
+    assert!(git > 5000, "{git} git rows");
+    let archive_rows = m.entries.len() - git;
+    assert!(archive_rows > 15000, "{archive_rows} archive rows");
     let mut sorted = m.entries.clone();
     sorted.sort_by(|a, b| a.blob.cmp(&b.blob));
     assert_eq!(sorted, m.entries, "rows are sorted by blob id");
+    let archives = sampled_archive_urls();
+    let lengths: std::collections::HashMap<String, u64> = archive::load_pins(&repo_root())
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.url, p.length))
+        .collect();
     for e in &m.entries {
+        // An archive row's member ends inside its pinned archive.
+        if let (Some(mb), Some((u, _))) = (&e.member, e.url.rsplit_once('#')) {
+            let end = mb.data.checked_add(mb.csize).unwrap();
+            let length = lengths.get(u);
+            assert!(
+                length.is_some_and(|&n| end <= n),
+                "{} has no pin or ends past its archive",
+                e.url
+            );
+        }
         let src = sources::REGRESS
             .iter()
             .find(|s| e.url.starts_with(&format!("{}{}/", s.raw_prefix, s.commit)));
-        assert!(src.is_some(), "{} is not from a pinned source", e.url);
+        let archive = e.url.rsplit_once('#').map(|(u, _)| u.to_string());
+        let sampled = e.member.is_some() && archive.is_some_and(|u| archives.contains(&u));
+        assert!(
+            src.is_some() != sampled,
+            "{} is not from exactly one pinned source or sampled archive",
+            e.url
+        );
         assert!(e.size <= sources::MAX_BUILD_FILE, "{}", e.url);
     }
     // Header source lines follow REGRESS order and their counts add up to the rows.
@@ -377,7 +422,11 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         })
         .collect();
     let names: Vec<&str> = counts.iter().map(|(n, _)| n.as_str()).collect();
-    let want: Vec<&str> = sources::REGRESS.iter().map(|s| s.name).collect();
+    let want: Vec<&str> = sources::REGRESS
+        .iter()
+        .map(|s| s.name)
+        .chain(sources::REGRESS_ARCHIVES.iter().map(|s| s.name))
+        .collect();
     assert_eq!(names, want);
     assert_eq!(
         counts.iter().map(|(_, n)| n).sum::<usize>(),
@@ -392,6 +441,38 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
             .count();
         let header = counts.iter().find(|(n, _)| n == s.name).unwrap().1;
         assert_eq!(rows, header, "{}", s.name);
+    }
+    for s in sources::REGRESS_ARCHIVES {
+        let rows = m
+            .entries
+            .iter()
+            .filter(|e| e.member.is_some() && e.url.starts_with(s.base))
+            .count();
+        let header = counts.iter().find(|(n, _)| n == s.name).unwrap().1;
+        assert_eq!(rows, header, "{}", s.name);
+        for e in m.entries.iter().filter(|e| e.url.starts_with(s.base)) {
+            let name = &e.member.as_ref().unwrap().name;
+            assert!(s.takes(name), "{}: {name} is not in the sample", s.name);
+        }
+        let line = format!(
+            "source {} {} files={rows} archives=100 every={} of={} modulus={} sampled=",
+            s.name, s.base, s.every, s.archives, s.modulus
+        );
+        let c = m.comments.iter().find(|c| c.starts_with(&line));
+        let c = c.unwrap_or_else(|| panic!("header misses {line}"));
+        // The counts the build of 2026-12-08 recorded (sampled before the dedupe; members
+        // over the size bounds): a rebuild that changes them updates this table.
+        let count = |k: &str| {
+            let v = c.split(' ').find_map(|w| w.strip_prefix(k)).unwrap();
+            v.parse::<usize>().unwrap()
+        };
+        let want = match s.name {
+            "govdocs1" => (7762, 1),
+            "safedocs" => (7581, 111),
+            other => panic!("no recorded counts for {other}"),
+        };
+        assert_eq!((count("sampled="), count("too_large=")), want, "{}", s.name);
+        assert!(count("sampled=") >= rows, "{}", s.name);
     }
     for s in sources::REGRESS {
         let line = format!("source {} {} {} files=", s.name, s.repo, s.commit);
@@ -807,4 +888,102 @@ fn the_pins_file_is_read_up_to_one_mebibyte() {
     let e = archive::load_pins(&root).unwrap_err().to_string();
     assert_eq!(e, format!("build: {}: not UTF-8", archive::PINS_REL));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn build_reads_lengths_and_ranges_through_curl() {
+    let d = scratch("build-ranges");
+    let o = opts(fake_curl(&d));
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+    for name in [
+        "a.zip",
+        "twice.zip",
+        "nolen.zip",
+        "whole.zip",
+        "pad65536",
+        "pad65537",
+        "zero.zip",
+        "lead.zip",
+        "word.zip",
+    ] {
+        std::fs::write(d.join("serve").join(name), &bytes).unwrap();
+    }
+    let host = "https://digitalcorpora.s3.amazonaws.com/x";
+    assert_eq!(content_length(&o, &format!("{host}/a.zip")), Ok(1000));
+    let e = content_length(&o, &format!("{host}/twice.zip")).unwrap_err();
+    assert!(e.contains("more than one Content-Length"), "{e}");
+    let e = content_length(&o, &format!("{host}/nolen.zip")).unwrap_err();
+    assert!(e.contains("no Content-Length"), "{e}");
+    // A length that isn't a plain decimal number of at least 1 is refused.
+    for (name, v) in [("zero", "0"), ("lead", "01000"), ("word", "ten")] {
+        let e = content_length(&o, &format!("{host}/{name}.zip")).unwrap_err();
+        assert_eq!(e, format!("bad Content-Length {v:?}"));
+    }
+    // Response headers of exactly 64 KiB are read; one byte more is refused, not retried.
+    assert_eq!(content_length(&o, &format!("{host}/pad65536")), Ok(1000));
+    let e = content_length(&o, &format!("{host}/pad65537")).unwrap_err();
+    assert!(e.contains("response headers is more than 65536"), "{e}");
+    assert_eq!(
+        read_range(&o, &format!("{host}/a.zip"), 990, 10),
+        Ok(bytes[990..].to_vec())
+    );
+    assert_eq!(read_range(&o, &format!("{host}/a.zip"), 0, 1), Ok(vec![0]));
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    // HEAD has no --max-filesize (curl compares it with the archive's announced length).
+    assert!(
+        lines[0].starts_with("-q ") && lines[0].contains(" --head "),
+        "{}",
+        lines[0]
+    );
+    assert!(!lines[0].contains("--max-filesize"), "{}", lines[0]);
+    assert!(
+        lines[0].ends_with(&format!("--url {host}/a.zip")),
+        "{}",
+        lines[0]
+    );
+    let ranged = lines.iter().find(|l| l.contains("990-999")).unwrap();
+    assert!(ranged.contains(" --max-redirs 0 "), "{ranged}");
+    assert!(
+        ranged.contains(" --max-filesize 10 --range 990-999 --url "),
+        "{ranged}"
+    );
+    assert!(!ranged.contains("--head"), "{ranged}");
+    // Past the end: a short body. A server that ignores the range: cut at len + 1 bytes.
+    let e = read_range(&o, &format!("{host}/a.zip"), 995, 10).unwrap_err();
+    assert_eq!(e, "range is 5 bytes, expected 10");
+    let lines_before = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    let e = read_range(&o, &format!("{host}/whole.zip"), 0, 10).unwrap_err();
+    let lines_after = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(
+        lines_after - lines_before,
+        1,
+        "a body past its cap is not retried"
+    );
+    assert!(
+        e.contains("range is more than 10") && e.contains("stopped after 11 bytes"),
+        "{e}"
+    );
+    // Missing: three attempts, then the last curl error; a zero-length read is refused.
+    let before = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    let e = read_range(&o, &format!("{host}/fail.zip"), 0, 10).unwrap_err();
+    assert!(e.contains("curl exit Some(22)"), "{e}");
+    let after = std::fs::read_to_string(d.join("log"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(after - before, 3);
+    let e = read_range(&o, &format!("{host}/a.zip"), 5, 0).unwrap_err();
+    assert!(e.contains("bad range"), "{e}");
+    let e = read_range(&o, &format!("{host}/a.zip"), u64::MAX, 2).unwrap_err();
+    assert!(e.contains("bad range"), "{e}");
 }
