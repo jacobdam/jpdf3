@@ -20,7 +20,7 @@
  import re
  import shlex
  import shutil
-@@ -669,9 +671,421 @@
+@@ -669,9 +671,437 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -238,12 +238,35 @@
 +    return None
 +
 +
++SEARCH_NAMES = GREP_TOOLS + RG_TOOLS + ALWAYS_TOOLS + FIND_TOOLS + ("git",)
++
++
++def _tool_words(forms, low):
++    """(word index, fragment, tool) for each search tool or git a word may run, in order: a
++    fragment whose last component is a tool's name, and a word whose grouped form's last
++    component is a glob with a literal character that matches one (`gre?`, `[g]rep`, `g?t`;
++    `gre{p,}` too, as `gre*`). A word starting with `-` is an option, not a command."""
++    for i, (g, fs, _, _) in enumerate(forms):
++        if low[i].startswith("-"):
++            continue
++        for x in fs:
++            name = x.rsplit("/", 1)[-1]
++            if name in SEARCH_NAMES:
++                yield i, x, name
++        name = g.rsplit("/", 1)[-1].lstrip("$!=")  # $(gre{p,} reads as gre*
++        if ("*" in name or "?" in name) and name.strip("*?"):
++            for t in SEARCH_NAMES:
++                if _glob(name, t):
++                    yield i, None, t
++
++
 +def _recursive_long(f):
 +    """A long option getopt_long may read as --recursive or --dereference-recursive: any prefix of
 +    either (both grep builds take an unambiguous prefix; an ambiguous one only over-reads)."""
 +    name = f.split("=", 1)[0]
 +    return len(name) > 2 and name.startswith("--") and (
-+        "--recursive".startswith(name) or "--dereference-recursive".startswith(name))
++        "--recursive".startswith(name) or "--dereference-recursive".startswith(name)
++        or (len(name) > 3 and "--depth".startswith(name)))  # ugrep's --depth recurses
 +
 +
 +def _given(words, flat, i, noarg, long_noarg):
@@ -341,48 +364,42 @@
 +        rec_last = len(words)
 +    xargs = "xargs" in names
 +    exec_last = max([i for i, f in enumerate(low) if f in FIND_READS] + [-1])
-+    git_at, last_git, last_sep = [], -1, -1  # per word: is a git word before it in its simple command
-+    for i, fs in enumerate(frags):
-+        git_at.append(last_git > last_sep)
-+        if words[i][3]:
-+            last_sep = i
-+        if any(x.rsplit("/", 1)[-1] == "git" for x in fs):
-+            last_git = i
-+    first, first_tool, implicit, count = None, None, False, 0
-+    for i, fs in enumerate(frags):
-+        for x in fs:
-+            tool = x.rsplit("/", 1)[-1]
-+            git = tool == "grep" and git_at[i]
-+            if git or tool in RG_TOOLS or tool in ALWAYS_TOOLS:
-+                active = True
-+            elif tool in GREP_TOOLS:
-+                active = rec_last >= i
-+            elif tool in FIND_TOOLS:
-+                active = xargs or exec_last > i
-+            else:
-+                continue
-+            if not active:
-+                continue
-+            count += 1
-+            if count > READ_MAX_SEARCHES:
-+                raise Block("too many searches in one command (over %d)" % READ_MAX_SEARCHES)
-+            given = False
-+            if git:
-+                after = _until_sep(words, i)
-+                given = any(w[0] == "--" and any(not _READ_UNCOUNTED.search(v[0]) for v in after[k + 1:])
-+                            for k, w in enumerate(after))
-+                if any(f.startswith(":") or re.search(r"[*?\[]", f) for f in flat[i + 1:]):
-+                    raise Block("git grep with pathspec magic (:/, :(top), :!) or a glob pathspec (git's * "
-+                                "crosses /) is not allowed; name the paths")
-+            elif tool in GREP_TOOLS:
-+                given = _given(words, flat, i, GREP_NOARG, GREP_LONG_NOARG)
-+            elif tool in RG_TOOLS:
-+                given = _given(words, flat, i, RG_NOARG, RG_LONG_NOARG)
-+            elif tool in FIND_TOOLS:
-+                given = _find_given(words, flat, i)
-+            if first is None:
-+                first, first_tool = i, x
-+            implicit = implicit or not given
++    first, first_tool, implicit, count, seen_git = None, None, False, 0, False
++    for i, x, tool in _tool_words(forms, low):
++        if tool == "git":
++            seen_git = True  # any git before, wherever: a separator may be quoted text (clause 1)
++            continue
++        git = tool == "grep" and seen_git
++        if git or tool in RG_TOOLS or tool in ALWAYS_TOOLS:
++            active = True
++        elif tool in GREP_TOOLS:
++            active = rec_last >= i
++        elif tool in FIND_TOOLS:
++            active = xargs or exec_last > i
++        else:
++            continue
++        if not active:
++            continue
++        count += 1
++        if count > READ_MAX_SEARCHES:
++            raise Block("too many searches in one command (over %d)" % READ_MAX_SEARCHES)
++        given = False
++        if git:
++            after = _until_sep(words, i)
++            given = any(w[0] == "--" and any(not _READ_UNCOUNTED.search(v[0]) for v in after[k + 1:])
++                        for k, w in enumerate(after))
++            if any(f.startswith(":") or re.search(r"[*?\[]", f) for f in flat[i + 1:]):
++                raise Block("git grep with pathspec magic (:/, :(top), :!) or a glob pathspec (git's * "
++                            "crosses /) is not allowed; name the paths")
++        elif tool in GREP_TOOLS:
++            given = _given(words, flat, i, GREP_NOARG, GREP_LONG_NOARG)
++        elif tool in RG_TOOLS:
++            given = _given(words, flat, i, RG_NOARG, RG_LONG_NOARG)
++        elif tool in FIND_TOOLS:
++            given = _find_given(words, flat, i)
++        if first is None:
++            first, first_tool = i, x
++        implicit = implicit or not given
 +    roots = []
 +    if first is not None:
 +        # every word after the first search's tool (the tool word's other parts too), and with
@@ -391,8 +408,9 @@
 +            if j > first or (xargs and j < first):
 +                roots.append(g)
 +                roots.extend(fs)
-+                if "$" in f:
-+                    roots.append(f)  # whole, so ${HOME%/} shows as HOME
++                if "$" in low[j] and ("home" in low[j] or "pwd" in low[j]):
++                    # HOME or PWD with a cut or modifier (${HOME%/}, $PWD:h, $PWD[1,-8])
++                    raise Block("a search root built from HOME or PWD; name the path")
 +            elif j == first:
 +                roots.extend(x for x in fs if x != first_tool)
 +        if implicit:
@@ -402,8 +420,6 @@
 +            roots.append(g.split("**", 1)[0] or here)
 +    seen = set()
 +    for r in roots:
-+        if "$" in r and ("home" in r or "pwd" in r):  # ${HOME%/}, ${PWD%/*}: HOME or PWD, cut
-+            raise Block("a search root built from HOME or PWD; name the path")
 +        if not r or r.startswith("-") or "$" in r or r in seen:
 +            continue
 +        seen.add(r)
@@ -442,7 +458,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -681,6 +1095,7 @@
+@@ -681,6 +1111,7 @@
          check_text_rules(view, cmd)
      post_text = check_gh_posts(cmd)
      inert_c = inert_view(cmd, post_text)
@@ -450,7 +466,7 @@
      # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
      # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
      # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
-@@ -904,13 +1319,22 @@
+@@ -904,13 +1335,22 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -475,7 +491,7 @@
      sys.exit(0)
  
  
-@@ -981,8 +1405,21 @@
+@@ -981,8 +1421,21 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),

@@ -207,6 +207,21 @@ git -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 grep WORD
 git grep --no-index WORD -- crates '*.tsv'
 git grep WORD -- crates '*corpus*'
 git grep WORD -- . '../*.tsv'\t{T}/crates
+grep -r x crates $PWD:h\t{T}/crates
+grep -r x crates $PWD:a:h\t{T}/crates
+grep -r x crates "$PWD":h\t{T}/crates
+grep -r x crates $PWD[1,-8]\t{T}/crates
+rg x $PWD:h\t{T}/crates
+git -c 'x.y=a|b' grep -e WORD
+git -c 'x.y=a;b' grep -e WORD
+git -c 'x.y=a>b' grep WORD
+git -c x.y=\; grep WORD
+/usr/bin/gre? -r x .
+/usr/bin/[g]rep -r x .
+gre{p,} -r x .
+/usr/bin/g?t grep x
+{git,grep} x
+grep --depth=9 WORD
 """.strip("\n").split("\n")
 
 # Ordinary commands the rules let through (each from {T} unless a directory follows a tab).
@@ -239,7 +254,6 @@ rg foo\t{T}/crates
 rg -l foo ops/tick
 git grep -n foo -- crates
 git grep -n foo -- crates ops/tick
-git log --oneline | grep fix
 git status
 find crates -name *.rs
 find crates -type f
@@ -272,6 +286,7 @@ git grep -n x crates
 ag x crates
 ls .config
 cd crates && ls */src
+git log --oneline | grep fix
 """.strip("\n").split("\n")
 
 # The variant generator (ADR 0038 Enforcement 2, P25 clause 1).
@@ -290,7 +305,10 @@ def requoted(cmd):
     for k, w in enumerate(words):
         if not w or "'" in w or '"' in w or "\\" in w or "\n" in w:
             continue
-        for form in ("'%s'" % w, '"%s"' % w, "\\" + w, w[:-1] + "\\" + w[-1:], w[:1] + "''" + w[1:]):
+        forms = ["'%s'" % w, '"%s"' % w, "\\" + w, w[:-1] + "\\" + w[-1:]]
+        if not w.startswith("$"):  # $'' then a name is an empty quote, not the expansion
+            forms.append(w[:1] + "''" + w[1:])
+        for form in forms:
             out.append(" ".join(words[:k] + [form] + words[k + 1:]))
     return out
 
@@ -426,7 +444,7 @@ def closed_lists():
             out += [("%s ops %s cat {} +" % (t, r), True)]
         out += [(t + " ops -name x", False)]
     for r in ["-r", "-R", "-nr", "--recursive", "--dereference-recursive", "--rec", "--recu", "-d recurse",
-              "--directories=recurse", "-9"]:
+              "--directories=recurse", "-9", "--depth=9", "--dep 9"]:
         out += [("grep %s x ." % r, True)]
     out += [("grep -n x .", False)]
     tail = "; grep -rn y crates"
@@ -527,7 +545,7 @@ TIMING = [
     ("find words", "", "find "),
     ("find before -exec", "", "-exec find "),
     ("git grep words", "", "git grep "),
-    ("git words", "", "git "),
+    ("bare git words", "", "git "),
     ("dollar quotes", "grep -r x ", "$'a' "),
     ("dot-dot words", "cd x; cat ", "a/../"),
 ]
