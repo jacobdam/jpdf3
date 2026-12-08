@@ -159,17 +159,21 @@ Each round K runs in this order:
      a spelling, the check doesn't prove its claim and no added case will make it prove it.
      Drop the check, or narrow its claim to what it does prove, unless the ADR or spec requires
      that check by name; a property the ADR leaves to the type or to review stays a stated limit.
+     A hand mutant the ADR or spec names is killed by a behavior test where one exists (a
+     command test that fails when the command reads another way), not by a source scan, and the
+     triage line names that test.
    - **A finding on a fix stops the patching.** A blocker or major on lines that this PR's own
      fix commits added or changed (not round 1's code) is a second-generation finding, and so
      is a delta or final check's `not closed` on such a fix; the R and S findings of one round
      on the same lines count once. Before fixing it, re-read the ADR or spec clause the code
-     serves, and give the triage line one of: `fixed in <sha> (required: <quoted clause>)`,
-     `narrowed in <sha>: <the claim or code removed>`, or `redesigned in <sha>: <the one
-     change>`. A fix or redesign that changes behavior gets a test that fails before it and
+     serves, and give the triage line one of: `fixed in <sha> (required: <quoted clause, or
+     the rejected regrade or dispute>)`, `narrowed in <sha>: <the claim or code removed>`, or
+     `redesigned in <sha>: <the one change>`. A fix or redesign that changes behavior gets a test that fails before it and
      passes after (both runs in the triage line); a narrowing that removes code or a claim needs
      none. From the second second-generation finding on the same thread (one check, mechanism
-     or claim, across rounds), only `narrowed` or `fixed (required: ...)` may answer it: no fix
-     that the ADR or spec doesn't require.
+     or claim, across rounds), a fix or redesign also says in its triage line why narrowing
+     doesn't answer it: the clause, or the rejected regrade or dispute that made the fix
+     mandatory (ADR 0010 rule 3). Regrading or disputing it stays open as for any finding.
 5. **K < 4: re-review** (round K+1, a fresh reviewer, delta brief) if a blocker or major was
    fixed, regraded or disputed, or the fixes changed code, tests or logic beyond wording; else
    post `ai-review` (below) with `target_url` set to the URL that `gh pr comment` printed for
