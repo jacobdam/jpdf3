@@ -1,0 +1,82 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -301,16 +301,33 @@
+         d = parent
+ 
+ 
++def fold(s):
++    """A path folded the way a case-insensitive APFS volume (the Mac's default) compares names, as
++    far as the protected list needs (#817, audit 0008 CX.14; #963): on such a volume
++    CONSTITUTION.MD, crates/jpdf-alloc/src/SYS.RS and .GitHub/ open the protected files. Every
++    protected name is ASCII; the non-ASCII characters APFS takes for an ASCII letter (U+017F for
++    s, U+212A for k) casefold to it. Full folding maps a few more names together than APFS does
++    (ß and ss), none of them protected. On a case-sensitive volume an alias is another file, and
++    the guard blocks it too; no tracked file is one."""
++    return s.casefold()
++
++
+ def is_protected_rel(rel):
+     if rel is None or rel.startswith("../"):
+         return False
+-    return any(rel == p.rstrip("/") or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED)
++    r = fold(rel)
++    for p in PROTECTED:
++        p = fold(p)
++        if r == p.rstrip("/") or (p.endswith("/") and r.startswith(p)):
++            return True
++    return False
+ 
+ 
+ def is_home_claude(path, cwd):
+-    """~/.claude config is off-limits, except per-project memory notes (~/.claude/projects/*/memory/)."""
+-    p = os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path)))
+-    base = os.path.join(HOME, ".claude")
++    """~/.claude config is off-limits, except per-project memory notes (~/.claude/projects/*/memory/).
++    Compared folded (fold), so ~/.Claude is the same directory on a case-insensitive volume."""
++    p = fold(os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path))))
++    base = fold(os.path.join(HOME, ".claude"))
+     if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
+         return False
+     return p == base or p.startswith(base + os.sep)
+@@ -924,6 +941,41 @@
+         ("Write", {"file_path": os.path.join(HOME, ".claude/settings.json"), "content": "{}"}, True),
+         ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/memory/note.md"), "content": "n"}, False),
+         ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
++        # Case and Unicode aliases of protected paths (#817 CX.14, #963): one per entry, and near misses.
++        ("Write", {"file_path": R("Constitution.md"), "content": "x"}, True),
++        ("Write", {"file_path": R("license"), "content": "x"}, True),
++        ("Write", {"file_path": R(".GitHub/workflows/ci.yml"), "content": "x"}, True),
++        ("Write", {"file_path": R("OPS/Judge/policy.py"), "content": "x"}, True),
++        ("Write", {"file_path": R("ops/DRIVER/driver.sh"), "content": "x"}, True),
++        ("Write", {"file_path": R("ops/Rulesets/main.json"), "content": "x"}, True),
++        ("Write", {"file_path": R("Deny.toml"), "content": "x"}, True),
++        ("Write", {"file_path": R("Supply-Chain/config.toml"), "content": "x"}, True),
++        ("Write", {"file_path": R("CLIPPY.TOML"), "content": "x"}, True),
++        ("Write", {"file_path": R(".Cargo/config.toml"), "content": "x"}, True),
++        ("Write", {"file_path": R(".config/Nextest.toml"), "content": "x"}, True),
++        ("Write", {"file_path": R(".claude/Settings.json"), "content": "{}"}, True),
++        ("Write", {"file_path": R(".CLAUDE/settings.LOCAL.json"), "content": "{}"}, True),
++        ("Write", {"file_path": R(".claude/Hooks/guard.py"), "content": "x"}, True),
++        ("Write", {"file_path": R("crates/jpdf-alloc/src/SYS.RS"), "content": "// x"}, True),
++        ("Write", {"file_path": R("Crates/JPDF-Alloc/Src/sys.rs"), "content": "// x"}, True),
++        ("Write", {"file_path": R("bindings/jpdf-ffi/src/ABI.rs"), "content": "// x"}, True),
++        ("Write", {"file_path": R("BINDINGS/jpdf-wasm/src/abi.RS"), "content": "// x"}, True),
++        ("Edit", {"file_path": R("CONSTITUTION.MD"), "old_string": "a", "new_string": "b"}, True),
++        ("Write", {"file_path": R("crates/jpdf-alloc/src/" + chr(0x17F) + "ys.rs"), "content": "// x"}, True),
++        ("Write", {"file_path": R(".claude/hoo" + chr(0x212A) + "s/guard.py"), "content": "x"}, True),
++        ("Write", {"file_path": R("ops/proposals/x.md"), "content": "x"}, False),
++        ("Write", {"file_path": R("OPS/judgement/x.md"), "content": "x"}, False),
++        ("Write", {"file_path": R("Crates/jpdf-alloc/src/sys2.rs"), "content": "// x"}, False),
++        ("Write", {"file_path": R("Constitution.md.txt"), "content": "x"}, False),
++        ("Write", {"file_path": R(".Github-notes.md"), "content": "x"}, False),
++        ("Write", {"file_path": os.path.join(HOME, ".Claude/settings.json"), "content": "{}"}, True),
++        ("Write", {"file_path": os.path.join(HOME, ".CLAUDE/Projects/x/Memory/note.md"), "content": "n"}, False),
++        ("Write", {"file_path": os.path.join(HOME, ".Claude/projects/x/Settings.json"), "content": "n"}, True),
++        ("Write", {"file_path": os.path.join(HOME, ".claude-notes/x.md"), "content": "n"}, False),
++        ("Bash", {"command": "cp x Crates/jpdf-alloc/src/SYS.RS"}, True),
++        ("Bash", {"command": "rm ops/Judge/verdict.py"}, True),
++        ("Bash", {"command": "git checkout -- constitution.md"}, True),
++        ("Bash", {"command": "cp x ops/Proposals/y.md"}, False),
+         ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "fn f(){ unsafe { } }"}, True),
+         ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "// unsafe is banned\nfn f() { let s = \"unsafe\"; }"}, False),
+         ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "const U: &str = \"https://x\"; fn f() { unsafe { } } const V: &str = \"\";"}, True),
