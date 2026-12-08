@@ -467,17 +467,28 @@ mod tests {
             .join(format!("fsio-unsupported-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("input.tsv"), b"original").unwrap();
-        let got = read_repo_input(&root, Path::new("input.tsv"), 100);
-        assert!(
-            matches!(
-                got,
-                Err(ReadError {
-                    kind: ReadErrorKind::Unsupported(_),
-                    ..
-                })
-            ),
-            "{got:?}"
-        );
+        // A plain path, then paths the path rules refuse: `Unsupported` comes first.
+        let cases = [
+            (root.clone(), "input.tsv"),
+            (PathBuf::from("relative/root"), "input.tsv"),
+            (root.join(".."), "input.tsv"),
+            (root.clone(), "../input.tsv"),
+            (root.clone(), ""),
+        ];
+        for (r, rel) in cases {
+            let got = read_repo_input(&r, Path::new(rel), 100);
+            assert!(
+                matches!(
+                    got,
+                    Err(ReadError {
+                        kind: ReadErrorKind::Unsupported(_),
+                        ..
+                    })
+                ),
+                "{} {rel:?}: {got:?}",
+                r.display()
+            );
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -491,8 +502,9 @@ mod binding_tests {
     use std::fs;
 
     /// A checkout stand-in with `input.tsv` (b"original") and `other.tsv` (200 bytes, over the
-    /// tests' cap of 100: a read of the first handle before the binding check would end in
-    /// `TooLarge`, so each refusal's own kind shows that nothing was read).
+    /// tests' cap of 100). Each refusal's first handle is a file over the cap, so a read of it
+    /// before the binding check would end in `TooLarge`: the refusal's own kind shows that
+    /// nothing was read.
     fn tree(name: &str) -> io::Result<PathBuf> {
         let root = std::env::temp_dir()
             .canonicalize()?
@@ -558,17 +570,20 @@ mod binding_tests {
         );
         assert!(got.starts_with("Link"), "{got}");
         assert!(!bound, "nothing read");
-        // After the checks, another file renamed over the name: another inode.
+        // The two `Changed` cases open an input over the cap, so a read of the first handle
+        // before the binding check would end in `TooLarge` there too. After the checks, another
+        // file renamed over the name: another inode.
         fs::remove_file(&input).unwrap();
-        fs::write(&input, b"original").unwrap();
+        fs::write(&input, [b'I'; 200]).unwrap();
         let (got, bound) = read(&root, &nothing, &|| fs::rename(&other, &input).unwrap());
         assert_eq!((got.as_str(), bound), ("Changed", false));
         // After the checks, the file gains a second name: the same inode with two links.
-        fs::write(&input, b"original").unwrap();
+        fs::write(&input, [b'I'; 200]).unwrap();
         let (got, bound) = read(&root, &nothing, &|| fs::hard_link(&input, &second).unwrap());
         assert_eq!((got.as_str(), bound), ("Changed", false));
         // With nothing changed, the bytes, read after `Bound`.
         fs::remove_file(&second).unwrap();
+        fs::write(&input, b"original").unwrap();
         let (got, bound) = read(&root, &nothing, &nothing);
         assert_eq!((got.as_str(), bound), ("read \"original\"", true));
         fs::remove_dir_all(&root).unwrap();
