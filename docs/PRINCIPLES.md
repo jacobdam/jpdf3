@@ -384,6 +384,30 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Paths:** `tools/corpus/`, `tools/fsio/`, `xtask/src/nightly.rs`, `specs/tooling/corpus.md`,
   `specs/tooling/fsio.md`.
 
+## P30. The reader reads only through `FileBytes`; a run that stops for missing bytes leaves its state as at its last commit point
+- **Invariant:** for any file and any sequence of supplies, reruns, evictions and cancels, each
+  operation that ends gives the result it gives on the file with every chunk held, run after
+  the same operations that ended before it, under the same limits (but for
+  `LimitExceeded("memory")`); a run that ends in `NeedData`, and a cancel, leave `DocState` as it
+  was at its operation's last commit point; every `NeedData` names at least one chunk not held when it
+  was returned; no code outside `FileBytes` reads the file's bytes.
+- **Decided in:** ADR 0045.
+- **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
+  `FileBytes`; its mutable state is `DocState`, written only through logged methods), task 6
+  the starved-source harness (measurement), task 7 the `cargo xtask` lint on `NeedData` arms,
+  catch-all error arms and `Cell`/`RefCell` fields outside `DocState` and `FileBytes`; reviewer vigilance for
+  what they don't see.
+- **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
+  code catches `NeedData` outside the engine's supply loop, by an arm or by a combinator; every
+  write a reader makes that outlives a run goes through a `DocState` method that logs it, and
+  no reader keeps state between runs anywhere else; only the readers ADR 0045 point 6 names
+  (or a later ADR adds) have commit points, and a rerun runs nothing before the last one; a
+  `NeedData` names only the chunks of the range being read (or, for the rebuild scan, its next
+  batch), never the whole file; linearization data decides only fetch order, never what an
+  object is.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
+
 ## P31. A job checks only its own trace; workers hold replicas; edits live in an overlay; display items name their source
 - **Invariant:** a job (one engine call the host makes, ADR 0045's operation) gives a final
   result that depends only on the file's bytes, the limits, the overlay's state and its own
