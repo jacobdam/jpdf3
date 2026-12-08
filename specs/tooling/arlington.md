@@ -602,10 +602,11 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   variant of one object, in order, and six of them value for value (a wrong type keeps the
   key's placement); array, stream, linked-array
   and name-tree shapes, an optional repeat with no value left out, an optional element with no
-  value ending the full array, a name key in an array counted, a direct stream under
+  value ending the full array, a required repeat after it stopping the object, a name key in
+  an array counted, a direct stream under
   `fn:MustBeDirect()` not offered; depth at 2 and 1,
   a required cycle, the depth cap at 8 and 9, an unknown object; the node cap at exactly 3 and
-  at 2; each gate at its boundary versions; `add` and `meets`.
+  at 2, and an optional value over it stopping the sample in a dictionary and an array; each gate at its boundary versions; `add` and `meets`.
 - `tools/arlington/tests/model.rs`: `generate` succeeds for every one of the 613 vendored objects
   at 1.0, 1.4 and 2.0 at depth 0, 3 and 8, and the 2.0 depth-3 counts equal item 12's.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,

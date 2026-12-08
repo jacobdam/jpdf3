@@ -434,7 +434,11 @@ struct Gen<'m> {
 impl<'m> Gen<'m> {
     fn sample<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
         self.nodes = 0;
-        f(self)
+        // An optional value that crossed the cap was left out: the sample is cut short.
+        match f(self) {
+            Ok(_) if self.nodes > self.max_nodes => Err("node limit".into()),
+            r => r,
+        }
     }
 
     fn skip(&mut self, object: &str, key: &KeyDef, reason: String) {
@@ -786,7 +790,17 @@ impl<'m> Gen<'m> {
                     let pos = usize::try_from(i).map_err(|_| "index over usize")?;
                     match self.key_value(&def.name, k, Slot::Element(pos), depth) {
                         Ok(e) => entries.push(e),
-                        Err(e) if indexed.iter().any(|(j, _, always)| *j >= i && *always) => {
+                        // A required element or repeat after it: the array can't end here.
+                        Err(e)
+                            if indexed.iter().any(|(j, _, always)| *j >= i && *always)
+                                || wanted.iter().any(|(k, always)| {
+                                    *always
+                                        && matches!(
+                                            k.key,
+                                            KeyName::IndexRepeat(_) | KeyName::Wildcard
+                                        )
+                                }) =>
+                        {
                             return Err(e);
                         }
                         Err(_) => {
@@ -802,7 +816,7 @@ impl<'m> Gen<'m> {
                     continue;
                 }
                 if ended {
-                    break;
+                    continue;
                 }
                 if matches!(k.key, KeyName::IndexRepeat(_) | KeyName::Wildcard) {
                     let pos = entries.len();
@@ -1292,6 +1306,18 @@ mod tests {
             ("[0]".into(), "[0]".into())
         );
         assert!(s.skipped.contains_key("name key in an array"));
+        // A required repeat after an element with no value stops the object.
+        let m = model(&[(
+            "P",
+            "0|integer|1.0||FALSE|FALSE||[fn:Eval(@0 mod 2)]||
+             1*|name|1.0||TRUE|FALSE||||",
+        )]);
+        let s = run(&m, "P", "2.0", 0);
+        assert_eq!(get(&s, "minimal"), "[/Jpdf]");
+        assert_eq!(
+            s.not_generated,
+            vec![(Label::Full, "0: no interpreted value".into())]
+        );
     }
 
     #[test]
@@ -1350,6 +1376,26 @@ mod tests {
                 (Label::Full, "B: node limit".into())
             ]
         );
+        // An optional value over the cap stops the sample too, in a dictionary and an array.
+        let m = model(&[
+            (
+                "D",
+                "A|name|1.0||TRUE|FALSE||||\nB|name|1.0||FALSE|FALSE||||",
+            ),
+            (
+                "Q",
+                "0|integer|1.0||TRUE|FALSE||||\n1|integer|1.0||FALSE|FALSE||||",
+            ),
+        ]);
+        for object in ["D", "Q"] {
+            let s = generate_capped(&m, object, &opts, 2).expect("generates");
+            assert_eq!(labels(&s), ["minimal"], "{object}");
+            assert_eq!(
+                s.not_generated,
+                vec![(Label::Full, "node limit".into())],
+                "{object}"
+            );
+        }
         assert_eq!(MAX_NODES, 10_000);
     }
 
