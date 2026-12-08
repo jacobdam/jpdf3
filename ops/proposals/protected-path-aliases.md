@@ -94,7 +94,7 @@ tracked file is one.
   short strings per path checked.
 - Not in scope: symlinked or hard-linked aliases (table above); the guard's read rules
   (`SECRET_READ`, the sealed exam manifest), which compare spellings the same way but guard
-  reads, not protected paths (filed as a discovery, see the PR); and AS.5 (policy.py's `build/`
+  reads, not protected paths (#1100); and AS.5 (policy.py's `build/`
   pruning), which stays in #778.
 
 ## Tests (ADR 0014)
