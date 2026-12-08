@@ -785,8 +785,15 @@ fn a_failed_replay_fails_its_target_and_a_replay_error_is_a_tool_failure() {
         error: error.map(str::to_owned),
     };
     let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    type Replayed = Result<Vec<String>, (String, Vec<String>)>;
-    let cases: [(&[&str], Option<&str>, Replayed, &[&str], Option<&str>); 6] = [
+    // The pass's failed targets and error, the replay's outcome, the merged failed and error.
+    type Case<'a> = (
+        &'a [&'a str],
+        Option<&'a str>,
+        Replayed,
+        &'a [&'a str],
+        Option<&'a str>,
+    );
+    let cases: [Case; 6] = [
         (&[], None, Ok(Vec::new()), &[], None),
         (&["c"], None, Ok(names(&["a"])), &["a", "c"], None),
         (&["c"], None, Ok(names(&["c"])), &["c"], None),

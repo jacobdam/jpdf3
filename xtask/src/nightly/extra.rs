@@ -284,6 +284,10 @@ pub fn real_pass(root: &Path, seconds: u32, mem: bool) -> Result<fuzz::Report, S
     Ok(merge_replay(report, replayed))
 }
 
+/// The replay's outcome: the targets whose replay failed, or the error that stopped it with
+/// the targets that failed before it ([`fuzz::run_all`]'s shape).
+pub type Replayed = Result<Vec<String>, (String, Vec<String>)>;
+
 /// Where the replay's build goes, beside the fuzz pass's AddressSanitizer build in `fuzz/target/`,
 /// so neither rebuilds over the other.
 const REPLAY_DIR: &str = "target/fuzz-replay";
@@ -361,7 +365,7 @@ pub fn replay_with(
     bins: &Path,
     mem: bool,
     log_dir: &Path,
-) -> Result<Vec<String>, (String, Vec<String>)> {
+) -> Replayed {
     if let Some(t) = targets.iter().find(|t| !bins.join(t).is_file()) {
         let bin = bins.join(t);
         return Err((format!("no replay binary {}", bin.display()), Vec::new()));
@@ -385,11 +389,7 @@ pub fn replay_with(
 
 /// The replay (spec item 13): builds the targets without a sanitizer into [`REPLAY_DIR`], then
 /// [`replay_with`] their binaries; nothing to replay builds nothing.
-pub fn replay(
-    root: &Path,
-    targets: &[String],
-    mem: bool,
-) -> Result<Vec<String>, (String, Vec<String>)> {
+pub fn replay(root: &Path, targets: &[String], mem: bool) -> Replayed {
     if targets.is_empty() {
         return Ok(Vec::new());
     }
@@ -421,10 +421,7 @@ pub fn replay(
 /// The fuzz pass's report with the replay's outcome (spec item 13): a target whose replay
 /// failed is a failed target, in the report's target order; a replay error is the report's
 /// error unless it has one.
-pub fn merge_replay(
-    mut report: fuzz::Report,
-    replayed: Result<Vec<String>, (String, Vec<String>)>,
-) -> fuzz::Report {
+pub fn merge_replay(mut report: fuzz::Report, replayed: Replayed) -> fuzz::Report {
     let (failed, error) = match replayed {
         Ok(f) => (f, None),
         Err((e, f)) => (f, Some(e)),
