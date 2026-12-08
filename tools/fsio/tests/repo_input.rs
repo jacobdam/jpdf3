@@ -1,6 +1,8 @@
 //! specs/tooling/fsio.md "Tests", repository inputs (ADR 0044 Verification): every tree is a
-//! scratch tree of harmless stand-ins.
+//! scratch tree of harmless stand-ins. Unix only; on a unix target without a no-link open
+//! (`NO_LINK_FLAGS` is `None`) only `unsupported_targets_refuse` runs its check.
 #![forbid(unsafe_code)]
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -46,6 +48,57 @@ fn is_link(r: &Result<Vec<u8>, ReadError>) -> bool {
     )
 }
 
+/// Whether this target has the no-link open; the tests that read return early where it hasn't.
+fn supported() -> bool {
+    jpdf_fsio::NO_LINK_FLAGS.is_some() && jpdf_fsio::OPEN_FLAGS.is_some()
+}
+
+/// Where there is no no-link open, every read is `Unsupported`, never a read by another open.
+#[test]
+fn unsupported_targets_refuse() {
+    if supported() {
+        return;
+    }
+    let d = scratch("unsupported").unwrap();
+    let root = tree(&d, "root", b"original").unwrap();
+    let got = read(&root, REL);
+    assert!(
+        matches!(
+            got,
+            Err(ReadError {
+                kind: ReadErrorKind::Unsupported(_),
+                ..
+            })
+        ),
+        "{got:?}"
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A directory on the path with search but no read permission (mode 0311) doesn't stop the
+/// read, as it doesn't stop a plain open (on Linux the walk opens directories with `O_PATH`).
+/// Root ignores the mode, so there the test can't fail.
+#[test]
+fn a_search_only_directory_is_passed() {
+    if !supported() {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("search-only").unwrap();
+    let root = tree(&d, "root", b"original").unwrap();
+    let dir = root.join("tools/corpus");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o311)).unwrap();
+    let got = read(&root, REL);
+    // A link below the search-only directory is still refused.
+    fs::remove_file(root.join(REL)).unwrap();
+    symlink("other.tsv", root.join(REL)).unwrap();
+    let linked = read(&root, REL);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(got.unwrap(), b"original");
+    assert!(is_link(&linked), "{linked:?}");
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// The values are known on the targets CI and the owner's machine run, and are the ones of
 /// their `<fcntl.h>` and `<errno.h>` (ADR 0044: reviewed against the headers).
 #[test]
@@ -58,6 +111,7 @@ fn no_link_flags_are_known_on_ci_targets() {
         })
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some(NoLinkFlags::Walk {
+            path: 0o10_000_000,
             directory: 0x10000,
             nofollow: 0x20000,
             eloop: 40,
@@ -65,6 +119,7 @@ fn no_link_flags_are_known_on_ci_targets() {
         })
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         Some(NoLinkFlags::Walk {
+            path: 0o10_000_000,
             directory: 0x4000,
             nofollow: 0x8000,
             eloop: 40,
@@ -228,6 +283,10 @@ fn paths_with_dots_are_refused() {
         (root.join("tools/../tools"), "corpus/manifests/regress.tsv"),
         (root.clone(), "tools/../tools/corpus/manifests/regress.tsv"),
         (root.clone(), "./tools/corpus/manifests/regress.tsv"),
+        (root.join("tools/./corpus"), "manifests/regress.tsv"),
+        (root.join("."), REL),
+        (root.clone(), "tools/./corpus/manifests/regress.tsv"),
+        (root.clone(), "tools/corpus/manifests/regress.tsv/."),
         (root.clone(), "/etc/hosts"),
         (root.clone(), ""),
     ];
@@ -278,6 +337,12 @@ fn repo_input_has_one_constructor() {
         !code.contains("for RepoInput"),
         "no trait impl for RepoInput"
     );
+    // Exactly one impl block names the type, however it is spelled (`impl self::RepoInput`).
+    let impls: Vec<&str> = code
+        .lines()
+        .filter(|l| l.contains("impl") && l.contains("RepoInput"))
+        .collect();
+    assert_eq!(impls, ["impl RepoInput {"], "one impl block");
     let def = code.split("pub struct RepoInput {").nth(1).unwrap();
     let fields = def.split('}').next().unwrap();
     assert!(!fields.contains("pub"), "private fields: {fields}");

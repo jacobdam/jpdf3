@@ -109,7 +109,7 @@ fn manifest_err(name: &str, line: usize, message: String) -> Error {
 
 /// Parses manifest bytes; `name` is used in errors. An error names the line and what was wrong
 /// with it, never bytes of the line (no field value, ADR 0044 clause 4).
-pub fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
+pub(crate) fn parse(name: &str, bytes: &[u8]) -> Result<Manifest, Error> {
     let text = std::str::from_utf8(bytes)
         .map_err(|e| manifest_err(name, 0, format!("not UTF-8 ({e})")))?;
     let mut out = Manifest::default();
@@ -535,6 +535,47 @@ mod tests {
                 assert!(!message.contains(leak), "{leak:?} in {message}");
             }
             no_field_in(&text, &message);
+        }
+        // Short numbers can't be told apart by a marker: the whole message is pinned.
+        for (frag, want) in [
+            (
+                "zip=a;data=29;csize=1;method=8",
+                "bad #zip= fragment: data is less than 30",
+            ),
+            (
+                "zip=a;data=30;csize=0;method=8",
+                "bad #zip= fragment: bad number after csize=",
+            ),
+            (
+                "zip=a;data=07;csize=1;method=8",
+                "bad #zip= fragment: bad number after data=",
+            ),
+            (
+                "zip=a;data=30;csize=1;method=1",
+                "bad #zip= fragment: method is not 0 or 8",
+            ),
+            (
+                "zip=a;data=30;csize=1;method=08",
+                "bad #zip= fragment: method is not 0 or 8",
+            ),
+        ] {
+            assert_eq!(
+                err_of(&row(B1, "5", &a(frag))),
+                (1, want.to_string()),
+                "{frag}"
+            );
+        }
+        for (size, want) in [
+            (
+                "0",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
+            (
+                "05",
+                "bad size (a decimal number with no sign or leading zero)",
+            ),
+        ] {
+            assert_eq!(err_of(&row(B1, size, git)), (1, want.to_string()), "{size}");
         }
         let (line, m) = err_of(&format!("{}\n{}", row(B1, "5", git), row(B1, "6", git)));
         assert_eq!(

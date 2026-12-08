@@ -153,7 +153,7 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader `build` will u
    `main.rs`, the nightly's corpus step) takes the root as a parameter. A manifest is read
    only as a repository input (`Tier::load`: `jpdf_fsio::read_repo_input`,
    specs/tooling/fsio.md "Repository inputs", then `manifest::load`, which takes the
-   `RepoInput` and parses its bytes): no symbolic link at any component of its absolute path
+   `RepoInput` and parses its bytes; the byte parser `manifest::parse` is private to the crate): no symbolic link at any component of its absolute path
    (the root and the directories above it included), present before the run or swapped in
    during it, one hard link, a regular file, at most 32 MiB. A checkout reached through a
    linked directory is refused with its real path named; build and run it from that path.
@@ -356,7 +356,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - manifest: a valid file round-trips through `write`; each error in "Errors" with its line
   number, and none holding a field of its line of 3 bytes or more (key names aside) or the
   line itself; a marker string (or a distinctive number) in each failing field kept out of the
-  error, and the second size of a blob naming the first one's line
+  error, the whole message pinned for short failing numbers (`data`, `csize`, `method`, `size`),
+  and the second size of a blob naming the first one's line
   (`errors_hold_no_field_values`); a repeated blob id (dropped with the same size, error with
   another); host and scheme allowlist; the size and row caps; the 32 MiB file cap, inclusive,
   through `Tier::load` (`manifest_size_cap`);

@@ -20,11 +20,13 @@ pub enum NoLinkFlags {
         eloop: i32,
         enotdir: i32,
     },
-    /// Linux: a walk from `/`, each directory opened with `O_DIRECTORY | O_NOFOLLOW` and the
-    /// last component with `O_NOFOLLOW`, each relative to the directory before it through
+    /// Linux: a walk from `/`, each directory opened with `O_PATH | O_DIRECTORY | O_NOFOLLOW`
+    /// (search permission is enough, as for a plain open) and the last component with
+    /// `O_NOFOLLOW`, each relative to the directory before it through
     /// `/proc/self/fd/<fd>/<name>`. Linux reports a symlink opened with
     /// `O_DIRECTORY | O_NOFOLLOW` as `ENOTDIR`, and one opened with `O_NOFOLLOW` as `ELOOP`.
     Walk {
+        path: i32,
         directory: i32,
         nofollow: i32,
         eloop: i32,
@@ -38,8 +40,8 @@ pub enum NoLinkFlags {
 /// - macOS: `O_NOFOLLOW_ANY` 0x20000000, `ELOOP` 62, `ENOTDIR` 20.
 /// - Linux x86, x86_64, riscv64 and s390x (the generic `<asm-generic/fcntl.h>`):
 ///   `O_DIRECTORY` 0o200000, `O_NOFOLLOW` 0o400000; arm, aarch64 and powerpc64 (their own
-///   `<asm/fcntl.h>`): `O_DIRECTORY` 0o40000, `O_NOFOLLOW` 0o100000; `ELOOP` 40 and `ENOTDIR`
-///   20 on all of them. mips, sparc, alpha and parisc differ and get `None`, as in
+///   `<asm/fcntl.h>`): `O_DIRECTORY` 0o40000, `O_NOFOLLOW` 0o100000; `O_PATH` 0o10000000,
+///   `ELOOP` 40 and `ENOTDIR` 20 on all of them. mips, sparc, alpha and parisc differ and get `None`, as in
 ///   [`crate::OPEN_FLAGS`].
 pub const NO_LINK_FLAGS: Option<NoLinkFlags> = if cfg!(target_os = "macos") {
     Some(NoLinkFlags::Any {
@@ -57,6 +59,7 @@ pub const NO_LINK_FLAGS: Option<NoLinkFlags> = if cfg!(target_os = "macos") {
     )
 )) {
     Some(NoLinkFlags::Walk {
+        path: 0o10_000_000,
         directory: 0o200_000,
         nofollow: 0o400_000,
         eloop: 40,
@@ -71,6 +74,7 @@ pub const NO_LINK_FLAGS: Option<NoLinkFlags> = if cfg!(target_os = "macos") {
     )
 )) {
     Some(NoLinkFlags::Walk {
+        path: 0o10_000_000,
         directory: 0o40_000,
         nofollow: 0o100_000,
         eloop: 40,
@@ -195,12 +199,15 @@ pub(crate) fn read_with(
         path: path.clone(),
         kind,
     };
-    if !root.is_absolute() || !root.components().all(plain_or_root) {
+    if !root.is_absolute() || !root.components().all(plain_or_root) || has_dot_segment(root) {
         return Err(fail(ReadErrorKind::BadPath(
             "the repository root must be absolute with no . or .. component",
         )));
     }
-    if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+    if rel.as_os_str().is_empty()
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        || has_dot_segment(rel)
+    {
         return Err(fail(ReadErrorKind::BadPath(
             "a repository path must be relative, with only names",
         )));
@@ -222,17 +229,30 @@ pub(crate) fn read_with(
     if links != 1 {
         return Err(fail(ReadErrorKind::HardLinked(links)));
     }
-    let mut bytes = Vec::new();
-    file.take(cap.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| fail(ReadErrorKind::Io(e)))?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
-        return Err(fail(ReadErrorKind::TooLarge(cap)));
-    }
+    let bytes = read_capped(file, cap)
+        .map_err(|e| fail(ReadErrorKind::Io(e)))?
+        .ok_or_else(|| fail(ReadErrorKind::TooLarge(cap)))?;
     Ok(RepoInput {
         rel: rel.to_path_buf(),
         bytes,
     })
+}
+
+/// Reads at most `cap + 1` bytes from `r`: `None` when it holds more than `cap`.
+fn read_capped(r: impl Read, cap: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    r.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= cap).then_some(bytes))
+}
+
+/// Whether a `/`-separated segment of the path's own bytes is `.` or `..`: `Path::components`
+/// drops a `.` after the first component (`a/./b`, a trailing `/.`), so the check reads the
+/// bytes too.
+fn has_dot_segment(path: &Path) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .split(|&b| b == b'/')
+        .any(|seg| seg == b"." || seg == b"..")
 }
 
 fn plain_or_root(c: Component<'_>) -> bool {
@@ -279,6 +299,7 @@ fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, 
             .open(path)
             .map_err(|e| classify(e, &[eloop, enotdir])),
         NoLinkFlags::Walk {
+            path: o_path,
             directory,
             nofollow,
             eloop,
@@ -298,7 +319,7 @@ fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, 
             };
             let mut dir = OpenOptions::new()
                 .read(true)
-                .custom_flags(directory)
+                .custom_flags(o_path | directory)
                 .open("/")
                 .map_err(Open::Io)?;
             if !fds.join(dir.as_raw_fd().to_string()).is_dir() {
@@ -311,7 +332,7 @@ fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, 
                 let at = fds.join(dir.as_raw_fd().to_string()).join(name);
                 dir = OpenOptions::new()
                     .read(true)
-                    .custom_flags(directory | nofollow)
+                    .custom_flags(o_path | directory | nofollow)
                     .open(&at)
                     .map_err(|e| classify(e, &[eloop, enotdir]))?;
                 prefix.push(name);
@@ -334,8 +355,49 @@ fn open_no_links(_: &Path, _: &mut dyn FnMut(&Path)) -> Result<File, Open> {
     ))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A reader of `left` bytes that counts what it hands out. Finite, so a read with no
+    /// bound (the mutant) ends at once and fails the count instead of growing without end.
+    struct Counted {
+        left: u64,
+        given: u64,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf
+                .len()
+                .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+            buf.iter_mut().take(n).for_each(|b| *b = b'x');
+            let n64 = u64::try_from(n).unwrap_or(u64::MAX);
+            self.left = self.left.saturating_sub(n64);
+            self.given = self.given.saturating_add(n64);
+            Ok(n)
+        }
+    }
+
+    /// The read stops at `cap + 1` bytes of a longer input, never reading the rest (the bound, not only the
+    /// final length check); exactly `cap` bytes are kept.
+    #[test]
+    fn the_read_stops_one_byte_past_the_cap() {
+        for cap in [0, 1, 10, 100_000] {
+            let mut src = Counted {
+                left: cap + 4096,
+                given: 0,
+            };
+            assert_eq!(read_capped(&mut src, cap).unwrap(), None, "{cap}");
+            assert_eq!(src.given, cap + 1, "{cap}");
+            let exact = vec![b'y'; usize::try_from(cap).unwrap()];
+            assert_eq!(read_capped(&exact[..], cap).unwrap(), Some(exact.clone()));
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
     use super::*;
     use std::fs;
 

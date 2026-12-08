@@ -43,13 +43,16 @@ of the checkout that a development tool parses (today the corpus manifests of `j
 fetch` and `cargo xtask nightly`; docs/adr/0044-a-tool-opens-its-repository-inputs-without-following-links.md).
 1. **Paths.** `root` must be absolute with only `/` and plain names (no `.` or `..`, which a
    link could move; callers take it lexically from their crate path), and `rel` relative with
-   only plain names, at least one. Anything else is `BadPath`, before any open.
+   only plain names, at least one. Anything else is `BadPath`, before any open: the check
+   reads both `Path::components` and the path's own bytes split at `/`, since `components`
+   drops a `.` after the first component (`a/./b`, a trailing `/.`).
 2. **The open refuses every link on the path,** the root and the directories above it
    included, in one step, with nothing checked by name first:
    - macOS: one `open(2)` of `root/rel` with `O_NOFOLLOW_ANY | O_NONBLOCK`; `ELOOP` (a link
      at any component) or `ENOTDIR` (a component that is not a directory) is `Link`.
-   - Linux: a walk from `/`. `/` is opened with `O_DIRECTORY`; each directory component is
-     opened with `O_DIRECTORY | O_NOFOLLOW` through `/proc/self/fd/<fd of the directory opened
+   - Linux: a walk from `/`. `/` is opened with `O_PATH | O_DIRECTORY`; each directory component
+     is opened with `O_PATH | O_DIRECTORY | O_NOFOLLOW` (search permission is enough, as for a
+     plain open) through `/proc/self/fd/<fd of the directory opened
      before it>/<name>`, and the last component with `O_NOFOLLOW | OPEN_FLAGS` the same way,
      so every lookup is relative to a directory already open, never to a name. `ENOTDIR` (how
      Linux reports a link opened with `O_DIRECTORY | O_NOFOLLOW`, or a file where a directory
@@ -58,14 +61,14 @@ fetch` and `cargo xtask nightly`; docs/adr/0044-a-tool-opens-its-repository-inpu
      through the opened directory.
    - The values, `NO_LINK_FLAGS`: macOS `O_NOFOLLOW_ANY` 0x20000000, `ELOOP` 62, `ENOTDIR`
      20; Linux x86, x86_64, riscv64 and s390x `O_DIRECTORY` 0o200000 and `O_NOFOLLOW`
-     0o400000; arm, aarch64 and powerpc64 0o40000 and 0o100000; `ELOOP` 40 and `ENOTDIR` 20 on
-     all of them. Elsewhere (no values, a non-unix target, or `/proc/self/fd` absent) the read
+     0o400000; arm, aarch64 and powerpc64 0o40000 and 0o100000; `O_PATH` 0o10000000, `ELOOP` 40 and
+     `ENOTDIR` 20 on all of them. Elsewhere (no values, a non-unix target, or `/proc/self/fd` absent) the read
      is `Unsupported`.
 3. **The handle is checked:** not a regular file (a directory, a FIFO, a device) is
    `NotRegular`; a link count other than 1 (a hard link, a second name no git checkout makes)
    is `HardLinked(n)`.
-4. **The read is capped:** at most `cap + 1` bytes are read, and more than `cap` is
-   `TooLarge(cap)`.
+4. **The read is capped:** at most `cap + 1` bytes are read (`take`), and more than `cap`
+   is `TooLarge(cap)`.
 5. **The result:** `RepoInput` holds the bytes and `rel`. Its fields are private and
    `read_repo_input` is its only constructor (no `Default`, `From` or `Clone`), so a function
    that takes a `RepoInput` (`jpdf_corpus::manifest::load`) parses only bytes read this way.
@@ -132,11 +135,20 @@ bytes into one buffer; the walk holds at most two directory handles at a time.
   Linux (run in a `rust:1.100.0` aarch64 container), the walk replaced by one open of the
   joined path (those two and the swap test), each prefix opened by name with `O_NOFOLLOW`
   (the swap test), every lookup made relative to the handle of `/` (the swap test); a
-  public constructor of `RepoInput` (`repo_input_has_one_constructor`). Dropping the `nlink`
+  public constructor of `RepoInput` (`repo_input_has_one_constructor`); `O_PATH` dropped from the
+  directory opens (`a_search_only_directory_is_passed`, run as uid 1000 in the container); the
+  `take` dropped from the capped read (`the_read_stops_one_byte_past_the_cap`). Dropping the `nlink`
   check fails `a_hard_link_is_refused` by its expected kind. Still passing: wrong flag values
   for a listed architecture CI doesn't run (only macOS aarch64, Linux x86_64 and aarch64 are
   pinned by `no_link_flags_are_known_on_ci_targets`), and a write moved by a link (ADR 0044
   clause 5: this crate reads only).
+- Not defended (repository inputs): a second name removed between the open and the handle
+  check. A process that writes the checkout during the run can make the input a hard link to
+  another file, let the open take it, then remove the input's own name, so the handle shows one
+  link. That process could as well copy or move the other file's bytes to the input's name,
+  which no check at open time can tell from a real input; git commits no hard link, so no
+  committed input reaches this path. It is the same concurrent writer as ADR 0044 clause 5's
+  residual.
 - What the tests can't see (repository inputs): a link swapped in between the macOS open's
   own component lookups is the kernel's to refuse (one `open(2)`); the swap test stages the
   Linux race at each directory deterministically through a test-only hook in the walk.
@@ -147,7 +159,9 @@ None.
 ## Platforms
 macOS and Linux as above; other unix targets and Windows open with plain flags.
 `read_repo_input` works on macOS and on the listed Linux architectures with `/proc` mounted;
-elsewhere it is `Unsupported` (no development tool runs there today).
+elsewhere it is `Unsupported` (no development tool runs there today). A directory on the path
+that grants search but not read permission (a `0711` home directory of another user) is passed,
+as by a plain open: the Linux walk opens directories with `O_PATH`.
 
 ## Performance
 One flag on an open; nothing measurable.
@@ -174,10 +188,18 @@ One flag on an open; nothing measurable.
   stand-in's bytes); `a_tree_under_a_linked_directory_is_refused` (refused with the real path
   named; read under that path); `a_hard_link_is_refused` (`HardLinked(2)`, then read once the
   second name is gone); `a_directory_or_a_fifo_is_refused` (`NotRegular`, the FIFO within 30 s);
-  `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a leading `.`,
+  `a_search_only_directory_is_passed` (a mode 0311 directory on the path: read, and a link below
+  it still refused; as root the mode is ignored, so CI's unprivileged runner and a non-root
+  container run are what show it); `unsupported_targets_refuse` (where `NO_LINK_FLAGS` or
+  `OPEN_FLAGS` is `None`, a read is `Unsupported`; the other tests return early there, and
+  the file is unix only); `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a `.` first, inner or
+  last in the root or the path,
   an absolute or empty path); `repo_input_has_one_constructor` (an over-read of `src/repo.rs`:
-  one struct literal, no trait impl, no derive but `Debug`, private fields, no method that
-  builds one).
+  one struct literal, one impl block naming the type however spelled, no trait impl, no derive
+  but `Debug`, private fields, no method that builds one).
+- `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
+  `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
+  refused; exactly `cap` bytes are kept.
 - `tools/fsio/src/repo.rs` `a_directory_swapped_after_its_open_is_not_followed` (Linux only):
   for the root, `tools`, `tools/corpus` and `tools/corpus/manifests` in turn, the directory is
   renamed away and replaced by a link to a stand-in tree with other bytes right after the walk
