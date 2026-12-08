@@ -267,18 +267,178 @@ pub fn fuzz_status(error: bool, any_failed: bool) -> &'static str {
 /// [`fuzz::run_report`] (in `run`; a fake in the tests).
 pub type Pass<'a> = &'a mut dyn FnMut(u32) -> Result<fuzz::Report, String>;
 
-/// The real [`Pass`]: on CI the missing tools are installed first, as `cargo xtask fuzz` does.
-pub fn real_pass(root: &Path, seconds: u32) -> Result<fuzz::Report, String> {
+/// The real [`Pass`]: on CI the missing tools are installed first, as `cargo xtask fuzz` does;
+/// after the pass, each started target's corpus is replayed (spec item 13, [`replay`]).
+pub fn real_pass(root: &Path, seconds: u32, mem: bool) -> Result<fuzz::Report, String> {
     if std::env::var_os("CI").is_some() {
         fuzz::install_missing_tools(root)?;
     }
-    fuzz::run_report(
+    let report = fuzz::run_report(
         root,
         &fuzz::Options {
             seconds,
             target: None,
         },
-    )
+    )?;
+    let replayed = replay(root, &report.started, mem);
+    Ok(merge_replay(report, replayed))
+}
+
+/// Where the replay's build goes, beside the fuzz pass's AddressSanitizer build in `fuzz/target/`,
+/// so neither rebuilds over the other.
+const REPLAY_DIR: &str = "target/fuzz-replay";
+
+/// The arguments after `cargo` that build the targets for the replay (spec item 13): no
+/// sanitizer, since AddressSanitizer reserves terabytes of shadow address space at start and
+/// can't run under `ulimit -v` (ADR 0017 §4); debug assertions on, as in the fuzz pass.
+pub fn replay_build_args(target_dir: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![fuzz::plus_nightly().into()];
+    args.extend(
+        [
+            "fuzz",
+            "build",
+            "--sanitizer",
+            "none",
+            "--debug-assertions",
+            "--target-dir",
+        ]
+        .map(OsString::from),
+    );
+    args.push(target_dir.into());
+    args
+}
+
+/// The host triple from `rustc -vV`'s output (its `host: ` line), the directory cargo-fuzz
+/// builds into under the target directory.
+pub fn host_triple(version: &str) -> Option<&str> {
+    version
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// libFuzzer's arguments for one target's replay: every file of `fuzz/corpus/<target>/` run
+/// once (`-runs=0`) under the fuzz pass's limits, a failing input saved to
+/// `fuzz/artifacts/<target>/`, where the fuzz step copies new artifacts from.
+pub fn replay_args(root: &Path, target: &str) -> Vec<OsString> {
+    let fuzz_dir = root.join("fuzz");
+    let mut prefix = fuzz_dir.join("artifacts").join(target).into_os_string();
+    prefix.push("/");
+    let mut artifact = OsString::from("-artifact_prefix=");
+    artifact.push(prefix);
+    vec![
+        "-runs=0".into(),
+        format!("-rss_limit_mb={}", fuzz::RSS_LIMIT_MB).into(),
+        format!("-timeout={}", fuzz::INPUT_TIMEOUT_SECONDS).into(),
+        artifact,
+        fuzz_dir.join("corpus").join(target).into(),
+    ]
+}
+
+/// One target's replay command: `bin args`, through the nightly's memory wrapper when `mem`
+/// (spec item 6), so the process runs under the judge's address-space limit.
+pub fn replay_command(bin: &Path, args: Vec<OsString>, mem: bool) -> std::process::Command {
+    let mut cmd = if mem {
+        let mut c = std::process::Command::new("/bin/sh");
+        c.arg("-c").arg(super::MEM_WRAPPER).arg(bin);
+        c
+    } else {
+        std::process::Command::new(bin)
+    };
+    cmd.args(args).stdin(std::process::Stdio::null());
+    cmd
+}
+
+/// Replays each target's corpus with the binaries in `bins` (one per target, named after it),
+/// all targets at once at most `jobs` at a time ([`fuzz::run_all`]), logs in `log_dir`.
+/// Returns the targets whose replay failed (exit status not 0: an abort, a hang, the RSS
+/// limit), or the error that stopped it with the failures before it. A missing binary is an
+/// error before any run: through the wrapper, `exec` would fail as a failed target.
+pub fn replay_with(
+    root: &Path,
+    targets: &[String],
+    bins: &Path,
+    mem: bool,
+    log_dir: &Path,
+) -> Result<Vec<String>, (String, Vec<String>)> {
+    if let Some(t) = targets.iter().find(|t| !bins.join(t).is_file()) {
+        let bin = bins.join(t);
+        return Err((format!("no replay binary {}", bin.display()), Vec::new()));
+    }
+    let runs = targets
+        .iter()
+        .map(|t| {
+            let cmd = replay_command(&bins.join(t), replay_args(root, t), mem);
+            (t.clone(), cmd)
+        })
+        .collect();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let jobs = fuzz::jobs(cores, targets.len());
+    eprintln!(
+        "xtask: nightly: fuzz: replaying {} corpora without a sanitizer{}",
+        targets.len(),
+        if mem { " under ulimit -v" } else { "" }
+    );
+    fuzz::run_all(runs, jobs, log_dir, &mut std::io::stderr(), &mut Vec::new())
+}
+
+/// The replay (spec item 13): builds the targets without a sanitizer into [`REPLAY_DIR`], then
+/// [`replay_with`] their binaries; nothing to replay builds nothing.
+pub fn replay(
+    root: &Path,
+    targets: &[String],
+    mem: bool,
+) -> Result<Vec<String>, (String, Vec<String>)> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let none = |e: String| (e, Vec::new());
+    let dir = root.join(REPLAY_DIR);
+    let built = std::process::Command::new("cargo")
+        .args(replay_build_args(&dir))
+        .current_dir(root)
+        .status()
+        .map_err(|e| none(format!("cannot run cargo fuzz: {e}")))?;
+    if !built.success() {
+        return Err(none(
+            "fuzz targets do not build without a sanitizer (a build failure, not a crash)".into(),
+        ));
+    }
+    let version = std::process::Command::new("rustc")
+        .args([fuzz::plus_nightly().as_str(), "-vV"])
+        .output()
+        .map_err(|e| none(format!("cannot run rustc: {e}")))?;
+    let text = String::from_utf8_lossy(&version.stdout);
+    let host = host_triple(&text)
+        .filter(|_| version.status.success())
+        .ok_or_else(|| none("no host triple in `rustc -vV`".into()))?;
+    let bins = dir.join(host).join("release");
+    let log_dir = root.join("target").join("fuzz-logs").join("replay");
+    replay_with(root, targets, &bins, mem, &log_dir)
+}
+
+/// The fuzz pass's report with the replay's outcome (spec item 13): a target whose replay
+/// failed is a failed target, in the report's target order; a replay error is the report's
+/// error unless it has one.
+pub fn merge_replay(
+    mut report: fuzz::Report,
+    replayed: Result<Vec<String>, (String, Vec<String>)>,
+) -> fuzz::Report {
+    let (failed, error) = match replayed {
+        Ok(f) => (f, None),
+        Err((e, f)) => (f, Some(e)),
+    };
+    report.failed = report
+        .targets
+        .iter()
+        .filter(|t| report.failed.contains(t) || failed.contains(t))
+        .cloned()
+        .collect();
+    if let Some(e) = error {
+        report.error.get_or_insert(format!("replay: {e}"));
+    }
+    report
 }
 
 /// Runs every fuzz target for `seconds` each and copies what they found (spec item 13).

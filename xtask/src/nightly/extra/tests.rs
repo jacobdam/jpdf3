@@ -618,3 +618,204 @@ fn a_stale_summary_that_cannot_be_removed_is_a_tool_failure() {
         Step::Failed(e) if e.starts_with("cannot remove ")
     ));
 }
+
+#[test]
+fn the_replay_build_has_no_sanitizer_and_its_own_target_dir() {
+    let args = replay_build_args(Path::new("/r/target/fuzz-replay"));
+    let want = format!(
+        "+{} fuzz build --sanitizer none --debug-assertions --target-dir /r/target/fuzz-replay",
+        fuzz::NIGHTLY
+    );
+    let got: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(got.join(" "), want);
+}
+
+#[test]
+fn the_host_triple_is_read_from_its_own_line_only() {
+    let vv =
+        "rustc 1.102.0-nightly\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.102.0\n";
+    assert_eq!(host_triple(vv), Some("x86_64-unknown-linux-gnu"));
+    assert_eq!(
+        host_triple("host: aarch64-apple-darwin\r\n"),
+        Some("aarch64-apple-darwin")
+    );
+    for miss in [
+        "",
+        "rustc 1.102.0\n",
+        "host:\n",
+        "host: \n",
+        "hosts: x\n",
+        " host: x\n",
+        "Host: x\n",
+    ] {
+        assert_eq!(host_triple(miss), None, "{miss:?}");
+    }
+}
+
+#[test]
+fn the_replay_runs_the_corpus_once_with_the_fuzz_limits() {
+    let got: Vec<String> = replay_args(Path::new("/r"), "engine_open")
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "-runs=0",
+            "-rss_limit_mb=2048",
+            "-timeout=10",
+            "-artifact_prefix=/r/fuzz/artifacts/engine_open/",
+            "/r/fuzz/corpus/engine_open",
+        ]
+    );
+}
+
+#[test]
+fn the_replay_goes_through_the_memory_wrapper_only_when_it_applies() {
+    let args = || vec![OsString::from("-runs=0"), OsString::from("c d")];
+    let strings = |c: &std::process::Command| {
+        let mut v = vec![c.get_program().to_string_lossy().into_owned()];
+        v.extend(c.get_args().map(|a| a.to_string_lossy().into_owned()));
+        v
+    };
+    let bin = Path::new("/b/engine_open");
+    assert_eq!(
+        strings(&replay_command(bin, args(), true)),
+        [
+            "/bin/sh",
+            "-c",
+            super::super::MEM_WRAPPER,
+            "/b/engine_open",
+            "-runs=0",
+            "c d"
+        ]
+    );
+    assert_eq!(
+        strings(&replay_command(bin, args(), false)),
+        ["/b/engine_open", "-runs=0", "c d"]
+    );
+}
+
+#[cfg(unix)]
+fn fake_bin(dir: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Each target's binary gets its own replay arguments; an abort and a non-zero exit fail their
+/// targets, in target order; through the wrapper (where `ulimit -v` works, always on Linux) the
+/// binary runs under the judge's limit.
+#[cfg(unix)]
+#[test]
+fn the_replay_fails_the_targets_whose_binary_aborts_or_exits_non_zero() {
+    let mem = super::super::memory_limit_applies();
+    if cfg!(target_os = "linux") {
+        assert!(mem, "ulimit -v must work on Linux");
+    }
+    let d = scratch("replay");
+    let bins = d.join("bins");
+    let seen = d.join("seen");
+    std::fs::create_dir_all(&bins).unwrap();
+    std::fs::create_dir_all(&seen).unwrap();
+    let a = seen.join("a");
+    let a_mem = seen.join("a.mem");
+    fake_bin(
+        &bins,
+        "a",
+        &format!(
+            "printf '%s|' \"$@\" > '{}'; ulimit -v > '{}'",
+            a.display(),
+            a_mem.display()
+        ),
+    );
+    fake_bin(&bins, "b", "kill -ABRT $$");
+    fake_bin(&bins, "c", "exit 1");
+    let targets: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
+    let mut modes = vec![false];
+    if mem {
+        modes.push(true);
+    }
+    for m in modes {
+        let logs = d.join(format!("logs-{m}"));
+        let r = replay_with(&d, &targets, &bins, m, &logs);
+        assert_eq!(r, Ok(vec!["b".to_owned(), "c".to_owned()]), "mem {m}");
+        let want: Vec<String> = replay_args(&d, "a")
+            .iter()
+            .map(|x| format!("{}|", x.to_string_lossy()))
+            .collect();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), want.concat());
+        if m {
+            assert_eq!(
+                std::fs::read_to_string(&a_mem).unwrap(),
+                format!("{}\n", super::super::MEM_KIB)
+            );
+        }
+        for t in &targets {
+            assert!(logs.join(format!("{t}.log")).is_file(), "{t} log, mem {m}");
+        }
+        std::fs::remove_file(&a).unwrap();
+    }
+    // A missing binary stops the replay before any run, as an error, not a failed target.
+    let with_missing: Vec<String> = ["a", "z"].map(str::to_owned).to_vec();
+    let r = replay_with(&d, &with_missing, &bins, mem, &d.join("logs-missing"));
+    assert_eq!(
+        r,
+        Err((
+            format!("no replay binary {}", bins.join("z").display()),
+            Vec::new()
+        ))
+    );
+    assert!(!a.exists());
+    // Nothing started: nothing to replay, nothing built (a build here, with no fuzz/, fails).
+    assert_eq!(replay(&d, &[], mem), Ok(Vec::new()));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_failed_replay_fails_its_target_and_a_replay_error_is_a_tool_failure() {
+    let report = |failed: &[&str], error: Option<&str>| fuzz::Report {
+        targets: ["a", "b", "c"].map(str::to_owned).to_vec(),
+        started: ["a", "b", "c"].map(str::to_owned).to_vec(),
+        failed: failed.iter().map(|s| (*s).to_owned()).collect(),
+        error: error.map(str::to_owned),
+    };
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    type Replayed = Result<Vec<String>, (String, Vec<String>)>;
+    let cases: [(&[&str], Option<&str>, Replayed, &[&str], Option<&str>); 6] = [
+        (&[], None, Ok(Vec::new()), &[], None),
+        (&["c"], None, Ok(names(&["a"])), &["a", "c"], None),
+        (&["c"], None, Ok(names(&["c"])), &["c"], None),
+        (
+            &["c"],
+            None,
+            Err(("x".into(), names(&["b"]))),
+            &["b", "c"],
+            Some("replay: x"),
+        ),
+        (
+            &[],
+            None,
+            Err(("x".into(), Vec::new())),
+            &[],
+            Some("replay: x"),
+        ),
+        (
+            &["a"],
+            Some("cannot run c"),
+            Err(("x".into(), Vec::new())),
+            &["a"],
+            Some("cannot run c"),
+        ),
+    ];
+    for (failed, error, replayed, want_failed, want_error) in cases {
+        let r = merge_replay(report(failed, error), replayed);
+        assert_eq!(r.failed, names(want_failed), "{failed:?} {error:?}");
+        assert_eq!(r.error.as_deref(), want_error, "{failed:?} {error:?}");
+        assert_eq!(r.started, names(&["a", "b", "c"]));
+    }
+}

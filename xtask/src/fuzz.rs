@@ -12,9 +12,9 @@ pub const SHORT_SECONDS: u32 = 30;
 pub const NIGHTLY_SECONDS: u32 = 300;
 
 /// The judge's address-space budget (CONTRACT §3 runs with `-rss_limit_mb=2048`).
-const RSS_LIMIT_MB: u32 = 2048;
+pub(crate) const RSS_LIMIT_MB: u32 = 2048;
 /// One input taking longer than this is a hang, which counts as a crash.
-const INPUT_TIMEOUT_SECONDS: u32 = 10;
+pub(crate) const INPUT_TIMEOUT_SECONDS: u32 = 10;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Options {
@@ -90,7 +90,7 @@ pub fn write_seeds(fuzz_dir: &Path, target: &str) -> Result<usize, String> {
 /// Bump it in an audit, like `rust-toolchain.toml`.
 pub const NIGHTLY: &str = "nightly-2026-11-20";
 
-fn plus_nightly() -> String {
+pub(crate) fn plus_nightly() -> String {
     format!("+{NIGHTLY}")
 }
 
@@ -787,6 +787,47 @@ mod tests {
         assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
         assert_eq!(seeds_for("backend_crypto"), jpdf_testgen::crypto_seeds());
         assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
+    }
+
+    /// Every target installs `CappedAlloc` at `FUZZ_CAP` as its global allocator and, in its
+    /// one `fuzz_target!`'s `init`, as `jpdf-mem`'s gauge (ADR 0017 §1, §4; specs/tooling/fuzz.md
+    /// item 2). The text is the check: the targets build only on nightly, outside the workspace.
+    #[test]
+    fn every_target_installs_the_capped_allocator() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let manifest = std::fs::read_to_string(root.join("fuzz/Cargo.toml")).unwrap();
+        let paths: Vec<&str> = manifest
+            .lines()
+            .filter_map(|l| l.strip_prefix("path = \""))
+            .filter_map(|l| l.strip_suffix('"'))
+            .filter(|p| p.starts_with("fuzz_targets/"))
+            .collect();
+        assert_eq!(paths.len(), 5, "{paths:?}");
+        let alloc = [
+            "#[global_allocator]",
+            "static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);",
+        ];
+        for p in paths {
+            let text = std::fs::read_to_string(root.join("fuzz").join(p)).unwrap();
+            let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+            assert_eq!(
+                lines.windows(2).filter(|w| *w == alloc).count(),
+                1,
+                "{p}: the allocator at FUZZ_CAP"
+            );
+            assert_eq!(text.matches("#[global_allocator]").count(), 1, "{p}");
+            let targets: Vec<&&str> = lines
+                .iter()
+                .filter(|l| l.starts_with("fuzz_target!("))
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    &"fuzz_target!(init: jpdf_mem::install(&ALLOC).expect(\"the only install\"), |data: &[u8]| {"
+                ],
+                "{p}: the gauge in init"
+            );
+        }
     }
 
     #[test]

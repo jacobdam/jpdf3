@@ -22,7 +22,13 @@ fn cap(n: usize) -> DecodeLimits {
 
 const OVER: Result<Vec<u8>, BackendError> = Err(BackendError::LimitExceeded("output"));
 
-fuzz_target!(|data: &[u8]| {
+/// The global allocator at the fuzz cap, 1024 MiB (ADR 0017 §1): an allocation past it is
+/// refused, which aborts, a crash libFuzzer saves. `init` makes it `jpdf-mem`'s gauge, as
+/// jpdf-cli does, so the engine's own charges refuse at the soft cap first.
+#[global_allocator]
+static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);
+
+fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
     let case = jpdf_testgen::crypto_from_fuzz_bytes(data);
     let payload = case.payload.as_slice();
     let (head, tail) = payload.split_at(case.split.min(payload.len()));

@@ -12,8 +12,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+jpdf-alloc = { path = "../crates/jpdf-alloc" }
 jpdf-backends = { path = "../crates/jpdf-backends" }
 jpdf-engine = { path = "../crates/jpdf-engine" }
+jpdf-mem = { path = "../crates/jpdf-mem" }
 jpdf-syntax = { path = "../crates/jpdf-syntax" }
 jpdf-testgen = { path = "../tools/jpdf-testgen" }
 jpdf-traits = { path = "../crates/jpdf-traits" }
