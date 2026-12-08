@@ -78,8 +78,8 @@ None (no UI).
 Same everywhere (core crate).
 
 ## Performance
-A few more words per token (the token's start returned with it, a hex string's byte offset)
-and one `Resume` per failure; not measured, as no loop or allocation changes.
+One more word per token (its start, returned with it), one per byte of a hex string (the
+byte's offset, a local) and one `Resume` per failure; not measured, as no loop or allocation changes.
 
 ## Tests
 `crates/jpdf-syntax/src/resume_tests.rs`:
