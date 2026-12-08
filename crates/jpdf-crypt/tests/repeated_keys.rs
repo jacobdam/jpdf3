@@ -381,6 +381,13 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
         }
     }
     assert_eq!(checked, 18 * 8 * 3 * 3);
+    // Where an engine reads `a` and `b` alike, a null can still show its choice: with a
+    // password mutool shows `cf.StdCF`'s `a` and `b` alike (`103`) but fails `n`, and so `an`.
+    for pw in ["user", "owner"] {
+        for (shape, want) in [("a", "103"), ("b", "103"), ("n", "x"), ("an", "x")] {
+            assert_eq!(at("cf.StdCF", shape, pw)[1], want, "mutool {shape} {pw}");
+        }
+    }
     // Revision 2 compares all 32 bytes of `/U`: with either password every engine opens `a` and
     // refuses `b` (its last 16 bytes changed), so `ab` is refused and `ba` opened.
     for pw in ["user", "owner"] {
