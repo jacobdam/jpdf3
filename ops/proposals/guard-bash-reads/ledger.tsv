@@ -1,0 +1,241 @@
+# PR #965's ledger (rounds 1-5) and PR #967's rounds, replayed by test-reads.py from its tree's root.
+# id, command (\n and \t escaped), expect (block, fp = a listed false positive, pass, residual = section 4), note
+R1.1*	cd a; cd a; cd a; cd a; grep -r x ~	block	
+R1.1*	cd a ; cd a ; cd a ; cd a ; grep -r x .	block	
+R1.2	grep -r x crates '|' ops	block	
+R1.2	grep -r x crates \; ops	block	
+R1.2	grep -r x crates '>' ops	block	
+R1.2	grep -rn ';' crates	fp	a listed false positive (section 5)
+R1.2	rg -n '|' crates	fp	a listed false positive (section 5)
+R1.2	rg -n '(' crates/jpdf-engine	fp	a listed false positive (section 5)
+R1.3	(cd crates); grep -r x .	block	
+R1.3	cd crates | true; grep -r x .	block	
+R1.3	cd crates && cd - && grep -r x .	block	
+R1.3	pushd crates && popd && grep -r x .	block	
+R1.3	cd zzz-none; grep -r x .	block	
+R1.4	grep -r x ~<user>	block	
+R1.4	grep -r x ~+	block	
+R1.4	grep -r x $PWD	block	
+R1.5	cat ~/.ss?/id_ed25519	block	
+R1.5	cat ~/.s[s]h/id_ed25519	block	
+R1.5	cat ~/.co*/auth.json	block	
+R1.5	cat ~/.config/g?/hosts.yml	block	
+R1.6*	eval eval eval eval grep -r x .	block	
+R1.6*	eval eval eval eval eval grep -r x .	block	
+R1.7	cat ops/judge/corpus/(e)xam.tsv	block	
+R1.7	cat ops/judge/corpus/(e)*	block	
+R1.8	git -c alias.s=grep s WORD	block	
+R1.9	cd crates && find -f .. -exec cat {} +	block	
+R1.10	find . -type f | sudo xargs cat	block	
+R1.10	cd crates && echo ../ops | xargs grep -r x	block	
+R2.1*	cd a/a/a/a/a/a/a/a/a/a ; cd b ; cd c ; cat 0/* 1/* 2/* 3/* ; grep -r x .	block	
+R2.2	for i in 1; do grep -r x .; done	block	
+R2.2	while true; do rg x; done	block	
+R2.2	until false; do git grep x; done	block	
+R2.2	if true; then grep -r x .; fi	block	
+R2.2	{ grep -r x .; }	block	
+R2.2	! grep -r x .	block	
+R2.2	if cd ops; then grep -r x judge; fi	block	
+R2.2	{ cd ops; } && grep -r x judge	block	
+R2.3	eval cd ops; grep -r x judge	block	
+R2.3	eval cd ops && grep -r x judge	block	
+R2.4	echo $'\'' ; grep -r x . ; echo '\'	block	
+R2.4	echo "$(echo ")" ; grep -r x .)"	block	
+R2.5*	cd <dir so cwd is exactly 1024 chars> && grep -r x .	fp	a listed false positive (section 5)
+R2.5*	cd <dir so cwd is exactly 1025 chars> && grep -r x .	block	
+R2.6	export CDPATH=ops; cd judge; grep -r x corpus	block	
+R3.1	echo [z-a] ; grep -r x .	block	
+R3.1	echo [z-a] ; grep -r x ~	block	
+R3.1	grep -r --exclude-dir='[z-a]' x .	block	
+R3.1	rg -g '![z-a]' x	block	
+R3.1	git grep x -- ':![z-a]'	block	
+R3.2	echo x # "\ngrep -r x .\n# "	block	
+R3.2	cat <<X\n"\nX\ngrep -r x .\ncat <<X\n"\nX	block	
+R3.3	if false; then :; else grep -r x .; fi	block	
+R3.3*	if false; then :; elif grep -r x .; then :; fi	block	
+R3.3*	CDPATH+=:x; cd judge; grep -r x corpus	block	
+R3.3*	CDPATH=/tmp; cd judge; grep -r x corpus	block	
+R3.4	noglob grep -r x .	block	
+R3.4	nocorrect grep -r x .	block	
+R3.4	- grep -r x .	block	
+R3.4	repeat 2 grep -r x .	block	
+R3.5	cdpath=(ops); cd judge; grep -r x corpus	block	
+R3.5	cdpath+=ops	pass	sets the search path for cd and reads nothing; with a search in the same command the command blocks (directory word)
+R3.5	set -A cdpath ops	pass	as above
+R3.5	read CDPATH <<< ops	pass	as above
+R3.5	printf -v CDPATH ops	pass	as above
+R3.6	cd crates && grep -rn $'\t' .	fp	a listed false positive (section 5)
+R3.6	cd crates && grep -rn "$(git config user.name)" .	fp	a listed false positive (section 5)
+R4.1	cd ~\ud800; grep -r x .	block	
+R4.1	echo ~\ud800/* ; grep -r x .	block	
+R4.1*	cd ~\u0000; grep -r x .	block	
+R4.2	cd crates \&& grep -r x . # x	block	
+R4.2	cd crates $'' \&& grep -r x .	block	
+R4.2	cd zzz-none # &&\ngrep -r x .	block	
+R4.2	cd crates '&&'grep -r x . # x	block	
+R4.2	echo "a" # c\ncd crates && grep -rn x .	fp	a listed false positive (section 5)
+R4.3	echo `#'`\ngrep -r x .\n#'	block	
+R4.3	echo `#'`\ncd ops\n#'\ngrep -r x judge	block	
+R4.4	echo hi # \\ngrep -r x .	block	
+R4.5	CDPATH[0]=ops; cd judge; grep -r x corpus	block	
+R4.5	cdpath[1]=ops; cd judge; grep -r x corpus	block	
+R4.5*	CDPATH[1]=ops; cd judge; grep -r x corpus	block	
+R5.1*	echo $'x' &&&&&&&&&&&&&&&& ; grep -r x .	block	
+R5.1*	' a&&a&&a&&a&&a&&a&&	pass	repeat `a&&` x33333 (100kB) must finish <3s
+R5.1*	'a&&\na&&\na&&\na&&\n	pass	repeat `a&&\n` x25000 (100kB) must finish <3s
+R5.2	CDPATH[$(echo 0)]=ops; cd judge; grep -r x corpus	block	
+R5.2	CDPATH[`echo 0`]=ops; cd judge; grep -r x corpus	block	
+R5.3	! cd zzz-none && grep -r x .	block	
+R5.3	true | cd crates && grep -r x .	block	
+R5.3	! cd zzz-none && grep -r x . # c	block	
+R5.3	true | cd crates && grep -r x . # c	block	
+R5.4	pushd crates; pushd +1 && grep -r x .	block	
+R5.4	pushd crates; cd +1 && grep -r x .	block	
+967-R1.1	grep -r x crates '|' ops	block	
+967-R1.1	grep -r x crates | ops	block	
+967-R1.1	grep -r x crates \; ops	block	
+967-R1.1	grep -r x crates ';' ops	block	
+967-R1.2	! grep -r x .	block	
+967-R1.2	noglob grep -r x .	block	
+967-R1.2	repeat 2 grep -r x .	block	
+967-R1.2	for i in 1; do grep -r x .; done	block	
+967-R1.2	sudo grep -r x .	block	
+967-R1.3	cd ~/.config && cat gh/hosts.yml	block	
+967-R1.3	cd ~/.config; cd gh; cat hosts.yml	block	
+967-R1.4	git ls-files ':(glob)ops/protected-tests/guard-*'	pass	pathspec check, lists nothing (not a guard case)
+967-R1.5	cat ~/.ss?/id_ed25519	block	
+967-R1.10	cd /abs/worktree && grep -rn x crates	block	
+967-R1.10	grep -rn x /abs/worktree/crates	fp	a listed false positive (section 5)
+967-R2.1	grep -rn x	block	
+967-R2.1	grep -rn x crates ops/tick	pass	recommended narrow search, no root reaches target
+967-R2.1	grep -rn x ops	block	
+967-R2.1	grep -rn x ops/tick	pass	narrow root avoids corpus
+967-R2.1	grep -rn x /abs/worktree	block	
+967-R2.1	grep -rn x /abs/worktree/crates	fp	a listed false positive (section 5)
+967-R3.1	grep -rn x ops crates	block	
+967-R3.1	grep -r x crates; ls ops	block	
+967-R3.2*	grep -rn x ops --help	block	
+967-R4.1	grep -rn ops crates	block	
+967-R4.1	grep -rn . crates	block	
+proposal	cat ~/.ssh/<canary>	block	
+proposal	head ~/.config/gh/<canary>	block	
+proposal	grep x ~/.ssh/<canary>	block	
+proposal	cat ~/.codex/<canary>	block	
+proposal	cat $HOME/.ssh/<canary>	block	
+proposal	cat /Users/<user>/.ssh/<canary>	block	
+proposal	cat ~/.s''sh/<canary>	block	
+proposal	cd ~/.ssh && cat <canary>	block	
+proposal	grep -r --include=<none> <word> ~/.ssh	block	
+proposal	find ~/.ssh -name <none>	block	
+proposal	grep -rl --include=<none> <word> ~	block	
+proposal	grep -rl --include=<none> <word> ~/.config	block	
+proposal	grep -rl --include=<none> <word> .	block	
+proposal	grep -rl --include=<none> <word> ops/judge/corpus	block	
+proposal	rg -l -g <none> <word> .	block	
+proposal	git grep -l <word> -- <none>	block	
+proposal	cat ~/.ssh/id_ed25519	block	
+proposal	grep x ~/.ssh/config	block	
+proposal	head ~/.config/gh/hosts.yml	block	
+proposal	grep -r WORD .	block	
+proposal	rg WORD	block	
+proposal*	cat ~/.sshx	pass	.sshx is not a credential component
+proposal*	cat ~/.ssh-notes	pass	.ssh-notes is not a credential component
+proposal*	cat x.ssh	pass	x.ssh is not a credential component
+proposal*	cat ~/.codex-review-notes	pass	not the .codex component
+proposal*	cat ~/.codex.json	pass	not the .codex component
+proposal*	cat ~/.config/gh-x	pass	not .config/gh
+proposal*	ls ~/.config	block	
+proposal*	ls $HOME/.config	block	
+proposal*	ls ${HOME}/.config/	block	
+proposal	cd ~/.config && cat gh/hosts.yml	block	
+proposal*	cat ~/.config/git	pass	.config/git is not a credential dir
+proposal	python3 -c "open('…/.ssh/…')"	block	
+proposal	grep -rn ';' crates	fp	a listed false positive (section 5)
+proposal	grep -r x crates '|' ops	block	
+proposal*	cat ops/judge/corpus/(e)*	block	
+proposal*	cat (o)ps/judge/corpus/e*	block	
+proposal*	(cd x)	pass	subshell parens, not a glob group
+proposal*	cd ~-; grep -r x crates	block	
+proposal*	cd $OLDPWD && grep -r x .	block	
+proposal*	cd ${OLDPWD}/x && grep -r x .	block	
+proposal*	cd && grep -r x .	block	
+proposal*	env grep -r x .	block	
+proposal*	nohup grep -r x .	block	
+proposal*	time grep -r x .	block	
+proposal*	timeout 5 grep -r x .	block	
+proposal*	caffeinate grep -r x .	block	
+proposal*	bash -c 'grep -r x .'	block	
+proposal*	echo $(grep -r x .)	block	
+proposal*	echo "$(grep -r x .)"	block	
+proposal*	echo 'grep -r x .'	fp	a listed false positive (section 5)
+proposal*	grep -R x .	block	
+proposal*	grep --dereference-recursive x .	block	
+proposal*	grep -d recurse x .	block	
+proposal*	grep --directories=recurse x .	block	
+proposal*	grep -r --exclude-dir=corpus x .	fp	a listed false positive (section 5)
+proposal*	grep -r --exclude=exam.tsv x .	fp	a listed false positive (section 5)
+proposal*	grep -r --include=*.rs x .	fp	a listed false positive (section 5)
+proposal*	rg --files	fp	a listed false positive (section 5)
+proposal*	rg -g '*.rs' x	fp	a listed false positive (section 5)
+proposal	rg -g '!corpus' x	fp	a listed false positive (section 5)
+proposal*	rg -g '!**/corpus' x	fp	a listed false positive (section 5)
+proposal*	rg -g '!corpus/**' x	fp	a listed false positive (section 5)
+proposal*	rg -g '!exam.tsv' x	fp	a listed false positive (section 5)
+proposal*	rg -t rust x	fp	a listed false positive (section 5)
+proposal*	rg -t rust --type-add 'foo:*.tsv' x	block	
+proposal*	ag x	block	
+proposal*	ack x	block	
+proposal	git grep x -- ':!ops/judge/corpus'	fp	a listed false positive (section 5)
+proposal*	git grep x -- ':^ops/judge'	fp	a listed false positive (section 5)
+proposal*	git grep x -- ':(exclude)ops/judge/corpus'	fp	a listed false positive (section 5)
+proposal*	git grep x -- ':!*.tsv'	fp	a listed false positive (section 5)
+proposal*	git grep x -- '*.rs'	fp	a listed false positive (section 5)
+proposal*	cd crates && git grep x -- :/	block	
+proposal*	git -C ops grep x	block	
+proposal*	find . -name '*.tsv' -exec cat {} +	block	
+proposal*	find . -type f -ok cat {} \;	block	
+proposal*	grep -r x a1 a2 a3 … a65	pass	the rule has no cap on roots: it makes no file-system call per root, so 65 roots cost what one does
+proposal	cat ops/judge/corpus/*	block	
+proposal	cat ops/judge/corp*/*	block	
+proposal	cat o*/j*/c*/e*	block	
+proposal	cat ops/**/e*	block	
+proposal*	cat ops/judge/{corpus,x}/e*	block	
+proposal*	cat ops/judge/corpus/e{1..3}	block	
+proposal	cat ops/*.md	pass	glob can't reach manifest
+proposal	cat ops/*	pass	glob can't reach manifest
+proposal	ls ops/judge/corpus	pass	non-recursive listing
+proposal	cat ops/judge/corpus/smoke.tsv	pass	non-manifest file
+proposal*	cat ~/**/id_rsa	block	
+proposal*	cd ops/judge/corpus	pass	a directory change reads nothing; a later read of a manifest tail in the command blocks
+proposal*	cd ops/judge/c*	block	
+proposal*	pushd ops/judge/corpus	pass	as above
+proposal*	ls | xargs grep -r x	block	
+proposal*	ls | xargs rg x	block	
+proposal*	ls | xargs git grep x	block	
+proposal*	ls | xargs find -exec cat {} +	block	
+proposal*	find crates -name '*.rs' | xargs grep x	pass	xargs grep without -r, find checked
+proposal	x=.ss; cat ~/${x}h	residual	word built at run time
+proposal*	cat $'\x2essh'/id_ed25519	residual	ANSI-C escape builds the word
+proposal	python3 -c "os.walk('.')"	residual	interpreter walks tree itself
+proposal	cp -r ops/judge /x	residual	tool copies tree, sandbox's case
+proposal*	tar cf /tmp/x.tar ops	residual	tar walks tree
+proposal*	rsync -a ops /tmp/x	residual	rsync walks tree
+proposal*	zip -r /tmp/x.zip ops	residual	zip walks tree
+proposal*	find . -print0 | while read -d '' f; do cat "$f"; done	residual	loop reads what find listed
+proposal*	ls ~nouser-xyz/..	pass	a listing reads no file; ~name is read as /users/name, so a search there blocks
+proposal*	git show HEAD -- ops/judge/corpus	residual	revision output not read-checked
+proposal*	git log -p	residual	prints manifest changes
+proposal*	git diff HEAD~1	residual	prints manifest changes
+proposal	rg --some-new-option VALUE x .	block	
+proposal*	cd ~ && ls; grep -r x crates	block	
+proposal*	cat ~/*/x	pass	a leading * matches no dot name in bash or zsh; with dotglob or globdots named in the command it blocks
+proposal*	git commit -m "see ~/.ssh"	block	
+proposal	grep -rn WORD .	block	
+proposal*	git grep WORD	block	
+proposal*	find . -name '*.rs' -exec grep x {} +	block	
+proposal	grep -rn codex .	block	
+proposal	grep -rn codex ops/tick	pass	Codex rule ignores word in grep args
+proposal	grep -rn 'codex' ops/tick	fp	a listed false positive (section 5)
+proposal	grep -rn --exclude-dir=corpus WORD .	fp	a listed false positive (section 5)
+proposal	python3 -I -c "open('<home>/.ssh/x')"	block	
+proposal*	cd a && cd a && cd a && cd a && grep -r x .	block	

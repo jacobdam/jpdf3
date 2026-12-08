@@ -1,0 +1,484 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -2,8 +2,9 @@
+ """PreToolUse guard for jpdf agent sessions. PROTECTED (CONSTITUTION rule 12).
+ 
+ First layer only: CI (the judge, incl. owner-signed protected changes) is the real enforcement.
+-Exit 0 = allow, exit 2 = block (reason on stderr). Any crash exits 1, which does NOT block,
+-so a guard bug can never lock a session.
++Exit 0 = allow, exit 2 = block (reason on stderr). A crash while checking a Bash command, or an
++event the guard can't read, blocks (ADR 0038 clause 3: a Bash rule fails closed); any other
++crash exits 1, which does NOT block.
+ 
+ Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
+ because hooks inherit the Claude process environment, not a Bash command's environment.
+@@ -14,6 +15,7 @@
+ import fnmatch
+ import json
+ import os
++import posixpath
+ import re
+ import shlex
+ import shutil
+@@ -669,9 +671,404 @@
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
+         raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
++
++
++# ---------------------------------------------------------------- Bash reads (ADR 0038, P25)
++# The read rules (#960, #987; ops/proposals/guard-bash-reads.md). A Bash command is blocked when a
++# word of it names a credential directory or the sealed manifest, or when it runs a recursive search
++# one of whose roots lies outside every checkout of this repository (so ~, / and the credential
++# directories) or reaches a checkout's corpus. They only over-read (P25 clause 1): the words are the
++# command's text with quotes and backslashes removed, split at whitespace and the shell's
++# separators, wherever they stand; every word after a search tool is a root; no directory, quote or
++# command-structure model earns a pass. What they don't read is the proposal's residual list
++# (section 4), left to isolation (#223).
++READ_MAX = 65536  # characters; a longer command is blocked (clause 3)
++READ_MAX_SEARCHES = 16  # search tools in one command; more is blocked (bounds the option scans)
++READ_MAX_CHECKOUTS = 256  # checkouts `git worktree list` may name; more is blocked
++GREP_TOOLS = ("grep", "egrep", "fgrep", "ggrep", "gegrep", "gfgrep")  # recursive with -r and the like
++RG_TOOLS = ("rg",)
++ALWAYS_TOOLS = ("ag", "ack", "ack-grep")  # always recursive; no option credit
++FIND_TOOLS = ("find", "gfind")  # a read with -exec and the like, or with xargs in the command
++FIND_READS = ("-exec", "-execdir", "-ok", "-okdir")
++DIR_WORDS = ("cd", "chdir", "pushd", "popd", "eval", "source")  # words that change the directory
++DIR_PARTS = ("cdpath", "autocd", "auto_cd", "oldpwd", "~-")  # any word holding one changes it too
++DIR_OPTIONS = ("--chdir", "--directory", "--git-dir", "--work-tree")
++DIR_C_TOOLS = ("git", "env", "genv")  # with one of these in the command, a -C word changes it
++SHELLS = ("bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh")  # with one, a -c word does
++DOT_TARGETS = (".ssh", ".codex")
++MANIFEST = ("ops", "judge", "corpus", "exam.tsv")
++CORPUS = MANIFEST[:3]
++CRED_TAILS = ("hosts.yml", "config.yml", "state.yml", "auth.json")  # a target's tails (clause 2)
++CRED_PREFIXES = ("id_", "known_hosts", "authorized_keys")
++# Short options that take no argument, per tool. Any other letter may take one, so a cluster
++# ending in it reads the next word as its argument: fewer words count as given roots, and a search
++# with no given root also searches its directory. An unknown option can only add a root.
++GREP_NOARG = "abcEFGHhIiJLlMnOoPpqRrSsTUuVvwXxyZz0123456789"
++GREP_LONG_NOARG = (
++    "--recursive", "--dereference-recursive", "--ignore-case", "--no-ignore-case", "--invert-match",
++    "--word-regexp", "--line-regexp", "--count", "--files-with-matches", "--files-without-match",
++    "--only-matching", "--quiet", "--silent", "--no-messages", "--byte-offset", "--line-number",
++    "--with-filename", "--no-filename", "--null", "--null-data", "--text", "--initial-tab",
++    "--line-buffered", "--extended-regexp", "--fixed-strings", "--basic-regexp", "--perl-regexp",
++    "--color", "--colour", "--help", "--version")
++RG_NOARG = "abcFHhIiLlNnoPpqSsUuVvwxz0."
++RG_LONG_NOARG = (
++    "--hidden", "--no-ignore", "--follow", "--ignore-case", "--smart-case", "--case-sensitive",
++    "--fixed-strings", "--line-number", "--no-line-number", "--count", "--files-with-matches",
++    "--files-without-match", "--no-filename", "--with-filename", "--vimgrep", "--json", "--null",
++    "--only-matching", "--pretty", "--multiline", "--unrestricted", "--word-regexp", "--line-regexp",
++    "--invert-match", "--text", "--search-zip", "--no-heading", "--heading", "--no-messages",
++    "--quiet", "--column", "--pcre2", "--no-config", "--no-ignore-vcs", "--trim", "--files",
++    "--help", "--version")
++PATTERN_SHORT = "ef"  # grep and rg: the pattern comes from an option, so every given word is a root
++PATTERN_LONG = ("--regexp", "--file")
++FIND_FLAGS = ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x")  # find's options before its roots
++_READ_TOKEN = re.compile(r"[;&|<>`\n]|[^\s;&|<>`]+")
++_READ_SEP = re.compile(r"[;&|<>`\n]")
++_READ_FRAG = re.compile(r"[(){}\[\],!@+#^=:~]+")
++_READ_RECURSE = re.compile(r"-[A-Za-z0-9]*[rR]")
++_READ_HOME = re.compile(r"\$\{home\}|\$home(?![a-z0-9_])")
++_READ_PWD = re.compile(r"\$\{pwd\}|\$pwd(?![a-z0-9_])|~\+")
++_STARS = re.compile(r"\*+")
++_READ_OLD = re.compile(r"\$\{oldpwd\}|\$oldpwd(?![a-z0-9_])|~-")
++_READ_USER = re.compile(r"(^|[=:])~(?=[a-z_])")
++_READ_TILDE = re.compile(r"(^|[=:])~(?![a-z_])")
++_READ_UNCOUNTED = re.compile(r"[$`'\"\\(){}\[\]*?]")
++
++
++def _glob(pat, name):
++    """One path component against a short literal name: * and ? only (groups were made * before), by
++    a table, so no backtracking and no re.error. A pattern with more literal characters than the name
++    has fails at once, so a long word costs only its length."""
++    if "*" not in pat and "?" not in pat:
++        return pat == name
++    pat = _STARS.sub("*", pat)
++    if len(pat) - pat.count("*") > len(name):
++        return False
++    row = [True] + [False] * len(name)
++    for ch in pat:
++        if ch == "*":
++            new = [row[0]]
++            for j in range(1, len(name) + 1):
++                new.append(new[j - 1] or row[j])
++        else:
++            new = [False]
++            for j in range(1, len(name) + 1):
++                new.append(row[j - 1] and (ch == "?" or ch == name[j - 1]))
++        row = new
++    return row[-1]
++
++
++def _ungroup(w):
++    """The word with each bracket, brace or parenthesis group made one * (ksh's @( +( !( too, by
++    their group; zsh's extended-glob ^ ~ and a # after the first character made *), in one pass:
++    `.ss(h)`, `.{ssh,x}` and `[.]ssh` match `.ssh`; and whether a group holds a dot or a wildcard
++    (then a leading group may match a leading dot). An opener with no closer (`(cd`, `$(ls`) is
++    dropped and what follows it read as it stands; `{}` stays (the shell leaves it)."""
++    stack, closed = [], set()
++    for k, ch in enumerate(w):  # which openers have a closer: one pass with a stack
++        if ch in "([{":
++            stack.append(k)
++        elif ch in ")]}" and stack:
++            closed.add(stack.pop())
++    out, depth, dot = [], 0, False
++    for k, ch in enumerate(w):
++        if depth == 0 and ch in "([{":
++            if k in closed:
++                out.append("{}" if w[k:k + 2] == "{}" else "*")
++                depth = 1
++            continue
++        if depth:
++            if ch in "([{":
++                depth += 1
++            elif ch in ")]}":
++                depth -= 1
++            elif ch in ".*?":
++                dot = True
++            continue
++        if ch not in ")]}":
++            out.append("*" if ch in "^~" or (ch == "#" and out) else ch)
++    return "".join(out), dot
++
++
++def _comps(p):
++    return [c for c in p.split("/") if c not in ("", ".")]
++
++
++def _dot_match(c, target, grouped, dotglob):
++    """A component reaches a dot-named target: a leading * or ? never matches a leading dot in bash or
++    zsh, unless a group made it or dotglob/globdots is on."""
++    if c[:1] in ("*", "?") and not grouped and not dotglob:
++        return False
++    return _glob(c, target)
++
++
++def _names_target(s, grouped, ctx):
++    """The reason a word blocks by itself (it names a credential directory or the manifest), or
++    None. s is the word, lower-cased, home and directory words expanded."""
++    comps = _comps(s)
++    for i, c in enumerate(comps):
++        if any(_dot_match(c, t, grouped, ctx["dotglob"]) for t in DOT_TARGETS):
++            return "reading credentials is not allowed"
++        if _dot_match(c, ".config", grouped, ctx["dotglob"]) and (i + 1 == len(comps) or _glob(comps[i + 1], "gh")):
++            return "reading credentials is not allowed"
++    if not comps:
++        return None
++    if s.startswith("/") or not ctx["moved"]:
++        full = _comps(posixpath.normpath(s if s.startswith("/") else ctx["cwd"] + "/" + s))
++        if len(full) >= 4 and all(_glob(c, t) for c, t in zip(full[-4:], MANIFEST)):
++            return "the exam corpus is sealed (CONSTITUTION 13)"
++        return None
++    # Clause 2: after a directory change a relative word is read as a tail of every target.
++    tail = comps[-4:]
++    if all(_glob(c, t) for c, t in zip(tail, MANIFEST[-len(tail):])):
++        return "the exam corpus is sealed (CONSTITUTION 13)"
++    last = comps[-1]
++    if any(_glob(last, t) for t in CRED_TAILS) or last.startswith(CRED_PREFIXES) or \
++            (len(comps) > 1 and _glob(comps[0], "gh")):
++        return "reading credentials is not allowed (a relative word after a directory change)"
++    return None
++
++
++_CHECKOUTS = {}
++
++
++def _checkouts(cwd):
++    """The checkouts of the repository at cwd (`git worktree list`), lower-cased: one process per
++    command. Outside a repository there are none, so every search root is outside them."""
++    if cwd in _CHECKOUTS:  # one hook process reads one event; the cache serves the self-tests
++        return _CHECKOUTS[cwd]
++    p = subprocess.run(["git", "-C", cwd, "worktree", "list", "--porcelain"], capture_output=True,
++                       text=True, timeout=10)
++    if p.returncode != 0:
++        return []  # not in a repository: there are no checkouts, so every search root is outside
++    out = [_read_path(line[9:].lower()) for line in p.stdout.splitlines() if line.startswith("worktree ")]
++    if len(out) > READ_MAX_CHECKOUTS:
++        raise Block("too many checkouts to check this search against (%d)" % len(out))
++    _CHECKOUTS[cwd] = [_comps(k) for k in out]
++    return _CHECKOUTS[cwd]
++
++
++def _read_path(p):
++    p = posixpath.normpath(p)
++    return p[len(FIRMLINK):] if p.startswith(FIRMLINK + "/") else p
++
++
++def _root_blocks(r, ctx):
++    """The reason the search root r blocks, or None. r is lower-cased and expanded."""
++    if not r.startswith("/"):
++        if ctx["moved"]:
++            return "a search with a relative or missing root after a directory change; name absolute roots"
++        r = ctx["cwd"] + "/" + r
++    comps = _comps(_read_path(r))
++    for i, c in enumerate(comps):  # a recursive glob (** or ***) reads everything below its prefix
++        if len(c) > 1 and c.strip("*") == "":
++            comps = comps[:i]
++            break
++    if ctx["checkouts"] is None:
++        ctx["checkouts"] = _checkouts(ctx["cwd"])
++    inside = False
++    for k in ctx["checkouts"]:
++        full = k + list(CORPUS)
++        n = min(len(comps), len(full))
++        if all(_glob(comps[i], full[i]) for i in range(n)):
++            return "a recursive search that reaches the sealed corpus (CONSTITUTION 13); name roots below the checkout"
++        if len(comps) >= len(k) and comps[:len(k)] == k:
++            inside = True
++    if not inside:
++        return "a recursive search outside this repository's checkouts (credentials, other trees)"
++    return None
++
++
++def _given(words, flat, i, noarg, long_noarg):
++    """True if the words after a grep or rg at index i surely give a root besides the pattern. Read
++    so that it errs to False (then the search also gets its directory as a root): it stops at the
++    first separator or comment; a word holding a quote, backslash, expansion or glob is never
++    counted (it may be empty or several words) and, unless it is an option with its value attached,
++    makes the next plain word uncounted too (it may be an option taking it); every option it doesn't
++    know takes the next word; a file-descriptor number before a redirection isn't counted."""
++    pos, pattern_opt, skip = 0, False, 0
++    for j in range(i + 1, len(words)):
++        w, _, end, sep = words[j]
++        f = flat[j]
++        if sep or w.startswith("#"):
++            break
++        odd = _READ_UNCOUNTED.search(w)
++        if f == "--":
++            for k in range(j + 1, len(words)):
++                if words[k][3]:
++                    break
++                if not _READ_UNCOUNTED.search(words[k][0]):
++                    pos += 1
++            break
++        if f.startswith("--"):
++            name = f.split("=", 1)[0]
++            pattern_opt = pattern_opt or name in PATTERN_LONG
++            if ("=" not in f and name not in long_noarg) or "$" in w:
++                skip += 1
++            continue
++        if f.startswith("-") and len(f) > 1:
++            if re.search(r"[$(){}\[\]*?]", f):  # it may expand to several words
++                skip += 1
++            for k, ch in enumerate(f[1:]):
++                if ch not in noarg:
++                    pattern_opt = pattern_opt or ch in PATTERN_SHORT
++                    if k == len(f) - 2:
++                        skip += 1
++                    break
++            continue
++        if skip:
++            skip -= 1
++            continue
++        if odd:
++            skip += 1
++            continue
++        if w.isdigit() and j + 1 < len(words) and words[j + 1][0] in "<>" and words[j + 1][1] == end:
++            continue
++        pos += 1
++        if pos >= 2:
++            return True
++    return pos >= 2 or (pattern_opt and pos >= 1)
+ 
+ 
++def check_bash_reads(cmd, cwd, post_text):
++    """The read rules (ADR 0038). cmd is the raw command; a single plain tagged gh post is read
++    without its title and body (the inert view), anything else whole."""
++    stripped = strip_inert_text(cmd, post_text)
++    src = stripped if post_text and _SINGLE_GH_POST.fullmatch(stripped) else cmd
++    src = src.replace("\\\n", "")
++    home = _read_path(os.path.normpath(HOME).lower())
++    words = [(m.group(), m.start(), m.end(), bool(_READ_SEP.fullmatch(m.group())))
++             for m in _READ_TOKEN.finditer(src)]
++    flat = [w[0].replace("'", "").replace('"', "").replace("\\", "") for w in words]
++    low = [f.lower() for f in flat]
++    frags = [[x for x in _READ_FRAG.split(f) if x] for f in low]
++    names = set(x.rsplit("/", 1)[-1] for fs in frags for x in fs)
++    moved = any(x in DIR_WORDS for x in names) or any(p in f for f in low for p in DIR_PARTS) \
++        or any(f.startswith(DIR_OPTIONS) for f in flat) \
++        or (any(t in names for t in DIR_C_TOOLS) and any(f.startswith("-C") for f in flat)) \
++        or (any(t in names for t in SHELLS) and any(re.match(r"-[^-]*c", f) for f in flat))
++    cwd_l = _read_path(os.path.normpath(cwd or os.getcwd()).lower())
++    here = "." if moved else cwd_l
++    ctx = {"cwd": cwd_l, "moved": moved, "checkouts": None,
++           "dotglob": any(d in f for f in low for d in ("dotglob", "globdots", "glob_dots"))}
++    forms = []  # per word: (the grouped form, its fragments), expanded
++    for f in low:
++        f = _READ_HOME.sub(home, f)
++        f = _READ_PWD.sub(here, f)
++        f = _READ_OLD.sub(".", f)
++        f = _READ_USER.sub(lambda m: m.group(1) + "/users/", f)
++        f = _READ_TILDE.sub(lambda m: m.group(1) + home, f)
++        g, dot = _ungroup(f)
++        forms.append((g, [x for x in _READ_FRAG.split(f) if x], dot))
++    for g, fs, grouped in forms:
++        for s, gr in [(g, grouped)] + [(x, False) for x in fs]:
++            why = _names_target(s, gr, ctx)
++            if why:
++                raise Block(why)
++    # The searches: each tool word, whether it reads recursively, and whether it gives its roots.
++    rec_last = max([i for i, f in enumerate(flat) if _READ_RECURSE.match(f) or "recurs" in low[i]]
++                   + [i for i, fs in enumerate(frags) for x in fs if _READ_RECURSE.match(x)] + [-1])
++    if any("grep_options" in f for f in low):
++        rec_last = len(words)
++    xargs = "xargs" in names
++    first, first_tool, implicit, count = None, None, False, 0
++    for i, fs in enumerate(frags):
++        for x in fs:
++            tool = x.rsplit("/", 1)[-1]
++            active = given = False
++            if tool == "grep" and _git_before(words, flat, frags, i):
++                active = True
++                after = _until_sep(words, i)
++                given = any(w[0] == "--" and any(not _READ_UNCOUNTED.search(v[0]) for v in after[k + 1:])
++                            for k, w in enumerate(after))
++                if any(f.startswith(":") for f in flat[i + 1:]):
++                    raise Block("git grep with pathspec magic (:/, :(top), :!) is not allowed; name the paths")
++            elif tool in GREP_TOOLS:
++                active = rec_last >= i
++                given = active and _given(words, flat, i, GREP_NOARG, GREP_LONG_NOARG)
++            elif tool in RG_TOOLS:
++                active = True
++                given = _given(words, flat, i, RG_NOARG, RG_LONG_NOARG)
++            elif tool in ALWAYS_TOOLS:
++                active = True
++            elif tool in FIND_TOOLS:
++                active = xargs or any(low[j] in FIND_READS for j in range(i + 1, len(low)))
++                given = active and _find_given(words, flat, i)
++            if not active:
++                continue
++            count += 1
++            if count > READ_MAX_SEARCHES:
++                raise Block("too many searches in one command (over %d)" % READ_MAX_SEARCHES)
++            if first is None:
++                first, first_tool = i, x
++            implicit = implicit or not given
++    roots = []
++    if first is not None:
++        # every word after the first search's tool (the tool word's other parts too), and with
++        # xargs, which reads its roots from its input, every word of the command
++        for j, (g, fs, _) in enumerate(forms):
++            if j > first or (xargs and j < first):
++                roots.append(g)
++                roots.extend(fs)
++            elif j == first:
++                roots.extend(x for x in fs if x != first_tool)
++        if implicit:
++            roots.append(here)
++    for g, fs, _ in forms:  # a recursive glob is a search wherever it stands
++        if "**" in g:
++            roots.append(g.split("**", 1)[0] or here)
++    seen = set()
++    for r in roots:
++        if not r or r.startswith("-") or "$" in r or r.startswith("/dev/") or r in seen:
++            continue
++        seen.add(r)
++        why = _root_blocks(r, ctx)
++        if why:
++            raise Block(why)
++
++
++def _until_sep(words, i):
++    out = []
++    for w in words[i + 1:]:
++        if w[3]:
++            break
++        out.append(w)
++    return out
++
++
++def _git_before(words, flat, frags, i):
++    """A grep word is git's when a git word comes before it with only options (and the word after an
++    option) between them, at most 16 words back: `git -C x -c a=b --no-pager grep`."""
++    for j in range(i - 1, max(i - 17, -1), -1):
++        w = words[j]
++        if w[3]:
++            return False
++        if any(x.rsplit("/", 1)[-1] == "git" for x in frags[j]):
++            return True
++        if not (flat[j].startswith("-") or (j > 0 and flat[j - 1].startswith("-"))):
++            return False
++    return False
++
++
++def _find_given(words, flat, i):
++    """find names its roots first: given when the first word after find and its options (-H, -L,
++    -P, -E, -X, -d, -s, -x; BSD -f names one) is a plain word, not a test, `(` or `!`."""
++    j = i + 1
++    while j < len(words) and not words[j][3]:
++        f = flat[j]
++        if f == "-f":
++            return True
++        if f in FIND_FLAGS:
++            j += 1
++            continue
++        return not (f.startswith(("-", "(", "!")) or _READ_UNCOUNTED.search(words[j][0]))
++    return False
++
++
+ def check_bash(cmd, cwd):
++    if not isinstance(cmd, str) or len(cmd) > READ_MAX:
++        raise Block("command too long (over %d characters) or not text" % READ_MAX)
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+     # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
+@@ -681,6 +1078,7 @@
+         check_text_rules(view, cmd)
+     post_text = check_gh_posts(cmd)
+     inert_c = inert_view(cmd, post_text)
++    check_bash_reads(cmd, cwd, post_text)
+     # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
+     # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
+     # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
+@@ -904,13 +1302,22 @@
+         sys.exit(0)
+     try:
+         event = json.load(sys.stdin)
+-    except Exception:
+-        sys.exit(0)
++        if not isinstance(event, dict) or not isinstance(event.get("tool_input") or {}, dict):
++            raise ValueError("not an event object")
++    except Exception as e:  # ADR 0038 clause 3: an event the guard can't read blocks
++        print("jpdf guard: BLOCKED: unreadable hook event (%s)" % type(e).__name__, file=sys.stderr)
++        sys.exit(2)
+     try:
+         check(event)
+     except Block as b:
+         print("jpdf guard: BLOCKED: %s" % b, file=sys.stderr)
+         sys.exit(2)
++    except Exception as e:
++        if event.get("tool_name") == "Bash":  # clause 3: the whole Bash path fails closed
++            print("jpdf guard: BLOCKED: the guard failed on this command (%s: %s)" % (type(e).__name__, e),
++                  file=sys.stderr)
++            sys.exit(2)
++        raise
+     sys.exit(0)
+ 
+ 
+@@ -981,8 +1388,21 @@
+         ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
+         ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
+         ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),
+-        ("Bash", {"command": "grep -rn codex ."}, False),
+-        ("Bash", {"command": "grep -rn 'codex' ."}, False),
++        # named roots: a search of . from the root reaches the sealed corpus (ADR 0038)
++        ("Bash", {"command": "grep -rn codex crates"}, False),
++        ("Bash", {"command": "grep -rn crates -e 'codex'"}, False),
++        # the Bash read rules (ADR 0038, P25); the full suite is ops/protected-tests/guard-bash-reads
++        ("Bash", {"command": "grep -rn codex ."}, True),
++        ("Bash", {"command": "rg WORD"}, True),
++        ("Bash", {"command": "grep -r WORD ~"}, True),
++        ("Bash", {"command": "cat ~/.ssh/id_ed25519"}, True),
++        ("Bash", {"command": "head ~/.config/gh/hosts.yml"}, True),
++        ("Bash", {"command": "cd ~/.config && cat gh/hosts.yml"}, True),
++        ("Bash", {"command": "cd ~/.config; cd gh; cat hosts.yml"}, True),
++        ("Bash", {"command": "cat ops/judge/corpus/e*"}, True),
++        ("Bash", {"command": "cd crates && grep -rn x ."}, True),
++        ("Bash", {"command": "grep -r x crates '|' ops"}, True),
++        ("Bash", {"command": "rg -n x crates | head"}, False),
+         ("Bash", {"command": "echo \"codex is fine\""}, False),
+         ("Bash", {"command": "echo a=b codex"}, False),
+         ("Bash", {"command": "x=\"a=b codex\""}, False),
