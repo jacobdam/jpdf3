@@ -502,3 +502,34 @@ the highest in either file or in an open PR (P18).
   the rule; a false positive is listed, not fixed by reading the shell.
 - **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/proposals/guard-*/**`,
   `ops/protected-tests/guard-*/**`, `ops/proposals/agent-branch-ruleset*`.
+
+## P32. A guard write rule finds its writer in any position and reads every later word as an operand
+- **Invariant:** for every guard rule that reads a Bash command to stop a write to a protected
+  path or under `~/.claude` (a write rule; not the push rule, P26, nor the post rules): (1) it
+  finds a writer from its closed list at any word, by the word's casefolded last component with
+  quotes and backslashes removed, whatever comes before it, and P25 clause 1's wrapped and
+  requoted forms of a blocked command block; a tool that writes only with an option is a writer
+  when that option, in any accepted form, is any later word; (2) every later word to the end of
+  the command is an operand (an option word through its value text), and a write blocks when
+  any operand reaches a target, with no operand position, option test or per-tool syntax
+  turning a block into a pass; (3) a relative operand is resolved against the event's `cwd`
+  only when no word can change the directory, else it blocks when it reaches a target or has a
+  component on the rule's closed tail list; (4) its time and file-system calls are linear in
+  the command's length, a command over a fixed length is blocked, and any exception or
+  unreadable event is a block; (5) its residual list holds only P25 clause 4's kinds, hard
+  links that exist before the command and `/.vol` paths; (6) a proposal that changes only how
+  paths are compared lists the rule's reading on main as its residual, with ADR 0047's task 2,
+  and adds no per-tool reading.
+- **Decided in:** ADR 0047.
+- **Enforced by:** nothing yet; ADR 0047's task 2 adds the self-test's prefixed, case-changed
+  and operand-position forms of every blocked write (a gate, through an `ops/proposals/` file).
+  The rest is reviewer vigilance.
+- **Reviewers check:** a write rule's proposal names its closed lists (writers, in-place
+  options, directory-changing words, tails) and its residual list; each list has a case per
+  entry; each blocked case has its prefixed, case-changed and operand-position forms; the
+  length cap has a case at it and one past it; a finding that reaches a target through
+  something on the residual list is at most a minor and goes to the isolation work, while a
+  reproduced pass that breaks clauses 1 to 4, or isn't on the list, is a defect of the rule; a
+  comparison-only proposal that adds a per-tool reading breaks clause 6.
+- **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/proposals/guard-*/**`,
+  `ops/proposals/protected-path-aliases*`, `ops/protected-tests/guard-*/**`.
