@@ -1,0 +1,9 @@
+## 22:38 UTC #987 Guard Bash reads 1: the guard proposal rewritten under P25 (PR #1187)
+- Session: worker ready #987
+- Picked: i because the capacity split made Ops due (2 of the newest 12 work records Ops, against a share of 1 in 4) and #987 is the lowest-numbered `ops-sev:high` issue
+- Did: claimed #987; wrote `ops/proposals/guard-bash-reads.md` with `guard-bash-reads/guard.diff` (Bash read rules under ADR 0038: named targets, directory words and tails, recursive searches with roots outside every checkout or reaching a checkout corpus, a 65536-character cap, the Bash path failing closed), `guard-bash-reads/test-reads.py` (variant generator, closed-list cases, limits, timing units, fail-closed hook runs) and `guard-bash-reads/ledger.tsv` (239 commands of the PR #965 and PR #967 ledgers, extracted by a subagent, each with its outcome). Base: main 9b4670b, whose guard already holds PR #959's guard-dequote (#1150). Ran review rounds 1 to 3 on PR #1187 and fixed every finding (rounds: 2 blockers and 10 majors; 3 blockers; 4 blockers, the second-generation ones with their ADR clauses in the triage). Added a lesson to ops/lessons/tooling.md. Removed nothing: the leftover worktrees in the scheduler notes belong to other sessions or the owner.
+- Result: PR #1187 open (draft), head after this record commit; suite 14705/14705 on the proposed guard, about 2% on main's; round 4 (the last delta round, then step 6) not run: left for the next rule c session, as this session's context was mostly spent. No `ai-review` posted yet.
+- Cost: ~85%; review rounds 3/4; regraded 0, overturned by the next reviewer 0 (round 2 found R1.8 not closed, round 3 found R2.2 and R2.3 not closed); deferred: none
+- Codex: skipped (the PR touches no `crates/` or `tools/`)
+- Lesson: tool names and roots built past a word-reading rule (ops/lessons/tooling.md, PR #1187 entry)
+- Ignored: none
