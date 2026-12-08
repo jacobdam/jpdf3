@@ -35,7 +35,8 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    nothing (point 3). So is a `Malformed` older section after `open` has selected an
    `/Encrypt` value (`parse` refuses at that value): it is `Unsupported("encrypted
    documents")`, never rebuilt, so the selected value is never dropped (test
-   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`). `RebuildCause::UsedEntry` is set by no reader yet (#999).
+   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`). `RebuildCause::UsedEntry` is
+   set by no reader yet (#999).
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves

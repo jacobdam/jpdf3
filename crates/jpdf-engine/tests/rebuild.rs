@@ -413,8 +413,8 @@ fn the_scan_keeps_to_the_limits() {
 /// it a name: neither is a header or a trailer (S1.4). Near misses: the same text right after
 /// the comment's line ends, or after a name and a line break. qpdf and mutool read each count
 /// below (pdfinfo fails on every file but `trailer-as-name`), except `trailer-after-name`,
-/// which both read as 2 unencrypted pages (their object 9 is missing): jpdf refuses it, the scan's refusal on the
-/// safe side (`the_scan_refuses_encrypt`).
+/// which both read as 2 unencrypted pages (their object 9 is missing): jpdf refuses it, the
+/// scan's refusal on the safe side (`the_scan_refuses_encrypt`).
 #[test]
 fn comments_and_names_hold_no_keywords() {
     let text = HEADER.to_owned() + &body(2);
@@ -762,8 +762,9 @@ fn a_header_at_or_before_the_resume_point() {
 /// `BadSection`, and the rebuild opens the file from its objects; a `startxref` at an object
 /// whose dictionary fails to parse, or that is no cross-reference stream
 /// (`crates/jpdf-engine/tests/open.rs`), is `NoSectionAtOffset`. A filtered stream stays
-/// unsupported, never rebuilt (ADR 0021 point 3). qpdf, mutool and pdfinfo read all four
-/// files as 1 page.
+/// unsupported, never rebuilt (ADR 0021 point 3). qpdf, mutool and pdfinfo read four
+/// files as 1 page; on `xref-stream-open-array` qpdf reads 1, mutool fails (the array is not
+/// closed before the end of the file) and pdfinfo fails (no trailer dictionary).
 #[test]
 fn a_broken_cross_reference_stream_starts_the_rebuild() {
     let objects = HEADER.to_owned() + &body(1);
@@ -782,12 +783,18 @@ fn a_broken_cross_reference_stream_starts_the_rebuild() {
         open("xref-stream-short-data", &stream("/W [1 2 1]")),
         rebuilt(1, RebuildCause::BadSection)
     );
-    // A dictionary that fails to parse (`)` as a key) is no cross-reference stream's
-    // dictionary: the offset holds no section (R1.1 of PR #1139).
-    assert_eq!(
-        open("xref-stream-bad-dict", &stream("/W [1 2 1] )")),
-        rebuilt(1, RebuildCause::NoSectionAtOffset)
-    );
+    // A dictionary that fails to parse (`)` as a key, an unterminated array) is no
+    // cross-reference stream's dictionary: the offset holds no section (R1.1 of PR #1139).
+    for (name, dict) in [
+        ("xref-stream-bad-dict", "/W [1 2 1] )"),
+        ("xref-stream-open-array", "/W [1 2 1"),
+    ] {
+        assert_eq!(
+            open(name, &stream(dict)),
+            rebuilt(1, RebuildCause::NoSectionAtOffset),
+            "{name}"
+        );
+    }
     assert_eq!(
         open("xref-stream-filtered", &stream("/W [1 2 1] /Filter /AHx")),
         Err(EngineError::Unsupported("filtered cross-reference streams"))

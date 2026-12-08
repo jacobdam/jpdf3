@@ -369,8 +369,8 @@ impl<'a> XrefDocument<'a> {
 
     /// The chain read: `startxref`, then every cross-reference section reachable through
     /// `/Prev`. Before each step it sets `cause` to the [`RebuildCause`] a `Malformed` error
-    /// from that step is (specs/core/rebuild.md item 1). It sets `selected_value` once it has selected
-    /// an `/Encrypt` value (`Mode::Select`).
+    /// from that step is (specs/core/rebuild.md item 1). It sets `selected_value` once it has
+    /// selected an `/Encrypt` value (`Mode::Select`).
     fn read_chain(
         data: &[u8],
         limits: &Limits,
