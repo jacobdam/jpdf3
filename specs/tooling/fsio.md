@@ -142,8 +142,9 @@ bytes into one buffer; the walk holds at most two directory handles at a time, a
   Linux (run in a `rust:1.100.0` aarch64 container), the walk replaced by one open of the
   joined path (those two and the swap test), each prefix opened by name with `O_NOFOLLOW`
   (the swap test), every lookup made relative to the handle of `/` (the swap test); a
-  public constructor of `RepoInput`, in a second impl block or through a type alias
-  (`repo_input_has_one_constructor`); `O_PATH` dropped from the
+  public constructor of `RepoInput` that `Tier::load` uses with a plain read (ADR 0044's
+  mutant: `fetch_refuses_a_linked_manifest` in tools/corpus/src/main.rs and
+  `corpus_step_refuses_a_linked_manifest` in xtask/src/nightly/tests.rs); `O_PATH` dropped from the
   directory opens (`a_search_only_directory_is_passed`, run as uid 1000 in the container); the
   `take` dropped from the capped read (`the_read_stops_one_byte_past_the_cap`). Dropping the `nlink`
   check fails `a_hard_link_is_refused` by its expected kind. The second open dropped, its
@@ -208,28 +209,24 @@ One flag on an open; nothing measurable.
   last in the root or the path, an absolute or empty path; a name starting with dots,
   `tools/.hidden/..x.tsv`, and a root under `.checkout/..root` read, in
   `a_tree_without_links_reads`). The file is unix only, and
-  its tests that read or check paths return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`, only
-  `lib.rs` and `repo.rs`, of what a caller outside the crate can reach: every line of `lib.rs`
-  starting with `pub`, and every line declaring a function, a `const` or a `static`, pinned by
-  its exact text; no type alias, `macro_rules` or `include!`; private fields, no attribute on the struct but
-  `#[derive(Debug)]` and no `cfg_attr`, no derive but
-  `Debug`, no trait impl for the type; exactly one struct literal besides the definition and the
-  impl header, `Ok(RepoInput {` in `read_with`, and no `Self {`. A public `const` closure
-  exported from `lib.rs`, an associated `const` and a constructor in an aliased or second impl
-  each fail it).
+  its tests that read or check paths return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`. That `read_repo_input` is the only constructor of `RepoInput` is
+  left to the type and to review (ADR 0044 Enforcement 1, P29); no test reads the source.
 - `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
   `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
   refused; exactly `cap` bytes are kept; a 1-byte input at cap `u64::MAX` is read (the `+ 1`
   saturates).
 - `tools/fsio/src/repo.rs` `unsupported_targets_refuse` (every target): where there is no
   no-link open (not unix, or `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`), a read of a file
-  under the canonical temporary directory is `Unsupported` (checked before the path rules, so a
-  Windows prefix doesn't make it `BadPath`); elsewhere it returns at once.
+  under the canonical temporary directory is `Unsupported`, and so is each read with a path the
+  path rules refuse (a relative root, a root ending in `..`, a path starting with `..`, an empty
+  path): checked before them, so a Windows prefix doesn't make it `BadPath`. Elsewhere it
+  returns at once.
 - `tools/fsio/src/repo.rs` `binding_tests`
   `a_name_changed_before_the_second_open_is_refused_unread` (unix, a test-only hook at the
-  steps `Opened`, `Checked` and `Bound`; `other.tsv` holds 200 bytes against the cap of 100, so a
-  read of the first handle before the binding check would end in `TooLarge`; each refusal
-  gets its own kind instead, and the hook never reached `Bound`): the input a hard link to `other.tsv`, its own name removed right after the
+  steps `Opened`, `Checked` and `Bound`; `other.tsv` holds 200 bytes against the cap of 100,
+  and so does the input in the two `Changed` cases, so in every refusal a read of the first
+  handle before the binding check would end in `TooLarge`; each refusal gets its own kind
+  instead, and the hook never reached `Bound`): the input a hard link to `other.tsv`, its own name removed right after the
   open: `NotFound`; removed and made again from `other.tsv`: `HardLinked(2)`; removed after the
   open and a symlink to `other.tsv` put at the name before the second open: `Link`; after the
   checks, `other.tsv` renamed over the name, or a second name added: `Changed`; with nothing
