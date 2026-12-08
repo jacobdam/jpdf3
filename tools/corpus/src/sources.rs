@@ -114,3 +114,102 @@ pub const REGRESS: [Source; 11] = [
         license: "MIT repository; test files carry their own terms",
     },
 ];
+
+/// How a set names its archives and members (ADR 0023's table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// GovDocs1: `zipfiles/NNN.zip`, members `NNN/DDDDDD.<ext>` (six-digit file numbers).
+    GovDocs1,
+    /// SafeDocs CC-MAIN-2021-31: `zipfiles/LLLL-HHHH/NNNN.zip` (folders of 1 000), members
+    /// `DDDDDDD.pdf` (seven-digit file numbers).
+    SafeDocs,
+}
+
+/// One archive set sampled into a tier (ADR 0023 items 5 and 6): every `every`-th of its
+/// `archives` archives, and in each the `.pdf` members whose file number is divisible by
+/// `modulus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveSource {
+    /// Short name for the header line.
+    pub name: &'static str,
+    /// URL of the folder holding the archives (ends in `/`), on an archive host.
+    pub base: &'static str,
+    pub layout: Layout,
+    /// Archives in the set, numbered from 0.
+    pub archives: u32,
+    /// Archive step: archives `0, every, 2 × every, …` below `archives` are sampled.
+    pub every: u32,
+    /// Member file numbers divisible by this are sampled.
+    pub modulus: u64,
+    /// Terms note for the header line.
+    pub license: &'static str,
+}
+
+impl ArchiveSource {
+    /// Numbers of the sampled archives, in order.
+    pub fn sampled(&self) -> impl Iterator<Item = u32> + use<> {
+        let every = usize::try_from(self.every.max(1)).unwrap_or(usize::MAX);
+        (0..self.archives).step_by(every)
+    }
+
+    /// The URL of archive `n`.
+    pub fn archive_url(&self, n: u32) -> String {
+        match self.layout {
+            Layout::GovDocs1 => format!("{}{n:03}.zip", self.base),
+            Layout::SafeDocs => {
+                let low = n.saturating_sub(n.checked_rem(1000).unwrap_or(0));
+                let high = low.saturating_add(999);
+                format!("{}{low:04}-{high:04}/{n:04}.zip", self.base)
+            }
+        }
+    }
+
+    /// The file number of a member named the set's way with a `.pdf` extension (any case),
+    /// else `None` (a member of another type or named otherwise is never sampled).
+    pub fn file_number(&self, name: &str) -> Option<u64> {
+        let (stem, ext) = name.rsplit_once('.')?;
+        if !ext.eq_ignore_ascii_case("pdf") {
+            return None;
+        }
+        let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+        let number = match self.layout {
+            Layout::GovDocs1 => {
+                let (dir, file) = stem.split_once('/')?;
+                (digits(dir, 3) && digits(file, 6)).then_some(file)?
+            }
+            Layout::SafeDocs => digits(stem, 7).then_some(stem)?,
+        };
+        number.parse().ok()
+    }
+
+    /// Whether the member named `name` is in the sample (before the size bounds).
+    pub fn takes(&self, name: &str) -> bool {
+        self.file_number(name)
+            .is_some_and(|n| n.checked_rem(self.modulus) == Some(0))
+    }
+}
+
+/// Archive sets of the regress tier, after the git sources (ADR 0023 item 6). The moduli
+/// were fixed on 2026-12-07 from the sampled archives' central directories: 23 331 GovDocs1
+/// and 98 588 SafeDocs `.pdf` members within the size bounds, so 3 and 13 take 7 762 and
+/// 7 581, about 15 300 rows and 20 600 with the git rows (specs/tooling/corpus.md item 10).
+pub const REGRESS_ARCHIVES: [ArchiveSource; 2] = [
+    ArchiveSource {
+        name: "govdocs1",
+        base: "https://digitalcorpora.s3.amazonaws.com/corpora/files/govdocs1/zipfiles/",
+        layout: Layout::GovDocs1,
+        archives: 1000,
+        every: 10,
+        modulus: 3,
+        license: "Digital Corpora: freely redistributable to the best of their knowledge",
+    },
+    ArchiveSource {
+        name: "safedocs",
+        base: "https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/",
+        layout: Layout::SafeDocs,
+        archives: 7933,
+        every: 80,
+        modulus: 13,
+        license: "Common Crawl terms of use",
+    },
+];
