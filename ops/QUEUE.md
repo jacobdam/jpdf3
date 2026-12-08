@@ -20,7 +20,8 @@ panics or timeouts and J-FA-01 green on web and macOS.
 predictors), #574 (FlateDecode), #575 (cross-reference streams, unfiltered), #576 (object
 streams, unfiltered) and #974 (repeated keys 1/3) merged; #577 was folded into design #1001
 (ADR 0040, tasks #1030 to #1032) and #940 into design #1064 (ADR 0044, tasks #1070 to #1072).
-This run readied 25 product issues and 4 `Ops` issues, put `exit-path` on #999, #1051 and
+This run readied 25 product issues (#995 to #1011 and #1024 to #1072 of the lists below,
+except #1029, #1040 and #1060) and 4 `Ops` issues, put `exit-path` on #999, #1051 and
 #1070, folded #1029 into #1024 and #1040 into #1037, ordered #985 before #997, and fixed the
 stale `Depends on:` lines of #999 (#1001 → #1032), #941 (#940 → #1072) and #1057 (#1048 →
 #1066).
@@ -28,8 +29,9 @@ stale `Depends on:` lines of #999 (#1001 → #1032), #941 (#940 → #1072) and #
 ## Design queue (step 6, before the ready list)
 No issue is labelled `design` and `ready`. Open designs, each the owner's turn:
 - #1066 (byte-range input, ADR 0045 in draft PR #1067, `blocked`, `owner-todo`): PR #1067
-  conflicted with main after ADR 0044 merged and waits for its own rule-c pick; its 13 tasks
-  (#1073 to #1085) were closed by the push rule and are filed again when the design is
+  merged origin/main after ADR 0044 (11a88ce), is past the review cap with its design step
+  spent, and waits for the owner's choice on #1066 (fix R5.1 and recheck, or accept as is); its
+  13 tasks (#1073 to #1085) were closed by the push rule and are filed again when the design is
   accepted.
 - #1068 (job traces, ADR 0046 in PR #1069, in its owner window, `owner-todo`): it closes #1050
   (the document's lifetime) and #1052, and settles #1060's three findings.
@@ -74,23 +76,22 @@ Then the other product issues, lowest number first:
 28. #983 Limits harness: macOS footprint baselines keyed by macOS version.
 29. #985 Filters: P14 engine tables for the lenient ASCIIHex, ASCII85 and RunLength readings.
 30. #986 Filters 1/3 part 2/2: the filters fuzz target.
-31. #995 ADR 0039: the (a) parenthetical's test for an integer trailer entry (readied in this
-    run).
-32. #1003 ADR 0040: rewrap one line in Verification (readied in this run).
-33. #1008 FlateDecode stage: the miniz adapter's buffer growth past the cap (readied in this
-    run; overlaps deferred #725, comments on both).
-34. #1009 Filters: a failing stage charges no decode work (readied in this run).
-35. #1011 `/Root` from the newest trailer only, after ADR 0039 (readied in this run; #932
-    closed).
-36. #1025 Measure cross-reference stream data longer than its records (readied in this run).
-37. #1027 Measure two cross-reference stream readings refused as Unsupported (readied in this
-    run).
+31. #995 ADR 0039: the (a) parenthetical's test for an integer trailer entry.
+32. #1003 ADR 0040: rewrap one line in Verification.
+33. #1008 FlateDecode stage: the miniz adapter's buffer growth past the cap (overlaps
+    deferred #725, comments on both).
+34. #1009 Filters: a failing stage charges no decode work.
+35. #1011 `/Root` from the newest trailer only, after ADR 0039 (#932 closed).
+36. #1025 Measure cross-reference stream data longer than its records.
+37. #1027 Measure two cross-reference stream readings refused as Unsupported.
 38. #1028 A `/Prev` that reaches a cross-reference stream already read as a hybrid
-    `/XRefStm` (readied in this run).
-39. #1038 Measure an object stream without `/Type /ObjStm` (readied in this run).
-40. #1045 Encrypt chain probe: the width regex and the item 8 sentence (readied in this run).
-41. #1058 J-FA-01: the reference render's source, strokes and one annotation appearance
-    (readied in this run).
+    `/XRefStm`.
+39. #1038 Measure an object stream without `/Type /ObjStm`.
+40. #1045 Encrypt chain probe: the width regex and the item 8 sentence.
+41. #1058 J-FA-01: the reference render's source, strokes and one annotation appearance.
+    Neither it nor #1057 (waiting, below) carries `exit-path`: they correct the journey's text,
+    and J-FA-01 goes green through the first apps (#1051), which carries it.
+   .
 
 ## Ops queue, in pick order (rule i: `ops-sev:high`, then `ops-tier:1`, then `ops-tier:2`)
 - `ops-sev:high` (protected fixes go through `ops/proposals/`): #630 `/Hold` read as
@@ -136,7 +137,7 @@ Then the other product issues, lowest number first:
   #925 wait for #922, #924 for #922 and #890, #926 for #890, and #927 for #926.
 
 ## In flight
-- PR #1067 (Closes #1066; draft, conflicted with main, left for rule c).
+- PR #1067 (Closes #1066; draft, waits for the owner's choice on #1066).
 - PR #1069 (Closes #1068, #1050 and #1052; in its owner window).
 - PR #959 (the owner's apply of guard-dequote, Closes #853).
 
@@ -163,8 +164,8 @@ Then the other product issues, lowest number first:
 
 ## Folds and orders (step 2c)
 This run:
-- #1029 folded into #1024: its three nits are in crates/jpdf-syntax/src/xref_stream.rs, its
-  tests and specs/core/xref.md, which #1024 changes.
+- #1029 folded into #1024: its four nits (R4.1 to R4.3, and R5.1 from a comment) are in
+  crates/jpdf-syntax/src/xref_stream.rs, its tests and specs/core/xref.md, which #1024 changes.
 - #1040 folded into #1037: its two reflows are in crates/jpdf-syntax/src/xref.rs and
   specs/core/xref.md's Object streams item 1, which #1037 changes.
 - #985 before #997: #997 uses #985's answer on where a filter tolerance is reported, and both
