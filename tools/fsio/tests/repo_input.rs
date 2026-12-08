@@ -307,42 +307,62 @@ fn paths_with_dots_are_refused() {
     fs::remove_dir_all(&d).unwrap();
 }
 
-/// ADR 0044 Enforcement 1: `read_repo_input` is the only constructor of `RepoInput`. The
-/// fields are private, so only `src/repo.rs` can build one; this over-read of that file
-/// (P15) finds exactly one struct literal (in `read_with`), no trait impl that could build one
-/// (`From`, `Default`) and no derive but `Debug`. A mutant that adds a public constructor fails
-/// here, however it is named.
+/// ADR 0044 Enforcement 1: `read_repo_input` is the only constructor of `RepoInput`. Its fields
+/// are private, so only code in this crate can build one, and a constructor anyone can call
+/// needs a new function, however the type is spelled (an alias, a second impl block). This
+/// over-read of `src/` (P15) pins every line that declares a function, by its exact text, plus
+/// the struct's private fields and its one derive; a new or changed function fails it until
+/// the list here is updated, which a reviewer then checks.
 #[test]
 fn repo_input_has_one_constructor() {
-    let src =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/repo.rs")).unwrap();
-    let code: String = src
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
-        .map(|l| format!("{l}\n"))
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut got = Vec::new();
+    let mut names: Vec<_> = fs::read_dir(&src)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(code.matches("pub struct RepoInput {").count(), 1);
-    assert_eq!(code.matches("impl RepoInput {").count(), 1);
-    assert_eq!(
-        code.matches("RepoInput {").count(),
-        3,
-        "one literal besides those two"
-    );
-    let methods = code.split("impl RepoInput {").nth(1).unwrap();
-    let methods = methods.split("\n}\n").next().unwrap();
-    for made in ["Self {", "-> Self", "-> RepoInput", "RepoInput {"] {
-        assert!(!methods.contains(made), "a method builds one: {made}");
+    names.sort();
+    assert_eq!(names, ["lib.rs", "repo.rs"], "no other source file");
+    for name in &names {
+        let text = fs::read_to_string(src.join(name)).unwrap();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("//") {
+                continue;
+            }
+            assert!(
+                !line.contains("macro_rules") && !line.contains("include!"),
+                "{line}"
+            );
+            let words = line.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+            if words.clone().any(|w| w == "fn") {
+                got.push(format!("{name}: {line}"));
+            }
+            if words.clone().any(|w| w == "type") {
+                panic!("no type alias in {name}: {line}");
+            }
+        }
     }
-    assert!(
-        !code.contains("for RepoInput"),
-        "no trait impl for RepoInput"
-    );
-    // Exactly one impl block names the type, however it is spelled (`impl self::RepoInput`).
-    let impls: Vec<&str> = code
-        .lines()
-        .filter(|l| l.contains("impl") && l.contains("RepoInput"))
-        .collect();
-    assert_eq!(impls, ["impl RepoInput {"], "one impl block");
+    let want = [
+        "lib.rs: pub fn open_nonblocking(path: &Path) -> io::Result<File> {",
+        "repo.rs: pub fn path(&self) -> &Path {",
+        "repo.rs: pub fn bytes(&self) -> &[u8] {",
+        "repo.rs: fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {",
+        "repo.rs: fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {",
+        "repo.rs: pub fn read_repo_input(root: &Path, rel: &Path, cap: u64) -> Result<RepoInput, ReadError> {",
+        "repo.rs: pub(crate) fn read_with(",
+        "repo.rs: fn read_capped(r: impl Read, cap: u64) -> io::Result<Option<Vec<u8>>> {",
+        "repo.rs: fn has_dot_segment(path: &Path) -> bool {",
+        "repo.rs: fn plain_or_root(c: Component<'_>) -> bool {",
+        "repo.rs: fn link_count(meta: &std::fs::Metadata) -> u64 {",
+        "repo.rs: fn link_count(_: &std::fs::Metadata) -> u64 {",
+        "repo.rs: fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
+        "repo.rs: fn open_no_links(_: &Path, _: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
+        "repo.rs: fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {",
+        "repo.rs: fn the_read_stops_one_byte_past_the_cap() {",
+        "repo.rs: fn a_directory_swapped_after_its_open_is_not_followed() {",
+    ];
+    assert_eq!(got, want, "the functions of tools/fsio/src");
+    let code = fs::read_to_string(src.join("repo.rs")).unwrap();
     let def = code.split("pub struct RepoInput {").nth(1).unwrap();
     let fields = def.split('}').next().unwrap();
     assert!(!fields.contains("pub"), "private fields: {fields}");
@@ -353,9 +373,8 @@ fn repo_input_has_one_constructor() {
         .find(|l| l.contains("#[derive"))
         .unwrap();
     assert_eq!(derive.trim(), "#[derive(Debug)]");
-    let lib = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs")).unwrap();
     assert!(
-        !lib.contains("RepoInput {"),
-        "no literal outside src/repo.rs"
+        !code.contains("for RepoInput"),
+        "no trait impl for RepoInput"
     );
 }

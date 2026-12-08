@@ -135,7 +135,8 @@ bytes into one buffer; the walk holds at most two directory handles at a time.
   Linux (run in a `rust:1.100.0` aarch64 container), the walk replaced by one open of the
   joined path (those two and the swap test), each prefix opened by name with `O_NOFOLLOW`
   (the swap test), every lookup made relative to the handle of `/` (the swap test); a
-  public constructor of `RepoInput` (`repo_input_has_one_constructor`); `O_PATH` dropped from the
+  public constructor of `RepoInput`, in a second impl block or through a type alias
+  (`repo_input_has_one_constructor`); `O_PATH` dropped from the
   directory opens (`a_search_only_directory_is_passed`, run as uid 1000 in the container); the
   `take` dropped from the capped read (`the_read_stops_one_byte_past_the_cap`). Dropping the `nlink`
   check fails `a_hard_link_is_refused` by its expected kind. Still passing: wrong flag values
@@ -194,9 +195,11 @@ One flag on an open; nothing measurable.
   `OPEN_FLAGS` is `None`, a read is `Unsupported`; the other tests return early there, and
   the file is unix only); `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a `.` first, inner or
   last in the root or the path,
-  an absolute or empty path); `repo_input_has_one_constructor` (an over-read of `src/repo.rs`:
-  one struct literal, one impl block naming the type however spelled, no trait impl, no derive
-  but `Debug`, private fields, no method that builds one).
+  an absolute or empty path); `repo_input_has_one_constructor` (an over-read of `src/`: only
+  `lib.rs` and `repo.rs`; every line that declares a function pinned by its exact text, so a new
+  function, which any further constructor needs however the type is spelled, fails it until the
+  list is updated; no type alias, `macro_rules` or `include!`; private fields, no derive but
+  `Debug`, no trait impl for the type).
 - `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
   `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
   refused; exactly `cap` bytes are kept.
