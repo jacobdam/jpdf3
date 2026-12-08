@@ -300,7 +300,8 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       `fn:Eval(fn:Extension(NAME[,V]) || VERSION)` (either order) is read, as `VERSION`; an
       extension (`fn:Extension`, or an extension gate on a type, link or possible value) is
       never generated, and these and every other `SinceVersion` predicate are skipped and
-      counted. Gates hold as `SinceVersion(X)`: from X; `BeforeVersion(X)`: before X;
+      counted. A `TRUE` key whose `SinceVersion` isn't read stops the object (`K: SinceVersion
+      not read`), since it may be required at the version. Gates hold as `SinceVersion(X)`: from X; `BeforeVersion(X)`: before X;
       `IsPDFVersion(X)`: at X; `Deprecated(X)`: before X (valid samples write strictly).
     - **Minimal** has the required keys (`TRUE`, and `fn:IsRequired(…)`, since a present key is
       always allowed), **full** every key; neither has a key deprecated at or before the version,
@@ -308,13 +309,16 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - **Shape.** An object whose keys are indexes is an array; else one some row links to as a
       `stream` is a stream, one linked as an `array` an array, any other a dictionary. A linked
       object takes the shape of the type that links it. An array runs from element 0 to its last
-      wanted index (an optional element before a required one is written too, and one with no
-      value stops the array); a full array then adds one element per `N*` and `*` row.
+      wanted index (an optional element before a required one is written too); an element with no
+      value ends the array there, or stops the object when a required element follows. A full
+      array that didn't end early then adds one element per `N*` and `*` row. A name key of an
+      array object, and an index key of a dictionary, is skipped and counted.
     - **Values.** A key's type alternatives are tried unlinked types first, then in column order;
       the first that yields a value is used, and a key none yields is left out, or stops the
       object when it is `TRUE` (the reason names the key). For a type, the PossibleValues items
       that hold at the version and fit it (item 11) give the value: for a numeric type, the first
-      of the listed numbers, the range bounds, one step inside each bound, 0 and 1 that meets a
+      of the listed numbers, then for each range bound in turn the bound and one step inside it,
+      then 0 and 1, that meets a
       listed value or range and every SpecialCase range (whole numbers only for integer and
       bitmask); for another type, the first listed literal. An
       empty list or `*` leaves the type open, and one list for several types constrains only the
@@ -333,8 +337,9 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       left out (`K: required, missing`; an array ends before the element); the value replaced by
       the first of boolean, integer, name, string, array and dictionary that no type of the key
       accepts (`K: wrong type T`; integer counts as number and bitmask, string as date, array as
-      matrix and rectangle, dictionary as the trees); each value just outside the allowed set
-      (`K: outside possible values X`): an exclusive bound itself, one step past an inclusive
+      matrix and rectangle, dictionary as the trees; placed as the valid value is); each value
+      just outside the allowed set (placed the same way, `K: outside possible values X`): an
+      exclusive bound itself, one step past an inclusive
       bound or a listed number (1, or one unit of the bound's last decimal, at least 0.1, for a
       number key), kept if it breaks a closed list (no `*`, nothing skipped) or a SpecialCase
       range, in increasing order; for a closed list of names or strings `/JpdfNotListed` and
@@ -343,12 +348,14 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       be direct`). Linked objects inside a sample are always minimal.
     - **Depth.** Linked objects are built to `max_depth` levels below the object; one level more
       is `depth limit`. A cycle of required links never ends, so such an object is not
-      generated (at the pin: `Bead`, `Thread`, `BeadFirst`, `DPart`, `DPartRoot` and the arrays
-      and action that need them; their trees need references back, which #592 can give).
+      generated (at the pin: `Bead`, `BeadFirst`, `Thread`, `DPart`, `DPartRoot` and
+      `ActionGoToDp`; their trees need references back, which #592 can give).
 
-    On the vendored model at 2.0 with depth 3, 603 of the 613 objects have a minimal and a full
-    sample (a test pins both counts); the other 10 stop at a required cycle or a required key
-    with no interpreted value.
+    On the vendored model at 2.0 with depth 3, 568 of the 613 objects have a minimal and a full
+    sample (a test pins both counts and the 613). Of the other 45, 35 have a `TRUE` key whose
+    `SinceVersion` isn't read (the extension objects), 6 stop at a required cycle (above) and 4
+    at a required key with no interpreted value (`CryptFilterPublicKey`, `EncryptionStandard`,
+    `LabRangeArray`, `LinearizationParameterDict`).
 
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
@@ -393,8 +400,9 @@ must fit in `u32`. The largest pinned file is far below each cap. Item 11 adds n
 own: it reads fields the parser already bounded (16 KiB, depth 16; a hand-built `KeyDef`
 field over 16 KiB is one `malformed` item, not read), its gate loop stops at the
 same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fits in `i64`. Item 12 caps link depth
-at `MAX_DEPTH` (8, the largest `max_depth`) and each sample at `MAX_NODES` (10,000 objects and
-values; one more is `node limit` and the sample is not generated); step arithmetic is checked
+at `MAX_DEPTH` (8, the largest `max_depth`) and each sample's work at `MAX_NODES` (10,000
+objects and values built while making it, failed link alternatives included; one more is
+`node limit` and the sample is not generated); step arithmetic is checked
 (`add` is `None` past `i64`). No panics: no `unwrap`,
 `expect` or indexing on input-derived data (workspace lints).
 
@@ -587,17 +595,19 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   field at 16 KiB is read and one byte past it is one `malformed` item in each column.
 - `tools/arlington/src/samples.rs` unit tests (item 12), on invented objects: minimal and full
   at 1.3–1.6 (a key from 1.5, a key deprecated in 1.4, a `TRUE` key deprecated in 1.6, a
-  conditionally required key); extension and `fn:Eval` forms skipped and counted, and
-  `since_eval`'s misses; values from a name list, an exclusive integer range, an exclusive number
+  conditionally required key); extension and `fn:Eval` forms skipped and counted, a `TRUE`
+  extension key stopping the object, and `since_eval`'s misses; values from a name list, an exclusive integer range, an exclusive number
   range (0.1), a SpecialCase range, a shared list, a version-gated type and a quoted string; a
   key with no interpreted value left out, or stopping the object when `TRUE`; every boundary
-  variant of one object, in order, and five of them value for value; array, stream, linked-array
-  and name-tree shapes, an optional repeat with no value left out, a direct stream under
+  variant of one object, in order, and six of them value for value (a wrong type keeps the
+  key's placement); array, stream, linked-array
+  and name-tree shapes, an optional repeat with no value left out, an optional element with no
+  value ending the full array, a name key in an array counted, a direct stream under
   `fn:MustBeDirect()` not offered; depth at 2 and 1,
   a required cycle, the depth cap at 8 and 9, an unknown object; the node cap at exactly 3 and
   at 2; each gate at its boundary versions; `add` and `meets`.
-- `tools/arlington/tests/model.rs`: every vendored object generates at 1.0, 1.4 and 2.0 at depth
-  0, 3 and 8, and the 2.0 depth-3 counts equal item 12's.
+- `tools/arlington/tests/model.rs`: `generate` succeeds for every one of the 613 vendored objects
+  at 1.0, 1.4 and 2.0 at depth 0, 3 and 8, and the 2.0 depth-3 counts equal item 12's.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
   read from this file between item 11's start and the next section, row for row in order,
   under the table's header.

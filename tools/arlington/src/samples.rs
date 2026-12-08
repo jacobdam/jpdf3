@@ -735,9 +735,15 @@ impl<'m> Gen<'m> {
         self.node()?;
         let mut wanted: Vec<(&'m KeyDef, bool)> = Vec::new();
         for key in &def.keys {
-            let Some(true) = self.key_applies(&def.name, key) else {
-                continue;
-            };
+            match self.key_applies(&def.name, key) {
+                Some(true) => {}
+                Some(false) => continue,
+                // A required key that may exist at this version can't be left out.
+                None if key.required == Required::Always => {
+                    return Err(format!("{}: SinceVersion not read", key.key));
+                }
+                None => continue,
+            }
             let required = match &key.required {
                 Required::Always => true,
                 // Present is always allowed, so a conditionally required key is written.
@@ -770,16 +776,34 @@ impl<'m> Gen<'m> {
                 })
                 .collect();
             let last = indexed.last().map(|(i, _, _)| *i);
+            // An element with no value ends the array there, unless a required one follows.
+            let mut ended = false;
             if let Some(last) = last {
                 for i in 0..=last {
                     let Some(k) = defined.get(&i) else {
                         return Err(format!("no definition for element {i}"));
                     };
                     let pos = usize::try_from(i).map_err(|_| "index over usize")?;
-                    entries.push(self.key_value(&def.name, k, Slot::Element(pos), depth)?);
+                    match self.key_value(&def.name, k, Slot::Element(pos), depth) {
+                        Ok(e) => entries.push(e),
+                        Err(e) if indexed.iter().any(|(j, _, always)| *j >= i && *always) => {
+                            return Err(e);
+                        }
+                        Err(_) => {
+                            ended = true;
+                            break;
+                        }
+                    }
                 }
             }
             for (k, always) in &wanted {
+                if let KeyName::Name(_) = k.key {
+                    self.skip(&def.name, k, "name key in an array".into());
+                    continue;
+                }
+                if ended {
+                    break;
+                }
                 if matches!(k.key, KeyName::IndexRepeat(_) | KeyName::Wildcard) {
                     let pos = entries.len();
                     match self.key_value(&def.name, k, Slot::Element(pos), depth) {
@@ -852,7 +876,7 @@ impl<'m> Gen<'m> {
                         key: key.clone(),
                         given,
                     },
-                    value: with(&full.entries, at, wrong_value(given)),
+                    value: with(&full.entries, at, place(e, wrong_value(given))),
                 });
             }
             for v in self.outside(def, e) {
@@ -887,10 +911,7 @@ impl<'m> Gen<'m> {
     fn outside(&mut self, def: &ObjectDef, e: &Entry<'_>) -> Vec<Cos> {
         let vals = values::interpret(e.def);
         let a = self.allowed(&def.name, e.def, &vals, e.ty_index, e.ty);
-        let place = |v: Cos| match e.placement.indirect {
-            true => Cos::Indirect(Box::new(v)),
-            false => v,
-        };
+        let place = |v: Cos| place(e, v);
         if is_numeric(e.ty) {
             if (a.open || a.unknown) && a.special.is_empty() {
                 return Vec::new();
@@ -953,6 +974,14 @@ impl<'m> Gen<'m> {
             true => Vec::new(),
             false => vec![place(cos_of(&candidate))],
         }
+    }
+}
+
+/// A value placed as the entry's valid value is (indirect or direct).
+fn place(e: &Entry<'_>, v: Cos) -> Cos {
+    match e.placement.indirect {
+        true => Cos::Indirect(Box::new(v)),
+        false => v,
     }
 }
 
@@ -1059,7 +1088,7 @@ mod tests {
     fn extension_forms_are_skipped_and_counted() {
         let m = model(&[(
             "O",
-            "X|name|fn:Extension(Ext)||TRUE|FALSE||||
+            "X|name|fn:Extension(Ext)||FALSE|FALSE||||
              Y|name|fn:Eval(fn:Extension(Ext,1.7) || 2.0)||TRUE|FALSE||||
              Z|fn:Extension(Ext,integer);name|1.0||FALSE|FALSE||[];[A,fn:Extension(Ext,B)]||
              W|name|fn:Eval(@Z==1)||FALSE|FALSE||||",
@@ -1075,6 +1104,14 @@ mod tests {
         ];
         let want: BTreeMap<String, usize> = want.iter().map(|(r, n)| ((*r).into(), *n)).collect();
         assert_eq!(s.skipped, want);
+        // A required key whose SinceVersion isn't read stops the object.
+        let m = model(&[("O", "X|name|fn:Extension(Ext)||TRUE|FALSE||||")]);
+        let reasons: Vec<String> = run(&m, "O", "2.0", 0)
+            .not_generated
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect();
+        assert_eq!(reasons, ["X: SinceVersion not read"; 2]);
         let eval = |t: &str| since_eval(t).map(|x| x.to_string());
         assert_eq!(
             eval("fn:Eval(2.0 || fn:Extension(E))").as_deref(),
@@ -1184,6 +1221,7 @@ mod tests {
             ("N: outside possible values 10", "/N 0", "/N 10"),
             ("R: direct, must be indirect", "R(<<>>)", "<<>>"),
             ("D: indirect, must be direct", "/D 1", "/D R(1)"),
+            ("R: wrong type boolean", "R(<<>>)", "R(true)"),
         ];
         for (label, from, to) in cases {
             assert_eq!(
@@ -1212,6 +1250,14 @@ mod tests {
                  3*|name|1.0||FALSE|FALSE||||
                  4*|integer|1.0||FALSE|FALSE||[fn:Eval(@4* mod 2)]||",
             ),
+            (
+                "Short",
+                "0|integer|1.0||TRUE|FALSE||||
+                 1|integer|1.0||FALSE|FALSE||[fn:Eval(@1 mod 2)]||
+                 2|integer|1.0||FALSE|FALSE||||
+                 3*|name|1.0||FALSE|FALSE||||
+                 Named|name|1.0||TRUE|FALSE||||",
+            ),
             ("St", "Length|integer|1.0||TRUE|TRUE||||"),
             ("Names", "*|name|1.0||FALSE|FALSE||||"),
         ]);
@@ -1239,6 +1285,13 @@ mod tests {
         );
         assert_eq!(get(&run(&m, "Names", "2.0", 0), "full"), "[/Jpdf]");
         assert_eq!(get(&run(&m, "Names", "2.0", 0), "minimal"), "[]");
+        // An optional element with no value ends the full array; a name key is counted.
+        let s = run(&m, "Short", "2.0", 0);
+        assert_eq!(
+            (get(&s, "minimal"), get(&s, "full")),
+            ("[0]".into(), "[0]".into())
+        );
+        assert!(s.skipped.contains_key("name key in an array"));
     }
 
     #[test]
