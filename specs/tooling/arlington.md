@@ -592,7 +592,15 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   `summarize` counts each item once; `MAX_GATES` is pinned as the literal 8, with whole items
   at 8 gates and 9; unsupported items keep their exact text and gates; SpecialCase literals
   and `*` are `not a range` while the same items in PossibleValues are values; a hand-built
-  field at 16 KiB is read and one byte past it is one `malformed` item in each column.
+  field at 16 KiB is read and one byte past it is one `malformed` item in each column; a
+  non-ASCII letter (`é`) makes a name-typed item `not name`, an untyped item and a `@Key`
+  default `malformed`; `true` and `false` read without a type are booleans; a single `&`
+  joins no range; a predicate default whose function name is no identifier (`fn:a-b(1)`,
+  `fn:(1)`), a gated call with such a name (the whole item, gates dropped) and a per-type
+  default entry whose brackets don't enclose it all are `malformed`; the splitter takes 16
+  nested brackets (`(` and `[` mixed) and refuses 17, `MAX_DEPTH` is pinned as the literal 16,
+  brackets inside a string don't count, and through `interpret` a list's own `[` is one level
+  (15 inside are read, 16 are one `malformed` item) (#636).
 - `tools/arlington/src/samples.rs` unit tests (item 12), on invented objects: minimal and full
   at 1.3–1.6 (a key from 1.5, a key deprecated in 1.4, a `TRUE` key deprecated in 1.6, a
   conditionally required key); extension and `fn:Eval` forms skipped and counted, a `TRUE`
