@@ -14,9 +14,11 @@
 //!   reads the file with the last entry alone (null included); `DISTINGUISHED` names the keys
 //!   where that tells the last entry from the first in every engine; no repeat row splits the
 //!   engines unless its last entry alone splits them the same way (`SPLIT`);
-//! - jpdf (`XrefDocument::open`, then `jpdf_crypt::unlock` with the password) tells `a` from `b`
-//!   on the keys `JPDF_DISTINGUISHED` names, and reads each repeat as the file with its last
-//!   entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976) changes on purpose;
+//! - jpdf (`XrefDocument::open`, then `jpdf_crypt::unlock` with the password) unlocks the base
+//!   files as the password says, tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and
+//!   reads each repeat as its first entry today (`NULL_FIRST`, the repeated `/Encrypt`), so the
+//!   rows `JPDF_UNLIKE_LAST` counts read unlike their last entry alone: part 3 (#976) changes
+//!   them on purpose;
 //! - PR #888's revision 5 and 6 probe rows, recorded in `R56` with their source, agree in both
 //!   engines but `pdupwrong`.
 
@@ -33,12 +35,19 @@ const O16: &str = "<0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b89175
 const U16: &str = "<b5eeee15d9561a1fad6c9d5a195dde3300000000000000000000000000000000>";
 const O_WRONG: &str = "<1111111111111111111111111111111111111111111111111111111111111111>";
 const U_WRONG: &str = "<2222222222222222222222222222222222222222222222222222222222222222>";
-const ID0: &str = "[<000102030405060708090a0b0c0d0e0f> <000102030405060708090a0b0c0d0e0f>]";
-const ID1: &str = "[<101112131415161718191a1b1c1d1e1f> <101112131415161718191a1b1c1d1e1f>]";
+/// Revision 2's `/O` and `/U` for the same passwords (a 5-byte key), and that `/U` with its last
+/// 16 bytes changed, which only revision 2 compares.
+const O2: &str = "<94e8094419662a774442fb072e3d9f19e9d130ec09a4d0061e78fe920f7ab62f>";
+const U2: &str = "<56a39de58f86fa456642db1674c3060f327a4e038275843997dccfd58ea7900e>";
+const U2_TAIL: &str = "<56a39de58f86fa456642db1674c3060f33333333333333333333333333333333>";
+/// Two `/ID` arrays whose two strings differ: the file key hashes the first of `ID0`.
+const ID0: &str = "[<000102030405060708090a0b0c0d0e0f> <202122232425262728292a2b2c2d2e2f>]";
+const ID1: &str = "[<101112131415161718191a1b1c1d1e1f> <303132333435363738393a3b3c3d3e3f>]";
+const STDCF: &str = "<< /CFM /V2 /Length 16 >>";
 const CF: &str = "<< /StdCF << /CFM /V2 /Length 16 >> >>";
 
 /// The script's `KEYS`: the row key and the key's two values.
-const KEYS: [(&str, &str, &str); 16] = [
+const KEYS: [(&str, &str, &str); 18] = [
     ("r4.Filter", "/Standard", "/Foo"),
     ("r4.V", "4", "2"),
     ("r4.R", "4", "2"),
@@ -50,9 +59,11 @@ const KEYS: [(&str, &str, &str); 16] = [
     ("r4.StmF", "/StdCF", "/Foo"),
     ("r4.StrF", "/StdCF", "/Foo"),
     ("r4.EFF", "/StdCF", "/Foo"),
+    ("cf.StdCF", STDCF, "<< /CFM /Foo >>"),
     ("stdcf.CFM", "/V2", "/Foo"),
     ("stdcf.Length", "16", "5"),
     ("r3.Length", "128", "40"),
+    ("r2.U", U2, U2_TAIL),
     ("trailer.ID", ID0, ID1),
     ("trailer.Encrypt", "9 0 R", "8 0 R"),
 ];
@@ -85,6 +96,15 @@ fn dict(name: &str) -> Vec<(&'static str, &'static str)> {
             ("O", O16),
             ("U", U16),
         ],
+        "r2" => vec![
+            ("Filter", "/Standard"),
+            ("V", "1"),
+            ("R", "2"),
+            ("P", "-4"),
+            ("O", O2),
+            ("U", U2),
+        ],
+        "cf" => vec![("StdCF", STDCF)],
         "stdcf" => vec![("CFM", "/V2"), ("Length", "16")],
         _ => vec![
             ("Size", "10"),
@@ -140,8 +160,10 @@ fn build(row: &str, shape: &str) -> Vec<u8> {
     let encrypt = if where_ == "stdcf" {
         let cf = format!("<< /StdCF {} >>", text("stdcf"));
         dict_text(&dict("r4"), Some("CF"), &[cf])
-    } else if where_ == "r3" {
-        text("r3")
+    } else if where_ == "cf" {
+        dict_text(&dict("r4"), Some("CF"), &[text("cf")])
+    } else if where_ == "r2" || where_ == "r3" {
+        text(where_)
     } else {
         text("r4")
     };
@@ -214,11 +236,21 @@ type Row = (String, String, String);
 fn table() -> BTreeMap<Row, [String; 3]> {
     let mut rows = BTreeMap::new();
     let mut lines = TABLE.lines();
+    let versions = lines.next().unwrap_or_default();
+    let names: Vec<&str> = versions
+        .strip_prefix("# ")
+        .unwrap_or_default()
+        .split("; ")
+        .map(|v| v.split(" version ").next().unwrap_or_default())
+        .collect();
+    assert_eq!(names, ["qpdf", "mutool", "pdfinfo"], "{versions}");
     assert!(
-        lines
-            .next()
-            .is_some_and(|l| l.starts_with("# qpdf version ")),
-        "the engine versions line"
+        versions
+            .split("; ")
+            .all(|v| v.rsplit(' ').next().is_some_and(|n| n
+                .split('.')
+                .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())))),
+        "each engine's version is a dotted number: {versions}"
     );
     assert_eq!(
         lines.next(),
@@ -233,6 +265,9 @@ fn table() -> BTreeMap<Row, [String; 3]> {
             fnv1a64(&build(key, shape)),
             "the file of {key} {shape}"
         );
+        for cell in [q, m, p] {
+            assert!(reading_ok(cell), "{key} {shape} {pw}: {cell:?}");
+        }
         let readings = [q.to_owned(), m.to_owned(), p.to_owned()];
         let row = (key.to_owned(), shape.to_owned(), pw.to_owned());
         assert!(
@@ -241,6 +276,15 @@ fn table() -> BTreeMap<Row, [String; 3]> {
         );
     }
     rows
+}
+
+/// A reading cell: `e`, `x`, or page widths in decimal, comma-separated.
+fn reading_ok(cell: &str) -> bool {
+    cell == "e"
+        || cell == "x"
+        || cell
+            .split(',')
+            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn row(k: &str, s: &str, pw: &str) -> Row {
@@ -261,7 +305,7 @@ fn table_has_this_tests_rows_each_tied_to_its_file() {
     want.sort();
     let got: Vec<Row> = rows.keys().cloned().collect();
     assert_eq!(got, want);
-    assert_eq!(got.len(), 16 * 12 * 3);
+    assert_eq!(got.len(), 18 * 12 * 3);
 }
 
 /// The one-entry file a row's last entry gives: `-`, `a`, `b` or `n`.
@@ -281,13 +325,13 @@ const ENGINES: [&str; 3] = ["qpdf", "mutool", "pdfinfo"];
 /// With no password every engine refuses `a`, and only `/Filter /Foo` (an error in all three)
 /// reads unlike it in all three.
 /// With a password, on each other key at least one engine reads `a` and `b` alike: all three
-/// open `/V 2` over `/R 4`, `/EFF /Foo` and the `/CF` and `/StdCF` `/CFM` `b` files (they
-/// hold no string or stream to decrypt); pdfinfo opens `/R 2`, and qpdf and pdfinfo
+/// open `/V 2` over `/R 4`, `/EFF /Foo` and the `r4.CF`, `cf.StdCF` and `stdcf.CFM` `b` files
+/// (they hold no string or stream to decrypt); pdfinfo opens `/R 2`, and qpdf and pdfinfo
 /// `/StmF /Foo` and `/StrF /Foo`; qpdf opens a `/StdCF` `/Length 5`.
 const DISTINGUISHED: &str = "\
     r4.Filter:user r4.Filter:owner r4.Filter:- r4.P:user r4.P:owner r4.O:user r4.O:owner \
     r4.U:user r4.U:owner r4.EncryptMetadata:user r4.EncryptMetadata:owner r3.Length:user \
-    r3.Length:owner trailer.ID:user trailer.ID:owner trailer.Encrypt:user \
+    r3.Length:owner r2.U:user r2.U:owner trailer.ID:user trailer.ID:owner trailer.Encrypt:user \
     trailer.Encrypt:owner";
 
 /// The repeat rows (`<key>:<shape>:<password>`) the engines read differently from each other.
@@ -303,10 +347,14 @@ const SPLIT: &str = "\
     r4.CF:nn:- r4.CF:anb:- r4.CF:abn:- r4.StmF:ab:user r4.StmF:ab:owner r4.StmF:ab:- \
     r4.StmF:an:- r4.StmF:nn:- r4.StmF:anb:user r4.StmF:anb:owner r4.StmF:anb:- r4.StmF:abn:- \
     r4.StrF:ab:user r4.StrF:ab:owner r4.StrF:ab:- r4.StrF:an:- r4.StrF:nn:- r4.StrF:anb:user \
-    r4.StrF:anb:owner r4.StrF:anb:- r4.StrF:abn:- stdcf.CFM:ab:- stdcf.CFM:an:- stdcf.CFM:nn:- \
-    stdcf.CFM:anb:- stdcf.CFM:abn:- stdcf.Length:ab:user stdcf.Length:ab:owner \
-    stdcf.Length:anb:user stdcf.Length:anb:owner r3.Length:an:user r3.Length:an:owner \
-    r3.Length:nn:user r3.Length:nn:owner r3.Length:abn:user r3.Length:abn:owner";
+    r4.StrF:anb:owner r4.StrF:anb:- r4.StrF:abn:- cf.StdCF:ab:- cf.StdCF:an:user \
+    cf.StdCF:an:owner cf.StdCF:an:- cf.StdCF:nn:user cf.StdCF:nn:owner cf.StdCF:nn:- \
+    cf.StdCF:anb:- cf.StdCF:abn:user cf.StdCF:abn:owner cf.StdCF:abn:- stdcf.CFM:ab:- \
+    stdcf.CFM:an:- stdcf.CFM:nn:- stdcf.CFM:anb:- stdcf.CFM:abn:- stdcf.Length:ab:user \
+    stdcf.Length:ab:owner stdcf.Length:anb:user stdcf.Length:anb:owner r3.Length:an:user \
+    r3.Length:an:owner r3.Length:nn:user r3.Length:nn:owner r3.Length:abn:user \
+    r3.Length:abn:owner r2.U:an:user r2.U:an:owner r2.U:an:- r2.U:nn:user r2.U:nn:owner \
+    r2.U:nn:- r2.U:abn:user r2.U:abn:owner r2.U:abn:-";
 
 #[test]
 fn every_engine_reads_a_repeated_key_as_its_last_entry() {
@@ -327,7 +375,7 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
             }
         }
     }
-    assert_eq!(checked, 16 * 8 * 3 * 3);
+    assert_eq!(checked, 18 * 8 * 3 * 3);
     let mut distinguished = Vec::new();
     for (k, _, _) in KEYS {
         for pw in PASSWORDS {
@@ -387,7 +435,7 @@ fn every_engine_reads_a_lone_null_as_no_entry() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 16 * 3);
+    assert_eq!(checked, 18 * 3);
 }
 
 /// Byte-identical files (one `fnv`) have one reading per password in each engine, and the base
@@ -404,9 +452,10 @@ fn identical_files_read_alike() {
             shared += 1;
         }
     }
-    // The base file is the `a` row of every `r4`, `stdcf` and `trailer` key but `/EncryptMetadata` and
-    // `/EFF`, whose `-` row it is: 14 more rows, each with three passwords.
-    assert_eq!(shared, 14 * 3);
+    // The base file is the `a` row of every `r4`, `cf`, `stdcf` and `trailer` key but
+    // `/EncryptMetadata` and `/EFF`, whose `-` row it is: 15 more rows. `r4.CF` `b` is also
+    // `cf.StdCF` `b`: one more. Each with three passwords.
+    assert_eq!(shared, 16 * 3);
     for (pw, want) in [("user", "103"), ("owner", "103"), ("-", "e")] {
         let want = [want; 3].map(String::from);
         assert_eq!(rows[&row("r4.U", "a", pw)], want, "{pw}");
@@ -415,17 +464,20 @@ fn identical_files_read_alike() {
 
 /// The keys (`<key>:<password>`) whose `a` and `b` files jpdf reads differently with that
 /// password. Each `b` of a scheme or crypt filter key (`/Filter`, `/V`, `/R`, `/CF`, `/StmF`,
-/// `/StrF`, `/EFF`, `/StdCF`'s `/CFM` and `/Length`) is malformed or unsupported to jpdf with
-/// every password. A `b` that changes the file key (`/P`, `/O`, `/U`, `/EncryptMetadata`, `r3`'s
-/// `/Length`, `/ID`, `8 0 R`) reads unlike `a` only with a password: with none, both are
+/// `/StrF`, `/EFF`, `/CF`'s `/StdCF`, `/StdCF`'s `/CFM` and `/Length`) is malformed or
+/// unsupported to jpdf with every password. A `b` that changes the file key or the `/U` it is
+/// checked against (`/P`, `/O`, `/U` of `r4` and `r2`, `/EncryptMetadata`, `r3`'s `/Length`,
+/// `/ID`, `8 0 R`) reads unlike `a` only with a password: with none, both are
 /// `PasswordRequired`.
-const JPDF_DISTINGUISHED: &str = "r4.Filter:user r4.Filter:owner r4.Filter:- r4.V:user \
-    r4.V:owner r4.V:- r4.R:user r4.R:owner r4.R:- r4.P:user r4.P:owner r4.O:user r4.O:owner \
-    r4.U:user r4.U:owner r4.EncryptMetadata:user r4.EncryptMetadata:owner r4.CF:user \
-    r4.CF:owner r4.CF:- r4.StmF:user r4.StmF:owner r4.StmF:- r4.StrF:user r4.StrF:owner \
-    r4.StrF:- r4.EFF:user r4.EFF:owner r4.EFF:- stdcf.CFM:user stdcf.CFM:owner stdcf.CFM:- \
-    stdcf.Length:user stdcf.Length:owner stdcf.Length:- r3.Length:user r3.Length:owner \
-    trailer.ID:user trailer.ID:owner trailer.Encrypt:user trailer.Encrypt:owner";
+const JPDF_DISTINGUISHED: &str = "\
+    r4.Filter:user r4.Filter:owner r4.Filter:- r4.V:user r4.V:owner r4.V:- r4.R:user \
+    r4.R:owner r4.R:- r4.P:user r4.P:owner r4.O:user r4.O:owner r4.U:user r4.U:owner \
+    r4.EncryptMetadata:user r4.EncryptMetadata:owner r4.CF:user r4.CF:owner r4.CF:- \
+    r4.StmF:user r4.StmF:owner r4.StmF:- r4.StrF:user r4.StrF:owner r4.StrF:- r4.EFF:user \
+    r4.EFF:owner r4.EFF:- cf.StdCF:user cf.StdCF:owner cf.StdCF:- stdcf.CFM:user \
+    stdcf.CFM:owner stdcf.CFM:- stdcf.Length:user stdcf.Length:owner stdcf.Length:- \
+    r3.Length:user r3.Length:owner r2.U:user r2.U:owner trailer.ID:user trailer.ID:owner \
+    trailer.Encrypt:user trailer.Encrypt:owner";
 
 /// What jpdf reads for each of the one-entry files and passwords, or `*`.
 fn like(key: &str, pw: &str, reading: &str) -> String {
@@ -454,7 +506,7 @@ fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
 }
 
 /// jpdf's error for a repeat whose first entry is null (`na`, `nn`), with every password.
-const NULL_FIRST: [(&str, &str); 15] = [
+const NULL_FIRST: [(&str, &str); 17] = [
     (
         "r4.Filter",
         "malformed encryption dictionary: /Filter is not a name",
@@ -472,6 +524,10 @@ const NULL_FIRST: [(&str, &str); 15] = [
         "r4.CF",
         "malformed encryption dictionary: /CF is not a dictionary",
     ),
+    (
+        "cf.StdCF",
+        "malformed encryption dictionary: a /CF entry is not a dictionary",
+    ),
     ("r4.StmF", FILTER_NAME),
     ("r4.StrF", FILTER_NAME),
     ("r4.EFF", FILTER_NAME),
@@ -484,6 +540,7 @@ const NULL_FIRST: [(&str, &str); 15] = [
         "malformed encryption dictionary: crypt filter /Length is not an integer",
     ),
     ("r3.Length", INTEGER),
+    ("r2.U", "malformed encryption dictionary: /U not 32 bytes"),
     (
         "trailer.ID",
         "not implemented: encrypted document without a first /ID string",
@@ -529,7 +586,7 @@ fn jpdf_reads_a_repeated_key_as_its_first_entry_today() {
             }
         }
     }
-    assert_eq!(checked, 16 * 8 * 3);
+    assert_eq!(checked, 18 * 8 * 3);
 }
 
 /// Per key, how many of its 24 repeat rows (8 shapes, 3 passwords) jpdf reads unlike the file
@@ -537,9 +594,10 @@ fn jpdf_reads_a_repeated_key_as_its_first_entry_today() {
 /// `jpdf_reads_a_repeated_key_as_its_first_entry_today`, a row reads like its last entry
 /// alone exactly where its first entry's reading (a first null's, for `na` and `nn`) is the
 /// last entry's.
-const JPDF_UNLIKE_LAST: &str = "r4.Filter=21 r4.V=21 r4.R=21 r4.P=18 r4.O=18 r4.U=18 \
-    r4.EncryptMetadata=12 r4.CF=21 r4.StmF=15 r4.StrF=15 r4.EFF=15 stdcf.CFM=15 stdcf.Length=15 \
-    r3.Length=16 trailer.ID=15 trailer.Encrypt=24";
+const JPDF_UNLIKE_LAST: &str = "\
+    r4.Filter=21 r4.V=21 r4.R=21 r4.P=18 r4.O=18 r4.U=18 r4.EncryptMetadata=12 r4.CF=21 \
+    r4.StmF=15 r4.StrF=15 r4.EFF=15 cf.StdCF=21 stdcf.CFM=15 stdcf.Length=15 r3.Length=16 \
+    r2.U=18 trailer.ID=15 trailer.Encrypt=24";
 
 #[test]
 fn jpdf_reads_these_repeat_rows_unlike_their_last_entry() {
@@ -558,7 +616,7 @@ fn jpdf_reads_these_repeat_rows_unlike_their_last_entry() {
         total += n;
     }
     assert_eq!(counts.join(" "), words(JPDF_UNLIKE_LAST));
-    assert_eq!(total, 280);
+    assert_eq!(total, 319);
 }
 
 /// PR #888's revision 5 and 6 rows for a key twice, recorded with their source (ADR 0033
@@ -588,7 +646,11 @@ fn the_revision_5_and_6_rows_agree_but_pdupwrong() {
                 assert!(m.starts_with("refuses: "), "{line}");
                 refused.push(name);
             }
-            _ => split.push(name),
+            _ => {
+                // qpdf refuses `/P /Wrong` last; mutool opens it with a warning.
+                assert_eq!((q, m), ("refuses", "opens (warns)"), "{line}");
+                split.push(name);
+            }
         }
     }
     assert_eq!(
@@ -597,4 +659,25 @@ fn the_revision_5_and_6_rows_agree_but_pdupwrong() {
     );
     assert_eq!(refused.join(" "), "udupwrong odupwrong u49dupwrong");
     assert_eq!(split.join(" "), "pdupwrong");
+}
+
+/// jpdf's whole reading of each revision's base file and its `aa` repeat: the user password
+/// unlocks it as `User`, the owner password as `Owner`, and with none a password is required.
+/// The other tests compare readings with each other; this one pins them.
+#[test]
+fn jpdf_unlocks_the_base_files_by_password() {
+    let mut checked = 0;
+    for k in ["r4.U", "r3.Length", "r2.U"] {
+        for s in ["a", "aa"] {
+            for (pw, want) in [
+                ("user", "User"),
+                ("owner", "Owner"),
+                ("-", "x a password is required"),
+            ] {
+                assert_eq!(jpdf(&build(k, s), pw), want, "{k} {s} {pw}");
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 18);
 }

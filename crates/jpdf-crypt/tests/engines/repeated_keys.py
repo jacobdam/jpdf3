@@ -8,18 +8,24 @@ encryption dictionary, its `/CF` and a `/CF` entry) and the trailer's `/Encrypt`
 dictionary, written in one repeat shape (part 1's), and records how qpdf, mutool and pdfinfo read
 it with the user password, with the owner password and with none.
 
-Each file is a one-page document (page width 103) whose trailer names the encryption dictionary
-`9 0 R` and an `/ID`. The dictionary is a revision 4 one (`r4`: `/V 4`, a `/StdCF` crypt filter
-with `/CFM /V2`) or, for `/Length`, which revision 4 doesn't read, a revision 3 one (`r3`: `/V 2`,
-128 bits). Its `/O` and `/U` are computed here, by an independent implementation of ISO 32000-2
-§7.6.4.3 Algorithms 2, 3 and 5 (hashlib MD5 and this script's own RC4), so that the user
-password `user` and the owner password `owner` open it. Each key has two values, `a` (what the
-passwords were computed for) and `b` (a value that changes the file key, the scheme or the crypt
-filter), so a reading tells which entry an engine took, where `a` and `b` read differently.
+Each file is a one-page document (page width 103). Its base trailer names the encryption
+dictionary `9 0 R` and an `/ID` of two different strings (the `trailer.*` rows vary those two
+entries). The dictionary is a revision 4 one (`r4`: `/V 4`, a `/StdCF` crypt filter with
+`/CFM /V2`); for `/Length`, which revision 4 doesn't read, a revision 3 one (`r3`: `/V 2`, 128
+bits); for `/U`'s last 16 bytes, which only revision 2 compares, a revision 2 one (`r2`). Its
+`/O` and `/U` are computed here, by an independent implementation of ISO 32000-2 §7.6.4.3.2
+Algorithm 2 and §7.6.4.4 Algorithms 3 to 5 (hashlib MD5 and this script's own RC4), so that
+the user password `user` and the owner password `owner` open it. Each key has two values, `a`
+(what the passwords were computed for) and `b` (a value that changes the file key, the scheme or
+the crypt filter), so a reading tells which entry an engine took, where `a` and `b` read
+differently.
 
 A reading is the page widths (`103`), `e` (the engine refuses the password, or asks for one) or
-`x` (an error, or no page). The file is the one crates/jpdf-crypt/tests/repeated_keys.rs builds
-from the same texts; the `fnv` column (FNV-1a of the file) ties the two.
+`x` (an error, or no page). It is what the engine shows, not whether it authenticated: pdfinfo
+prints the page of a file whose encryption dictionary it can't read as unencrypted. The files
+hold no string or stream, so a crypt filter key changes a reading only where an engine checks
+it at open. The file is the one crates/jpdf-crypt/tests/repeated_keys.rs builds from the same
+texts; the `fnv` column (FNV-1a of the file) ties the two.
 
 Run from the repository root, with a scratch directory outside the git tree:
     /opt/homebrew/bin/python3 -I crates/jpdf-crypt/tests/engines/repeated_keys.py <scratch dir> \
@@ -35,8 +41,12 @@ import subprocess
 import sys
 
 USER, OWNER = b"user", b"owner"
+# The first `/ID` element (`ID0`, the one the file key hashes) and three others, so that a reader
+# taking the second element, or the other array, reads another key.
 ID0 = bytes(range(16))
+ID0B = bytes(range(32, 48))
 ID1 = bytes(range(16, 32))
+ID1B = bytes(range(48, 64))
 P = -4
 
 # ISO 32000-2 §7.6.4.3.2 Algorithm 2 step (a): the padding string.
@@ -98,23 +108,40 @@ O16 = owner_value(16)
 U16 = user_value(O16, 16, True)
 
 
+def revision2():
+    """Algorithms 3, 2 and 4 for revision 2 (a 5-byte key): `/O`, then `/U`, all 32 bytes of
+    which the user password check compares."""
+    o = rc4(md5(pad(OWNER))[:5], pad(USER))
+    key = md5(pad(USER) + o + struct.pack("<i", P) + ID0)[:5]
+    return o, rc4(key, PAD)
+
+
+O2, U2 = revision2()
+# `/U` with its last 16 bytes changed: revision 2 compares them, revisions 3 and 4 don't.
+U2_TAIL = U2[:16] + bytes([0x33]) * 16
+
+
 def hexstr(data):
     return "<" + data.hex() + ">"
 
 
-CF = "<< /StdCF << /CFM /V2 /Length 16 >> >>"
+STDCF = "<< /CFM /V2 /Length 16 >>"
+CF = f"<< /StdCF {STDCF} >>"
 
 # The dictionaries, as (key, value) in file order: `r4` and `r3` the encryption dictionary of
-# each revision, `stdcf` the `/StdCF` entry of `r4`'s `/CF`, `trailer` the trailer.
+# each revision, `cf` the `/CF` of `r4`, `stdcf` its `/StdCF` entry, `trailer` the trailer.
 DICTS = {
     "r4": [("Filter", "/Standard"), ("V", "4"), ("R", "4"), ("Length", "128"), ("P", str(P)),
            ("O", hexstr(O16)), ("U", hexstr(U16)), ("CF", CF), ("StmF", "/StdCF"),
            ("StrF", "/StdCF")],
+    "r2": [("Filter", "/Standard"), ("V", "1"), ("R", "2"), ("P", str(P)), ("O", hexstr(O2)),
+           ("U", hexstr(U2))],
     "r3": [("Filter", "/Standard"), ("V", "2"), ("R", "3"), ("Length", "128"), ("P", str(P)),
            ("O", hexstr(O16)), ("U", hexstr(U16))],
+    "cf": [("StdCF", STDCF)],
     "stdcf": [("CFM", "/V2"), ("Length", "16")],
     "trailer": [("Size", "10"), ("Root", "1 0 R"), ("Encrypt", "9 0 R"),
-                ("ID", f"[{hexstr(ID0)} {hexstr(ID0)}]")],
+                ("ID", f"[{hexstr(ID0)} {hexstr(ID0B)}]")],
 }
 
 # (row key, a, b): a row key is `<dictionary>.<key>`, the dictionary one of `DICTS`; `b`
@@ -133,10 +160,12 @@ KEYS = [
     ("r4.StmF", "/StdCF", "/Foo"),
     ("r4.StrF", "/StdCF", "/Foo"),
     ("r4.EFF", "/StdCF", "/Foo"),
+    ("cf.StdCF", STDCF, "<< /CFM /Foo >>"),
     ("stdcf.CFM", "/V2", "/Foo"),
     ("stdcf.Length", "16", "5"),
     ("r3.Length", "128", "40"),
-    ("trailer.ID", f"[{hexstr(ID0)} {hexstr(ID0)}]", f"[{hexstr(ID1)} {hexstr(ID1)}]"),
+    ("r2.U", hexstr(U2), hexstr(U2_TAIL)),
+    ("trailer.ID", f"[{hexstr(ID0)} {hexstr(ID0B)}]", f"[{hexstr(ID1)} {hexstr(ID1B)}]"),
     ("trailer.Encrypt", "9 0 R", "8 0 R"),
 ]
 
@@ -180,8 +209,10 @@ def build(row, shape):
     if where == "stdcf":
         cf = "<< /StdCF " + text("stdcf") + " >>"
         encrypt = dict_text(DICTS["r4"], "CF", [cf])
+    elif where == "cf":
+        encrypt = dict_text(DICTS["r4"], "CF", [text("cf")])
     else:
-        encrypt = text("r3" if where == "r3" else "r4")
+        encrypt = text(where if where in ("r2", "r3") else "r4")
     wrong_u = dict(DICTS["r4"])
     wrong_u["U"] = hexstr(bytes([0x22]) * 32)
     objs = [
