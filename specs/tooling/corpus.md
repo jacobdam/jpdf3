@@ -69,14 +69,15 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
    with any other host, or `http:`, is a parse error. A host joins either list only through an
    ADR.
 5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]`** first checks its outputs
-   and reads the archive pins (item 10; before any request), then fetches each source's pinned commit with
+   and reads the archive pins (item 10; before any request), then fetches each source's pinned
+   commit with
    `git fetch --no-write-fetch-head --depth 1 --no-tags <url> <commit>` into the bare repository
    `<cache>/git/<name>.git` (once; later runs are offline) and keeps it with the ref
    `refs/jpdf/pinned`, through the same `jpdf_arlington::fetch::ensure_pinned` as Arlington
    (cache checks included), then runs `git fsck --full --strict --no-dangling` (git objects are
-   content-addressed, so the full commit id pins the tree), lists `git ls-tree -r -l -z <commit>`, applies item 3,
-   adds the archive sample's rows (item 10, after the git sources in the dedupe order), and
-   writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32,
+   content-addressed, so the full commit id pins the tree), lists
+   `git ls-tree -r -l -z <commit>`, applies item 3, adds the archive sample's rows (item 10,
+   after the git sources in the dedupe order), and writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32,
    default 8) bounds the archive requests at once.
    - **Outputs** (ADR 0044 clause 3; `Outputs::check` in `main.rs`, the only way to the
      paths it writes): before any request, each of `tools/corpus/manifests/regress.tsv` and
@@ -182,7 +183,8 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
 9. **The bounded zip reader** (`tools/corpus/src/zip.rs`, ADR 0023 item 5) is the only code that
    parses zip structures. It works on bytes the caller reads by range (no network of its own, no
    zip crate) and treats them as hostile input; the archive sample's plan (item 10) calls its
-   end record and central directory parts, and `build regress`'s member reads call `member`. Each failure
+   end record and central directory parts, and `build regress`'s member reads call
+   `member`. Each failure
    below is an error naming the problem (an archive error: it is never guessed at, and the plan
    fails, item 10).
    - **End record** (`find_eocd`): `tail` must be exactly the archive's last
@@ -480,7 +482,8 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 ## Performance
 `build regress` from a warm git cache: a few seconds for the git sources (fsck of ~500 MB of
 packs), then the archive sample, bound by the network: every sampled member is read on every
-build (about 15 300 members; the build of 2026-12-09 with `--jobs 16` took BUILD_MINUTES minutes). `fetch regress`:
+build (about 15 300 members; the build of 2026-12-09 with `--jobs 16` took 86 minutes, and
+its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). `fetch regress`:
 bound by the network; 5 250 files, 438 MB at the part-1 pins (about 4 minutes with
 `--jobs 16` on a home connection).
 
@@ -537,7 +540,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - the committed `regress.tsv`: header source lines in `REGRESS` then `REGRESS_ARCHIVES` order,
   their `files=` counts equal the rows per source and sum to the total; each set's header line
   has `archives=100`, its step, count and modulus, and the `sampled=` and `too_large=` the build
-  recorded (GovDocs1 7 762 and 1, SafeDocs 7 581 and 111; `committed_regress_manifest_matches_the_pinned_sources`);
+  recorded (GovDocs1 7 762 and 1, SafeDocs 7 581 and 111;
+  `committed_regress_manifest_matches_the_pinned_sources`);
 - `build regress` (`main.rs`): through `run` on a scratch checkout, a symbolic link at
   `tools/corpus`, `tools/corpus/manifests`, the manifest or the pins, a directory at the
   manifest, a file at `tools/corpus/manifests` (each the output check's exact reason and path)
