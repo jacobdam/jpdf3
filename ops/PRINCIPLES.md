@@ -516,19 +516,20 @@ the highest in either file or in an open PR (P18).
   `~+` to its `cwd`, anywhere, and the `/System/Volumes/Data` prefix cut; a word that is not an
   option reaches a target when it is, is an ancestor of, or lies under the home's `.claude` or a
   `PROTECTED` entry (as whole components), or is a worktree root or its ancestor; an option word
-  when a suffix after its dashes is or lies under the home's `.claude` or a `PROTECTED` entry; a
-  write blocks when any operand reaches a target, with no operand position, option test or
-  per-tool syntax turning a block into a pass; (3) a command holding any word that can change the
-  directory, the work tree or the home (a closed list: ADR 0038 clause 2's, the tools' directory
-  options alone or attached, `find -execdir`, and the `HOME`, `PWD`, `GIT_DIR` and `GIT_WORK_TREE`
-  assignments) blocks every writer it holds; (4) ADR 0038 clause 3 holds: time linear in the
-  command's length, a fixed number of file-system calls per command, a command over a fixed length
-  blocked, any exception or unreadable event a block; (5) its residual list holds only ADR 0038
-  clause 4's kinds, hard links that exist before the command, `/.vol` paths and, in a proposal (6)
-  covers, the rule's reading on main; (6) a proposal that changes only how paths are compared
-  applies its comparison to every operand the rule on main reads, adds no per-tool reading and no
-  file-system call per Bash operand, and lists the rule's reading on main as its residual, with
-  ADR 0047's task 2; a pass through that reading is task 2's, not a finding of the proposal.
+  when a suffix after its dashes reaches one the same way; a write blocks when any operand reaches
+  a target, with no operand position, option test or per-tool syntax turning a block into a pass;
+  (3) a command holding any word that can change the directory, the work tree or the home (a
+  closed list: ADR 0038 clause 2's, the tools' directory options alone or attached, `find
+  -execdir`, and any word but clause 2's expansions that holds the name `HOME` or `PWD`, and the
+  `GIT_DIR` and `GIT_WORK_TREE` assignments) blocks every writer it holds; (4) ADR 0038 clause 3
+  holds: time linear in the command's length, a fixed number of file-system calls per command, a
+  command over a fixed length blocked, any exception or unreadable event a block; (5) its residual
+  list holds only ADR 0038 clause 4's kinds, hard links that exist before the command, `/.vol`
+  paths and, in a proposal (6) covers, the rule's reading on main; (6) a proposal that changes
+  only how paths are compared applies its comparison to every operand the rule on main reads, adds
+  no per-tool reading and no file-system call per Bash operand, and lists the rule's reading on
+  main as its residual, with ADR 0047's task 2; a pass through that reading is task 2's, not a
+  finding of the proposal.
 - **Decided in:** ADR 0047.
 - **Enforced by:** nothing yet; ADR 0047's task 2 adds the self-test's prefixed, joined,
   case-changed, operand-position, variable-spelled and ancestor forms of every blocked write (a

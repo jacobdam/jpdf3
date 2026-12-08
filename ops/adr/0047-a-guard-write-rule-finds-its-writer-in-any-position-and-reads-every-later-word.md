@@ -101,25 +101,26 @@ For every write rule:
    `ops`, `crates/jpdf-alloc` or `.claude`), and when it is the root of any of the repository's
    worktrees (one `git worktree list` per command) or an ancestor of one (so `rm -rf .` from a
    checkout's root, the home and `/` reach a target). An option word (one starting with `-`) reaches
-   a target when any suffix of its text after its leading dashes, read the same way, is or lies
-   under one of those targets (so a value attached after a letter or a cluster, `-dops/judge`,
-   `-ft<dir>`, `--x=<dir>`, is read); its suffixes are not checked as ancestors or worktree roots,
-   so `-rf` and `--exclude=target/` reach nothing. A rule reaches the result of reading each suffix
-   within clause 4's linear bound (for example by normalizing the word once and finding in it each
-   target's text, absolute and relative to the `cwd`). A write blocks when any operand reaches a
-   target. No operand position (a copy's last word), option test (a copy's link option) or per-tool
-   syntax turns a block into a pass, so a copy out of a protected file or out of `~/.claude` blocks,
-   as `ln` of it does on main, and so does a move or delete of a directory that holds one.
+   a target when any suffix of its text after its leading dashes, read the same way, reaches one (so
+   a value attached after a letter or a cluster, `-dops/judge`, `-ft<dir>`, `-t.`, `--x=<dir>`, is
+   read, and a suffix `/` or `~` is an ancestor of a target and `.` is the `cwd`: `-rf` reaches
+   nothing, but `--exclude=target/` does). A rule reaches the result of reading each suffix within
+   clause 4's linear bound (for example by normalizing the word once and finding in it each target's
+   text, absolute and relative to the `cwd`). A write blocks when any operand reaches a target. No
+   operand position (a copy's last word), option test (a copy's link option) or per-tool syntax
+   turns a block into a pass, so a copy out of a protected file or out of `~/.claude` blocks, as
+   `ln` of it does on main, and so does a move or delete of a directory that holds one.
 3. **No directory model.** A command that holds any word that can change the directory, the work
    tree or the home blocks every writer it holds, whatever its operands: a closed list the rule
    names, at least ADR 0038 clause 2's (`cd`, `pushd`, `popd`, `eval`, `CDPATH` in any case and
-   form, a shell's `-c`), the option words by which a tool runs in another directory, alone or
-   with an attached value (`-C`, `--directory`, `--chdir`, `-D` and `--chdir` of `sudo`,
-   `--git-dir`, `--work-tree`, `find`'s `-execdir`), and the assignments `HOME=`, `PWD=`,
-   `GIT_DIR=` and `GIT_WORK_TREE=` (with or without `export`, `env` or `declare`), each in any
-   position. So operands are read against the event's `cwd` and home only when nothing in the
-   command can move them, which is stricter than ADR 0038 clause 2 (a write, unlike a search,
-   gets no relative-only test).
+   form, a shell's `-c`), the option words by which a tool runs in another directory, alone or with
+   an attached value (`-C`, `--directory`, `--chdir`, `-D` and `--chdir` of `sudo`, `--git-dir`,
+   `--work-tree`, `find`'s `-execdir`), any word, other than the expansions clause 2 reads, that
+   holds the name `HOME` or `PWD` (an assignment with or without `export`, `env` or `declare`, a
+   loop variable, `read HOME`, `printf -v HOME`, a nameref `x=HOME`), and the assignments `GIT_DIR=`
+   and `GIT_WORK_TREE=`, each in any position. So operands are read against the event's `cwd` and
+   home only when nothing in the command can move them, which is stricter than ADR 0038 clause 2 (a
+   write, unlike a search, gets no relative-only test).
 4. **Bounded and fail-closed.** ADR 0038 clause 3 holds unchanged: the rule's time is linear in
    the command's length, with a fixed number of file-system calls per command (no per-word walk
    or `realpath`: clause 2 compares text, so a symlink is clause 5's), a command above a fixed
@@ -167,15 +168,15 @@ carries out.
    `true&cp`, `$(cp`, a backquoted `cp`; and each separator before and after it), the writer's name
    in upper case and as an absolute path, and the target moved to each operand position (a source, a
    `-t` value, an `=` value, a value attached after an option letter or cluster, relative and
-   absolute), spelled with each home and directory variable clause 2 expands, and, for a word that
-   is not an option, each target's ancestors (a protected directory's leading parts, `.claude`, the
-   home, a worktree root and `/`); each blocks, and `-rf` and `--exclude=target/` alone don't. When
-   ADR 0038's task 1 (#987) has put its generator on main, task 2 extends it; else task 2 adds these
-   forms as cases of its own. Plus one case per writer, in-place spelling and directory-changing
-   word on the closed lists (each in a command with a write to an absolute path that is no target,
-   which blocks), a timing unit at the length cap, a case at the cap and one past it, one case per
-   exception the hook can raise and one unreadable event. Task 2 writes it, as part of its proposal
-   (protected, CONSTITUTION 12).
+   absolute), spelled with each home and directory variable clause 2 expands, and each target's
+   ancestors (a protected directory's leading parts, `.claude`, the home, a worktree root and `/`),
+   as a word and as an option value (`-t.`, `-t~`, `--target-directory=.`); each blocks, and `-rf`
+   alone doesn't. When ADR 0038's task 1 (#987) has put its generator on main, task 2 extends it;
+   else task 2 adds these forms as cases of its own. Plus one case per writer, in-place spelling and
+   directory-changing word on the closed lists (each in a command with a write to an absolute path
+   that is no target, which blocks), a timing unit at the length cap, a case at the cap and one past
+   it, one case per exception the hook can raise and one unreadable event. Task 2 writes it, as part
+   of its proposal (protected, CONSTITUTION 12).
 3. **A measurement:** none. The rule reads text, and the gate runs the rule on the forms that
    matter; ADR 0038's task 2 (#988) measures the isolation layer that owns the residual.
 4. **Reviewer vigilance:** P32's "Reviewers check" line, for what the gate can't reach: a
@@ -190,7 +191,7 @@ the old reading back: a first-word-only finding (a prefixed case passes), an exa
 name (`CP` passes), a last-operand-only copy (a source or a `-t` value passes), an option test for
 links (`cp` of a `~/.claude` file passes), a whitespace-only word split (`(cp` and `true&cp` pass),
 a first-letter-only option value (`-ft<dir>` or `-dops/judge` passes), an unexpanded `${HOME}` or
-`$PWD`, a descendant-only match (`rm -rf ops` passes), an ancestor reading of option suffixes (`-rf`
+`$PWD`, a descendant-only match (`rm -rf ops` passes), a reading of option letters as paths (`-rf`
 blocks), and a write let through after a `cd`, `-C` or `HOME=` (`cd ~/.claude` and a write to
 `$PWD/settings.json` passes). Task 1's proposal replays PR #1099's reviewed spellings (rounds 1 to
 3) on its folded comparison and lists the reading on main as its residual (clause 6).
@@ -240,19 +241,20 @@ P32, added to ops/PRINCIPLES.md:
 >   `~+` to its `cwd`, anywhere, and the `/System/Volumes/Data` prefix cut; a word that is not an
 >   option reaches a target when it is, is an ancestor of, or lies under the home's `.claude` or a
 >   `PROTECTED` entry (as whole components), or is a worktree root or its ancestor; an option word
->   when a suffix after its dashes is or lies under the home's `.claude` or a `PROTECTED` entry; a
->   write blocks when any operand reaches a target, with no operand position, option test or
->   per-tool syntax turning a block into a pass; (3) a command holding any word that can change the
->   directory, the work tree or the home (a closed list: ADR 0038 clause 2's, the tools' directory
->   options alone or attached, `find -execdir`, and the `HOME`, `PWD`, `GIT_DIR` and `GIT_WORK_TREE`
->   assignments) blocks every writer it holds; (4) ADR 0038 clause 3 holds: time linear in the
->   command's length, a fixed number of file-system calls per command, a command over a fixed length
->   blocked, any exception or unreadable event a block; (5) its residual list holds only ADR 0038
->   clause 4's kinds, hard links that exist before the command, `/.vol` paths and, in a proposal (6)
->   covers, the rule's reading on main; (6) a proposal that changes only how paths are compared
->   applies its comparison to every operand the rule on main reads, adds no per-tool reading and no
->   file-system call per Bash operand, and lists the rule's reading on main as its residual, with
->   ADR 0047's task 2; a pass through that reading is task 2's, not a finding of the proposal.
+>   when a suffix after its dashes reaches one the same way; a write blocks when any operand reaches
+>   a target, with no operand position, option test or per-tool syntax turning a block into a pass;
+>   (3) a command holding any word that can change the directory, the work tree or the home (a
+>   closed list: ADR 0038 clause 2's, the tools' directory options alone or attached, `find
+>   -execdir`, and any word but clause 2's expansions that holds the name `HOME` or `PWD`, and the
+>   `GIT_DIR` and `GIT_WORK_TREE` assignments) blocks every writer it holds; (4) ADR 0038 clause 3
+>   holds: time linear in the command's length, a fixed number of file-system calls per command, a
+>   command over a fixed length blocked, any exception or unreadable event a block; (5) its residual
+>   list holds only ADR 0038 clause 4's kinds, hard links that exist before the command, `/.vol`
+>   paths and, in a proposal (6) covers, the rule's reading on main; (6) a proposal that changes
+>   only how paths are compared applies its comparison to every operand the rule on main reads, adds
+>   no per-tool reading and no file-system call per Bash operand, and lists the rule's reading on
+>   main as its residual, with ADR 0047's task 2; a pass through that reading is task 2's, not a
+>   finding of the proposal.
 > - **Decided in:** ADR 0047.
 > - **Enforced by:** nothing yet; ADR 0047's task 2 adds the self-test's prefixed, joined,
 >   case-changed, operand-position, variable-spelled and ancestor forms of every blocked write (a
@@ -289,9 +291,10 @@ Harder: ordinary commands block: a copy, archive or `rm -rf` whose later words n
 or `~/.claude` anywhere (`cp ops/judge/policy.py target/scratch/`, `tar -czf x.tgz ops/judge`, `git
 rm x && git log -- ops/judge/policy.py`), any write in a command with a `cd`, a `-C` or a `HOME=`,
 whatever its paths (`cd wt && rm -rf /abs/target/scratch/x`, `git -C wt rm x`), a path that holds a
-protected entry's components outside the repository (`/tmp/x/ops/judge/y`), a delete or move of a
-directory that holds a target (`rm -rf crates`, `rm -rf .` at a checkout's root), and any command
-holding a writer word followed by a protected path, such as a `grep` for `rm` in a protected file.
-Sessions pay for that with the Read and Grep tools, Write, and absolute paths. Not covered: writes
-through anything clause 5 lists, until the isolation layer is on (#988); the read rules (P25), the
-push rule (P26) and the post rules.
+protected entry's components outside the repository (`/tmp/x/ops/judge/y`), an option word ending in
+`/` or `~` (`--exclude=target/`, `--target-directory=/tmp/x/`), a delete or move of a directory that
+holds a target (`rm -rf crates`, `rm -rf .` at a checkout's root), and any command holding a writer
+word followed by a protected path, such as a `grep` for `rm` in a protected file. Sessions pay for
+that with the Read and Grep tools, Write, and absolute paths. Not covered: writes through anything
+clause 5 lists, until the isolation layer is on (#988); the read rules (P25), the push rule (P26)
+and the post rules.
