@@ -229,6 +229,14 @@ fn plan(
             // say, ends otherwise; no `Content-Range` is read).
             let to_end = length.saturating_sub(eocd.cd_offset);
             read_cd = r.read(url, eocd.cd_offset, to_end)?;
+            // `Ranges` promises exactly `to_end` bytes; a reader that breaks it (extra leading
+            // bytes that still end with the tail would move the directory) is refused here.
+            if u64::try_from(read_cd.len()).ok() != Some(to_end) {
+                return Err(format!(
+                    "directory read is {} bytes, expected {to_end}",
+                    read_cd.len()
+                ));
+            }
             let split = usize::try_from(eocd.cd_size).map_err(|_| "directory too large")?;
             match read_cd.get(..split) {
                 Some(cd) if read_cd.ends_with(&tail) => cd,

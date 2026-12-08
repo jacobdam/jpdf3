@@ -633,3 +633,92 @@ fn archive_names_and_member_numbers() {
     assert!(safe.takes("0000013.pdf") && !safe.takes("0000014.pdf"));
     assert!(!safe.takes("0000013.txt"));
 }
+
+#[test]
+fn two_sources_keep_their_archives_and_counts_apart() {
+    // A second set (SafeDocs layout, its own folder) after the first: each planned archive
+    // names its source, and each set's header counts only its own archives.
+    let safe_base = "https://digitalcorpora.s3.amazonaws.com/corpora/files/safe/zipfiles/";
+    let safe = ArchiveSource {
+        name: "safe",
+        base: safe_base,
+        layout: Layout::SafeDocs,
+        archives: 1,
+        every: 1,
+        modulus: 3,
+        license: "other terms",
+    };
+    let mut s = two_archives();
+    let other = archive(
+        &[
+            stored("0000003.pdf", b"%PDF-1.4 three"),
+            stored("0000004.pdf", b"%PDF-1.4 four: not sampled"),
+            stored("0000006.txt", b"text"),
+        ],
+        0,
+    );
+    let safe_url = format!("{safe_base}0000-0999/0000.zip");
+    s.files.insert(safe_url.clone(), other);
+    let sources = [source(2), safe];
+    let planned = plan_sample(&s, &sources, None, 4).unwrap();
+    let urls: Vec<_> = planned.iter().map(|p| (p.source, p.url.clone())).collect();
+    assert_eq!(urls, [(0, url("000")), (0, url("001")), (1, safe_url)]);
+    let counts = source_counts(&sources, &planned);
+    assert_eq!(
+        counts[0].header_tail(&sources[0]),
+        " archives=2 every=1 of=2 modulus=2 sampled=3 too_large=1 other=1 skipped: directory=1 \
+         encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: test terms"
+    );
+    assert_eq!(
+        counts[1].header_tail(&sources[1]),
+        " archives=1 every=1 of=1 modulus=3 sampled=1 too_large=0 other=1 skipped: directory=0 \
+         encrypted=0 data_descriptor=0 flags=0 method=0 name=0 empty=0 license: other terms"
+    );
+}
+
+#[test]
+fn a_directory_read_of_another_length_is_refused() {
+    // One extra leading byte that still ends with the tail would move the directory by one.
+    let a = archive(&[stored("000/000002.pdf", b"%PDF-1.4 two")], 65_535);
+    let mut longer = vec![b'X'];
+    longer.extend_from_slice(&a[56..]);
+    let to_end = sub(a.len(), 56);
+    let mut s = Served::default();
+    s.files.insert(url("000"), a);
+    s.answers.insert(56, longer);
+    let e = plan_sample(&s, &[source(1)], None, 1)
+        .unwrap_err()
+        .to_string();
+    let want = format!(
+        "build: {}: directory read is {} bytes, expected {to_end}",
+        url("000"),
+        add(to_end, 1)
+    );
+    assert_eq!(e, want);
+}
+
+#[test]
+fn par_map_runs_at_most_32_workers() {
+    // Each item waits (up to 2 s) until `jobs` items are running at once, and the most seen
+    // is recorded: 32 jobs reach 32 at once; 40 asked for still run at most 32.
+    for jobs in [32, 40] {
+        let items: Vec<usize> = (0..jobs).collect();
+        let (active, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        par_map(&items, jobs, |_| {
+            let now = active.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+            most.fetch_max(now, Ordering::SeqCst);
+            let start = std::time::Instant::now();
+            while active.load(Ordering::SeqCst) < jobs
+                && start.elapsed() < std::time::Duration::from_secs(2)
+            {
+                most.fetch_max(active.load(Ordering::SeqCst), Ordering::SeqCst);
+                std::thread::yield_now();
+            }
+            most.fetch_max(active.load(Ordering::SeqCst), Ordering::SeqCst);
+            active.fetch_sub(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(most.load(Ordering::SeqCst), fetch::MAX_JOBS, "{jobs} jobs");
+    }
+}

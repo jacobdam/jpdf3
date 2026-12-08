@@ -224,7 +224,8 @@ issues #1072, #941, #653 and #654; see Planned)
    - Per sampled archive (up to `jobs` at once, 1–32): its length, then one ranged read of its
      last `min(length, 65 577)` bytes; `find_eocd` (item 9); the central directory
      from the tail, or a second ranged read from `cd_offset` to the end (the directory, the end
-     record and its comment), which must end with the whole tail, byte for byte; the git blob id
+     record and its comment), which must be exactly that long and end with the whole tail, byte
+     for byte; the git blob id
      of the directory followed by the end record and its comment (the bytes from `cd_offset` to
      the end); then `parse_central_directory`. Then for each usable member: a name not of the
      set's form is counted `other`; one outside the modulus is left out (not counted); one with
@@ -327,9 +328,9 @@ input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, ab
 32 jobs stay under 1.1 GiB (ADR 0023 item 3). Archive rows: `size` ≤ 16 MiB, `csize` ≤
 16 MiB + 64 KiB, `data` ≥ 30, member name ≤ 255 bytes. `build`: per-file cap 16 MiB;
 `ls-tree` output is read from git in one buffer (a pinned repository listing, a few MB). The
-archive sample's plan (item 10): at most 200 000 planned members; per job a 65 578-byte tail or
-a directory read of at most 2 MiB + 65 557 + 1 bytes (the directory, the end record and its
-comment), plus the planned members (names and offsets) of at most 200 000 members and one more
+archive sample's plan (item 10): at most 200 000 planned members; per job a tail of at most
+65 577 bytes and a directory read of at most 2 MiB + 65 557 bytes (the directory, the end record
+and its comment; a read of another length is refused), plus the planned members (names and offsets) of at most 200 000 members and one more
 archive's directory per job; the pins file up to 1 MiB + 1. The
 zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so
 at most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a
@@ -500,7 +501,10 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   changed failing the pin; a directory read answered from another offset, or with one directory
   byte changed, refused; the member cap charged while planning (200 000 planned; 200 001 fails at
   the sixth archive with no later archive requested); a missing archive and a non-zip naming the
-  archive; `par_map` order and its stop after an error, with one worker and with four; a skipped
+  archive; two sets planned together, each archive naming its set and each set's header counts
+  only its own; a directory read one byte longer than asked refused; `par_map` order and its
+  stop after an error, with one worker and with four, and at most 32 workers at once (32 jobs
+  reach 32, 40 asked for still run 32); a skipped
   slot never hiding the error recorded after it, and two errors after it reporting the first; the
   pins file round trip (rows on lines 5 and 6) and each bad row (two or four columns, a leading
   zero, 0, an uppercase or short blob id, a URL twice) as exactly the line and the problem; the
@@ -510,8 +514,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   at `tools/corpus`, and a hard link at the pins file, each refused, with stand-in pins a
   following reader would return (the same tree without links returns them); a pins file of
   exactly 1 MiB read and one byte more refused; bytes that are not UTF-8 refused without being
-  quoted; the committed `archive-pins.tsv` parses, pins exactly the 200 sampled archives, and is
-  `write_pins`' exact text for its rows;
+  quoted; the committed `archive-pins.tsv`, read once as a repository input, parses, pins
+  exactly the 200 sampled archives, and its bytes are `write_pins`' exact text for its rows;
 - zip reader (`zip_tests.rs`; archives written byte by byte in the test, signatures as literal
   bytes, not the reader's constants): an archive written by Python's `zipfile` (a stored, a deflated
   member and a directory, as hex); a built archive read end to end (members' bytes found from the

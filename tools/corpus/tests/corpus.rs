@@ -716,12 +716,18 @@ fn sampled_archive_urls() -> std::collections::HashSet<String> {
 /// writes for them (so `--repin` reproduces the file from the same answers).
 #[test]
 fn committed_archive_pins_cover_exactly_the_sample() {
-    let pins = archive::load_pins(&repo_root()).unwrap();
+    // Read once, as a repository input: the bytes compared are the bytes parsed.
+    let input = jpdf_fsio::read_repo_input(
+        &repo_root(),
+        Path::new(archive::PINS_REL),
+        archive::MAX_PINS_BYTES,
+    )
+    .unwrap();
+    let pins = archive::pins_from(&input).unwrap();
     let urls: std::collections::HashSet<String> = pins.iter().map(|p| p.url.clone()).collect();
     assert_eq!(pins.len(), 200);
     assert_eq!(urls, sampled_archive_urls());
-    let committed = std::fs::read_to_string(repo_root().join(archive::PINS_REL)).unwrap();
-    assert_eq!(archive::write_pins(&pins), committed);
+    assert_eq!(archive::write_pins(&pins).as_bytes(), input.bytes());
 }
 
 /// ADR 0044 Verification for the pins: a symbolic link at the pins file, at
