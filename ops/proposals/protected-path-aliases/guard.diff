@@ -1,9 +1,10 @@
 --- a/.claude/hooks/guard.py
 +++ b/.claude/hooks/guard.py
-@@ -301,16 +301,33 @@
+@@ -300,4 +300,15 @@
+             return None
          d = parent
- 
- 
++
++
 +def fold(s):
 +    """A path folded the way a case-insensitive APFS volume (the Mac's default) compares names, as
 +    far as the protected list needs (#817, audit 0008 CX.14; #963): on such a volume
@@ -13,9 +14,9 @@
 +    (ß and ss), none of them protected. On a case-sensitive volume an alias is another file, and
 +    the guard blocks it too; no tracked file is one."""
 +    return s.casefold()
-+
-+
- def is_protected_rel(rel):
+ 
+ 
+@@ -305,14 +316,31 @@
      if rel is None or rel.startswith("../"):
          return False
 -    return any(rel == p.rstrip("/") or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED)
@@ -27,19 +28,42 @@
 +    return False
  
  
++HOME_FIRMLINK = "/System/Volumes/Data"  # macOS serves the user volume under / and under this prefix
++
++
  def is_home_claude(path, cwd):
 -    """~/.claude config is off-limits, except per-project memory notes (~/.claude/projects/*/memory/)."""
--    p = os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path)))
--    base = os.path.join(HOME, ".claude")
 +    """~/.claude config is off-limits, except per-project memory notes (~/.claude/projects/*/memory/).
-+    Compared folded (fold), so ~/.Claude is the same directory on a case-insensitive volume."""
-+    p = fold(os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path))))
++    Each spelling is compared folded (fold): the path as written and its realpath (symlinks
++    resolved), each also with the /System/Volumes/Data firmlink prefix removed; any one inside
++    ~/.claude and outside the memory notes blocks (#817; PR #1099 R1.3). /.vol/<dev>/<ino>
++    spellings stay a residual."""
+     p = os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path)))
+-    base = os.path.join(HOME, ".claude")
+-    if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
+-        return False
+-    return p == base or p.startswith(base + os.sep)
 +    base = fold(os.path.join(HOME, ".claude"))
-     if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
-         return False
-     return p == base or p.startswith(base + os.sep)
-@@ -924,6 +941,41 @@
-         ("Write", {"file_path": os.path.join(HOME, ".claude/settings.json"), "content": "{}"}, True),
++    for q in (p, os.path.realpath(p)):
++        for r in (q, q[len(HOME_FIRMLINK):] if fold(q).startswith(fold(HOME_FIRMLINK) + "/") else q):
++            r = fold(r)
++            if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", r):
++                continue
++            if r == base or r.startswith(base + os.sep):
++                return True
++    return False
+ 
+ 
+@@ -834,4 +862,8 @@
+     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+     R = lambda p: os.path.join(root, p)  # noqa: E731
++    import tempfile  # a symlink to ~/.claude in a temp directory, removed at the end
++    link_dir = tempfile.mkdtemp(prefix="guard-selftest-")
++    home_link = os.path.join(link_dir, "home-claude")
++    os.symlink(os.path.join(HOME, ".claude"), home_link)
+     cases = [
+         # (tool, input, should_block)
+@@ -925,4 +957,45 @@
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/memory/note.md"), "content": "n"}, False),
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
 +        # Case and Unicode aliases of protected paths (#817 CX.14, #963): one per entry, and near misses.
@@ -73,10 +97,22 @@
 +        ("Write", {"file_path": os.path.join(HOME, ".CLAUDE/Projects/x/Memory/note.md"), "content": "n"}, False),
 +        ("Write", {"file_path": os.path.join(HOME, ".Claude/projects/x/Settings.json"), "content": "n"}, True),
 +        ("Write", {"file_path": os.path.join(HOME, ".claude-notes/x.md"), "content": "n"}, False),
++        ("Write", {"file_path": HOME_FIRMLINK + os.path.join(HOME, ".claude/settings.json"), "content": "{}"}, True),
++        ("Write", {"file_path": HOME_FIRMLINK.lower() + os.path.join(HOME, ".Claude/settings.json"), "content": "{}"}, True),
++        ("Write", {"file_path": HOME_FIRMLINK + os.path.join(HOME, ".claude/projects/x/memory/n.md"), "content": "n"}, False),
++        ("Write", {"file_path": "/System/Volumes/DataX" + os.path.join(HOME, ".claude/settings.json"), "content": "{}"}, False),
++        ("Write", {"file_path": os.path.join(home_link, "settings.json"), "content": "{}"}, True),
++        ("Bash", {"command": "cp x " + HOME_FIRMLINK + os.path.join(HOME, ".claude/settings.json")}, True),
 +        ("Bash", {"command": "cp x Crates/jpdf-alloc/src/SYS.RS"}, True),
 +        ("Bash", {"command": "rm ops/Judge/verdict.py"}, True),
 +        ("Bash", {"command": "git checkout -- constitution.md"}, True),
 +        ("Bash", {"command": "cp x ops/Proposals/y.md"}, False),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "fn f(){ unsafe { } }"}, True),
          ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "// unsafe is banned\nfn f() { let s = \"unsafe\"; }"}, False),
-         ("Write", {"file_path": R("crates/jpdf-syntax/src/lexer.rs"), "content": "const U: &str = \"https://x\"; fn f() { unsafe { } } const V: &str = \"\";"}, True),
+@@ -1099,4 +1172,6 @@
+             failures += 1
+             print("FAIL: PROTECTED differs from ops/judge/protected.txt")
++    os.unlink(home_link)
++    os.rmdir(link_dir)
+     print("guard selftest: %d/%d passed" % (len(cases) - failures, len(cases)))
+     return 1 if failures else 0
