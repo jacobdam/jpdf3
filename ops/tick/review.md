@@ -154,7 +154,25 @@ Each round K runs in this order:
      its triage line reads `filed: #N (ops-sev:high, not reproduced)`.
    - **Fix only what was found.** Answer "not proven" by stating the limitation in the text.
      Never build new enforcement tooling (scanners, tripwires, extra checkers) in answer to a
-     finding: file an issue for it.
+     finding: file an issue for it. That covers extending a checker the PR itself added: when
+     a finding shows a check that reads source text (no other constructor, no call to X) misses
+     a spelling, the check doesn't prove its claim and no added case will make it prove it.
+     Drop the check, or narrow its claim to what it does prove, unless the spec names the check.
+   - **A finding on a fix stops the patching.** A blocker or major on lines that this PR's own
+     fix commits added or changed (not round 1's code) is a second-generation finding. Before
+     fixing it, re-read the ADR or spec clause the code serves, and give the triage line one of:
+     `fixed in <sha> (required: <quoted clause>)`, `narrowed in <sha>: <the claim or code
+     removed>`, or `redesigned in <sha>: <the one change>`, with the test written and run red
+     before the code. The second second-generation finding on the same thread (one check,
+     mechanism or claim, across rounds) gets no third patch: narrow it, or escalate it as
+     step 6 does (draft, `ai-review` failure, `needs-design`, the ledger on the issue).
+   - **A scope regrade that is rejected goes to design, not into code.** A regrade or dispute
+     whose reason quotes an ADR or spec clause that leaves the case out of scope (residual,
+     not defended, a later task) asks what the design covers, which a reviewer can't settle.
+     If a reviewer rejects it (or the two reviewers split on it, which counts as rejected),
+     build nothing for it: its triage line reads `scope question: <the clause>`, and once the
+     round's other fixes are pushed the PR escalates as step 6 does, whatever K is. The design
+     session rules on it (ops/tick/design-technical.md output 3, or output 4 for the owner).
 5. **K < 4: re-review** (round K+1, a fresh reviewer, delta brief) if a blocker or major was
    fixed, regraded or disputed, or the fixes changed code, tests or logic beyond wording; else
    post `ai-review` (below) with `target_url` set to the URL that `gh pr comment` printed for
