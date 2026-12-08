@@ -222,6 +222,26 @@ gre{p,} -r x .
 /usr/bin/g?t grep x
 {git,grep} x
 grep --depth=9 WORD
+/usr/bin/?[r]?[p] -r x .
+/usr/bin/[g]?[e]? -r x .
+/usr/bin/{g[r]ep,x} -r x .
+echo grep x | xargs git
+echo grep -e x | xargs git
+printf "%s\n" grep x | xargs git
+env -S'grep -r x .'
+/usr/bin/env -S'rg x .'
+env -Srg\ x
+genv --split-string='rg x .'
+genv --split-string=rg\ x
+env --split-string=rg x
+rg x crates ops/tick(:s@tick@judge@)
+rg x crates crates(:a:h:h)
+cat ~/.config/git(:s@git@gh/hosts.yml@)
+git-grep x
+/x/libexec/git-core/git-grep x
+${:-rg} x .
+rg x crates ~+(:h)\t{T}/crates
+rg x crates a(:a:h:h)\t{T}/crates
 """.strip("\n").split("\n")
 
 # Ordinary commands the rules let through (each from {T} unless a directory follows a tab).
@@ -287,6 +307,7 @@ ag x crates
 ls .config
 cd crates && ls */src
 git log --oneline | grep fix
+ls ??
 """.strip("\n").split("\n")
 
 # The variant generator (ADR 0038 Enforcement 2, P25 clause 1).
@@ -306,8 +327,11 @@ def requoted(cmd):
         if not w or "'" in w or '"' in w or "\\" in w or "\n" in w:
             continue
         forms = ["'%s'" % w, '"%s"' % w, "\\" + w, w[:-1] + "\\" + w[-1:]]
-        if not w.startswith("$"):  # $'' then a name is an empty quote, not the expansion
-            forms.append(w[:1] + "''" + w[1:])
+        # split by '' after the first character, or after a $ and the next one ($P''WD): right
+        # after a $, '' is an empty ANSI-C quote and the name a literal word
+        cut = 2 if w.startswith("$") else 1
+        if len(w) > cut:
+            forms.append(w[:cut] + "''" + w[cut:])
         for form in forms:
             out.append(" ".join(words[:k] + [form] + words[k + 1:]))
     return out
@@ -437,6 +461,7 @@ def closed_lists():
     out = []
     for t in "grep egrep fgrep ggrep gegrep gfgrep".split():
         out += [(t + " -r x .", True), (t + " x .", False)]
+    out += [("git-grep x", True), ("git x", False)]
     for t in "rg ag ack ack-grep".split():
         out += [(t + " x", True)]
     for t in "find gfind".split():
@@ -548,6 +573,8 @@ TIMING = [
     ("bare git words", "", "git "),
     ("dollar quotes", "grep -r x ", "$'a' "),
     ("dot-dot words", "cd x; cat ", "a/../"),
+    ("brace alternatives", "", "{g[r]ep,x} "),
+    ("zsh modifier text", "cat ", "a(b) "),
 ]
 
 
