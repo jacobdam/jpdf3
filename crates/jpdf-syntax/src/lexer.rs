@@ -21,7 +21,7 @@ fn is_delimiter(b: u8) -> bool {
     )
 }
 
-fn is_regular(b: u8) -> bool {
+pub(crate) fn is_regular(b: u8) -> bool {
     !is_whitespace(b) && !is_delimiter(b)
 }
 
@@ -58,8 +58,8 @@ pub(crate) enum Token<'a> {
 
 /// Where a scan's keyword search resumes after a value failed to parse (ADR 0040): a byte
 /// offset into the parser's input and the rule that chose it. Only this module builds one, one
-/// constructor per rule, at a point the lexer or the parser saw, so a scan has no way to resume
-/// at a point it computed itself. Rule 6 (a stream body) is the rebuild scan's (#1031).
+/// constructor per rule, at a point the lexer, the parser or the stream body rule saw, so a scan
+/// has no way to resume at a point it computed itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Resume {
     rule: ResumeRule,
@@ -80,6 +80,9 @@ pub(crate) enum ResumeRule {
     AfterReference,
     /// Rule 5: the input ends inside a value; the point is the end of the input.
     EndOfInput,
+    /// Rule 6: a stream body failed (ISO 32000-2 §7.3.8); the point is the first byte after
+    /// `stream` that the body rule did not accept (`stream::read_body_within`).
+    StreamBody,
 }
 
 impl Resume {
@@ -115,6 +118,15 @@ impl Resume {
         Self {
             rule: ResumeRule::EndOfInput,
             at: len,
+        }
+    }
+
+    /// Rule 6's point, built by the stream body rule only (`stream.rs`): this module doesn't
+    /// read stream bodies.
+    pub(crate) fn stream_body(at: usize) -> Self {
+        Self {
+            rule: ResumeRule::StreamBody,
+            at,
         }
     }
 
@@ -485,6 +497,33 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.check()
     }
 
+    /// Steps over at most `max` bytes of white space (Table 1), each charged: the rebuild's
+    /// check at a direct `/Length`'s end (`stream::read_body_within`).
+    pub(crate) fn skip_whitespace_at_most(&mut self, max: usize) -> Result<(), SyntaxError> {
+        let mut n: usize = 0;
+        while n < max && self.peek().is_some_and(is_whitespace) {
+            self.bump();
+            n = n.saturating_add(1);
+            self.check()?;
+        }
+        self.check()
+    }
+
+    /// The bytes that may still be charged before the budget check fails: the rebuild's
+    /// look-back reads no more than this before it charges (specs/core/rebuild.md item 2).
+    /// Built for the scan's tests until #1032 calls the scan from the chain read.
+    #[cfg(test)]
+    pub(crate) fn budget_left(&self) -> usize {
+        self.budget.remaining()
+    }
+
+    /// Charges `n` bytes the caller read from the data without lexing them (the rebuild's
+    /// look-back before `obj`, a stream length check's compare), then checks the budget.
+    pub(crate) fn charge_read(&mut self, n: usize) -> Result<(), SyntaxError> {
+        self.budget.charge(n);
+        self.check()
+    }
+
     /// If the input continues with the bytes `lit` (whatever follows them: `endstreamendobj`
     /// starts with `endstream`), steps over them and returns true; otherwise charges nothing and
     /// returns false. Only the bytes of `lit` are looked at.
@@ -532,6 +571,60 @@ impl<'a, 'b> Lexer<'a, 'b> {
         }
         self.check()?;
         Ok(None)
+    }
+
+    /// Searches forward, as [`Lexer::find`] does, for the first place where one of `needles`
+    /// starts, and returns it with the needle's index (the first that matches there). Charged
+    /// and bounded like `find`: every byte up to the needle's end, and a needle must end within
+    /// what the lexing budget has left. Not found: the bytes searched are charged, the position
+    /// is unchanged and the answer is `None`. Each position is compared with each needle, so
+    /// the work is linear in the bytes searched (at most the needles' total length per byte).
+    /// Built for the scan's tests until #1032 calls the scan from the chain read.
+    #[cfg(test)]
+    pub(crate) fn find_first_of(
+        &mut self,
+        needles: &[&[u8]],
+    ) -> Result<Option<(usize, usize)>, SyntaxError> {
+        let rest = self.data.get(self.pos..).unwrap_or_default();
+        let room = self.budget.remaining();
+        let window = rest.get(..room).unwrap_or(rest);
+        let found = (0..window.len()).find_map(|at| {
+            let tail = window.get(at..).unwrap_or_default();
+            needles
+                .iter()
+                .position(|n| !n.is_empty() && tail.starts_with(n))
+                .map(|which| (at, which))
+        });
+        if let Some((at, which)) = found {
+            let len = needles.get(which).map_or(0, |n| n.len());
+            let scanned = at.saturating_add(len);
+            let start = self.pos.saturating_add(at);
+            self.budget.charge(scanned);
+            self.pos = self.pos.saturating_add(scanned);
+            self.check()?;
+            return Ok(Some((start, which)));
+        }
+        if window.len() < rest.len() {
+            // As in `find`: the budget ran out before the end of input.
+            self.budget.charge(window.len().saturating_add(1));
+        } else {
+            self.budget.charge(window.len());
+        }
+        self.check()?;
+        Ok(None)
+    }
+
+    /// The furthest position this lexer has lexed to: its position, or the end of a white-space
+    /// and comment run a look-ahead skipped and rewound over (`skipped`), whichever is later. A
+    /// look-ahead also rewinds over at most one short token after such a run, which this
+    /// doesn't count. Built for the scan's tests until #1032.
+    #[cfg(test)]
+    pub(crate) fn reach(&self) -> usize {
+        self.skipped
+            .iter()
+            .flatten()
+            .map(|(_, end)| *end)
+            .fold(self.pos, usize::max)
     }
 
     /// After an integer: if `gen R` follows (ISO 32000-2 §7.3.10), consumes it and returns the
