@@ -246,6 +246,16 @@ pub(crate) fn chain_only(
     (got, cause)
 }
 
+/// The bytes and objects the chain read alone charged to a fresh budget before it answered,
+/// as `parse` reads it.
+#[cfg(test)]
+pub(crate) fn chain_charges(data: &[u8], limits: &Limits) -> (usize, usize) {
+    let budget = LexBudget::new(data.len(), limits);
+    let mut cause = RebuildCause::NoStartxref;
+    let _ = XrefDocument::read_chain(data, limits, Mode::Refuse, &budget, &mut cause);
+    (budget.used(), budget.objects())
+}
+
 /// How far [`XrefDocument::read`] goes once it finds an `/Encrypt` value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {

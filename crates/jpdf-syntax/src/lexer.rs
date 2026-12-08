@@ -255,6 +255,12 @@ impl LexBudget {
         self.used.get()
     }
 
+    /// Objects built so far (tests: the rebuild keeps the chain read's count).
+    #[cfg(test)]
+    pub(crate) fn objects(&self) -> usize {
+        self.objects.get()
+    }
+
     fn charge_one(&self) {
         self.charge(1);
     }

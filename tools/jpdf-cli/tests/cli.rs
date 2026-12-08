@@ -264,6 +264,28 @@ fn a_file_cut_after_its_objects_is_rebuilt() -> io::Result<()> {
     Ok(())
 }
 
+/// A file with no `startxref` whose newest trailer has an `/Encrypt` value: the rebuild refuses
+/// it (a rebuilt document is never decrypted, specs/core/rebuild.md item 5), so `info` exits 3
+/// as for any encrypted document. Near miss: the same trailer without `/Encrypt` is rebuilt
+/// (exit 0).
+#[test]
+fn a_rebuild_that_finds_encrypt_exits_3() -> io::Result<()> {
+    let valid = minimal_pdf(1);
+    let cut = valid
+        .windows(9)
+        .position(|w| w == b"startxref")
+        .expect("a startxref");
+    for (extra, want) in [("/Encrypt 9 0 R", 3), ("", 0)] {
+        let mut bytes = valid[..cut].to_vec();
+        bytes.extend(format!("trailer\n<< /Root 1 0 R {extra} >>\n%%EOF\n").as_bytes());
+        let f = temp_file(&bytes)?;
+        let o = cli(&["info", f.to_str().unwrap()])?;
+        assert_eq!(code(&o), Some(want), "{extra}: {o:?}");
+        assert_eq!(o.stdout.is_empty(), want != 0, "{extra}: {o:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn bad_input_files_exit_2_or_3() -> io::Result<()> {
     let valid = minimal_pdf(3);
