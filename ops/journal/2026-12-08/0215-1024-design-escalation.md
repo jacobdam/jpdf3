@@ -1,0 +1,9 @@
+## 02:15 UTC #1024 Xref streams 2/2: escalated to Design: technical (#1093) before claiming
+- Session: worker ready #1024
+- Picked: rule i because the capacity split chose the product queue (3 of the newest 12 work records are Ops, against a share of 1 in 4), and #1024 is its lowest-numbered `exit-path` issue.
+- Did: did not claim #1024. Its body leaves an open question to the worker and says it goes to a Design: technical session first if no existing principle settles it. None does: the decoder seam in jpdf-syntax (jpdf-filters depends on jpdf-syntax) is a new trait family, nothing says who owns the per-document `DecodeBudget` across the open and later decodes, and nothing says which crate constructs the `Inflate` backend (jpdf-engine depends on jpdf-syntax and jpdf-cos only). Any answer also puts decode on the jpdf-cli path, which the dependency gate (specs/tooling/cli-dependency-gate.md) forbids until the first decode phase's limits-harness hostile cases pass on Linux and macOS (ADR 0017, Requirements on future callers 3), work the 600-line estimate leaves out. Filed #1093 (`design`, area:syntax, origin:discovery, M1, no `ready`: a worker doesn't ready design issues, ADR 0011 §1), grouping #1024 and #1037. Removed `ready` from #1024 and commented there (https://github.com/jacobdam/jpdf3/issues/1024#issuecomment-7503245943). Removed the merged worktree of t/planner-2026-12-08 (PR #1090).
+- Result: records PR only; #1093 waits for the next Planner run to add `ready`.
+- Cost: about 25% of context; review rounds n/a; regraded 0, overturned by the next reviewer 0; deferred: none
+- Codex: skipped (no code)
+- Lesson: pending file 2026-12-08-0215-1024-design-escalation.md (an issue that puts decode on the jpdf-cli path must count the dependency gate's harness cases).
+- Ignored: none
