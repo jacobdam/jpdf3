@@ -107,9 +107,11 @@ fn a_lone_null_at_the_resume_point_decides() {
 }
 
 /// Rule 6, the refusal after an earlier stream with no `endstream` (specs/core/rebuild.md item
-/// 4): the later stream is refused at the byte after its `stream`, where the trailer starts; a
-/// scan that jumped past the rest of the file after the refusal would open it as plain. Its
-/// near miss without `/Encrypt` takes the trailer's root.
+/// 4): the later stream is refused at the byte after its `stream`, the end-of-line marker
+/// before the trailer; a scan that jumped past the rest of the file after the refusal would open
+/// it as plain. Its near miss without `/Encrypt` takes the trailer's root. No trailer can start
+/// at the point itself (`streamtrailer` is one token), so a point one byte late still passes
+/// here: `a_header_at_or_before_the_resume_point`'s `rule 6 refused` case pins it exactly.
 #[test]
 fn a_trailer_after_a_refused_stream_is_read() {
     let cut: &[u8] = b"8 0 obj << >> stream\nx\n10 0 obj << >> stream\n";

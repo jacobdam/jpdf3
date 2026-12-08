@@ -151,10 +151,8 @@ enum Value {
 
 /// The scan's position rules (specs/core/rebuild.md item 3).
 struct Cursor {
-    /// Bytes before it are not lexed again for a value: the furthest point the last object or
-    /// trailer's parse reached, look-aheads included (`Lexer::reach`).
-    lexed: usize,
-    /// Where the next keyword search starts.
+    /// Where the next keyword search starts: after a parse, the furthest point it reached,
+    /// look-aheads included (`Lexer::reach`), so nothing it lexed is searched again.
     search: usize,
     /// A header starts at or after it: the end of the last object that parsed, or the end of
     /// the last failed header's `obj`.
@@ -173,20 +171,18 @@ impl Cursor {
     /// over is not searched again (R1.2); a header may still start after `end`.
     fn parsed(&mut self, end: usize, reach: usize) {
         let reach = reach.max(end);
-        self.lexed = self.lexed.max(reach);
         self.search = self.search.max(reach);
         self.floor = self.floor.max(end);
     }
 
     /// After a value or trailer that failed (`Malformed`); the keyword that started it ended at
-    /// `keyword_end`. The search and `lexed` move to the point the parser or the stream body
+    /// `keyword_end`. The search moves to the point the parser or the stream body
     /// rule reported (ADR 0040), and to no other: never before `keyword_end`, never past the
     /// end of the file (`len`). So an `obj` or a `trailer` that was the rejected token is found
     /// and read as the next header or trailer (rule 1), and no byte of a token that lexed in
     /// full is searched again (rules 2 to 5).
     fn failed(&mut self, keyword_end: usize, resume: Resume, len: usize) {
         let at = resume.at().min(len);
-        self.lexed = self.lexed.max(at);
         self.search = self.search.max(at).max(keyword_end);
         self.floor = self.floor.max(keyword_end);
     }
@@ -206,7 +202,6 @@ pub(crate) fn scan(
     let mut marks: Vec<Mark> = Vec::new();
     let mut roots = Roots::new(limits.max_xref_sections);
     let mut cur = Cursor {
-        lexed: 0,
         search: 0,
         floor: 0,
         no_endstream_from: None,
@@ -389,7 +384,7 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
     }
     let at = p.lexer.pos();
     if cur.no_endstream_from.is_some_and(|from| at >= from) {
-        return Err(stream::refused(at));
+        return Err(stream::refused(&p.lexer));
     }
     // A direct length only: an indirect one can't be resolved before the table is built. Its
     // check reads at most `MAX_GAP` + 9 bytes, so it can't look over a long run once per
@@ -424,9 +419,6 @@ fn trailer(
     keyword_end: usize,
     cur: &mut Cursor,
 ) -> Result<Option<Option<ObjRef>>, SyntaxError> {
-    if at < cur.lexed {
-        return Ok(None);
-    }
     let before = at.checked_sub(1).and_then(|b| data.get(b)).copied();
     // The byte before the keyword is read, so it is charged (S1.1).
     Parser::new(data, at, limits, budget)
@@ -546,6 +538,7 @@ fn fallbacks(kept: &[u32], marks: &[Mark]) -> (Option<Mark>, Option<Mark>, usize
 mod tests {
     use super::{Mark, fallbacks, header_start, scan};
     use crate::lexer::LexBudget;
+    use crate::object::{ObjRef, Object};
     use crate::{Limits, SyntaxError};
 
     /// The scan passes the budget left to the look-back (R3.1): a header padded with a 100 000
@@ -606,6 +599,48 @@ mod tests {
         assert_eq!(header_start(&data, at, 0, 100_006), whole);
         assert_eq!(header_start(&data, at, 0, 100_005), whole);
         assert_eq!(header_start(&data, at, 0, 100_004), (None, 100_005));
+    }
+
+    /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
+    /// read, 11 are not (the byte before the 10 it reads is a digit, so regular).
+    #[test]
+    fn the_look_back_reads_ten_digits() {
+        let start = |header: &str| {
+            let data = format!(" {header} obj");
+            header_start(data.as_bytes(), data.len() - 3, 0, usize::MAX).0
+        };
+        assert_eq!(start("4294967295 0"), Some(1));
+        assert_eq!(start("14294967295 0"), None);
+        assert_eq!(start("1 0000065535"), Some(1));
+        assert_eq!(start("1 00000065535"), None);
+    }
+
+    /// `MAX_GAP` (specs/core/rebuild.md item 4): a direct `/Length` followed by 4 bytes of
+    /// white space and `endstream` is trusted, so the forged `endstream` and trailer in its data
+    /// are skipped and the catalog fallback gives 1; with 5 the data runs to the forged
+    /// `endstream`, and the trailer after it names 5.
+    #[test]
+    fn the_length_check_steps_over_four_bytes() {
+        let root = |gap: usize| {
+            let forged = format!("x\nendstream\ntrailer << /Root 5 0 R >>{}", " ".repeat(gap));
+            let data = format!(
+                "5 0 obj << /Type /Catalog >> endobj\n1 0 obj << /Type /Catalog >> endobj\n\
+                 7 0 obj << /Length {} >> stream\n{forged}endstream endobj\n",
+                forged.len() - gap
+            );
+            let limits = Limits::default();
+            let budget = LexBudget::new(data.len(), &limits);
+            scan(data.as_bytes(), &limits, &budget)
+                .map(|r| r.and_then(|r| r.trailer.get(b"Root").and_then(Object::as_ref)))
+        };
+        let num = |n| {
+            Ok(Some(ObjRef {
+                num: n,
+                generation: 0,
+            }))
+        };
+        assert_eq!(root(4), num(1));
+        assert_eq!(root(5), num(5));
     }
 
     fn mark(offset: u32, catalog: bool, typed: bool) -> Mark {

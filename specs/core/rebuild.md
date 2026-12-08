@@ -28,13 +28,13 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    the integer `G` (a `u16`) and the keyword `obj` ending where the found `obj` ends; anything
    else is not a header and the search goes on after the `obj`. A `trailer` is one when the byte
    before it is neither regular nor `/` and it lexes as the keyword `trailer`.
-3. **Positions.** The scan keeps three positions. `lexed`: bytes before it are never lexed again
-   for a value. `search`: where the next search starts. `floor`: a header starts at or after it.
+3. **Positions.** The scan keeps two positions. `search`: where the next search starts.
+   `floor`: a header starts at or after it.
    - A value or trailer dictionary that parses and ends at `e` moves `floor` to `e`, and
-     `lexed` and `search` to the furthest point its parse's look-aheads reached (the white space
+     `search` to the furthest point its parse's look-aheads reached (the white space
      and comments after it), so a header inside it (in a string, in stream data) or in a comment
      right after it is not found.
-   - One that fails (`Malformed`) moves `lexed` and `search` to the resume point the parser
+   - One that fails (`Malformed`) moves `search` to the resume point the parser
      reports (`Resume`, ADR 0040) and to no other (`search` never before the failed keyword's
      end), and `floor` to the failed keyword's end. Nothing in the scan steps back from a
      lexer position by a count (`Cursor::failed`). The point, by how the value failed:
@@ -61,7 +61,6 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
      A point is at most the end of the file. So no byte inside a string, name or number that
      lexed in full, or inside a reference's parts, is searched again, and no byte from the
      point on is skipped. Objects after a failed value are found.
-   - A `trailer` before `lexed` is skipped.
 4. **Definitions.** Every header found is a definition of its number, recorded with the offset of
    its first digit; the last in file order wins, with its generation. A header whose value fails
    to parse is still the definition (a resolve of it is then that object's `Malformed`), as
@@ -171,7 +170,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   nested in unterminated strings, arrays and dictionaries, bare keywords, a stream with no
   `endstream`, closed strings, padded headers, comments, names spelling the keywords, and rule
   1's long keywords) at 500, 1000 and 1500 repeats add the same charge per 500 and stay under
-  9 × their length; so do six mixes after a stream with no `endstream`. Test
+  9 × their length; six mixes after a stream with no `endstream`, at one count each, stay
+  under 9 × their length too. Test
   `stream_lengths_add_no_work`: streams whose direct `/Length` points into one white-space run
   stay under the bound, and add the same charge each time the stream count and the run grow
   together. The root choice lexes nothing, so it is outside the byte budget: it sorts the
@@ -206,10 +206,12 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
 - **Where the search resumes** (ADR 0040). A failed value can't hide a trailer or a header from
   the scan, nor make it read one from inside a token that lexed: the point comes from the
   parser, by rule (item 3). Tests `a_trailer_at_the_resume_point_is_read` and
-  `a_trailer_after_a_refused_stream_is_read`: for rules 1, 2, 3 and each case of rule 6, a
-  trailer with `/Encrypt` starts exactly at the point and refuses the file, and its near miss
-  without `/Encrypt` takes that trailer's root. Test `a_header_at_or_before_the_resume_point`:
-  for rules 2, 4, 5 and rule 6's data and refusal cases, a `1 0 obj` in a closed string, in a
+  `a_trailer_after_a_refused_stream_is_read`: for rules 1, 2, 3 and rule 6's data and
+  end-of-line cases, a trailer with `/Encrypt` starts exactly at the point and refuses the file,
+  and its near miss without `/Encrypt` takes that trailer's root; after a refused stream it
+  starts one byte after the point (the end-of-line marker; `streamtrailer` would be one token),
+  so the refusal's point is pinned by the header test's `%` case. Test
+  `a_header_at_or_before_the_resume_point`: for rules 2, 4, 5 and rule 6's data and refusal cases, a `1 0 obj` in a closed string, in a
   comment at the point or in the swallowed bytes is not a header, and for rule 1 the rejected
   `obj` is; each near miss differs by the rule's condition and gets the other answer. Each
   rule's point moved one byte later fails one of these tests (rule 5's point is the end of the
@@ -235,9 +237,11 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   (`resume_tests.rs`).
 - **Should-reject and near-miss pairs.** Each rule's trailer or header at its resume point
   (read, or not a header) against its near miss (above), and each limit at its bound and one
-  under. Item 2, 4 and 5's pairs (headers in strings, comments and stream data; the root rules;
-  the encryption refusals; the forged trailer's length gap; names; the digit bound) are
-  #1032's fixtures, through `Document::open` with the engines' readings.
+  under; the look-back's 10 digits against 11 (`scan::tests::the_look_back_reads_ten_digits`)
+  and a forged trailer behind a length with 4 bytes of white space against 5
+  (`scan::tests::the_length_check_steps_over_four_bytes`). Item 2, 4 and 5's other pairs
+  (headers in strings, comments and stream data; the root rules; the encryption refusals;
+  names) are #1032's fixtures, through `Document::open` with the engines' readings.
 - **Not seen by these tests:** allocation sizes beyond `jpdf-mem`'s accounting, and the time a
   500 MiB scan takes (ADR 0021 task 2 adds the rebuild cases to `cargo xtask limits`, #588).
 

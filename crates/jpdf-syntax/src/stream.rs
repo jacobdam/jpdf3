@@ -116,9 +116,11 @@ pub(crate) fn read_body_within(
 
 /// The rebuild scan's refusal of a stream after an earlier one had no `endstream`
 /// (specs/core/rebuild.md item 4): no `endstream` can follow, so the body is not searched.
-/// Rule 6's point is `at`, the byte after `stream`, where this rule stopped.
+/// `lexer` stands just after the `stream` keyword, as for [`read_body_within`]; rule 6's point
+/// is that position, where this rule stopped, read here so the caller passes no offset.
 #[cfg(test)]
-pub(crate) fn refused(at: usize) -> ParseError {
+pub(crate) fn refused(lexer: &Lexer<'_, '_>) -> ParseError {
+    let at = lexer.pos();
     ParseError::Malformed {
         what: NO_ENDSTREAM,
         offset: at,
