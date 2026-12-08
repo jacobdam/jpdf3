@@ -678,6 +678,14 @@ mod tests {
         symlink(base.join("moved"), root.join(jpdf_corpus::WIDE_DIR_REL)).unwrap();
         let e = refused(&root, &["--repin"]).to_string();
         assert!(e.contains("wide: not a plain directory;"), "{e}");
+        // Refused by the output check itself, before any input is read.
+        match Outputs::check(&root, Tier::Wide(2)) {
+            Err(e) => assert!(
+                e.to_string().contains("wide: not a plain directory;"),
+                "{e}"
+            ),
+            Ok(_) => panic!("a linked wide directory passed the output check"),
+        }
         for (i, part) in [regress, earlier, pins].into_iter().enumerate() {
             let root = make(&format!("hard{i}"));
             std::fs::hard_link(root.join(part), base.join(format!("second{i}"))).unwrap();
@@ -747,6 +755,46 @@ mod tests {
         let e = got.unwrap_err().to_string();
         assert_eq!(requests, 1, "{e}");
         assert!(e.contains("/0000-0999/0128.zip: no host: "), "{e}");
+        // Shard 0002 missing fails too, and `wide_prior` gives regress then every earlier
+        // shard, in order, each with its own rows (not only the first or the last shard).
+        let (root, _, _) = shard("three-no-two", 3, &[]);
+        std::fs::remove_file(root.join(Tier::Wide(2).manifest_rel())).unwrap();
+        let host = NoHost::default();
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
+        assert!(matches!(k, jpdf_fsio::ReadErrorKind::Io(_)), "{k:?}");
+        assert_eq!(host.requests(), 0);
+        let (root, _, _) = shard("prior", 3, &[]);
+        let row = |b: char| {
+            format!(
+                "{}\t5\thttps://raw.githubusercontent.com/o/r/c/{b}.pdf\n",
+                b.to_string().repeat(40)
+            )
+        };
+        std::fs::write(root.join(regress), row('a')).unwrap();
+        std::fs::write(root.join(earlier), format!("{}{}", row('b'), row('c'))).unwrap();
+        std::fs::write(root.join(Tier::Wide(2).manifest_rel()), row('d')).unwrap();
+        let prior = wide_prior(&root, 3).unwrap();
+        let got: Vec<(&str, Vec<&str>)> = prior
+            .iter()
+            .map(|(rel, m)| {
+                (
+                    rel.as_str(),
+                    m.entries.iter().map(|e| &e.blob[..1]).collect(),
+                )
+            })
+            .collect();
+        let two = Tier::Wide(2).manifest_rel();
+        let want = [
+            (regress.as_str(), vec!["a"]),
+            (earlier.as_str(), vec!["b", "c"]),
+            (two.as_str(), vec!["d"]),
+        ];
+        assert_eq!(got, want);
+        assert_eq!(
+            wide_prior(&root, 1).unwrap().len(),
+            1,
+            "shard 1: regress only"
+        );
         // Shard 1 needs no earlier shard. With no `wide` directory, a build refused for a missing
         // input leaves none behind; one that passes every input makes it before its requests.
         let root = base.join("first");

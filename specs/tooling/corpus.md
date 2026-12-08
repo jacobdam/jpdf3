@@ -625,8 +625,11 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   manifest or at the `wide` directory, a hard link at each input, a missing earlier shard and
   missing pins, and pins that lack the shard's archives each fail with no request made, and the
   clean tree with one job makes exactly one request, archive 0064's length; `build wide-0003`
-  with shard 0001 missing or linked fails with no request, and with both earlier shards makes
-  one, archive 0128's length; `build wide-0001` needs no earlier shard, and with no `wide`
+  with shard 0001 missing or linked, or shard 0002 missing, fails with no request, and with
+  both earlier shards makes one, archive 0128's length; `wide_prior` for shard 3 gives
+  `regress.tsv`, shard 0001 and shard 0002 in that order, each with its own rows, and for
+  shard 1 `regress.tsv` alone; a link at the `wide` directory fails `Outputs::check` itself;
+  `build wide-0001` needs no earlier shard, and with no `wide`
   directory a build refused for missing `regress.tsv` or pins leaves none, while one that reads
   every input makes it (`build_wide_reads_every_input_before_any_request`); `make_dir` refuses
   a link, a file and `..` (`make_dir_refuses_links_and_files`); `build` and
