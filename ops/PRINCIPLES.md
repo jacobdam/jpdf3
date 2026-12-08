@@ -502,3 +502,32 @@ the highest in either file or in an open PR (P18).
   the rule; a false positive is listed, not fixed by reading the shell.
 - **Paths:** `.claude/hooks/guard.py`, `ops/proposals/guard-*`, `ops/proposals/guard-*/**`,
   `ops/protected-tests/guard-*/**`, `ops/proposals/agent-branch-ruleset*`.
+
+## P33. A rejected scope regrade is a quick owner question, asked once, before the finding is built
+- **Invariant:** a regrade or dispute of a blocker or major rests on scope only when its triage
+  line, as posted, has the scope form (`regraded <grade> (scope: <path> <clause>): "<quote>":`
+  or `disputed (scope: <path> <clause>): "<quote>":`) with a quote verbatim in an ADR, a
+  principles entry, a file under `specs/`, docs/PRODUCT.md or PLAN.md on origin/main, or in an
+  earlier owner answer to a scope question; never for a finding whose grade rests on a
+  CONSTITUTION rule. A reviewer's rejection of such a line (a missing line or a split between
+  two reviewers included) becomes a `scope question:` triage line and one `Scope question`
+  comment per round on the PR, after which the PR is a draft with `ai-review` failure and its
+  issue carries `owner-todo`, unless the author accepts the rejection and fixes the finding.
+  At most one open question per PR and two per issue; past that, a rejection is final. The
+  owner's answer is final: out of scope counts as an accepted regrade or dispute, in scope as a
+  final rejection, and no later ruling covers the finding. K and the cap don't move while the
+  PR waits; after the answer, ops/tick/review.md steps 5 and 6 run as for that ruling, and an
+  in-scope answer after the final check allows one more check of its fix. A scope question
+  doesn't spend the design step.
+- **Decided in:** ADR 0048.
+- **Enforced by:** nothing yet; ADR 0048's task 1 writes the rules into ops/tick/review.md and
+  the files that cite them. The parking reuses the scheduler's skip of a PR whose issue carries
+  `owner-todo`. The retro counts questions per issue (ADR 0010 Success check). The rest is
+  reviewer vigilance.
+- **Reviewers check:** a change to the review rules keeps the scope form fixed at triage time
+  (a regrade can't become a question after its rejection), the quote checked against
+  origin/main (never the PR's head), the CONSTITUTION exclusion, both bounds, and K unchanged
+  while the PR waits; a reviewer ruling on a scope-form line checks that the quote is in the
+  cited file and bears on the finding's case.
+- **Paths:** `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/adr/0010-*`,
+  `ops/adr/0011-*`, `ops/adr/0048-*`.
