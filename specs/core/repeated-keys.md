@@ -154,10 +154,10 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    Algorithms 3 to 5, with hashlib's MD5 and its own RC4, so that both passwords open each base
    file; the reader controls (Security) check that they do for `r4`. A reading is item 2's: the
    page widths, `e` (the engine refused the password it was given, or asked for one) or `x` (an
-   error, or no page). It is what the engine shows, not whether it authenticated the password:
-   pdfinfo prints the page of a file whose encryption dictionary it can't read, as an
-   unencrypted file (with `/V` null, it reports "Weird encryption info" and `Encrypted: no`), so
-   its `103` with no password means that, not an open with the empty password. The files hold
+   error, or no page). It is the page output, not whether the engine authenticated a password:
+   a `103` with no password can have several causes, which the cell doesn't tell apart (with
+   `/V` null, pdfinfo reports "Weird encryption info" and `Encrypted: no` before the page; the
+   `trailer.Encrypt` `-` and `n` files have no encryption dictionary at all). The files hold
    no string or stream to decrypt, so a crypt filter key changes a reading only where an engine
    checks it when it opens the file.
 8. **The keys** are every key `dict::parse` in jpdf-crypt reads for revisions 2 to 4 (in the
@@ -189,9 +189,12 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
 
 9. **What the table shows** (`crates/jpdf-crypt/tests/repeated_keys.rs` asserts each):
    - Each engine reads every repeat (18 keys, 8 shapes, 3 passwords: 1296 readings) as it reads
-     the file with the last entry alone, a null included, as in item 3. That shows which entry
-     an engine took only where it reads `a` and `b` differently: elsewhere any entry would give
-     the same reading (all 36 `r4.EFF` rows read as its `-` row does in every engine).
+     the file with the last entry alone, a null included, as in item 3. For one engine, a
+     repeat shows which entry it took only where that engine reads the one-entry files of the
+     entries present (`a`, `b`, `n`) differently: mutool reads `cf.StdCF:an` with a password as
+     `n` (`x`), though it reads `a` and `b` alike (`103`). Where an engine reads all of them
+     alike, any entry would give its reading (all 36 `r4.EFF` rows read as its `-` row in
+     every engine).
    - On 19 key and password pairs (`DISTINGUISHED`) every engine reads `a` and `b`
      differently, so there `ab` never reads as `a`: `r4.Filter` with each password, and
      `r4.P`, `r4.O`, `r4.U`, `r4.EncryptMetadata`, `r3.Length`, `r2.U`, `trailer.ID` and
@@ -302,8 +305,8 @@ Self-check:
      exactly 18 × 12 × 3, each reading cell is `e`, `x` or page widths and the versions line
      names the three engines with dotted versions, and `DISTINGUISHED` pins the 19 key and
      password pairs where every engine reads `a` and `b` differently, with `ab` unlike `a`
-     there. On the other pairs the last-entry claim holds for any entry an engine takes (item
-     9), so they are no evidence of which one it takes.
+     there. Outside them, a repeat is evidence for an engine only where that engine reads the
+     one-entry files of its entries differently (item 9).
   7. Part 2's pins of jpdf: `jpdf_reads_a_repeated_key_as_its_first_entry_today` checks every
      repeat row against the reading of its first entry (or the null-first and `/Encrypt`
      readings item 10 names, each pinned to its exact error: `NULL_FIRST` and the repeated

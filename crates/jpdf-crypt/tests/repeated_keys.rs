@@ -237,21 +237,26 @@ fn table() -> BTreeMap<Row, [String; 3]> {
     let mut rows = BTreeMap::new();
     let mut lines = TABLE.lines();
     let versions = lines.next().unwrap_or_default();
-    let names: Vec<&str> = versions
+    let fields: Vec<&str> = versions
         .strip_prefix("# ")
         .unwrap_or_default()
         .split("; ")
-        .map(|v| v.split(" version ").next().unwrap_or_default())
         .collect();
-    assert_eq!(names, ["qpdf", "mutool", "pdfinfo"], "{versions}");
-    assert!(
-        versions
-            .split("; ")
-            .all(|v| v.rsplit(' ').next().is_some_and(|n| n
-                .split('.')
-                .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())))),
-        "each engine's version is a dotted number: {versions}"
-    );
+    assert_eq!(fields.len(), 3, "{versions}");
+    for (field, name) in fields.iter().zip(ENGINES) {
+        let version = field
+            .strip_prefix(name)
+            .and_then(|v| v.strip_prefix(" version "))
+            .unwrap_or_default();
+        let parts: Vec<&str> = version.split('.').collect();
+        assert!(
+            parts.len() >= 2
+                && parts
+                    .iter()
+                    .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())),
+            "{name}'s field is `{name} version <n>.<n>[.<n>…]`: {versions}"
+        );
+    }
     assert_eq!(
         lines.next(),
         Some("key\tshape\tpassword\tfnv\tqpdf\tmutool\tpdfinfo")
@@ -376,6 +381,17 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
         }
     }
     assert_eq!(checked, 18 * 8 * 3 * 3);
+    // Revision 2 compares all 32 bytes of `/U`: with either password every engine opens `a` and
+    // refuses `b` (its last 16 bytes changed), so `ab` is refused and `ba` opened.
+    for pw in ["user", "owner"] {
+        for (shape, want) in [("a", "103"), ("b", "e"), ("ab", "e"), ("ba", "103")] {
+            assert_eq!(
+                at("r2.U", shape, pw),
+                &[want; 3].map(String::from),
+                "{shape} {pw}"
+            );
+        }
+    }
     let mut distinguished = Vec::new();
     for (k, _, _) in KEYS {
         for pw in PASSWORDS {
