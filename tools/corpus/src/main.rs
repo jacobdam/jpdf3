@@ -790,11 +790,12 @@ mod tests {
             (two.as_str(), vec!["d"]),
         ];
         assert_eq!(got, want);
-        assert_eq!(
-            wide_prior(&root, 1).unwrap().len(),
-            1,
-            "shard 1: regress only"
-        );
+        let one: Vec<String> = wide_prior(&root, 1)
+            .unwrap()
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .collect();
+        assert_eq!(one, [regress.clone()], "shard 1: regress only");
         // Shard 1 needs no earlier shard. With no `wide` directory, a build refused for a missing
         // input leaves none behind; one that passes every input makes it before its requests.
         let root = base.join("first");
