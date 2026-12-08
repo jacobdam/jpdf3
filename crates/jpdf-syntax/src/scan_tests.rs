@@ -1,10 +1,12 @@
 //! The rebuild scan, called directly (ADR 0021 point 4, ADR 0040; specs/core/rebuild.md): where
 //! the search resumes after a failed value (ADR 0040's Verification), the limits and the work
-//! bound. #1032 opens the same inputs through the engine, with item 2, 4 and 5's fixtures.
+//! bound. crates/jpdf-engine/tests/rebuild.rs opens the same inputs through the engine (#1032),
+//! with item 2, 4 and 5's fixtures.
 
 use crate::lexer::LexBudget;
 use crate::scan::scan;
-use crate::{Limits, Object, SyntaxError, Tolerance, Tolerances};
+use crate::xref::chain_charges;
+use crate::{Limits, Object, RebuildCause, SyntaxError, Tolerance, Tolerances, XrefDocument};
 
 /// What a scan answers, compared whole: the kept definitions as `(number, offset, generation)`,
 /// the root `(number, generation)` and the tolerances; `None` when no root was found.
@@ -453,4 +455,44 @@ fn a_missed_length_charges_its_check() {
     for data in [file("02"), file("04"), file("-1"), held("02")] {
         assert_exact_budget(&data);
     }
+}
+
+/// #1032 (specs/core/rebuild.md, Limits): the rebuild draws on the budget the chain read spent,
+/// bytes and objects, so a damaged file is bounded by one budget. Here the chain read lexes the
+/// catalog at `startxref 0` (its integer starts no cross-reference stream) and fails; `parse`
+/// answers the rebuilt view at exactly the chain read's charges plus the scan's, and one under
+/// either is the limit. A rebuild on a fresh budget would answer one under.
+#[test]
+fn the_rebuild_keeps_the_chain_reads_charges() {
+    let mut data = ROOT.to_vec();
+    data.extend(b"trailer\n<< /Root 1 0 R >>\nstartxref\n9\n%%EOF\n");
+    let (chain_bytes, chain_objects) = chain_charges(&data, &Limits::default());
+    assert!(
+        chain_bytes > 0 && chain_objects > 0,
+        "{chain_bytes} {chain_objects}"
+    );
+    let scan_bytes = charged(&data);
+    let parse =
+        |limits: &Limits| XrefDocument::parse(&data, limits).map(|d| d.recovery().rebuild());
+    let bytes = |slack| Limits {
+        lex_budget_factor: 0,
+        lex_budget_slack: slack,
+        ..Limits::default()
+    };
+    let rebuilt = Ok(Some(RebuildCause::NoSectionAtOffset));
+    assert_eq!(parse(&bytes(chain_bytes + scan_bytes)), rebuilt);
+    assert_eq!(
+        parse(&bytes(chain_bytes + scan_bytes - 1)),
+        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+    );
+    let objects = |n| Limits {
+        max_objects_per_document: n,
+        ..Limits::default()
+    };
+    let least = least_objects(&data) + chain_objects;
+    assert_eq!(parse(&objects(least)), rebuilt);
+    assert_eq!(
+        parse(&objects(least - 1)),
+        Err(SyntaxError::LimitExceeded("objects per document"))
+    );
 }

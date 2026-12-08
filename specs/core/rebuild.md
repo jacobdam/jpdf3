@@ -5,18 +5,38 @@ ISO 32000-2 clauses: §7.2.4 (comments), §7.3.10 (indirect objects), §7.3.8 (s
 §7.5.4 to §7.5.6 (cross-reference table, trailer, incremental updates), §7.5.8.2
 (cross-reference stream dictionary)
 Journeys: none (no UI; ADR 0021 Requirements on future callers 5)
-Status: the scan (items 2 to 5) is implemented and tested on its own (#1031, ADR 0040 task 2);
-no reader calls it yet. The chain read's trigger (item 1) and the view (item 6) are #1032; the
-used-entry trigger, entries counted as read and `/Prev 0` are #999
+Status: implemented for the chain read's trigger: the scan (items 2 to 5; #1031, ADR 0040 task
+2), the trigger (item 1) and the view (item 6; #1032, ADR 0040 task 3). The used-entry trigger,
+entries counted as read and `/Prev 0` are #999
 
 Decided in ADR 0021 (points 2 to 5) and ADR 0040 (where the scan resumes after a failed value);
 P11 is the principle reviewers check. The report it sets is specs/core/recovery.md.
 
 ## Behavior
-1. **Trigger** (#1032). A `Malformed` error from the `startxref` chain read of
-   `XrefDocument::parse` and `XrefDocument::open` starts the rebuild, at most once per open,
-   with the cause of the step that failed (`RebuildCause`, ADR 0021 point 2); a `LimitExceeded`
-   or `Unsupported` error starts nothing (point 3). #1032 adds the table of steps and causes.
+1. **Trigger.** A `Malformed` error from the `startxref` chain read of `XrefDocument::parse`
+   and `XrefDocument::open` starts the rebuild, at most once per open (nothing reads the chain
+   again after it), with the cause of the step that failed (`RebuildCause`, ADR 0021 point 2).
+   Every `Malformed` the chain read returns comes from one of these steps
+   (`XrefDocument::read_chain` sets the cause before each, and `parse_section` moves it from
+   `NoSectionAtOffset` to `BadSection` once the offset holds a section):
+
+   | Step | Cause |
+   |---|---|
+   | no `startxref` in the last 64 KiB | `NoStartxref` |
+   | the `startxref` offset is not a number (or fails to lex), or is past the end | `NoSectionAtOffset` |
+   | a `startxref` or `/Prev` offset that holds neither the `xref` keyword nor `N G obj` with a dictionary that parses and has `/Type /XRef` (a token that fails to lex, another keyword, an object whose dictionary fails to parse or has another type: `expected 'xref'`) | `NoSectionAtOffset` |
+   | a section that fails to parse once it is one (after `xref`, or after a cross-reference stream's dictionary parsed): a table's subsections, entries or trailer; a stream dictionary's values (`/W`, `/Index`, `/Size`), its data or records; a `/Prev` that is not a non-negative integer | `BadSection` |
+   | a `/Prev` that comes back to a section read | `PrevLoop` |
+   | two sections that overlap | `SectionsOverlap` |
+
+   A hybrid file's `/XRefStm` that can't be read is no error (`XRefStmIgnored`), so it starts
+   nothing. A `LimitExceeded` or `Unsupported` error (encrypted documents, a filtered
+   cross-reference stream, a stream section's offset before its object) is final and starts
+   nothing (point 3). So is a `Malformed` older section after `open` has selected an
+   `/Encrypt` value (`parse` refuses at that value): it is `Unsupported("encrypted
+   documents")`, never rebuilt, so the selected value is never dropped (test
+   `encrypted_tests::a_selected_encrypt_is_never_rebuilt_away`). `RebuildCause::UsedEntry` is
+   set by no reader yet (#999).
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
@@ -87,8 +107,8 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
       dictionary with `/Type /Catalog`;
    3. the last such definition that is a dictionary with a `/Pages` entry and no `/Type`.
 
-   With none, the scan answers `None`; #1032 then returns the chain read's error, so a file
-   that can't be repaired fails as before #577. The rebuilt trailer holds `/Root` alone.
+   With none, the scan answers `None`, and the chain read's error is returned, so a file that
+   can't be repaired fails as before the rebuild. The rebuilt trailer holds `/Root` alone.
    **Encryption** (ADR 0021 point 3, until #568's design; ADR 0022 point 5 over the scan's
    trailers): the trailers are the `trailer` dictionaries that parse and the dictionaries of
    streams with `/Type /XRef` (read before the stream's body), newest last in file order. When
@@ -99,9 +119,18 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    and any non-null `/Encrypt` value, or the key twice, in any trailer makes the document
    `Unsupported("encrypted documents")`. Cross-reference streams and object streams are
    otherwise read as plain objects (#578).
-6. **The view** (#1032). The rebuilt `XrefDocument` is a new value holding the scan's table and
+6. **The view.** The rebuilt `XrefDocument` is a new value holding the scan's table and
    trailer, with `recovery().rebuild()` set to the cause; its table and trailer never change.
-   #1032 states the rest (the report, the budget carried over, the CLI's exit codes).
+   The chain read's table, spans, trailer and tolerances are dropped when it fails, before the
+   scan runs (one table alive at a time). The view starts with no spans, no cache and no object
+   streams; it is never encrypted (`open` answers `Opened::Plain`). It keeps the lexing budget
+   and the object count the chain read and the scan spent (Limits). Its report
+   (specs/core/recovery.md) is the cause and the tolerances read from the view: the kinds the
+   chain read and the scan's lexer noted are dropped with the chain's view, and only the scan's
+   own `EncryptNullOverOlder` (item 5) and what later resolves note are kept (test
+   `the_report_holds_what_the_view_reads`: a name escape in a trailer is dropped, one in the
+   catalog the walk resolves is noted). The engine and the
+   CLI read it as any document: `jpdf-cli info` prints its page count (exit 0).
 
 ## Persistence
 Read only. Writers (M5) and verifiers (M9) read `recovery()` as ADR 0021's Requirements on future
@@ -113,14 +142,16 @@ None.
 ## Errors
 No new error. The scan answers a view, `None` (no root), a limit, or
 `Unsupported("encrypted documents")`; a `Malformed` value or trailer is stepped over, never
-answered. Once #1032 wires it: a rebuilt file opens (exit 0) or fails with the chain read's
-`Malformed` error (exit 2, as before #577), a limit (exit 2), or the refusal (exit 3).
+answered. So a file whose chain read is `Malformed` opens rebuilt (exit 0), or fails with the
+chain read's `Malformed` error when no root is found (exit 2, as before the rebuild), with a
+limit (exit 2), with the refusal (exit 3), or with what the page walk meets on the rebuilt view
+(a `Malformed` object, exit 2; an unsupported structure, exit 3).
 
 ## Limits
 No new `Limits` field (ADR 0021 point 4). The tests named here are in
 `crates/jpdf-syntax/src/scan_tests.rs` unless they say `scan::tests`.
 - **Lexing budget.** Every byte the scan searches, looks back over or lexes is charged to the
-  document's one budget, which the chain read will have drawn from (#1032); the look-back's
+  document's one budget, which the chain read has drawn from; the look-back's
   bytes are charged as read (`Lexer::charge_read`). The last search checks the budget, and the
   scan checks it once more before it answers (test `the_scan_answers_within_the_budget`: at
   exactly the bytes charged it answers, one less is `LimitExceeded("bytes lexed per
@@ -130,8 +161,11 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   at the budget, not after a long run (S2.2; test `scan::tests::the_look_back_stops_at_the_budget`:
   a 100 000-byte run at 0, 1 and 10 bytes left reads 1, 2 and 11 bytes; R3.1, test
   `scan::tests::the_scan_stops_the_look_back_at_the_budget`: through the scan, a budget the
-  search spends at `obj` ends one byte past it, and with room the whole run is charged). That
-  the chain read's charges and objects are kept is #1032's test.
+  search spends at `obj` ends one byte past it, and with room the whole run is charged). The
+  chain read's charges and objects are kept (test `the_rebuild_keeps_the_chain_reads_charges`:
+  `parse` answers the rebuilt view at exactly the chain read's bytes plus the scan's, and at
+  the least object limit the scan needs plus the chain read's objects; one under either is the
+  limit).
 - **Work bound.** The scan charges at most 9 bytes per byte of the file: at most 8 from the
   sum of what each step below can charge a byte, and under 1 more from the stream length
   checks, which can land on bytes already at their other maximums (R3.3):
@@ -182,8 +216,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   `LimitExceeded`: a wrongly rejected file, never a hang.
 - **Entries.** Every header recorded counts against `max_xref_entries`, including a later
   definition of a number already seen (test `the_scan_keeps_to_the_limits`: 4 headers at a limit
-  of 4 answer, at 3 `LimitExceeded("cross-reference entries")`). #1032 drops the chain read's
-  table before the scan's is built (one table alive at a time).
+  of 4 answer, at 3 `LimitExceeded("cross-reference entries")`). The chain read's table is
+  dropped before the scan's is built (one table alive at a time, item 6).
 - **Objects.** Every object the scan builds counts against `max_objects_per_document`, used or
   not (test `the_scan_counts_every_object_it_builds`: an unused `[1 2 3]` adds 4, at the least
   limit that answers and one under). Each parse has its usual per-parse limits (nesting depth,
@@ -223,7 +257,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   cross-reference stream's `/Encrypt` is read before its body, so a stream cut before its
   `endstream` is refused too. Not refused: a `trailer` dictionary that fails to parse, and a
   lone `/Encrypt null` in stream data whose length can't be trusted, which then decides as the
-  newest trailer; #1032's fixtures carry the engines' readings of each (R1.3).
+  newest trailer; `crates/jpdf-engine/tests/rebuild.rs` carries the engines' readings of each
+  (`encrypt-in-failed-trailer`, the `forged-trailer-*` near misses; R1.3).
 - **Arithmetic.** Positions use `saturating_*` and `checked_*`; an offset is converted to `u32`
   with `try_from` (files are at most `max_file_size`, 512 MiB by default). No product of input
   values is formed.
@@ -241,7 +276,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   and a forged trailer behind a length with 4 bytes of white space against 5
   (`scan::tests::the_length_check_steps_over_four_bytes`). Item 2, 4 and 5's other pairs
   (headers in strings, comments and stream data; the root rules; the encryption refusals;
-  names) are #1032's fixtures, through `Document::open` with the engines' readings.
+  names) are `crates/jpdf-engine/tests/rebuild.rs`'s fixtures, through `Document::open` with
+  the engines' readings.
 - **Not seen by these tests:** allocation sizes beyond `jpdf-mem`'s accounting, and the time a
   500 MiB scan takes (ADR 0021 task 2 adds the rebuild cases to `cargo xtask limits`, #588).
 
@@ -262,7 +298,17 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   caps at the limit and one under; the work bound (with rule 1's long keywords and growing
   stream lengths), the budget boundary, the charged reads before keywords, the object count.
   `scan.rs`'s own tests: the look-back at the budget, the fallbacks' merge.
-- #1032: `crates/jpdf-engine/tests/rebuild.rs` opens the same inputs and item 2, 4 and 5's
-  fixtures through `Document::open` and the CLI, each asserting the whole `Recovery` with the
-  qpdf, mutool and pdfinfo readings in its comment; each cause of item 1; the chain read's
-  charges and objects kept.
+- `crates/jpdf-engine/tests/rebuild.rs`, through `Document::open`, each asserting the page
+  count and the whole `Recovery` (or the error), with the qpdf 12.4.2, mutool 1.28.6 and
+  pdfinfo 26.11.0 readings in its comment: ADR 0040's Verification inputs (tests
+  `a_trailer_at_the_resume_point_is_read`, rules 1, 2, 3 and 6 with and without `/Encrypt`;
+  `a_header_at_or_before_the_resume_point`, rules 2, 4, 5 and 6 with rule 1, 4 and 6's near
+  misses); each cause of item 1 (`each_chain_cause_starts_the_rebuild`,
+  `a_broken_cross_reference_stream_starts_the_rebuild`, and `crates/jpdf-engine/tests/open.rs`);
+  item 2, 4 and 5's fixtures (definitions, roots, encryption, limits, comments and names,
+  stream data).
+- `crates/jpdf-syntax/src/scan_tests.rs` `the_rebuild_keeps_the_chain_reads_charges` (Limits).
+  The chain read's own exit paths and budget checks are tested on the chain read alone
+  (`xref::chain_only`), since a `Malformed` answer now starts the rebuild.
+- `tools/jpdf-cli/tests/cli.rs`: a file cut after its `startxref` keyword exits 0 with its 3
+  pages; a file whose rebuild refuses `/Encrypt` exits 3.

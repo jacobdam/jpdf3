@@ -1,7 +1,7 @@
 //! The rebuild: one forward scan of the file for `N G obj` headers and `trailer` dictionaries,
 //! which replaces the whole cross-reference view when the file's own can't be read (ADR 0021
 //! points 2 to 4). After a value fails, the search resumes where the parser says (ADR 0040).
-//! Spec: specs/core/rebuild.md. Built for its tests until #1032 calls it from the chain read.
+//! Spec: specs/core/rebuild.md.
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};

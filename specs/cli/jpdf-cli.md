@@ -38,6 +38,14 @@ After validation every command except `info` exits **3** (not implemented) witho
 `{"pages": N}` and a newline and exits 0. The engine currently understands only:
 - a classic cross-reference table found through the last `startxref` in the final 64 KiB
   (§7.5.5; trailing junk is tolerated), with `/Prev` chains (§7.5.6);
+- when that chain read is malformed (no `startxref`, an offset that holds no section, a section
+  that fails to parse, a `/Prev` loop, overlapping sections), the cross-reference rebuilt by one
+  scan of the file (specs/core/rebuild.md, ADR 0021, ADR 0040; #1032): a file it repairs exits
+  0 with the rebuilt view's page count; one whose scan finds an `/Encrypt` value it refuses is
+  `not implemented: encrypted documents` (exit 3); one it can't repair (no root found) fails
+  with the chain read's error (exit 2), as before the rebuild. The malformed answers named
+  below for the chain read are the rebuild's start: each is the answer only when the rebuild
+  finds no root;
 - an unencrypted document: the trailers of the `/Prev` chain are checked newest first, each
   once its section has parsed and passed the overlap check, and the newest trailer decides
   (#861, the owner's ruling on #842, option 1; #869, the owner's ruling, option 1;
@@ -124,7 +132,8 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   one with a `/Filter` is `not implemented: filtered cross-reference streams` (exit 3) until
   its data is decoded (#1024), and a malformed one is exit 2. Anything else there (an integer
   that starts no object, another object, bytes that fail to lex or parse at or after that
-  offset, other bytes) is malformed: `expected 'xref'` at that offset (exit 2). A limit hit
+  offset, other bytes) is malformed: `expected 'xref'` at that offset, which starts the rebuild
+  (above; exit 2 with that error when it finds no root). A limit hit
   while reading that object (nesting depth, string bytes, the lexing budget) is reported as
   that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
@@ -140,7 +149,10 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
   unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
   still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer` (exit 2), as is `/Prev null /Prev null`. An update's lone `/Encrypt null` in the newest
+  integer`, as is `/Prev null /Prev null`: a bad section, which since #1032 starts the rebuild
+  (exit 0 when it repairs the file, as for the one-page files of
+  `crates/jpdf-engine/tests/open.rs`; exit 3 when the scan finds an `/Encrypt` value it
+  refuses; exit 2 with the chain read's error when it finds no root). An update's lone `/Encrypt null` in the newest
   trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its one `/Root`
@@ -201,7 +213,7 @@ Not applicable (read-only).
 | FILE missing/unreadable | 2 | `jpdf-cli: cannot read "FILE": <io error>` |
 | FILE not a regular file (FIFO, device, directory, socket) | 2 | `jpdf-cli: cannot read "FILE": not a regular file` |
 | FILE larger than `max_file_size` | 2 | `jpdf-cli: limit exceeded: file size` |
-| malformed file (no `startxref`, bad xref, object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
+| malformed file (no `startxref`, bad xref, … that the rebuild can't repair; object header mismatch, overlapping objects, bad page tree, …) | 2 | `jpdf-cli: malformed PDF: <what>[ at byte <offset>]` (offset when the lexer knows it) |
 | a limit exceeded | 2 | `jpdf-cli: limit exceeded: <which>` |
 | `JPDF_MEM_CAP_MIB` malformed or below 129 | 2 | `jpdf-cli: JPDF_MEM_CAP_MIB: expected a whole number of MiB, at least 129` |
 | `JPDF_MEM_REPORT` set to anything but `1` | 2 | `jpdf-cli: JPDF_MEM_REPORT: expected 1` |

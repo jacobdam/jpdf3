@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::error::malformed;
-use crate::xref::{alloc_bytes, retained_cost};
+use crate::xref::{alloc_bytes, chain_only, retained_cost};
 use crate::{
     Decryptor, Dict, EncryptedDocument, LOCKED, Limits, ObjRef, Object, Opened, Recovery,
     SyntaxError, Tolerance, Tolerances, XrefDocument,
@@ -444,8 +444,10 @@ fn encrypt_comes_from_the_newest_trailer() {
     let (data, _) = file(&OBJECTS, &[&format!("/Size 8 /Root 1 0 R {e} /EncryptX 1")]);
     let doc = encrypted(&data);
     assert_eq!(doc.first_id(), [0x00, 0x11]);
-    // Older sections are still read: a malformed /Prev there is the answer, where `parse`
-    // stops at the selecting trailer. The middle trailer's first /Prev, the one read, is `(x)`.
+    // Older sections are still read: a malformed /Prev there is the chain read's answer, where
+    // `parse` stops at the selecting trailer. The middle trailer's first /Prev, the one read, is
+    // `(x)`. Since #1032 that answer starts the rebuild, whose scan refuses the newest trailer's
+    // `/Encrypt` value (a rebuilt document is never decrypted, specs/core/rebuild.md item 5).
     let (data, sections) = file(
         &OBJECTS,
         &[
@@ -456,8 +458,12 @@ fn encrypt_comes_from_the_newest_trailer() {
     );
     let middle = sections.get(1).copied().unwrap_or_default();
     assert_eq!(
-        opened(&data),
+        chain_only(&data, &Limits::default(), true).0,
         Err(malformed("/Prev is not an integer", middle))
+    );
+    assert_eq!(
+        opened(&data),
+        Err(SyntaxError::Unsupported("encrypted documents"))
     );
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
@@ -723,4 +729,39 @@ fn the_handler_sees_a_streams_indirect_length() {
             assert_eq!(*seen.lock().expect("not poisoned"), [obj(8), obj(3)]);
         }
     }
+}
+
+/// #1032 (R1.2 of PR #1139): once `open` has selected an `/Encrypt` value, a `Malformed` older
+/// section is refused as `parse` refuses the value, not rebuilt: here the section and its
+/// trailer are inside a string object, so the scan finds no trailer and would open the file as
+/// plain with catalog 1. Near miss: without `/Encrypt` the same file is rebuilt.
+#[test]
+fn a_selected_encrypt_is_never_rebuilt_away() {
+    let build = |encrypt: &str| {
+        let mut data =
+            b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n5 0 obj (\n".to_vec();
+        let at = data.len();
+        data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+        data.extend(format!("trailer\n<< /Size 1 /Root 1 0 R {encrypt}/Prev [1] >>\n").as_bytes());
+        data.extend(format!(") endobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+        (data, at)
+    };
+    let (data, at) = build("/Encrypt 9 0 R ");
+    assert_eq!(
+        chain_only(&data, &Limits::default(), true).0,
+        Err(malformed("/Prev is not an integer", at))
+    );
+    let refused = Err(SyntaxError::Unsupported("encrypted documents"));
+    assert_eq!(opened(&data), refused);
+    assert_eq!(
+        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        refused
+    );
+    let (plain, _) = build("");
+    let doc = XrefDocument::parse(&plain, &Limits::default()).expect("rebuilt");
+    assert_eq!(
+        doc.recovery().rebuild(),
+        Some(crate::RebuildCause::BadSection)
+    );
+    assert_eq!(opened(&plain), Ok(()));
 }

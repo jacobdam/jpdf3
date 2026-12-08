@@ -1,8 +1,9 @@
 //! The recovery report: what a reader accepted that ISO 32000-2 doesn't allow. ADR 0021 point 6;
 //! the tolerances, their readings and their fixtures are listed in specs/core/recovery.md.
 
-/// Why the rebuild replaced the file's cross-reference (ADR 0021 point 2). No reader starts the
-/// rebuild yet (#577 builds it), so [`Recovery::rebuild`] is always `None` today.
+/// Why the rebuild replaced the file's cross-reference (ADR 0021 point 2; specs/core/rebuild.md
+/// item 1). The chain read's causes start it today; [`RebuildCause::UsedEntry`] is set by none
+/// yet (#999).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RebuildCause {
     /// No `startxref` keyword in the last 64 KiB.
@@ -166,6 +167,14 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// A report with the rebuild's cause, if any, and the given tolerances.
+    pub const fn new(rebuild: Option<RebuildCause>, tolerances: Tolerances) -> Self {
+        Self {
+            rebuild,
+            tolerances,
+        }
+    }
+
     /// A report with no rebuild and the given tolerances.
     pub const fn with_tolerances(tolerances: Tolerances) -> Self {
         Self {
