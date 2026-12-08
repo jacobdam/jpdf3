@@ -75,14 +75,16 @@ fn a_trailer_at_the_resume_point_is_read() {
         ("rule 6 data", b"8 0 obj << >> stream\n"),
         ("rule 6 eol", b"8 0 obj << >> stream  "),
     ];
-    for (name, failed) in cases {
-        assert_eq!(
-            root(&cat(&[TWO, failed, ENCRYPTED])),
-            Err(ENCRYPTED_ERR),
-            "{name}"
-        );
-        assert_eq!(root(&cat(&[TWO, failed, PLAIN])), Ok(Some(5)), "{name}");
-    }
+    // Every case runs, so a failure names each rule it breaks.
+    let wrong: Vec<&str> = cases
+        .iter()
+        .filter(|(_, failed)| {
+            root(&cat(&[TWO, failed, ENCRYPTED])) != Err(ENCRYPTED_ERR)
+                || root(&cat(&[TWO, failed, PLAIN])) != Ok(Some(5))
+        })
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(wrong, Vec::<&str>::new());
 }
 
 /// Rule 6, the refusal after an earlier stream with no `endstream` (specs/core/rebuild.md item
@@ -145,17 +147,23 @@ fn a_header_at_or_before_the_resume_point() {
     ];
     let catalog = offset_of(TWO, 1);
     assert_eq!(catalog, Some(45));
+    // Every case runs, so a failure names each rule it breaks.
+    let mut wrong = Vec::new();
     for (name, keeps, redefines) in cases {
         let kept = cat(&[TWO, keeps]);
-        assert_eq!(offset_of(&kept, 1), catalog, "{name}");
-        assert_eq!(root(&kept), Ok(Some(1)), "{name}");
+        if offset_of(&kept, 1) != catalog || root(&kept) != Ok(Some(1)) {
+            wrong.push(format!("{name}: kept"));
+        }
         let header = cat(&[TWO, redefines]);
         let at = header
             .windows(7)
             .rposition(|w| w == b"1 0 obj")
             .and_then(|at| u32::try_from(at).ok());
-        assert_eq!(offset_of(&header, 1), at, "{name} near miss");
+        if offset_of(&header, 1) != at {
+            wrong.push(format!("{name}: redefined"));
+        }
     }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 /// specs/core/rebuild.md item 5's root rules (ADR 0021 point 4), each against its near miss.
