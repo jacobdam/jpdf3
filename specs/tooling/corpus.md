@@ -185,9 +185,8 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
    parses zip structures. It works on bytes the caller reads by range (no network of its own, no
    zip crate) and treats them as hostile input; the archive sample's plan (item 10) calls its
    end record and central directory parts, and `build regress`'s member reads call
-   `member`. Each failure
-   below is an error naming the problem (an archive error: it is never guessed at, and the plan
-   fails, item 10).
+   `member`. Each failure below is an error naming the problem (an archive error: it is never
+   guessed at, and the plan fails, item 10).
    - **End record** (`find_eocd`): `tail` must be exactly the archive's last
      `min(length, 65 577)` bytes (22 + the longest comment, 65 535, + the 20-byte zip64 locator,
      so the locator check always has its bytes; ADR 0023's amendment of 2026-12-07).

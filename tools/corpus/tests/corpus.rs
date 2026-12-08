@@ -26,7 +26,8 @@ fn scratch(name: &str) -> PathBuf {
 /// `--max-filesize` without a Content-Length), and `whole` ignore `--range` (a server that
 /// answers 200 with the whole archive). With `--head` it prints response headers with the
 /// file's length (names starting with `twice` give two `Content-Length` lines, `nolen` none,
-/// `zero`, `lead` and `word` a length of `0`, `01000` and `ten`, and `padN` a padding header that makes the response exactly N bytes for a 1000-byte file).
+/// `zero`, `lead` and `word` a length of `0`, `01000` and `ten`, and `padN` a padding header
+/// that makes the response exactly N bytes for a 1000-byte file).
 #[cfg(test)]
 fn fake_curl(dir: &Path) -> PathBuf {
     let script = format!(
