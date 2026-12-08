@@ -37,10 +37,14 @@ Decided in ADR 0040 (rules 1 to 5, Enforcement level 1) and P11. The rebuild sca
    keeps rule 2 as ADR 0040 gives it, and no test reaches it.
    `reference_tail`'s look-ahead discards a malformed generation token (the integer before it
    is answered), as before; it has no point of its own.
-4. **No other change.** The parser's callers in `xref.rs`, `xref_stream.rs` and `objstm.rs`
-   that read a malformed look-ahead as "not a section" or "not a stream" still do so: the match
-   on `SyntaxError::Malformed` in `parse_section` becomes one on `ParseError::Malformed`, the
-   others convert first. No `Limits` check, budget or charge moves.
+4. **No other change.** `parse_section` in `xref.rs` still reads bytes that don't lex at a
+   section offset as "not a section": its match on `SyntaxError::Malformed` becomes one on
+   `ParseError::Malformed`. The other callers in `xref.rs`, `xref_stream.rs` and `objstm.rs`
+   convert through `?` or `map_err`. No `Limits` check, budget or charge moves.
+5. **What the type doesn't stop.** The lexer's helpers (`check`, `name`, `escape`,
+   `skip_run`, …) return `SyntaxError` and pass through `?` as a `Stop`. None returns a
+   `Malformed` today; one that did would reach a scan as a stop with no point. A narrower
+   limit-only error for them is #1126.
 
 ## Persistence
 None: a parse result, not saved.
@@ -53,8 +57,7 @@ Unchanged: every message and offset a user sees is the `SyntaxError` of before.
 
 ## Limits
 No limit changes. A `Stop` (`LimitExceeded`, the memory refusal) carries no point, so no scan
-goes on after a limit. Building a point costs one `usize` and one branch per failure, never per
-token. Positions only grow by `saturating_add` within the input.
+goes on after a limit. Positions only grow by `saturating_add` within the input.
 
 ## Security
 - Arithmetic: the one sum is `offset + word.len()` for rule 2 after a regular run, both at
@@ -75,7 +78,8 @@ None (no UI).
 Same everywhere (core crate).
 
 ## Performance
-No change per token; one more `usize` in the error.
+A few more words per token (the token's start returned with it, a hex string's byte offset)
+and one `Resume` per failure; not measured, as no loop or allocation changes.
 
 ## Tests
 `crates/jpdf-syntax/src/resume_tests.rs`:

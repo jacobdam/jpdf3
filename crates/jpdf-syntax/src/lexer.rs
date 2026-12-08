@@ -134,7 +134,9 @@ impl Resume {
 /// A failure of the lexer or the parser. `Malformed` is `SyntaxError::Malformed` with its
 /// `Resume`: every malformed path of the lexer and the parser picks a rule to build one. Any
 /// other error (a limit, the memory refusal) is `Stop`: nothing may go on after it. Callers
-/// outside the scan convert it to `SyntaxError`, which drops the `Resume`.
+/// outside the scan convert it to `SyntaxError`, which drops the `Resume`. The type does not
+/// stop a helper that returns `SyntaxError` from passing a `Malformed` through `?` as a `Stop`
+/// (no helper does: they return limits only); a narrower error for them is #1126.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParseError {
     Malformed {
@@ -814,7 +816,7 @@ const MAX_GENERATION_TOKEN: usize = 64;
 /// ISO 32000-2 §7.3.3: numbers; anything else is a keyword.
 /// A number out of range is rule 2 of ADR 0040: the search resumes after the whole run.
 fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError> {
-    let after = Resume::after_token(offset.saturating_add(word.len()));
+    let after = || Resume::after_token(offset.saturating_add(word.len()));
     let (negative, body) = match word.split_first() {
         Some((b'-', rest)) => (true, rest),
         Some((b'+', rest)) => (false, rest),
@@ -840,7 +842,7 @@ fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError>
                         v.checked_add(digit)
                     }
                 })
-                .ok_or_else(|| fail("integer out of range", offset, after))?;
+                .ok_or_else(|| fail("integer out of range", offset, after()))?;
         }
         return Ok(Token::Integer(v));
     }
@@ -850,9 +852,9 @@ fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError>
     let v: f64 = std::str::from_utf8(word)
         .ok()
         .and_then(|text| text.parse().ok())
-        .ok_or_else(|| fail("invalid real number", offset, after))?;
+        .ok_or_else(|| fail("invalid real number", offset, after()))?;
     if !v.is_finite() {
-        return Err(fail("real number out of range", offset, after));
+        return Err(fail("real number out of range", offset, after()));
     }
     Ok(Token::Real(v))
 }
