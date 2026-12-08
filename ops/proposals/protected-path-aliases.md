@@ -50,14 +50,14 @@ merges) or any git error is a full run, as every other doubt already is. The cla
 same.
 
 **B.** A `fold` function (Python's `str.casefold`) and both checks compare folded paths:
-`is_protected_rel` folds the path and each `PROTECTED` entry, `is_home_claude` folds `~/.claude`
-and each spelling of the path it checks: as written and its realpath, each also with the
-`/System/Volumes/Data` firmlink prefix (`HOME_FIRMLINK`) removed. `is_protected_rel` is the one check every caller uses (Write, Edit,
-NotebookEdit, the Bash write commands, `git rm/mv/checkout/restore`, the `git commit/add/stash`
-worktree check), so one change covers every protected entry (#963 asks for every entry, not only
-the allocator and ABI files). `fold` is defined after `repo_rel`, not at the top, and imports
-nothing, so the diff leaves the header and the `PROTECTED` tuple untouched for other guard
-proposals (guard-dequote's PR #959 changes both).
+`is_protected_rel` folds the path and each `PROTECTED` entry, `is_home_claude` folds `~/.claude` and
+each spelling of the path it checks: as written and its realpath, each also with the
+`/System/Volumes/Data` firmlink prefix (`HOME_FIRMLINK`) removed. `is_protected_rel` is the one
+check every caller uses (Write, Edit, NotebookEdit, the Bash write commands, `git
+rm/mv/checkout/restore`, the `git commit/add/stash` worktree check), so one change covers every
+protected entry (#963 asks for every entry, not only the allocator and ABI files). `fold` is defined
+after `repo_rel`, not at the top, and imports nothing, so the diff leaves the header and the
+`PROTECTED` tuple untouched for other guard proposals (guard-dequote's PR #959 changes both).
 
 ### Cases (A: every PR the step meets; next step)
 
@@ -133,12 +133,12 @@ the own diff to the merge commit instead of the head (2); the own result ignored
 result ignored (1); `fetch-depth: 2` (1). The Linux entry (bash 5) was not run here (no Linux
 host or Docker daemon this session); CI's `ci linux` runs it once applied.
 
-**B.** 40 new self-test cases: one alias per `PROTECTED` entry (18 Writes, the allocator file
-in two spellings) and an `Edit` of `CONSTITUTION.MD`; the U+017F and U+212A spellings; five near
-misses in the repo that stay allowed; nine home cases (four allowed: a memory note in any case
-and through the firmlink, `~/.claude-notes`, and `/System/Volumes/DataX`, which is not the
-firmlink), among them a symlink to `~/.claude` the self-test makes in a temp directory and removes; five
-Bash cases (one allowed).
+**B.** 40 new self-test cases: one alias per `PROTECTED` entry (18 Writes, the allocator file in two
+spellings) and an `Edit` of `CONSTITUTION.MD`; the U+017F and U+212A spellings; five near misses in
+the repo that stay allowed; nine home cases (four allowed: a memory note in any case and through the
+firmlink, `~/.claude-notes`, and `/System/Volumes/DataX`, which is not the firmlink), among them a
+symlink to `~/.claude` the self-test makes in a temp directory and removes; five Bash cases (one
+allowed).
 
 | Run | Result |
 |---|---|
@@ -158,9 +158,9 @@ case is untested.
 
 ## Risk if not applied
 
-A: an agent PR that copies an owner's protected change, with a journal entry, passes
-`judge-verdict` with unsigned protected-path commits in it, which the full check fails. B: an agent's case-alias write
-changes a protected file in the working tree; the judge rejects the commit, but the session's
+A: an agent PR that copies an owner's protected change, with a journal entry, passes `judge-verdict`
+with unsigned protected-path commits in it, which the full check fails. B: an agent's case-alias
+write changes a protected file in the working tree; the judge rejects the commit, but the session's
 own checks ran against the changed file.
 
 ## Apply
@@ -168,8 +168,9 @@ own checks ran against the changed file.
 1. Check nothing changed since: `git log --oneline 1a06aae1..origin/main --
    .github/workflows/ci.yml .claude/hooks/guard.py ops/protected-tests/ci-records-fast-path/`
    is empty. If guard-dequote (PR #959) lands first, part B still applies: each of its hunks'
-   old lines (two lines of context) is present unchanged in #959's guard.py (checked by text, since the guard blocks
-   `git apply` of a guard diff for agents); confirm with `git apply --check`.
+   old lines (two lines of context) is present unchanged in #959's guard.py (checked by text,
+   since the guard blocks `git apply` of a guard diff for agents); confirm with
+   `git apply --check`.
 2. Part A: `git apply ops/proposals/protected-path-aliases/ci.diff`, then
    `git mv -f ops/proposals/protected-path-aliases/test-records-only.py
    ops/protected-tests/ci-records-fast-path/test-records-only.py`.
