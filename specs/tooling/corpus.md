@@ -6,8 +6,9 @@ Journeys: none (development tool; PLAN §6.1 "Corpora", issue #22)
 Status: implemented (regress tier from pinned git test suites; archive-member rows and their
 ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader, item 9, #652; the plan of the
 GovDocs1/SafeDocs sample and its pins, item 10, #1071; `build regress` reading the sampled
-members and writing their rows through checked outputs, ADR 0044 task 3, #1072); the nightly's
-part of the archive rows and the `wide` shards are planned (ADR 0023, issues #941, #653 and
+members and writing their rows through checked outputs, ADR 0044 task 3, #1072; `build` and
+`fetch` of the `wide` shards, item 11, #1181); the nightly's part of the archive rows, the first
+committed shard and the OSS-Fuzz and CVE sources are planned (ADR 0023, issues #941, #1182 and
 #654; see Planned)
 
 ## Behavior
@@ -88,7 +89,8 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
    requests at once.
    - **Outputs** (ADR 0044 clause 3; `Outputs::check` in `main.rs`, the only way to the
      paths it writes): before any request, each of the tier's manifest (for `regress`,
-     `tools/corpus/manifests/regress.tsv`) and its pins file (`Tier::pins_rel`) is walked from the root one component at a time with `symlink_metadata`
+     `tools/corpus/manifests/regress.tsv`) and its pins file (`Tier::pins_rel`) is walked from
+     the root one component at a time with `symlink_metadata`
      (never following a link): a symbolic link at any component below the root, a directory
      component that is not a directory, or an output present that is not a regular file fails
      the build; an output not yet there is checked through its directory. Writes then go only
@@ -322,10 +324,11 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
    SafeDocs alone, with no git source:
    - **Archives:** SafeDocs archives `64 × (NNNN − 1)` to `64 × NNNN − 1` (the last shard,
      `0124`, ends at archive 7932), leaving out each one divisible by 80 (the regress archives,
-     item 10): 63 archives a shard (60 in shard `0124`), each in exactly one shard, none in
-     regress. **Members:** every member named `DDDDDDD.pdf` (modulus 1), within item 10's size
-     bounds; the plan, member reads, CRC-32 check and rows are item 10's, through
-     `archive::sample_at`.
+     item 10): 63 archives a shard, or 64 when its range holds no multiple of 80 (every fifth
+     shard, `0005` to `0120`), and 60 in shard `0124`: 99 shards of 63, 24 of 64 and one of 60,
+     each archive in exactly one shard, none in regress. **Members:** every member named
+     `DDDDDDD.pdf` (modulus 1), within item 10's size bounds; the plan, member reads, CRC-32
+     check and rows are item 10's, through `archive::sample_at`.
    - **Repository inputs**, all read before any request, each as a repository input (item 8,
      P29): the shard's pins `tools/corpus/manifests/wide/NNNN-pins.tsv` (unless `--repin`;
      item 10's format and checks, its errors naming that path), `regress.tsv`, and the
@@ -340,11 +343,13 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
      sets' lines are unchanged).
    - **Outputs:** the manifest `tools/corpus/manifests/wide/NNNN.tsv` and, with `--repin`, its
      pins (`write_pins_for`, whose first line names the tier), through item 5's checked
-     outputs and staged publish. The directory `tools/corpus/manifests/wide` is made if
-     missing (`make_dir`: each component checked with `symlink_metadata` first, then
-     `create_dir`, which never follows a link; a link or a file at a component fails the build
-     before any request).
-   - **Cost:** a shard is about 62 000 members and 58 GB to read once (ADR 0023 item 8). The
+     outputs and staged publish. The directory `tools/corpus/manifests/wide` is checked before
+     any work (`walk_dir`: each component with `symlink_metadata`; a link or a file at a
+     component fails the build), and, when missing, made after every input has been read and
+     before the first request (`Outputs::make_dirs`, `create_dir`, which never follows a link),
+     so a build refused for an input leaves nothing in the checkout.
+   - **Cost:** a shard is about 62 000 members (62 162 planned for `0001` on 2026-12-08) and
+     about 60 GB to read once (ADR 0023 item 8). The
      archive host gave about 2.1 MB/s in total on the Mac mini on 2026-12-08 (16 parallel
      ranged reads), so a build takes about 8 hours; #1182 decides how the first shard is built.
    - `fetch wide-NNNN` fetches a committed shard like any tier (item 6), into
@@ -364,7 +369,8 @@ above stay true until each part lands. The committed `regress.tsv` has the archi
 ## Persistence
 No document persistence. The committed artifacts are `tools/corpus/manifests/regress.tsv`
 (manifest only) and the archive pins `tools/corpus/manifests/archive-pins.tsv` (item 10), and
-for each `wide` shard in use its manifest and pins under `tools/corpus/manifests/wide/` (item 11). Caches live outside the repository and are rebuilt by deleting them.
+for each `wide` shard in use its manifest and pins under `tools/corpus/manifests/wide/` (item 11).
+Caches live outside the repository and are rebuilt by deleting them.
 
 ## Undo
 Not applicable (development tool).
@@ -605,20 +611,25 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   a trailing `/`, `.tsv` or space are unknown) and their paths (`wide_shard_names`); the
   archives of shards 1, 2 and 124 (0080 and 7920 left out, 0079 and 0081 kept), every shard
   disjoint from the others and from regress and all of them with regress covering the 7 933
-  archives, shards 0 and 125 refused (`wide_shards_partition_the_non_regress_archives`);
+  archives, shard 5 keeping all 64 and the shard sizes 99 × 63, 24 × 64 and 1 × 60, shards 0 and
+  125 refused (`wide_shards_partition_the_non_regress_archives`);
   modulus 1 takes each seven-digit `.pdf` and nothing else (`wide_takes_every_safedocs_pdf`);
   shard 2 end to end with served archives: 0080 never requested, the header line's range
   fields, a file of a prior manifest and a file repeated across archives left out by
-  `merge_after` with its `excludes` line, the pins written for the tier and read back, and a
-  pin error naming the shard's pins file
+  `merge_after` with its `excludes` line, then with two priors each holding files of the shard
+  (every prior's files left out, one line each in order), the pins written for the tier and
+  read back, and a pin error naming the shard's pins file
   (`a_wide_shard_samples_its_archives_and_skips_prior_blobs`); `build wide-0002` through
   `build_tier` with a reader that counts requests: a symbolic link at `regress.tsv` or the
   earlier shard (with and without `--repin`), at the pins (input and output), at the shard's
   manifest or at the `wide` directory, a hard link at each input, a missing earlier shard and
   missing pins, and pins that lack the shard's archives each fail with no request made, and the
-  clean tree's first request is archive 0064's length; `build wide-0001` needs no earlier
-  shard and makes the `wide` directory (`build_wide_reads_every_input_before_any_request`);
-  `make_dir` refuses a link, a file and `..` (`make_dir_refuses_links_and_files`); `build` and
+  clean tree with one job makes exactly one request, archive 0064's length; `build wide-0003`
+  with shard 0001 missing or linked fails with no request, and with both earlier shards makes
+  one, archive 0128's length; `build wide-0001` needs no earlier shard, and with no `wide`
+  directory a build refused for missing `regress.tsv` or pins leaves none, while one that reads
+  every input makes it (`build_wide_reads_every_input_before_any_request`); `make_dir` refuses
+  a link, a file and `..` (`make_dir_refuses_links_and_files`); `build` and
   `fetch` of `wide-NNNN` on the command line and their usage errors;
 - the curl-backed reader (`build_reads_lengths_and_ranges_through_curl`, the curl stand-in with
   `--head`): a length read, two `Content-Length` lines and none refused, a length of `0`,

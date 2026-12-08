@@ -297,6 +297,16 @@ mod tests {
         let last = archives(&wide_source(WIDE_SHARDS).unwrap());
         assert_eq!((last[0], *last.last().unwrap()), (7872, 7932));
         assert_eq!(last.len(), 60, "7872..=7932 without 7920");
+        // A shard whose range holds no multiple of 80 keeps all 64 (0005: 256 to 319).
+        assert_eq!(
+            archives(&wide_source(5).unwrap()),
+            (256..320).collect::<Vec<_>>()
+        );
+        let sizes: Vec<usize> = (1..=WIDE_SHARDS)
+            .map(|n| archives(&wide_source(n).unwrap()).len())
+            .collect();
+        let count = |k| sizes.iter().filter(|&&s| s == k).count();
+        assert_eq!((count(63), count(64), count(60)), (99, 24, 1));
         assert_eq!(wide_source(0), None);
         assert_eq!(wide_source(WIDE_SHARDS + 1), None);
         let regress: Vec<u32> = archives(&REGRESS_ARCHIVES[1]);

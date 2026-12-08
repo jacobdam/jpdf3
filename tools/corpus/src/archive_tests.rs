@@ -958,16 +958,40 @@ fn a_wide_shard_samples_its_archives_and_skips_prior_blobs() {
         comments: Vec::new(),
         entries: vec![prior_entry("%PDF-1.4 wide 64")],
     };
-    let m = crate::build::merge_after("wide-0002", &[("regress.tsv", &prior)], &groups).unwrap();
+    let regress = "tools/corpus/manifests/regress.tsv";
+    let m = crate::build::merge_after("wide-0002", &[(regress, &prior)], &groups).unwrap();
     // 62 own files (0064's is in the prior manifest) and the shared file once.
     assert_eq!(m.entries.len(), 63);
     assert!(m.entries.iter().all(|e| e.blob != prior.entries[0].blob));
-    assert_eq!(m.comments[2], "excludes regress.tsv rows=1");
+    assert_eq!(m.comments[2], format!("excludes {regress} rows=1"));
     assert!(
         m.comments[3].contains(" files=63 archives=63 "),
         "{:?}",
         m.comments
     );
+    // Two priors, each holding files of the shard: every prior's files are left out, not only
+    // the last one's, and each gets its line in order.
+    let later = crate::manifest::Manifest {
+        comments: Vec::new(),
+        entries: vec![
+            prior_entry("%PDF-1.4 wide 65"),
+            prior_entry("%PDF-1.4 in every archive"),
+        ],
+    };
+    let shard1 = "tools/corpus/manifests/wide/0001.tsv";
+    let priors = [(regress, &prior), (shard1, &later)];
+    let m = crate::build::merge_after("wide-0002", &priors, &groups).unwrap();
+    assert_eq!(
+        m.entries.len(),
+        61,
+        "63 own files less 0064 and 0065, no shared file"
+    );
+    for e in prior.entries.iter().chain(&later.entries) {
+        assert!(m.entries.iter().all(|r| r.blob != e.blob));
+    }
+    assert_eq!(m.comments[2], format!("excludes {regress} rows=1"));
+    assert_eq!(m.comments[3], format!("excludes {shard1} rows=2"));
+    assert!(m.comments[4].contains(" files=61 "), "{:?}", m.comments);
     // Its pins: written for the tier, read back, and checked with its path in the errors.
     let text = write_pins_for(&pins, "wide-0002");
     assert!(text.starts_with(

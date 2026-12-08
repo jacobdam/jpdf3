@@ -167,10 +167,17 @@ fn publish(outputs: &[(&Path, &[u8])]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Creates the directory `rel` below `root` if it is missing, each component checked first with
-/// `symlink_metadata` like [`check_output`]'s, and made with `create_dir`, which never follows a
-/// link (one planted there meanwhile fails it). The `wide` directory is the only one made.
+/// Creates the directory `rel` below `root` if it is missing ([`walk_dir`] with `create`).
 fn make_dir(root: &Path, rel: &str) -> Result<(), Error> {
+    walk_dir(root, rel, true).map(|_| ())
+}
+
+/// Walks the directory `rel` below `root` one component at a time with `symlink_metadata`, like
+/// [`check_output`]: a link or a non-directory at a component fails. A missing component is
+/// made with `create_dir` when `create` (which never follows a link: one planted there
+/// meanwhile fails it), else the walk stops there. Returns whether the whole path was there
+/// (`false` only without `create`). The `wide` directory is the only one made.
+fn walk_dir(root: &Path, rel: &str, create: bool) -> Result<bool, Error> {
     let mut at = root.to_path_buf();
     for part in Path::new(rel).components() {
         let std::path::Component::Normal(name) = part else {
@@ -190,20 +197,25 @@ fn make_dir(root: &Path, rel: &str) -> Result<(), Error> {
                 )));
             }
             Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !create => return Ok(false),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir(&at).map_err(io)?;
             }
             Err(e) => return Err(io(e)),
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Where `build <tier>` writes (ADR 0044 clause 3): the tier's manifest and pins under `root`.
 /// The only constructor, [`Outputs::check`], checks both paths before any work, and writes go
-/// only through the paths it checked.
+/// only through the paths it checked. A `wide` shard's directory, when missing, is made by
+/// [`Outputs::make_dirs`] once every input has been read, so a build refused before that leaves
+/// nothing in the checkout.
 struct Outputs {
     root: PathBuf,
+    /// The directory to make before publishing (the `wide` directory, when missing).
+    missing_dir: Option<&'static str>,
     manifest_rel: String,
     pins_rel: String,
     manifest: PathBuf,
@@ -216,18 +228,30 @@ impl Outputs {
         let pins_rel = tier
             .pins_rel()
             .ok_or_else(|| Error::Usage(format!("{} is not built", tier.name())))?;
-        if matches!(tier, Tier::Wide(_)) {
-            make_dir(root, jpdf_corpus::WIDE_DIR_REL)?;
+        let wide = jpdf_corpus::WIDE_DIR_REL;
+        // Under a missing `wide` directory neither output exists yet: nothing more to check.
+        let missing_dir =
+            (matches!(tier, Tier::Wide(_)) && !walk_dir(root, wide, false)?).then_some(wide);
+        if missing_dir.is_none() {
+            check_output(root, &manifest_rel)?;
+            check_output(root, &pins_rel)?;
         }
-        check_output(root, &manifest_rel)?;
-        check_output(root, &pins_rel)?;
         Ok(Self {
             root: root.to_path_buf(),
+            missing_dir,
             manifest: root.join(&manifest_rel),
             pins: root.join(&pins_rel),
             manifest_rel,
             pins_rel,
         })
+    }
+
+    /// Makes the missing `wide` directory, checked again as it is made ([`make_dir`]).
+    fn make_dirs(&self) -> Result<(), Error> {
+        match self.missing_dir {
+            Some(rel) => make_dir(&self.root, rel),
+            None => Ok(()),
+        }
     }
 
     /// Publishes the manifest and, when repinning, the pins, the manifest first. If the pins
@@ -285,6 +309,7 @@ fn build_tier(
             let prior = wide_prior(root, n)?;
             let src =
                 sources::wide_source(n).ok_or_else(|| Error::Usage(format!("no shard {tier}")))?;
+            out.make_dirs()?;
             let (groups, served) =
                 archive::sample_at(reader, &[src], pins.as_deref(), &out.pins_rel, a.jobs)?;
             let named: Vec<(&str, &manifest::Manifest)> =
@@ -681,25 +706,82 @@ mod tests {
             e.contains("0064.zip: not pinned (--repin records it)"),
             "{e}"
         );
-        // The tree without links: the first request is the shard's first archive's length.
-        let (got, requests) = build(&make("clean"), &["--repin"]);
+        // The tree without links, one job: its one request is the shard's first archive's
+        // length.
+        let (got, requests) = build(&make("clean"), &["--repin", "--jobs", "1"]);
         let e = got.unwrap_err().to_string();
-        assert!(requests >= 1, "{e}");
-        assert!(
-            e.contains("no host: https://digitalcorpora.s3.amazonaws.com/"),
-            "{e}"
-        );
-        assert!(e.contains("/zipfiles/0000-0999/0064.zip: no host: "), "{e}");
-        // Shard 1 needs no earlier shard, and the `wide` directory is made when missing.
+        assert_eq!(requests, 1, "{e}");
+        let first = "https://digitalcorpora.s3.amazonaws.com/corpora/files/\
+                     CC-MAIN-2021-31-PDF-UNTRUNCATED/zipfiles/0000-0999/0064.zip";
+        assert!(e.ends_with(&format!("{first}: no host: {first}")), "{e}");
+        // Any shard: every earlier shard is read. `wide-0003` with shard 0001 missing or
+        // linked, then with both earlier shards in place.
+        let shard = |name: &str, n: u16, extra: &[&str]| {
+            let root = make(name);
+            std::fs::write(root.join(Tier::Wide(2).manifest_rel()), "# w2\n").unwrap();
+            let mut args = vec!["build".to_string(), format!("wide-{n:04}")];
+            args.extend(["--cache", &cache, "--jobs", "1"].map(String::from));
+            args.extend(extra.iter().map(|s| s.to_string()));
+            let a = parse(&args).unwrap();
+            let host = NoHost::default();
+            let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+            let got = build_tier(&a, &c, &root, &host);
+            (root, got, host.requests())
+        };
+        let (root, _, _) = shard("three-missing", 3, &[]);
+        std::fs::remove_file(root.join(earlier)).unwrap();
+        let a = p(&["build", "wide-0003", "--repin", "--cache", &cache]).unwrap();
+        let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+        let host = NoHost::default();
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
+        assert!(matches!(k, jpdf_fsio::ReadErrorKind::Io(_)), "{k:?}");
+        assert_eq!(host.requests(), 0);
+        std::fs::remove_file(root.join(Tier::Wide(2).manifest_rel())).unwrap();
+        symlink(stand_in.join(earlier), root.join(earlier)).unwrap();
+        std::fs::write(root.join(Tier::Wide(2).manifest_rel()), "# w2\n").unwrap();
+        let host = NoHost::default();
+        let k = link_kind(build_tier(&a, &c, &root, &host).unwrap_err());
+        assert!(matches!(k, jpdf_fsio::ReadErrorKind::Link { .. }), "{k:?}");
+        assert_eq!(host.requests(), 0);
+        let (_, got, requests) = shard("three", 3, &["--repin"]);
+        let e = got.unwrap_err().to_string();
+        assert_eq!(requests, 1, "{e}");
+        assert!(e.contains("/0000-0999/0128.zip: no host: "), "{e}");
+        // Shard 1 needs no earlier shard. With no `wide` directory, a build refused for a missing
+        // input leaves none behind; one that passes every input makes it before its requests.
         let root = base.join("first");
         std::fs::create_dir_all(root.join("tools/corpus/manifests")).unwrap();
+        let wide_dir = root.join(jpdf_corpus::WIDE_DIR_REL);
+        let first_build = |extra: &[&str]| {
+            let mut args = vec!["build", "wide-0001", "--cache", &cache];
+            args.extend(extra);
+            let a = p(&args).unwrap();
+            let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
+            let host = NoHost::default();
+            let got = build_tier(&a, &c, &root, &host);
+            (got, host.requests())
+        };
+        for extra in [&["--repin"][..], &[][..]] {
+            let (got, requests) = first_build(extra);
+            assert!(got.is_err() && requests == 0, "{extra:?}");
+            assert!(
+                !wide_dir.exists(),
+                "{extra:?}: a refused build made the directory"
+            );
+        }
         std::fs::write(root.join(regress), "# r\n").unwrap();
-        let host = NoHost::default();
-        let a = p(&["build", "wide-0001", "--repin", "--cache", &cache]).unwrap();
-        let c = resolve_cache(a.cache.clone(), None, None, &root).unwrap();
-        let e = build_tier(&a, &c, &root, &host).unwrap_err().to_string();
-        assert!(host.requests() >= 1, "{e}");
-        assert!(root.join(jpdf_corpus::WIDE_DIR_REL).is_dir());
+        let (got, requests) = first_build(&[]);
+        let k = link_kind(got.unwrap_err());
+        assert!(
+            matches!(k, jpdf_fsio::ReadErrorKind::Io(_)),
+            "no pins: {k:?}"
+        );
+        assert_eq!(requests, 0);
+        assert!(!wide_dir.exists());
+        let (got, requests) = first_build(&["--repin"]);
+        let e = got.unwrap_err().to_string();
+        assert!(requests >= 1, "{e}");
+        assert!(wide_dir.is_dir());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
