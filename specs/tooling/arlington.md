@@ -334,18 +334,18 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       no boundary variant; other predicates are skipped and counted. A stream is always indirect
       (§7.3.8.1).
     - **Boundary variants**, each the full object with one change, in key order: a `TRUE` key
-      left out (`K: required, missing`; an array ends before the element); the value replaced by
-      the first of boolean, integer, name, string, array and dictionary that no type of the key
-      accepts (`K: wrong type T`; integer counts as number and bitmask, string as date, array as
-      matrix and rectangle, dictionary as the trees; placed as the valid value is); each value
-      just outside the allowed set (placed the same way, `K: outside possible values X`): an
-      exclusive bound itself, one step past an inclusive
-      bound or a listed number (1, or one unit of the bound's last decimal, at least 0.1, for a
-      number key), kept if it breaks a closed list (no `*`, nothing skipped) or a SpecialCase
-      range, in increasing order; for a closed list of names or strings `/JpdfNotListed` and
-      `(jpdf-not-listed)`, and for a closed boolean list of one value the other; and the other placement
-      of a `TRUE` or `fn:MustBeDirect()` key (`K: direct, must be indirect`, `K: indirect, must
-      be direct`). Linked objects inside a sample are always minimal.
+      left out (`K: required, missing`; an array ends before the element); the value replaced
+      by the first of boolean, integer, name, string, array and dictionary that no type of the
+      key accepts (`K: wrong type T`; integer counts as number and bitmask, string as date,
+      array as matrix and rectangle, dictionary as the trees; placed as the valid value is);
+      each value just outside the allowed set (placed the same way, `K: outside possible values
+      X`): an exclusive bound itself, one step past an inclusive bound or a listed number (1,
+      or one unit of the bound's last decimal, at least 0.1, for a number key), kept if it
+      breaks a closed list (no `*`, nothing skipped) or a SpecialCase range, in increasing
+      order; for a closed list of names or strings `/JpdfNotListed` and `(jpdf-not-listed)`,
+      and for a closed boolean list of one value the other; and the other placement of a `TRUE`
+      or `fn:MustBeDirect()` key (`K: direct, must be indirect`, `K: indirect, must be
+      direct`). Linked objects inside a sample are always minimal.
     - **Depth.** Linked objects are built to `max_depth` levels below the object; one level more
       is `depth limit`. A cycle of required links never ends, so such an object is not
       generated (at the pin: `Bead`, `BeadFirst`, `Thread`, `DPart`, `DPartRoot` and
