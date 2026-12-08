@@ -1,0 +1,9 @@
+## 05:46 UTC #1117 Design: a guard write rule finds its writer in any position (PR #1099 escalation)
+- Session: design-technical needs-design #1099
+- Picked: rule step 6 because PR #1099 (#817) carried `needs-design` after its final check (R5.1), with no `owner-todo`, `blocked` or `deferred` on it or #817.
+- Did: output 2 (ADR). Probed main's `check_bash` (17ee884c): prefixed writes (`(`, `{`, `!`, `exec`, `nice`, `then`, `xargs`, `timeout`), `CP`, `cp -t` and copies out of `~/.claude` pass. Filed design issue #1117 (`Designed in: #817`); opened PR #1118: ADR 0047 (a write rule finds its writer at any word, reads every later word as an operand by text, blocks every writer in a command that can change its directory, work tree or home, stays under ADR 0038 clause 3; clause 6 lets a comparison-only proposal list the reading on main as residual), P32, the index row; tasks 1 (PR #1099's parts A and B without the link-copy test, closes #963) and 2 (the write rule rewrite, closes #1103, #1104), to be filed when the design is accepted. Closed PR #1099 unmerged and #817 as folded into #1117; copied PR #1099's journal entry and pending lesson into PR #1118. Deferred R4.3 and R4.4 to #1119.
+- Result: the final check (round 5) reported R5.1 (major: clause 2's example method for the linear bound finds targets inside an option word but not its ancestors, false after R4.1's fix). #1117 carries `Designed in: #817`, so the design step is spent (ops/tick/review.md step 6, Exception): PR #1118 stays a draft with `ai-review` failure; #1117 gets `blocked`, `owner-todo` and both ledgers.
+- Cost: about 70% of context; review rounds 4/4 plus the final check; regraded 0, overturned by the next reviewer 0; deferred: #1119
+- Codex: skipped (no `crates/` or `tools/` change)
+- Lesson: in pending (the operand reading drew one new way to reach a target per round).
+- Ignored: none
