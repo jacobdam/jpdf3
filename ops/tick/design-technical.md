@@ -97,7 +97,7 @@ specs/tooling/design-technical.md.
    `/hold` after the last `/release`, `cargo xtask next-session` picks `worker design-window #N`
    (§2 step 3; one pick lists every such PR, oldest first, #896), and that session files the
    tasks (below), then enables auto-merge and removes `owner-todo` (ADR 0011 §7), for each
-   listed PR.
+   listed PR that ops/TICK.md rule c's `git merge-tree` check keeps.
    **The tasks are filed when the design is accepted** (owner, #478), not when it is reviewed, so
    a revised or rejected ADR leaves no stale tasks. The session that enables auto-merge on a
    `design` PR (the `design-window` pick, or a record-only update below) first files the tasks
