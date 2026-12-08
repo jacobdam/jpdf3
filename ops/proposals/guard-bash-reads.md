@@ -3,7 +3,7 @@
 Status: proposed for #987 (task 1 of ADR 0038; designed in #960, design issue #966;
 `ops-security`, `ops-sev:high`), 2026-12-08. One diff,
 [`guard-bash-reads/guard.diff`](guard-bash-reads/guard.diff), for `.claude/hooks/guard.py`
-(protected, CONSTITUTION 12), against main 9b4670b (which already holds PR #959's
+(protected, CONSTITUTION 12), against main 9b4670b (its guard is the same at 25377ac; it already holds PR #959's
 guard-dequote, applied in #1150; the issue's "on top of PR #959" is that base). Its test,
 [`guard-bash-reads/test-reads.py`](guard-bash-reads/test-reads.py), with the replayed review
 ledger [`guard-bash-reads/ledger.tsv`](guard-bash-reads/ledger.tsv), moves to
@@ -18,8 +18,8 @@ and `rg WORD` (the last two read the sealed manifest, CONSTITUTION 13). PR #965'
 measured a live driver session (branch `t/960-guard-bash-reads`, canary paths only): Claude
 Code's deny rules stop the plain credential reads, and these pass: a path inside an
 interpreter's code, `grep -r` from the home, a repo-wide `grep -r`, `rg` and `git grep`, and a
-search of `ops/judge/corpus`. That measurement is unchanged on main 9b4670b: the guard has no
-Bash read rule beyond the `exam.tsv` text match. The suite of section 3, run against main's
+search of `ops/judge/corpus`. Main's guard at 9b4670b still has no Bash read rule beyond the
+`exam.tsv` text match: it passes all five of #960's commands (base cases of the suite). The suite of section 3, run against main's
 guard, passes 135 of its 10700 cases.
 
 ## 2. The change
