@@ -276,6 +276,9 @@ fn a_directory_or_a_fifo_is_refused() {
 /// move either, whatever the disk holds.
 #[test]
 fn paths_with_dots_are_refused() {
+    if !supported() {
+        return;
+    }
     let d = scratch("dots").unwrap();
     let root = tree(&d, "root", b"original").unwrap();
     let cases = [
@@ -386,6 +389,17 @@ fn repo_input_has_one_constructor() {
     let fields = def.split('}').next().unwrap();
     assert!(!fields.contains("pub"), "private fields: {fields}");
     let before = code.split("pub struct RepoInput {").next().unwrap();
+    // Every attribute line right above the struct: exactly the one derive.
+    let attrs: Vec<&str> = before
+        .lines()
+        .rev()
+        .map(str::trim)
+        .skip_while(|l| l.is_empty())
+        .take_while(|l| l.starts_with("#[") || l.starts_with("///"))
+        .filter(|l| l.starts_with("#["))
+        .collect();
+    assert_eq!(attrs, ["#[derive(Debug)]"], "the attributes of RepoInput");
+    assert!(!code.contains("cfg_attr"), "no cfg_attr in src/repo.rs");
     let derive = before
         .lines()
         .rev()

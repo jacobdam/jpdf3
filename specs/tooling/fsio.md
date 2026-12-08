@@ -97,8 +97,8 @@ map it to their own messages, as before.
 (repository inputs are read with no link on their path, ADR 0044)`, followed by `; the
 checkout is reached through a link: use its real path <canonical root>` when the root's
 canonical path differs from it; `not a regular file`; `has <n> hard links (a repository input
-has one)`; `file is larger than <cap> bytes`; `the file changed during the read (opened again,
-the name led to another file or the file had another name)`; the `Unsupported` reason; or the OS error
+has one)`; `file is larger than <cap> bytes`; `the file changed after it was opened (opened
+again before the read, the name led to another file or the file had another name)`; the `Unsupported` reason; or the OS error
 unchanged (`NotFound`, …). No reason holds bytes of the file.
 
 ## Limits
@@ -208,10 +208,11 @@ One flag on an open; nothing measurable.
   last in the root or the path, an absolute or empty path; a name starting with dots,
   `tools/.hidden/..x.tsv`, and a root under `.checkout/..root` read, in
   `a_tree_without_links_reads`). The file is unix only, and
-  its reading tests return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`, only
+  its tests that read or check paths return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`, only
   `lib.rs` and `repo.rs`, of what a caller outside the crate can reach: every line of `lib.rs`
   starting with `pub`, and every line declaring a function, a `const` or a `static`, pinned by
-  its exact text; no type alias, `macro_rules` or `include!`; private fields, no derive but
+  its exact text; no type alias, `macro_rules` or `include!`; private fields, no attribute on the struct but
+  `#[derive(Debug)]` and no `cfg_attr`, no derive but
   `Debug`, no trait impl for the type; exactly one struct literal besides the definition and the
   impl header, `Ok(RepoInput {` in `read_with`, and no `Self {`. A public `const` closure
   exported from `lib.rs`, an associated `const` and a constructor in an aliased or second impl
@@ -226,8 +227,9 @@ One flag on an open; nothing measurable.
   Windows prefix doesn't make it `BadPath`); elsewhere it returns at once.
 - `tools/fsio/src/repo.rs` `binding_tests`
   `a_name_changed_before_the_second_open_is_refused_unread` (unix, a test-only hook at the
-  steps `Opened`, `Checked` and `Bound`; each refusal also asserts `Bound` was never reached, so
-  no byte was read): the input a hard link to `other.tsv`, its own name removed right after the
+  steps `Opened`, `Checked` and `Bound`; `other.tsv` holds 200 bytes against the cap of 100, so a
+  read of the first handle before the binding check would end in `TooLarge`; each refusal
+  gets its own kind instead, and the hook never reached `Bound`): the input a hard link to `other.tsv`, its own name removed right after the
   open: `NotFound`; removed and made again from `other.tsv`: `HardLinked(2)`; removed after the
   open and a symlink to `other.tsv` put at the name before the second open: `Link`; after the
   checks, `other.tsv` renamed over the name, or a second name added: `Changed`; with nothing

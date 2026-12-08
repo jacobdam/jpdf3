@@ -129,9 +129,9 @@ pub enum ReadErrorKind {
     HardLinked(u64),
     /// The file holds more than this many bytes (the caller's cap).
     TooLarge(u64),
-    /// Opened again after the read, the name led to another file, or the file had gained a
-    /// name: the input changed during the read (a hard link's other name removed after the
-    /// open, say).
+    /// Opened again after the handle checks and before any read, the name led to another
+    /// file, or the file had gained a name: the input changed after the first open (a hard
+    /// link's other name removed, say). Nothing was read.
     Changed,
     /// This target has no no-link open (no flag values, or no `/proc/self/fd`).
     Unsupported(&'static str),
@@ -166,8 +166,8 @@ impl fmt::Display for ReadError {
             ReadErrorKind::TooLarge(cap) => write!(f, "file is larger than {cap} bytes"),
             ReadErrorKind::Changed => write!(
                 f,
-                "the file changed during the read (opened again, the name led to another file \
-                 or the file had another name)"
+                "the file changed after it was opened (opened again before the read, the name \
+                 led to another file or the file had another name)"
             ),
             ReadErrorKind::Unsupported(why) => write!(f, "{why}"),
             ReadErrorKind::Io(e) => write!(f, "{e}"),
@@ -187,9 +187,9 @@ impl std::error::Error for ReadError {
 /// Reads the repository input `root/rel` under P29: opened with no symbolic link at any
 /// component of its absolute path (the root and the directories above it included), with
 /// [`crate::OPEN_FLAGS`], then refused from the opened handle unless it is a regular file with
-/// exactly one link, and read up to `cap` bytes (`cap + 1` refuses it). Then the path is opened
-/// again the same way, and the bytes are kept only if that open reaches the same file (device
-/// and inode) and it still has one link.
+/// exactly one link. Then, before any byte is read, the path is opened again the same way, and
+/// the first handle is read only if that open reaches the same file (device and inode) and it
+/// still has one link; it is read up to `cap` bytes (`cap + 1` refuses it).
 ///
 /// `root` must be absolute with no `.` or `..` component (take it lexically from the crate
 /// path); `rel` must be relative with only plain names.
@@ -490,7 +490,9 @@ mod binding_tests {
     use super::*;
     use std::fs;
 
-    /// A checkout stand-in with `input.tsv` (b"original") and `other.tsv` (b"OTHER").
+    /// A checkout stand-in with `input.tsv` (b"original") and `other.tsv` (200 bytes, over the
+    /// tests' cap of 100: a read of the first handle before the binding check would end in
+    /// `TooLarge`, so each refusal's own kind shows that nothing was read).
     fn tree(name: &str) -> io::Result<PathBuf> {
         let root = std::env::temp_dir()
             .canonicalize()?
@@ -498,7 +500,7 @@ mod binding_tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root)?;
         fs::write(root.join("input.tsv"), b"original")?;
-        fs::write(root.join("other.tsv"), b"OTHER")?;
+        fs::write(root.join("other.tsv"), [b'O'; 200])?;
         Ok(root)
     }
 
@@ -514,6 +516,11 @@ mod binding_tests {
         });
         let got = match got {
             Ok(i) => format!("read {:?}", String::from_utf8_lossy(i.bytes())),
+            // The OS error by its own kind, so a wrapped error doesn't pass for it.
+            Err(ReadError {
+                kind: ReadErrorKind::Io(e),
+                ..
+            }) => format!("Io({:?})", e.kind()),
             Err(e) => format!("{:?}", e.kind),
         };
         (got, bound)
@@ -536,8 +543,7 @@ mod binding_tests {
         // handle shows one link, the second open finds no file.
         as_link_to_other();
         let (got, bound) = read(&root, &|| fs::remove_file(&input).unwrap(), &nothing);
-        assert!(got.contains("NotFound"), "{got}");
-        assert!(!bound, "nothing read");
+        assert_eq!((got.as_str(), bound), ("Io(NotFound)", false));
         // Removed and made again from `other.tsv`: two links at the handle check.
         as_link_to_other();
         let (got, bound) = read(&root, &as_link_to_other, &nothing);
