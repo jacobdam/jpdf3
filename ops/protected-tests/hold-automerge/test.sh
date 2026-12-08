@@ -6,7 +6,9 @@
 # Defaults: the live .github/workflows/owner-commands.yml, and <repo>/target/scratch.
 # Needs bash, git and jq on PATH (the fake gh runs the script's --jq expression with jq).
 # Exits 0 only if every case passes. Against the workflow before bb8c0f5 (PR #290) it fails
-# (cases hold-disable-fails and others), which shows the harness sees the #210 bug.
+# (cases hold-disable-fails and others), which shows the harness sees the #210 bug; against the
+# workflow before ops/proposals/owner-command-word.md (#630) it fails the hold-upper-* and
+# no-command-* cases, which shows it sees audit 0007 AS.1.
 set -euo pipefail
 command -v jq >/dev/null || { echo "test.sh needs jq on PATH" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -109,6 +111,23 @@ case_ release-draft         /release   true  false ""               0   "/releas
 case_ release-ready-fails   /release   true  false fail_ready       1   "/release FAILED"   true  false
 case_ release-view-fails    /release   true  false fail_view        1   "/release FAILED"   false false
 case_ release-already-ready /release   false false ""               0   "/release applied"  false false
+# #630: the first word, in any ASCII case, exactly; it ends at space, tab, LF, FF or CR.
+case_ hold-upper-ready      /Hold      false true  ""               0   "/hold applied"     true  false
+case_ hold-upper-held       /HOLD      true  false ""               0   "/hold applied"     true  false
+case_ hold-upper-text       "/HoLd now" false true ""               0   "/hold applied"     true  false
+case_ hold-crlf             $'/hold\r\nplease' false true ""        0   "/hold applied"     true  false
+case_ hold-tab              $'/hold\tx' false true ""               0   "/hold applied"     true  false
+case_ hold-formfeed         $'/hold\f' false true  ""               0   "/hold applied"     true  false
+case_ release-upper         /RELEASE   true  false ""               0   "/release applied"  false false
+case_ release-upper-lf      $'/Release\nthanks' true false ""       0   "/release applied"  false false
+# Another word that starts with a command is no command: the PR is left as it is (a held PR
+# stays held, a ready one keeps auto-merge), never released.
+case_ no-command-notes      "/release-notes look wrong" true false "" 0 "no command applied" true false
+case_ no-command-releases   /Releases  true  false ""               0   "no command applied" true  false
+case_ no-command-holdx      /holdx     false true  ""               0   "no command applied" false true
+case_ no-command-comma      /hold,     false true  ""               0   "no command applied" false true
+case_ no-command-vtab       $'/hold\vx' false true ""               0   "no command applied" false true
+case_ no-command-nbsp       $'/hold\xc2\xa0x' false true ""        0   "no command applied" false true
 
 # An unreadable state is reported as unknown, not as an empty or guessed value.
 if ! grep -qF 'draft=unknown, auto-merge on=unknown' "$scratch/hold-view-fails/comments"; then
@@ -118,7 +137,8 @@ fi
 
 # A command on a PR already in the wanted state must not call the mutations (they fail or warn
 # on a no-op).
-for name in hold-already-held release-already-ready; do
+for name in hold-already-held release-already-ready hold-upper-held no-command-notes \
+  no-command-releases no-command-holdx no-command-comma no-command-vtab no-command-nbsp; do
   if grep -qE '^pr (merge|ready)' "$scratch/$name/calls"; then
     echo "FAIL $name: called $(grep -E '^pr (merge|ready)' "$scratch/$name/calls" | tr '\n' ';')"
     failures=$((failures + 1))
