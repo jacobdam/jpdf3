@@ -4,15 +4,18 @@
 //! Every helper admits its request (one at a time, under a lock) against the soft cap
 //! `S = H − SOFT_CAP_MARGIN` of an installed [`Gauge`] (the counted bytes plus live
 //! reservations plus the request), then allocates, through std's fallible API where one
-//! exists. With no gauge installed every check passes and only std's `try_reserve` can refuse.
+//! exists. With no gauge installed every soft-cap check passes; a size that overflows (`usize`,
+//! or a layout past `isize::MAX`) is still `MemError::Overflow`, and std's `try_reserve` can
+//! still refuse.
 #![forbid(unsafe_code)]
 
+use std::alloc::Layout;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 
 /// The bytes between the soft cap `S` and the hard cap `H` (128 MiB, ADR 0017 §2): room for
 /// allocations that don't pass through this crate, so the allocator's own refusal at `H` is
@@ -22,7 +25,7 @@ pub const SOFT_CAP_MARGIN: usize = 134_217_728;
 /// The process's memory counter (ADR 0017 §2). `jpdf-alloc` implements it (task 7); tests
 /// implement a fake one. In `admit` (and so in every helper) both methods run while the meter's
 /// admission lock is held, so a gauge must not call back into a meter (`admit` or any helper
-/// would deadlock); `check`, `checkpoint` and `soft_cap` call them without the lock.
+/// would deadlock); `check`, `checkpoint` and `soft_cap` call the gauge without the lock.
 pub trait Gauge: Sync {
     /// Bytes the global allocator has handed out and not taken back.
     fn counted(&self) -> usize;
@@ -106,6 +109,10 @@ pub struct Meter<'g> {
     /// Serializes admissions: the gauge read, the check and the reservation are one step
     /// against every other `admit` (spec item 3).
     admitting: Mutex<()>,
+    /// Admissions that found the lock taken and waited for it; tests read it to know that a
+    /// thread is blocked on the lock (`admits_never_pass_on_the_same_room`).
+    #[cfg(test)]
+    waited: AtomicUsize,
 }
 
 impl fmt::Debug for Meter<'_> {
@@ -136,13 +143,34 @@ fn min_non_zero_cap<T>() -> usize {
     }
 }
 
-/// One internal B-tree node: 11 keys, 11 values, 12 edges and the parent pointer (an
-/// admission estimate, specs/core/memory-charging.md item 5).
+/// `layouts` one after the other as `repr(C)` places them, padded to the largest alignment.
+fn c_layout(layouts: &[Layout]) -> Result<Layout, MemError> {
+    let mut whole = Layout::new::<()>();
+    for &l in layouts {
+        whole = whole.extend(l).map_err(|_| MemError::Overflow)?.0;
+    }
+    Ok(whole.pad_to_align())
+}
+
+/// One internal B-tree node (an admission estimate, specs/core/memory-charging.md item 5):
+/// std's leaf fields (the parent pointer, `parent_idx` and `len` as `u16`, 11 keys, 11 values)
+/// and then 12 edges, laid out in that order as `repr(C)` would. std's leaf has no fixed field
+/// order, so its real size can differ.
 fn btree_node_bytes<K, V>() -> Result<usize, MemError> {
-    size_of::<[K; 11]>()
-        .checked_add(size_of::<[V; 11]>())
-        .and_then(|b| b.checked_add(size_of::<[usize; 13]>()))
-        .ok_or(MemError::Overflow)
+    let leaf = c_layout(&[
+        Layout::new::<usize>(),
+        Layout::new::<u16>(),
+        Layout::new::<u16>(),
+        Layout::new::<[K; 11]>(),
+        Layout::new::<[V; 11]>(),
+    ])?;
+    Ok(c_layout(&[leaf, Layout::new::<[usize; 12]>()])?.size())
+}
+
+/// `Arc::new`'s allocation: the strong and weak counts, then `T`, padded as `repr(C)` places
+/// them (std's `ArcInner` is `repr(C)` in that order).
+fn arc_bytes<T>() -> Result<usize, MemError> {
+    Ok(c_layout(&[Layout::new::<[usize; 2]>(), Layout::new::<T>()])?.size())
 }
 
 impl<'g> Meter<'g> {
@@ -152,6 +180,8 @@ impl<'g> Meter<'g> {
             gauge: OnceLock::new(),
             reserved: AtomicUsize::new(0),
             admitting: Mutex::new(()),
+            #[cfg(test)]
+            waited: AtomicUsize::new(0),
         }
     }
 
@@ -201,11 +231,7 @@ impl<'g> Meter<'g> {
     /// pass on the same room; an allocation outside this crate between the read and the
     /// reservation is not seen (spec item 3).
     pub fn admit(&self, bytes: usize) -> Result<Reservation<'_>, MemError> {
-        // A poisoned lock guards no data (`()`), so it is taken as it is.
-        let _one_at_a_time = self
-            .admitting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _one_at_a_time = self.lock_admission();
         // Under the lock only releases change the total (they lower it), so a lost swap
         // retries with the lower value. The total is loaded before `fits` reads the gauge, and
         // a helper allocates before it releases: a release seen as missing here was preceded
@@ -229,6 +255,22 @@ impl<'g> Meter<'g> {
                     });
                 }
                 Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Takes the admission lock, waiting for it if another admission holds it. A poisoned lock
+    /// guards no data (`()`), so it is taken as it is.
+    fn lock_admission(&self) -> MutexGuard<'_, ()> {
+        match self.admitting.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                self.waited.fetch_add(1, Ordering::SeqCst);
+                self.admitting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
             }
         }
     }
@@ -314,16 +356,15 @@ impl<'g> Meter<'g> {
         Ok(Box::new(x))
     }
 
-    /// `Arc::new(x)` after admitting `T` plus its two counts (no stable fallible `Arc`).
+    /// `Arc::new(x)` after admitting its two counts and `T`, with `T`'s alignment padding (no
+    /// stable fallible `Arc`).
     pub fn try_arc<T>(&self, x: T) -> Result<Arc<T>, MemError> {
-        let bytes = size_of::<T>()
-            .checked_add(size_of::<[usize; 2]>())
-            .ok_or(MemError::Overflow)?;
-        let _held = self.admit(bytes)?;
+        let _held = self.admit(arc_bytes::<T>()?)?;
         Ok(Arc::new(x))
     }
 
-    /// `map.insert(k, v)` after admitting one internal node (no fallible B-tree API).
+    /// `map.insert(k, v)` after admitting an estimate of one internal node (no fallible B-tree
+    /// API).
     pub fn try_btree_insert<K: Ord, V>(
         &self,
         map: &mut BTreeMap<K, V>,
