@@ -84,28 +84,19 @@ pub(crate) fn read_body_and_entries(
         Some(_) => return Err(FILTERED),
     }
     let raw = data.get(body).unwrap_or_default();
-    read_entries(
-        raw,
-        dict,
-        offset,
-        data.len(),
-        limits,
-        entries,
-        total_entries,
-    )?;
+    read_entries(raw, dict, offset, limits, entries, total_entries)?;
     Ok(end)
 }
 
 /// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
-/// appended to `entries`. `file_len` is the file's length: a type 1 offset at or past it reads
-/// as free, as in a table ([`crate::Tolerance::OffsetPastEnd`]). Each `/Index` subsection's count
+/// appended to `entries`. A type 1 offset at or past the end of the file stays in use, as in a
+/// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index` subsection's count
 /// is added to `total_entries` against `max_xref_entries` once its records are found in the
 /// data, before they are read.
 pub(crate) fn read_entries(
     raw: &[u8],
     dict: &Dict,
     offset: usize,
-    file_len: usize,
     limits: &Limits,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
@@ -156,7 +147,7 @@ pub(crate) fn read_entries(
             let at = cursor;
             cursor = cursor.saturating_add(record);
             let rec = raw.get(at..cursor).unwrap_or_default();
-            mem::push(entries, entry(num, rec, w, file_len, offset)?)?;
+            mem::push(entries, entry(num, rec, w, offset)?)?;
             if i.saturating_add(1) < count {
                 num = num
                     .checked_add(1)
@@ -197,13 +188,7 @@ fn widths(dict: &Dict, offset: usize) -> Result<[usize; 3], SyntaxError> {
 }
 
 /// One entry of object `num` from its record `rec` of `w` field widths (§7.5.8.3, Table 18).
-fn entry(
-    num: u32,
-    rec: &[u8],
-    w: [usize; 3],
-    file_len: usize,
-    offset: usize,
-) -> Result<Entry, SyntaxError> {
+fn entry(num: u32, rec: &[u8], w: [usize; 3], offset: usize) -> Result<Entry, SyntaxError> {
     let (f1, rest) = rec.split_at_checked(w[0]).unwrap_or_default();
     let (f2, f3) = rest.split_at_checked(w[1]).unwrap_or_default();
     // A type field of width 0 defaults to type 1.
@@ -214,12 +199,11 @@ fn entry(
         1 => {
             // The generation defaults to 0.
             let generation = u16::try_from(field(f3)).map_err(|_| bad())?;
-            match u32::try_from(field(f2)) {
-                Ok(o) if usize::try_from(o).is_ok_and(|o| o < file_len) => {
-                    Entry::in_use(num, o, generation)
-                }
-                _ => Entry::past_end(num, generation),
-            }
+            Entry::in_use(
+                num,
+                u32::try_from(field(f2)).unwrap_or(u32::MAX),
+                generation,
+            )
         }
         2 => {
             // The index has no default, and the stream's number is an object number.

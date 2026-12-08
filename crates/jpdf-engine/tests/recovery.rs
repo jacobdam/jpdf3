@@ -266,7 +266,9 @@ fn cases() -> Option<Vec<Case>> {
             }),
             vec![OffsetBeforeToken],
         ),
-        // in-use offsets past the end (#78)
+        // In-use offsets past the end: no tolerance since #999. An entry nothing resolves
+        // changes nothing (ADR 0021 row 4); one the open resolves starts the rebuild
+        // (crates/jpdf-engine/tests/rebuild.rs).
         (
             "past-end-unused",
             file(Shape {
@@ -274,7 +276,7 @@ fn cases() -> Option<Vec<Case>> {
                 moved: vec![(4, PAST_END)],
                 ..Shape::default()
             }),
-            vec![OffsetPastEnd],
+            vec![],
         ),
         (
             "past-end-replaced",

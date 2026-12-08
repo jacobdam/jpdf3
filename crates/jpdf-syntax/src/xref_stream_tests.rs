@@ -17,6 +17,8 @@ const NO_OBJSTM: SyntaxError = SyntaxError::Malformed {
     offset: 0,
 };
 const WIDE: SyntaxError = SyntaxError::Unsupported("object stream index past 65535");
+/// Where an entry offset past `u32` is kept (`u32::MAX`, past the end of every file here).
+const MAX_OFFSET: usize = 4_294_967_295;
 
 fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
@@ -309,7 +311,6 @@ fn entry_types_resolve_as_table_18_says() {
             .map(|v| (*v).clone());
         (got, doc.recovery().tolerances())
     };
-    let past = NONE.with(Tolerance::OffsetPastEnd);
     let null = Ok(Object::Null);
     let header = |o: usize| Err(bad("object header does not match xref", o));
     let compressed = Err(NO_OBJSTM);
@@ -322,7 +323,9 @@ fn entry_types_resolve_as_table_18_says() {
         (0, at, 0, 0, (null.clone(), NONE)),
         (3, at, 0, 0, (null.clone(), NONE)),
         (255, at, 0, 0, (null.clone(), NONE)),
-        (1, len, 0, 0, (null.clone(), past)),
+        // At or past the end of the file the entry stays in use, and its object isn't there
+        // (#999; specs/core/rebuild.md item 1): past `u32`, kept as `u32::MAX`.
+        (1, len, 0, 0, (header(probe.len()), NONE)),
         (
             1,
             len.saturating_sub(1),
@@ -330,7 +333,7 @@ fn entry_types_resolve_as_table_18_says() {
             0,
             (header(probe.len().saturating_sub(1)), NONE),
         ),
-        (1, big.saturating_add(1), 0, 0, (null.clone(), past)),
+        (1, big.saturating_add(1), 0, 0, (header(MAX_OFFSET), NONE)),
         (2, 7, 0, 0, (compressed.clone(), NONE)),
         (2, 7, 65535, 0, (compressed.clone(), NONE)),
         (2, 7, 65536, 0, (Err(WIDE), NONE)),

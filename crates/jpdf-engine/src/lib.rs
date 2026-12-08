@@ -91,7 +91,24 @@ impl Document {
             return Err(EngineError::LimitExceeded("file size"));
         }
         let xref = XrefDocument::parse(bytes, limits)?;
-        let (page_count, walked) = jpdf_cos::flat_page_tree(&xref, limits)?;
+        let walk = jpdf_cos::flat_page_tree(&xref, limits);
+        // ADR 0021 point 2's second trigger (specs/core/rebuild.md item 1): an entry the walk
+        // used didn't hold its object. Once the walk has ended `Ok` or `Malformed` (a limit or
+        // an unsupported feature is final, point 3), the view is dropped, rebuilt by the scan,
+        // and walked again. A rebuilt view never misses, so this runs at most once, and never
+        // after `open` returns (point 5).
+        let (xref, walk) = match walk {
+            Ok(_)
+            | Err(CosError::Malformed(_) | CosError::Syntax(SyntaxError::Malformed { .. }))
+                if xref.missed_entry() =>
+            {
+                let xref = xref.rebuild_used_entry()?;
+                let walk = jpdf_cos::flat_page_tree(&xref, limits);
+                (xref, walk)
+            }
+            walk => (xref, walk),
+        };
+        let (page_count, walked) = walk?;
         Ok(Self {
             page_count,
             recovery: xref.recovery().adding(walked),
