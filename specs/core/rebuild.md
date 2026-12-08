@@ -213,8 +213,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   so the refusal's point is pinned by the header test's `%` case. Test
   `a_header_at_or_before_the_resume_point`: for rules 2, 4, 5 and rule 6's data and refusal
   cases, a `1 0 obj` in a closed string, in a comment at the point or in the swallowed bytes
-  is not a header, and for rule 1 the rejected `obj` is; each near miss differs by the rule's condition and gets the other answer. Each
-  rule's point moved one byte later fails one of these tests (rule 5's point is the end of the
+  is not a header, and for rule 1 the rejected `obj` is; each near miss differs by the rule's
+  condition and gets the other answer. Each rule's point moved one byte later fails one of these tests (rule 5's point is the end of the
   file, where one byte later is the same point), the lexer's position in place of the point
   fails rules 1 and 3, and a 7-byte step-back fails R5.1.
 - **Encryption.** A rebuilt document is never decrypted: any non-null `/Encrypt` the scan finds
