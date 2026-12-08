@@ -5,9 +5,10 @@ ISO 32000-2 clauses: none (development tool; it never parses PDF bytes)
 Journeys: none (development tool; PLAN §6.1 "Corpora", issue #22)
 Status: implemented (regress tier from pinned git test suites; archive-member rows and their
 ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader, item 9, #652; the plan of the
-GovDocs1/SafeDocs sample and its pins, item 10, #1071); `build regress` reading the sampled
-members and writing their rows, and the `wide` shards, are planned (ADR 0023, ADR 0044 task 3,
-issues #1072, #941, #653 and #654; see Planned)
+GovDocs1/SafeDocs sample and its pins, item 10, #1071; `build regress` reading the sampled
+members and writing their rows through checked outputs, ADR 0044 task 3, #1072); the nightly's
+part of the archive rows and the `wide` shards are planned (ADR 0023, issues #941, #653 and
+#654; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -67,14 +68,32 @@ issues #1072, #941, #653 and #654; see Planned)
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
    with any other host, or `http:`, is a parse error. A host joins either list only through an
    ADR.
-5. **`jpdf-corpus build regress [--cache DIR]`** fetches each source's pinned commit with
+5. **`jpdf-corpus build regress [--cache DIR] [--jobs J] [--repin]`** first checks its outputs
+   and reads the archive pins (item 10; before any request), then fetches each source's pinned commit with
    `git fetch --no-write-fetch-head --depth 1 --no-tags <url> <commit>` into the bare repository
    `<cache>/git/<name>.git` (once; later runs are offline) and keeps it with the ref
    `refs/jpdf/pinned`, through the same `jpdf_arlington::fetch::ensure_pinned` as Arlington
    (cache checks included), then runs `git fsck --full --strict --no-dangling` (git objects are
-   content-addressed, so the full commit id pins the tree), lists `git ls-tree -r -l -z <commit>`, applies item 3, and
-   writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv` (via a `.tmp` file and a
-   rename). Git runs hardened exactly as in specs/tooling/arlington.md item 2
+   content-addressed, so the full commit id pins the tree), lists `git ls-tree -r -l -z <commit>`, applies item 3,
+   adds the archive sample's rows (item 10, after the git sources in the dedupe order), and
+   writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32,
+   default 8) bounds the archive requests at once.
+   - **Outputs** (ADR 0044 clause 3; `Outputs::check` in `main.rs`, the only way to the
+     paths it writes): before any request, each of `tools/corpus/manifests/regress.tsv` and
+     the pins file is walked from the root one component at a time with `symlink_metadata`
+     (never following a link): a symbolic link at any component below the root, a directory
+     component that is not a directory, or an output present that is not a regular file fails
+     the build; an output not yet there is checked through its directory. Writes then go only
+     through the checked paths: each output is staged in a new `<name>.tsv.<pid>.tmp` beside it
+     (`create_new`, so a file or link planted at that name is never written through, and
+     synced), and only once every output is staged are they renamed into place, the manifest
+     first; a failure removes the staged files not yet renamed. With `--repin`, if the pins'
+     rename fails after the manifest's, the previous manifest (read before the publish as a
+     repository input, item 8) is written back, so the old pair stays. A link swapped in
+     during the run, after the check, can still move a write (ADR 0044 clause 5).
+   - The manifest is rendered and checked against the reader's caps (200 000 rows, 32 MiB)
+     before either file is written, so `build` never writes a manifest `fetch` would refuse.
+   Git runs hardened exactly as in specs/tooling/arlington.md item 2
    (`jpdf_arlington::fetch::git_command`: `--git-dir`, `--no-replace-objects`, no hooks,
    HTTPS only, a low-speed cutoff, a 600 s deadline per call, no inherited `GIT_*` variable,
    no system/global config). Output is deterministic for the same pins.
@@ -161,7 +180,7 @@ issues #1072, #941, #653 and #654; see Planned)
 9. **The bounded zip reader** (`tools/corpus/src/zip.rs`, ADR 0023 item 5) is the only code that
    parses zip structures. It works on bytes the caller reads by range (no network of its own, no
    zip crate) and treats them as hostile input; the archive sample's plan (item 10) calls its
-   end record and central directory parts, and `member` is called from #1072. Each failure
+   end record and central directory parts, and `build regress`'s member reads call `member`. Each failure
    below is an error naming the problem (an archive error: it is never guessed at, and the plan
    fails, item 10).
    - **End record** (`find_eocd`): `tail` must be exactly the archive's last
@@ -202,14 +221,14 @@ issues #1072, #941, #653 and #654; see Planned)
      `data + csize ≤ cd_offset`; an empty compressed stream (`csize` 0) is an error, since a row
      needs `csize ≥ 1`. The result holds the fields of the row's `#zip=` fragment (item 2), but
      the reader doesn't apply item 2's size bounds (`size` ≤ 16 MiB, `csize` ≤ 16 MiB + 64 KiB):
-     the caller (#940) applies them before it fetches a member or writes a row.
+     the caller (item 10's plan) applies them before it fetches a member or writes a row.
    Checked by hand on 2026-12-06 against GovDocs1 `001.zip` (977 entries: 976 members, 1
    directory skipped, 284 `.pdf`, as ADR 0023's table says) and SafeDocs `0000.zip` (1 000
    members): the range given for `001/001024.pdf` inflated to its 339 738 bytes, `%PDF-1.5`.
-10. **The archive sample's plan** (`archive::plan_sample` in `tools/corpus/src/archive.rs`,
-   `sources::REGRESS_ARCHIVES`; ADR 0023 items 5 and 6, ADR 0044 task 2). Library code: no
-   command calls it until `build regress` does (#1072), which then reads each planned member
-   and writes its row. Two sets on `digitalcorpora.s3.amazonaws.com`:
+10. **The archive sample** (`archive::sample`, which runs `archive::plan_sample` and then reads
+   each planned member, in `tools/corpus/src/archive.rs`, `sources::REGRESS_ARCHIVES`; ADR 0023
+   items 5 and 6, ADR 0044 tasks 2 and 3), called by `build regress` (item 5). Two sets on
+   `digitalcorpora.s3.amazonaws.com`:
    - **GovDocs1** (`corpora/files/govdocs1/zipfiles/NNN.zip`, 1 000 archives): every 10th
      archive (`000.zip`, `010.zip`, … `990.zip`); members named `NNN/DDDDDD.pdf` (three digits,
      a slash, six digits, `.pdf` in any case) whose file number `DDDDDD` is divisible by **3**.
@@ -241,13 +260,33 @@ issues #1072, #941, #653 and #654; see Planned)
      sampled=<members planned> too_large=<n> other=<n> skipped: directory=<n> encrypted=<n>
      data_descriptor=<n> flags=<n> method=<n> name=<n> empty=<n> license: <terms>`, the skips
      item 9's, summed).
-   - The plan reads the host through the `archive::Ranges` trait (a length, and exactly `len`
-     bytes at an offset); the curl-backed reader, through item 6's hardened curl, comes with
-     #1072, and the tests serve archives from memory. The plan reads no `Content-Range`: a host
-     answering another range of the same length is caught by content: a directory read by its
-     end (which must match the tail's) and the pin. A tail answered from another offset when no
-     pins are given (`--repin`, #1072) that still ends with a valid end record is recorded as
-     served.
+   - **Member reads** (after the whole plan, up to `jobs` at once, stopping after the first
+     error as the plan does; a progress line every 1 000 members): per planned member, its
+     local header (`local_header_len` bytes at its offset) through item 9's `member`, then its
+     `csize` compressed bytes at `data`, decoded exactly as `fetch` decodes an archive row
+     (item 6, `fetch::decode_member`: stored bytes equal to `size`, a deflate stream that ends
+     with exactly `size` bytes); its CRC-32 (APPNOTE 4.4.7: reflected polynomial `0xEDB88320`,
+     initial value and final XOR `0xFFFFFFFF`) must equal the pinned central directory's, since
+     the row's blob id is computed from the same bytes and can't catch a changed member (ADR
+     0023's amendment of 2026-12-09); then the row: the decoded bytes' git blob id, `size`, and
+     `<archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>` (item 2). Each set's rows
+     form its group, in archive then directory order, with the header line
+     `source <name> <base> files=<rows kept after the dedupe>` + `Counts::header_tail`; the
+     merge (item 3's dedupe by blob id, git sources first, then GovDocs1, then SafeDocs) drops a
+     repeat, and `sampled=` counts members before it.
+   - The sample reads the host through the `archive::Ranges` trait (a length, and exactly
+     `len` bytes at an offset). `build` uses `archive::Curl`: the length is the
+     `Content-Length` of a `HEAD` request (item 6's hardened curl with `--head`, no
+     `--max-filesize`, since curl compares it with the length the response announces; the
+     headers are the body, at most 64 KiB, and must hold exactly one `Content-Length`, any
+     case), and each read is one request with `--range <start>-<start+len-1>` and
+     `--max-filesize <len>`, cut at `len + 1` bytes, whose body must be exactly `len` bytes.
+     Each is tried up to 3 times like a download (item 6); a failure about the bytes (over the
+     cap) is not retried. The tests serve archives from memory. No `Content-Range` is read: a
+     host answering another range of the same length is caught by content: a directory read by
+     its end (which must match the tail's) and the pin, a member by its CRC-32. A tail answered
+     from another offset when no pins are given (`--repin`) that still ends with a valid end
+     record is recorded as served.
    - **Pins** (`tools/corpus/manifests/archive-pins.tsv`, committed; `archive::load_pins`):
      `#` comments, then one row per sampled archive, `url<TAB>length<TAB>end_blob` (decimal
      length with no leading zero, 40 lowercase hex digits: the git blob id of the bytes from the
@@ -257,27 +296,24 @@ issues #1072, #941, #653 and #654; see Planned)
      the absolute path, one hard link, a regular file, at most 1 MiB, UTF-8. With pins, an
      archive with no pin, a pin for an archive not sampled, or a length or `end_blob` that
      differs from its pin fails the plan: an archive changed by accident stops the build instead
-     of silently changing the sample. A change made to keep the length and the pinned bytes is
-     not caught here (#1072 adds each member's CRC-32 check). The committed file was written by
-     PR #1046's `--repin` build of 2026-12-07 (`write_pins`' exact text, which a test checks).
-   - Any failure (a request after its attempts, an archive the reader refuses, a pin mismatch)
-     fails the plan, naming the archive. Once a failure is recorded, each worker stops at its
+     of silently changing the sample. A member changed in a way that keeps the length and the
+     pinned bytes fails its CRC-32 check (member reads, above), unless the change was made to
+     keep the CRC-32 too. `--repin` takes the pins from the host instead and writes them with the
+     manifest (item 5's outputs). The committed file was written by PR #1046's `--repin` build of
+     2026-12-07 (`write_pins`' exact text, which a test checks).
+   - Any failure (a request after its attempts, an archive the reader refuses, a pin mismatch, a
+     member that doesn't decode or fails its CRC-32) fails the build, naming the archive (and
+     the member). Once a failure is recorded, each worker stops at its
      next check (one per archive it takes); work already past its check (at most one archive
      per worker) still runs and finishes, and the first error in archive order is returned.
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
-above stay true until each part lands. No manifest has archive rows yet: `build` writes git
-rows only until #1072.
-- `build regress [--jobs J] [--repin]` running item 10's plan through a curl-backed
-  `Ranges` (a `HEAD` request for the length, ranged reads with item 6's hardened curl), then
-  reading each planned
-  member (its local header, its compressed bytes decoded as `fetch` decodes them, its CRC-32
-  checked against the pinned directory's, its git blob id) and writing its row, the header
-  lines and, with `--repin`, the pins, through ADR 0044's checked outputs; the regenerated
-  `regress.tsv` that brings `regress` to about 20k (ADR 0023 items 5 and 6; ADR 0044 task 3,
-  #1072), of which `cargo xtask nightly` runs a fixed part each night and the whole tier weekly
-  (ADR 0023 item 9; #941);
+above stay true until each part lands. The committed `regress.tsv` has the archive rows; until
+#941, `cargo xtask nightly` leaves them out and runs the git rows only
+(specs/tooling/nightly.md item 3).
+- `cargo xtask nightly` running a fixed part of the archive rows each night and the whole tier
+  weekly (ADR 0023 item 9; #941);
 - the `wide-NNNN` shards from SafeDocs, disjoint from `regress`, under
   `tools/corpus/manifests/wide/` (item 7; #653);
 - OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
@@ -304,14 +340,23 @@ Not applicable (development tool).
   75 with the judge's `JUDGE-INFRA-FAILURE` marker when more than `max(1, ⌊N/100⌋)` of the
   N rows could not be downloaded (the judge's rule); otherwise 0 with the failures listed.
 - Build: `build: <source>: git … failed (…)`, `build: <source>: … is not a bare repository; delete it`,
-  `build: <source>: bad ls-tree entry …`, exit 1. The archive sample's plan (item 10):
+  `build: <source>: bad ls-tree entry …`, exit 1. The archive sample (item 10):
   `build: <archive URL>: <problem>` (a request, the zip reader, `length is <n>, not the pinned
   length (<pins file>:<line>)`, `central directory and end record blob id is <id>, not the
-  pinned one (<pins file>:<line>)`, `not pinned (--repin records it)`), and for the pins file
+  pinned one (<pins file>:<line>)`, `not pinned (--repin records it)`), for a member
+  `build: <archive URL>: <member name>: <problem>` (a request, the local header, the decode,
+  `CRC-32 is <crc>, the central directory says <crc>`), for a curl-backed request `no
+  Content-Length in the response`, `more than one Content-Length in the response`, `bad
+  Content-Length "<value>"` (the host's header, not repository bytes), `range is <n> bytes,
+  expected <len>` or curl's error after the attempts, and for the pins file
   `build: <pins file>:<line>: <problem>` (a bad row, `pinned but not sampled`) or
   `build: <pins file>: not UTF-8`, or the repository-input read's error as for a manifest.
   The URL and the measured length and blob id come from the code and the host; none is a
-  byte of the pins file (ADR 0044 clause 4).
+  byte of the pins file (ADR 0044 clause 4). Outputs (item 5): `build: <path>: a symbolic link`,
+  `not a directory` or `not a regular file`, each followed by `; outputs are written only
+  through plain directories (ADR 0044 clause 3)`, or `<path>: <OS error>` for a failed check,
+  stage or rename. The rendered manifest over a cap: `build: <n> rows, more than a manifest
+  holds (200000)` or `build: the manifest is <n> bytes, more than 33554432`.
 - Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` out of range,
   a cache inside the repository): the problem and the usage line, exit 2.
 
@@ -331,7 +376,10 @@ input bytes plus `size` output bytes (≤ 16 MiB + 64 KiB + 1 and ≤ 16 MiB, ab
 archive sample's plan (item 10): at most 200 000 planned members; per job a tail of at most
 65 577 bytes and a directory read of at most 2 MiB + 65 557 bytes (the directory, the end record
 and its comment; a read of another length is refused), plus the planned members (names and offsets) of at most 200 000 members and one more
-archive's directory per job; the pins file up to 1 MiB + 1. The
+archive's directory per job; the pins file up to 1 MiB + 1. The member reads: per job a local
+header of at most 30 + 65 535 bytes, at most `csize + 1` compressed bytes held (≤ 16 MiB +
+64 KiB + 1) and `size` decoded bytes (≤ 16 MiB), about 32 MiB, so 32 jobs stay under 1.1 GiB as
+`fetch` does; plus the rows (≤ 200 000). A `HEAD` response: at most 64 KiB + 1 bytes held. The
 zip reader (item 9): a tail of at most 65 577 bytes, a central directory of at most 2 MiB (so
 at most 45 590 entries; the record's field admits 65 534), a local header read of 30 bytes + a
 name of at most 65 535; every offset and length is `u64` with checked arithmetic, and every
@@ -385,9 +433,11 @@ panics: no `unwrap`, `expect` or indexing on input-derived data (workspace lints
   read. The archive pins (item 10) are read the same way, and their errors name the line,
   never a pinned URL, length or blob id; hand mutant on 2026-12-08: the pins read with
   `std::fs::read` of the joined path fails `pins_refuse_a_link_on_their_path` and
-  `the_pins_file_is_read_up_to_one_mebibyte`. Not covered here: `build regress` writes `regress.tsv` by path (a temporary file
-  renamed into place); a link swapped in during the run can move that write (ADR 0044 clause
-  5; the checked outputs of clause 3 come with ADR 0044 task 3). Hand mutants on 2026-12-08,
+  `the_pins_file_is_read_up_to_one_mebibyte`. `build regress` checks its outputs once before
+  any request (item 5, ADR 0044 clause 3) and reads the pins as a repository input before any
+  request too; the previous manifest it may write back is read as a repository input. Not
+  covered: a link swapped in during the run, after that check, can move a write (ADR 0044
+  clause 5). Hand mutants on 2026-12-08,
   each failing a test: the root taken as `CARGO_MANIFEST_DIR/../..`
   (`the_root_is_the_lexical_grandparent`), a blob id and an archive method put back into
   their errors (`errors_hold_no_field_values`, `errors_name_the_line`,
@@ -423,7 +473,9 @@ Not applicable (command-line development tool).
 macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 
 ## Performance
-`build regress` from a warm cache: a few seconds (fsck of ~500 MB of packs). `fetch regress`:
+`build regress` from a warm git cache: a few seconds for the git sources (fsck of ~500 MB of
+packs), then the archive sample, bound by the network: every sampled member is read on every
+build (about 15 300 members; the build of 2026-12-09 with `--jobs 16` took BUILD_MINUTES minutes). `fetch regress`:
 bound by the network; 5 250 files, 438 MB at the part-1 pins (about 4 minutes with
 `--jobs 16` on a home connection).
 
@@ -473,10 +525,33 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - URL encoding: spaces, `%`, non-ASCII, `#`, `?` against the judge's quoting;
 - tree listing: selection (case, mode, size bounds, dedupe order) on a crafted `ls-tree -z`
   listing; malformed entries rejected;
-- the committed `regress.tsv` parses, every row's URL belongs to a pinned source, and the
-  header names every source;
-- the committed `regress.tsv`: header source lines in `REGRESS` order, their `files=` counts
-  equal the rows per source and sum to the total;
+- the committed `regress.tsv` parses, every row's URL belongs to exactly one pinned git source
+  or sampled archive (an archive row is a `#zip=` row of a sampled archive, its member in its
+  set's sample, and ends inside the archive's pinned length), more than 5 000 git rows and
+  15 000 archive rows, and the header names every source;
+- the committed `regress.tsv`: header source lines in `REGRESS` then `REGRESS_ARCHIVES` order,
+  their `files=` counts equal the rows per source and sum to the total; each set's header line
+  has `archives=100`, its step, count and modulus, and the `sampled=` and `too_large=` the build
+  recorded (GovDocs1 7 762 and 1, SafeDocs 7 581 and 111; `committed_regress_manifest_matches_the_pinned_sources`);
+- `build regress` (`main.rs`): through `run` on a scratch checkout, a symbolic link at
+  `tools/corpus`, `tools/corpus/manifests`, the manifest or the pins, a directory at the
+  manifest, a file at `tools/corpus/manifests` (each the output check's exact reason and path)
+  and a hard link at the pins (`HardLinked(2)`) each fail before any request (no
+  `<cache>/git`); the same tree without links, and one with no outputs yet, passes the check
+  and its pins are read (`build_refuses_links_before_any_request`); the staged publish (a taken
+  staging name: nothing renamed, nothing staged left, the planted file untouched; a second
+  rename failing: the first renamed, the second's staged file removed; both written;
+  `publish_stages_every_output_before_renaming_any`); a pins rename failing after the
+  manifest's writes the previous manifest back, without pins only the manifest is written
+  (`a_failed_pins_publish_writes_the_old_manifest_back`); `render` at and one past the row and
+  byte caps (`render_refuses_what_the_reader_refuses`); `--repin`, `--jobs` for `build` and
+  their usage errors;
+- the curl-backed reader (`build_reads_lengths_and_ranges_through_curl`, the curl stand-in with
+  `--head`): a length read, two `Content-Length` lines and none refused, response headers of
+  exactly 64 KiB read and one byte more refused without a retry, ranges read (argv has `--head`
+  and no `--max-filesize` for the length, `--max-redirs 0`, `--max-filesize <len> --range a-b`
+  for a read), a short body refused, a server ignoring the range cut at `len + 1` bytes and not
+  retried, a missing file tried three times, a zero-length and an overflowing range refused;
 - fetch with a shell `curl` stand-in (passed as `Options::curl`): argv starts with `-q`,
   encoded URLs, retries, cached and corrupted-cache files, a hash mismatch, a size mismatch
   and curl exit 63 (integrity, no retry, nothing left behind), argv has `--max-redirs 0` and
@@ -488,6 +563,16 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
 - cache rules: inside the repository (also via `..`, nothing created), inside another git
   working tree, through a symlinked root, a symlinked tier directory, precedence;
 - CLI parsing: usage errors (exit 2), unknown tier.
+- archive sample's member reads (`archive_tests.rs`): two archives read end to end (a stored
+  and a deflated member's rows with their exact URLs, every request logged: per member its
+  44-byte local header and its data, nothing for the members left out; the header line; a
+  second run against the pins giving the same groups; the merge dropping the member repeated in
+  the second archive); CRC-32 check values (`123456789`, a member of a Python-written zip,
+  empty); a stored and a deflated member changed behind their pins (same length, directory and
+  header) failing the CRC-32 check, and a data read answered from another member's offset
+  failing it; a member at exactly 16 MiB + 64 KiB compressed bytes read; a truncated deflate
+  stream naming the archive and the member; two sets read together, each row in its own set's
+  group;
 - archive sample's plan (`archive_tests.rs`; archives written byte by byte, served from memory
   with every request logged): two archives planned end to end (a stored and a deflated member
   planned, an odd file number, a `.html`, a directory and a member declared one byte over 16 MiB

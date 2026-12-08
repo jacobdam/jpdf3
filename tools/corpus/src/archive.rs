@@ -1,23 +1,25 @@
-//! `build`'s archive sources: planning the GovDocs1 and SafeDocs sample of the regress tier
+//! `build`'s archive sources: the GovDocs1 and SafeDocs sample of the regress tier
 //! (specs/tooling/corpus.md item 10, ADR 0023 items 5 and 6).
 //!
 //! Per sampled archive: its length (a `HEAD` request) and the tail, then the central
 //! directory, read by range and parsed by [`crate::zip`]; the length and the git blob id of
 //! the bytes from the central directory to the end must match the committed pins, which are
-//! read as a repository input (ADR 0044, P29). The plan names each archive's sampled members;
-//! reading them, and the rows, are `build regress`'s (#1072, ADR 0044 task 3). Nothing is
-//! cached.
+//! read as a repository input (ADR 0044, P29). Per planned member: its local header, then its
+//! compressed bytes, decoded as `fetch` decodes them, checked against the directory's CRC-32
+//! and hashed. Nothing is cached: a build reads every planned member once.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use jpdf_backends::MinizFlate;
 use jpdf_fsio::RepoInput;
 
 use crate::Error;
-use crate::fetch;
-use crate::manifest::{MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, MAX_ROWS};
+use crate::build::{Group, Row};
+use crate::fetch::{self, Options};
+use crate::manifest::{Entry, MAX_MEMBER_BYTES, MAX_MEMBER_CSIZE, MAX_ROWS, Member, Method};
 use crate::sha1::git_blob_id;
 use crate::sources::ArchiveSource;
 use crate::zip::{self, CdEntry, Eocd, Skips, TAIL_LEN};
@@ -27,14 +29,28 @@ pub const PINS_REL: &str = "tools/corpus/manifests/archive-pins.tsv";
 /// Largest pins file read (200 rows of about 150 bytes need 30 KB).
 pub const MAX_PINS_BYTES: u64 = 1 << 20;
 
-/// How the plan reads an archive host: its length and byte ranges. Tests serve built archives
-/// from memory; the curl-backed reader (a `HEAD` request and ranged reads through `fetch`'s
-/// hardened curl) comes with `build regress` (#1072).
+/// How `build` reads an archive host: its length and byte ranges. [`Curl`] is the real one;
+/// tests serve built archives from memory.
 pub trait Ranges: Sync {
     /// The archive's length in bytes.
     fn length(&self, url: &str) -> Result<u64, String>;
     /// Exactly `len` (≥ 1) bytes at `start`.
     fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String>;
+}
+
+/// [`Ranges`] through the hardened curl of `fetch` (specs/tooling/corpus.md item 6): a `HEAD`
+/// request's `Content-Length`, and one ranged request per read.
+#[derive(Debug)]
+pub struct Curl(pub Options);
+
+impl Ranges for Curl {
+    fn length(&self, url: &str) -> Result<u64, String> {
+        fetch::content_length(&self.0, url)
+    }
+
+    fn read(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        fetch::read_range(&self.0, url, start, len)
+    }
 }
 
 /// One archive's pin: its length and the git blob id of its bytes from the central
@@ -285,6 +301,57 @@ fn plan(
     })
 }
 
+/// Reads one member's local header and bytes and returns its row.
+fn member_row(r: &dyn Ranges, p: &Planned, e: &CdEntry) -> Result<Row, String> {
+    let header = r.read(&p.url, e.header_offset, zip::local_header_len(e))?;
+    let m: Member = zip::member(&header, e, &p.eocd)?;
+    let body = r.read(&p.url, m.data, m.csize)?;
+    // `decode_member` reads the row's size only; the blob id is computed from its output.
+    let probe = Entry {
+        blob: String::new(),
+        size: e.size,
+        url: String::new(),
+        member: None,
+    };
+    let bytes = fetch::decode_member(&MinizFlate, &probe, &m, body)?;
+    // The blob id is computed from these bytes, so it can't catch a changed member: the
+    // CRC-32 the central directory (pinned) records can, unless the change was made to keep it.
+    let crc = crc32(&bytes);
+    if crc != e.crc32 {
+        return Err(format!(
+            "CRC-32 is {crc:08x}, the central directory says {:08x}",
+            e.crc32
+        ));
+    }
+    let method = match m.method {
+        Method::Stored => 0,
+        Method::Deflate => 8,
+    };
+    let url = format!(
+        "{}#zip={};data={};csize={};method={method}",
+        p.url, m.name, m.data, m.csize
+    );
+    Ok(Row {
+        blob: git_blob_id(&bytes),
+        size: e.size,
+        url,
+    })
+}
+
+/// The CRC-32 of zip members (APPNOTE 4.4.7: ISO 3309, reflected polynomial `0xEDB88320`,
+/// initial value and final XOR `0xFFFFFFFF`), bit by bit.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let low = crc & 1;
+            crc = (crc >> 1) ^ (0xEDB8_8320 & low.wrapping_neg());
+        }
+    }
+    !crc
+}
+
 /// More members sampled than a manifest holds fail the build, checked as each archive is
 /// planned (before any member is read).
 fn check_sampled(sampled: usize) -> Result<(), String> {
@@ -412,6 +479,49 @@ pub fn source_counts(sources: &[ArchiveSource], planned: &[Planned]) -> Vec<Coun
         }
     }
     counts
+}
+
+/// Samples `sources` (ADR 0023 item 6): [`plan_sample`], then each planned member read
+/// ([`member_row`], up to `jobs` at once, stopping after the first error as the plan does).
+/// Returns one [`Group`] per source (its rows in archive, then directory order, and its header
+/// line's counts) and the pins as served (`--repin` writes them; equal to `pins` otherwise).
+pub fn sample(
+    r: &dyn Ranges,
+    sources: &[ArchiveSource],
+    pins: Option<&[Pin]>,
+    jobs: usize,
+) -> Result<(Vec<Group>, Vec<Pin>), Error> {
+    let planned = plan_sample(r, sources, pins, jobs)?;
+    let work: Vec<(&Planned, &CdEntry)> = planned
+        .iter()
+        .flat_map(|p| p.members.iter().map(move |e| (p, e)))
+        .collect();
+    let done = AtomicUsize::new(0);
+    let rows = par_map(&work, jobs, |(p, e)| {
+        let row = member_row(r, p, e).map_err(|m| format!("{}: {}: {m}", p.url, e.name))?;
+        let n = done.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        if n.is_multiple_of(1000) {
+            eprintln!("archives: {n}/{} members", work.len());
+        }
+        Ok(row)
+    })
+    .map_err(Error::Build)?;
+    let mut groups: Vec<Group> = sources
+        .iter()
+        .zip(source_counts(sources, &planned))
+        .map(|(src, c)| Group {
+            head: format!("source {} {}", src.name, src.base),
+            tail: c.header_tail(src),
+            rows: Vec::new(),
+        })
+        .collect();
+    for ((p, _), row) in work.iter().zip(rows) {
+        if let Some(g) = groups.get_mut(p.source) {
+            g.rows.push(row);
+        }
+    }
+    let pins = planned.into_iter().map(|p| p.pin).collect();
+    Ok((groups, pins))
 }
 
 #[cfg(test)]
