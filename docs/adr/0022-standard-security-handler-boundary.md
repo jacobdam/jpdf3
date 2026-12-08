@@ -141,9 +141,10 @@ scheme), and the one place where the decryption rule is applied.
 5. **Which `/Encrypt` and `/ID`.** A document's encryption is read from its view's trailers
    (ADR 0021's chain or scan view), and the newest trailer of the view decides (the owner's
    ruling on #869, option 1). A non-null `/Encrypt` value there is the encryption dictionary;
-   a duplicate key there is refused (`Unsupported`; the first entry wins, #739).
-   No `/Encrypt` value there (no key, or a lone `null`), when that trailer has exactly one
-   `/Root` key and its value is a reference, makes the document unencrypted, and no older
+   each entry is read as `Dict::get` reads it (P22: a repeated key's last entry, none when
+   that is null; #976, which removed the refusal of a duplicate key here).
+   No `/Encrypt` value there (no key, or a null), when that trailer's `/Root` is a reference,
+   makes the document unencrypted, and no older
    trailer's `/Encrypt` is read (#861, the owner's ruling on #842, option 1, for the null;
    #869 for no key). Both are lenient reads: by §7.5.6 an update trailer repeats the previous
    trailer's entries, and by §7.3.7 a null is no entry. The gate is jpdf's; the measured case

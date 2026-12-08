@@ -129,7 +129,8 @@ majority, which also keeps the view of a readable cross-reference that serves th
    change from main, where it is refused today (#558 item 1). Amended 2026-12-05 (#861): ADR
    0022 point 5 now decides which trailer counts, the newest with an `/Encrypt` key (in the
    scan, the last in file order first), so a lone `/Encrypt null` there, when the newest
-   trailer has exactly one `/Root` key whose value is a reference, leaves older `/Encrypt` unread.
+   trailer has exactly one `/Root` key whose value is a reference (since #976, whose `/Root`
+   is a reference as `Dict::get` reads it, P22), leaves older `/Encrypt` unread.
    Amended 2026-12-07 (#869, option 1): the newest trailer decides, so no `/Encrypt` key there,
    with that `/Root`, leaves older `/Encrypt` unread too (ADR 0022 point 5).
 4. **The scan.** At most once per open: a repair of a repair never runs.
