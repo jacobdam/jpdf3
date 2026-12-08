@@ -31,6 +31,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0037 | product; also process: the judge, guard and protected-path checks it prescribes | [0037-bindings-cross-a-hand-written-byte-abi.md](0037-bindings-cross-a-hand-written-byte-abi.md): Bindings cross a hand-written byte ABI in one protected file each, not a generator runtime |
 | 0039 | product | [0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md](0039-an-exempt-tolerance-the-engines-split-on-stays-while-it-hides-nothing.md): An exempt tolerance stays while qpdf or most engines read it so and it hides no page |
 | 0040 | product | [0040-the-rebuild-scan-resumes-where-the-parser-says-a-failed-value-stopped.md](0040-the-rebuild-scan-resumes-where-the-parser-says-a-failed-value-stopped.md): The rebuild scan resumes where the parser says a failed value stopped, never at a byte count |
+| 0044 | product | [0044-a-tool-opens-its-repository-inputs-without-following-links.md](0044-a-tool-opens-its-repository-inputs-without-following-links.md): A tool opens its repository inputs with no link at any component, in one open; its writes are checked once |
 | 0045 | product | [0045-a-reader-run-that-stops-for-missing-bytes-keeps-only-what-a-resumable-reader-committed.md](0045-a-reader-run-that-stops-for-missing-bytes-keeps-only-what-a-resumable-reader-committed.md): A reader run that stops for missing bytes keeps only what a resumable reader committed, so no read needs the whole file in memory |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029

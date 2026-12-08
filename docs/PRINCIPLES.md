@@ -358,6 +358,30 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
 
+## P29. A tool opens its repository inputs with no link at any component, in one open; its writes are checked once
+- **Invariant:** a development tool that reads or writes a file under `tools/corpus/manifests/`
+  takes the checkout root from its crate path lexically; reads each such input only through
+  tools/fsio's reading function, which opens it with no symlink at any component of its absolute
+  path as one open (macOS `O_NOFOLLOW_ANY`) or a walk from `/` of opens each relative to the
+  directory before it (Linux),
+  and refuses from the handle anything but a regular file with one link; checks each output path
+  for links once before any work and writes only through the checked path; and names no input
+  bytes in an error about a repository input. A write moved by a link swapped in during the run
+  is the one residual.
+- **Decided in:** ADR 0044.
+- **Enforced by:** types (`RepoInput`, whose only constructor is the reading function, and the
+  checked `Outputs`; ADR 0044 task 1); the rest is reviewer vigilance.
+- **Reviewers check:** no repository input is opened by path, checked by name first, or parsed
+  from anything but a `RepoInput`; the per-target flag values match the target's `<fcntl.h>`; the
+  root is not resolved through `..` on the disk; an error about a repository input holds no field
+  value or line text; each command has a test, through its entry function, that a symlink and a
+  hard link at its input make it fail, with harmless stand-ins (never the sealed manifest or a
+  protected path). A finding that reads through a link, present before the run or swapped in
+  during it, is a defect of the tool; one that moves a write by a swap during the run is at most
+  a minor (clause 5).
+- **Paths:** `tools/corpus/`, `tools/fsio/`, `xtask/src/nightly.rs`, `specs/tooling/corpus.md`,
+  `specs/tooling/fsio.md`.
+
 ## P30. The reader reads only through `FileBytes`; a run that stops for missing bytes leaves its state as at its last commit point
 - **Invariant:** for any file and any sequence of supplies, reruns, evictions and cancels, each
   operation that ends gives the result it gives on the file with every chunk held, run after
