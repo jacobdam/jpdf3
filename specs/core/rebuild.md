@@ -326,7 +326,8 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   names) are `crates/jpdf-engine/tests/rebuild.rs`'s fixtures, through `Document::open` with
   the engines' readings.
 - **Not seen by these tests:** allocation sizes beyond `jpdf-mem`'s accounting, and the time a
-  500 MiB scan takes (ADR 0021 task 2 adds the rebuild cases to `cargo xtask limits`, #588).
+  500 MiB scan takes, which the `rebuild-` cases of `cargo xtask limits` measure under the
+  judge's limits (specs/tooling/limits.md item 4, ADR 0021 task 2, #588).
 
 ## Accessibility
 None.

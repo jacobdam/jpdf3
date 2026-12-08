@@ -33,7 +33,7 @@ a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that l
    Linux entry is `hold-automerge` (`.github/workflows/owner-commands.yml`). It needs nothing
    the earlier checks write.
 7. `limits`: the limits harness (specs/tooling/limits.md, ADR 0017 §4, #517) at `--mib 64`,
-   writing `DIR/limits/limits.json`: it builds the release `jpdf-cli`, runs the ten cases under
+   writing `DIR/limits/limits.json`: it builds the release `jpdf-cli`, runs the fourteen Linux cases under
    the Linux `ulimit -v 2097152` (on another host without it, as `cargo xtask limits` does)
    and checks each run's counted peak against the committed baseline
    `ops/metrics/limits-peaks.json` for the host's platform at 64, and on Linux its OS peak

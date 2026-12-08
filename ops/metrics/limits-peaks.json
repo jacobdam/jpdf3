@@ -11,7 +11,11 @@
       "long-comment": {"counted": 67110898},
       "memory-cap": {"counted": 743},
       "cache-history": {"counted": 234856512},
-      "many-small": {"counted": 192893342}
+      "many-small": {"counted": 192893342},
+      "rebuild-entries": {"counted": 104858289},
+      "rebuild-entries-over": {"counted": 92275377},
+      "rebuild-strings": {"counted": 100663985},
+      "rebuild-used": {"counted": 100663881}
     },
     "500": {
       "nested-strings": {"counted": 618219009},
@@ -23,7 +27,11 @@
       "long-comment": {"counted": 524290035},
       "memory-cap": {"counted": 744},
       "cache-history": {"counted": 692037183},
-      "many-small": {"counted": 650072479}
+      "many-small": {"counted": 650072479},
+      "rebuild-entries": {"counted": 562037426},
+      "rebuild-entries-over": {"counted": 549454514},
+      "rebuild-strings": {"counted": 557843456},
+      "rebuild-used": {"counted": 557843355}
     }
   },
   "macos": {
@@ -38,6 +46,10 @@
       "memory-cap": {"counted": 977, "footprint": 1016120},
       "cache-history": {"counted": 234856695, "footprint": 330547776},
       "many-small": {"counted": 192893525, "footprint": 739246992},
+      "rebuild-entries": {"counted": 104858491, "footprint": 103514544},
+      "rebuild-entries-over": {"counted": 92275579, "footprint": 95043968},
+      "rebuild-strings": {"counted": 100664187, "footprint": 137609648},
+      "rebuild-used": {"counted": 100664083, "footprint": 137626032},
       "re-resolve": {"counted": 502346027, "footprint": 1554073784}
     },
     "500": {
@@ -51,6 +63,10 @@
       "memory-cap": {"counted": 978, "footprint": 1016120},
       "cache-history": {"counted": 692037366, "footprint": 1258210528},
       "many-small": {"counted": 650072662, "footprint": 1196655840},
+      "rebuild-entries": {"counted": 562037628, "footprint": 560906984},
+      "rebuild-entries-over": {"counted": 549454716, "footprint": 552452816},
+      "rebuild-strings": {"counted": 557843658, "footprint": 1052787792},
+      "rebuild-used": {"counted": 557843557, "footprint": 1052804176},
       "re-resolve": {"counted": 691089708, "footprint": 1742932296}
     }
   }

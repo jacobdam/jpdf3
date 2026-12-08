@@ -1,7 +1,7 @@
 //! specs/tooling/limits.md "Tests".
 
 use super::*;
-use jpdf_engine::{Document, Limits};
+use jpdf_engine::{Document, Limits, RebuildCause};
 
 fn p(args: &[&str]) -> Result<Options, String> {
     parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
@@ -123,6 +123,82 @@ fn the_valid_classes_have_their_page_counts() {
     );
 }
 
+/// The rebuild classes reach the scan by the trigger each is built for, and open with their one
+/// page; the near misses differ only by that trigger or by the fake header's string.
+#[test]
+fn the_rebuild_classes_take_their_trigger() {
+    let generated = |case: &str, target: u64| {
+        let c = CASES.iter().find(|c| c.id == case).unwrap();
+        let mut v = Vec::new();
+        (c.generate)(&mut Out::new(&mut v), target).unwrap();
+        v
+    };
+    let open = |v: &[u8]| {
+        Document::open(v, &Limits::default()).map(|d| (d.page_count(), d.recovery().rebuild()))
+    };
+    let t = 4 * MIB;
+    // Exactly the limit's headers, and no startxref, open rebuilt; one more is refused.
+    assert_eq!(
+        Ok(REBUILD_ENTRIES),
+        u64::try_from(Limits::default().max_xref_entries)
+    );
+    for (case, headers) in [
+        ("rebuild-entries", REBUILD_ENTRIES),
+        ("rebuild-entries-over", REBUILD_ENTRIES + 1),
+    ] {
+        let v = generated(case, t);
+        assert_eq!(
+            v.windows(5).filter(|w| *w == b" obj ").count(),
+            usize::try_from(headers).unwrap(),
+            "{case}"
+        );
+        assert!(!v.windows(9).any(|w| w == b"startxref"), "{case}");
+    }
+    assert_eq!(
+        open(&generated("rebuild-entries", t)),
+        Ok((1, Some(RebuildCause::NoStartxref)))
+    );
+    // rebuild-entries-over's refusal is `every_case_ends_as_expected_on_the_engine`'s.
+    let strings = generated("rebuild-strings", t);
+    assert_eq!(open(&strings), Ok((1, Some(RebuildCause::NoStartxref))));
+    // One string at this size, holding nested fake headers, and no startxref.
+    assert!(strings.windows(11).any(|w| w == b"\n4 0 obj (3"));
+    assert!(!strings.windows(8).any(|w| w == b"\n5 0 obj"));
+    assert!(strings.windows(9).filter(|w| *w == FAKE_HEADER).count() > 100_000);
+    assert!(!strings.windows(9).any(|w| w == b"startxref"));
+    // Near miss: the first fake header out of its string (the opening parenthesis before it
+    // removed, and one close with it so the rest stays balanced) is found, and is the last
+    // definition of object 3, a string.
+    let at = strings
+        .windows(10)
+        .position(|w| w == b"(3 0 obj (")
+        .unwrap();
+    let mut found = strings.clone();
+    found.remove(at);
+    let close = found.iter().rposition(|&b| b == b')').unwrap();
+    found.remove(close);
+    let e = open(&found).unwrap_err().to_string();
+    assert_eq!(e, "malformed PDF: page tree kid is not a dictionary");
+    let used = generated("rebuild-used", t);
+    assert_eq!(open(&used), Ok((1, Some(RebuildCause::UsedEntry))));
+    // Near miss: the page's entry holding its own offset opens without a rebuild.
+    let page = used.windows(7).position(|w| w == b"3 0 obj").unwrap();
+    let pages = used.windows(7).position(|w| w == b"2 0 obj").unwrap();
+    let (bad, good) = (
+        format!("{pages:010} 00000 n"),
+        format!("{page:010} 00000 n"),
+    );
+    let entries = used
+        .windows(bad.len())
+        .filter(|w| *w == bad.as_bytes())
+        .count();
+    assert_eq!(entries, 2, "the page tree's entry and the page's");
+    let text = String::from_utf8_lossy(&used).into_owned();
+    let fixed = text.replacen(&format!("{bad}\r\n{bad}"), &format!("{bad}\r\n{good}"), 1);
+    assert_ne!(fixed, text);
+    assert_eq!(open(fixed.as_bytes()), Ok((1, None)));
+}
+
 /// The case list the spec's item 4 names, in run order, and the one lowered cap.
 #[test]
 fn the_cases_are_the_spec_list() {
@@ -130,7 +206,8 @@ fn the_cases_are_the_spec_list() {
     assert_eq!(
         ids.join(" "),
         "nested-strings shared-body stacked-prev xref-entries max-per-object dense-kids \
-         long-comment memory-cap cache-history many-small re-resolve"
+         long-comment memory-cap cache-history many-small rebuild-entries rebuild-entries-over \
+         rebuild-strings rebuild-used re-resolve"
     );
     let macos: Vec<&str> = CASES
         .iter()
@@ -435,7 +512,7 @@ fn run_with_a_fake_cli_writes_the_results() {
     let text = std::fs::read_to_string(out.join("limits.json")).unwrap();
     let v = jpdf_testgen::json::parse(&text).unwrap();
     use jpdf_testgen::json::Value;
-    let failed = if macos { "9" } else { "8" };
+    let failed = if macos { "13" } else { "12" };
     assert_eq!(v.get("failed"), Some(&Value::Number(failed.into())));
     assert_eq!(v.get("baseline"), Some(&Value::Bool(true)));
     let cases = v.get("cases").and_then(|c| c.as_array()).unwrap();
@@ -460,7 +537,9 @@ fn run_with_a_fake_cli_writes_the_results() {
          stacked-prev:wrong_error:5:null xref-entries:wrong_error:5:null \
          max-per-object:wrong_exit:5:null dense-kids:wrong_exit:5:null \
          long-comment:wrong_exit:5:null memory-cap:pass:2097152:953251 \
-         cache-history:wrong_exit:5:null many-small:wrong_exit:5:null"
+         cache-history:wrong_exit:5:null many-small:wrong_exit:5:null \
+         rebuild-entries:wrong_exit:5:null rebuild-entries-over:wrong_error:5:null \
+         rebuild-strings:wrong_exit:5:null rebuild-used:wrong_exit:5:null"
         .to_owned();
     if macos {
         want.push_str(" re-resolve:wrong_exit:5:null");
