@@ -89,7 +89,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   3. `owner-open.json`: `gh issue list --state open --author jacobdam --limit 1000 --json number,labels,comments`;
   4. `owner-closed.json`: `gh issue list --state closed --author jacobdam --search closed:>=<today − 14 days> --limit 1000 --json number,body,labels,comments` (`labels` since #695, ADR 0020 step 1.4; required, as on `owner-open.json`)
      (today is the UTC day from the system clock, as in `cargo xtask metrics`);
-  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title`;
+  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,headRefOid,labels,statusCheckRollup,mergeable,title` (`headRefOid` since #631; optional in a fixture);
   6. `issues.json`: `gh issue list --state open --limit 1000 --json number,title,labels`;
   7. `runs.json`: `gh run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event,updatedAt`
      (`updatedAt` since #526, read only for a completed run with event `schedule` or
@@ -144,7 +144,27 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
       `gh api --paginate --slurp repos/jacobdam/jpdf3/issues/<n>/timeline?per_page=100` (every
       page; other events are dropped, and each kept one only as `event` and `created_at`, which
       must be `YYYY-MM-DDTHH:MM:SSZ`), written as `[{"number":N,"events":[…]}, …]` (#314). With
-      no such PR it is `[]` and no command runs.
+      no such PR it is `[]` and no command runs. Each entry also has `"pushes":[{"at":T,
+      "record":B}, …]` (#631), newest first, from
+      `gh api --paginate --slurp repos/jacobdam/jpdf3/activity?ref=refs/heads/<branch>&per_page=100`:
+      GitHub's `timestamp` of each push to the head branch (set by GitHub when the push arrives,
+      not by the pusher, unlike a commit date) and whether every first-parent commit in its
+      `before..after` (`git rev-list --first-parent --parents`) is a record change: a commit
+      whose `git diff-tree --no-renames -r --name-status` against its parent, or, for a merge of
+      two parents whose second parent is on `refs/remotes/origin/main` (`git merge-base
+      --is-ancestor`; a merge of any other commit is never a record change, since
+      `--first-parent` doesn't list what it brings in, #631 R1.1), against `git merge-tree
+      --write-tree` of them (what `--remerge-diff` shows), changes only files under `ops/journal/` and adds or edits (`A`, `M`) `.md` files
+      directly under `ops/lessons/pending/` other than its `README.md` that are not on
+      origin/main (ops/tick/review.md's record commit; C-quoted paths never count). A
+      conflicted re-merge, three or more parents or any git error is not a record change. The
+      entries must chain: the newest `after` is the fetched `refs/remotes/origin/<branch>`
+      (missing: exit 2, as for `records.txt`), which must equal the PR's `headRefOid` in
+      `prs.json` when that field is there (live it always is; a stale fetch leaves the pushes
+      unknown, #631 R1.4), each `before` the next older `after`, the oldest a
+      `branch_creation` (never a record change) and every other a `push`; otherwise (a gap, a
+      force push, a branch name outside `[A-Za-z0-9/._-]`) the member is left out and the PR's
+      pushes are unknown.
   22. `nightly-jobs.json`: live, only when step 2's run (below) is a nightly, event `schedule` or
       `workflow_dispatch`, with conclusion `failure` (#638): the object
       `{"run":R,"annotations":A}`, where R is the stdout of
@@ -530,7 +550,10 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        context in state `SUCCESS` in its `statusCheckRollup` (by `startedAt`), counted from the
        triage comment its `targetUrl` names when that is one of this PR's comments in
        `holds.json` with author `jacobdam` and a body starting `🤖 jpdf-agent **AI review
-       triage` (that comment's `createdAt`, #373), else from its own `startedAt`; and, when the
+       triage` (that comment's `createdAt`, #373) and the PR's `pushes` in `design-ready.json`
+       are known with every push whose `at` is at or after that `createdAt` a record change
+       (#631: a push in the triage's second counts as after it), else from its own
+       `startedAt`; and, when the
        newest of its owner commands in `holds.json` (the hold rule above) is a release,
        that command's `createdAt`. The window also ends early by the owner's `/approve`
        (#372): an owner command (the hold rule's reader) whose first word is `/approve` (so
@@ -540,7 +563,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        it) and its `createdAt` is at or after the time the `ai-review` success counts from
        (the linked triage comment's, else the status's): the owner saw that review, and a
        success re-posted after a record-only update links the same triage, while a new round
-       after any other push links a later one. It doesn't change the hold rule, so an
+       after any other push links a later one, and a re-post linking the old triage after
+       any other push counts from its own time, after the push (#631). It doesn't change the hold rule, so an
        approval after a `/hold` leaves the PR held. A PR with no entry in `design-ready.json` (only a broken
        fixture, live) is never picked, approved or not. One pick lists every such PR (#896, owner
        instruction on #894, items 1-4), lowest number (oldest) first, at most 25 (`WINDOW_ITEMS`,
@@ -846,7 +870,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   `autoMergeRequest` (null or an object) and `createdAt` (`YYYY-MM-DDTHH:MM:SSZ`).
   `design-ready.json`: objects with a number `number` (each at most once) and an array `events`
   of objects with a string `event`; a `ready_for_review` event also needs `created_at` in that
-  form, other events need nothing more. Timestamps are compared as ISO 8601 UTC text (GitHub
+  form, other events need nothing more. An optional `pushes` is an array of objects with `at`
+  in that form and a boolean `record` (#631). Timestamps are compared as ISO 8601 UTC text (GitHub
   writes one fixed form).
   `main-log.txt`: non-empty lines are either `commit <40 hex digits> <Unix seconds>[ <subject>]`
   or `<status>\t<path>` with status `A`, `M`, `D` or `T` after a commit line; anything else (a
@@ -1250,16 +1275,21 @@ never 2 (no command ran).
   `ai-review` status is posted by the agent account, so a session could post one early and
   start its own window early, as it could under TICK §1's by-hand check: the owner still gets
   24 hours from the PR marked ready and from any `/release`. Since #373 the success counts from
-  the triage comment it links, so a session that re-posts a success after a non-record push
-  while linking the old triage comment (ops/tick/review.md allows the old link only after a record-only
-  update) would keep the old start; the PR then merges content the owner's window didn't
-  cover. Only the agent account can post the status or a tagged `jacobdam` comment, a stranger's
+  the triage comment it links; until #631 a session that re-posted a success after a
+  non-record push while linking the old triage comment (ops/tick/review.md allows the old link
+  only after a record-only update) kept the old start (audit 0007 AS.4, CX.1). Since #631 the
+  triage counts only when GitHub's push times show nothing but record changes at or after it,
+  so such a re-post counts from its own time. The push times come from GitHub; the record test
+  reads the pushed commits themselves, so a commit date or message can't change it. Only the
+  agent account can post the status or a tagged `jacobdam` comment, a stranger's
   comment never counts (author check), and a link that names no triage comment of this PR falls
   back to the status time (a restart). The owner's `/approve` (#372) counts only from an
   untagged `jacobdam` comment, so a stranger or an agent comment can't end the window; it can
   only make a PR merge sooner, never hold one back or release a `/hold`. It counts from the
-  review time above, so the same exposure applies: a session that re-posts a success with an
-  old link after a non-record push would keep an approval the owner gave on other content.
+  review time above, so since #631 a re-post with an old link after a non-record push voids an
+  approval the owner gave on other content (Codex's fixture: triage 01:00, approval 02:00, a
+  push, a success at 05:55 linking the triage; now not approved). A record push after the
+  approval keeps it: those files are the session's own records, which no review reads.
   Step 3's first term now picks a non-draft design PR whose issue has `owner-todo`; that only
   sends a session to fix its own failing PR (TICK rule c), which merges nothing by itself. A wrong pick costs a design ADR
   merged before the owner's 24 hours, which is why this term is in the strict lane (ADR 0012
@@ -1345,6 +1375,17 @@ never 2 (no command ran).
     is not run by the tests either: on 2026-11-24 the `--paginate --slurp` timeline of PR #327
     printed one page, an array of event objects with its `ready_for_review` event and its
     `created_at`, and the scheduler ran live with exit 0 (no open design PR, so no call).
+    Its `pushes` member (#631) is unit tested in `xtask/src/next_session/pushes.rs` (the record
+    path rule, the chain from creation to head, the activity pages, the triage comparison, and,
+    in a scratch repository, the per-push git test: a record commit; a code commit; a clean
+    merge of main; that merge amended with code; a clean `--no-ff` merge of a code commit not on
+    main; a resolved conflicted merge of main; non-ids and an unknown id; the `headRefOid`
+    comparison, `head_current`); its `gh api` command line is not. On 2026-12-08 a probe of the live member for the
+    branches of PRs #1069 and #1067 printed seven pushes each, chained to the fetched heads:
+    #1069's last push (00:16:30, a journal file) a record change after its 00:16:10 triage, so
+    its window keeps the triage's time as before; its 00:15:08 merge of origin/main resolved
+    conflicts in `docs/PRINCIPLES.md` and `docs/adr/README.md`, so not a record change (it came
+    before that triage).
   - The work records, the work mix and step 10 (ADR 0027, #807): what broken implementation
     still passes? Each filter has a fixture whose removal changes the pick: the window's order
     by path (records written newest first), the newest 20 and the newest 12 (older records that
@@ -1498,7 +1539,7 @@ of inputs where no step before 11 applies (→ `planner`):
   `design-ready.json` entry (none picked); a failing design PR whose issue has no skip label
   is `own-pr`; lowest number first, and a waiting lower PR doesn't hide a higher one; a failing
   PR, the scheduler bug and main red win over it, and it wins over a crash; malformed
-  `design-ready.json` (7 shapes, also with no design PR open) and `prs.json` (`isDraft`,
+  `design-ready.json` (12 shapes, also with no design PR open) and `prs.json` (`isDraft`,
   `autoMergeRequest`, `createdAt` wrong or missing; an open design PR's `ai-review` success
   without or with a malformed `startedAt`, which a PR without the label doesn't need) exit 1;
   `design-window #N` is a PR for the work mix; and (#373) the `ai-review` success counts from
@@ -1515,7 +1556,14 @@ of inputs where no step before 11 applies (→ `planner`):
   newest, `createdAt`, the duplicate check, the record word) each fail a test, except two that
   are equivalent: the release lookup ignoring a newest `/hold` (that PR is held, so never
   picked) and a looser label test in `design_label` (the review time is read only for the exact
-  label, so such a PR is never picked);
+  label, so such a PR is never picked); and (#631) the linked triage counts only with known
+  pushes, none at or after it other than record changes: no push, record pushes after it and
+  in its second, and another push a second before it are picked; another push after it, in its
+  second, or before a later record push, and unknown pushes are not; with an `/approve` after
+  the triage and a push after the approval (Codex's CX.1 fixture), a record push keeps the
+  approval and another push or unknown pushes void it; a `pushes` member that isn't an array,
+  an entry without `at` or `record`, a malformed `at` and a `record` that isn't a boolean exit
+  1. A hand mutant dropping the push filter, or `<` to `<=` in the comparison, fails a test;
 - step 3's failing design PR (#372): a design PR that conflicts or has no `ai-review`
   success, whose issue has `owner-todo`, is `worker own-pr #N` (the existing window test's
   failing cases changed from `planner` to that pick); near misses: `blocked` or `deferred` on
