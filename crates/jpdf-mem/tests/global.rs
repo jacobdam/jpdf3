@@ -131,14 +131,17 @@ fn every_wrapper_acts_and_refuses() {
     assert_eq!(jpdf_mem::try_collect([1u8]).map(|_| ()), none(1));
     assert_eq!(jpdf_mem::try_filled(1u8, 1).map(|_| ()), none(1));
     assert_eq!(jpdf_mem::try_box(1u8).map(|_| ()), none(1));
-    assert!(matches!(
-        jpdf_mem::try_arc(1u8),
-        Err(MemError::SoftCap { requested }) if requested > 0
-    ));
-    assert!(matches!(
-        jpdf_mem::try_btree_insert(&mut t, 9, 9),
-        Err(MemError::SoftCap { requested }) if requested > 0
-    ));
+    // The exact requests on 64-bit (the unit tests pin their layouts): 16 bytes of counts plus
+    // 1, padded to 8, for the Arc; a leaf of 8 + 2 + 2 + 11 + 11 = 34, padded to 40, then 12 × 8
+    // edges, for the node.
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(jpdf_mem::try_arc(1u8).map(|_| ()), none(24));
+        assert_eq!(
+            jpdf_mem::try_btree_insert(&mut t, 9, 9).map(|_| ()),
+            none(136)
+        );
+    }
     assert_eq!(t.len(), 1);
     let mut e: HashMap<u8, u8> = HashMap::new();
     assert_eq!(jpdf_mem::try_hash_reserve(&mut e, 1), none(12));
