@@ -1,7 +1,7 @@
 //! `jpdf-corpus build|fetch` (specs/tooling/corpus.md).
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use jpdf_corpus::{
@@ -74,13 +74,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
     })
 }
 
-fn run(a: Args) -> Result<ExitCode, Error> {
-    let root = repo_root();
+/// The command on the checkout at `root` (in `main`, [`repo_root`]; ADR 0044 Enforcement 1:
+/// a test runs it on a scratch tree).
+fn run(a: Args, root: &Path) -> Result<ExitCode, Error> {
     let cache = resolve_cache(
         a.cache,
         std::env::var_os("JPDF_CORPUS_CACHE").map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
-        &root,
+        root,
     )?;
     if a.command == "build" {
         let mut lists = Vec::new();
@@ -90,7 +91,7 @@ fn run(a: Args) -> Result<ExitCode, Error> {
             lists.push((src, files));
         }
         let m = build::merge(a.tier.name(), &lists)?;
-        let out = a.tier.manifest();
+        let out = root.join(a.tier.manifest_rel());
         let tmp = out.with_extension("tsv.tmp");
         let io = |source| Error::Io {
             path: out.display().to_string(),
@@ -110,7 +111,7 @@ fn run(a: Args) -> Result<ExitCode, Error> {
         );
         return Ok(ExitCode::SUCCESS);
     }
-    let m = manifest::load(&a.tier.manifest())?;
+    let m = a.tier.load(root)?;
     let entries = fetch::select(m.entries, a.limit);
     let dir = sub_dir(&cache, a.tier.name())?;
     let opts = fetch::Options {
@@ -141,7 +142,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(parsed) {
+    match run(parsed, &repo_root()) {
         Ok(code) => code,
         Err(Error::Usage(m)) => {
             eprintln!("{m}\n{USAGE}");
@@ -160,6 +161,70 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<Args, String> {
         parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    /// ADR 0044 Verification, `fetch` through its entry function: a symbolic link at the
+    /// manifest, at `tools/corpus/manifests` and at `tools/corpus`, and a hard link at the
+    /// manifest, each make the command fail before any request. Each link leads to a stand-in
+    /// manifest with no rows, which a command that followed it would fetch with exit 0; the
+    /// same tree without links does exactly that.
+    #[test]
+    fn fetch_refuses_a_linked_manifest() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("jpdf-corpus-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let rel = Tier::Regress.manifest_rel();
+        let make = |name: &str, bytes: &str| {
+            let root = base.join(name);
+            std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(root.join(rel), bytes).unwrap();
+            root
+        };
+        let stand_in = make("stand-in", "# no rows\n");
+        let fetch = |root: &Path| {
+            let cache = base.join("cache").display().to_string();
+            run(p(&["fetch", "regress", "--cache", &cache]).unwrap(), root)
+        };
+        // A row that would need a request: never reached when the read is refused.
+        let row = "76e8430a4975ba221883c16a075a4e9fd28c66d0\t5\thttps://raw.githubusercontent.com/o/r/c/f.pdf\n";
+        for (i, part) in ["tools/corpus", "tools/corpus/manifests", rel]
+            .iter()
+            .enumerate()
+        {
+            let root = make(&format!("link{i}"), row);
+            let at = root.join(part);
+            if at.is_dir() {
+                std::fs::remove_dir_all(&at).unwrap();
+            } else {
+                std::fs::remove_file(&at).unwrap();
+            }
+            symlink(stand_in.join(part), &at).unwrap();
+            match fetch(&root) {
+                Err(Error::Repo(e)) => {
+                    assert!(
+                        matches!(e.kind, jpdf_fsio::ReadErrorKind::Link { .. }),
+                        "{e}"
+                    )
+                }
+                other => panic!("{part}: {other:?}"),
+            }
+        }
+        let root = make("hard", row);
+        std::fs::hard_link(root.join(rel), base.join("second-name")).unwrap();
+        match fetch(&root) {
+            Err(Error::Repo(e)) => {
+                assert!(
+                    matches!(e.kind, jpdf_fsio::ReadErrorKind::HardLinked(2)),
+                    "{e}"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fetch(&stand_in).unwrap(), ExitCode::SUCCESS);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

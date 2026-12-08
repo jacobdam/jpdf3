@@ -1,4 +1,4 @@
-# jpdf-fsio: non-blocking opens for local files
+# jpdf-fsio: non-blocking opens for local files, and repository inputs without links
 
 Area: tooling
 ISO 32000-2 clauses: none (process hygiene)
@@ -30,13 +30,48 @@ opens return (a stalled network or FUSE filesystem still blocks):
 - `jpdf-arlington` `read_dir` (the `--tsv` source; the opened handle must still be a regular
   file, `not a regular file` otherwise);
 - `jpdf-corpus` `fetch.rs` `verify` (specs/tooling/corpus.md, the cached-file check);
-- `jpdf-corpus` `manifest::load`, which also gains the opened-handle check: a FIFO or a
-  directory is `<path>: not a regular file` (before: a FIFO blocked the open, a directory failed
-  the read);
+- `jpdf-corpus` `Tier::load`, through `read_repo_input` below (ADR 0044; before it,
+  `manifest::load` opened the path with `open_nonblocking` and checked the handle the same way);
 - `xtask` `specs.rs` `read_text` (specs/tooling/check-specs.md);
 - `xtask` `web.rs` `read_results`, which also gains the opened-handle check: a FIFO or a
   directory at the results path is `<path>: not a regular file` (before: a FIFO blocked the
   open, a directory failed the read with the OS error). A missing file still means no results.
+
+### Repository inputs (ADR 0044, P29)
+`read_repo_input(root, rel, cap) -> Result<RepoInput, ReadError>` is the one reader of a file
+of the checkout that a development tool parses (today the corpus manifests of `jpdf-corpus
+fetch` and `cargo xtask nightly`; docs/adr/0044-a-tool-opens-its-repository-inputs-without-following-links.md).
+1. **Paths.** `root` must be absolute with only `/` and plain names (no `.` or `..`, which a
+   link could move; callers take it lexically from their crate path), and `rel` relative with
+   only plain names, at least one. Anything else is `BadPath`, before any open.
+2. **The open refuses every link on the path,** the root and the directories above it
+   included, in one step, with nothing checked by name first:
+   - macOS: one `open(2)` of `root/rel` with `O_NOFOLLOW_ANY | O_NONBLOCK`; `ELOOP` (a link
+     at any component) or `ENOTDIR` (a component that is not a directory) is `Link`.
+   - Linux: a walk from `/`. `/` is opened with `O_DIRECTORY`; each directory component is
+     opened with `O_DIRECTORY | O_NOFOLLOW` through `/proc/self/fd/<fd of the directory opened
+     before it>/<name>`, and the last component with `O_NOFOLLOW | OPEN_FLAGS` the same way,
+     so every lookup is relative to a directory already open, never to a name. `ENOTDIR` (how
+     Linux reports a link opened with `O_DIRECTORY | O_NOFOLLOW`, or a file where a directory
+     is needed) on a directory and `ELOOP` on the last component are `Link`. A directory
+     swapped for a link after the walk opened it is not followed: the next lookup goes
+     through the opened directory.
+   - The values, `NO_LINK_FLAGS`: macOS `O_NOFOLLOW_ANY` 0x20000000, `ELOOP` 62, `ENOTDIR`
+     20; Linux x86, x86_64, riscv64 and s390x `O_DIRECTORY` 0o200000 and `O_NOFOLLOW`
+     0o400000; arm, aarch64 and powerpc64 0o40000 and 0o100000; `ELOOP` 40 and `ENOTDIR` 20 on
+     all of them. Elsewhere (no values, a non-unix target, or `/proc/self/fd` absent) the read
+     is `Unsupported`.
+3. **The handle is checked:** not a regular file (a directory, a FIFO, a device) is
+   `NotRegular`; a link count other than 1 (a hard link, a second name no git checkout makes)
+   is `HardLinked(n)`.
+4. **The read is capped:** at most `cap + 1` bytes are read, and more than `cap` is
+   `TooLarge(cap)`.
+5. **The result:** `RepoInput` holds the bytes and `rel`. Its fields are private and
+   `read_repo_input` is its only constructor (no `Default`, `From` or `Clone`), so a function
+   that takes a `RepoInput` (`jpdf_corpus::manifest::load`) parses only bytes read this way.
+
+A `Link` error on a checkout reached through a linked directory (on macOS `/tmp` and
+`/var/folders` are links into `/private`) names the root's canonical path to use instead.
 
 ## Persistence
 None.
@@ -48,9 +83,18 @@ None.
 `open_nonblocking` returns the OS error unchanged (`NotFound`, `PermissionDenied`, …). Callers
 map it to their own messages, as before.
 
+`read_repo_input`'s `ReadError` is `<absolute path>: <reason>`, the reason one of: the
+`BadPath` rule broken; `a component of the path is a symbolic link or not a directory
+(repository inputs are read with no link on their path, ADR 0044)`, followed by `; the
+checkout is reached through a link: use its real path <canonical root>` when the root's
+canonical path differs from it; `not a regular file`; `has <n> hard links (a repository input
+has one)`; `file is larger than <cap> bytes`; the `Unsupported` reason; or the OS error
+unchanged (`NotFound`, …). No reason holds bytes of the file.
+
 ## Limits
 None of its own. Callers keep their caps (`take(cap + 1)` reads, size checks); this crate only
-changes whether the open can block.
+changes whether the open can block. `read_repo_input` reads at most the caller's `cap + 1`
+bytes into one buffer; the walk holds at most two directory handles at a time.
 
 ## Security
 - Threat: a path swapped for a FIFO between a caller's type check and its open blocks a plain
@@ -63,7 +107,7 @@ changes whether the open can block.
   `flags_are_known_on_ci_targets` on macOS and Linux x86_64. A wrong `O_NOCTTY` value on Linux
   fails the flags test only, and an `open_nonblocking` that masks `O_NOCTTY` out of the flags
   it passes still passes (no test opens a terminal). A caller that drops its handle check
-  is caught only in `read_results` and `manifest::load`, which have no pre-open type check, so
+  is caught only in `read_results` and `read_repo_input`, which have no pre-open type check, so
   their FIFO and directory tests reach the handle check. The other callers check the type before opening,
   so their FIFO tests stop there; dropping their handle check still passes (the swap between
   the two checks is a race no test stages deterministically; specs/cli/jpdf-cli.md lists the
@@ -71,17 +115,39 @@ changes whether the open can block.
 - What the tests can't see: the other Linux architectures in the list (CI runs x86_64 only);
   their values are the generic ones. On targets where `OPEN_FLAGS` is `None` the open of a
   FIFO still blocks: the FIFO tests are skipped there, and a FIFO swap between a caller's type
-  check and its open still hangs it (`read_results` and `manifest::load`, which have no
-  pre-open check, block on any FIFO there). The handle checks of `read_results` and
-  `manifest::load` are tested only with a FIFO or directory already in place; an
+  check and its open still hangs it (`read_results`, which has no pre-open check, blocks on
+  any FIFO there; `read_repo_input` is `Unsupported` there). The handle checks of
+  `read_results` and `read_repo_input` are tested only with a FIFO or directory already in
+  place; an
   implementation that checks the path before opening instead would pass those tests too (the
   swap that tells them apart can't be staged deterministically).
+- Threat (repository inputs, ADR 0044): a link committed or swapped into the checkout makes a
+  tool read another file by the input's name (the sealed manifest beside it, CONSTITUTION 13).
+  The open refuses a link at any component, present before the run or swapped in during the
+  walk, and the handle check refuses a hard link. Arithmetic: `cap + 1` is `saturating_add`
+  and the length compare goes through `u64::try_from`, never `as`.
+- What broken implementation still passes (repository inputs)? Hand mutants on 2026-12-08,
+  each failing a test: the flag dropped from the macOS open
+  (`a_link_at_any_component_is_refused`, `a_tree_under_a_linked_directory_is_refused`); on
+  Linux (run in a `rust:1.100.0` aarch64 container), the walk replaced by one open of the
+  joined path (those two and the swap test), each prefix opened by name with `O_NOFOLLOW`
+  (the swap test), every lookup made relative to the handle of `/` (the swap test); a
+  public constructor of `RepoInput` (`repo_input_has_one_constructor`). Dropping the `nlink`
+  check fails `a_hard_link_is_refused` by its expected kind. Still passing: wrong flag values
+  for a listed architecture CI doesn't run (only macOS aarch64, Linux x86_64 and aarch64 are
+  pinned by `no_link_flags_are_known_on_ci_targets`), and a write moved by a link (ADR 0044
+  clause 5: this crate reads only).
+- What the tests can't see (repository inputs): a link swapped in between the macOS open's
+  own component lookups is the kernel's to refuse (one `open(2)`); the swap test stages the
+  Linux race at each directory deterministically through a test-only hook in the walk.
 
 ## Accessibility
 None.
 
 ## Platforms
 macOS and Linux as above; other unix targets and Windows open with plain flags.
+`read_repo_input` works on macOS and on the listed Linux architectures with `/proc` mounted;
+elsewhere it is `Unsupported` (no development tool runs there today).
 
 ## Performance
 One flag on an open; nothing measurable.
@@ -99,10 +165,27 @@ One flag on an open; nothing measurable.
   blocked reader thread is left to end with the test process: no join waits for it, so
   the timeout is reported once the scratch cleanup that follows returns).
   The integration-test root forbids `unsafe_code` like the library.
+- `tools/fsio/tests/repo_input.rs` (scratch trees under the canonical temporary directory,
+  harmless stand-ins only): `no_link_flags_are_known_on_ci_targets` (macOS, Linux x86_64 and
+  aarch64 values); `a_tree_without_links_reads` (bytes and path back; a 10-byte file read at
+  cap 10 and `TooLarge(9)` at cap 9; a missing file `NotFound`); `a_link_at_any_component_is_refused` (a link at
+  `tools`, `tools/corpus`, `tools/corpus/manifests` and the file, each to a same-shaped tree,
+  and a file link to a sibling: `Link`, the message naming the path and holding none of the
+  stand-in's bytes); `a_tree_under_a_linked_directory_is_refused` (refused with the real path
+  named; read under that path); `a_hard_link_is_refused` (`HardLinked(2)`, then read once the
+  second name is gone); `a_directory_or_a_fifo_is_refused` (`NotRegular`, the FIFO within 30 s);
+  `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a leading `.`,
+  an absolute or empty path); `repo_input_has_one_constructor` (an over-read of `src/repo.rs`:
+  one struct literal, no trait impl, no derive but `Debug`, private fields, no method that
+  builds one).
+- `tools/fsio/src/repo.rs` `a_directory_swapped_after_its_open_is_not_followed` (Linux only):
+  for the root, `tools`, `tools/corpus` and `tools/corpus/manifests` in turn, the directory is
+  renamed away and replaced by a link to a stand-in tree with other bytes right after the walk
+  opened it; the read returns the original bytes, and the hook saw the directory.
 - `xtask/src/web.rs` `reads_results_files`: a directory and a FIFO at the results path give
   `<path>: not a regular file` without blocking (the FIFO half only where `OPEN_FLAGS` is
   set).
-- `tools/corpus/tests/corpus.rs` `manifest_load_refuses_non_regular_files`: the same for a
-  manifest path (30 s timeout; the FIFO half only where `OPEN_FLAGS` is set).
+- `tools/corpus/tests/corpus.rs` `manifest_load_refuses_non_regular_files`: the same for the
+  regress manifest of a scratch checkout read through `Tier::load` (30 s timeout).
 - `tools/jpdf-cli/src/main.rs` `open_never_blocks_on_a_fifo` (now through the crate, skipped
   where `OPEN_FLAGS` is `None`, and leaving a blocked reader to end with the process).
