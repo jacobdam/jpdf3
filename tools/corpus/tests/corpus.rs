@@ -460,7 +460,7 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         );
         let c = m.comments.iter().find(|c| c.starts_with(&line));
         let c = c.unwrap_or_else(|| panic!("header misses {line}"));
-        // The counts the build of 2026-12-09 recorded (sampled before the dedupe; members
+        // The counts the build of 2026-12-08 recorded (sampled before the dedupe; members
         // over the size bounds): a rebuild that changes them updates this table.
         let count = |k: &str| {
             let v = c.split(' ').find_map(|w| w.strip_prefix(k)).unwrap();

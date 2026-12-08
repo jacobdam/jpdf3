@@ -12,7 +12,7 @@ Amended 2026-12-07 (#652, PR #942): item 5's reader reads a tail of exactly
 locator check always has its bytes), and its
 local header read is 30 bytes plus the name: it reads the extra field's length, never its
 bytes (specs/tooling/corpus.md item 9).
-Amended 2026-12-09 (#940, carried by ADR 0044 tasks 2 and 3, #1071 and #1072): item 6's moduli
+Amended 2026-12-08 (#940, carried by ADR 0044 tasks 2 and 3, #1071 and #1072): item 6's moduli
 are 3 for GovDocs1 and 13 for SafeDocs. The sampled archives hold 23 331 and 98 588 `.pdf`
 members within item 3's bounds (fewer GovDocs1 PDFs than item 6's estimate), so 3 and 13 take
 7 762 and 7 581, about 20 600 files with the git rows. Item 5's pins are

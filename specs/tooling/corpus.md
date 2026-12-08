@@ -272,7 +272,7 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
      with exactly `size` bytes); its CRC-32 (APPNOTE 4.4.7: reflected polynomial `0xEDB88320`,
      initial value and final XOR `0xFFFFFFFF`) must equal the pinned central directory's, since
      the row's blob id is computed from the same bytes and can't catch a changed member (ADR
-     0023's amendment of 2026-12-09); then the row: the decoded bytes' git blob id, `size`, and
+     0023's amendment of 2026-12-08); then the row: the decoded bytes' git blob id, `size`, and
      `<archive URL>#zip=<name>;data=<data>;csize=<csize>;method=<0|8>` (item 2). Each set's rows
      form its group, in archive then directory order, with the header line
      `source <name> <base> files=<rows kept after the dedupe>` + `Counts::header_tail`; the
@@ -482,7 +482,7 @@ macOS and Linux (needs `git` and `curl` on `PATH`). Not built for wasm.
 ## Performance
 `build regress` from a warm git cache: a few seconds for the git sources (fsck of ~500 MB of
 packs), then the archive sample, bound by the network: every sampled member is read on every
-build (about 15 300 members; the build of 2026-12-09 with `--jobs 16` took 86 minutes, and
+build (about 15 300 members; the build of 2026-12-08 with `--jobs 16` took 86 minutes, and
 its manifest was byte for byte the one PR #1046's build wrote on 2026-12-07). `fetch regress`:
 bound by the network; 5 250 files, 438 MB at the part-1 pins (about 4 minutes with
 `--jobs 16` on a home connection).
