@@ -1,7 +1,8 @@
 //! Corpus tiers (specs/tooling/corpus.md, issue #22, PLAN §6.1).
 //!
-//! Builds the agent-owned manifests from pinned git test suites and fetches tiers into a
-//! cache outside the repository, checking every file against its git blob id. Development
+//! Builds the agent-owned manifests from pinned git test suites (and plans the sample of pinned
+//! archives, whose members are read by range) and fetches tiers into a cache outside the
+//! repository, checking every file against its git blob id. Development
 //! tool only: it never parses PDF bytes, and PDFs are never committed (CONSTITUTION 18).
 //! Tiers are chosen by name from a fixed table, so the sealed tier can't be fetched
 //! (CONSTITUTION 13).
@@ -10,6 +11,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub mod archive;
 pub mod build;
 pub mod fetch;
 pub mod manifest;

@@ -9,7 +9,7 @@ use std::time::Duration;
 use jpdf_corpus::fetch::{Options, Report, fetch, select};
 use jpdf_corpus::manifest::{self, Entry, Member, Method};
 use jpdf_corpus::sha1::git_blob_id;
-use jpdf_corpus::{Error, Tier, repo_root, sources};
+use jpdf_corpus::{Error, Tier, archive, repo_root, sources};
 
 #[cfg(test)]
 fn scratch(name: &str) -> PathBuf {
@@ -433,6 +433,16 @@ fn sources_are_pinned_https_on_allowed_hosts() {
         manifest::check_url(&s.url("x.pdf")).unwrap();
         assert!(s.raw_prefix.ends_with('/'), "{}", s.name);
     }
+    for s in sources::REGRESS_ARCHIVES {
+        assert!(names.insert(s.name), "duplicate source name {}", s.name);
+        assert!(s.name.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert!(s.base.ends_with('/'), "{}", s.name);
+        assert!(s.modulus > 0 && s.every > 0, "{}", s.name);
+        for n in s.sampled() {
+            let row = format!("{}#zip=a.pdf;data=30;csize=1;method=0", s.archive_url(n));
+            assert!(manifest::check_url(&row).unwrap().is_some(), "{row}");
+        }
+    }
 }
 
 #[test]
@@ -692,4 +702,103 @@ fn archive_members_are_fetched_by_range() {
     assert_eq!(log.lines().count(), 4, "no retries: {log}");
     assert_eq!(std::fs::read_dir(&bad_out).unwrap().count(), 0);
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The URLs of every sampled archive of the regress tier.
+fn sampled_archive_urls() -> std::collections::HashSet<String> {
+    sources::REGRESS_ARCHIVES
+        .iter()
+        .flat_map(|s| s.sampled().map(|n| s.archive_url(n)))
+        .collect()
+}
+
+/// The committed pins parse, pin exactly the sampled archives, and are what `write_pins`
+/// writes for them (so `--repin` reproduces the file from the same answers).
+#[test]
+fn committed_archive_pins_cover_exactly_the_sample() {
+    let pins = archive::load_pins(&repo_root()).unwrap();
+    let urls: std::collections::HashSet<String> = pins.iter().map(|p| p.url.clone()).collect();
+    assert_eq!(pins.len(), 200);
+    assert_eq!(urls, sampled_archive_urls());
+    let committed = std::fs::read_to_string(repo_root().join(archive::PINS_REL)).unwrap();
+    assert_eq!(archive::write_pins(&pins), committed);
+}
+
+/// ADR 0044 Verification for the pins: a symbolic link at the pins file, at
+/// `tools/corpus/manifests` and at `tools/corpus`, and a hard link at the pins file, each make
+/// `load_pins` fail. Each link leads to a stand-in pins file with one row, which a reader that
+/// followed it would return; the same tree without links returns it.
+#[test]
+fn pins_refuse_a_link_on_their_path() {
+    use std::os::unix::fs::symlink;
+    let base = scratch("pins-link").canonicalize().unwrap();
+    let rel = archive::PINS_REL;
+    let make = |name: &str, text: &str| {
+        let root = base.join(name);
+        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(root.join(rel), text).unwrap();
+        root
+    };
+    let row = format!(
+        "{}000.zip\t5\t{}\n",
+        sources::REGRESS_ARCHIVES[0].base,
+        "a".repeat(40)
+    );
+    let stand_in = make("stand-in", &row);
+    assert_eq!(archive::load_pins(&stand_in).unwrap().len(), 1);
+    for (i, part) in ["tools/corpus", "tools/corpus/manifests", rel]
+        .iter()
+        .enumerate()
+    {
+        let root = make(&format!("link{i}"), "# no pins\n");
+        let at = root.join(part);
+        if at.is_dir() {
+            std::fs::remove_dir_all(&at).unwrap();
+        } else {
+            std::fs::remove_file(&at).unwrap();
+        }
+        symlink(stand_in.join(part), &at).unwrap();
+        match archive::load_pins(&root) {
+            Err(Error::Repo(e)) => assert!(
+                matches!(e.kind, jpdf_fsio::ReadErrorKind::Link { .. }),
+                "{part}: {e}"
+            ),
+            other => panic!("{part}: {other:?}"),
+        }
+    }
+    let root = make("hard", "# no pins\n");
+    std::fs::hard_link(root.join(rel), base.join("second-name")).unwrap();
+    match archive::load_pins(&root) {
+        Err(Error::Repo(e)) => assert!(
+            matches!(e.kind, jpdf_fsio::ReadErrorKind::HardLinked(2)),
+            "{e}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// The pins cap is inclusive: a pins file of exactly 1 MiB is read, one byte more is refused
+/// before parsing; bytes that are not UTF-8 are refused without being quoted.
+#[test]
+fn the_pins_file_is_read_up_to_one_mebibyte() {
+    let root = scratch("pins-cap").canonicalize().unwrap();
+    let p = root.join(archive::PINS_REL);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut text = format!("#{}\n", "a".repeat((1 << 20) - 2));
+    std::fs::write(&p, &text).unwrap();
+    assert_eq!(archive::load_pins(&root).unwrap(), []);
+    text.insert(0, '#');
+    std::fs::write(&p, &text).unwrap();
+    match archive::load_pins(&root) {
+        Err(Error::Repo(e)) => assert!(
+            matches!(e.kind, jpdf_fsio::ReadErrorKind::TooLarge(n) if n == archive::MAX_PINS_BYTES),
+            "{e}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    std::fs::write(&p, b"# MARKER \xff\n").unwrap();
+    let e = archive::load_pins(&root).unwrap_err().to_string();
+    assert_eq!(e, format!("build: {}: not UTF-8", archive::PINS_REL));
+    std::fs::remove_dir_all(&root).unwrap();
 }

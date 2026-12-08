@@ -204,7 +204,7 @@ pub fn find_eocd(tail: &[u8], archive_len: u64) -> Result<Eocd, String> {
 }
 
 /// The central directory's bytes if `tail` (as passed to [`find_eocd`]) holds them, else
-/// `None` and the caller reads `eocd.cd_offset`, `eocd.cd_size` bytes.
+/// `None` and the caller reads it by range (specs/tooling/corpus.md item 10).
 pub fn cd_in_tail<'a>(tail: &'a [u8], archive_len: u64, eocd: &Eocd) -> Option<&'a [u8]> {
     let start = archive_len.checked_sub(wide(tail.len()).ok()?)?;
     let from = usize::try_from(eocd.cd_offset.checked_sub(start)?).ok()?;

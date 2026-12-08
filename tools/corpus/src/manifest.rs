@@ -178,7 +178,7 @@ fn check_blob(blob: &str) -> Result<(), String> {
 }
 
 /// A decimal number with no sign or leading zero (so never 0), fitting `u64`.
-fn parse_decimal(text: &str) -> Option<u64> {
+pub(crate) fn parse_decimal(text: &str) -> Option<u64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) || text.starts_with('0') {
         return None;
     }
