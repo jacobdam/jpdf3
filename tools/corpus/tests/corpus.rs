@@ -26,7 +26,7 @@ fn scratch(name: &str) -> PathBuf {
 /// `--max-filesize` without a Content-Length), and `whole` ignore `--range` (a server that
 /// answers 200 with the whole archive). With `--head` it prints response headers with the
 /// file's length (names starting with `twice` give two `Content-Length` lines, `nolen` none,
-/// and `padN` a padding header that makes the response exactly N bytes for a 1000-byte file).
+/// `zero`, `lead` and `word` a length of `0`, `01000` and `ten`, and `padN` a padding header that makes the response exactly N bytes for a 1000-byte file).
 #[cfg(test)]
 fn fake_curl(dir: &Path) -> PathBuf {
     let script = format!(
@@ -54,6 +54,9 @@ if [ -n "$head" ]; then
   case "$name" in
     twice*) printf 'Content-Length: %s\r\ncontent-length: %s\r\n' "$len" "$len";;
     nolen*) ;;
+    zero*) printf 'Content-Length: 0\r\n';;
+    lead*) printf 'Content-Length: 01000\r\n';;
+    word*) printf 'Content-Length: ten\r\n';;
     pad*) printf 'content-length: %s\r\nX: ' "$len"
       head -c $((${{name#pad}} - 46)) /dev/zero | tr '\0' a; printf '\r\n';;
     *) printf 'Accept-Ranges: bytes\r\ncontent-length: %s\r\n' "$len";;
@@ -381,7 +384,12 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
         // An archive row's member ends inside its pinned archive.
         if let (Some(mb), Some((u, _))) = (&e.member, e.url.rsplit_once('#')) {
             let end = mb.data.checked_add(mb.csize).unwrap();
-            assert!(end <= lengths[u], "{} ends past its archive", e.url);
+            let length = lengths.get(u);
+            assert!(
+                length.is_some_and(|&n| end <= n),
+                "{} has no pin or ends past its archive",
+                e.url
+            );
         }
         let src = sources::REGRESS
             .iter()
@@ -893,6 +901,9 @@ fn build_reads_lengths_and_ranges_through_curl() {
         "whole.zip",
         "pad65536",
         "pad65537",
+        "zero.zip",
+        "lead.zip",
+        "word.zip",
     ] {
         std::fs::write(d.join("serve").join(name), &bytes).unwrap();
     }
@@ -902,6 +913,11 @@ fn build_reads_lengths_and_ranges_through_curl() {
     assert!(e.contains("more than one Content-Length"), "{e}");
     let e = content_length(&o, &format!("{host}/nolen.zip")).unwrap_err();
     assert!(e.contains("no Content-Length"), "{e}");
+    // A length that isn't a plain decimal number of at least 1 is refused.
+    for (name, v) in [("zero", "0"), ("lead", "01000"), ("word", "ten")] {
+        let e = content_length(&o, &format!("{host}/{name}.zip")).unwrap_err();
+        assert_eq!(e, format!("bad Content-Length {v:?}"));
+    }
     // Response headers of exactly 64 KiB are read; one byte more is refused, not retried.
     assert_eq!(content_length(&o, &format!("{host}/pad65536")), Ok(1000));
     let e = content_length(&o, &format!("{host}/pad65537")).unwrap_err();

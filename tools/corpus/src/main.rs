@@ -187,7 +187,8 @@ impl Outputs {
 
     /// Publishes the manifest and, when repinning, the pins, the manifest first. If the pins
     /// can't be published, the previous manifest (read before, as a repository input) is
-    /// written back, so the old pair stays.
+    /// written back, so the old pair stays; when it can't be read that way (none yet, a link, a
+    /// second hard link, over the cap) or written back, the error says so after the pins'.
     fn publish(&self, manifest: &str, pins: Option<&str>) -> Result<(), Error> {
         let Some(p) = pins else {
             return publish(&[(&self.manifest, manifest.as_bytes())]);
@@ -201,12 +202,19 @@ impl Outputs {
             (&self.manifest, manifest.as_bytes()),
             (&self.pins, p.as_bytes()),
         ]);
-        if done.is_err()
-            && let Ok(old) = old
-        {
-            publish(&[(&self.manifest, old.bytes())])?;
+        let Err(e) = done else { return Ok(()) };
+        let left = "the new manifest stays with the old pins";
+        match old {
+            Ok(old) => match publish(&[(&self.manifest, old.bytes())]) {
+                Ok(()) => Err(e),
+                Err(back) => Err(Error::Build(format!(
+                    "{e}; writing the previous manifest back failed too ({back}): {left}"
+                ))),
+            },
+            Err(read) => Err(Error::Build(format!(
+                "{e}; the previous manifest was not written back (reading it: {read}): {left}"
+            ))),
         }
-        done
     }
 }
 
@@ -514,6 +522,33 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&out.manifest).unwrap(),
             "old manifest"
+        );
+        // The manifest swapped for a link after the check: the previous manifest is read as a
+        // repository input, so the link is refused and the stand-in's bytes are never written
+        // back; the error says the old pair was not restored.
+        let stand_in = root.join("stand-in.tsv");
+        std::fs::write(&stand_in, "stand-in bytes").unwrap();
+        std::fs::remove_file(&out.manifest).unwrap();
+        std::os::unix::fs::symlink(&stand_in, &out.manifest).unwrap();
+        let e = out
+            .publish("new manifest", Some("new pins"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("the previous manifest was not written back (reading it: "),
+            "{e}"
+        );
+        assert!(
+            e.ends_with(": the new manifest stays with the old pins"),
+            "{e}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&out.manifest).unwrap(),
+            "new manifest"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&stand_in).unwrap(),
+            "stand-in bytes"
         );
         // Without pins only the manifest is written.
         std::fs::remove_dir_all(&out.pins).unwrap();
