@@ -137,9 +137,10 @@ bytes from the keyword to the end, inside the 64 KiB window `find_startxref` sea
 search is not charged to the lexing budget, as before); `entry_is_record` at most 21 bytes
 around each entry (the 18 before its keyword's end, the 2 after, and for a subsection's first
 entry the byte before those 18), not charged either: constant work per entry, so at most
-21 × `max_xref_entries` bytes per document. The `/Size` check is one pass over the
-deduplicated entries (at most `max_xref_entries`), after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
-budget, objects per document, retained bytes, `jpdf-mem`).
+21 × `max_xref_entries` bytes per document. The `/Size` check is one pass over the deduplicated
+entries (at most `max_xref_entries`), after the sort. Item 4's resolves go through
+`XrefDocument::resolve` and its limits (lexing budget, objects per document, retained bytes,
+`jpdf-mem`).
 
 ## Security
 - **What could be abused:** the report is information for later layers (ADR 0021

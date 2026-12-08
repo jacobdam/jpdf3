@@ -374,12 +374,12 @@ fn results_json_has_the_spec_shape() {
     );
 }
 
-/// End to end through the memory wrapper (on macOS, `/usr/bin/time -l`) with a fake `jpdf-cli`
-/// that checks the variables the harness sets, writes a report line and refuses every file
-/// with `nested-strings`' message (or, under `JPDF_MEM_CAP_MIB=129`, as over the memory limit,
-/// after Perl holds 64 MB), against a baseline under a scratch root: `nested-strings` is within its baseline,
-/// `shared-body` is missing from the platform's entry, `memory-cap` passes its baseline, and
-/// the rest fail their verdicts; on macOS `memory-cap`'s footprint then fails a baseline of 1.
+/// End to end through the memory wrapper (on macOS, `/usr/bin/time -l`) with a fake `jpdf-cli` that
+/// checks the variables the harness sets, writes a report line and refuses every file with
+/// `nested-strings`' message (or, under `JPDF_MEM_CAP_MIB=129`, as over the memory limit, after
+/// Perl holds 64 MB), against a baseline under a scratch root: `nested-strings` is within its
+/// baseline, `shared-body` is missing from the platform's entry, `memory-cap` passes its baseline,
+/// and the rest fail their verdicts; on macOS `memory-cap`'s footprint then fails a baseline of 1.
 #[cfg(unix)]
 #[test]
 fn run_with_a_fake_cli_writes_the_results() {
