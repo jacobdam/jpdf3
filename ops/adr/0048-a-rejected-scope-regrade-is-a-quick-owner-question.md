@@ -57,21 +57,29 @@ finding is built.
    triage line says so when it is posted:
    `regraded <grade> (scope: <path> <clause>): "<quote>": <why>` or
    `disputed (scope: <path> <clause>): "<quote>": <why>`, where `<quote>` is a verbatim
-   passage of `<path>` on origin/main that leaves the finding's case out of what the PR must
-   do (a residual, a non-goal, "not defended", a later milestone's work), and `<path>` is an
-   ADR (`docs/adr/`, `ops/adr/`), docs/PRINCIPLES.md or ops/PRINCIPLES.md, a file under
-   `specs/`, docs/PRODUCT.md or PLAN.md. An earlier owner answer to a scope question (clause 3)
-   counts too, cited by its URL and quoted. The PR's own diff, issue bodies, lessons and
-   journals don't. A finding whose grade rests on a CONSTITUTION rule never takes the scope
-   form (no answer of this ADR puts a CONSTITUTION rule out of scope; the owner changes the
-   CONSTITUTION itself).
+   passage of `<path>` that leaves the finding's case out of what the PR must do (a residual, a
+   non-goal, "not defended", a later milestone's work), and `<path>` is an ADR (`docs/adr/`,
+   `ops/adr/`), docs/PRINCIPLES.md or ops/PRINCIPLES.md, a file under `specs/`,
+   docs/PRODUCT.md or PLAN.md. The quote must be in that file both on origin/main and at the
+   last origin/main commit before the issue's first PR was opened
+   (`git rev-list -1 --before=<that PR's createdAt> origin/main`), so neither the PR nor an
+   earlier PR for the same issue can write the clause it quotes (PR #1127 added a "Not defended
+   (repository inputs)" line to specs/tooling/fsio.md in its own round 1 fix). Issue bodies,
+   owner answers to earlier scope questions, lessons and journals are not sources.
+   **The CONSTITUTION exclusion** is read from the reviewers' text, not the author's: a finding
+   takes no scope form when the finding, or any reviewer's line about it in an earlier round,
+   names a CONSTITUTION rule by number (`CONSTITUTION 13`, "rule 13 of the CONSTITUTION"). A
+   regrade already in the scope form whose finding a later reviewer line ties to a CONSTITUTION
+   rule leaves the form: its rejection is final, as ADR 0010 rule 3 says. The author can't
+   dodge the exclusion by wording, since the words are the reviewers'; a reviewer who sees a
+   CONSTITUTION rule at stake names it. The owner changes the CONSTITUTION itself; a scope
+   question never asks it.
 2. **A rejected scope-form line is a scope question, not a fix.** When a reviewer rejects a
    regrade or dispute in the scope form (a delta round, or the final check; a missing line
    counts as rejected, ADR 0010 rule 3, and so does a split between two reviewers,
-   ops/lessons/review.md), and its quote is still verbatim in the file on origin/main, the
-   triage gives the finding the line
-   `<ID>: scope question: <path> <clause> (<URL of the question>)` and the session asks the
-   owner, instead of building it. The author may instead accept the rejection and fix the
+   ops/lessons/review.md), and its quote still meets clause 1, the triage gives the finding the
+   line `<ID>: scope question: <path> <clause> (<URL of the question>)` and the session asks
+   the owner, instead of building it. The author may instead accept the rejection and fix the
    finding (`fixed in <sha> (rejection accepted)`), which is ADR 0010 rule 3's path. Any other
    rejected regrade or dispute stays final, as ADR 0010 rule 3 says.
 3. **The question.** One comment on the PR headed `🤖 jpdf-agent **Scope question**` holds
@@ -79,35 +87,46 @@ finding is built.
    finding, the regrade or dispute with its quote, each reviewer's ruling line, and two options,
    `1. in scope: fixed in this PR` and `2. out of scope: the regrade or dispute stands`, with
    the review each option leads to (clause 5), and the line `waiting on owner: an answer per
-   finding (1 or 2, or your own words)`. Then, in this order: the PR becomes a draft
-   (`gh pr ready N --undo`; auto-merge off), `ai-review` failure on its head with the
+   finding (1 or 2, or your own words)`. The other findings of the round are fixed and triaged
+   as usual in the same session, before the question. Then, in this order: the PR becomes a
+   draft (`gh pr ready N --undo`; auto-merge off), `ai-review` failure on its head with the
    question's URL as `target_url`, and `owner-todo` (ops/TICK.md §0) on the issue the PR
-   closes (on the PR itself when it closes none). Nothing else on the PR moves: no review round, no `ai-review` success. The other
-   findings of the round are fixed and triaged as usual in the same session, before the
-   question.
-4. **The answer is final.** The owner's answer (an untagged comment, handled as any owner
-   comment on an open agent PR: ops/TICK.md §0's replies and Routing) settles each
-   finding it names: "out of scope" counts as the reviewer's acceptance of the regrade or
-   dispute (dropped, or regraded and then deferred or dropped by its new grade; an
-   out-of-scope answer is not a deferral, so ADR 0009's no-deferral rule for `sev:high` is not
-   at stake: the owner's answer is an owner instruction, which ops/TICK.md §2 rule a puts above
-   ADRs); "in scope" counts as a final rejection (fixed in the PR, never regraded or disputed
-   again). The triage line becomes `<ID>: owner answer <URL>: out of scope` or
-   `<ID>: owner answer <URL>: in scope, fixed in <sha>`, posted in a triage comment headed
-   `AI review triage, round K (owner answer)` with the K of the round whose triage asked. A
-   finding the owner answered is out of every later ruling: no design ruling covers it, and no
-   reviewer rules on it again (an in-scope fix is still reviewed as a fix).
-5. **K and the cap don't move while the PR waits.** The question is not a review round and
-   adds no `AI review, round K` header; waiting spends nothing. After the answer, steps 5 and
-   6 of ops/tick/review.md run as they would have run after that round's triage with the
-   answer as the ruling: before the cap, step 5 (a fixed blocker or major starts round K+1);
-   after round 4 (round 2 in the light lane), step 6's post-cap diff and final check. After
-   the final check (round 5; round 3 in the light lane), an out-of-scope answer leaves the
-   check clean when it reported nothing else, and an in-scope answer is the owner comment ADR
-   0010 needs for one more check: the fix gets one final check (round 6; round 4 in the light
-   lane) under step 6's size rule, and anything that check reports, or a fix over its size,
-   escalates as step 6 says. When the final check also reported other findings, the question
-   is asked first, and step 6's escalation runs on the rest after the answer.
+   closes (on the PR itself when it closes none). Nothing else on the PR moves: no review
+   round, no `ai-review` success.
+4. **The answer is final.** The owner's answer is an untagged comment, handled as any owner
+   comment on an open agent PR (ops/TICK.md §0's replies and Routing; an owner instruction,
+   which §2 rule a puts above ADRs). For each finding it names:
+   - "out of scope" (option 2) counts as the reviewer's acceptance of the regrade or dispute
+     (dropped, or regraded and then deferred or dropped by its new grade); it is the owner's
+     ruling, not a deferral, so ADR 0009's no-deferral rule for `sev:high` is not at stake;
+   - "in scope" (option 1) counts as a final rejection: fixed in the PR, never regraded or
+     disputed again;
+   - any other answer (defer it, narrow the claim, split the PR) is carried out as the owner's
+     instruction, and the finding's triage line says what was done.
+
+   Triage lines: `<ID>: owner answer <URL>: out of scope`, `<ID>: owner answer <URL>: in scope,
+   fixed in <sha>` or `<ID>: owner answer <URL>: <what was done>`, in one triage comment headed
+   `AI review triage, round K (owner answer)` with the K of the round whose triage asked. An
+   answer that leaves a finding of the question unanswered gets a tagged reply naming the
+   findings still open and `waiting on owner: an answer for <IDs>`, and the PR stays parked
+   (`owner-todo` re-added); that reply is not a new `Scope question` comment. A finding the
+   owner answered is out of every later ruling: no design ruling covers it, and no reviewer
+   rules on it again (a fix made for it is still reviewed as a fix).
+5. **K and the cap don't move while the PR waits; the answer unparks it.** The question is not
+   a review round and adds no `AI review, round K` header; waiting spends nothing. Once every
+   finding of the question has an answer, the session that applies it, in this order: posts
+   the owner-answer triage, removes `owner-todo` if it is still on, marks the PR ready
+   (`gh pr ready N`), then runs ops/tick/review.md steps 5 and 6 as they would have run after
+   that round's triage with the answer as the ruling (step 5's own test before the cap; after
+   round 4, round 2 in the light lane, step 6's post-cap diff and final check). A session that
+   dies midway leaves a ready PR with `ai-review` failure, which rule c picks. After the final
+   check (round 5; round 3 in the light lane), an out-of-scope answer leaves the check clean
+   when it reported nothing else, and an in-scope answer is the owner comment ADR 0010 needs
+   for one more check: the fix gets one final check, headed
+   `AI review, round K (final check)` with K the next number (6; 4 in the light lane), under
+   step 6's size rule, and anything that check reports, or a fix over its size, escalates as
+   step 6 says. When the final check also reported other findings, the question is asked
+   first, and step 6's escalation runs on the rest after the answer.
 6. **Bounds.** At most one open scope question per PR (a round's triage asks all of its scope
    questions in one comment), and at most two `Scope question` comments per issue, counted over
    every PR that closes it. Past that, a rejected scope-form line is final, as ADR 0010 rule 3
@@ -116,18 +135,22 @@ finding is built.
 
 ## Enforcement
 1. **Types:** none; the rules are text that sessions follow, not code.
-2. **A lint or gate:** none yet. A `cargo xtask` check of triage lines (the scope form's quote
-   against origin/main, the one-question and two-per-issue bounds) is possible, but it would be
-   a new tool that parses review and triage comments, which no check parses today (the
-   scheduler reads PR comments only for owner commands); it is left to the retro's measurement
-   (level 3) until a miss shows up. The parking itself needs no new code: the scheduler's failing-own-PR
-   test already skips a PR whose issue carries `owner-todo`, and a draft design PR keeps that
-   skip (specs/tooling/next-session.md step 3), and an untagged owner comment on the PR is rule
-   a's (ops/TICK.md §2).
-3. **A measurement:** the journal's `Cost:` line records scope questions asked and answered
-   (in or out), and the retro (ADR 0010 Success check) counts them per issue, with the
-   regrades overturned. Over 1 question in 5 issues reviewed, or any issue at the bound, the
-   retro reads them for regrades that were not about scope.
+2. **A lint or gate:** none. A `cargo xtask` check of the scope form (the quote against both
+   commits of clause 1, the exclusion, the bounds) is possible: `cargo xtask metrics` already
+   parses review and triage comments (xtask/src/metrics.rs). But a gate on triage text would
+   fail a PR after its author posted the line, when the fix is a new triage line, and nothing
+   has missed yet; the retro's count (level 3) comes first, and a gate is filed if it shows a
+   miss. The parking needs no new code: the scheduler's failing-own-PR test already skips a PR
+   whose issue carries `owner-todo`, and a draft design PR keeps that skip
+   (specs/tooling/next-session.md step 3), and an untagged owner comment on the PR is rule a's
+   (ops/TICK.md §2).
+3. **A measurement:** task 2 makes `cargo xtask metrics` count `scope question:` and
+   `owner answer` triage lines per issue, and count a `(final check)` header at any K ≥ 5 as a
+   final check (today only K = 5 counts, so the owner-directed round 6 of PR #1127 already
+   counts as an ordinary round). The journal's `Cost:` line records the questions asked and
+   answered, and the retro (ADR 0010 Success check) reads the counts with the regrades
+   overturned: over 1 question in 5 issues reviewed, or any issue at the bound, it reads the
+   questions for regrades that were not about scope.
 4. **Reviewer vigilance:** a reviewer ruling on a scope-form line checks that the quote is in
    the cited file and says something about the case (ops/tick/review.md's delta brief), and
    P33's "Reviewers check" line covers changes to the review rules.
@@ -135,10 +158,12 @@ finding is built.
 ## Verification
 - **Replay of PR #1127, S1.1.** Round 1's triage in the scope form would read
   `regraded minor (scope: docs/adr/0044-a-tool-opens-its-repository-inputs-without-following-links.md clause 5): "A link swapped into the checkout during the run, between the output check and a rename, can move a write.": …`
-  (one line); the quote is
-  verbatim in ADR 0044 on main. Round 2's second reviewer rejected it, so its triage would have
-  asked one scope question at K = 2 and parked the PR, instead of building the second open; the
-  owner's answer would then decide whether rounds 3 and 4 spent anything on it.
+  (one line). The quote is verbatim in ADR 0044, which reached main in 23c96b7d, before PR
+  #1127 (#1070's first PR) was opened; neither S1.1 nor any reviewer line about it in rounds 1
+  and 2 names a CONSTITUTION rule (S3.1, a round later, does, so a regrade of S3.1 would have
+  had no scope form). Round 2's second reviewer rejected it, so its triage would have asked one
+  scope question at K = 2 and parked the PR, instead of building the second open; the owner's
+  answer would then decide whether rounds 3 and 4 spent anything on it.
 - **The five findings of PR #1144's round 1** (#1147): the question goes to the owner, not to
   design output 3 (R1.1's point); it spends no design step (clause 6); ADR 0010 rule 3 and ADR
   0011 §5 are amended here and by the task, not overridden by a triage line; K and the cap are
@@ -146,10 +171,15 @@ finding is built.
   the reviewer rules, not on wording chosen after the rejection (clause 1).
 - **What broken use still passes.** A session that quotes a verbatim clause that doesn't really
   bear on the case still asks the owner, once per finding and twice per issue at most; only the
-  reviewer's ruling and the retro's count catch it. A session that never uses the scope form
-  gets ADR 0010's old behavior (the finding is built), which costs rounds but is safe. A
-  session that keeps a PR waiting without `owner-todo` is picked again by rule c, which finds
-  the question unanswered: the task's text says to re-add the label.
+  reviewer's ruling and the retro's count catch it. A reviewer who rejects a scope regrade on a
+  finding with a CONSTITUTION rule at stake but doesn't name the rule lets a question reach the
+  owner, who sees the finding in it. A session that never uses the scope form gets ADR 0010's
+  old behavior (the finding is built), which costs rounds but is safe. A session that keeps a PR
+  waiting without `owner-todo` is picked again by rule c, which finds the question unanswered:
+  task 1's text says to re-add the label. A session that applies an answer and forgets `gh pr
+  ready` leaves a draft with `ai-review` success that rule c never picks; clause 5's order puts
+  the ready step before the review steps, so a session that dies after it leaves a failing ready
+  PR instead.
 
 ## Issues in the group
 | Issue | Outcome | Why |
@@ -162,10 +192,11 @@ finding is built.
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | Write the scope question into the review rules (strict lane; text only, about 150 lines): ops/tick/review.md step 4 (the scope form of a regrade or dispute, the `scope question:` and `owner answer` triage lines, the question comment and its parking order), the delta and final-check briefs (rule on a scope-form line's quote), step 5 and step 6 (K and the cap after the answer, the final check's cases, a row in step 6's state table); ops/tick/design-technical.md output 3 (no ruling covers a finding an owner answer settled); ops/TICK.md §0's `owner-todo` list (a PR waiting on a scope question); ops/tick/record.md's `Cost:` line (scope questions asked and answered); ops/tick/retro.md (the count of clause 6's measurement); AUTOMATION.md principle 3's owner waits; the `Amended by ADR 0048` notes on ADR 0010 (rule 3, point 7) and ADR 0011 (§5) | #1149 |
+| 1 | Write the scope question into the review rules (strict lane; text only, about 150 lines): ops/tick/review.md step 4 (the scope form of a regrade or dispute, the `scope question:` and `owner answer` triage lines, the question comment and its parking order), the delta and final-check briefs (rule on a scope-form line's quote), step 5 and step 6 (K and the cap after the answer, the final check's cases, a row in step 6's state table); ops/tick/design-technical.md output 3 (no ruling covers a finding an owner answer settled); ops/TICK.md §0's `owner-todo` list (a PR waiting on a scope question); ops/tick/record.md's `Cost:` line (scope questions asked and answered); ops/tick/retro.md (Enforcement 3's reading of the counts); AUTOMATION.md principle 3's owner waits; the `Amended by ADR 0048` notes on ADR 0010 (rule 3, point 7) and ADR 0011 (§5) | #1149 |
+| 2 | `cargo xtask metrics` counts the scope question (strict lane; xtask/src/metrics.rs and its spec, about 300 lines with tests): `scope question:` and `owner answer` triage lines per issue and per PR, and a `(final check)` header at any K ≥ 5 counted as a final check (today only K = 5 counts) | #1149 |
 
-The task carries `Designed in: #1149` and `Depends on: #1149` (ops/tick/design-technical.md
-step 5).
+Each task carries `Designed in: #1149` and `Depends on: #1149` (ops/tick/design-technical.md
+step 5); they don't depend on each other.
 
 ## What reviewers check against
 P33 in ops/PRINCIPLES.md (added by this ADR):
@@ -180,8 +211,9 @@ P33 in ops/PRINCIPLES.md (added by this ADR):
 > or final rejection (in scope); K and the cap don't move while the PR waits, and the design
 > step is not spent.
 
-Paths: `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/adr/0010-*`, `ops/adr/0011-*`,
-`ops/adr/0048-*`.
+Paths: `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/tick/record.md`,
+`ops/TICK.md`, `AUTOMATION.md`, `specs/tooling/next-session.md`, `xtask/src/metrics.rs`,
+`ops/adr/0010-*`, `ops/adr/0011-*`, `ops/adr/0048-*`.
 
 ## Requirements on future callers
 - A change to the scheduler's failing-own-PR test (specs/tooling/next-session.md step 3) keeps
@@ -190,8 +222,8 @@ Paths: `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/adr/0010-*`, `
 - A change that adds a new kind of reviewer ruling, or a new reviewer, keeps the rule that a
   split counts as rejected for the scope form too, so one reviewer's acceptance doesn't hide a
   scope disagreement.
-- A future lint of triage lines (Enforcement 2) checks the quote against origin/main, not
-  against the PR's head, so a PR can't write its own scope clause.
+- A future lint of triage lines (Enforcement 2) checks the quote at both commits of clause 1,
+  never at a PR's head, so no PR for the issue can write the clause it quotes.
 - A new session type that reviews (QC, a user advocate) and rules on regrades follows clauses
   2 to 6 when it rejects a scope-form line.
 
