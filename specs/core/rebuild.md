@@ -52,21 +52,24 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    never switches the view, as that item says (test
    `recovery::the_report_reads_never_fail_the_open`).
 
-   `jpdf_engine::Document::open` walks the view; when the walk ends `Ok` or `Malformed` with a
-   miss kept, it drops the view, calls `XrefDocument::rebuild_used_entry` (the scan, items 2
-   to 5, with `RebuildCause::UsedEntry`) and walks the rebuilt view. When the scan finds no
-   root, `rebuild_used_entry` answers `None` and the open answers what the first walk did, its
-   pages and report or its error, as without the rebuild (ADR 0021 point 4: a file that can't
-   be repaired reads as it did; test `a_rebuild_with_no_root_answers_the_first_walk`, a
-   compressed page tree whose object stream's `/Length` misses). A walk that ends at a
-   limit or an unsupported feature is final (point 3). A rebuilt view never keeps a miss, so
-   the rebuild runs at most once, and nothing reads the view after `open` returns (point 5).
-   An entry nothing reads is never checked, so a bad one changes nothing (ADR 0021 rows 4 and
-   10). `rebuild_used_entry` returns a view with no miss, or a rebuilt one, as it is, and
-   refuses an encrypted one, `Unsupported("encrypted documents")`: the scan's view would drop
-   its `/Encrypt`. Until #578 the scan reads no object stream and takes no `/Root` from a
-   cross-reference stream dictionary, so when it does find a root, a compressed object is null
-   in its view.
+   `jpdf_engine::Document::open` walks the view; when the walk ends `Ok` or `Malformed` with a miss
+   kept, it drops the view, calls `XrefDocument::rebuild_used_entry` (the scan, items 2 to 5, with
+   `RebuildCause::UsedEntry`) and walks the rebuilt view. When the scan finds no root,
+   `rebuild_used_entry` answers `None` and the open answers what the first walk did, its pages and
+   report or its error, as without the rebuild (ADR 0021 point 4: a file that can't be repaired
+   reads as it did; test `a_rebuild_with_no_root_answers_the_first_walk`, a compressed page tree
+   whose object stream's `/Length` misses). So does a first walk that ended `Ok` when the walk of
+   the rebuilt view ends `Malformed` (test
+   `a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first`: the scan's fallback root names a
+   compressed page tree): the open takes one whole view's answer, never objects of both. A walk,
+   first or second, that ends at a limit or an unsupported feature is final (point 3; test
+   `the_walk_ends_before_the_rebuild`, `walk-ok-then-unsupported`). A rebuilt view never keeps a
+   miss, so the rebuild runs at most once, and nothing reads the view after `open` returns (point
+   5). An entry nothing reads is never checked, so a bad one changes nothing (ADR 0021 rows 4 and
+   10). `rebuild_used_entry` returns a view with no miss, or a rebuilt one, as it is, and refuses an
+   encrypted one, `Unsupported("encrypted documents")`: the scan's view would drop its `/Encrypt`.
+   Until #578 the scan reads no object stream and takes no `/Root` from a cross-reference stream
+   dictionary, so when it does find a root, a compressed object is null in its view.
 2. **Finding headers.** The scan searches forward from the file's first byte for the bytes `obj`,
    `trailer` and `%`, all in one pass (`Lexer::find_first_of`). A `%` there starts a comment
    (§7.2.4): the search goes on after its line's end (the next CR or LF), and `floor` moves
@@ -357,7 +360,9 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   (a miss on an indirect `/Length` whose stream recovers, then a walk that ends `Ok`, at a kid
   that is not a dictionary, at a value that fails to parse, each rebuilt, and at a nested page
   tree, `Unsupported` and final; each near miss with the entry right);
-  `a_rebuild_with_no_root_answers_the_first_walk` (the first walk's pages, and its error). The
+  `a_rebuild_with_no_root_answers_the_first_walk` (the first walk's pages, and its error);
+  `a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first` (and, after a `Malformed`
+  first walk, the rebuilt view's error). The
   engines differ on
   the used-entry fixtures, each test's comment says where: qpdf keeps the objects it read
   before it rebuilds, a merge point 2 rules out.

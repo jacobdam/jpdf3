@@ -995,6 +995,14 @@ fn the_walk_ends_before_the_rebuild() {
         );
         assert_eq!(open(name, &file(four, true)), damaged, "{name}");
     }
+    // After an `Ok` first walk, an unsupported feature in the rebuilt view is final too: a later
+    // page tree after `%%EOF` whose second kid is a nested page tree (qpdf, mutool and pdfinfo
+    // print 2 pages, the table's `/Count`).
+    let later = file(page, true) + &pages(2, &[3, 7]) + &obj(7, nested);
+    assert_eq!(
+        open("walk-ok-then-unsupported", &later),
+        Err(EngineError::Unsupported("nested page trees"))
+    );
 }
 
 /// A file with only a cross-reference stream, whose catalog, page tree and page are compressed
@@ -1086,4 +1094,39 @@ fn a_rebuild_with_no_root_answers_the_first_walk() {
             "{name}"
         );
     }
+}
+
+/// After a first walk that ended `Ok`, a walk of the rebuilt view that ends `Malformed` gives
+/// way to the first walk's answer too (PR #1142 R2.1): [`compressed_tree`] with an unused,
+/// uncompressed catalog 8 after `%%EOF`, which the scan takes as its root while the page tree
+/// it names is compressed, so null in the scan's view (#578). With a kid that is not a
+/// dictionary, the first walk ended `Malformed`, so the rebuilt view's error is the answer. The
+/// bytes after `%%EOF` set `StartxrefLayout` in the first walk's report.
+/// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 print 1 page for both damaged files.
+#[test]
+fn a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first() {
+    let with_catalog = |kid: &str| {
+        let mut out = compressed_tree(kid, true);
+        out.extend(b"8 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+        out
+    };
+    let page = "<< /Type /Page /Parent 2 0 R >>";
+    assert_eq!(
+        open_bytes("fallback-root-ok", &with_catalog(page), &Limits::default()),
+        Ok((
+            1,
+            Recovery::with_tolerances(Tolerances::of(&[Tolerance::StartxrefLayout]))
+        ))
+    );
+    assert_eq!(
+        open_bytes(
+            "fallback-root-bad-kid",
+            &with_catalog("7"),
+            &Limits::default()
+        ),
+        Err(EngineError::Malformed {
+            what: "page tree root is not a dictionary",
+            offset: None,
+        })
+    );
 }
