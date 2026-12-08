@@ -996,3 +996,94 @@ fn the_walk_ends_before_the_rebuild() {
         assert_eq!(open(name, &file(four, true)), damaged, "{name}");
     }
 }
+
+/// A file with only a cross-reference stream, whose catalog, page tree and page are compressed
+/// in object stream 4 (`/Length 5 0 R`); `kid` is the page's value. With `broken`, object 5's
+/// entry is at object 4's header.
+fn compressed_tree(kid: &str, broken: bool) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        kid,
+    ];
+    let mut head = String::new();
+    let mut tail = String::new();
+    for (num, value) in (1u32..).zip(objects) {
+        let _ = write!(head, "{num} {} ", tail.len());
+        tail += value;
+        tail += "\n";
+    }
+    let body = head.clone() + &tail;
+    let mut out = HEADER.as_bytes().to_vec();
+    let four = out.len();
+    out.extend(
+        format!(
+            "4 0 obj\n<< /Type /ObjStm /N 3 /First {} /Length 5 0 R >>\n\
+             stream\n{body}\nendstream\nendobj\n",
+            head.len()
+        )
+        .as_bytes(),
+    );
+    let five = out.len();
+    out.extend(format!("5 0 obj\n{}\nendobj\n", body.len()).as_bytes());
+    let six = out.len();
+    let at = |o: usize| u32::try_from(o).unwrap_or(u32::MAX).to_be_bytes();
+    let five_at = if broken { four } else { five };
+    let mut records = vec![0u8, 0, 0, 0, 0, 0];
+    for index in 0u8..3 {
+        records.extend([2, 0, 0, 0, 4, index]);
+    }
+    for o in [four, five_at, six] {
+        records.push(1);
+        records.extend(at(o));
+        records.push(0);
+    }
+    out.extend(
+        format!(
+            "6 0 obj\n<< /Type /XRef /Size 7 /W [1 4 1] /Root 1 0 R /Length {} >>\nstream\n",
+            records.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&records);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{six}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// When the scan finds no root after a used entry, the open answers what its first walk did,
+/// as without the rebuild (specs/core/rebuild.md item 1; ADR 0021 point 4: a file that can't
+/// be repaired reads as it did). Here the miss is object 5, the object stream's indirect
+/// `/Length`, whose stream #571's search recovers, and the scan, which reads neither object
+/// streams nor a `/Root` from a cross-reference stream (#578), finds no root: the walk's 1 page
+/// with no rebuild, or, with a kid that is not a dictionary, the walk's error (PR #1142 R1.1).
+/// qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 print 1 page for all four files (the root's
+/// `/Count`, also where jpdf refuses the kid that is not a dictionary).
+#[test]
+fn a_rebuild_with_no_root_answers_the_first_walk() {
+    let page = "<< /Type /Page /Parent 2 0 R >>";
+    for broken in [false, true] {
+        let name = if broken {
+            "no-root-ok"
+        } else {
+            "no-root-ok-intact"
+        };
+        assert_eq!(
+            open_bytes(name, &compressed_tree(page, broken), &Limits::default()),
+            Ok((1, Recovery::default())),
+            "{name}"
+        );
+        let name = if broken {
+            "no-root-bad-kid"
+        } else {
+            "no-root-bad-kid-intact"
+        };
+        assert_eq!(
+            open_bytes(name, &compressed_tree("7", broken), &Limits::default()),
+            Err(EngineError::Malformed {
+                what: "page tree kid is not a dictionary",
+                offset: None,
+            }),
+            "{name}"
+        );
+    }
+}

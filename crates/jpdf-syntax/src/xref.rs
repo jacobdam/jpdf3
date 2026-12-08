@@ -186,10 +186,10 @@ pub struct XrefDocument<'a> {
     /// may not be in an object stream (§7.5.7), so reading one can't reach another object
     /// stream.
     loading_objstm: Cell<bool>,
-    /// The error of the first in-use entry a read found not holding its object
-    /// ([`Self::open_object`]): the used-entry trigger of the rebuild (ADR 0021 point 2). Not
-    /// part of the view: the entries and the trailer never change.
-    missed: RefCell<Option<SyntaxError>>,
+    /// Whether a read found an in-use entry not holding its object ([`Self::open_object`]): the
+    /// used-entry trigger of the rebuild (ADR 0021 point 2). Not part of the view: the entries
+    /// and the trailer never change.
+    missed: Cell<bool>,
 }
 
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
@@ -325,7 +325,7 @@ impl<'a> XrefDocument<'a> {
             encrypted: chain.selected.is_some(),
             objstms: RefCell::new(BTreeMap::new()),
             loading_objstm: Cell::new(false),
-            missed: RefCell::new(None),
+            missed: Cell::new(false),
         };
         Ok((doc, chain.selected))
     }
@@ -344,11 +344,22 @@ impl<'a> XrefDocument<'a> {
         cause: RebuildCause,
         error: SyntaxError,
     ) -> Result<Self, SyntaxError> {
+        Self::rebuilt_by_scan(data, limits, budget, cause)?.ok_or(error)
+    }
+
+    /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
+    /// root.
+    fn rebuilt_by_scan(
+        data: &'a [u8],
+        limits: &Limits,
+        budget: LexBudget,
+        cause: RebuildCause,
+    ) -> Result<Option<Self>, SyntaxError> {
         let Some(view) = scan::scan(data, limits, &budget)? else {
-            return Err(error);
+            return Ok(None);
         };
         budget.restore(Tolerances::NONE);
-        Ok(Self {
+        Ok(Some(Self {
             data,
             limits: limits.clone(),
             entries: view.entries,
@@ -363,8 +374,8 @@ impl<'a> XrefDocument<'a> {
             encrypted: false,
             objstms: RefCell::new(BTreeMap::new()),
             loading_objstm: Cell::new(false),
-            missed: RefCell::new(None),
-        })
+            missed: Cell::new(false),
+        }))
     }
 
     /// The chain read: `startxref`, then every cross-reference section reachable through
@@ -660,7 +671,7 @@ impl<'a> XrefDocument<'a> {
     /// (specs/core/rebuild.md item 1). Always `false` on a rebuilt view, so the rebuild runs at
     /// most once.
     pub fn missed_entry(&self) -> bool {
-        self.rebuilt.is_none() && self.missed.borrow().is_some()
+        self.rebuilt.is_none() && self.missed.get()
     }
 
     /// The rebuild started by an entry the open used (ADR 0021 point 2's second trigger;
@@ -668,14 +679,14 @@ impl<'a> XrefDocument<'a> {
     /// `Ok` or `Malformed` with [`Self::missed_entry`] set. This view's table, cache and spans
     /// are dropped before the scan runs (one table alive at a time), and the scan draws on the
     /// lexing budget and the object count spent so far, as the chain read's rebuild does. With
-    /// no root found, the missed entry's error is returned. A view with no missed entry, or one
-    /// already rebuilt, is returned as it is; an encrypted one is `Unsupported("encrypted
-    /// documents")`, since the scan's view would drop its `/Encrypt`.
-    pub fn rebuild_used_entry(self) -> Result<Self, SyntaxError> {
-        let missed = self.missed.borrow().clone();
-        let Some(error) = missed.filter(|_| self.rebuilt.is_none()) else {
-            return Ok(self);
-        };
+    /// no root found it answers `None`: the caller answers what it read without the rebuild
+    /// (specs/core/rebuild.md item 1). A view with no missed entry, or one already rebuilt, is
+    /// returned as it is; an encrypted one is `Unsupported("encrypted documents")`, since the
+    /// scan's view would drop its `/Encrypt`.
+    pub fn rebuild_used_entry(self) -> Result<Option<Self>, SyntaxError> {
+        if !self.missed_entry() {
+            return Ok(Some(self));
+        }
         if self.encrypted || self.decryptor.is_some() {
             return Err(SyntaxError::Unsupported("encrypted documents"));
         }
@@ -691,7 +702,7 @@ impl<'a> XrefDocument<'a> {
             } = this;
             (data, limits, budget)
         };
-        Self::rebuild(data, &limits, budget, RebuildCause::UsedEntry, error)
+        Self::rebuilt_by_scan(data, &limits, budget, RebuildCause::UsedEntry)
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
@@ -756,9 +767,9 @@ impl<'a> XrefDocument<'a> {
     /// (an indirect `/Length`), is not kept as a missed entry, so a report read never starts
     /// the rebuild (specs/core/rebuild.md item 1). A miss recorded before it stays.
     pub fn resolve_for_report(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
-        let before = self.missed.borrow().clone();
+        let before = self.missed.get();
         let got = self.resolve(r);
-        *self.missed.borrow_mut() = before;
+        self.missed.set(before);
         got
     }
 
@@ -807,7 +818,7 @@ impl<'a> XrefDocument<'a> {
     /// returned parser stands before the object's value. An offset inside an object parsed
     /// before is not read (`indirect objects overlap`). When the entry doesn't hold its object
     /// (that overlap, a header that doesn't match or fails to lex, an offset at or past the end
-    /// of the file), the error is also kept as the view's first missed entry
+    /// of the file), the view keeps that it missed an entry
     /// ([`Self::missed_entry`]; specs/core/rebuild.md item 1); a limit is not a miss.
     fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
         let header = self.check_no_overlap(offset, None).and_then(|()| {
@@ -829,10 +840,7 @@ impl<'a> XrefDocument<'a> {
         let p = match header {
             Ok(p) => p,
             Err(e @ SyntaxError::Malformed { .. }) => {
-                let mut missed = self.missed.borrow_mut();
-                if missed.is_none() {
-                    *missed = Some(e.clone());
-                }
+                self.missed.set(true);
                 return Err(e);
             }
             Err(e) => return Err(e),
@@ -2763,7 +2771,7 @@ mod tests {
     /// offset is at or past the end of the file stays in use, with no tolerance; its resolve
     /// finds no object, which is the view's missed entry, as is a header that doesn't match one
     /// byte before the end. An offset past `u32` is kept as `u32::MAX`. With no root in the
-    /// file, the rebuild it starts returns the miss's error.
+    /// file, the rebuild it starts answers `None`.
     #[test]
     fn offset_at_end_of_file_stays_in_use() {
         let l = Limits::default();
@@ -2791,10 +2799,24 @@ mod tests {
             let doc = XrefDocument::parse(&data, &l).expect("parses");
             assert!(!doc.missed_entry(), "{offset}");
             let miss = malformed("object header does not match xref", at);
-            assert_eq!(doc.resolve(obj(1)), Err(miss.clone()), "{offset}");
+            assert_eq!(doc.resolve(obj(1)), Err(miss), "{offset}");
             assert!(doc.missed_entry(), "{offset}");
             assert!(doc.recovery().is_intact(), "{offset}");
-            assert_eq!(doc.rebuild_used_entry().map(|_| ()), Err(miss), "{offset}");
+            assert!(matches!(doc.rebuild_used_entry(), Ok(None)), "{offset}");
         }
+    }
+
+    /// A rebuilt view never starts a second rebuild (at most once, ADR 0021 point 4): with its
+    /// miss flag set, `missed_entry` is `false` and `rebuild_used_entry` returns it as it is.
+    #[test]
+    fn a_rebuilt_view_is_never_rebuilt() {
+        let mut data = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n".to_vec();
+        data.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("rebuilds");
+        assert_eq!(doc.recovery().rebuild(), Some(RebuildCause::NoStartxref));
+        doc.missed.set(true);
+        assert!(!doc.missed_entry());
+        let same = doc.rebuild_used_entry().expect("as it is").expect("a view");
+        assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
     }
 }

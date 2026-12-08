@@ -333,8 +333,9 @@ fn deep_nesting_and_huge_numbers_in_objects() {
 /// rescan the rest of the file (quadratic). The second kid starts inside the first one's span,
 /// so it is rejected as overlapping before any rescan. Since #999 that entry is a missed entry
 /// (specs/core/rebuild.md item 1): the scan rebuilds the view once, where the hidden kids are
-/// no definitions, so the second kid is null. The whole open (the chain read, the walk, the
-/// scan and the second walk) lexes at most 3 bytes per byte of the file; 2 is the limit.
+/// no definitions, so the second kid is null. At this size the whole open (the chain read, the
+/// walk, the scan and the second walk) answers at 3 bytes lexed per byte of the file; 2 is the
+/// limit.
 #[test]
 fn objects_nested_in_strings_are_rejected_as_overlapping() {
     let pages = 2000;
@@ -675,8 +676,8 @@ fn large_valid_files_fit_the_lexing_budget() {
 /// Kid headers hidden on one comment line all share the body that follows, so every kid would
 /// re-parse the same expensive dictionary. Overlapping objects are rejected instead: since #999
 /// the second kid's entry is a missed entry, the rebuilt view has no definition of it (its
-/// header is in a comment), and the whole open lexes at most 3 bytes per byte of the file; 2 is
-/// the limit.
+/// header is in a comment). At this size the whole open answers at 3 bytes lexed per byte of
+/// the file; 2 is the limit.
 #[test]
 fn overlapping_objects_sharing_one_body_are_rejected() {
     let kids = 50;

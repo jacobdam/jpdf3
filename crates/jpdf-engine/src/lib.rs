@@ -96,22 +96,29 @@ impl Document {
         // used didn't hold its object. Once the walk has ended `Ok` or `Malformed` (a limit or
         // an unsupported feature is final, point 3), the view is dropped, rebuilt by the scan,
         // and walked again. A rebuilt view never misses, so this runs at most once, and never
-        // after `open` returns (point 5).
-        let (xref, walk) = match walk {
+        // after `open` returns (point 5). When the scan finds no root, the open answers what
+        // the first walk did, as without the rebuild (point 4: a file that can't be repaired
+        // reads as it did).
+        let first = xref.recovery();
+        let (recovery, walk) = match walk {
             Ok(_)
             | Err(CosError::Malformed(_) | CosError::Syntax(SyntaxError::Malformed { .. }))
                 if xref.missed_entry() =>
             {
-                let xref = xref.rebuild_used_entry()?;
-                let walk = jpdf_cos::flat_page_tree(&xref, limits);
-                (xref, walk)
+                match xref.rebuild_used_entry()? {
+                    Some(rebuilt) => {
+                        let walk = jpdf_cos::flat_page_tree(&rebuilt, limits);
+                        (rebuilt.recovery(), walk)
+                    }
+                    None => (first, walk),
+                }
             }
-            walk => (xref, walk),
+            walk => (first, walk),
         };
         let (page_count, walked) = walk?;
         Ok(Self {
             page_count,
-            recovery: xref.recovery().adding(walked),
+            recovery: recovery.adding(walked),
             limits: limits.clone(),
         })
     }

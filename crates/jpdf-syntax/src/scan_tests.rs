@@ -541,7 +541,7 @@ fn the_used_entry_rebuild_keeps_what_was_spent() {
         );
         let spent = (doc.read_state().0, doc.objects_built());
         let rebuilt = doc.rebuild_used_entry()?;
-        Ok::<_, SyntaxError>((spent, rebuilt.recovery().rebuild()))
+        Ok::<_, SyntaxError>((spent, rebuilt.and_then(|d| d.recovery().rebuild())))
     };
     let ((bytes, objects), cause) = run(&Limits::default()).expect("rebuilds");
     assert_eq!(cause, Some(RebuildCause::UsedEntry));
@@ -576,8 +576,8 @@ fn the_used_entry_rebuild_keeps_what_was_spent() {
     );
 }
 
-/// The used-entry rebuild runs only on a view that missed an entry and wasn't rebuilt: one with
-/// no miss, or a rebuilt one (whose miss is never kept as a trigger), is returned as it is;
+/// The used-entry rebuild runs only on a view that missed an entry: one with no miss is
+/// returned as it is (a rebuilt one with a miss: `xref::tests::a_rebuilt_view_is_never_rebuilt`);
 /// and a report read's miss is never kept, while an earlier miss stays.
 #[test]
 fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
@@ -586,20 +586,8 @@ fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
     let doc = XrefDocument::parse(&intact, &limits).expect("parses");
     assert!(doc.resolve(CATALOG_REF).is_ok());
     assert!(!doc.missed_entry());
-    let same = doc.rebuild_used_entry().expect("as it is");
+    let same = doc.rebuild_used_entry().expect("as it is").expect("a view");
     assert_eq!(same.recovery().rebuild(), None);
-    // A chain read that fails: the rebuilt view never misses, even where a read fails.
-    let mut cut = ROOT.to_vec();
-    cut.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
-    let doc = XrefDocument::parse(&cut, &limits).expect("rebuilds");
-    let absent = ObjRef {
-        num: 9,
-        generation: 0,
-    };
-    assert_eq!(*doc.resolve(absent).expect("null"), Object::Null);
-    assert!(!doc.missed_entry());
-    let same = doc.rebuild_used_entry().expect("as it is");
-    assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
     // A report read's miss is not kept; after a used read's miss, a report read keeps it.
     let missed = root_listed(true);
     let doc = XrefDocument::parse(&missed, &limits).expect("parses");
@@ -609,6 +597,6 @@ fn the_used_entry_rebuild_runs_once_and_only_after_a_miss() {
     assert!(doc.missed_entry());
     assert!(doc.resolve_for_report(CATALOG_REF).is_err());
     assert!(doc.missed_entry());
-    let rebuilt = doc.rebuild_used_entry().expect("rebuilds");
+    let rebuilt = doc.rebuild_used_entry().expect("rebuilds").expect("a root");
     assert_eq!(rebuilt.recovery().rebuild(), Some(RebuildCause::UsedEntry));
 }
