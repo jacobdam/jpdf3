@@ -704,7 +704,7 @@ pub const RE_RESOLVE: Resolve = Resolve {
     min_size: 320 * MIB,
 };
 
-/// Class 11, `re-resolve` (#165, ADR 0017 §4; macOS only): one object resolved
+/// Class 15, `re-resolve` (#165, ADR 0017 §4; macOS only): one object resolved
 /// `resolves` times and never cached, so it is parsed again each time ([`RE_RESOLVE`]).
 fn re_resolve(o: &mut Out, target: u64) -> io::Result<()> {
     resolve_file(o, target, RE_RESOLVE)

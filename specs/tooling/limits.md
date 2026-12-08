@@ -50,11 +50,11 @@ Status: implemented
    | `long-comment` | a one-page file whose catalog dictionary holds one comment line of about T bytes before `/Pages` | exit 0 |
    | `memory-cap` | `long-comment`'s file, run under `JPDF_MEM_CAP_MIB=129` (jpdf-cli's floor: the soft cap is 1 MiB, so the read of a 64 MiB file is already refused) | exit 2, `limit exceeded: memory` |
    | `cache-history` | #146's history: 16 array pages whose integer arrays double from 1024 items to 2^20 − 2048 (ten pages) and stay there (six), each array's vector growing by doubling while it is parsed and the page then held in the resolve cache; then string pages that double from 1 MiB to 32 MiB − 4096 bytes and stay there while they fit in T; a header comment pads the rest (about 7.3 M objects, under the 20 M per document) | exit 0 |
+   | `many-small` | 19 pages, each one array of 2^20 − 2048 one-byte names (`/a`, two file bytes and one heap block each): about 19.9 M objects, the most whole pages under the 20 M objects-per-document limit, so the C allocator's per-block overhead, which the counter doesn't see, is largest per counted byte; a header comment pads to T | exit 0 |
    | `rebuild-entries` | no `startxref` and 2^21 headers (`max_xref_entries`): a one-page document (catalog, page tree, page) and then `N 0 obj null endobj` for N from 4 to 2^21, after a header comment that pads to T; the chain read finds no `startxref`, the scan records every header and takes the catalog as the root (specs/core/rebuild.md items 1 and 5) | exit 0 |
-| `rebuild-entries-over` | `rebuild-entries` with one header more (N to 2^21 + 1) | exit 2, `limit exceeded: cross-reference entries` |
-| `rebuild-strings` | no `startxref`: the one-page document, then string objects 4, 5, … to T, each a literal string of at most 32 MiB − 4096 bytes holding `3 0 obj (` k times and then k closing parentheses (balanced); a fake header the scan found would be the last definition of the page, a string | exit 0 |
-| `rebuild-used` | a valid chain whose entry for the page holds the page tree's offset (`2 0 obj`, a used entry whose header doesn't match, specs/core/rebuild.md item 1), the one-page document and then string objects of `u` bytes to T: the page walk's resolve misses, and the rebuild scans the whole file and keeps the trailer's `/Root` | exit 0 |
-| `many-small` | 19 pages, each one array of 2^20 − 2048 one-byte names (`/a`, two file bytes and one heap block each): about 19.9 M objects, the most whole pages under the 20 M objects-per-document limit, so the C allocator's per-block overhead, which the counter doesn't see, is largest per counted byte; a header comment pads to T | exit 0 |
+   | `rebuild-entries-over` | `rebuild-entries` with one header more (N to 2^21 + 1) | exit 2, `limit exceeded: cross-reference entries` |
+   | `rebuild-strings` | no `startxref`: the one-page document, then string objects 4, 5, … to T, each a literal string of at most 32 MiB − 4096 bytes holding `3 0 obj (` k times and then k closing parentheses (balanced); a fake header the scan found would be the last definition of the page, a string | exit 0 |
+   | `rebuild-used` | a valid chain whose entry for the page holds the page tree's offset (`2 0 obj`, a used entry whose header doesn't match, specs/core/rebuild.md item 1), the one-page document and then string objects of `u` bytes to T: the page walk's resolve misses, and the rebuild scans the whole file and keeps the trailer's `/Root` | exit 0 |
    | `re-resolve` (macOS only) | #165's re-resolve probe (ADR 0017 §4): 136 filler pages, each holding a string of 1 MiB − 4096 bytes (136 MiB, past the 128 MiB retained budget, so the resolve cache is full with less than one filler of room left), then 64 pages whose `/Type` is a reference to one string of 16 MiB + 64 KiB, which the page walk resolves once per page and, not fitting the cache, parses again each time; its buffer grows by doubling to 32 MiB, the buffer of #165's 2^20-slot object; a header comment pads to max(T, 320 MiB) | exit 0 |
 
    `nested-strings`, `shared-body`, `stacked-prev`, `cache-history`, `many-small` and
@@ -316,7 +316,7 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
     Verification), and a counted peak that grows by less than 10 % + 1 MiB.
   - A `jpdf-cli` without the rebuild exits 2 on the three exit-0 `rebuild-` cases
     (`wrong_exit`); a scan that searched inside a closed string would find `rebuild-strings`'
-    fake headers (`wrong_error`, the near miss above); a scan that counted one header too few
+    fake headers and exit 2 (`wrong_exit`, the near miss above); a scan that counted one header too few
     or too many against `max_xref_entries` fails one of the `rebuild-entries` pair. Still
     passing: a rebuild that opens the three files with the wrong page, since the run checks
     the exit code only (the page counts and causes are the tests' job, above).
