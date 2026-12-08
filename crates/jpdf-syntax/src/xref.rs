@@ -83,6 +83,25 @@ impl Entry {
         }
     }
 
+    /// The object number. The scan's accessors are built for its tests until #1032 calls the
+    /// scan from the chain read.
+    #[cfg(test)]
+    pub(crate) const fn num(&self) -> u32 {
+        self.num
+    }
+
+    /// The byte offset of an in-use entry.
+    #[cfg(test)]
+    pub(crate) const fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    /// The generation of an in-use entry.
+    #[cfg(test)]
+    pub(crate) const fn generation(&self) -> u16 {
+        self.generation
+    }
+
     /// Whether the entry names an object (in use or compressed), for `/Size`'s check.
     fn names_an_object(&self) -> bool {
         matches!(
@@ -90,6 +109,33 @@ impl Entry {
             Kind::InUse | Kind::Compressed | Kind::CompressedWide
         )
     }
+}
+
+/// The trailer `d` has exactly one `/Root` key and its value is a reference: ADR 0022 point
+/// 5's condition for the newest trailer to decide when it has no `/Encrypt` value, read the
+/// same way by the chain read and the rebuild scan (specs/core/rebuild.md item 5).
+pub(crate) fn one_root_ref(d: &Dict) -> bool {
+    let mut roots = d.0.iter().filter(|(k, _)| k == b"Root");
+    matches!(
+        (roots.next(), roots.next()),
+        (Some((_, Object::Ref(_))), None)
+    )
+}
+
+/// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their
+/// order among equal numbers and `dedup` keeps the first. The stable sort allocates its own
+/// scratch buffer of at most `len` entries, so that bound is admitted for the length of the
+/// sort (specs/core/syntax-memory.md item 4).
+pub(crate) fn newest_per_number(entries: &mut Vec<Entry>) -> Result<(), SyntaxError> {
+    let scratch = entries
+        .len()
+        .checked_mul(size_of::<Entry>())
+        .ok_or(mem::MEMORY)?;
+    let held = mem::admit(scratch)?;
+    entries.sort_by_key(|e| e.num);
+    drop(held);
+    entries.dedup_by_key(|e| e.num);
+    Ok(())
 }
 
 /// What [`XrefDocument::objstm_table`] returns: the table, whether that call cached it, and
@@ -328,13 +374,8 @@ impl<'a> XrefDocument<'a> {
             // the newest trailer, whatever its values, is not that `/Root` (a refusal on the
             // safe side); separately, the trailer lookup (`fill_from`) keeps the first `/Root`
             // entry whose value is a reference, newest trailer first.
-            let root_ok = *newest_root_is_one_ref.get_or_insert_with(|| {
-                let mut roots = section_trailer.0.iter().filter(|(k, _)| k == b"Root");
-                matches!(
-                    (roots.next(), roots.next()),
-                    (Some((_, Object::Ref(_))), None)
-                )
-            });
+            let root_ok =
+                *newest_root_is_one_ref.get_or_insert_with(|| one_root_ref(&section_trailer));
             // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
             // looked at, and only their entries and `/ID` are read.
             let mut selects_here = false;
@@ -415,18 +456,8 @@ impl<'a> XrefDocument<'a> {
             seen = seen.with(Tolerance::SizeMissing);
         }
         let trailer = trailer.into_dict()?;
-        // ISO 32000-2 §7.5.6: sections were read newest first; the stable sort keeps that order
-        // among equal numbers and `dedup` keeps the first, so the newest entry wins. The stable
-        // sort allocates its own scratch buffer of at most `len` entries, so that bound is
-        // admitted for the length of the sort (specs/core/syntax-memory.md item 4).
-        let scratch = entries
-            .len()
-            .checked_mul(size_of::<Entry>())
-            .ok_or(mem::MEMORY)?;
-        let held = mem::admit(scratch)?;
-        entries.sort_by_key(|e| e.num);
-        drop(held);
-        entries.dedup_by_key(|e| e.num);
+        // ISO 32000-2 §7.5.6: sections were read newest first, so the newest entry wins.
+        newest_per_number(&mut entries)?;
         // Over the newest entry of each number only: an older entry an update replaced is not
         // read.
         if entries.iter().any(|e| e.kind == Kind::PastEnd) {

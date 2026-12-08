@@ -24,6 +24,13 @@ mod objstm_tests;
 mod recovery;
 #[cfg(test)]
 mod resume_tests;
+
+// Built for its tests until #1032 calls it from the chain read (ADR 0040 task 3).
+#[cfg(test)]
+mod scan;
+#[cfg(test)]
+mod scan_tests;
+
 mod stream;
 #[cfg(test)]
 mod stream_tests;
