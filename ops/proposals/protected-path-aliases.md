@@ -72,7 +72,7 @@ proposals (guard-dequote's PR #959 changes both).
 
 | Spelling | Blocked | Why |
 |---|---|---|
-| any letter case of any `PROTECTED` entry, file or directory prefix | yes | one self-test case per entry, the allocator and both ABI files in two spellings |
+| any letter case of any `PROTECTED` entry, file or directory prefix | yes | one self-test case per entry, the allocator file in two spellings |
 | `ſ` for `s`, `K` (U+212A) for `k` | yes | casefold maps both; APFS opens them as the ASCII name |
 | `~/.Claude/...` except `~/.claude/projects/*/memory/` in any case | yes | home folded too; the memory exception folds the same way |
 | near misses: `OPS/judgement/x.md`, `Crates/jpdf-alloc/src/sys2.rs`, `Constitution.md.txt`, `.Github-notes.md`, `~/.claude-notes/x.md`, `ops/Proposals/y.md` | no | prefix of a name, not of a path segment, as today |
@@ -133,7 +133,7 @@ allowed).
 |---|---|
 | `python3 -I .claude/hooks/guard.py --selftest`, patched copy in a scratch git repo | 269/269 |
 | the same, main's guard | 235/235 |
-| the edit applied to PR #959's guard (guard-dequote) | 342/344: the two ABI-file aliases fail because that branch predates the ABI entries in `PROTECTED` (#949); rebased on main they pass |
+| the edit applied to PR #959's guard (guard-dequote) | 342/344: the two ABI-file aliases fail because that branch predates the ABI entries in `PROTECTED` (PR #961); rebased on main they pass |
 
 Mutants of the proposed guard, each killed: `fold` the identity (26 failures); `fold` as
 `lower()` (1: the U+017F case); the path unfolded in `is_protected_rel` (23); the entries
