@@ -65,7 +65,7 @@ The scheduler already reads the owner's meaning, while the workflow still acts t
 | `/Hold` on a ready PR with auto-merge on | marks ready (already), comments `/release applied`; auto-merge stays on | held: rule c doesn't pick it, the brief notes it | GitHub can still merge it on green; the owner should use lowercase `/hold` until applied |
 | `/HOLD` on a held PR | marks it ready | held | the PR is ready but no session re-enables auto-merge |
 | `/release-notes ...` on a held PR | marks it ready | still held (no command) | as the row above |
-| `/holdx` or `/hold,` | holds | no command | the PR is a draft with auto-merge off that the scheduler treats as not held; rule c may pick it if it fails; the owner's `/release` or `/hold` sets both straight |
+| `/holdx` or `/hold,` | holds, comments `/hold applied` | no command | the PR is a draft with auto-merge off that the scheduler treats as not held: rule c may pick it (no `ai-review` success, a conflict, a failing check) and the session that works it may mark it ready and turn auto-merge on again, undoing a hold the owner saw confirmed; a later `/hold` or `/release` sets both straight |
 
 ## Risk if not applied
 
@@ -78,8 +78,11 @@ the scheduler also disagree on the rows above.
 - Input: the comment body is owner text (the `if:` keeps author `jacobdam` and no tag); it is
   read only by a parameter expansion and `tr` from a here-string, never run or interpolated
   into a command line. `gh pr comment`'s body is a fixed string.
-- Fails closed: anything but the two words leaves the PR unchanged; the hold and release
-  branches, their read-back and failure comments are unchanged.
+- Fails closed once applied: anything but the two words leaves the PR unchanged; the hold and
+  release branches, their read-back and failure comments are unchanged. Until it is applied,
+  the last row of the table above is the one case where the scheduler can undo a hold the
+  workflow made; the owner avoids it by writing `/hold` alone or followed by a space or a line
+  break, which both read as a hold.
 - Platforms: the job runs on `ubuntu-24.04` (bash 5); the harness also passes on macOS's
   `/bin/bash` 3.2 (the entry lists `linux` and `macos`).
 
@@ -105,8 +108,8 @@ branch testing `"$BODY" == /hold*` again (4); `exit 0` after `no command applied
    .github/workflows/owner-commands.yml ops/protected-tests/hold-automerge/` is empty.
 2. `git apply ops/proposals/owner-command-word/owner-commands.diff`.
 3. `git mv -f ops/proposals/owner-command-word/test.sh ops/protected-tests/hold-automerge/test.sh`,
-   then delete `ops/proposals/owner-command-word/owner-commands.diff` (ADR 0014 invariant 5:
-   the `.md` stays as the record), and set this file's Status line to the applying commit.
+   so the directory holds no test (ADR 0014 invariant 5: this `.md` and the `.diff` stay as
+   the record), and set this file's Status line to the applying commit.
 4. `cargo xtask protected-tests` passes (`hold-automerge: ok`, 27 cases) on macOS; CI's
    `ci linux` runs the Linux entry.
 5. After merge: an owner `/Hold` on any open agent PR comments `/hold applied`, and a second

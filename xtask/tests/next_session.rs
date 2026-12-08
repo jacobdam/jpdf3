@@ -472,7 +472,12 @@ fn step3_skips_a_pr_on_the_owners_hold() {
             "{later:?} is no release"
         );
     }
-    // Nor does one that only starts with `/hold` hold a released PR.
+    // R1.3: nor does one that only starts with `/hold` release a held PR, or hold a released one.
+    assert_eq!(
+        on(&[h(T1), cmd("jacobdam", "/holdx", T2)]),
+        "planner",
+        "/holdx is no release"
+    );
     for later in ["/holdx", "/HOLD!"] {
         assert_eq!(
             on(&[h(T1), r(T2), cmd("jacobdam", later, "2026-11-24T03:00:00Z")]),
