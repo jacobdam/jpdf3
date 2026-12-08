@@ -600,7 +600,20 @@ fn the_trailer_parts_charge_only_the_kept_keys() {
         crate::xref::TrailerParts::default().fill_from(both()),
         Ok(())
     );
-    assert_eq!(gauge.reads(), total.saturating_mul(2), "two kept keys");
+    let two = gauge.reads();
+    assert_eq!(two, total.saturating_mul(2), "two kept keys");
+    // Each read of either kept key's buffer, `/Root`'s (the first ones) included, refused
+    // alone, is the memory error ending there (S1.8 of PR #1121).
+    for k in 0..two {
+        gauge.refuse_only(k);
+        let got = crate::xref::TrailerParts::default().fill_from(both());
+        assert_eq!(got, Err(MEMORY), "two keys, read {k} refused");
+        assert_eq!(
+            gauge.reads(),
+            k.saturating_add(1),
+            "two keys, read {k} refused"
+        );
+    }
 }
 
 /// A resolve refused at its cache entry spent its object on `max_objects_per_document`, so the

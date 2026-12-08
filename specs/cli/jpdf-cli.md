@@ -478,9 +478,11 @@ Self-check (#77):
   a reference to a missing object, not resolved, above; until #976, an update with
   `/Encrypt null /Encrypt null` or `/Encrypt 9 0 R /Encrypt null`, where the engines keep the
   last entry and the reader kept the first). Every row with a duplicate `/Encrypt` or `/Root`
-  key reads, in each engine and in jpdf, as the row with its last entry alone (#976). Two
-  revisions with any other `/Root`: with an older real `/Encrypt` and the update's lone null,
-  the engines split (or, for `2 0 R`, all three fail). Three revisions with the newest `/Root 1 0 R`: it opens exactly the
+  key reads, in each engine and in jpdf, as the row with its last entry alone (#976), so the
+  groups below go by the `/Root` that lookup reads: `/Root null /Root 1 0 R` is in the
+  `/Root 1 0 R` group, and `/Root 1 0 R /Root null` in the null one. Two revisions with any
+  other `/Root`: with an older real `/Encrypt` and the update's lone null, the engines split
+  (or, for `2 0 R`, all three fail). Three revisions with the newest `/Root 1 0 R`: it opens exactly the
   files all three engines open unencrypted (four of them were refused before #869). Every other row
   is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone

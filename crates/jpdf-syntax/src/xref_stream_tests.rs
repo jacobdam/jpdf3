@@ -577,7 +577,56 @@ fn a_hybrid_files_stream_comes_after_its_table() {
         );
     }
     // `/XRefStm null` is no entry: nothing is set.
-    assert_eq!(read("", "/XRefStm null", "ok"), (null, NONE));
+    assert_eq!(read("", "/XRefStm null", "ok"), (null.clone(), NONE));
+    // P22 (#976, S1.6 of PR #1121): a repeated `/XRefStm` is read by its last entry, so the
+    // readable stream is merged when its offset is last and not when a null is.
+    let last = "/XRefStm null /XRefStm {at}";
+    assert_eq!(read("", last, "ok"), (string("stream"), NONE));
+    assert_eq!(read("", "/XRefStm {at} /XRefStm null", "ok"), (null, NONE));
+    assert_eq!(
+        read("", "/XRefStm 9 /XRefStm {at}", "ok"),
+        (string("stream"), NONE)
+    );
+}
+
+/// P22 (#976, S1.7 of PR #1121): an older section reached by `/Prev` is a cross-reference
+/// stream when its dictionary's last `/Type` is `/XRef` (`put_stream` writes `/Type /XRef`
+/// first): object 2, listed only there, resolves. Otherwise it is no section, the typed error
+/// at its offset.
+#[test]
+fn a_prev_stream_is_read_by_its_last_type() {
+    for (types, is_stream) in [
+        ("/Type /Catalog /Type /XRef", true),
+        ("/Type null /Type /XRef", true),
+        ("/Type /Catalog", false),
+        ("/Type /XRef /Type null", false),
+    ] {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let one = put(&mut out, 1, CATALOG);
+        let two = put(&mut out, 2, b"(old)");
+        let at = out.len();
+        let d = records(&[one, two], at);
+        put_stream(
+            &mut out,
+            3,
+            &format!("{types} /Size 4 /W [1 4 1] /Root 1 0 R"),
+            &d,
+        );
+        let top = put_table(
+            &mut out,
+            1,
+            &[one],
+            b"",
+            &format!("/Size 4 /Root 1 0 R /Prev {at}"),
+        );
+        tail(&mut out, top);
+        if is_stream {
+            let doc = parse(&out).expect("opens");
+            assert_eq!(value(&doc, 2), string("old"), "{types}");
+        } else {
+            assert_eq!(parse_err(&out), bad("expected 'xref'", at), "{types}");
+        }
+    }
 }
 
 /// A failed `/XRefStm` keeps its records' count, so `max_xref_entries` bounds every record read

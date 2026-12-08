@@ -82,11 +82,14 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
      there a repeat of `a` and `b` shows nothing about which entry that engine took; one with a null
      can still (qpdf reads `update.Prev` `a` and `b` alike but `an` as `n`, `x`): a reading tells
      two entries apart only where their one-entry rows read differently. On `xrefstm.Type` every
-     engine shows page 103 for every shape: given a stream at `startxref` whose last `/Type` is
-     not `/XRef`, each repairs the file (qpdf prints "xref not found" and reconstructs, and for a
-     repeat first warns "dictionary has duplicated key /Type; last occurrence overrides earlier
-     ones"; those warnings are not in the table), so its rows show that the files open, not which
-     entry an engine took.
+     engine shows page 103 for every shape, so its rows show that the files open, not which entry
+     an engine took, and a probe that always reported 103 there would pass them. Not every engine
+     rebuilds: qpdf, given a stream whose last `/Type` is not `/XRef`, prints "xref not found" and
+     reconstructs (for a repeat, after warning "dictionary has duplicated key /Type; last
+     occurrence overrides earlier ones"), while mutool 1.28.6 reads the stream's records whatever
+     its `/Type` (S1.5 of PR #1121: a record it holds survives in `mutool show`). Those
+     observations are not in the table; jpdf's readings of both orders are pinned
+     (`JPDF_EXACT`).
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
@@ -254,9 +257,11 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    `pdupsame`, `lengthdup`, `foodup`, `u49dupright`, `emnulldup` and `cfreorder`, and they split
    on `pdupwrong` (`/P -4 /P /Wrong`: qpdf refuses, mutool opens with a warning), as a last-entry
    reading and item 9 have it. Under item 12's rule jpdf reads each as its last entry, as the
-   engines agree, and `pdupwrong`'s `/P` is `/Wrong`, which jpdf-crypt refuses as not an
-   integer, so the split is refused (ADR 0033 Decision point 2). jpdf-crypt refuses revisions 5
-   and 6 on main (`Unsupported`), so the test checks the record, not jpdf.
+   engines agree. jpdf-crypt refuses revisions 5 and 6 on main
+   (`Unsupported("security handler revisions 5 and 6")`) before it reads `/P`, so `pdupwrong`
+   is refused today by that gate, and the test checks the record, not jpdf. The revision 5 and 6
+   handler (ADR 0033 task 1) must refuse it by its `/P`: the last entry, `/Wrong`, is not an
+   integer, which jpdf-crypt refuses for revisions 2 to 4 (ADR 0033 Decision point 2).
 12. **The rule (#976; P22, ADR 0033 Decision point 1).** `Dict::get` reads a key with more
    than one entry by its last entry, and answers no entry when that entry is null; it never
    answers `Some(Null)`, and it compares the stored keys with the looked-up name only,
@@ -323,8 +328,9 @@ reading the engines don't share opens a file into a document another viewer show
   engines read as that last entry too (refused, or repaired by a rebuild jpdf doesn't have yet,
   #577).
 - **Limits:** none changed. `Dict::get` scans at most every entry once per lookup and allocates
-  nothing; `fill_from` now makes two such lookups instead of walking the entries with a
-  checkpoint each, so a trailer of many junk entries reads no memory gauge there (the parse
+  nothing; `fill_from` now makes two such lookups, and for each key it keeps a third scan
+  (`take_value`, from the end, to move the value out), so at most four scans of a trailer,
+  instead of walking the entries once with a checkpoint each, so a trailer of many junk entries reads no memory gauge there (the parse
   that built it was charged to the lexing budget and the memory limit, entry by entry).
   `take_value` scans from the end, as `Dict::get` does.
 - **What broken implementation still passes?** A reading that matches the last entry on every
