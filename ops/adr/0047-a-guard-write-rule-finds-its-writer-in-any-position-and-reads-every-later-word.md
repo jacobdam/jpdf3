@@ -262,7 +262,8 @@ P32, added to ops/PRINCIPLES.md:
 ## Consequences
 Easier: the write rule's review has a stop condition (clauses 1 to 5 and the residual list), so
 a proposal that touches one tool can't draw one more prefixed form per round; task 1 can merge on
-its converged diff with the two changes its row names; the rule loses its per-tool syntax and gets shorter.
+its converged diff with the two changes its row names; the rule loses its per-tool syntax and
+gets shorter.
 Harder: ordinary commands block: a copy, archive or `rm -rf` whose later words name a protected
 path or `~/.claude` anywhere (`cp ops/judge/policy.py target/scratch/`,
 `tar -czf x.tgz ops/judge`, `git rm x && git log -- ops/judge/policy.py`), any relative write
