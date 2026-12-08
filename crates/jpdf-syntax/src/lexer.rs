@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::Limits;
-use crate::error::{SyntaxError, malformed};
+use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::recovery::{Tolerance, Tolerances};
@@ -54,6 +54,131 @@ pub(crate) enum Token<'a> {
     DictEnd,
     /// Any other run of regular characters (`obj`, `R`, `true`, `xref`, …).
     Keyword(&'a [u8]),
+}
+
+/// Where a scan's keyword search resumes after a value failed to parse (ADR 0040): a byte
+/// offset into the parser's input and the rule that chose it. Only this module builds one, one
+/// constructor per rule, at a point the lexer or the parser saw, so a scan has no way to resume
+/// at a point it computed itself. Rule 6 (a stream body) is the rebuild scan's (#1031).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Resume {
+    rule: ResumeRule,
+    at: usize,
+}
+
+/// The rules of ADR 0040's invariant that the lexer and the parser apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResumeRule {
+    /// Rule 1: the grammar rejected a keyword token; the point is its first byte.
+    Keyword,
+    /// Rule 2: the grammar rejected another token that lexed, or a number lexed in full is out
+    /// of range; the point is the byte after the token's last byte.
+    AfterToken,
+    /// Rule 3: a token failed to lex; the point is the first byte it could not accept.
+    Unaccepted,
+    /// Rule 4: a reference whose parts read but don't fit; the point is the byte after its `R`.
+    AfterReference,
+    /// Rule 5: the input ends inside a value; the point is the end of the input.
+    EndOfInput,
+}
+
+impl Resume {
+    fn keyword(start: usize) -> Self {
+        Self {
+            rule: ResumeRule::Keyword,
+            at: start,
+        }
+    }
+
+    fn after_token(end: usize) -> Self {
+        Self {
+            rule: ResumeRule::AfterToken,
+            at: end,
+        }
+    }
+
+    fn unaccepted(at: usize) -> Self {
+        Self {
+            rule: ResumeRule::Unaccepted,
+            at,
+        }
+    }
+
+    fn after_reference(end: usize) -> Self {
+        Self {
+            rule: ResumeRule::AfterReference,
+            at: end,
+        }
+    }
+
+    fn end_of_input(len: usize) -> Self {
+        Self {
+            rule: ResumeRule::EndOfInput,
+            at: len,
+        }
+    }
+
+    /// The byte offset where the search resumes (at most the input's length).
+    #[cfg(test)]
+    pub(crate) fn at(self) -> usize {
+        self.at
+    }
+
+    /// The rule that chose the point.
+    #[cfg(test)]
+    pub(crate) fn rule(self) -> ResumeRule {
+        self.rule
+    }
+}
+
+/// A failure of the lexer or the parser. `Malformed` is `SyntaxError::Malformed` with its
+/// `Resume`: every malformed path of the lexer and the parser picks a rule to build one. Any
+/// other error (a limit, the memory refusal) is `Stop`: nothing may go on after it. Callers
+/// outside the scan convert it to `SyntaxError`, which drops the `Resume`. The type does not
+/// stop a helper that returns `SyntaxError` from passing a `Malformed` through `?` as a `Stop`
+/// (no helper does: they return limits only); a narrower error for them is #1126.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParseError {
+    Malformed {
+        what: &'static str,
+        offset: usize,
+        resume: Resume,
+    },
+    Stop(SyntaxError),
+}
+
+impl ParseError {
+    /// Where a scan resumes, for a malformed value; `None` for a `Stop`.
+    #[cfg(test)]
+    pub(crate) fn resume(&self) -> Option<Resume> {
+        match self {
+            Self::Malformed { resume, .. } => Some(*resume),
+            Self::Stop(_) => None,
+        }
+    }
+}
+
+fn fail(what: &'static str, offset: usize, resume: Resume) -> ParseError {
+    ParseError::Malformed {
+        what,
+        offset,
+        resume,
+    }
+}
+
+impl From<SyntaxError> for ParseError {
+    fn from(e: SyntaxError) -> Self {
+        Self::Stop(e)
+    }
+}
+
+impl From<ParseError> for SyntaxError {
+    fn from(e: ParseError) -> Self {
+        match e {
+            ParseError::Malformed { what, offset, .. } => Self::Malformed { what, offset },
+            ParseError::Stop(e) => e,
+        }
+    }
 }
 
 /// Bytes lexed so far for one document, against `Limits::lex_budget`. Every byte the lexer
@@ -442,7 +567,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// Returns the next token, or `None` at end of input.
-    pub(crate) fn next_token(&mut self) -> Result<Option<Token<'a>>, SyntaxError> {
+    pub(crate) fn next_token(&mut self) -> Result<Option<Token<'a>>, ParseError> {
+        Ok(self.next_located()?.map(|(tok, _)| tok))
+    }
+
+    /// `next_token`, with the offset of the token's first byte (after white space and comments).
+    fn next_located(&mut self) -> Result<Option<(Token<'a>, usize)>, ParseError> {
         self.skip_whitespace_and_comments()?;
         self.check()?;
         let start = self.pos;
@@ -453,7 +583,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             Ok(tok) => tok,
             // A token that fails to lex may have charged a byte after its last check (`>x`,
             // `<z`): a spent budget is the answer then, not the malformed error (#556 R1.2).
-            Err(e @ SyntaxError::Malformed { .. }) => {
+            Err(e @ ParseError::Malformed { .. }) => {
                 self.check()?;
                 return Err(e);
             }
@@ -463,11 +593,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
         // name's final byte or `#xx`, a string's closing `)` or `>`), so check once more before
         // the token is returned: no token is answered with the budget spent (#556).
         self.check()?;
-        Ok(Some(tok))
+        Ok(Some((tok, start)))
     }
 
     /// Lexes the token that starts with `b` at `start` (the caller has skipped whitespace).
-    fn token(&mut self, b: u8, start: usize) -> Result<Token<'a>, SyntaxError> {
+    fn token(&mut self, b: u8, start: usize) -> Result<Token<'a>, ParseError> {
         Ok(match b {
             b'[' => {
                 self.bump();
@@ -493,7 +623,8 @@ impl<'a, 'b> Lexer<'a, 'b> {
                     self.bump();
                     Token::DictEnd
                 } else {
-                    return Err(malformed("unexpected '>'", start));
+                    // Rule 3: the byte after `>` is the first the token could not accept.
+                    return Err(fail("unexpected '>'", start, Resume::unaccepted(self.pos)));
                 }
             }
             b'(' => {
@@ -506,7 +637,14 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 let n = self.name()?;
                 Token::Name(self.take_string(n)?)
             }
-            b')' | b'{' | b'}' => return Err(malformed("unexpected delimiter", start)),
+            b')' | b'{' | b'}' => {
+                // Rule 3: no token starts with this byte.
+                return Err(fail(
+                    "unexpected delimiter",
+                    start,
+                    Resume::unaccepted(start),
+                ));
+            }
             _ => {
                 let word = self.regular_run()?;
                 classify_regular(word, start)?
@@ -548,13 +686,18 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// ISO 32000-2 §7.3.4.3: hexadecimal strings. The opening `<` is consumed.
-    fn hex_string(&mut self) -> Result<Vec<u8>, SyntaxError> {
+    fn hex_string(&mut self) -> Result<Vec<u8>, ParseError> {
         let start = self.pos;
         let mut out = Vec::new();
         let mut high: Option<u8> = None;
         loop {
+            let at = self.pos;
             let Some(b) = self.peek() else {
-                return Err(malformed("unterminated hexadecimal string", start));
+                return Err(fail(
+                    "unterminated hexadecimal string",
+                    start,
+                    Resume::end_of_input(self.data.len()),
+                ));
             };
             self.check_string(&out)?;
             self.bump();
@@ -565,7 +708,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 continue;
             }
             let Some(v) = hex_value(b) else {
-                return Err(malformed("invalid hexadecimal string", start));
+                // Rule 3: the first byte that is neither a hex digit, white space nor `>`.
+                return Err(fail(
+                    "invalid hexadecimal string",
+                    start,
+                    Resume::unaccepted(at),
+                ));
             };
             match high.take() {
                 Some(h) => mem::push(&mut out, h << 4 | v)?,
@@ -580,12 +728,16 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// ISO 32000-2 §7.3.4.2: literal strings. The opening `(` is consumed.
-    fn literal_string(&mut self, start: usize) -> Result<Vec<u8>, SyntaxError> {
+    fn literal_string(&mut self, start: usize) -> Result<Vec<u8>, ParseError> {
         let mut out = Vec::new();
         let mut depth: usize = 1;
         loop {
             let Some(b) = self.peek() else {
-                return Err(malformed("unterminated literal string", start));
+                return Err(fail(
+                    "unterminated literal string",
+                    start,
+                    Resume::end_of_input(self.data.len()),
+                ));
             };
             self.check_string(&out)?;
             self.bump();
@@ -662,7 +814,9 @@ impl<'a, 'b> Lexer<'a, 'b> {
 const MAX_GENERATION_TOKEN: usize = 64;
 
 /// ISO 32000-2 §7.3.3: numbers; anything else is a keyword.
-fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, SyntaxError> {
+/// A number out of range is rule 2 of ADR 0040: the search resumes after the whole run.
+fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError> {
+    let after = || Resume::after_token(offset.saturating_add(word.len()));
     let (negative, body) = match word.split_first() {
         Some((b'-', rest)) => (true, rest),
         Some((b'+', rest)) => (false, rest),
@@ -688,7 +842,7 @@ fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, SyntaxError
                         v.checked_add(digit)
                     }
                 })
-                .ok_or_else(|| malformed("integer out of range", offset))?;
+                .ok_or_else(|| fail("integer out of range", offset, after()))?;
         }
         return Ok(Token::Integer(v));
     }
@@ -698,9 +852,9 @@ fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, SyntaxError
     let v: f64 = std::str::from_utf8(word)
         .ok()
         .and_then(|text| text.parse().ok())
-        .ok_or_else(|| malformed("invalid real number", offset))?;
+        .ok_or_else(|| fail("invalid real number", offset, after()))?;
     if !v.is_finite() {
-        return Err(malformed("real number out of range", offset));
+        return Err(fail("real number out of range", offset, after()));
     }
     Ok(Token::Real(v))
 }
@@ -726,13 +880,21 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    pub(crate) fn parse_object(&mut self) -> Result<Object, SyntaxError> {
-        let at = self.lexer.pos();
-        let tok = self
-            .lexer
-            .next_token()?
-            .ok_or_else(|| malformed("unexpected end of file", at))?;
-        self.object_from(tok, at, 0)
+    /// Parses one object. A malformed one reports where a scan resumes (ADR 0040).
+    pub(crate) fn parse_object(&mut self) -> Result<Object, ParseError> {
+        let (tok, at, start) = self.next_in_container("unexpected end of file")?;
+        self.object_from(tok, at, start, 0)
+    }
+
+    /// Rule 5 of ADR 0040: the input ended inside a value.
+    fn ended(&self, what: &'static str, at: usize) -> ParseError {
+        fail(what, at, Resume::end_of_input(self.lexer.data.len()))
+    }
+
+    /// Rule 2 of ADR 0040: the grammar rejected the token just lexed, which isn't a keyword;
+    /// the lexer stands right after it.
+    fn rejected(&self, what: &'static str, at: usize) -> ParseError {
+        fail(what, at, Resume::after_token(self.lexer.pos()))
     }
 
     fn count(&mut self) -> Result<(), SyntaxError> {
@@ -743,21 +905,28 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.lexer.budget.charge_object()
     }
 
-    fn next_in_container(&mut self, what: &'static str) -> Result<(Token<'a>, usize), SyntaxError> {
+    /// The next token, the offset before the white space that precedes it (`Malformed`'s
+    /// offset) and its first byte. No token: `what`, at the end of the input.
+    fn next_in_container(
+        &mut self,
+        what: &'static str,
+    ) -> Result<(Token<'a>, usize, usize), ParseError> {
         let at = self.lexer.pos();
-        let tok = self
+        let (tok, start) = self
             .lexer
-            .next_token()?
-            .ok_or_else(|| malformed(what, at))?;
-        Ok((tok, at))
+            .next_located()?
+            .ok_or_else(|| self.ended(what, at))?;
+        Ok((tok, at, start))
     }
 
+    /// The object that starts with `tok`, lexed at `start` (after the white space from `at`).
     fn object_from(
         &mut self,
         tok: Token<'a>,
         at: usize,
+        start: usize,
         depth: usize,
-    ) -> Result<Object, SyntaxError> {
+    ) -> Result<Object, ParseError> {
         self.count()?;
         Ok(match tok {
             Token::Integer(i) => self.maybe_reference(i, at)?,
@@ -768,11 +937,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let depth = self.deeper(depth)?;
                 let mut items = Vec::new();
                 loop {
-                    let (tok, at) = self.next_in_container("unterminated array")?;
+                    let (tok, at, start) = self.next_in_container("unterminated array")?;
                     if tok == Token::ArrayEnd {
                         break;
                     }
-                    let item = self.object_from(tok, at, depth)?;
+                    let item = self.object_from(tok, at, start, depth)?;
                     mem::push(&mut items, item)?;
                 }
                 Object::Array(items)
@@ -781,17 +950,24 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let depth = self.deeper(depth)?;
                 let mut entries = Vec::new();
                 loop {
-                    let (tok, at) = self.next_in_container("unterminated dictionary")?;
+                    let (tok, at, start) = self.next_in_container("unterminated dictionary")?;
                     let key = match tok {
                         Token::DictEnd => break,
                         Token::Name(k) => k,
-                        _ => return Err(malformed("dictionary key is not a name", at)),
+                        Token::Keyword(_) => {
+                            return Err(fail(
+                                "dictionary key is not a name",
+                                at,
+                                Resume::keyword(start),
+                            ));
+                        }
+                        _ => return Err(self.rejected("dictionary key is not a name", at)),
                     };
-                    let (tok, at) = self.next_in_container("unterminated dictionary")?;
+                    let (tok, at, start) = self.next_in_container("unterminated dictionary")?;
                     if tok == Token::DictEnd {
-                        return Err(malformed("dictionary key without value", at));
+                        return Err(self.rejected("dictionary key without value", at));
                     }
-                    let value = self.object_from(tok, at, depth)?;
+                    let value = self.object_from(tok, at, start, depth)?;
                     mem::push(&mut entries, (key, value))?;
                 }
                 Object::Dict(Dict(entries))
@@ -799,9 +975,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             Token::Keyword(b"true") => Object::Bool(true),
             Token::Keyword(b"false") => Object::Bool(false),
             Token::Keyword(b"null") => Object::Null,
-            Token::Keyword(_) => return Err(malformed("unexpected keyword", at)),
+            Token::Keyword(_) => {
+                return Err(fail("unexpected keyword", at, Resume::keyword(start)));
+            }
             Token::ArrayEnd | Token::DictEnd => {
-                return Err(malformed("unexpected container end", at));
+                return Err(self.rejected("unexpected container end", at));
             }
         })
     }
@@ -815,13 +993,18 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     /// ISO 32000-2 §7.3.10: `num gen R`.
-    fn maybe_reference(&mut self, num: i64, at: usize) -> Result<Object, SyntaxError> {
+    /// A reference whose parts don't fit is rule 4 of ADR 0040: the lexer stands after its `R`.
+    fn maybe_reference(&mut self, num: i64, at: usize) -> Result<Object, ParseError> {
         let Some(generation) = self.lexer.reference_tail()? else {
             return Ok(Object::Integer(num));
         };
         match (u32::try_from(num), u16::try_from(generation)) {
             (Ok(num), Ok(generation)) => Ok(Object::Ref(ObjRef { num, generation })),
-            _ => Err(malformed("invalid object reference", at)),
+            _ => Err(fail(
+                "invalid object reference",
+                at,
+                Resume::after_reference(self.lexer.pos()),
+            )),
         }
     }
 }
@@ -829,11 +1012,14 @@ impl<'a, 'b> Parser<'a, 'b> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::malformed;
 
     fn parse(src: &[u8]) -> Result<Object, SyntaxError> {
         let limits = Limits::default();
         let budget = LexBudget::new(src.len(), &limits);
-        Parser::new(src, 0, &limits, &budget).parse_object()
+        Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from)
     }
 
     #[test]
@@ -994,7 +1180,9 @@ mod tests {
             ..Limits::default()
         };
         let budget = LexBudget::new(7, &limits);
-        let r = Parser::new(b"[1 2 3]", 0, &limits, &budget).parse_object();
+        let r = Parser::new(b"[1 2 3]", 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(r, Err(SyntaxError::LimitExceeded("objects in one parse")));
     }
 
@@ -1008,9 +1196,12 @@ mod tests {
         assert!(
             Parser::new(b"[1 2]", 0, &limits, &budget)
                 .parse_object()
+                .map_err(SyntaxError::from)
                 .is_ok()
         );
-        let r = Parser::new(b"[1 2]", 0, &limits, &budget).parse_object();
+        let r = Parser::new(b"[1 2]", 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(r, Err(SyntaxError::LimitExceeded("objects per document")));
     }
 
@@ -1022,16 +1213,22 @@ mod tests {
         };
         let src = b"[(abcd) <61626364> (e)]";
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(src, 0, &limits, &budget).parse_object();
+        let r = Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(
             r,
             Err(SyntaxError::LimitExceeded("string bytes in one object"))
         );
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(b"[(abcd) <61626364>]", 0, &limits, &budget).parse_object();
+        let r = Parser::new(b"[(abcd) <61626364>]", 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert!(r.is_ok());
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(b"[/abcdef (abc)]", 0, &limits, &budget).parse_object();
+        let r = Parser::new(b"[/abcdef (abc)]", 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(
             r,
             Err(SyntaxError::LimitExceeded("string bytes in one object"))
@@ -1044,7 +1241,9 @@ mod tests {
             ..Limits::default()
         };
         let budget = LexBudget::new(src.len(), &limits);
-        Parser::new(src, 0, &limits, &budget).parse_object()
+        Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from)
     }
 
     const STRING_LIMIT: Result<Object, SyntaxError> =
@@ -1107,7 +1306,9 @@ mod tests {
                 ..Limits::default()
             };
             let budget = LexBudget::new(src.len(), &limits);
-            let r = Parser::new(&src, 0, &limits, &budget).parse_object();
+            let r = Parser::new(&src, 0, &limits, &budget)
+                .parse_object()
+                .map_err(SyntaxError::from);
             assert_eq!(r, STRING_LIMIT, "{:?}", src.get(..6));
             let used = budget.used.get();
             assert!(used <= 16, "{:?}: lexed {used} bytes", src.get(..6));
@@ -1157,7 +1358,9 @@ mod tests {
             let long = char::from(lead);
             let limits = Limits::default();
             let budget = LexBudget::new(src.len(), &limits);
-            let r = Parser::new(&src, 0, &limits, &budget).parse_object();
+            let r = Parser::new(&src, 0, &limits, &budget)
+                .parse_object()
+                .map_err(SyntaxError::from);
             assert_eq!(r.is_ok(), lead != b'x', "{long:?}: {r:?}");
             let used = budget.used.get();
             // One pass over the input, plus the second `1`'s look-ahead into the long token (it
@@ -1199,7 +1402,9 @@ mod tests {
         for (src, want) in cases {
             let limits = Limits::default();
             let budget = LexBudget::new(src.len(), &limits);
-            let r = Parser::new(&src, 0, &limits, &budget).parse_object();
+            let r = Parser::new(&src, 0, &limits, &budget)
+                .parse_object()
+                .map_err(SyntaxError::from);
             assert_eq!(r, Ok(want));
             let used = budget.used.get();
             // Only the 1-byte tokens between the runs are re-read.
@@ -1266,7 +1471,9 @@ mod tests {
         src.extend(vec![b'x'; 1000]);
         src.push(b')');
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(&src, 0, &limits, &budget).parse_object();
+        let r = Parser::new(&src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(
             r,
             Err(SyntaxError::LimitExceeded("bytes lexed per document"))
@@ -1284,7 +1491,9 @@ mod tests {
         // `1 (abcd)`: the look-ahead after `1` must not count the string twice.
         let src = b"[1 (abcd)]";
         let budget = LexBudget::new(src.len(), &limits);
-        let r = Parser::new(src, 0, &limits, &budget).parse_object();
+        let r = Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(
             r,
             Ok(Object::Array(vec![

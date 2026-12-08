@@ -132,7 +132,7 @@ fn read_pairs(
         let mut integer = || match p.lexer.next_token() {
             Ok(Some(Token::Integer(v))) => u64::try_from(v).map_err(|_| bad()),
             Ok(_) => Err(bad()),
-            Err(e) => Err(e),
+            Err(e) => Err(e.into()),
         };
         let num = u32::try_from(integer()?).map_err(|_| bad())?;
         let offset = usize::try_from(integer()?).map_err(|_| bad())?;
@@ -169,6 +169,7 @@ pub(crate) fn parse(
     let mut p = Parser::new(bytes, slot.start, limits, budget);
     let value = p
         .parse_object()
+        .map_err(SyntaxError::from)
         .and_then(|value| match p.lexer.next_token()? {
             None => Ok(value),
             Some(_) => Err(malformed(
