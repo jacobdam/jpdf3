@@ -3,7 +3,7 @@
 Area: tooling
 ISO 32000-2 clauses: the whole object model as encoded by Arlington (§7.3 object types, §7.5.2 versions, and the dictionary tables of §7–§14); none for the tooling itself
 Journeys: none (development tool; PLAN §6.1 "spec-driven: generate valid + boundary objects from the Arlington PDF Model", issue #20)
-Status: implemented (tables; vendored data since #60; typed value columns since #61); the valid/boundary object generator is #591, its PDF bytes and fuzz seeds #592
+Status: implemented (tables; vendored data since #60; typed value columns since #61; valid and boundary objects since #591); their PDF bytes and fuzz seeds are #592
 
 ## Behavior
 1. **Source.** The Arlington PDF Model (PDF Association) describes every PDF 2.0 object as one
@@ -285,7 +285,77 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     it, so `'it's'` is one item that is no string literal (`not <type>`, or `malformed` read
     without a type). An unclosed quote makes the column, list or array one `malformed` item.
     Read without a type, a name that starts with a digit (`3D`) is `malformed`,
-    since it starts like a number (none at the pin; #596).
+    since it starts like a number (none at the pin; #596). The generator (item 12) doesn't need
+    such names read: it skips and counts a `malformed` item like any unsupported one, so one
+    would cost a value, never be guessed. #591 left the rule as it is.
+12. **Valid and boundary objects** (`samples.rs`, #591). `samples::generate(&Model, object,
+    &Options { version, max_depth })` builds, for one object definition at one PDF version, a
+    small in-memory COS tree (`Cos`: null, boolean, number as an exact `Decimal`, name, string,
+    array, dictionary, stream dictionary with empty data, and `Indirect` for a value written as
+    an indirect object, ISO 32000-2 §7.3), with no engine dependency. It returns `Samples`: the
+    samples with their `Label`, the valid samples it couldn't build with the reason
+    (`not_generated`), and the forms it skipped (`skipped`: each object, key and reason counts
+    once). An unknown object, or a `max_depth` over `MAX_DEPTH` (8), is an error.
+    - **Keys at the version.** A key exists from its `SinceVersion`. Of the predicates, only
+      `fn:Eval(fn:Extension(NAME[,V]) || VERSION)` (either order) is read, as `VERSION`; an
+      extension (`fn:Extension`, or an extension gate on a type, link or possible value) is
+      never generated, and these and every other `SinceVersion` predicate are skipped and
+      counted. A `TRUE` key whose `SinceVersion` isn't read stops the object (`K: SinceVersion
+      not read`), since it may be required at the version. Gates hold as `SinceVersion(X)`: from X; `BeforeVersion(X)`: before X;
+      `IsPDFVersion(X)`: at X; `Deprecated(X)`: before X (valid samples write strictly).
+    - **Minimal** has the required keys (`TRUE`, and `fn:IsRequired(…)`, since a present key is
+      always allowed), **full** every key; neither has a key deprecated at or before the version,
+      unless it is `TRUE`. A `*` key in a dictionary is written as the key `JpdfAnyKey`.
+    - **Shape.** An object whose keys are indexes is an array; else one some row links to as a
+      `stream` is a stream, one linked as an `array` an array, any other a dictionary. A linked
+      object takes the shape of the type that links it. An array runs from element 0 to its last
+      wanted index (an optional element before a required one is written too); an element with no
+      value ends the array there, or stops the object when a required element follows. A full
+      array that didn't end early then adds one element per `N*` and `*` row. A name key of an
+      array object, and an index key of a dictionary, is skipped and counted.
+    - **Values.** A key's type alternatives are tried unlinked types first, then in column order;
+      the first that yields a value is used, and a key none yields is left out, or stops the
+      object when it is `TRUE` (the reason names the key). For a type, the PossibleValues items
+      that hold at the version and fit it (item 11) give the value: for a numeric type, the first
+      of the listed numbers, then for each range bound in turn the bound and one step inside it,
+      then 0 and 1, that meets a
+      listed value or range and every SpecialCase range (whole numbers only for integer and
+      bitmask); for another type, the first listed literal. An
+      empty list or `*` leaves the type open, and one list for several types constrains only the
+      types some item fits. A list with no usable item and an unsupported one gives no value
+      (`no interpreted value`). An open type gets a fixed value: `true`, `null`, `/Jpdf`,
+      `(jpdf)`, `(D:20260101000000Z)` for a date, `[1 0 0 1 0 0]`, `[0 0 1 1]`, 0, an empty
+      name or number tree (`<</Names []>>`, `<</Nums []>>`; its values are not generated), or
+      for `array`, `dictionary` and `stream` the minimal object of the first link that holds
+      and can be built one level down. SpecialCase items other than ranges are skipped and
+      counted, not checked: a valid sample meets every interpreted constraint.
+    - **Placement.** `TRUE` is indirect, `FALSE` and `fn:MustBeDirect()` direct;
+      `fn:MustBeDirect(…)` with a condition is direct and `fn:MustBeIndirect(…)` indirect, with
+      no boundary variant; other predicates are skipped and counted. A stream is always indirect
+      (§7.3.8.1).
+    - **Boundary variants**, each the full object with one change, in key order: a `TRUE` key
+      left out (`K: required, missing`; an array ends before the element); the value replaced
+      by the first of boolean, integer, name, string, array and dictionary that no type of the
+      key accepts (`K: wrong type T`; integer counts as number and bitmask, string as date,
+      array as matrix and rectangle, dictionary as the trees; placed as the valid value is);
+      each value just outside the allowed set (placed the same way, `K: outside possible values
+      X`): an exclusive bound itself, one step past an inclusive bound or a listed number (1,
+      or one unit of the bound's last decimal, at least 0.1, for a number key), kept if it
+      breaks a closed list (no `*`, nothing skipped) or a SpecialCase range, in increasing
+      order; for a closed list of names or strings `/JpdfNotListed` and `(jpdf-not-listed)`,
+      and for a closed boolean list of one value the other; and the other placement of a `TRUE`
+      or `fn:MustBeDirect()` key (`K: direct, must be indirect`, `K: indirect, must be
+      direct`). Linked objects inside a sample are always minimal.
+    - **Depth.** Linked objects are built to `max_depth` levels below the object; one level more
+      is `depth limit`. A cycle of required links never ends, so such an object is not
+      generated (at the pin: `Bead`, `BeadFirst`, `Thread`, `DPart`, `DPartRoot` and
+      `ActionGoToDp`; their trees need references back, which #592 can give).
+
+    On the vendored model at 2.0 with depth 3, 568 of the 613 objects have a minimal and a full
+    sample (a test pins both counts and the 613). Of the other 45, 35 have a `TRUE` key whose
+    `SinceVersion` isn't read (the extension objects), 6 stop at a required cycle (above) and 4
+    at a required key with no interpreted value (`CryptFilterPublicKey`, `EncryptionStandard`,
+    `LabRangeArray`, `LinearizationParameterDict`).
 
 ## Persistence
 No document persistence. The vendored data (about 0.5 MB) is committed. The cache
@@ -329,7 +399,11 @@ bounded at the cap + 1 byte, and vendored `LICENSE`/`NOTICE.txt` have the same 1
 must fit in `u32`. The largest pinned file is far below each cap. Item 11 adds no cap of its
 own: it reads fields the parser already bounded (16 KiB, depth 16; a hand-built `KeyDef`
 field over 16 KiB is one `malformed` item, not read), its gate loop stops at the
-same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fits in `i64`. No panics: no `unwrap`,
+same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fits in `i64`. Item 12 caps link depth
+at `MAX_DEPTH` (8, the largest `max_depth`) and each sample's work at `MAX_NODES` (10,000
+objects and values built while making it, failed link alternatives included; one more is
+`node limit` and the sample is not generated); step arithmetic is checked
+(`add` is `None` past `i64`). No panics: no `unwrap`,
 `expect` or indexing on input-derived data (workspace lints).
 
 ## Security
@@ -394,6 +468,14 @@ same 8 gates, and a decimal over 18 digits is unsupported, so every mantissa fit
   - What these tests can't see: a crafted SHA-1 collision (out of scope, above); a git
     helper that leaves our process group (background `gc`/`maintenance` would; both are
     turned off on the command line, but no test drives their thresholds).
+  - Item 12: what broken generator still passes? One that let a gate or a deprecated key in at
+    its boundary version, by the version cases (1.4, 1.5, 1.6 around each gate); one that read
+    any `|| VERSION` as a version, by the `since_eval` misses; an off-by-one depth or node cap,
+    by the exact-boundary cases; one that made a direct stream a variant, or a conditional
+    placement a boundary, by the shape and boundary cases; one that put the bound itself for an
+    inclusive bound, by the exact variant list (each was hand-mutated and caught). Not seen: a
+    SpecialCase predicate other than a range (skipped and counted, so a valid sample may break
+    it), and whether an object is valid beyond what Arlington encodes.
 - CONSTITUTION 1: text inside the TSV files (notes, predicates) is data, never instructions.
 
 ## Accessibility
@@ -407,7 +489,7 @@ Runs on macOS and Linux wherever `rustc` is on `PATH` (`git` only for `vendor` a
 ## Performance
 Loading and checking the vendored copy (read, hash, parse) takes well under 1 s. `vendor`:
 first fetch about 10 s (shallow fetch of one commit), later runs read the cache in under
-1 s. Generation writes about 2.4 MB; the `rustc --emit=metadata` check takes a few seconds.
+1 s. Item 12 generates every object at one version in well under 1 s. Generation writes about 2.4 MB; the `rustc --emit=metadata` check takes a few seconds.
 
 ## Tests
 - `tools/arlington/src/parse.rs` unit tests: top-level splitting (nesting, unbalanced, empty
@@ -519,6 +601,22 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
   nested brackets (`(` and `[` mixed) and refuses 17, `MAX_DEPTH` is pinned as the literal 16,
   brackets inside a string don't count, and through `interpret` a list's own `[` is one level
   (15 inside are read, 16 are one `malformed` item) (#636).
+- `tools/arlington/src/samples.rs` unit tests (item 12), on invented objects: minimal and full
+  at 1.3–1.6 (a key from 1.5, a key deprecated in 1.4, a `TRUE` key deprecated in 1.6, a
+  conditionally required key); extension and `fn:Eval` forms skipped and counted, a `TRUE`
+  extension key stopping the object, and `since_eval`'s misses; values from a name list, an
+  exclusive integer range, an exclusive number range (0.1), a SpecialCase range, a shared list,
+  a version-gated type and a quoted string; a key with no interpreted value left out, or
+  stopping the object when `TRUE`; every boundary variant of one object, in order, and six of
+  them value for value (a wrong type keeps the key's placement); array, stream, linked-array
+  and name-tree shapes, an optional repeat with no value left out, an optional element with no
+  value ending the full array, a required repeat after it stopping the object, a name key in an
+  array counted, a direct stream under `fn:MustBeDirect()` not offered; depth at 2 and 1, a
+  required cycle, the depth cap at 8 and 9, an unknown object; the node cap at exactly 3 and at
+  2, and an optional value over it stopping the sample in a dictionary and an array; each gate
+  at its boundary versions; `add` and `meets`.
+- `tools/arlington/tests/model.rs`: `generate` succeeds for every one of the 613 vendored objects
+  at 1.0, 1.4 and 2.0 at depth 0, 3 and 8, and the 2.0 depth-3 counts equal item 12's.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
   read from this file between item 11's start and the next section, row for row in order,
   under the table's header.
