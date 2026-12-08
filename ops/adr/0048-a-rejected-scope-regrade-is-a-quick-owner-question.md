@@ -119,7 +119,10 @@ finding is built.
    (`gh pr ready N`), then runs ops/tick/review.md steps 5 and 6 as they would have run after
    that round's triage with the answer as the ruling (step 5's own test before the cap; after
    round 4, round 2 in the light lane, step 6's post-cap diff and final check). A session that
-   dies midway leaves a ready PR with `ai-review` failure, which rule c picks. After the final
+   dies midway leaves the step it reached: before `owner-todo` comes off, the PR is parked
+   as it was before the answer, and the label comes off as ops/TICK.md §0 says once the owner's
+   part is done (the answer it waited for), as for any parked PR; after that, rule c picks the
+   PR, a draft or a ready PR with `ai-review` failure and no skip label. After the final
    check (round 5; round 3 in the light lane), an out-of-scope answer leaves the check clean
    when it reported nothing else, and an in-scope answer is the owner comment ADR 0010 needs
    for one more check: the fix gets one final check, headed
@@ -199,17 +202,35 @@ Each task carries `Designed in: #1149` and `Depends on: #1149` (ops/tick/design-
 step 5); they don't depend on each other.
 
 ## What reviewers check against
-P33 in ops/PRINCIPLES.md (added by this ADR):
+P33 in ops/PRINCIPLES.md (added by this ADR), quoted as it stands there:
 
 > **P33. A rejected scope regrade is a quick owner question, asked once, before the finding is
-> built.** Invariant: a regrade or dispute of a blocker or major rests on scope only when its
-> triage line has the scope form with a verbatim quote from an ADR, principles entry, spec,
-> docs/PRODUCT.md or PLAN.md on origin/main (or an earlier owner scope answer); a reviewer's
-> rejection of such a line becomes one `Scope question` comment per round (PR drafted,
-> `ai-review` failure, `owner-todo` on its issue), at most two per issue, never a CONSTITUTION
-> finding; the owner's answer is final and counts as the reviewer's acceptance (out of scope)
-> or final rejection (in scope); K and the cap don't move while the PR waits, and the design
-> step is not spent.
+> built.** **Invariant:** a regrade or dispute of a blocker or major rests on scope only when
+> its triage line, as posted, has the scope form (`regraded <grade> (scope: <path> <clause>):
+> "<quote>":` or `disputed (scope: <path> <clause>): "<quote>":`) with a quote verbatim in an
+> ADR, a principles entry, a file under `specs/`, docs/PRODUCT.md or PLAN.md, both on
+> origin/main and at the last main commit before the issue's first PR was opened; never for a
+> finding that it, or a reviewer's line about it, ties to a CONSTITUTION rule by number. A
+> reviewer's rejection of such a line (a missing line or a split between two reviewers included)
+> becomes a `scope question:` triage line and one `Scope question` comment per round on the PR,
+> after which the PR is a draft with `ai-review` failure and its issue carries `owner-todo`,
+> unless the author accepts the rejection and fixes the finding. At most one open question per
+> PR and two per issue; past that, a rejection is final. The owner's answer is final: out of
+> scope counts as an accepted regrade or dispute, in scope as a final rejection, any other
+> answer is carried out as an instruction, and no later ruling covers the finding. K and the cap
+> don't move while the PR waits; once every finding is answered, the session posts the answer's
+> triage, removes `owner-todo`, marks the PR ready, then runs ops/tick/review.md steps 5 and 6
+> as for that ruling, and an in-scope answer after the final check allows one more check of its
+> fix. A scope question doesn't spend the design step. **Decided in:** ADR 0048. **Enforced
+> by:** nothing yet; ADR 0048's task 1 writes the rules into ops/tick/review.md and the files
+> that cite them, and task 2 makes `cargo xtask metrics` count the questions per issue for the
+> retro (ADR 0010 Success check). The parking reuses the scheduler's skip of a PR whose issue
+> carries `owner-todo`. The rest is reviewer vigilance. **Reviewers check:** a change to the
+> review rules keeps the scope form fixed at triage time (a regrade can't become a question
+> after its rejection), the quote checked at both commits (never a PR's head), the CONSTITUTION
+> exclusion read from the reviewers' text, the unparking order, both bounds, and K unchanged
+> while the PR waits; a reviewer ruling on a scope-form line checks that the quote is in the
+> cited file and bears on the finding's case.
 
 Paths: `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/tick/record.md`,
 `ops/TICK.md`, `AUTOMATION.md`, `specs/tooling/next-session.md`, `xtask/src/metrics.rs`,
@@ -239,5 +260,6 @@ Paths: `ops/tick/review.md`, `ops/tick/design-technical.md`, `ops/tick/record.md
   built, so nothing is wasted); a scope reading that both reviewers accept but the owner would
   not (the owner reads the triage, as before); and scope questions that arise in a design
   session's final check (ADR 0011 §5 output 4 already asks the owner). An owner answer settles
-  one finding; it doesn't amend the ADR it reads, so a later PR that needs the same reading
-  cites the answer (clause 1) or a design PR writes it into the ADR.
+  one finding; it doesn't amend the ADR it reads and is no source for a later scope form
+  (clause 1), so a later issue that needs the same reading needs a design PR that writes it
+  into the ADR first.
