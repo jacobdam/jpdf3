@@ -77,8 +77,9 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
    (cache checks included), then runs `git fsck --full --strict --no-dangling` (git objects are
    content-addressed, so the full commit id pins the tree), lists
    `git ls-tree -r -l -z <commit>`, applies item 3, adds the archive sample's rows (item 10,
-   after the git sources in the dedupe order), and writes the manifest to `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32,
-   default 8) bounds the archive requests at once.
+   after the git sources in the dedupe order), and writes the manifest to
+   `<repo>/tools/corpus/manifests/regress.tsv`. `--jobs J` (1–32, default 8) bounds the archive
+   requests at once.
    - **Outputs** (ADR 0044 clause 3; `Outputs::check` in `main.rs`, the only way to the
      paths it writes): before any request, each of `tools/corpus/manifests/regress.tsv` and
      the pins file is walked from the root one component at a time with `symlink_metadata`
