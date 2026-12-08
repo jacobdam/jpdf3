@@ -124,9 +124,9 @@ fn pdf_options(version: Option<&str>, depth: Option<&str>) -> Result<Options, St
     };
     let max_depth = match depth {
         None => 3,
-        Some(d) => d
-            .parse::<usize>()
-            .ok()
+        Some(d) => Some(d)
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|d| d.parse::<usize>().ok())
             .filter(|n| *n <= MAX_DEPTH)
             .ok_or_else(|| format!("--depth {d:?} is not a whole number 0 to {MAX_DEPTH}"))?,
     };
@@ -355,6 +355,8 @@ mod tests {
             &["check", "--bogus", "1"],
             &["pdfs", "--out", "d", "--depth", "-1"],
             &["pdfs", "--out", "d", "--depth", "x"],
+            &["pdfs", "--out", "d", "--depth", "+3"],
+            &["pdfs", "--out", "d", "--depth", ""],
             &["pdfs", "--out", "d", "--depth", "1", "--depth", "1"],
             &["pdfs", "--out", "d", "--version", "2.0", "--version", "2.0"],
             &["pdfs", "--out", "d", "--version"],

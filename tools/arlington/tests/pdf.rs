@@ -232,8 +232,30 @@ fn seeds_are_chunk_inputs_of_minimal_and_full_samples() {
     let seeds = pdf::seeds(&model, &opts);
     eprintln!("{} seeds", seeds.len());
     assert_eq!(seeds.len(), 670, "item 13's count");
+    let (written, _) = pdf::write_all(&model, &opts);
+    let layouts: std::collections::BTreeMap<String, &Layout> = written
+        .iter()
+        .filter_map(|w| {
+            let label = match w.label {
+                Label::Minimal => "minimal",
+                Label::Full => "full",
+                _ => return None,
+            };
+            Some((format!("arlington-{}-{label}.bin", w.object), &w.layout))
+        })
+        .collect();
     let mut names = std::collections::BTreeSet::new();
     for (name, bytes) in &seeds {
+        // Exactly its sample's objects, in order, with no trailer extras.
+        let layout = layouts
+            .get(name)
+            .unwrap_or_else(|| panic!("{name}: no sample"));
+        let bodies: Vec<&[u8]> = layout.objects.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            jpdf_testgen::from_fuzz_chunks(bytes),
+            jpdf_testgen::classic_pdf(&bodies, b""),
+            "{name}"
+        );
         assert!(names.insert(name.clone()), "{name} twice");
         assert!(
             name.starts_with("arlington-")
@@ -274,8 +296,8 @@ fn tiny_dir(name: &str) -> std::path::PathBuf {
 }
 
 #[cfg(test)]
-fn fixtures() -> Model {
-    load(&Source::Dir(tiny_dir("model"))).expect("fixtures load")
+fn fixtures(tag: &str) -> Model {
+    load(&Source::Dir(tiny_dir(tag))).expect("fixtures load")
 }
 
 #[cfg(test)]
@@ -294,7 +316,7 @@ const OPTS: Options = Options {
 
 #[test]
 fn write_dir_writes_every_file_and_the_index() {
-    let model = fixtures();
+    let model = fixtures("write-model");
     let out = scratch("write").join("sub/pdfs");
     let n = pdf::write_dir(&model, &OPTS, &out).expect("writes");
     let (written, _) = pdf::write_all(&model, &OPTS);
@@ -332,7 +354,7 @@ fn write_dir_writes_every_file_and_the_index() {
 
 #[test]
 fn write_dir_writes_nothing_for_a_sample_it_cannot_write() {
-    let mut model = fixtures();
+    let mut model = fixtures("nul-model");
     let root = model.objects.get_mut("Doc").expect("Doc");
     let key = root.keys.first_mut().expect("a key");
     key.key = jpdf_arlington::model::KeyName::Name("Ty\0pe".into());
@@ -345,7 +367,7 @@ fn write_dir_writes_nothing_for_a_sample_it_cannot_write() {
     assert!(e.contains("holds a NUL byte"), "{e}");
     assert!(!out.exists());
 
-    let mut model = fixtures();
+    let mut model = fixtures("name-model");
     let mut leaf = model.objects.remove("Doc").expect("Doc");
     leaf.name = "../Doc".into();
     model.objects.insert(leaf.name.clone(), leaf);
@@ -385,7 +407,7 @@ fn cli_pdfs() {
         version: Version { major: 1, minor: 7 },
         max_depth: 1,
     };
-    let (written, _) = pdf::write_all(&fixtures(), &opts);
+    let (written, _) = pdf::write_all(&fixtures("cli-check-model"), &opts);
     let msg = String::from_utf8_lossy(&ok.stderr);
     assert!(
         msg.contains(&format!(

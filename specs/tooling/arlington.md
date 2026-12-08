@@ -349,8 +349,9 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - **Depth.** Linked objects are built to `max_depth` levels below the object; one level more
       is `depth limit`. A cycle of required links never ends, so such an object is not
       generated (at the pin: `Bead`, `BeadFirst`, `Thread`, `DPart`, `DPartRoot` and
-      `ActionGoToDp`; their trees need references back, which item 13's writer could give;
-      no issue tracks it yet).
+      `ActionGoToDp`; their trees need references back to an object already written, which
+      neither `Cos` nor item 13's writer can express: that needs a shared-object form that
+      the writer numbers once).
 
     On the vendored model at 2.0 with depth 3, 568 of the 613 objects have a minimal and a full
     sample (a test pins both counts and the 613). Of the other 45, 35 have a `TRUE` key whose
@@ -385,7 +386,7 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       depth 3 that is 6811 files for the 568 objects, every one written, at most 21 objects in
       one file (a test pins the three counts and that none fails).
     - **`jpdf-arlington pdfs --out DIR [--version V] [--depth N] [--vendored DIR | --tsv DIR |
-      --cache DIR]`** (default 2.0 and 3; `--depth` 0 to `MAX_DEPTH`): `pdf::write_dir` refuses
+      --cache DIR]`** (default 2.0 and 3; `--depth` ASCII digits only, 0 to `MAX_DEPTH`): `pdf::write_dir` refuses
       an existing `DIR` (anything at the path, a symlink included), and a model object whose
       name is not `[A-Za-z0-9_]+` (only a hand-built model has one) or a sample it can't write,
       before creating anything; then creates `DIR` (missing parents too) and writes
@@ -683,8 +684,8 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   under the table's header.
 - `src/main.rs` unit test: argument parsing into the typed command (`check`, `generate`,
   `pdfs` and `vendor` each carry only their own fields; including `--vendored`, `vendor
-  --cache`, `pdfs`'s defaults, `--depth` 0 and 8, and refused combinations: `--depth` 9, -1
-  or not a number, `--version 2.1`, either given twice or to another command).
+  --cache`, `pdfs`'s defaults, `--depth` 0 and 8, and refused combinations: `--depth` 9, -1,
+  `+3`, empty or not a number, `--version 2.1`, either given twice or to another command).
 - `tools/arlington/src/pdf.rs` unit tests (item 13): numbers (integers, reals, negative
   reals below 1, trailing zeros, a scale of 25 and `i64::MIN`); names (each delimiter, `#`,
   space, tab, DEL, UTF-8 bytes, the empty name) and NUL refused in a name and in a key;
@@ -693,7 +694,9 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   first; a top-level indirect stream; a duplicate key at the top and nested refused, the same
   key in two dictionaries written; nesting at exactly 64 and refused at 65 for arrays,
   dictionaries and indirect values (one more for a top-level indirect); both layouts and the
-  `%PDF-2.0` header.
+  `%PDF-2.0` header; the seed caps on hand-built layouts (64 objects kept, 65 left out; a
+  4096-byte seed kept, 4097 left out), variants left out and an equal seed kept once; an
+  index label's tab, LF and DEL written as spaces.
 - `tools/arlington/tests/pdf.rs` (item 13): every sample of the vendored model at 2.0 with
   depth 3 (6811 files, 568 objects with a minimal and a full sample, at most 21 objects in a
   file, none failing) is written as a file whose xref table, read by hand, has the free head
@@ -702,7 +705,8 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   object, and reads the sample back as the same tree (references followed, reals within
   1e-9, an empty stream with `/Length 0`); the catalog sample is object 1. The 670 seeds are
   distinct, named for their object and label, at most 4096 bytes, deterministic, and each
-  wrapped by `from_fuzz_chunks` parses with a `/Root` that resolves. On an invented model
+  wrapped by `from_fuzz_chunks` is byte for byte its sample's layout written by
+  `classic_pdf` with no trailer extras, and parses with a `/Root` that resolves. On an invented model
   written by the test, `write_dir` writes each file as `pdf::file` does and the index row for
   row, and refuses an existing directory without touching it, a sample with a NUL key and an
   object name `../Doc` without creating anything; the CLI writes `--version 1.7 --depth 1`,

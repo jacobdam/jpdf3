@@ -188,18 +188,25 @@ pub fn write_dir(model: &Model, opts: &Options, out: &Path) -> Result<usize, Err
         let name = format!("{}-{}.pdf", w.object, w.index);
         let path = out.join(&name);
         std::fs::write(&path, file(&w.layout, opts.version)).map_err(io(&path))?;
-        // A label's control characters become spaces, so each row stays one line of 3 fields.
-        let label: String = w
-            .label
-            .to_string()
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        index.push_str(&format!("{name}\t{}\t{label}\n", w.object));
+        index.push_str(&format!(
+            "{name}\t{}\t{}\n",
+            w.object,
+            index_label(&w.label)
+        ));
     }
     let path = out.join("index.tsv");
     std::fs::write(&path, index).map_err(io(&path))?;
     Ok(written.len())
+}
+
+/// A label as `index.tsv` writes it: its control characters become spaces, so each row stays
+/// one line of 3 fields.
+fn index_label(label: &Label) -> String {
+    label
+        .to_string()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// Fuzz seeds for the `engine_objects` chunk format (`jpdf_testgen::to_fuzz_chunks`): the
@@ -207,7 +214,11 @@ pub fn write_dir(model: &Model, opts: &Options, out: &Path) -> Result<usize, Err
 /// leaving out a layout over `jpdf_testgen::MAX_FUZZ_OBJECTS` objects, a seed over
 /// [`MAX_SEED_BYTES`] and a seed equal to an earlier one.
 pub fn seeds(model: &Model, opts: &Options) -> Vec<(String, Vec<u8>)> {
-    let (written, _) = write_all(model, opts);
+    seeds_of(write_all(model, opts).0)
+}
+
+/// [`seeds`] of these written samples, in their order.
+fn seeds_of(written: Vec<Written>) -> Vec<(String, Vec<u8>)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for w in written {
@@ -532,6 +543,55 @@ mod tests {
                 Err(WriteError::TooDeep)
             );
         }
+    }
+
+    fn written(label: Label, objects: Vec<Vec<u8>>) -> Written {
+        Written {
+            object: "X".into(),
+            label,
+            index: 0,
+            layout: Layout { objects, sample: 1 },
+        }
+    }
+
+    #[test]
+    fn seed_caps_at_their_boundaries() {
+        let max = jpdf_testgen::MAX_FUZZ_OBJECTS;
+        // Each body is one byte after its separator: n objects make a 2n-byte seed.
+        let at = written(Label::Minimal, vec![b"1".to_vec(); max]);
+        let past = written(Label::Full, vec![b"2".to_vec(); max + 1]);
+        let got = seeds_of(vec![at, past]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got.first().map(|s| s.0.as_str()),
+            Some("arlington-X-minimal.bin")
+        );
+        // One body of 4095 bytes is a 4096-byte seed; 4096 bytes is one past.
+        let at = written(Label::Minimal, vec![vec![b'a'; MAX_SEED_BYTES - 1]]);
+        let past = written(Label::Full, vec![vec![b'b'; MAX_SEED_BYTES]]);
+        let got = seeds_of(vec![at, past]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got.first().map(|s| s.1.len()), Some(MAX_SEED_BYTES));
+        // Variants are never seeds, and an equal seed is kept once, under the first name.
+        let got = seeds_of(vec![
+            written(Label::MissingRequired("K".into()), vec![b"3".to_vec()]),
+            written(Label::Minimal, vec![b"4".to_vec()]),
+            written(Label::Full, vec![b"4".to_vec()]),
+        ]);
+        assert_eq!(
+            got,
+            [("arlington-X-minimal.bin".to_owned(), b"\xFF4".to_vec())]
+        );
+    }
+
+    #[test]
+    fn index_labels_have_no_control_characters() {
+        let label = Label::OutsideValues {
+            key: "K".into(),
+            value: "a\tb\nc\u{7f}".into(),
+        };
+        assert_eq!(index_label(&label), "K: outside possible values a b c ");
+        assert_eq!(index_label(&Label::Full), "full");
     }
 
     #[test]
