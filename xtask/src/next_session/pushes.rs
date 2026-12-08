@@ -116,43 +116,60 @@ fn oid(s: &str) -> bool {
     (40..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Whether every first-parent commit in `before..after` is a record change (a merge: its tree
-/// against git's own merge of its two parents, which is what `--remerge-diff` shows). Any git
-/// error, a conflicted re-merge or a merge of three or more parents is not (the safe side).
-fn push_records_only(before: &str, after: &str, pending_on_main: &BTreeSet<String>) -> bool {
+/// A git runner: the arguments after `git`, stdout on exit 0, an error otherwise.
+type Git<'a> = &'a mut dyn FnMut(&[&str]) -> Result<String, Error>;
+
+/// The live ref of the default branch, which a merge's second parent must be on.
+const MAIN_REF: &str = "refs/remotes/origin/main";
+
+/// Whether every first-parent commit in `before..after` is a record change. A merge counts only
+/// when its second parent is on `main_ref` (ops/tick/review.md excludes only what merging
+/// origin/main brings in; a merge of any other commit could carry unreviewed changes that
+/// `--first-parent` never lists, R1.1), and then by its tree against git's own merge of its two
+/// parents, which is what `--remerge-diff` shows. Any git error, a conflicted re-merge (exit 1)
+/// or a merge of three or more parents is not a record change (the safe side).
+fn push_records_only(
+    git: Git<'_>,
+    main_ref: &str,
+    before: &str,
+    after: &str,
+    pending_on_main: &BTreeSet<String>,
+) -> bool {
     if !oid(before) || !oid(after) {
         return false;
     }
     let range = format!("{before}..{after}");
-    let Ok(revs) = cmd("git", &["rev-list", "--first-parent", "--parents", &range]) else {
+    let Ok(revs) = git(&["rev-list", "--first-parent", "--parents", &range]) else {
         return false;
     };
     revs.lines().filter(|l| !l.is_empty()).all(|l| {
         let ids: Vec<&str> = l.split(' ').collect();
         let (commit, base) = match ids.as_slice() {
             [c, parent] => (*c, (*parent).to_owned()),
-            [c, ours, theirs] => match cmd("git", &["merge-tree", "--write-tree", ours, theirs]) {
-                Ok(out) => match out.lines().next() {
-                    Some(tree) if oid(tree) => (*c, tree.to_owned()),
-                    _ => return false,
-                },
-                Err(_) => return false,
-            },
+            [c, ours, theirs] => {
+                if git(&["merge-base", "--is-ancestor", theirs, main_ref]).is_err() {
+                    return false;
+                }
+                match git(&["merge-tree", "--write-tree", ours, theirs]) {
+                    Ok(out) => match out.lines().next() {
+                        Some(tree) if oid(tree) => (*c, tree.to_owned()),
+                        _ => return false,
+                    },
+                    Err(_) => return false,
+                }
+            }
             _ => return false,
         };
-        cmd(
-            "git",
-            &[
-                "-c",
-                "core.quotePath=true",
-                "diff-tree",
-                "--no-renames",
-                "-r",
-                "--name-status",
-                &base,
-                commit,
-            ],
-        )
+        git(&[
+            "-c",
+            "core.quotePath=true",
+            "diff-tree",
+            "--no-renames",
+            "-r",
+            "--name-status",
+            &base,
+            commit,
+        ])
         .is_ok_and(|listing| record_change(&listing, pending_on_main))
     })
 }
@@ -160,8 +177,11 @@ fn push_records_only(before: &str, after: &str, pending_on_main: &BTreeSet<Strin
 /// The `"pushes"` member of a live `design-ready.json` entry for the open PR on `branch`, or
 /// `""` when its pushes are unknown (no member: step 3 then never counts from the triage). The
 /// branch must be fetched (TICK §1); a missing ref is exit 2, as for `records.txt`.
+/// `github_head` is the PR's `headRefOid` from `prs.json`: when it differs from the fetched
+/// ref, the local view is stale and the pushes are unknown (R1.4).
 pub(super) fn live_member(
     branch: &str,
+    github_head: Option<&str>,
     pending_on_main: &BTreeSet<String>,
 ) -> Result<String, Error> {
     // Agent branches are `t/<issue>-<slug>`; anything else is not looked up (unknown).
@@ -182,12 +202,16 @@ pub(super) fn live_member(
         })?
         .trim()
         .to_owned();
+    if github_head.is_some_and(|h| h != head) {
+        return Ok(String::new());
+    }
     let pages = gh(&format!(
         "api --paginate --slurp repos/jacobdam/jpdf3/activity?ref=refs/heads/{branch}&per_page=100"
     ))?;
     let pushes = parse_activity(&pages).map_err(Error::Broken)?;
+    let mut git = |args: &[&str]| cmd("git", args);
     let kept = chain(&pushes, &head, &mut |b, a| {
-        push_records_only(b, a, pending_on_main)
+        push_records_only(&mut git, MAIN_REF, b, a, pending_on_main)
     });
     Ok(kept.map_or_else(String::new, |k| {
         let items: Vec<String> = k
@@ -208,7 +232,7 @@ pub(super) fn pending_on_main() -> Result<BTreeSet<String>, Error> {
             "ls-tree",
             "--full-tree",
             "--name-only",
-            "refs/remotes/origin/main",
+            MAIN_REF,
             "--",
             PENDING,
         ],
@@ -389,6 +413,165 @@ mod tests {
         ));
         assert!(!records_since(Some(&p(&[(T, false)])), T));
         assert!(records_since(Some(&p(&[(T, true)])), T));
+    }
+
+    /// A scratch repository, and a runner for git in it.
+    fn repo(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("xtask-pushes-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q", "-b", "main"]);
+        run(&dir, &["config", "user.email", "t@example.invalid"]);
+        run(&dir, &["config", "user.name", "t"]);
+        dir
+    }
+
+    fn run(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    }
+
+    /// Write `files` (`path=text`, space-split) and commit them; the new head.
+    fn commit(dir: &std::path::Path, files: &str) -> String {
+        for f in files.split_whitespace() {
+            let (path, body) = f.split_once('=').unwrap();
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "c"]);
+        run(dir, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn push_records_only_in_a_repository() {
+        let dir = repo("records");
+        let mut git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+                .output()
+                .map_err(|e| Error::Unknown(e.to_string()))?;
+            if o.status.success() {
+                Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+            } else {
+                Err(Error::Unknown("git failed".to_owned()))
+            }
+        };
+        let none = BTreeSet::new();
+        let base = commit(&dir, "src/a.rs=1 docs/b.md=1");
+        run(&dir, &["checkout", "-q", "-b", "t/1-x"]);
+        let head = commit(&dir, "src/a.rs=2");
+        // A record commit, then a code commit.
+        let rec = commit(&dir, "ops/journal/2026-12-08/0300-x.md=j");
+        assert!(push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &head,
+            &rec,
+            &none
+        ));
+        let code = commit(&dir, "src/a.rs=3");
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &rec,
+            &code,
+            &none
+        ));
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &head,
+            &code,
+            &none
+        ));
+        // main moves on in another file; a clean merge of it is a record change.
+        run(&dir, &["checkout", "-q", "main"]);
+        let main2 = commit(&dir, "docs/b.md=2");
+        run(&dir, &["checkout", "-q", "t/1-x"]);
+        run(&dir, &["merge", "-q", "--no-edit", "--no-ff", &main2]);
+        let merged = run(&dir, &["rev-parse", "HEAD"]);
+        assert!(push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &code,
+            &merged,
+            &none
+        ));
+        // The same merge, amended to also change code: not a record change.
+        std::fs::write(dir.join("src/a.rs"), "4").unwrap();
+        run(&dir, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+        let evil = run(&dir, &["rev-parse", "HEAD"]);
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &code,
+            &evil,
+            &none
+        ));
+        // R1.1: a clean --no-ff merge of a commit not on main that changes code.
+        run(&dir, &["reset", "-q", "--hard", &merged]);
+        run(&dir, &["checkout", "-q", "-b", "side"]);
+        let side = commit(&dir, "src/a.rs=5");
+        run(&dir, &["checkout", "-q", "t/1-x"]);
+        run(&dir, &["merge", "-q", "--no-edit", "--no-ff", &side]);
+        let smuggled = run(&dir, &["rev-parse", "HEAD"]);
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &merged,
+            &smuggled,
+            &none
+        ));
+        // A conflicted merge of main, resolved: not a record change.
+        run(&dir, &["reset", "-q", "--hard", &merged]);
+        run(&dir, &["checkout", "-q", "main"]);
+        let main3 = commit(&dir, "src/a.rs=6");
+        run(&dir, &["checkout", "-q", "t/1-x"]);
+        let _ = std::process::Command::new("git")
+            .args(["merge", "-q", "--no-edit", &main3])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        std::fs::write(dir.join("src/a.rs"), "7").unwrap();
+        run(&dir, &["commit", "-q", "-a", "--no-edit"]);
+        let resolved = run(&dir, &["rev-parse", "HEAD"]);
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &merged,
+            &resolved,
+            &none
+        ));
+        // Not object ids, or an unknown one: not a record change.
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            "HEAD~1",
+            "HEAD",
+            &none
+        ));
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &base,
+            &"0".repeat(40),
+            &none
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

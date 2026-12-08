@@ -89,7 +89,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
   3. `owner-open.json`: `gh issue list --state open --author jacobdam --limit 1000 --json number,labels,comments`;
   4. `owner-closed.json`: `gh issue list --state closed --author jacobdam --search closed:>=<today − 14 days> --limit 1000 --json number,body,labels,comments` (`labels` since #695, ADR 0020 step 1.4; required, as on `owner-open.json`)
      (today is the UTC day from the system clock, as in `cargo xtask metrics`);
-  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title`;
+  5. `prs.json`: `gh pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,headRefOid,labels,statusCheckRollup,mergeable,title` (`headRefOid` since #631; optional in a fixture);
   6. `issues.json`: `gh issue list --state open --limit 1000 --json number,title,labels`;
   7. `runs.json`: `gh run list --workflow ci.yml --branch main --limit 20 --json databaseId,status,conclusion,event,updatedAt`
      (`updatedAt` since #526, read only for a completed run with event `schedule` or
@@ -151,13 +151,17 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
       not by the pusher, unlike a commit date) and whether every first-parent commit in its
       `before..after` (`git rev-list --first-parent --parents`) is a record change: a commit
       whose `git diff-tree --no-renames -r --name-status` against its parent, or, for a merge of
-      two parents, against `git merge-tree --write-tree` of them (what `--remerge-diff`
-      shows), changes only files under `ops/journal/` and adds or edits (`A`, `M`) `.md` files
+      two parents whose second parent is on `refs/remotes/origin/main` (`git merge-base
+      --is-ancestor`; a merge of any other commit is never a record change, since
+      `--first-parent` doesn't list what it brings in, #631 R1.1), against `git merge-tree
+      --write-tree` of them (what `--remerge-diff` shows), changes only files under `ops/journal/` and adds or edits (`A`, `M`) `.md` files
       directly under `ops/lessons/pending/` other than its `README.md` that are not on
       origin/main (ops/tick/review.md's record commit; C-quoted paths never count). A
       conflicted re-merge, three or more parents or any git error is not a record change. The
       entries must chain: the newest `after` is the fetched `refs/remotes/origin/<branch>`
-      (missing: exit 2, as for `records.txt`), each `before` the next older `after`, the oldest a
+      (missing: exit 2, as for `records.txt`), which must equal the PR's `headRefOid` in
+      `prs.json` when that field is there (live it always is; a stale fetch leaves the pushes
+      unknown, #631 R1.4), each `before` the next older `after`, the oldest a
       `branch_creation` (never a record change) and every other a `push`; otherwise (a gap, a
       force push, a branch name outside `[A-Za-z0-9/._-]`) the member is left out and the PR's
       pushes are unknown.
@@ -1366,8 +1370,11 @@ never 2 (no command ran).
     printed one page, an array of event objects with its `ready_for_review` event and its
     `created_at`, and the scheduler ran live with exit 0 (no open design PR, so no call).
     Its `pushes` member (#631) is unit tested in `xtask/src/next_session/pushes.rs` (the record
-    path rule, the chain from creation to head, the activity pages, the triage comparison); its
-    git and `gh api` command lines are not. On 2026-12-08 a probe of the live member for the
+    path rule, the chain from creation to head, the activity pages, the triage comparison, and,
+    in a scratch repository, the per-push git test: a record commit; a code commit; a clean
+    merge of main; that merge amended with code; a clean `--no-ff` merge of a code commit not on
+    main; a resolved conflicted merge of main; non-ids and an unknown id); its `gh api` command
+    line and the `headRefOid` comparison are not. On 2026-12-08 a probe of the live member for the
     branches of PRs #1069 and #1067 printed seven pushes each, chained to the fetched heads:
     #1069's last push (00:16:30, a journal file) a record change after its 00:16:10 triage, so
     its window keeps the triage's time as before; its 00:15:08 merge of origin/main resolved

@@ -304,7 +304,7 @@ fn design_ready_live(prs: &str) -> Result<String, Error> {
             Some(set) => set,
             None => pending.insert(pushes::pending_on_main()?),
         };
-        let member = pushes::live_member(&p.branch, on_main)?;
+        let member = pushes::live_member(&p.branch, p.head.as_deref(), on_main)?;
         parts.push(format!(
             r#"{{"number":{n},"events":[{}]{member}}}"#,
             events.join(",")
@@ -495,7 +495,7 @@ fn load(root: &Path, from: Option<&Path>) -> Result<Inputs, Error> {
             .ok_or_else(|| Error::Broken("system clock out of range".to_owned()))?,
     );
     let prs = gh(
-        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,labels,statusCheckRollup,mergeable,title",
+        "pr list --author @me --state all --limit 200 --json number,state,isDraft,autoMergeRequest,createdAt,body,headRefName,headRefOid,labels,statusCheckRollup,mergeable,title",
     )?;
     let issues = gh(
         "issue list --state open --limit 1000 --json number,title,labels,body,milestone,createdAt",
@@ -759,6 +759,8 @@ struct Pr {
     /// `title`; a PR without the field (a `--from` fixture written before it) reads as "".
     title: String,
     branch: String,
+    /// `headRefOid`, the head GitHub has now; `None` when the field is absent (#631 R1.4).
+    head: Option<String>,
     labels: Vec<String>,
     failing: bool,
     /// `isDraft`.
@@ -938,6 +940,11 @@ fn parse_prs(text_: &str) -> Result<Vec<Pr>, String> {
                 Some(_) => text(p, "title", what)?.to_owned(),
             },
             branch: text(p, "headRefName", what)?.to_owned(),
+            // #631 R1.4: optional, as `title` (fixtures written before it have none).
+            head: match p.get("headRefOid") {
+                None => None,
+                Some(_) => Some(text(p, "headRefOid", what)?.to_owned()),
+            },
             labels,
             failing: open && (conflict || rollup_bad),
             draft,
