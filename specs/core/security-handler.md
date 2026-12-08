@@ -149,8 +149,8 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      trailers' `/Encrypt` are not looked at, but their sections are still read and checked, as
      for any document (a malformed older `/Prev` fails the open, where `parse` has already
      refused).
-   - *Only the newest trailer's.* When the newest trailer decides nothing (no value and not
-     one `/Root` reference), an older trailer's value is
+   - *Only the newest trailer's.* When the newest trailer decides nothing (no value, and its
+     `/Root`, as `Dict::get` reads it, is not a reference), an older trailer's value is
      `Unsupported("/Encrypt only in an older trailer")` at the newest older trailer with an
      `/Encrypt` value; a null (last) entry there is no entry. For most such `/Root` shapes the
      engines split (qpdf and mutool find no `/Root`, pdfinfo reads the older `/Encrypt`), and a
@@ -188,7 +188,9 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    - *What it resolves* (Enforcement 1): `exempt()` lists the encryption dictionary's reference
      (when indirect) and every reference in the dictionary's value, at any depth of its direct
      arrays and dictionaries (`/CF << /StdCF 5 0 R >>`, `/O [6 0 R]`), in object order, each
-     once. `resolve(r)` returns those objects as parsed, undecrypted; every other reference (a
+     once. It walks every stored entry, so an entry a later repeat of its key overrides (which
+     `Dict::get` doesn't read, P22) still adds its references: the one place the open reads a
+     repeated key otherwise, until #1122. `resolve(r)` returns those objects as parsed, undecrypted; every other reference (a
      reference inside a resolved object that the dictionary doesn't name, another generation
      of an exempt number, a free or missing number) is `LOCKED`, `Unsupported("an encrypted
      document's object before its handler is attached")`, with nothing read (no byte lexed,
@@ -230,7 +232,7 @@ Not applicable.
 ## Errors
 | Error | When | Exit (CLI, #581) |
 |---|---|---|
-| `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the newest trailer decides nothing (no `/Encrypt` value, not one `/Root` reference) and an older trailer has a value (#869) | 3 |
+| `SyntaxError::Unsupported("/Encrypt only in an older trailer")` | item 8: the newest trailer decides nothing (no `/Encrypt` value, its `/Root` not a reference as `Dict::get` reads it) and an older trailer has a value (#869) | 3 |
 | `SyntaxError::Unsupported("encrypted document without a first /ID string")` | item 8: the `/Encrypt` trailer has no first `/ID` string (#948) | 3 |
 | `SyntaxError::Malformed("/Encrypt is not a dictionary")` | item 8: the selected value is not a dictionary, a stream, or a reference to neither | 2 |
 | `SyntaxError::LimitExceeded("retained bytes")` | item 8: the dictionary, `/ID` and exempt set pass `max_retained_bytes_per_document` | 2 |
@@ -299,7 +301,7 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     stopped at the top level fails on `/CF << /StdCF 5 0 R >>` and `/O [6 0 R]`; a selection
     that kept reading older `/Encrypt` values fails on `/Encrypt (x)` and a duplicate key whose
     last entry is a value in an older trailer; a selection from an older trailer, and an older value read when the newest
-    trailer has no `/Encrypt` and its one `/Root` reference (#869), fail
+    trailer has no `/Encrypt` and its `/Root` is a reference (#869), fail
     `encrypt_comes_from_the_newest_trailer`'s chains; an `attach` that kept
     the cache fails on objects 4 and 6 (resolved before, handed over after) and on
     `retained_bytes`; `open` answering any row of the `/Encrypt` engine table otherwise than

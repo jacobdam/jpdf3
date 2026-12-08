@@ -143,7 +143,7 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   chain and `/Prev null /Prev (x)` is `/Prev is not an integer` (exit 2). An update's lone
   `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its one `/Root`
+  `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its `/Root`
   reference, over an older non-null `/Encrypt`, whatever trailers lie between, is an
   unencrypted document (#869, the owner's ruling, option 1; exit 3 before it, unless a lone
   null between decided); without that `/Root`, it is still exit 3. A newest
@@ -418,11 +418,11 @@ Self-check (#77):
   `null_first_duplicate_reads_as_before`), and the engine tables of
   specs/core/repeated-keys.md. The `/Root` reads of the stored trailer
   (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs) see no null, since
-  `fill_from` keeps none. The other callers of `Dict::get` (the catalog's `/Pages`, a page
-  tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answer as before, for a
-  lone null since none of them accepts a null, and for a null-first duplicate since the
-  first entry still wins; `null_first_duplicate_reads_as_before` has one null-first row per
-  caller, and the `/Prev`-offset classification has one in
+  `fill_from` keeps none. Before #976, the other callers of `Dict::get` (the catalog's `/Pages`, a page
+  tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answered as before #558,
+  for a lone null since none of them accepts a null, and for a null-first duplicate since the
+  first entry then won; `null_first_duplicate_reads_as_before` had one null-first row per
+  caller (now `a_duplicate_key_reads_as_its_last_entry`, with both orders), and the `/Prev`-offset classification had one in
   `only_an_xref_stream_object_at_prev_is_unsupported`.
   #861: what an update's `/Encrypt null` lets through is what the three reference engines
   read too: the older revisions' objects as they are written, so an older revision that a

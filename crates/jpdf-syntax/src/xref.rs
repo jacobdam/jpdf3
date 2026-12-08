@@ -2355,8 +2355,9 @@ mod tests {
     }
 
     /// #559 item 15, #861, #869: the newest trailer of the `/Prev` chain decides. A non-null
-    /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a lone `/Encrypt null` there,
-    /// when it has exactly one `/Root` key whose value is a reference, makes the document
+    /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a null (last) `/Encrypt` entry
+    /// there, when its `/Root` is a reference as `Dict::get` reads it (P22: a duplicate key's
+    /// last entry, #976), makes the document
     /// unencrypted, and older trailers' `/Encrypt` are not read; without that `/Root` it decides
     /// nothing and an older value is unsupported (specs/cli/jpdf-cli.md, ADR 0022 point 5). The
     /// entry is checked once its section has parsed and passed the overlap check, so an error
