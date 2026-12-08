@@ -2,6 +2,7 @@
 //! Tests): one test per member of each set the reader distinguishes (`/W`, `/Index`, entry
 //! types, data length, `/Filter`, limits, `/Prev` mixes, `/XRefStm` outcomes).
 
+use crate::xref::chain_only;
 use crate::xref_stream::{FILTERED, MAX_FIELD_WIDTH};
 use crate::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, Tolerances, XrefDocument};
 
@@ -129,8 +130,12 @@ fn parse(data: &[u8]) -> Result<XrefDocument<'_>, SyntaxError> {
     XrefDocument::parse(data, &Limits::default())
 }
 
+/// The chain read's error: since #1032 a `Malformed` one starts the rebuild, whose answer
+/// the rebuild's own tests pin (specs/core/rebuild.md).
 fn parse_err(data: &[u8]) -> SyntaxError {
-    parse(data).map(|_| ()).expect_err("must fail")
+    chain_only(data, &Limits::default(), false)
+        .0
+        .expect_err("must fail")
 }
 
 fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), SyntaxError> {
@@ -741,7 +746,9 @@ fn the_stream_read_is_inside_the_lexing_budget() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            XrefDocument::parse(&data, &l).map(|_| ())
+            // The chain read's own budget checks: since #1032 a `Malformed` answer starts the
+            // rebuild, which charges more.
+            chain_only(&data, &l, false).0
         };
         let spent = SyntaxError::LimitExceeded("bytes lexed per document");
         assert_eq!(with_slack(n - 1), Err(spent), "{body}");

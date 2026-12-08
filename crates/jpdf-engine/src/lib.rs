@@ -104,7 +104,8 @@ impl Document {
     }
 
     /// What the open recovered from (ADR 0021 point 6; specs/core/recovery.md): the rebuild's
-    /// cause (none until #577) and every tolerance the open applied, in each layer.
+    /// cause, when the scan's view replaced the file's cross-reference (specs/core/rebuild.md),
+    /// and every tolerance the open applied, in each layer.
     pub fn recovery(&self) -> Recovery {
         self.recovery
     }

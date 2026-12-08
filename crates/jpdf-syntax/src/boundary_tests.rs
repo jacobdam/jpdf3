@@ -4,6 +4,7 @@
 //! (`Parser`, `XrefDocument`) as the code under test.
 
 use crate::lexer::{LexBudget, Parser, Token};
+use crate::xref::chain_only;
 use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
 
 /// The expected error, built here rather than through the crate's own `malformed` helper, so
@@ -257,7 +258,9 @@ fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            XrefDocument::parse(data, &limits).map(|_| ())
+            // The chain read's own check: since #1032 a `Malformed` answer starts the rebuild,
+            // which charges more.
+            chain_only(data, &limits, false).0
         };
         assert_eq!(at(2), Err(malformed), "{data:?}");
         assert_eq!(

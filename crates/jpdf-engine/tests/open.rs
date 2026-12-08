@@ -1,6 +1,6 @@
 //! `Document::open` on generated files. Spec: specs/cli/jpdf-cli.md.
 
-use jpdf_engine::{Document, EngineError, Limits};
+use jpdf_engine::{Document, EngineError, Limits, RebuildCause};
 use jpdf_testgen::{Revision, minimal_pdf, page_tree, write_revision};
 
 /// Writes `objects` (numbered from `first_num`) followed by a classic xref table and trailer,
@@ -28,6 +28,11 @@ fn build<T: AsRef<[u8]>>(
 
 fn open(bytes: &[u8]) -> Result<usize, EngineError> {
     Document::open(bytes, &Limits::default()).map(|d| d.page_count())
+}
+
+/// The page count and the rebuild's cause (ADR 0021 point 2; specs/core/rebuild.md).
+fn open_cause(bytes: &[u8]) -> Result<(usize, Option<RebuildCause>), EngineError> {
+    Document::open(bytes, &Limits::default()).map(|d| (d.page_count(), d.recovery().rebuild()))
 }
 
 #[test]
@@ -66,19 +71,15 @@ fn follows_prev_into_older_sections() {
     assert_eq!(open(&file), Ok(2));
 }
 
+/// A `/Prev` loop was `Malformed` until #1032; it now starts the rebuild, which finds the
+/// catalog the trailer names (ADR 0021 point 2).
 #[test]
-fn prev_loop_is_malformed() {
+fn prev_loop_starts_the_rebuild() {
     // The xref offset does not depend on the trailer, so build once to learn it, then point
     // /Prev back at the same section.
     let (_, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let (looped, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), &format!("/Prev {xref_at}"));
-    assert_eq!(
-        open(&looped),
-        Err(EngineError::Malformed {
-            what: "/Prev loop in cross-reference chain",
-            offset: Some(xref_at),
-        })
-    );
+    assert_eq!(open_cause(&looped), Ok((1, Some(RebuildCause::PrevLoop))));
 }
 
 #[test]
@@ -104,18 +105,17 @@ fn unsupported_structures_are_reported_as_unsupported() {
 
 /// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
 /// duplicate key the first entry wins as before #558, null or not (#739), so a null
-/// `/Encrypt` before a reference is still refused.
+/// `/Encrypt` before a reference is still refused. A `/Prev` that is not an integer was
+/// `Malformed` until #1032; it is a section that fails to parse, so it now starts the rebuild,
+/// whose view has the same one page (ADR 0021 point 2).
 #[test]
 fn null_trailer_values_are_no_entry() {
     let enc = Err(EngineError::Unsupported("encrypted documents"));
-    let not_int = Err(EngineError::Malformed {
-        what: "/Prev is not an integer",
-        offset: None,
-    });
+    let not_int = Ok((1, Some(RebuildCause::BadSection)));
     for (extra, expected) in [
-        ("/Encrypt null", Ok(1)),
-        ("/Prev null", Ok(1)),
-        ("/Encrypt null /Prev null", Ok(1)),
+        ("/Encrypt null", Ok((1, None))),
+        ("/Prev null", Ok((1, None))),
+        ("/Encrypt null /Prev null", Ok((1, None))),
         // Near misses: a non-null value is still an entry, and a duplicate reads as before
         // #558, all-null ones included (R4.1).
         ("/Encrypt null /Encrypt null", enc.clone()),
@@ -126,15 +126,8 @@ fn null_trailer_values_are_no_entry() {
         ("/Prev (x)", not_int.clone()),
         ("/Prev null /Prev (x)", not_int),
     ] {
-        let (file, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), extra);
-        let expected = expected.map_err(|e| match e {
-            EngineError::Malformed { what, .. } => EngineError::Malformed {
-                what,
-                offset: Some(xref_at),
-            },
-            other => other,
-        });
-        assert_eq!(open(&file), expected, "{extra}");
+        let (file, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), extra);
+        assert_eq!(open_cause(&file), expected, "{extra}");
     }
 }
 
@@ -219,12 +212,12 @@ fn null_values_in_update_trailers() {
     let update = |trailer: &str| update_of(&base, trailer);
     // The older section is read: its /Root makes the update's /Pages count 2 pages.
     assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
+    // A null `/Prev` before an integer reads as before #558 (not an integer): a bad section,
+    // which since #1032 starts the rebuild. The scan's view is the whole file: the last
+    // `2 0 obj` (2 kids) under the catalog of the base revision.
     assert_eq!(
-        open(&update(&format!("/Prev null /Prev {first_xref}"))).map_err(|e| match e {
-            EngineError::Malformed { what, .. } => what,
-            other => panic!("{other:?}"),
-        }),
-        Err("/Prev is not an integer")
+        open_cause(&update(&format!("/Prev null /Prev {first_xref}"))),
+        Ok((2, Some(RebuildCause::BadSection)))
     );
     assert_eq!(
         open(&update(&format!("/Prev {first_xref} /Prev null"))),
@@ -865,19 +858,17 @@ fn xref_offset_past_end_of_file_reads_as_null() {
     );
 }
 
-/// #78: `startxref` at an integer that starts no cross-reference stream is malformed (exit 2),
-/// not unsupported (exit 3).
+/// #78: `startxref` at an integer that starts no cross-reference stream holds no section: it
+/// was malformed (exit 2) until #1032 and now starts the rebuild (ADR 0021 point 2), never
+/// unsupported (exit 3).
 #[test]
-fn startxref_at_a_non_xref_object_is_malformed() {
+fn startxref_at_a_non_xref_object_starts_the_rebuild() {
     let (pdf, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let tail = format!("startxref\n{xref_at}\n");
     let at_catalog = String::from_utf8_lossy(&pdf).replace(&tail, "startxref\n9\n");
     assert_eq!(
-        open(at_catalog.as_bytes()),
-        Err(EngineError::Malformed {
-            what: "expected 'xref'",
-            offset: Some(9),
-        })
+        open_cause(at_catalog.as_bytes()),
+        Ok((1, Some(RebuildCause::NoSectionAtOffset)))
     );
     // A cross-reference stream there is read as one since #575 (`/Size 2` asks for 2 records of
     // 4 bytes; the data is empty), and a filtered one is unsupported until its data is decoded.

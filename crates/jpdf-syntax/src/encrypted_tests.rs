@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::error::malformed;
-use crate::xref::{alloc_bytes, retained_cost};
+use crate::xref::{alloc_bytes, chain_only, retained_cost};
 use crate::{
     Decryptor, Dict, EncryptedDocument, LOCKED, Limits, ObjRef, Object, Opened, Recovery,
     SyntaxError, Tolerance, Tolerances, XrefDocument,
@@ -444,8 +444,10 @@ fn encrypt_comes_from_the_newest_trailer() {
     let (data, _) = file(&OBJECTS, &[&format!("/Size 8 /Root 1 0 R {e} /EncryptX 1")]);
     let doc = encrypted(&data);
     assert_eq!(doc.first_id(), [0x00, 0x11]);
-    // Older sections are still read: a malformed /Prev there is the answer, where `parse`
-    // stops at the selecting trailer. The middle trailer's first /Prev, the one read, is `(x)`.
+    // Older sections are still read: a malformed /Prev there is the chain read's answer, where
+    // `parse` stops at the selecting trailer. The middle trailer's first /Prev, the one read, is
+    // `(x)`. Since #1032 that answer starts the rebuild, whose scan refuses the newest trailer's
+    // `/Encrypt` value (a rebuilt document is never decrypted, specs/core/rebuild.md item 5).
     let (data, sections) = file(
         &OBJECTS,
         &[
@@ -456,8 +458,12 @@ fn encrypt_comes_from_the_newest_trailer() {
     );
     let middle = sections.get(1).copied().unwrap_or_default();
     assert_eq!(
-        opened(&data),
+        chain_only(&data, &Limits::default(), true).0,
         Err(malformed("/Prev is not an integer", middle))
+    );
+    assert_eq!(
+        opened(&data),
+        Err(SyntaxError::Unsupported("encrypted documents"))
     );
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),

@@ -131,7 +131,6 @@ impl Resume {
     }
 
     /// The byte offset where the search resumes (at most the input's length).
-    #[cfg(test)]
     pub(crate) fn at(self) -> usize {
         self.at
     }
@@ -511,8 +510,6 @@ impl<'a, 'b> Lexer<'a, 'b> {
 
     /// The bytes that may still be charged before the budget check fails: the rebuild's
     /// look-back reads no more than this before it charges (specs/core/rebuild.md item 2).
-    /// Built for the scan's tests until #1032 calls the scan from the chain read.
-    #[cfg(test)]
     pub(crate) fn budget_left(&self) -> usize {
         self.budget.remaining()
     }
@@ -579,8 +576,6 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// what the lexing budget has left. Not found: the bytes searched are charged, the position
     /// is unchanged and the answer is `None`. Each position is compared with each needle, so
     /// the work is linear in the bytes searched (at most the needles' total length per byte).
-    /// Built for the scan's tests until #1032 calls the scan from the chain read.
-    #[cfg(test)]
     pub(crate) fn find_first_of(
         &mut self,
         needles: &[&[u8]],
@@ -617,8 +612,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// The furthest position this lexer has lexed to: its position, or the end of a white-space
     /// and comment run a look-ahead skipped and rewound over (`skipped`), whichever is later. A
     /// look-ahead also rewinds over at most one short token after such a run, which this
-    /// doesn't count. Built for the scan's tests until #1032.
-    #[cfg(test)]
+    /// doesn't count.
     pub(crate) fn reach(&self) -> usize {
         self.skipped
             .iter()
