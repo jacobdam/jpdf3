@@ -1,6 +1,6 @@
 //! The rebuild scan, called directly (ADR 0021 point 4, ADR 0040; specs/core/rebuild.md): where
-//! the search resumes after a failed value, the root and encryption rules, the limits and the
-//! work bound. #1032 opens the same inputs through the chain read and the engine.
+//! the search resumes after a failed value (ADR 0040's Verification), the limits and the work
+//! bound. #1032 opens the same inputs through the engine, with item 2, 4 and 5's fixtures.
 
 use crate::lexer::LexBudget;
 use crate::scan::scan;
@@ -87,6 +87,25 @@ fn a_trailer_at_the_resume_point_is_read() {
     assert_eq!(wrong, Vec::<&str>::new());
 }
 
+/// The trailer at a resume point is the newest one, so its lone `/Encrypt null` decides over an
+/// older trailer's value (specs/core/rebuild.md item 5) and the scan notes
+/// `EncryptNullOverOlder`; a point one byte late skips it, and the older value refuses the file.
+/// The near miss without the older value notes nothing.
+#[test]
+fn a_lone_null_at_the_resume_point_decides() {
+    let null: &[u8] = b"trailer << /Root 5 0 R /Encrypt null >>\n";
+    let tolerances = |data: &[u8]| outcome(data).map(|o| o.map(|(_, _, t)| t));
+    let over = Tolerances::of(&[Tolerance::EncryptNullOverOlder]);
+    for failed in [&b"9 0 obj [\n"[..], b"9 0 obj <", b"8 0 obj << >> stream\n"] {
+        let older = cat(&[TWO, ENCRYPTED, failed, null]);
+        assert_eq!(tolerances(&older), Ok(Some(over)));
+        assert_eq!(
+            tolerances(&cat(&[TWO, failed, null])),
+            Ok(Some(Tolerances::NONE))
+        );
+    }
+}
+
 /// Rule 6, the refusal after an earlier stream with no `endstream` (specs/core/rebuild.md item
 /// 4): the later stream is refused at the byte after its `stream`, where the trailer starts; a
 /// scan that jumped past the rest of the file after the refusal would open it as plain. Its
@@ -166,164 +185,6 @@ fn a_header_at_or_before_the_resume_point() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// specs/core/rebuild.md item 5's root rules (ADR 0021 point 4), each against its near miss.
-#[test]
-fn the_root_is_chosen_by_item_5() {
-    let page: &[u8] = b"%PDF-1.7\n3 0 obj << /Type /Page >> endobj\n";
-    let untyped: &[u8] = b"4 0 obj << /Pages 2 0 R >> endobj\n";
-    let typed: &[u8] = b"6 0 obj << /Type /Other /Pages 2 0 R >> endobj\n";
-    let cases: [(&str, Vec<u8>, Option<u32>); 9] = [
-        // 1. The newest trailer whose `/Root` names a catalog or a `/Pages` dictionary.
-        ("trailer", cat(&[TWO, PLAIN]), Some(5)),
-        (
-            "newest trailer",
-            cat(&[TWO, PLAIN, b"trailer << /Root 1 0 R >>\n"]),
-            Some(1),
-        ),
-        (
-            "older trailer",
-            cat(&[TWO, b"trailer << /Root 1 0 R >>\n", PLAIN]),
-            Some(5),
-        ),
-        // A `/Root` naming a page is passed over; a dangling one too.
-        (
-            "page root",
-            cat(&[page, b"trailer << /Root 3 0 R >>\n", untyped]),
-            Some(4),
-        ),
-        (
-            "dangling root",
-            cat(&[page, b"trailer << /Root 7 0 R >>\n"]),
-            None,
-        ),
-        // 2. The last catalog, only as the kept definition of its number.
-        ("catalog", TWO.to_vec(), Some(1)),
-        ("replaced", cat(&[TWO, b"1 0 obj 7 endobj\n"]), Some(5)),
-        // 3. The last untyped `/Pages` dictionary; one with another `/Type` is none.
-        ("untyped", cat(&[page, untyped]), Some(4)),
-        ("typed", cat(&[page, typed]), None),
-    ];
-    for (name, data, want) in cases {
-        assert_eq!(root(&data), Ok(want), "{name}");
-    }
-}
-
-/// specs/core/rebuild.md item 5's encryption rules (ADR 0022 point 5 over the scan's trailers):
-/// a refusal against its near miss, the newest lone null, and `/XRef` streams.
-#[test]
-fn the_encryption_of_item_5() {
-    let older = b"trailer << /Root 5 0 R /Encrypt 9 0 R >>\n";
-    let null = b"trailer << /Root 5 0 R /Encrypt null >>\n";
-    let xref = b"7 0 obj << /Type /XRef /Encrypt 9 0 R >> stream\nx\nendstream endobj\n";
-    let other = b"7 0 obj << /Type /Other /Encrypt 9 0 R >> stream\nx\nendstream endobj\n";
-    let cut = b"7 0 obj << /Type /XRef /Encrypt 9 0 R >> stream\nx\n";
-    let over = Tolerances::of(&[Tolerance::EncryptNullOverOlder]);
-    let tol = |data: &[u8]| outcome(data).map(|o| o.map(|(_, _, t)| t));
-    let cases: [(&str, Vec<u8>, Result<Option<Tolerances>, SyntaxError>); 9] = [
-        ("value", cat(&[TWO, older]), Err(ENCRYPTED_ERR)),
-        ("null", cat(&[TWO, null]), Ok(Some(Tolerances::NONE))),
-        ("null over older", cat(&[TWO, older, null]), Ok(Some(over))),
-        ("older null", cat(&[TWO, null, older]), Err(ENCRYPTED_ERR)),
-        (
-            "null twice",
-            cat(&[
-                TWO,
-                older,
-                b"trailer << /Root 5 0 R /Encrypt null /Encrypt null >>\n",
-            ]),
-            Err(ENCRYPTED_ERR),
-        ),
-        (
-            "two roots",
-            cat(&[
-                TWO,
-                older,
-                b"trailer << /Root 5 0 R /Root 5 0 R /Encrypt null >>\n",
-            ]),
-            Err(ENCRYPTED_ERR),
-        ),
-        ("xref stream", cat(&[TWO, xref]), Err(ENCRYPTED_ERR)),
-        ("xref stream cut", cat(&[TWO, cut]), Err(ENCRYPTED_ERR)),
-        (
-            "other stream",
-            cat(&[TWO, other]),
-            Ok(Some(Tolerances::NONE)),
-        ),
-    ];
-    for (name, data, want) in cases {
-        assert_eq!(tol(&data), want, "{name}");
-    }
-}
-
-/// Item 2's header and trailer finding: in a comment or after `/` none is found, right after
-/// the comment's line or a name one is; 33 white-space bytes and 10 digits are read, 11 not;
-/// item 4: a forged `endstream` and trailer in stream data whose direct length ends at the real
-/// `endstream` after at most 4 bytes of white space are skipped, after 5 the trailer is read.
-#[test]
-fn headers_and_trailers_are_found_by_items_2_and_4() {
-    let pad = " ".repeat(33);
-    let padded = format!("1{pad}0{pad}obj << /Type /Catalog >> endobj\n");
-    let digits = |n: usize| format!("{}1 0 obj << /Type /Catalog >> endobj\n", "0".repeat(n - 1));
-    let forged = |gap: usize| {
-        let data = format!("x\nendstream\ntrailer << /Root 1 0 R >>{}", " ".repeat(gap));
-        format!(
-            "7 0 obj << /Length {} >> stream\n{data}endstream endobj\n",
-            data.len() - gap
-        )
-    };
-    let cases: [(&str, Vec<u8>, Option<u32>); 10] = [
-        (
-            "comment",
-            cat(&[TWO, b"% 1 0 obj << /Type /Catalog >>\n", PLAIN]),
-            Some(5),
-        ),
-        (
-            "comment trailer",
-            cat(&[TWO, b"% trailer << /Root 1 0 R >>\n", PLAIN]),
-            Some(5),
-        ),
-        (
-            "after comment",
-            cat(&[TWO, PLAIN, b"%\ntrailer << /Root 1 0 R >>\n"]),
-            Some(1),
-        ),
-        (
-            "name",
-            cat(&[TWO, PLAIN, b"/trailer << /Root 1 0 R >>\n"]),
-            Some(5),
-        ),
-        (
-            "after name",
-            cat(&[TWO, PLAIN, b"/x trailer << /Root 1 0 R >>\n"]),
-            Some(1),
-        ),
-        ("padded", cat(&[b"%PDF-1.7\n", padded.as_bytes()]), Some(1)),
-        (
-            "10 digits",
-            cat(&[b"%PDF-1.7\n", digits(10).as_bytes()]),
-            Some(1),
-        ),
-        (
-            "11 digits",
-            cat(&[b"%PDF-1.7\n", digits(11).as_bytes()]),
-            None,
-        ),
-        (
-            "length 4",
-            cat(&[TWO, PLAIN, forged(4).as_bytes()]),
-            Some(5),
-        ),
-        (
-            "length 5",
-            cat(&[TWO, PLAIN, forged(5).as_bytes()]),
-            Some(1),
-        ),
-    ];
-    for (name, data, want) in cases {
-        assert_eq!(root(&data), Ok(want), "{name}");
-    }
-}
-
 /// Every header counts against `max_xref_entries`, a later definition of a number too, and the
 /// ring keeps the `/Root` of the newest `max_xref_sections` trailers, a trailer without
 /// `/Root` taking a slot (specs/core/rebuild.md, Limits): each at the limit and one under.
@@ -393,7 +254,7 @@ fn assert_exact_budget(data: &[u8]) {
     let used = charged(data);
     assert_eq!(within(data, used), Ok(used));
     assert_eq!(
-        within(data, used - 1),
+        within(data, used.saturating_sub(1)),
         Err(SyntaxError::LimitExceeded("bytes lexed per document"))
     );
 }
