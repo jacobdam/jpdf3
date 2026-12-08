@@ -62,19 +62,19 @@ fetch` and `cargo xtask nightly`; docs/adr/0044-a-tool-opens-its-repository-inpu
    - The values, `NO_LINK_FLAGS`: macOS `O_NOFOLLOW_ANY` 0x20000000, `ELOOP` 62, `ENOTDIR`
      20; Linux x86, x86_64, riscv64 and s390x `O_DIRECTORY` 0o200000 and `O_NOFOLLOW`
      0o400000; arm, aarch64 and powerpc64 0o40000 and 0o100000; `O_PATH` 0o10000000, `ELOOP` 40 and
-     `ENOTDIR` 20 on all of them. Elsewhere (no values, a non-unix target, or `/proc/self/fd` absent) the read
-     is `Unsupported`.
+     `ENOTDIR` 20 on all of them. Elsewhere (no values, or a non-unix target, both checked before
+     the path rules of item 1; or `/proc/self/fd` absent) the read is `Unsupported`.
 3. **The handle is checked:** not a regular file (a directory, a FIFO, a device) is
    `NotRegular`; a link count other than 1 (a hard link, a second name no git checkout makes)
    is `HardLinked(n)`.
-4. **The read is capped:** at most `cap + 1` bytes are read (`take`), and more than `cap`
-   is `TooLarge(cap)`.
-5. **The binding is checked after the read:** the path is opened again the same way (no link
-   on it), and the bytes are kept only if that open reaches the same file (device and inode)
-   and it still has one link; otherwise `Changed`, or the second open's own error (`Link`,
-   `NotFound`). A hard link whose other name stays while the input's own name is removed after
-   the first open (the handle then shows one link) fails here: the name leads nowhere or to
-   another file.
+4. **The binding is checked before any byte is read:** the path is opened again the same way
+   (no link on it), and the first handle is read only if that open reaches the same file
+   (device and inode) and it still has one link; otherwise `Changed`, or the second open's own
+   error (`Link`, `NotFound`). A hard link whose other name stays while the input's own name is
+   removed after the first open (the handle then shows one link) fails here, unread: the name
+   leads nowhere or to another file.
+5. **The read is capped:** at most `cap + 1` bytes are read from the first handle (`take`),
+   and more than `cap` is `TooLarge(cap)`.
 6. **The result:** `RepoInput` holds the bytes and `rel`. Its fields are private and
    `read_repo_input` is its only constructor (no `Default`, `From` or `Clone`), so a function
    that takes a `RepoInput` (`jpdf_corpus::manifest::load`) parses only bytes read this way.
@@ -104,7 +104,7 @@ unchanged (`NotFound`, …). No reason holds bytes of the file.
 ## Limits
 None of its own. Callers keep their caps (`take(cap + 1)` reads, size checks); this crate only
 changes whether the open can block. `read_repo_input` reads at most the caller's `cap + 1`
-bytes into one buffer; the walk holds at most two directory handles at a time, and the second open (item 5) runs while the first file handle is still open.
+bytes into one buffer; the walk holds at most two directory handles at a time, and the second open (item 4) runs while the first file handle is still open.
 
 ## Security
 - Threat: a path swapped for a FIFO between a caller's type check and its open blocks a plain
@@ -146,14 +146,17 @@ bytes into one buffer; the walk holds at most two directory handles at a time, a
   (`repo_input_has_one_constructor`); `O_PATH` dropped from the
   directory opens (`a_search_only_directory_is_passed`, run as uid 1000 in the container); the
   `take` dropped from the capped read (`the_read_stops_one_byte_past_the_cap`). Dropping the `nlink`
-  check fails `a_hard_link_is_refused` by its expected kind. The second open dropped fails both
-  `binding_tests`; its comparison dropped fails `a_name_moved_or_linked_during_the_read_is_refused`. Still passing: wrong flag values
+  check fails `a_hard_link_is_refused` by its expected kind. The second open dropped, its
+  comparison dropped, or it made a plain open that follows links, each fails
+  `a_name_changed_before_the_second_open_is_refused_unread`; a plain open (by name, after the
+  walk) as the first open fails the swap test (run as uid 1000 in the container). Still passing: wrong flag values
   for a listed architecture CI doesn't run (only macOS aarch64, Linux x86_64 and aarch64 are
   pinned by `no_link_flags_are_known_on_ci_targets`), and a write moved by a link (ADR 0044
   clause 5: this crate reads only).
 - Hard links during the run (PR #1127 S1.1): a process writing the checkout can make the
   input a hard link to another file and remove the input's own name after the open, so the
-  handle shows one link; Behavior item 5's second open then finds no file or another one. Not
+  handle shows one link; Behavior item 4's second open then finds no file or another one, and
+  nothing is read. Not
   defended: a writer that lands three steps each in its own window of the read (the input's
   name removed before the handle check, made again from the other file before the second open,
   and removed again between the second open and its handle check), since a name and a link
@@ -203,30 +206,38 @@ One flag on an open; nothing measurable.
   it still refused; as root the mode is ignored, so CI's unprivileged runner and a non-root
   container run are what show it); `paths_with_dots_are_refused` (a relative root, `..` in the root or the path, a `.` first, inner or
   last in the root or the path, an absolute or empty path; a name starting with dots,
-  `tools/.hidden/..x.tsv`, reads, in `a_tree_without_links_reads`). The file is unix only, and
-  its reading tests return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`: only
-  `lib.rs` and `repo.rs`; every line that declares a function pinned by its exact text, so a new
-  function, which any further constructor needs however the type is spelled, fails it until the
-  list is updated; no type alias, `macro_rules` or `include!`; private fields, no derive but
-  `Debug`, no trait impl for the type).
+  `tools/.hidden/..x.tsv`, and a root under `.checkout/..root` read, in
+  `a_tree_without_links_reads`). The file is unix only, and
+  its reading tests return at once where `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`; `repo_input_has_one_constructor` (an over-read of `src/`, only
+  `lib.rs` and `repo.rs`, of what a caller outside the crate can reach: every line of `lib.rs`
+  starting with `pub`, and every line declaring a function, a `const` or a `static`, pinned by
+  its exact text; no type alias, `macro_rules` or `include!`; private fields, no derive but
+  `Debug`, no trait impl for the type; exactly one struct literal besides the definition and the
+  impl header, `Ok(RepoInput {` in `read_with`, and no `Self {`. A public `const` closure
+  exported from `lib.rs`, an associated `const` and a constructor in an aliased or second impl
+  each fail it).
 - `tools/fsio/src/repo.rs` `the_read_stops_one_byte_past_the_cap`: from a counting reader of
   `cap + 4096` bytes, exactly `cap + 1` are taken (caps 0, 1, 10 and 100 000) and the read is
   refused; exactly `cap` bytes are kept; a 1-byte input at cap `u64::MAX` is read (the `+ 1`
   saturates).
 - `tools/fsio/src/repo.rs` `unsupported_targets_refuse` (every target): where there is no
-  no-link open (not unix, or `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`), a read is
-  `Unsupported`; elsewhere it returns at once.
-- `tools/fsio/src/repo.rs` `binding_tests` (unix, a test-only hook at each step of the read):
-  `a_second_name_removed_after_the_open_is_refused` (the input a hard link to `other.tsv`, its
-  own name removed right after the open: `NotFound` from the second open, never `other.tsv`'s
-  bytes; removed and made again from `other.tsv`: `HardLinked(2)`);
-  `a_name_moved_or_linked_during_the_read_is_refused` (after the read, `other.tsv` renamed over
-  the name, or a second name added: `Changed`; with nothing changed, the bytes).
+  no-link open (not unix, or `NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`), a read of a file
+  under the canonical temporary directory is `Unsupported` (checked before the path rules, so a
+  Windows prefix doesn't make it `BadPath`); elsewhere it returns at once.
+- `tools/fsio/src/repo.rs` `binding_tests`
+  `a_name_changed_before_the_second_open_is_refused_unread` (unix, a test-only hook at the
+  steps `Opened`, `Checked` and `Bound`; each refusal also asserts `Bound` was never reached, so
+  no byte was read): the input a hard link to `other.tsv`, its own name removed right after the
+  open: `NotFound`; removed and made again from `other.tsv`: `HardLinked(2)`; removed after the
+  open and a symlink to `other.tsv` put at the name before the second open: `Link`; after the
+  checks, `other.tsv` renamed over the name, or a second name added: `Changed`; with nothing
+  changed, the bytes, after `Bound`.
 - `tools/fsio/src/repo.rs` `a_directory_swapped_after_its_open_is_not_followed` (Linux only):
   for the root, `tools`, `tools/corpus` and `tools/corpus/manifests` in turn, the directory is
   renamed away and replaced by a link to a stand-in tree with other bytes right after the walk
-  opened it; the read returns the original bytes or fails with `Link` (Behavior item 5's second
-  open meets the swapped-in link), never the stand-in's bytes, and the hook saw the directory.
+  opened it; the first handle is the original file (its device and inode at `Checked`), the
+  read returns the original bytes or fails with `Link` (Behavior item 4's second open meets the
+  swapped-in link), never the stand-in's bytes, and the hook saw the directory.
 - `xtask/src/web.rs` `reads_results_files`: a directory and a FIFO at the results path give
   `<path>: not a regular file` without blocking (the FIFO half only where `OPEN_FLAGS` is
   set).

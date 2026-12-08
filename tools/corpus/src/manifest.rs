@@ -566,6 +566,14 @@ mod tests {
             );
         }
         assert_eq!(
+            err_of(&row(
+                B1,
+                "5",
+                &a(&format!("zip=a;data={};csize=1;method=8", u64::MAX))
+            )),
+            (1, "bad #zip= fragment: data + csize overflows".to_string())
+        );
+        assert_eq!(
             err_of(&row(B1, "5", &a("zip=a;data=30;csize=+1;method=8"))),
             (1, "bad #zip= fragment: bad number after csize=".to_string())
         );

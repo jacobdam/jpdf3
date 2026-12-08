@@ -133,6 +133,9 @@ fn a_tree_without_links_reads() {
     fs::create_dir_all(root.join("tools/.hidden")).unwrap();
     fs::write(root.join("tools/.hidden/..x.tsv"), b"dotted").unwrap();
     assert_eq!(read(&root, "tools/.hidden/..x.tsv").unwrap(), b"dotted");
+    // The same in the root: a checkout under a directory whose name starts with dots.
+    let dotted = tree(&d.join(".checkout"), "..root", b"under dots").unwrap();
+    assert_eq!(read(&dotted, REL).unwrap(), b"under dots");
     let e = read(&root, "tools/corpus/manifests/missing.tsv").unwrap_err();
     assert!(
         matches!(&e.kind, ReadErrorKind::Io(io) if io.kind() == std::io::ErrorKind::NotFound),
@@ -306,11 +309,13 @@ fn paths_with_dots_are_refused() {
 }
 
 /// ADR 0044 Enforcement 1: `read_repo_input` is the only constructor of `RepoInput`. Its fields
-/// are private, so only code in this crate can build one, and a constructor anyone can call
-/// needs a new function, however the type is spelled (an alias, a second impl block). This
-/// over-read of `src/` (P15) pins every line that declares a function, by its exact text, plus
-/// the struct's private fields and its one derive; a new or changed function fails it until
-/// the list here is updated, which a reviewer then checks.
+/// are private, so only code in this crate can build one, and a caller outside it reaches only
+/// what the crate exports: the public lines of `lib.rs`, the inherent methods and associated
+/// items of the exported types, and their trait impls. This over-read of `src/` (P15) pins
+/// every line of `lib.rs` that starts with `pub`, every line in `src/` that declares a function,
+/// a `const` or a `static`, by its exact text; refuses type aliases, macros and trait impls for
+/// the type; and counts the struct literals (one, in `read_with`, and no `Self {`). A new or
+/// changed item fails it until the list here is updated, which a reviewer then checks.
 #[test]
 fn repo_input_has_one_constructor() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -331,8 +336,14 @@ fn repo_input_has_one_constructor() {
                 !line.contains("macro_rules") && !line.contains("include!"),
                 "{line}"
             );
-            let words = line.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-            if words.clone().any(|w| w == "fn") {
+            // `'static` is a lifetime, not an item.
+            let plain = line.replace("'static", "");
+            let words = plain.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+            if words
+                .clone()
+                .any(|w| ["fn", "const", "static"].contains(&w))
+                || (*name == "lib.rs" && line.starts_with("pub"))
+            {
                 got.push(format!("{name}: {line}"));
             }
             if words.clone().any(|w| w == "type") {
@@ -341,7 +352,10 @@ fn repo_input_has_one_constructor() {
         }
     }
     let want = [
+        "lib.rs: pub use repo::{NO_LINK_FLAGS, NoLinkFlags, ReadError, ReadErrorKind, RepoInput, read_repo_input};",
+        "lib.rs: pub const OPEN_FLAGS: Option<i32> = if cfg!(target_os = \"macos\") {",
         "lib.rs: pub fn open_nonblocking(path: &Path) -> io::Result<File> {",
+        "repo.rs: pub const NO_LINK_FLAGS: Option<NoLinkFlags> = if cfg!(target_os = \"macos\") {",
         "repo.rs: pub fn path(&self) -> &Path {",
         "repo.rs: pub fn bytes(&self) -> &[u8] {",
         "repo.rs: fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {",
@@ -355,16 +369,15 @@ fn repo_input_has_one_constructor() {
         "repo.rs: fn link_count(_: &std::fs::Metadata) -> u64 {",
         "repo.rs: fn file_id(meta: &std::fs::Metadata) -> (u64, u64) {",
         "repo.rs: fn file_id(_: &std::fs::Metadata) -> (u64, u64) {",
+        "repo.rs: const UNSUPPORTED: &str =",
         "repo.rs: fn open_no_links(path: &Path, after_dir: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
         "repo.rs: fn open_no_links(_: &Path, _: &mut dyn FnMut(&Path)) -> Result<File, Open> {",
         "repo.rs: fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {",
         "repo.rs: fn the_read_stops_one_byte_past_the_cap() {",
         "repo.rs: fn unsupported_targets_refuse() {",
         "repo.rs: fn tree(name: &str) -> io::Result<PathBuf> {",
-        "repo.rs: fn read(root: &Path, at: Step<'static>, change: &dyn Fn()) -> Result<Vec<u8>, ReadError> {",
-        "repo.rs: fn kind(r: &Result<Vec<u8>, ReadError>) -> String {",
-        "repo.rs: fn a_second_name_removed_after_the_open_is_refused() {",
-        "repo.rs: fn a_name_moved_or_linked_during_the_read_is_refused() {",
+        "repo.rs: fn read(root: &Path, opened: &dyn Fn(), checked: &dyn Fn()) -> (String, bool) {",
+        "repo.rs: fn a_name_changed_before_the_second_open_is_refused_unread() {",
         "repo.rs: fn a_directory_swapped_after_its_open_is_not_followed() {",
     ];
     assert_eq!(got, want, "the functions of tools/fsio/src");
@@ -383,4 +396,18 @@ fn repo_input_has_one_constructor() {
         !code.contains("for RepoInput"),
         "no trait impl for RepoInput"
     );
+    let code: String = code
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(code.matches("pub struct RepoInput {").count(), 1);
+    assert_eq!(code.matches("impl RepoInput {").count(), 1);
+    assert_eq!(
+        code.matches("Ok(RepoInput {").count(),
+        1,
+        "the literal in read_with"
+    );
+    assert_eq!(code.matches("RepoInput {").count(), 3, "no other literal");
+    assert!(!code.contains("Self {"), "no literal through Self");
 }
