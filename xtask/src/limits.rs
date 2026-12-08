@@ -1,5 +1,5 @@
 //! `cargo xtask limits [--out DIR] [--mib N]`: the adversarial resource-limit harness (#25).
-//! Ten generated attack files of about N MiB each go through `jpdf-cli info` under the
+//! Fifteen generated attack files of about N MiB each go through `jpdf-cli info` under the
 //! judge's 2 GiB address-space limit and its 20 s `info` limit; each run's memory report is
 //! checked against the baseline `ops/metrics/limits-peaks.json` (ADR 0017 §4, #517). Spec:
 //! specs/tooling/limits.md (specs/cli/jpdf-cli.md §Limits, ops/judge/CONTRACT.md §1).
@@ -47,8 +47,8 @@ pub const MEMORY_CAP_MIB: u64 = 129;
 /// `jpdf-cli`'s hard cap `H` when nothing lowers it (specs/core/allocator.md item 1).
 pub const HARD_CAP_MIB: u64 = 1536;
 
-/// The eleven classes, in run order.
-pub const CASES: [Case; 11] = [
+/// The fifteen classes, in run order.
+pub const CASES: [Case; 15] = [
     Case {
         id: "nested-strings",
         // The overlap is a missed entry, so the rebuild runs, and its view has no later kid
@@ -118,6 +118,34 @@ pub const CASES: [Case; 11] = [
         id: "many-small",
         expect: Expect::Opens,
         generate: many_small,
+        cap_mib: None,
+        macos_only: false,
+    },
+    Case {
+        id: "rebuild-entries",
+        expect: Expect::Opens,
+        generate: rebuild_entries,
+        cap_mib: None,
+        macos_only: false,
+    },
+    Case {
+        id: "rebuild-entries-over",
+        expect: Expect::Refused("limit exceeded: cross-reference entries"),
+        generate: rebuild_entries_over,
+        cap_mib: None,
+        macos_only: false,
+    },
+    Case {
+        id: "rebuild-strings",
+        expect: Expect::Opens,
+        generate: rebuild_strings,
+        cap_mib: None,
+        macos_only: false,
+    },
+    Case {
+        id: "rebuild-used",
+        expect: Expect::Opens,
+        generate: rebuild_used,
         cap_mib: None,
         macos_only: false,
     },
@@ -724,6 +752,121 @@ fn resolve_file(o: &mut Out, target: u64, r: Resolve) -> io::Result<()> {
     o.fill(b'r', r.resolved_len)?;
     o.text(") endobj\n")?;
     o.xref(&offsets, "")
+}
+
+/// The `max_xref_entries` default (specs/cli/jpdf-cli.md §Limits), which the rebuild scan
+/// counts every header it records against (specs/core/rebuild.md, Limits, Entries).
+pub const REBUILD_ENTRIES: u64 = 1 << 21;
+
+/// A one-page document's objects 1 to 3 (catalog, page tree, page), as the rebuild cases
+/// write them.
+const ONE_PAGE: [&str; 3] = [
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+    "3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n",
+];
+
+/// A filler header of the `rebuild-entries` classes.
+fn null_object(n: u64) -> String {
+    format!("{n} 0 obj null endobj\n")
+}
+
+/// The `rebuild-entries` classes: no `startxref`, so the chain read fails and the rebuild scans
+/// the file (specs/core/rebuild.md item 1, `NoStartxref`), which finds `headers` headers: the
+/// one-page document's three and null objects 4 to `headers`. The scan takes the root from the
+/// catalog's definition (its item 5, rule 2). A header comment pads the file to the target.
+fn rebuild_headers(o: &mut Out, target: u64, headers: u64) -> io::Result<()> {
+    let body: u64 = ONE_PAGE
+        .iter()
+        .map(|s| len(s.as_bytes()))
+        .chain((4..=headers).map(|n| len(null_object(n).as_bytes())))
+        .sum();
+    padded_header(o, target, body)?;
+    for s in ONE_PAGE {
+        o.text(s)?;
+    }
+    for n in 4..=headers {
+        o.text(&null_object(n))?;
+    }
+    Ok(())
+}
+
+/// Class 11, `rebuild-entries`: exactly [`REBUILD_ENTRIES`] headers. A valid file once
+/// rebuilt: it must open.
+fn rebuild_entries(o: &mut Out, target: u64) -> io::Result<()> {
+    rebuild_headers(o, target, REBUILD_ENTRIES)
+}
+
+/// Class 12, `rebuild-entries-over`: one header more than [`REBUILD_ENTRIES`], refused at the
+/// limit.
+fn rebuild_entries_over(o: &mut Out, target: u64) -> io::Result<()> {
+    rebuild_headers(o, target, REBUILD_ENTRIES.saturating_add(1))
+}
+
+/// The fake header `rebuild-strings` nests in its strings: one the scan found would be the
+/// last definition of object 3, a string, so the page tree's kid would not be a dictionary.
+const FAKE_HEADER: &[u8] = b"3 0 obj (";
+
+/// The bytes after a filler string's content: its close, `endobj` and room for the next
+/// object's header.
+const STRING_TAIL: u64 = 64;
+
+/// Writes objects `first`, `first + 1`, … until the file is within `tail` bytes of `target`,
+/// each a literal string of at most [`MAX_STRING`] bytes: `u` bytes, or with `nested`, `k`
+/// copies of [`FAKE_HEADER`] and then `k` closing parentheses (balanced, so the string ends
+/// after them, ISO 32000-2 §7.3.4.2). The scan lexes each string once and never searches
+/// inside it (specs/core/rebuild.md item 3). Every object written is at least 64 bytes, so
+/// the loop ends.
+fn string_objects(o: &mut Out, target: u64, first: u64, tail: u64, nested: bool) -> io::Result<()> {
+    let mut n = first;
+    loop {
+        let room = target.saturating_sub(o.pos.saturating_add(tail).saturating_add(STRING_TAIL));
+        if room < 64 {
+            return Ok(());
+        }
+        let content = room.min(MAX_STRING);
+        o.text(&format!("{n} 0 obj ("))?;
+        if nested {
+            let k = content / (len(FAKE_HEADER).saturating_add(1));
+            o.fill_pattern(FAKE_HEADER, k)?;
+            o.fill(b')', k)?;
+        } else {
+            o.fill(b'u', content)?;
+        }
+        o.text(") endobj\n")?;
+        n = n.saturating_add(1);
+    }
+}
+
+/// Class 13, `rebuild-strings`: no `startxref`, so the rebuild scans the file, which after the
+/// one-page document is string objects to the target, each holding nested fake headers
+/// ([`FAKE_HEADER`]). A valid file once rebuilt: it must open with its one page.
+fn rebuild_strings(o: &mut Out, target: u64) -> io::Result<()> {
+    o.text("%PDF-1.7\n")?;
+    for s in ONE_PAGE {
+        o.text(s)?;
+    }
+    string_objects(o, target, 4, 0, true)
+}
+
+/// The bytes the classic xref section of `rebuild-used` takes at most (three entries).
+const USED_XREF: u64 = 256;
+
+/// Class 14, `rebuild-used`: a valid chain whose entry for the page holds the page tree's
+/// offset, so the page walk's resolve of the kid finds `2 0 obj` there, a used entry whose
+/// header doesn't match (specs/core/rebuild.md item 1, the used entry), and the rebuild scans
+/// the whole file: the one-page document, then string objects to the target. The scan keeps
+/// the trailer's `/Root` (its item 5, rule 1). A valid file once rebuilt: it must open.
+fn rebuild_used(o: &mut Out, target: u64) -> io::Result<()> {
+    o.text("%PDF-1.7\n")?;
+    let mut offsets = Vec::new();
+    for s in ONE_PAGE {
+        offsets.push(o.pos);
+        o.text(s)?;
+    }
+    string_objects(o, target, 4, USED_XREF, false)?;
+    let pages = offsets.get(1).copied().unwrap_or(0);
+    o.xref(&[offsets.first().copied().unwrap_or(0), pages, pages], "")
 }
 
 /// A page's bytes besides its entry's payload (object header, kid reference, xref entry),
