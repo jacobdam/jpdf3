@@ -1,0 +1,9 @@
+## 05:27 UTC PR #1069 design window: owner /approve, ADR 0046 tasks filed, merged
+- Session: worker design-window #1069
+- Picked: rule c (`design-window`) because the owner's `/approve` (https://github.com/jacobdam/jpdf3/pull/1069#issuecomment-7505410588, 04:01 UTC) stands on PR #1069, after its head's `ai-review` success (00:16 UTC, round 4 triage), no `/hold` (ops/tick/design-technical.md step 5).
+- Did: posted "picked up" on the `/approve`. `git merge-tree` of the head on origin/main was clean, so the PR was kept. Filed ADR 0046's 11 tasks #1105 to #1115 in ADR task order (task N is #1104+N), each a sub-issue of #1068, `origin:owner`, `Designed in: #1055`, no `ready`, milestones as the ADR gives them (#1050 option 1): M1 for tasks 1 to 5 and 7, M2 for task 6, M5 for tasks 8 to 11; areas syntax (1 to 4), engine (5), render (6), product (7), edit (8, 11), write (9, 10). The ADR 0045 tasks that tasks 1, 3 and 5 depend on (DocState, resident cap, harness) were closed by the push rule (#1075, #1080, #1084) and are not filed again yet, so those tasks name #1066 on their `Depends on:` line with a body note to add the refiled issue once PR #1067's window ends; task 6 notes the display list's first issue, not filed yet. Commented `tasks filed:` on #1068, enabled auto-merge, removed `owner-todo` from #1068, posted "done:". Removed the worktrees of t/631-approve-bind (PR #1097 merged) and t/1068-job-trace.
+- Result: PR #1069 merged (987ee465), closing #1068, #1050 and #1052; the "done:" replies for the #1050 and #1052 owner comments are left to the session that picks them now that their route closed. ADR 0046 is on main before ADR 0045 (PR #1067, still a blocked draft), against the PR's merge-order note; the owner's `/approve` stood and the merge was clean.
+- Cost: ~15% of context; review rounds n/a (no review round); regraded 0, overturned 0; deferred: none
+- Codex: skipped (no review round)
+- Lesson: none
+- Ignored: none
