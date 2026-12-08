@@ -123,8 +123,9 @@ Not applicable (no UI).
 ## Platforms
 `VmPeak` is Linux-only (`/proc`); elsewhere the report ends after the cap. macOS's footprint is
 to be measured by `cargo xtask limits` with `/usr/bin/time -l` (task 9), not by jpdf-cli. The macOS
-helper, the web worker and the fuzz targets install `CappedAlloc` in later tasks (ADR 0017,
-Requirements on future callers 1).
+helper and the web worker install `CappedAlloc` in later tasks (ADR 0017, Requirements on
+future callers 1). The fuzz targets install it at `FUZZ_CAP` (1024 MiB, exported beside
+`HARD_CAP`; ADR 0017 §1, #519) with its gauge (specs/tooling/fuzz.md item 2).
 
 ## Performance
 Each allocation adds a few atomic operations (`sys.rs`). The report reads `/proc/self/status`

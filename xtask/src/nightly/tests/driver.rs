@@ -216,8 +216,8 @@ impl Steps for Fake {
         (o, b)
     }
 
-    fn fuzz(&mut self) -> (Step, extra::FuzzResult) {
-        let o = self.outcome("fuzz".into());
+    fn fuzz(&mut self, mem: bool) -> (Step, extra::FuzzResult) {
+        let o = self.outcome(format!("fuzz {mem}"));
         let f = extra::FuzzResult {
             status: "crash",
             seconds: 9,
@@ -309,7 +309,7 @@ fn every_step_runs_once_in_the_spec_order_with_its_data() {
             "diff fake-previous a,b-",
             "stale-summary",
             "bench a,b- true",
-            "fuzz",
+            "fuzz true",
             "summary timeout/1 crash/9",
             "issues [] fake-previous a,b- timeout/1 crash/9",
         ]
@@ -331,6 +331,7 @@ fn the_memory_answer_reaches_every_step_that_runs_the_cli() {
     );
     assert_eq!(f.calls[10], "results a,b- complete=false false");
     assert_eq!(f.calls[13], "bench a,b- false");
+    assert_eq!(f.calls[14], "fuzz false");
 }
 
 /// One run per failing step (ADR 0013 "Verification"): a stopping step ends the log at

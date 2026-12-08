@@ -119,9 +119,14 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`); the limits
   harness against its baseline (specs/tooling/limits.md) in `cargo xtask ci linux` at `--mib 64`
   on every PR and in the nightly at 500 MiB (task 8, #517), and with the footprint on macOS in
-  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518). Not yet:
+  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518); every fuzz target
+  under `CappedAlloc` at 1024 MiB with its gauge (`every_target_installs_the_capped_allocator`
+  in `xtask/src/fuzz.rs`) and the nightly's replay of each corpus without a sanitizer under
+  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13). Not yet:
   jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
-  in `cargo xtask ci linux` (task 6); the nightly fuzz replay (task 10).
+  in `cargo xtask ci linux` (task 6); for replayed fuzz inputs, the counted peak against a
+  baseline and the OS peak under 2 GiB − 64 MiB (the replay checks only each exit status, under
+  the 1024 MiB cap and the 2 GiB address-space limit).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
   stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
