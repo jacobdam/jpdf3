@@ -20,7 +20,7 @@
  import re
  import shlex
  import shutil
-@@ -669,9 +671,404 @@
+@@ -669,9 +671,421 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -79,9 +79,10 @@
 +_READ_TOKEN = re.compile(r"[;&|<>`\n]|[^\s;&|<>`]+")
 +_READ_SEP = re.compile(r"[;&|<>`\n]")
 +_READ_FRAG = re.compile(r"[(){}\[\],!@+#^=:~]+")
-+_READ_RECURSE = re.compile(r"-[A-Za-z0-9]*[rR]")
++_READ_RECURSE = re.compile(r"-[A-Za-z0-9]*[rR0-9]")  # -r, -R, and -NUM (ugrep, the session grep, recurses)
 +_READ_HOME = re.compile(r"\$\{home\}|\$home(?![a-z0-9_])")
 +_READ_PWD = re.compile(r"\$\{pwd\}|\$pwd(?![a-z0-9_])|~\+")
++_DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")
 +_STARS = re.compile(r"\*+")
 +_READ_OLD = re.compile(r"\$\{oldpwd\}|\$oldpwd(?![a-z0-9_])|~-")
 +_READ_USER = re.compile(r"(^|[=:])~(?=[a-z_])")
@@ -142,8 +143,8 @@
 +        if ch not in ")]}":
 +            out.append("*" if ch in "^~" or (ch == "#" and out) else ch)
 +    return "".join(out), dot
-+
-+
+ 
+ 
 +def _comps(p):
 +    return [c for c in p.split("/") if c not in ("", ".")]
 +
@@ -158,8 +159,10 @@
 +
 +def _names_target(s, grouped, ctx):
 +    """The reason a word blocks by itself (it names a credential directory or the manifest), or
-+    None. s is the word, lower-cased, home and directory words expanded."""
-+    comps = _comps(s)
++    None. s is the word, lower-cased, home and directory words expanded; `..` is resolved first,
++    and after a directory word a relative word's leading `..` components are dropped (they climb
++    from a directory the rule doesn't know)."""
++    comps = [c for c in _comps(posixpath.normpath(s)) if c != ".."] if s else []
 +    for i, c in enumerate(comps):
 +        if any(_dot_match(c, t, grouped, ctx["dotglob"]) for t in DOT_TARGETS):
 +            return "reading credentials is not allowed"
@@ -214,6 +217,8 @@
 +            return "a search with a relative or missing root after a directory change; name absolute roots"
 +        r = ctx["cwd"] + "/" + r
 +    comps = _comps(_read_path(r))
++    if comps[:1] == ["dev"] and len(comps) > 1:
++        return None  # a device (/dev/null), after .. is resolved
 +    for i, c in enumerate(comps):  # a recursive glob (** or ***) reads everything below its prefix
 +        if len(c) > 1 and c.strip("*") == "":
 +            comps = comps[:i]
@@ -231,6 +236,14 @@
 +    if not inside:
 +        return "a recursive search outside this repository's checkouts (credentials, other trees)"
 +    return None
++
++
++def _recursive_long(f):
++    """A long option getopt_long may read as --recursive or --dereference-recursive: any prefix of
++    either (both grep builds take an unambiguous prefix; an ambiguous one only over-reads)."""
++    name = f.split("=", 1)[0]
++    return len(name) > 2 and name.startswith("--") and (
++        "--recursive".startswith(name) or "--dereference-recursive".startswith(name))
 +
 +
 +def _given(words, flat, i, noarg, long_noarg):
@@ -282,8 +295,8 @@
 +        if pos >= 2:
 +            return True
 +    return pos >= 2 or (pattern_opt and pos >= 1)
- 
- 
++
++
 +def check_bash_reads(cmd, cwd, post_text):
 +    """The read rules (ADR 0038). cmd is the raw command; a single plain tagged gh post is read
 +    without its title and body (the inert view), anything else whole."""
@@ -293,11 +306,12 @@
 +    home = _read_path(os.path.normpath(HOME).lower())
 +    words = [(m.group(), m.start(), m.end(), bool(_READ_SEP.fullmatch(m.group())))
 +             for m in _READ_TOKEN.finditer(src)]
-+    flat = [w[0].replace("'", "").replace('"', "").replace("\\", "") for w in words]
++    flat = [_DOLLAR_QUOTE.sub("", w[0]).replace("'", "").replace('"', "").replace("\\", "") for w in words]
 +    low = [f.lower() for f in flat]
 +    frags = [[x for x in _READ_FRAG.split(f) if x] for f in low]
 +    names = set(x.rsplit("/", 1)[-1] for fs in frags for x in fs)
 +    moved = any(x in DIR_WORDS for x in names) or any(p in f for f in low for p in DIR_PARTS) \
++        or any(f in ("-execdir", "-okdir") for f in low) \
 +        or any(f.startswith(DIR_OPTIONS) for f in flat) \
 +        or (any(t in names for t in DIR_C_TOOLS) and any(f.startswith("-C") for f in flat)) \
 +        or (any(t in names for t in SHELLS) and any(re.match(r"-[^-]*c", f) for f in flat))
@@ -313,46 +327,59 @@
 +        f = _READ_USER.sub(lambda m: m.group(1) + "/users/", f)
 +        f = _READ_TILDE.sub(lambda m: m.group(1) + home, f)
 +        g, dot = _ungroup(f)
-+        forms.append((g, [x for x in _READ_FRAG.split(f) if x], dot))
-+    for g, fs, grouped in forms:
++        forms.append((g, [x for x in _READ_FRAG.split(f) if x], dot, f))
++    for g, fs, grouped, _ in forms:
 +        for s, gr in [(g, grouped)] + [(x, False) for x in fs]:
 +            why = _names_target(s, gr, ctx)
 +            if why:
 +                raise Block(why)
 +    # The searches: each tool word, whether it reads recursively, and whether it gives its roots.
-+    rec_last = max([i for i, f in enumerate(flat) if _READ_RECURSE.match(f) or "recurs" in low[i]]
++    rec_last = max([i for i, f in enumerate(flat) if _READ_RECURSE.match(f) or "recurs" in low[i]
++                    or _recursive_long(low[i])]
 +                   + [i for i, fs in enumerate(frags) for x in fs if _READ_RECURSE.match(x)] + [-1])
 +    if any("grep_options" in f for f in low):
 +        rec_last = len(words)
 +    xargs = "xargs" in names
++    exec_last = max([i for i, f in enumerate(low) if f in FIND_READS] + [-1])
++    git_at, last_git, last_sep = [], -1, -1  # per word: is a git word before it in its simple command
++    for i, fs in enumerate(frags):
++        git_at.append(last_git > last_sep)
++        if words[i][3]:
++            last_sep = i
++        if any(x.rsplit("/", 1)[-1] == "git" for x in fs):
++            last_git = i
 +    first, first_tool, implicit, count = None, None, False, 0
 +    for i, fs in enumerate(frags):
 +        for x in fs:
 +            tool = x.rsplit("/", 1)[-1]
-+            active = given = False
-+            if tool == "grep" and _git_before(words, flat, frags, i):
++            git = tool == "grep" and git_at[i]
++            if git or tool in RG_TOOLS or tool in ALWAYS_TOOLS:
 +                active = True
-+                after = _until_sep(words, i)
-+                given = any(w[0] == "--" and any(not _READ_UNCOUNTED.search(v[0]) for v in after[k + 1:])
-+                            for k, w in enumerate(after))
-+                if any(f.startswith(":") for f in flat[i + 1:]):
-+                    raise Block("git grep with pathspec magic (:/, :(top), :!) is not allowed; name the paths")
 +            elif tool in GREP_TOOLS:
 +                active = rec_last >= i
-+                given = active and _given(words, flat, i, GREP_NOARG, GREP_LONG_NOARG)
-+            elif tool in RG_TOOLS:
-+                active = True
-+                given = _given(words, flat, i, RG_NOARG, RG_LONG_NOARG)
-+            elif tool in ALWAYS_TOOLS:
-+                active = True
 +            elif tool in FIND_TOOLS:
-+                active = xargs or any(low[j] in FIND_READS for j in range(i + 1, len(low)))
-+                given = active and _find_given(words, flat, i)
++                active = xargs or exec_last > i
++            else:
++                continue
 +            if not active:
 +                continue
 +            count += 1
 +            if count > READ_MAX_SEARCHES:
 +                raise Block("too many searches in one command (over %d)" % READ_MAX_SEARCHES)
++            given = False
++            if git:
++                after = _until_sep(words, i)
++                given = any(w[0] == "--" and any(not _READ_UNCOUNTED.search(v[0]) for v in after[k + 1:])
++                            for k, w in enumerate(after))
++                if any(f.startswith(":") or re.search(r"[*?\[]", f) for f in flat[i + 1:]):
++                    raise Block("git grep with pathspec magic (:/, :(top), :!) or a glob pathspec (git's * "
++                                "crosses /) is not allowed; name the paths")
++            elif tool in GREP_TOOLS:
++                given = _given(words, flat, i, GREP_NOARG, GREP_LONG_NOARG)
++            elif tool in RG_TOOLS:
++                given = _given(words, flat, i, RG_NOARG, RG_LONG_NOARG)
++            elif tool in FIND_TOOLS:
++                given = _find_given(words, flat, i)
 +            if first is None:
 +                first, first_tool = i, x
 +            implicit = implicit or not given
@@ -360,20 +387,24 @@
 +    if first is not None:
 +        # every word after the first search's tool (the tool word's other parts too), and with
 +        # xargs, which reads its roots from its input, every word of the command
-+        for j, (g, fs, _) in enumerate(forms):
++        for j, (g, fs, _, f) in enumerate(forms):
 +            if j > first or (xargs and j < first):
 +                roots.append(g)
 +                roots.extend(fs)
++                if "$" in f:
++                    roots.append(f)  # whole, so ${HOME%/} shows as HOME
 +            elif j == first:
 +                roots.extend(x for x in fs if x != first_tool)
 +        if implicit:
 +            roots.append(here)
-+    for g, fs, _ in forms:  # a recursive glob is a search wherever it stands
++    for g, fs, _, _ in forms:  # a recursive glob is a search wherever it stands
 +        if "**" in g:
 +            roots.append(g.split("**", 1)[0] or here)
 +    seen = set()
 +    for r in roots:
-+        if not r or r.startswith("-") or "$" in r or r.startswith("/dev/") or r in seen:
++        if "$" in r and ("home" in r or "pwd" in r):  # ${HOME%/}, ${PWD%/*}: HOME or PWD, cut
++            raise Block("a search root built from HOME or PWD; name the path")
++        if not r or r.startswith("-") or "$" in r or r in seen:
 +            continue
 +        seen.add(r)
 +        why = _root_blocks(r, ctx)
@@ -388,20 +419,6 @@
 +            break
 +        out.append(w)
 +    return out
-+
-+
-+def _git_before(words, flat, frags, i):
-+    """A grep word is git's when a git word comes before it with only options (and the word after an
-+    option) between them, at most 16 words back: `git -C x -c a=b --no-pager grep`."""
-+    for j in range(i - 1, max(i - 17, -1), -1):
-+        w = words[j]
-+        if w[3]:
-+            return False
-+        if any(x.rsplit("/", 1)[-1] == "git" for x in frags[j]):
-+            return True
-+        if not (flat[j].startswith("-") or (j > 0 and flat[j - 1].startswith("-"))):
-+            return False
-+    return False
 +
 +
 +def _find_given(words, flat, i):
@@ -425,7 +442,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -681,6 +1078,7 @@
+@@ -681,6 +1095,7 @@
          check_text_rules(view, cmd)
      post_text = check_gh_posts(cmd)
      inert_c = inert_view(cmd, post_text)
@@ -433,7 +450,7 @@
      # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
      # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
      # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
-@@ -904,13 +1302,22 @@
+@@ -904,13 +1319,22 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -458,7 +475,7 @@
      sys.exit(0)
  
  
-@@ -981,8 +1388,21 @@
+@@ -981,8 +1405,21 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),

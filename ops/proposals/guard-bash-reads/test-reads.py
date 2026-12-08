@@ -184,6 +184,29 @@ cd x && cat ~-/hosts.yml
 cd x && grep -r y $PWD
 cd x && grep -r y ~+
 cd {T}/crates && grep -rn x {T}/crates | head
+cat ~/$'.ssh'/id_ed25519
+cat ~/$".ssh"/id_ed25519
+cat ~/.ss$''h/id_ed25519
+grep -rn x crates $'ops'
+grep -rn x crates $"."
+rg x crates -- $'..'
+grep -rn x /dev/..
+grep -rn x crates /dev/..{T}/ops
+grep --rec WORD
+grep --recu WORD
+grep -9 WORD
+cat ~/.config/git/../gh/hosts.yml
+cd ops/judge && cat corpus/../corpus/e*
+cd ops && cat judge/corpus/../corpus/e*
+cd ops/judge/x && cat ../corpus/e*
+grep -r x crates ${HOME%/}
+grep -r x ${PWD%/*}\t{T}/crates
+find ../crates -maxdepth 0 -execdir grep -r y ops \;\t{T}/crates
+git -c 'x.y=a b' grep -e WORD
+git -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 -c a=1 grep WORD
+git grep --no-index WORD -- crates '*.tsv'
+git grep WORD -- crates '*corpus*'
+git grep WORD -- . '../*.tsv'\t{T}/crates
 """.strip("\n").split("\n")
 
 # Ordinary commands the rules let through (each from {T} unless a directory follows a tab).
@@ -374,8 +397,11 @@ def main():
         for m in MOVES:
             for r in RELATIVE:
                 expect(fill(m) + r, tree, True, "directory word")
+        for cmd, want in closed_lists():
+            expect(fill(cmd), tree, want, "closed list")
         timing(mod, tree, fails)
         total += len(TIMING) + 1
+        total += limits(mod, tree, fails)
         total += fail_closed(guard, tree, env, fails)
     finally:
         shutil.rmtree(base, ignore_errors=True)
@@ -383,6 +409,81 @@ def main():
         print("FAIL " + f)
     print("guard-bash-reads: %d/%d passed" % (total - len(fails), total))
     return 1 if fails else 0
+
+
+# ------------------------------------------------------------------ the closed lists
+def closed_lists():
+    """One case per entry of each closed list (P25: each closed list has a case per entry), with
+    a nearest miss that passes. Written out here, not read from the guard, so an entry the guard
+    drops fails its case."""
+    out = []
+    for t in "grep egrep fgrep ggrep gegrep gfgrep".split():
+        out += [(t + " -r x .", True), (t + " x .", False)]
+    for t in "rg ag ack ack-grep".split():
+        out += [(t + " x", True)]
+    for t in "find gfind".split():
+        for r in "-exec -execdir -ok -okdir".split():
+            out += [("%s ops %s cat {} +" % (t, r), True)]
+        out += [(t + " ops -name x", False)]
+    for r in ["-r", "-R", "-nr", "--recursive", "--dereference-recursive", "--rec", "--recu", "-d recurse",
+              "--directories=recurse", "-9"]:
+        out += [("grep %s x ." % r, True)]
+    out += [("grep -n x .", False)]
+    tail = "; grep -rn y crates"
+    for w in ["cd x", "chdir x", "pushd x", "popd", "eval x", "source x", "CDPATH=x", "cdpath+=(x)",
+              "setopt autocd", "setopt auto_cd", "echo $OLDPWD", "ls ~-", "make --chdir=x", "make --directory=x",
+              "x --git-dir=x", "x --work-tree=x", "git -C x ls", "env -C x ls", "genv -C x ls",
+              "find crates -execdir ls ;", "find crates -okdir ls ;"]:
+        out += [(w + tail, True)]
+    out += [("make -C x" + tail, False)]
+    for sh in "bash sh zsh dash ksh fish csh tcsh".split():
+        out += [(sh + " -c ls" + tail, True), (sh + " x.sh" + tail, False)]
+    for t in "hosts.yml config.yml state.yml auth.json id_x known_hosts authorized_keys gh/x".split():
+        out += [("cd x && cat " + t, True), ("cat " + t, False)]
+    for f in "-H -L -P -E -X -d -s -x".split():
+        out += [("find %s -exec cat {} +" % f, True), ("find %s crates -exec cat {} +" % f, False)]
+    out += [("find -f crates -exec cat {} +", False)]
+    for o in ["-e", "-f", "--regexp", "--file"]:
+        out += [("grep -r crates %s x" % o, False), ("rg crates %s x" % o, False)]
+    out += [("grep -r crates --foo x", True), ("rg crates --foo x", True)]
+    for o in "-A -B -C -D -d -m".split():
+        out += [("grep -r %s x crates" % o, True)]
+    out += [("grep -rni x crates", False)]
+    for t in [".ssh", ".codex", ".config/gh"]:
+        out += [("cat ~/%s/x" % t, True)]
+    out += [("cat ~/.sshx/x", False)]
+    return out
+
+
+def limits(mod, tree, fails):
+    """Each limit at its value passes and one past it blocks."""
+    def run(cmd):
+        try:
+            mod.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": tree})
+            return False
+        except mod.Block:
+            return True
+    n = 0
+    cap = getattr(mod, "READ_MAX", 65536)
+    searches = getattr(mod, "READ_MAX_SEARCHES", 16)
+    checks = [("a command at the length cap", "ls " + "a" * (cap - 3), False),
+              ("searches at the cap", "rg x crates; " * searches, False),
+              ("one search past the cap", "rg x crates; " * (searches + 1), True)]
+    for name, cmd, want in checks:
+        n += 1
+        if run(cmd) != want:
+            fails.append("limit %s: blocked=%s, expected %s" % (name, not want, want))
+    # the tree has three checkouts: at a limit of 3 a search passes, at 2 it blocks
+    saved = getattr(mod, "READ_MAX_CHECKOUTS", None)
+    for limit, want in ((3, False), (2, True)):
+        n += 1
+        mod.READ_MAX_CHECKOUTS = limit
+        getattr(mod, "_CHECKOUTS", {}).clear()
+        if run("grep -rn x crates") != want:
+            fails.append("limit checkouts at %d: expected blocked=%s" % (limit, want))
+    mod.READ_MAX_CHECKOUTS = saved
+    getattr(mod, "_CHECKOUTS", {}).clear()
+    return n
 
 
 # ------------------------------------------------------------------ clause 3
@@ -419,10 +520,16 @@ TIMING = [
     ("dashes", "grep -r x ", "-- "),
     ("directory words", "grep -r x ", "cd a "),
     ("git words", "grep -r x ", "git -c a "),
-    ("find words", "find ", "-L "),
+    ("find options", "find ", "-L "),
     ("dot names", "cat ", ".s?h/ "),
     ("tails", "cd x; cat ", "id_a/b "),
     ("expansions", "cat ", "${home}~+$pwd "),
+    ("find words", "", "find "),
+    ("find before -exec", "", "-exec find "),
+    ("git grep words", "", "git grep "),
+    ("git words", "", "git "),
+    ("dollar quotes", "grep -r x ", "$'a' "),
+    ("dot-dot words", "cd x; cat ", "a/../"),
 ]
 
 
