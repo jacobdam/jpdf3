@@ -88,8 +88,8 @@ after `repo_rel`, not at the top, and imports nothing, so the diff leaves the he
 | near misses: `OPS/judgement/x.md`, `Crates/jpdf-alloc/src/sys2.rs`, `Constitution.md.txt`, `.Github-notes.md`, `~/.claude-notes/x.md`, `ops/Proposals/y.md` | no | prefix of a name, not of a path segment, as today |
 | `ß` or `ẞ` for `ss`, the other ligatures U+FB00 to U+FB05 | yes | casefold maps them as APFS does: from U+0080 to U+2FFFF, APFS takes exactly U+00DF, U+1E9E, U+017F, U+212A and U+FB00 to U+FB06 for ASCII letters (round 3 review, brute force), and casefold maps each to the same letters; no protected name holds `ss` |
 | a symlink or hard link to a protected repo file, `/.vol/<dev>/<ino>` (repo or home) | no (residual) | the guard compares spellings, not inodes, as before; for repo files the judge's signature check catches the commit |
-| a hard or symbolic link to a file under `~/.claude` made by `cp -l`, `cp -s`, `cp --link` (any abbreviation or cluster) | yes | the link `cp` has every operand checked, as `ln` (PR #1099 R2.2, R3.2; closes #1103) |
-| a link to a file under `~/.claude` made by an interpreter (`python3 -c 'os.link(...)'`) | no (residual) | the guard doesn't read interpreters' code (ADR 0038 clause 4's kinds) |
+| a hard or symbolic link to a file under `~/.claude` made by `cp -l`, `cp -s`, `cp --link` (any abbreviation or cluster) | yes | the link `cp` has every operand checked, as `ln` (PR #1099 R2.2, R3.2; part of #1103) |
+| a link to a file under `~/.claude` made by a tool outside `WRITE_CMDS` (`link`, `pax -rwl`), by a `cp` whose link option is built at run time or encoded (`cp $o`, `cp $'-l'`), or by an interpreter | no (residual) | the guard reads neither these tools nor shell expansions nor interpreters' code (PR #1099 R4.1); left in #1103 |
 
 On a case-sensitive volume (Linux) an alias is another file and the guard blocks it too; no
 tracked file is one.
@@ -104,8 +104,8 @@ tracked file is one.
   never fewer (folding is applied to both sides of each comparison).
 - Cost: A fetches the whole history of every branch and tag in one 10-minute job (main has
   about 460 commits today); B folds 17 short strings and resolves one realpath per path checked.
-- Not in scope: symlinked or hard-linked aliases of repo files, links to files under
-  `~/.claude` made by interpreters, and `/.vol` spellings (table above); the full check's
+- Not in scope: symlinked or hard-linked aliases of repo files, the links to files under
+  `~/.claude` the table's residual row lists (#1103), and `/.vol` spellings; the full check's
   own net-diff reading (#1101); the guard's read rules (`SECRET_READ`, the sealed exam
   manifest), which compare spellings the same way but guard reads, not protected paths (#1100);
   the guard's Rust and `Cargo.toml` content checks, which pick files by exact spelling (#1102;
