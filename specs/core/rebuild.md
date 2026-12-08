@@ -122,7 +122,9 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    and the object count the chain read and the scan spent (Limits). Its report
    (specs/core/recovery.md) is the cause and the tolerances read from the view: the kinds the
    chain read and the scan's lexer noted are dropped with the chain's view, and only the scan's
-   own `EncryptNullOverOlder` (item 5) and what later resolves note are kept. The engine and the
+   own `EncryptNullOverOlder` (item 5) and what later resolves note are kept (test
+   `the_report_holds_what_the_view_reads`: a name escape in a trailer is dropped, one in the
+   catalog the walk resolves is noted). The engine and the
    CLI read it as any document: `jpdf-cli info` prints its page count (exit 0).
 
 ## Persistence

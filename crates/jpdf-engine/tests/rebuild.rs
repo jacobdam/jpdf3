@@ -786,3 +786,32 @@ fn a_broken_cross_reference_stream_starts_the_rebuild() {
         Err(EngineError::Unsupported("filtered cross-reference streams"))
     );
 }
+
+/// The rebuilt view's report holds only what is read from the view (specs/core/rebuild.md item
+/// 6): a `#zz` name escape in a trailer, lexed by the chain read and by the scan, is dropped
+/// with the chain's view, while the same escape in the catalog, which the page walk resolves
+/// from the view, is noted (`NameEscape`). qpdf, mutool and pdfinfo read both files as 2 pages.
+#[test]
+fn the_report_holds_what_the_view_reads() {
+    let file = |objects: String| {
+        let table_at = objects.len();
+        let trailer = "/Size 5 /Root 1 0 R /A#zz 1 /Prev (x)";
+        objects.clone() + &xref(&offsets(&objects, 4), trailer, table_at)
+    };
+    let objects = HEADER.to_owned() + &body(2);
+    assert_eq!(
+        open("escape-in-failed-trailer", &file(objects.clone())),
+        rebuilt(2, RebuildCause::BadSection)
+    );
+    let in_catalog = file(objects.replacen("/Type /Catalog", "/A#zz 1 /Type /Catalog", 1));
+    assert_eq!(
+        open("escape-in-catalog", &in_catalog),
+        Ok((
+            2,
+            Recovery::new(
+                Some(RebuildCause::BadSection),
+                Tolerances::of(&[Tolerance::NameEscape])
+            )
+        ))
+    );
+}
