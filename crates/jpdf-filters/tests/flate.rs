@@ -97,7 +97,8 @@ fn the_output_caps_hold_at_the_exact_length_and_refuse_one_below() {
         ),
     ] {
         let (out, left) = run(&d, &stream, &l);
-        let charged = if want.is_ok() { 3000 } else { 0 };
+        // A refusal at the cap is charged the cap (#1009): 2999, the limit that set it.
+        let charged = if want.is_ok() { 3000 } else { 2999 };
         assert_eq!(out, want, "{l:?}");
         assert_eq!(left, l.max_decoded_bytes_per_document - charged, "{l:?}");
     }
@@ -118,7 +119,8 @@ fn a_bomb_stops_at_the_cap() {
         out,
         Err(FilterError::LimitExceeded("decoded bytes per stream"))
     );
-    assert_eq!(left, 1 << 30);
+    // The refused stage is charged its cap, the most its backend decoded (#1009).
+    assert_eq!(left, (1 << 30) - (1 << 20));
 }
 
 #[test]

@@ -96,8 +96,8 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      (`Inflate`'s contract). Then the output's length is charged to the budget (item 5): the
      budget counts bytes produced, and the miniz adapter's first buffer is 4 KiB whatever the
      output, so charging the capacity would charge 4 KiB for a 5-byte stream. A buffer whose
-     capacity passes the cap is refused with the cap's limit (Limits), nothing charged. The
-     backend's results:
+     capacity passes the cap is refused with the cap's limit (Limits), charged its length within
+     the cap (Limits, Per document). The backend's results:
      - `DecodeStatus::Complete`: the output.
      - `DecodeStatus::Truncated` (bytes decoded, then the input ended before the final block or
        the Adler-32 trailer) and `BackendError::Truncated` (nothing decodable: an empty stream,
@@ -211,7 +211,8 @@ pipeline (not yet).
   document budget of 14 decodes with nothing left, 13 fails at the predictor, 7 at LZWDecode;
   per-stream caps of 8 and 7; no predictor charges 8 only). FlateDecode has no counting pass:
   the cap goes down to the backend as `max_output_bytes`, and the backend's `LimitExceeded`, or
-  an output buffer whose capacity passes the cap, is the cap's error, nothing charged:
+  an output buffer whose capacity passes the cap, is the cap's error, the failed stage's work
+  charged (Per document):
   `the_stage_passes_its_input_and_cap_down_and_charges_the_output` (the cap after an earlier
   stage's charge), `the_output_is_charged_by_its_length_its_buffer_held_within_the_cap` (a
   buffer of 40 at caps of 40 and 39, both limits and the tie),
@@ -229,7 +230,7 @@ pipeline (not yet).
   nothing, so the input read across calls is bounded only by how often the caller decodes (each
   call reads at most `MAX_FILTERS` stage inputs twice, Time). A stage that fails after its count
   keeps its charge (a refused allocation) and the stages before it keep theirs; a stage over its
-  cap is refused before any allocation or charge. Tests:
+  cap is refused before any allocation. Tests:
   `the_document_budget_spans_stages_and_calls`, `a_malformed_stage_keeps_the_charges_before_it`,
   `a_refused_allocation_is_the_memory_limit_after_the_charge` (over the cap with a gauge that
   refuses every allocation and counts its reads: the cap's error, no gauge read and nothing
@@ -238,9 +239,48 @@ pipeline (not yet).
   a 2-byte output, 1 byte is `LimitExceeded("memory")` after the charge), and
   `a_refused_predictor_allocation_is_the_memory_limit` (a gauge refusing only its second read, the
   predictor's buffer: the memory error after exactly 2 reads; without the predictor, 1).
-  FlateDecode: `a_failed_flate_stage_keeps_the_charges_before_it`. A failed stage's own work is
-  not charged (a counting pass that reached its cap, a FlateDecode backend that decoded up to the
-  cap before failing), so many failing streams cost uncharged work; #1009 charges it.
+  FlateDecode: `a_failed_flate_stage_keeps_the_charges_before_it`.
+  **A failed stage is charged its own work** (#1009), so a document of many streams that each
+  fail near the cap spends its budget as one of streams that decode: each failure is charged at
+  least the output its stage produced before failing, never more than its cap. Every way a
+  stage fails, in code order:
+  - **A counting pass** (ASCIIHexDecode, ASCII85Decode, RunLengthDecode, LZWDecode, a
+    predictor step) that stops at its cap: charged the cap, which its pass read its input up to,
+    whatever count it held before the step that would pass it (a repeat run of 128 bytes over a
+    cap of 100 is charged 100, with a count of 0).
+  - A counting pass that fails otherwise (`Malformed`): charged the count it reached.
+  - Its allocation refused (`LimitExceeded("memory")`): charged its count, taken before the
+    allocation, as before. Its filling pass runs the same checks over the same input as the
+    counting pass that passed, so it fails only on a bug, after that charge.
+  - **A FlateDecode stage** whose backend returns a stream cut short (`DecodeStatus::Truncated`):
+    charged the bytes decoded, within the cap.
+  - Its buffer past the cap: charged the buffer's length, within the cap.
+  - A backend error (every `BackendError` variant): the backend reports no length with an error,
+    so the stage is charged the most a zlib stream of the input's length can decode to, 1032
+    bytes per input byte, within the cap (`flate::failed_work`). 1032 is deflate's largest
+    ratio (RFC 1951): in a dynamic block a one-bit literal/length code for length 258 (code 285,
+    no extra bits, §3.2.5) and a one-bit code for the only distance code (distance 1, no extra
+    bits; one distance code is one bit, §3.2.7), so each 2 bits give at most 258 bytes. It
+    overcharges a stream that fails early (a bad zlib header in a 1 KiB stream is charged about
+    1 MiB), which only a document of about 4000 such streams notices at the defaults (4 GiB), and
+    then as a
+    `LimitExceeded("decoded bytes per document")` on later decodes, never a wrong output. Its
+    zero-filled buffer space past the output is not charged, as for a stage that decodes.
+  - A parameter error (item 4) or `Unsupported` stage before its decoder runs: no work, nothing
+    charged.
+
+  The error is chosen before the charge, so the charge never changes which limit it names: a
+  per-stream cap of 100 with 150 left names the per-stream limit, though 50 are left after.
+  Tests: `a_failed_counting_pass_is_charged_its_work` (the repeat run at both limits, the tie
+  and the order row; one `Malformed` row per counted decoder, two for ASCIIHexDecode and
+  RunLengthDecode, with its count pinned), `a_failed_predictor_step_is_charged_its_count` (8
+  inflated bytes, then one PNG row of 3 before a bad algorithm byte),
+  `a_failed_flate_stage_is_charged_its_work` (one input byte under caps of 2000, 1032 and 1031;
+  the order row for a backend limit and for a buffer past the cap; a buffer and a cut stream
+  longer than the cap), `each_backend_error_maps_to_one_filter_error` (each variant charged
+  3 × 1032), and through the miniz adapter `the_output_caps_hold_at_the_exact_length_and_refuse_one_below`
+  and `a_bomb_stops_at_the_cap` (each refusal charged its cap) and `tests/global_meter.rs` (a
+  refused buffer charged its cap of 2).
 - **Chain length:** `MAX_FILTERS` (16) stages; 16 passes, 17 is `LimitExceeded`
   (`chain_length_at_the_bound_and_one_past`). Not a `Limits` field: it bounds a fixed array,
   and each stage's output is already charged to the document budget.
@@ -321,8 +361,12 @@ pipeline (not yet).
     and a one-below row for both limits; the early-stop test fails if the count reads past the
     cap (it would report the later `Malformed`).
   - A document budget not charged, charged once per call instead of per stage, or not kept
-    across calls: `the_document_budget_spans_stages_and_calls` (stage 2 refused after stage 1's
-    charge, a later call refused at 0, the remaining value pinned with literals).
+    across calls: `the_document_budget_spans_stages_and_calls` (a first call's charge, then
+    stage 2 of a later call refused after stage 1's charge, a later call refused at 0, the
+    remaining value pinned with literals).
+  - A failed stage charged nothing, the count in place of the cap at an over-cap stop, a
+    constant, the cap in place of Flate's bound, or a charge taken before the error is chosen:
+    the Per document tests (#1009); cargo mutants on the change caught all 15 viable mutants.
   - A wrong limit name in the error: the tie row pins the per-stream name, the document rows
     the document's.
   - Filters run in reverse order: `stages_run_in_order_and_each_output_is_charged` runs both
