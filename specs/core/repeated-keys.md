@@ -208,8 +208,9 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    - a repeat whose first entry is `a` or `b` reads as the file with that entry alone, since
      `Dict::get` answers the first entry;
    - a repeat whose first entry is null (`na`, `nn`) reads as `Dict::get`'s `Some(Null)`, the
-     same for both shapes: jpdf-crypt refuses it as a value of the wrong type (for `/U`,
-     "/U not 32 bytes"; for `/V`, "an integer entry is not an integer"), as no one-entry file
+     same for both shapes and every password: jpdf-crypt refuses it as a value of the wrong
+     type (for `/U`, "/U not 32 bytes"; for `/V`, "an integer entry is not an integer";
+     `NULL_FIRST` pins each key's error), as no one-entry file
      reads, and `take_first_id` reads it as no `/ID` ("encrypted document without a first /ID
      string"), as the `-` and `n` files read;
    - `XrefDocument::open` refuses every repeated trailer `/Encrypt`, `aa` included, as
@@ -284,11 +285,12 @@ Self-check:
      engine reads `a` and `b` differently, with `ab` unlike `a` there.
   7. Part 2's pins of jpdf: `jpdf_reads_a_repeated_key_as_its_first_entry_today` checks every
      repeat row against the reading of its first entry (or the null-first and `/Encrypt`
-     readings item 10 names), and `JPDF_UNLIKE_LAST` pins the count per key, so a row that comes
-     to read as its last entry fails both. A change that moves a row from one reading of its
-     first entry to another the model allows (another error text for a null first, on a key
-     other than `/ID`) still passes the model; the per-key count catches it only if the row
-     then reads as its last entry.
+     readings item 10 names, each pinned to its exact error: `NULL_FIRST` and the repeated
+     `/Encrypt`'s), and `JPDF_UNLIKE_LAST` pins the count per key, so a row that comes to read
+     as its last entry fails both. A row whose first entry is `a` or `b` is compared with that
+     entry's one-entry file only, so a change that reads both differently but alike still
+     passes the model (the one-entry readings are not this table's question, item 5);
+     `jpdf_tells_a_from_b_on_the_keys_it_reads` catches it where `a` and `b` then read alike.
 - **Secrets (P12):** part 2's test gives password text to `jpdf_crypt::unlock` only and reads
   back which password unlocked the file; it reads no key. The passwords and keys are test
   data of files we made.

@@ -453,13 +453,51 @@ fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
     assert_eq!(distinguished.join(" "), words(JPDF_DISTINGUISHED));
 }
 
+/// jpdf's error for a repeat whose first entry is null (`na`, `nn`), with every password.
+const NULL_FIRST: [(&str, &str); 15] = [
+    (
+        "r4.Filter",
+        "malformed encryption dictionary: /Filter is not a name",
+    ),
+    ("r4.V", INTEGER),
+    ("r4.R", INTEGER),
+    ("r4.P", INTEGER),
+    ("r4.O", "malformed encryption dictionary: /O not 32 bytes"),
+    ("r4.U", "malformed encryption dictionary: /U not 32 bytes"),
+    (
+        "r4.EncryptMetadata",
+        "malformed encryption dictionary: /EncryptMetadata is not a boolean",
+    ),
+    (
+        "r4.CF",
+        "malformed encryption dictionary: /CF is not a dictionary",
+    ),
+    ("r4.StmF", FILTER_NAME),
+    ("r4.StrF", FILTER_NAME),
+    ("r4.EFF", FILTER_NAME),
+    (
+        "stdcf.CFM",
+        "malformed encryption dictionary: /CFM is not a name",
+    ),
+    (
+        "stdcf.Length",
+        "malformed encryption dictionary: crypt filter /Length is not an integer",
+    ),
+    ("r3.Length", INTEGER),
+    (
+        "trailer.ID",
+        "not implemented: encrypted document without a first /ID string",
+    ),
+];
+const INTEGER: &str = "malformed encryption dictionary: an integer entry is not an integer";
+const FILTER_NAME: &str = "malformed encryption dictionary: /StmF, /StrF or /EFF is not a name";
+
 /// jpdf reads a repeat today as `Dict::get` answers it, the first entry (#558, part 1's
 /// finding for the other dictionaries):
 /// - a first entry `a` or `b`: the repeat reads as the file with that entry alone;
 /// - a first null (`na`, `nn`): `Dict::get` answers `Some(Null)`, which jpdf-crypt reads as a
-///   value of the wrong type (`/V` "an integer entry is not an integer", `/U` "/U not 32
-///   bytes"), as no one-entry file reads (`*`); `take_first_id` reads it as no `/ID`, as the `-`
-///   and `n` files read (`-n`). Both shapes read alike;
+///   value of the wrong type (`NULL_FIRST` pins each error), as no one-entry file reads (`*`);
+///   `take_first_id` reads it as no `/ID`, as the `-` and `n` files read (`-n`);
 /// - the trailer's `/Encrypt`: `XrefDocument::open` refuses every repeat, `aa` included, as
 ///   `Unsupported("duplicate /Encrypt key")`.
 #[test]
@@ -476,7 +514,12 @@ fn jpdf_reads_a_repeated_key_as_its_first_entry_today() {
                         "{s} {pw}"
                     );
                 } else if first == "n" {
-                    assert_eq!(reading, jpdf(&build(k, "nn"), pw), "{k} {s} {pw}");
+                    let error = NULL_FIRST
+                        .iter()
+                        .find(|(key, _)| *key == k)
+                        .map(|(_, e)| *e)
+                        .unwrap_or_default();
+                    assert_eq!(reading, format!("x {error}"), "{k} {s} {pw}");
                     let want = if k == "trailer.ID" { "-n" } else { "*" };
                     assert_eq!(like(k, pw, &reading), want, "{k} {s} {pw}");
                 } else {
