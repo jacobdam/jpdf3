@@ -15,6 +15,7 @@ mod close;
 mod lessons;
 mod outcome;
 mod parked;
+mod pushes;
 mod repeat;
 mod routes;
 mod status;
@@ -270,6 +271,8 @@ fn blocked_live(since: &str) -> Result<String, Error> {
 fn design_ready_live(prs: &str) -> Result<String, Error> {
     let what = "gh api …/timeline";
     let mut parts = Vec::new();
+    // Read once, and only when a design PR is open (no command runs otherwise).
+    let mut pending: Option<std::collections::BTreeSet<String>> = None;
     for p in parse_prs(prs).map_err(Error::Broken)? {
         if !p.design_label() {
             continue;
@@ -296,8 +299,14 @@ fn design_ready_live(prs: &str) -> Result<String, Error> {
                 ));
             }
         }
+        // #631: the pushes since the branch was created, for step 3's triage binding.
+        let on_main = match &pending {
+            Some(set) => set,
+            None => pending.insert(pushes::pending_on_main()?),
+        };
+        let member = pushes::live_member(&p.branch, on_main)?;
         parts.push(format!(
-            r#"{{"number":{n},"events":[{}]}}"#,
+            r#"{{"number":{n},"events":[{}]{member}}}"#,
             events.join(",")
         ));
     }
@@ -2595,6 +2604,7 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
     let commands = newest_commands(&inp.holds)?;
     let ready_at = ready_times(&inp.design_ready)?;
     let triaged = triage_times(&inp.holds)?;
+    let pushed = pushes::parse(&inp.design_ready)?;
     let approved = approvals(&inp.holds)?;
     let issues = parse_issues(&inp.issues)?;
     let (red, nightly_red) = main_red(&inp.runs, inp.nightly_jobs.as_deref())?;
@@ -2658,15 +2668,20 @@ fn choose_pick(inp: &Inputs) -> Result<(Pick, Vec<String>), String> {
             // Not failing implies an `ai-review` success on the head; `review` is checked
             // anyway, so a PR without its time is never picked.
             let review = p.review.as_ref()?;
+            // #631: the triage counts only when every push at or after it is a record
+            // change (GitHub's push times, so a re-post after another push can't keep it).
             let reviewed = review
                 .target
                 .as_ref()
                 .and_then(|u| triaged.get(&(p.number, u.clone())))
+                .filter(|t| pushes::records_since(pushed.get(&p.number), t))
                 .unwrap_or(&review.started)
                 .clone();
             // #372: the owner's newest command is an `/approve` at or after the review it
             // saw, so it covers the reviewed content. A record-only re-post links the same
-            // triage, so it keeps the approval; a new round's triage, later, ends it.
+            // triage, so it keeps the approval; a new round's triage, later, ends it, and so
+            // does any other push after the triage (#631: the review then counts from the
+            // status's own time, after the push).
             if approved.get(&p.number).is_some_and(|(a, _)| *a >= reviewed) {
                 return Some((p, true));
             }

@@ -5750,10 +5750,30 @@ fn design_ready(entries: &[(u64, &[&str])]) -> (&'static str, Option<String>) {
                 .iter()
                 .map(|t| format!(r#"{{"event":"ready_for_review","created_at":{t:?}}}"#))
                 .collect();
-            format!(r#"{{"number":{n},"events":[{}]}}"#, ev.join(","))
+            format!(
+                r#"{{"number":{n},"events":[{}],"pushes":[]}}"#,
+                ev.join(",")
+            )
         })
         .collect();
     ("design-ready.json", Some(format!("[{}]", e.join(","))))
+}
+
+/// `design-ready.json` with PR 320 marked ready at `ready` and the `pushes` member `pushes`
+/// (raw JSON, `None` for no member: its pushes are unknown, #631).
+fn design_ready_pushed(ready: &str, pushes: Option<&str>) -> (&'static str, Option<String>) {
+    let member = pushes.map_or_else(String::new, |p| format!(r#","pushes":{p}"#));
+    (
+        "design-ready.json",
+        Some(format!(
+            r#"[{{"number":320,"events":[{{"event":"ready_for_review","created_at":{ready:?}}}]{member}}}]"#
+        )),
+    )
+}
+
+/// One push of a `pushes` member: GitHub's time and whether it held record changes only.
+fn push(at: &str, record: bool) -> String {
+    format!(r#"{{"at":{at:?},"record":{record}}}"#)
 }
 
 /// The design PR (and the base PRs) in `prs.json`.
@@ -6147,6 +6167,13 @@ fn step3_design_window_malformed_inputs_exit_1() {
         r#"[{"number":320,"events":[{"created_at":"2026-11-23T06:00:00Z"}]}]"#.to_owned(),
         r#"[{"number":320,"events":[]},{"number":320,"events":[]}]"#.to_owned(),
         r#"[{"number":"320","events":[]}]"#.to_owned(),
+        // #631: `pushes` not an array, an entry without `at` or `record`, a malformed `at`, a
+        // `record` that isn't a boolean.
+        r#"[{"number":320,"events":[],"pushes":{}}]"#.to_owned(),
+        r#"[{"number":320,"events":[],"pushes":[{"record":true}]}]"#.to_owned(),
+        r#"[{"number":320,"events":[],"pushes":[{"at":"2026-11-23T06:00:00Z"}]}]"#.to_owned(),
+        r#"[{"number":320,"events":[],"pushes":[{"at":"2026-11-23 06:00:00","record":true}]}]"#.to_owned(),
+        r#"[{"number":320,"events":[],"pushes":[{"at":"2026-11-23T06:00:00Z","record":"true"}]}]"#.to_owned(),
     ] {
         exit1(&[with_pr(&base_pr), set("design-ready.json", text.clone())], &text);
         // Parsed in full whatever is picked, also with no design PR open.
@@ -6501,6 +6528,102 @@ fn step3_design_pr_failing_in_its_window() {
             "planner",
             "held {p}"
         );
+    }
+}
+
+// #631 (audit 0007 AS.4, CX.1): the linked triage's time counts only when every push at or
+// after it held record changes only, by GitHub's push times in `design-ready.json`'s
+// `pushes`; otherwise the status's own time counts, so the window restarts and an earlier
+// `/approve` is void.
+#[test]
+fn step3_design_window_triage_binds_to_record_pushes() {
+    let issue_todo = plus(
+        "issues.json",
+        &[issue(321, "adr", &["design", "owner-todo"])],
+    );
+    let linked = format!("{TRIAGE_URL:?}");
+    let go = |rollup: &str, ready_at: &str, pushes: Option<&str>, comments: &[String]| {
+        pick(&[
+            with_pr(&design_pr(320, EARLY, rollup, &[])),
+            design_ready_pushed(ready_at, pushes),
+            issue_todo.clone(),
+            holds(&[(320, comments)]),
+        ])
+    };
+    // The window: triage at EARLY, success re-posted at AFTER_24H linking it.
+    let later = "2026-11-22T00:00:00Z";
+    let window = |pushes: Option<&str>| {
+        go(
+            &reviewed_to(AFTER_24H, &linked),
+            EARLY,
+            pushes,
+            &[triage(EARLY)],
+        )
+    };
+    const PICKED: &str = "worker design-window #320";
+    for (pushes, want, why) in [
+        (Some("[]".to_owned()), PICKED, "no push"),
+        (
+            Some(format!("[{},{}]", push(later, true), push(EARLY, true))),
+            PICKED,
+            "record pushes after and in the triage's second",
+        ),
+        (
+            Some(format!("[{}]", push("2026-11-20T23:59:59Z", false))),
+            PICKED,
+            "another push a second before the triage",
+        ),
+        (
+            Some(format!("[{}]", push(later, false))),
+            "planner",
+            "another push after the triage",
+        ),
+        (
+            Some(format!("[{}]", push(EARLY, false))),
+            "planner",
+            "another push in the triage's second",
+        ),
+        (
+            Some(format!(
+                "[{},{}]",
+                push(AFTER_24H, true),
+                push(later, false)
+            )),
+            "planner",
+            "another push, then a record push",
+        ),
+        (None, "planner", "pushes unknown"),
+    ] {
+        assert_eq!(window(pushes.as_deref()), want, "{why}");
+    }
+
+    // The owner's `/approve` (Codex's fixture, CX.1): triage at REVIEW_AT, approval at
+    // AFTER_REVIEW, a push at 05:45, a success at 05:55 linking the REVIEW_AT triage. NOW is
+    // 06:00, so the window hasn't passed: only the approval could pick it.
+    let pushed_at = "2026-11-24T05:45:00Z";
+    let approval = comment("jacobdam", "/approve", AFTER_REVIEW, APPROVE_URL);
+    let approve = |pushes: Option<&str>| {
+        go(
+            &reviewed_to("2026-11-24T05:55:00Z", &linked),
+            REVIEW_AT,
+            pushes,
+            &[triage(REVIEW_AT), approval.clone()],
+        )
+    };
+    for (pushes, want, why) in [
+        (
+            Some(format!("[{}]", push(pushed_at, true))),
+            PICKED,
+            "record push",
+        ),
+        (
+            Some(format!("[{}]", push(pushed_at, false))),
+            "planner",
+            "another push",
+        ),
+        (None, "planner", "pushes unknown"),
+    ] {
+        assert_eq!(approve(pushes.as_deref()), want, "approve, {why}");
     }
 }
 
