@@ -360,7 +360,7 @@ when it was returned. No code outside `FileBytes` reads the file's bytes.
 | #578 | kept | As #999 |
 | #1037 | kept, with Requirements on future callers point 2 | Decodes object-stream data that will come from a `FileSlice` |
 | #581 | kept, with Requirements on future callers point 2 | As #1037, for streams and strings |
-| #1055 | closed, folded into design issue #1068 | Its ADR 0043 (PR #1059, closed unmerged) amended ADR 0042, which this ADR replaces; ADR 0046 (PR #1069, design issue #1068) takes its place, under Requirements on future callers point 8 |
+| #1055 | closed, folded into design issue #1068 | Its ADR 0043 (PR #1059, closed unmerged) proposed to amend ADR 0042, which this ADR replaces; ADR 0046 (PR #1069, merged; design issue #1068) takes its place, under Requirements on future callers point 8 |
 | J-RD-26 | kept (journey, M4) | This ADR is its reader; its first-page view needs the design of Requirements point 6 |
 
 ## Tasks
@@ -427,17 +427,17 @@ reviewers for what those don't see.
    `LimitExceeded`.
 
 8. **ADR 0043 (PR #1059, closed unmerged; design issue #1055, folded into #1068)** was written
-   on ADR 0042 and amended its point 4; ADR 0046 (PR #1069, design issue #1068) takes its
-   place. ADR 0043 cited ADR 0042 points 3 to 7; read against this ADR they are points 3, 4, 9,
-   8 and 6. On three decisions the two differ, and ADR 0046 (or any later document-lifetime
-   design) says for each which one holds, as an amendment of this ADR's point: (a) history: ADR
-   0043 point 3 makes a job's result independent of the jobs before it, which is stronger than this invariant's "run after
-   the same operations that ended before it" and compatible with it; (b) budgets: ADR 0043
-   point 2 keeps the lexing budget and object count per job, in a job value `begin` creates,
-   where this ADR keeps them per document in `DocState` (a job value would be part of `DocState`
-   for point 4's restore); (c) cancel: ADR 0043 point 5 keeps a cancelled job's finished values
-   cached, where this ADR's point 5 restores them away. Until such an ADR merges, this ADR
-   holds.
+   on ADR 0042 and proposed to amend its point 4; ADR 0046 (PR #1069, merged; design issue
+   #1068) takes its place. ADR 0043 cites ADR 0042 points 3 to 7; read against this ADR they
+   are points 3, 4, 9, 8 and 6. On three decisions the two differ, and ADR 0046 point 9 (or any
+   later document-lifetime design) says for each which one holds, as an amendment of this ADR's
+   point: (a) history: ADR 0043 point 3 makes a job's result independent of the jobs before
+   it, which is stronger than this invariant's "run after the same operations that ended
+   before it" and compatible with it; (b) budgets: ADR 0043 point 2 keeps the lexing budget
+   and object count per job, in a job value `begin` creates, where this ADR keeps them per
+   document in `DocState` (a job value would be part of `DocState` for point 4's restore); (c)
+   cancel: ADR 0043 point 5 keeps a cancelled job's finished values cached, where this ADR's
+   point 5 restores them away. Where ADR 0046 amends a point, its text holds over this ADR's.
 
 ## Consequences
 - **Easier:**
