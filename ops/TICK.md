@@ -288,17 +288,18 @@ c. **Your own open PR** failing CI or review, or in conflict with its base (merg
    **`worker design-window #N`**: every one of your own design PRs past its 24-hour window or
    approved by the owner's `/approve` (ops/tick/design-technical.md step 5), oldest first, at
    most 25: #N is the first, and the Load list names each (with several, a `Notes:` line per PR
-   says which case; with one, the `Rule:` line). For each listed PR, file the ADR's tasks
+   says which case; with one, the `Rule:` line). First, before filing any tasks, `git fetch`
+   and walk the listed PRs oldest first, keeping the ones this session will merge: a PR is kept
+   when `git merge-tree --write-tree origin/main <head>` is clean and, for each PR kept before
+   it, `git merge-tree --write-tree <kept head> <head>` is clean; any other is left (no tasks,
+   no auto-merge, and its "done:" waits, as for a conflict), since merging the earlier one would
+   conflict it and the push that resolves it would close tasks just filed (retro 0010: the lesson
+   recurred four times, and PR #1067's 13 tasks were closed this way). Then for each kept PR, file the ADR's tasks
    (ops/tick/design-technical.md step 5; none for a `docs/PRODUCT.md` PR), then
    `gh pr merge N --auto --squash`, remove `owner-todo` from its issue, and post the replies
    ops/tick/design-technical.md step 5 gives an `/approve`. A listed PR that needs more than
    that (a conflict, a failing check, a new review round) is left as it is, for its own rule-c
-   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. Before filing
-   any listed PR's tasks, `git fetch` and run `git merge-tree --write-tree <head A> <head B>` for
-   every pair of listed heads, and `git merge-tree --write-tree origin/main <head>` for each: a
-   PR that conflicts with main or with a listed PR before it is left (no tasks, no auto-merge),
-   since its resolution needs a new round and its push would close tasks just filed (retro
-   0010: four sessions, the latest PR #1067's 13 tasks). Record the session (ops/tick/record.md) in one records PR: one
+   pick; one the owner `/hold`s after the pick is left for the owner's `/release`. Record the session (ops/tick/record.md) in one records PR: one
    journal entry naming each PR handled and each left (#896).
 d. **`crash` issues, `security` issues labeled `sev:critical` or `sev:high`, and `ops-security`
    issues labeled `ops-sev:critical`** (not `owner-todo`). Until graded, rule d also takes an
