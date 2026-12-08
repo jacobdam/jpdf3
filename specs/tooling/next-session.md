@@ -507,12 +507,19 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        review in its window was picked by no step (#372, the #347/#359 deadlock). A draft
        design PR keeps the full rule (a design question or an escalation is the owner's turn). Lowest number first. A PR is held when,
        of its comments in `holds.json` that are an owner command, the newest (largest
-       `createdAt`; on a tie, the later in the list) is a hold. A command is a comment that
-       `.github/workflows/owner-commands.yml` acts on: author `jacobdam`, a body that starts
-       with `/hold` or `/release` and doesn't contain the tag, both ignoring case (Actions'
-       `startsWith` and `contains` do; ASCII case here). The workflow then holds when the body
-       starts with `/hold` exactly and releases otherwise, so `/Hold` or `/RELEASE` is a
-       release. ops/tick/record.md: nothing moves until
+       `createdAt`; on a tie, the later in the list) is a hold. An owner command (one reader,
+       `owner_command`, for `/hold`, `/release` and `/approve`; #630, audit 0007 AS.1) is a
+       comment with author `jacobdam`, a body that doesn't contain the tag (ASCII case; Actions'
+       `contains` ignores case) and whose first word is `/hold`, `/release` or `/approve` in
+       any ASCII case, exactly: the word runs from the body's first character to the first
+       ASCII whitespace (space, tab, LF, FF, CR; not U+000B, which Rust's
+       `is_ascii_whitespace` leaves out) or the end. So `/Hold` and `/HOLD now` hold,
+       `/RELEASE` releases, and `/holdx`, `/hold,`, `/release-notes look wrong`, `/approved`
+       and ` /hold` are no command, never a release. ops/proposals/owner-command-word.md
+       makes `.github/workflows/owner-commands.yml` read the same; until the owner applies it,
+       the workflow releases on `/Hold` and `/release-notes` and holds on `/holdx`, and this
+       rule reads those as the owner meant them, not as the workflow acted.
+       ops/tick/record.md: nothing moves until
        `/release`, so a session picked for it could do nothing, and every later session would
        get the same pick (#295). The brief notes each held open agent PR
        (`PR #N is on the owner's /hold (no /release after it): step 3 doesn't pick it`), lowest
@@ -547,11 +554,10 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        are known with every push whose `at` is at or after that `createdAt` a record change
        (#631: a push in the triage's second counts as after it), else from its own
        `startedAt`; and, when the
-       newest of its owner commands in `holds.json` (the hold rule above, unchanged) is a release,
+       newest of its owner commands in `holds.json` (the hold rule above) is a release,
        that command's `createdAt`. The window also ends early by the owner's `/approve`
-       (#372): a comment in `holds.json` by `jacobdam` without the tag (ASCII case, as the hold
-       rule) whose body starts with `/approve` in any ASCII case followed by ASCII whitespace
-       or the end (so `/approved`, `ok /approve` and ` /approve` are not). It counts when it is
+       (#372): an owner command (the hold rule's reader) whose first word is `/approve` (so
+       `/approved`, `ok /approve` and ` /approve` are not). It counts when it is
        the newest of the PR's owner commands counted together with the approvals (largest
        `createdAt`, on a tie the later in the list; so a `/release` or `/hold` after it ends
        it) and its `createdAt` is at or after the time the `ai-review` success counts from

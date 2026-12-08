@@ -328,9 +328,26 @@ const AREAS: &str = "[capacity]\nproduct = 3\nops = 1\nwindow = 12\n\n[[area]]\n
 /// `ops/QUEUE.md` on origin/main: it plans the current milestone, M0 (step 8 near miss).
 const BASE_QUEUE: &str = "# QUEUE\n\nMilestone: M0\nPlanned: 2026-11-23\n";
 
+/// A JSON string: `{:?}` writes a control character such as U+000B as `\u{b}`, which JSON
+/// lacks (#630's tests put such characters in comment bodies).
+fn json_str(s: &str) -> String {
+    let mut o = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => o.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
 /// A PR comment of `holds.json`.
 fn cmd(login: &str, body: &str, at: &str) -> String {
-    format!(r#"{{"author":{{"login":{login:?}}},"body":{body:?},"createdAt":{at:?}}}"#)
+    let body = json_str(body);
+    format!(r#"{{"author":{{"login":{login:?}}},"body":{body},"createdAt":{at:?}}}"#)
 }
 
 /// `holds.json` with one entry per (PR, comments).
@@ -365,11 +382,21 @@ fn step3_skips_a_pr_on_the_owners_hold() {
     assert_eq!(on(&[r(T1), h(T2)]), "planner", "hold after release");
     assert_eq!(on(&[h(T2), r(T1)]), "planner", "list order doesn't matter");
     assert_eq!(on(&[r(T1), h(T1)]), "planner", "a tie goes by list order");
-    assert_eq!(
-        on(&[cmd("jacobdam", "/holdx", T1)]),
-        "planner",
-        "the workflow's prefix match"
-    );
+    // #630: the first word, in any ASCII case, ending at ASCII whitespace or the end.
+    for held in [
+        "/Hold",
+        "/HOLD",
+        "/hold now",
+        "/hold\r\nwait",
+        "/hold\twait",
+        "/hold\u{c}",
+    ] {
+        assert_eq!(
+            on(&[cmd("jacobdam", held, T1)]),
+            "planner",
+            "{held:?} holds"
+        );
+    }
     // Near misses: picked.
     let picked = "worker own-pr #300";
     assert_eq!(on(&[h(T1), r(T2)]), picked, "released");
@@ -391,7 +418,17 @@ fn step3_skips_a_pr_on_the_owners_hold() {
         picked,
         "later text"
     );
-    assert_eq!(on(&[cmd("jacobdam", "/Hold", T1)]), picked, "case");
+    // #630: another word that starts with a command is no command, never a hold or a release.
+    for other in [
+        "/holdx",
+        "/hold,",
+        "/hold.",
+        "/hold\u{b}",
+        "/hold\u{a0}",
+        "/holding",
+    ] {
+        assert_eq!(on(&[cmd("jacobdam", other, T1)]), picked, "{other:?}");
+    }
     // A tagged or stranger's /release doesn't lift the owner's hold.
     assert_eq!(on(&[h(T1), cmd("someone", "/release", T2)]), "planner");
     assert_eq!(
@@ -407,12 +444,45 @@ fn step3_skips_a_pr_on_the_owners_hold() {
         picked,
         "an ordinary comment after the release changes nothing"
     );
-    // R1.1: the workflow matches the command ignoring case, then holds only on `/hold` exactly.
-    for later in ["/Release", "/RELEASE", "/Hold", "/HOLD now"] {
+    // #630 (audit 0007 AS.1): `/Release` releases, and `/Hold` on a held PR holds, not releases.
+    for later in ["/Release", "/RELEASE", "/release\r\n"] {
         assert_eq!(
             on(&[h(T1), cmd("jacobdam", later, T2)]),
             picked,
-            "{later} releases"
+            "{later:?} releases"
+        );
+    }
+    for later in ["/Hold", "/HOLD now", "/hold"] {
+        assert_eq!(
+            on(&[h(T1), cmd("jacobdam", later, T2)]),
+            "planner",
+            "{later:?} keeps the hold"
+        );
+    }
+    // Owner text whose first word only starts with `/release` releases nothing.
+    for later in [
+        "/release-notes look wrong",
+        "/releases",
+        "/release:",
+        "/Release,",
+    ] {
+        assert_eq!(
+            on(&[h(T1), cmd("jacobdam", later, T2)]),
+            "planner",
+            "{later:?} is no release"
+        );
+    }
+    // R1.3: nor does one that only starts with `/hold` release a held PR, or hold a released one.
+    assert_eq!(
+        on(&[h(T1), cmd("jacobdam", "/holdx", T2)]),
+        "planner",
+        "/holdx is no release"
+    );
+    for later in ["/holdx", "/HOLD!"] {
+        assert_eq!(
+            on(&[h(T1), r(T2), cmd("jacobdam", later, "2026-11-24T03:00:00Z")]),
+            picked,
+            "{later:?} is no hold"
         );
     }
     assert_eq!(
@@ -5883,12 +5953,31 @@ fn step3_design_window() {
             want,
             "release {at}"
         );
-        // `/Hold` is a release under the workflow's rule (step 3's hold), so it restarts too.
-        let upper = holds(&[(320, &[cmd("jacobdam", "/Hold", at)])]);
+        // `/RELEASE` is a release in any ASCII case (#630), so it restarts too.
+        let upper = holds(&[(
+            320,
+            &[
+                cmd("jacobdam", "/hold", EARLY),
+                cmd("jacobdam", "/RELEASE", at),
+            ],
+        )]);
         assert_eq!(
             go(&base_pr, ready_none.clone(), &[upper]),
             want,
-            "/Hold {at}"
+            "/RELEASE {at}"
+        );
+        // `/release-notes` is no command (#630): the PR stays on the earlier hold.
+        let notes = holds(&[(
+            320,
+            &[
+                cmd("jacobdam", "/hold", EARLY),
+                cmd("jacobdam", "/release-notes", at),
+            ],
+        )]);
+        assert_eq!(
+            go(&base_pr, ready_none.clone(), &[notes]),
+            "planner",
+            "/release-notes {at}"
         );
     }
     // A ready event before `createdAt` can't be: the event wins when there is one (so a
@@ -6224,9 +6313,8 @@ fn reviewed_to(at: &str, target: &str) -> String {
 
 /// A comment with a `url`.
 fn comment(login: &str, body: &str, at: &str, url: &str) -> String {
-    format!(
-        r#"{{"author":{{"login":{login:?}}},"body":{body:?},"createdAt":{at:?},"url":{url:?}}}"#
-    )
+    let body = json_str(body);
+    format!(r#"{{"author":{{"login":{login:?}}},"body":{body},"createdAt":{at:?},"url":{url:?}}}"#)
 }
 
 fn triage(at: &str) -> String {
@@ -6693,6 +6781,8 @@ fn step3_design_window_owner_approve() {
         a("ok /approve", AFTER_REVIEW),
         a(" /approve", AFTER_REVIEW),
         a("approve", AFTER_REVIEW),
+        a("/approve\u{b}", AFTER_REVIEW),
+        a("/approve,", AFTER_REVIEW),
     ] {
         assert_eq!(on(&fresh, std::slice::from_ref(&c)), "planner", "{c}");
     }
@@ -6737,6 +6827,20 @@ fn step3_design_window_owner_approve() {
         ),
         "planner"
     );
+    // #630: so does `/Release` or `/HOLD`; a word that only starts with a command doesn't.
+    for (later, want) in [
+        ("/Release", "planner"),
+        ("/HOLD", "planner"),
+        ("/released", PICKED),
+        ("/release-notes look wrong", PICKED),
+        ("/holdx", PICKED),
+    ] {
+        assert_eq!(
+            on(&fresh, &[a("/approve", REVIEW_AT), a(later, AFTER_REVIEW)]),
+            want,
+            "{later:?}"
+        );
+    }
     // An approval after a `/release`: picked, in either list order.
     for comments in [
         [a("/release", REVIEW_AT), a("/approve", AFTER_REVIEW)],
