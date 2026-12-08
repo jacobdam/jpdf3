@@ -105,8 +105,7 @@ For every write rule:
    a value attached after a letter or a cluster, `-dops/judge`, `-ft<dir>`, `-t.`, `--x=<dir>`, is
    read, and a suffix `/` or `~` is an ancestor of a target and `.` is the `cwd`: `-rf` reaches
    nothing, but `--exclude=target/` does). A rule reaches the result of reading each suffix within
-   clause 4's linear bound (for example by normalizing the word once and finding in it each target's
-   text, absolute and relative to the `cwd`). A write blocks when any operand reaches a target. No
+   clause 4's linear bound. A write blocks when any operand reaches a target. No
    operand position (a copy's last word), option test (a copy's link option) or per-tool syntax
    turns a block into a pass, so a copy out of a protected file or out of `~/.claude` blocks, as
    `ln` of it does on main, and so does a move or delete of a directory that holds one.
