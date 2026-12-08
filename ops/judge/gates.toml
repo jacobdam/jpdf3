@@ -20,6 +20,8 @@ max = { smoke_bench_ratio = 2.0 }
 min = { smoke_text_f1 = 0.92, exam_text_f1 = 0.88 }
 
 [M4]   # engine API + reader apps; owner preview: no open sev:critical/high (ADR 0009)
+# + the tolerance checkpoint (PLAN.md §8, #1053): open rates among the files qpdf opens
+min = { smoke_open_rate = 0.995, exam_open_rate = 0.99 }
 max = { open_sev_critical = 0, open_sev_high = 0, open_sev_unlabeled = 0 }
 
 [M5]   # annotations + basic incremental save
