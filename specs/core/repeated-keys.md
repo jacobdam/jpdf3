@@ -157,9 +157,9 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    error, or no page). It is the page output, not whether the engine authenticated a password:
    a `103` with no password can have several causes, which the cell doesn't tell apart (with
    `/V` null, pdfinfo reports "Weird encryption info" and `Encrypted: no` before the page; the
-   `trailer.Encrypt` `-` and `n` files' trailer names no encryption dictionary). The files hold
-   no string or stream to decrypt, so a crypt filter key changes a reading only where an engine
-   checks it when it opens the file.
+   trailers of the `trailer.Encrypt` `-` and `n` files name no encryption dictionary). The
+   files hold no string or stream to decrypt, so a crypt filter key changes a reading only where
+   an engine checks it when it opens the file.
 8. **The keys** are every key `dict::parse` in jpdf-crypt reads for revisions 2 to 4 (in the
    encryption dictionary, its `/CF`, and the `/CF` entry a filter name selects), and the two
    trailer entries `XrefDocument::open` selects for it (`take_value` for `/Encrypt`,
