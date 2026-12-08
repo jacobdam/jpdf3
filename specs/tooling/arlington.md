@@ -596,17 +596,17 @@ first fetch about 10 s (shallow fetch of one commit), later runs read the cache 
 - `tools/arlington/src/samples.rs` unit tests (item 12), on invented objects: minimal and full
   at 1.3–1.6 (a key from 1.5, a key deprecated in 1.4, a `TRUE` key deprecated in 1.6, a
   conditionally required key); extension and `fn:Eval` forms skipped and counted, a `TRUE`
-  extension key stopping the object, and `since_eval`'s misses; values from a name list, an exclusive integer range, an exclusive number
-  range (0.1), a SpecialCase range, a shared list, a version-gated type and a quoted string; a
-  key with no interpreted value left out, or stopping the object when `TRUE`; every boundary
-  variant of one object, in order, and six of them value for value (a wrong type keeps the
-  key's placement); array, stream, linked-array
+  extension key stopping the object, and `since_eval`'s misses; values from a name list, an
+  exclusive integer range, an exclusive number range (0.1), a SpecialCase range, a shared list,
+  a version-gated type and a quoted string; a key with no interpreted value left out, or
+  stopping the object when `TRUE`; every boundary variant of one object, in order, and six of
+  them value for value (a wrong type keeps the key's placement); array, stream, linked-array
   and name-tree shapes, an optional repeat with no value left out, an optional element with no
-  value ending the full array, a required repeat after it stopping the object, a name key in
-  an array counted, a direct stream under
-  `fn:MustBeDirect()` not offered; depth at 2 and 1,
-  a required cycle, the depth cap at 8 and 9, an unknown object; the node cap at exactly 3 and
-  at 2, and an optional value over it stopping the sample in a dictionary and an array; each gate at its boundary versions; `add` and `meets`.
+  value ending the full array, a required repeat after it stopping the object, a name key in an
+  array counted, a direct stream under `fn:MustBeDirect()` not offered; depth at 2 and 1, a
+  required cycle, the depth cap at 8 and 9, an unknown object; the node cap at exactly 3 and at
+  2, and an optional value over it stopping the sample in a dictionary and an array; each gate
+  at its boundary versions; `add` and `meets`.
 - `tools/arlington/tests/model.rs`: `generate` succeeds for every one of the 613 vendored objects
   at 1.0, 1.4 and 2.0 at depth 0, 3 and 8, and the 2.0 depth-3 counts equal item 12's.
 - `tools/arlington/tests/model.rs`: `summarize` on the vendored model equals item 11's table,
