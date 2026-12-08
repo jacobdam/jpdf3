@@ -89,8 +89,10 @@ part of the archive rows and the `wide` shards are planned (ADR 0023, issues #94
      synced), and only once every output is staged are they renamed into place, the manifest
      first; a failure removes the staged files not yet renamed. With `--repin`, if the pins'
      rename fails after the manifest's, the previous manifest (read before the publish as a
-     repository input, item 8) is written back, so the old pair stays. A link swapped in
-     during the run, after the check, can still move a write (ADR 0044 clause 5).
+     repository input, item 8) is written back, so the old pair stays; when it can't be read
+     that way (none yet, a link, a second hard link, over 32 MiB) or the write-back fails, the
+     new manifest stays with the old pins and the error says so after the pins' own. A link
+     swapped in during the run, after the check, can still move a write (ADR 0044 clause 5).
    - The manifest is rendered and checked against the reader's caps (200 000 rows, 32 MiB)
      before either file is written, so `build` never writes a manifest `fetch` would refuse.
    Git runs hardened exactly as in specs/tooling/arlington.md item 2
@@ -355,7 +357,10 @@ Not applicable (development tool).
   byte of the pins file (ADR 0044 clause 4). Outputs (item 5): `build: <path>: a symbolic link`,
   `not a directory` or `not a regular file`, each followed by `; outputs are written only
   through plain directories (ADR 0044 clause 3)`, or `<path>: <OS error>` for a failed check,
-  stage or rename. The rendered manifest over a cap: `build: <n> rows, more than a manifest
+  stage or rename; after a failed pins rename, `; the previous manifest was not written back
+  (reading it: <read error>): the new manifest stays with the old pins` or `; writing the
+  previous manifest back failed too (<error>): the new manifest stays with the old pins`. The
+  rendered manifest over a cap: `build: <n> rows, more than a manifest
   holds (200000)` or `build: the manifest is <n> bytes, more than 33554432`.
 - Usage (unknown command, tier or flag, missing value, a flag twice, `--jobs` out of range,
   a cache inside the repository): the problem and the usage line, exit 2.
@@ -542,12 +547,15 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   staging name: nothing renamed, nothing staged left, the planted file untouched; a second
   rename failing: the first renamed, the second's staged file removed; both written;
   `publish_stages_every_output_before_renaming_any`); a pins rename failing after the
-  manifest's writes the previous manifest back, without pins only the manifest is written
-  (`a_failed_pins_publish_writes_the_old_manifest_back`); `render` at and one past the row and
+  manifest's writes the previous manifest back; a link swapped in at the manifest after the
+  check is refused by that read, so the stand-in's bytes are never written back and the error
+  says the old pair was not restored; without pins only the manifest is written, and with pins
+  both (`a_failed_pins_publish_writes_the_old_manifest_back`); `render` at and one past the row and
   byte caps (`render_refuses_what_the_reader_refuses`); `--repin`, `--jobs` for `build` and
   their usage errors;
 - the curl-backed reader (`build_reads_lengths_and_ranges_through_curl`, the curl stand-in with
-  `--head`): a length read, two `Content-Length` lines and none refused, response headers of
+  `--head`): a length read, two `Content-Length` lines and none refused, a length of `0`,
+  `01000` and `ten` each refused as `bad Content-Length "<value>"`, response headers of
   exactly 64 KiB read and one byte more refused without a retry, ranges read (argv has `--head`
   and no `--max-filesize` for the length, `--max-redirs 0`, `--max-filesize <len> --range a-b`
   for a read), a short body refused, a server ignoring the range cut at `len + 1` bytes and not
