@@ -311,7 +311,14 @@ fn the_perms_check() {
         r6 | EncryptMetadata false | user6 | fffffffc Match
         r5 | - | user5 | fffffffc NotChecked
         r5 | P 0 | user5 | 00000000 NotChecked
-        r5f | - | user | fffffffc NotChecked";
+        r5f | - | user | fffffffc NotChecked
+        r6 | Perms -1 | user6 | fffffffc NotChecked
+        r6 | Perms -16 | user6 | fffffffc NotChecked
+        r6 | Perms +1 | user6 | fffffffc Match
+        r6 | Perms +17 | user6 | fffffffc Match
+        r6pmis | Perms -1 | user | fffffffc NotChecked
+        r6pmis | Perms +1 | user | fffff2c0 Mismatch
+        r6pmis | Perms +17 | owner | fffff2c0 Mismatch";
     for line in cases.lines() {
         let f: Vec<&str> = line.split(" | ").map(str::trim).collect();
         let edits = if f[1] == "-" { "" } else { f[1] };
@@ -465,6 +472,17 @@ r6 | CF cf:CFM=/AESV3,Length=9223372036854775807 => ok
 r6 | CF cf:CFM=/AESV3,Length=9223372036854775806 => U:crypt filter /Length not in the engine table
 r6 | CF cf:CFM=/AESV3,Length=/32 => ok
 r6 | CF cf:CFM=/AESV3,Length=32.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=47.9 => ok
+r6 | CF cf:CFM=/AESV3,Length=4294967296.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=-2.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=0.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=-0.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=1.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=40.9 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=41.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=2147483648.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=/41 => ok
+r6 | CF cf:CFM=/AESV3,Length=true => ok
 r6 | CF cf:CFM=/AESV3,Length=R => U:indirect value in the encryption dictionary
 r6 | CF cf:CFM=/None,Length=16 => ok
 r6 | CF cf:CFM=/AESV2,Length=16 => M:/CFM not /None or /AESV3 for /V 5
@@ -521,7 +539,7 @@ fn aes_dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 92);
+    assert_eq!(n, 103);
     // The owner password meets the same lengths: the refusal comes before any work.
     for (edits, want) in [
         ("U -1", "M:/U not 48 bytes or more"),

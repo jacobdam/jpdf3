@@ -67,7 +67,7 @@ reviewers check.
    | `/Perms` (`/R` 5 and 6) | a string of 0 to 33 bytes: from 16 bytes, read by its leading 16; shorter, not checked (item 7) | missing, longer or not a string: `Malformed` |
    | `/EncryptMetadata` (`/V` 4 and 5) | a boolean; default `true` | `Malformed` |
    | `/StmF`, `/StrF`, `/EFF` (`/V` 4 and 5) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), or, for `/V 4`, `/V2` or `/AESV2`, for `/V 5`, `/AESV3` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
-   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`; for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, or a direct value of another type (item 7) | another integer: `Unsupported`; a reference: `Unsupported`; for `/V2` and `/AESV2`, not an integer: `Malformed` |
+   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`; for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, one of the reals -2.0, -1.5, 0.0, 0.5, 16.0, 32.0, 32.5, 47.9, 256.0 and 4294967296.0, or a name, string, array, dictionary or boolean (item 7) | another integer or real: `Unsupported`; a reference: `Unsupported`; for `/V2` and `/AESV2`, not an integer: `Malformed` |
 
    The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2`, 16 for `/V 4` and 32 for `/V
    5`; the dictionary `/Length` of `/V` 4 and 5 is not read (Table 20 defines it for `/V` 2 and
@@ -216,28 +216,28 @@ reviewers check.
        derives another hash for `r6perm` and `r6utf8`, whose `/U` both engines and jpdf
        open, so their vectors fail it; "less than" fails `the_stop_test` (a last byte of 32
        stops after round 64), and `r6eq`'s vector shows it on a file.
-     - `/O` and `/U`, every length from 0 to 66 (the base's leading bytes, then 0 bytes) and
-       tails of 1024 bytes, 8 MiB, the parser's string limit (`max_string_bytes_per_parse`,
-       32 MiB) and one byte under it, each all 0 and all 0xFF: both engines open every length
-       from 48 up, with each password, to the base's key (ADR 0022 point 11: read by the
-       leading 48 bytes, `PasswordFieldLong`). Below 48 they split or both refuse (with the
-       user password qpdf opens a `/U` of 40 to 47 and an `/O` of any other length under 48,
-       and mutool refuses them; both refuse a `/U` under 40), except a 32-byte `/O`: both open
-       it with the user password and refuse the owner password, so jpdf reads it with no
-       owner check (`OwnerFieldShort`). The pattern is "48 bytes up to the string
-       limit" (`MAX_AES_FIELD_BYTES`, equal to the default limit, which the test asserts), as
-       every tail row is agreed; the parser's limit counts every string and name of the
-       dictionary's object, so the rows at the limit and one byte under it stop in the parser
-       (`LimitExceeded("string bytes in one object")`, a limit before a tolerance) and the 8
-       MiB ones open.
+     - `/O` and `/U`, every length from 0 to 66 (the base's leading bytes, then 0 bytes; 49 to
+       66 also with 0xFF bytes) and tails of 1024 bytes, 8 MiB, the parser's string limit
+       (`max_string_bytes_per_parse`, 32 MiB) and one byte under it, each all 0 and all 0xFF:
+       both engines open every length from 48 up, with each password, to the base's key (ADR
+       0022 point 11: read by the leading 48 bytes, `PasswordFieldLong`). Below 48 they split or
+       both refuse (with the user password qpdf opens a `/U` of 40 to 47 and an `/O` of any
+       other length under 48, and mutool refuses them; both refuse a `/U` under 40), except a
+       32-byte `/O`: both open it with the user password and refuse the owner password, so jpdf
+       reads it with no owner check (`OwnerFieldShort`). The pattern is "48 bytes up to the
+       string limit" (`MAX_AES_FIELD_BYTES`, equal to the default limit, which the test
+       asserts), as every tail row is agreed; the parser's limit counts every string and name of
+       the dictionary's object, so the rows at the limit and one byte under it stop in the
+       parser (`LimitExceeded("string bytes in one object")`, a limit before a tolerance) and
+       the 8 MiB ones open.
      - `/OE` and `/UE`, 0 to 33 bytes and missing: only 32 is agreed (31 and 33 split: qpdf
        opens, mutool refuses), so they stay exactly 32 bytes.
-     - `/Perms`, 0 to 33 bytes and missing: both engines open every length (qpdf warns that
-       it doesn't match below 16, and not from 16 up, where the leading 16 bytes are the
-       base's), and split on a missing one (qpdf refuses, mutool opens), which stays
-       `Malformed`. jpdf checks the leading 16 bytes of a `/Perms` of 16 to 33 and doesn't
-       check a shorter one (`PermsLength`; `perms_check()` is `NotChecked`); longer than 33
-       is not in the table and is `Malformed`.
+     - `/Perms`, 0 to 33 bytes (17 to 33 also with 0xFF bytes past the 16) and missing: both
+       engines open every length (qpdf warns that it doesn't match below 16, and not from 16 up,
+       where the leading 16 bytes are the base's), and split on a missing one (qpdf refuses,
+       mutool opens), which stays `Malformed`. jpdf checks the leading 16 bytes of a `/Perms` of
+       16 to 33 and doesn't check a shorter one (`PermsLength`; `perms_check()` is
+       `NotChecked`); longer than 33 is not in the table and is `Malformed`.
      - An `/AESV3` crypt filter's `/Length`, with a content stream the engines decrypt and
        compare with its plain text: 32 and 256 are the values ISO 32000-2 Table 25 gives
        (2020 edition): "The standard security handler expresses the Length entry in bytes
@@ -247,13 +247,18 @@ reviewers check.
        read, as ADR 0033 Decision point 4 decided. Over every integer from -1 to 1024 both
        engines open -1 to 40 and every multiple of 8 from 48 to 1024 and split on the others
        (mutool: "invalid key length"); of the extremes, they open -2^63, -2^31, 2^31, 2^32 −
-       1, 2^32 and 2^63 − 1 and split on 2^31 − 1; they open every other type probed (the
-       reals 32.0, 256.0, 16.0, 32.5 and .5, the names `/32` and `/Foo`, `true`, `null`, a
-       string, an array, a dictionary, and `6 0 R`, a reference to 32), and every opened row
-       decrypts to the plain text. jpdf reads exactly those (`CryptFilterLength`, but for 32,
-       256 and `null`, which `Dict::get` reads as no entry, P22): the file key is 32 bytes
-       whatever `/Length` says. An integer the table doesn't hold (41, 1025, 2^31 − 1, -2) is
-       `Unsupported`, and a reference stays `Unsupported` (the caller resolves the
+       1, 2^32 and 2^63 − 1 and split on 2^31 − 1. Reals follow no rule jpdf could read: mutool
+       turns one into an integer its own way, so the engines split on 40.9, 41.0, 48.5,
+       1023.0, 1024.9, 2147483647.0 and 2147483648.0 and agree on -2.0, -1.5, 0.0, .5, 16.0,
+       32.0, 32.5, 47.9, 256.0 and 4294967296.0. Every name, string, array, dictionary and
+       boolean probed opens in both, those holding 41 or 255 included (`/41`, `/255`, `(41)`,
+       `<ff>`, `[41]`, `[]`, `<< /Length 41 >>`, `false`), as do `null` and `6 0 R` (a
+       reference to 32), and every opened row decrypts to the plain text. jpdf reads exactly
+       those: the agreed integers, the ten agreed reals compared bit for bit, and any name,
+       string, array, dictionary or boolean (`CryptFilterLength`, but for 32, 256 and `null`,
+       which `Dict::get` reads as no entry, P22); the file key is 32 bytes whatever `/Length`
+       says. An integer or real the table doesn't hold or splits on (41, 1025, 2^31 − 1, -2,
+       41.0, 1.0) is `Unsupported`, and a reference stays `Unsupported` (the caller resolves the
        dictionary's references, item 1; the test resolves `6 0 R` as the open's caller will).
      - A `/CF` filter of a `/V 5` dictionary with `/CFM /AESV2` or `/V2`: both open, mutool
        reading it as `/AESV3` ("illegal encryption method for revision 5/6, assuming AESV3")
@@ -632,10 +637,10 @@ also counts SHA-2 runs and AES calls and checks each AES call's cap):
   counting wrapper records), which also asserts that no MD5 or RC4 call runs.
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
-- `the_perms_check`: item 6's `/Perms` check, 20 rows (file, edits, password, the
-  permissions and the check); `the_perms_block`: 12 `/Perms` blocks encrypted with `r6`'s file
-  key, the marker's near misses.
-- `aes_dictionary_edits` (92 rows, and the owner password refused on a 47-byte `/O` and `/U`),
+- `the_perms_check`: item 6's `/Perms` check, 27 rows (file, edits, password, the permissions
+  and the check; a `/Perms` of 15, 0, 17 and 33 bytes among them); `the_perms_block`: 12
+  `/Perms` blocks encrypted with `r6`'s file key, the marker's near misses.
+- `aes_dictionary_edits` (103 rows, and the owner password refused on a 47-byte `/O` and `/U`),
   `aes_field_length_boundary` (`MAX_AES_FIELD_BYTES` and one byte more),
   `lookups_are_bounded`, `aes_scheme`, `aes_id_and_order`, `aes_candidates`: item 3's `/V 5`
   terms, items 2 and 4. Each rejected row asserts that no hash or cipher call ran.
@@ -659,11 +664,11 @@ non-zero, after every case, when a forged row or a case's who, key or rounds dif
 test file; for revision 6 it prints the decrypted `/Perms` block, the source of
 `the_perms_check`'s `Match`, `Mismatch` and `NoMarker` rows. `probe/r56.txt` holds both
 outputs with the tool versions. `python3 -I r56.py probe <empty scratch dir>` writes item 7's
-engine table (3,626 rows, a few minutes; it needs qpdf and mutool) to standard output, the
+engine table (3,984 rows, a few minutes; it needs qpdf and mutool) to standard output, the
 committed `crates/jpdf-crypt/tests/engines/r56_tolerances.tsv`, which
 `crates/jpdf-crypt/src/tests/r56_table.rs` reads: `table_has_the_scripts_rows` (the rows, in
 the script's order, each cell in its vocabulary), `rows_read_as_the_engines_agree` (every row
-but the long tails: 686 rows both engines open, opened by jpdf with qpdf's password kind,
+but the long tails: 924 rows both engines open, opened by jpdf with qpdf's password kind,
 qpdf's key and the row's kinds; the others not unlocked) and four
 `*_tails_read_as_the_engines_agree` tests, one per base and key (8 MiB opens; the string
 limit and one byte under it stop in the parser).

@@ -194,9 +194,13 @@ TAILS = (1024, 8 << 20, STRING_LIMIT - 1, STRING_LIMIT)
 # The base vectors and their passwords ("-": none). r6empty's user password is the empty one,
 # so "-" is its user.
 BASES = {"r5": ("user5", "owner5", "-"), "r6": ("user6", "owner6", "-"), "r6empty": ("-", "owner6e")}
-# The /Length values past -1 to 1024 ("-": no /Length), as written in the crypt filter.
+# The /Length values past -1 to 1024 ("-": no /Length), as written in the crypt filter: the
+# integer extremes, reals (with the near misses of the integers the engines split on), and each
+# other type with values whose integer the engines split on.
 LENGTHS = ("- -2147483648 2147483647 2147483648 4294967295 4294967296 -9223372036854775808 "
-           "9223372036854775807 32.0 256.0 16.0 32.5 .5 /32 /Foo true null (32) <20> [32] <<>> 6@0@R")
+           "9223372036854775807 32.0 256.0 16.0 32.5 .5 0.0 -1.5 -2.0 40.9 41.0 47.9 48.5 1023.0 1024.9 "
+           "2147483647.0 2147483648.0 4294967296.0 /32 /Foo /41 /255 true false null (32) (41) <20> <ff> "
+           "[32] [41] [] <<>> <<@/Length@41>> 6@0@R")
 PLAIN = b"0 0 m 103 100 l S\n"
 IV = bytes(range(16))
 
@@ -207,9 +211,12 @@ def rows():
     for base in ("r5", "r6"):
         for key in ("O", "U"):
             yield from ((base, key, str(n)) for n in range(67))
+            yield from ((base, key, "%d.ff" % n) for n in range(49, 67))
             yield from ((base, key, "%d.%s" % (n, f)) for n in TAILS for f in ("00", "ff"))
         for key in ("OE", "UE", "Perms"):
             yield from ((base, key, str(n)) for n in range(34))
+            if key == "Perms":
+                yield from ((base, key, "%d.ff" % n) for n in range(17, 34))
             yield base, key, "-"
     yield from (("r6empty", "Length", str(n)) for n in range(-1, 1025))
     yield from (("r6empty", "Length", t) for t in LENGTHS.split())

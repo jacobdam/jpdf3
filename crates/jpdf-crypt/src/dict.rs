@@ -259,6 +259,23 @@ const AESV3_LENGTH_EXTREMES: [i64; 6] = [
     i64::MAX,
 ];
 
+/// The `/AESV3` crypt filter `/Length` reals both engines read alike: the engine table's agreed
+/// real rows, compared bit for bit. mutool turns a real into an integer by a rule of its own (it
+/// splits the engines on 40.9, 48.5 and 2147483648.0, not on 47.9 or 4294967296.0), so no
+/// rule over reals is read: any other real is not in the table.
+const AESV3_LENGTH_REALS: [f64; 10] = [
+    -2.0,
+    -1.5,
+    0.0,
+    0.5,
+    16.0,
+    32.0,
+    32.5,
+    47.9,
+    256.0,
+    4_294_967_296.0,
+];
+
 /// The longest crypt filter name looked up in `/CF` (the 127-byte name limit of ISO 32000-2
 /// Annex C).
 const MAX_NAME_BYTES: usize = 127;
@@ -362,8 +379,9 @@ fn aesv3_length_agreed(n: i64) -> bool {
 /// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
 /// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
 /// standard handler's unit, §7.6.5 Table 25) or 256 (bits, the same table) if present, or
-/// one the engine table marks agreed (`aesv3_length_agreed`, or a direct value of another
-/// type), which adds `CryptFilterLength` to `tolerances`.
+/// one the engine table marks agreed (an integer `aesv3_length_agreed` accepts, a real of
+/// `AESV3_LENGTH_REALS`, or a direct value of another type but a reference), which adds
+/// `CryptFilterLength` to `tolerances`.
 fn filter(
     d: &Dict,
     key: &'static [u8],
@@ -415,7 +433,10 @@ fn filter(
     // the engine table marks agreed (ADR 0033 Decision point 5, specs/core/security-handler.md
     // item 7): the file key is 32 bytes whatever `/Length` says, and both engines decrypt the
     // table's stream alike at each of them. A reference stays `Unsupported` (the caller
-    // resolves them), and an integer the table doesn't hold or splits on is `Unsupported`.
+    // resolves them), and an integer or real the table doesn't hold or splits on is
+    // `Unsupported`. A name, string, array, dictionary or boolean is read whatever it holds:
+    // the table's rows of each type open in both engines, those holding 41 or 255 (`/41`,
+    // `(41)`, `[41]`, `<< /Length 41 >>`) included, though 41 and 255 split them as integers.
     let tolerated = match (filter, get(entry, b"Length")) {
         (CryptFilter::Identity, _) | (_, None) => false,
         (CryptFilter::AesV3, Some(Object::Integer(32 | 256))) => false,
@@ -429,6 +450,17 @@ fn filter(
             return Err(CryptError::Unsupported(
                 "indirect value in the encryption dictionary",
             ));
+        }
+        (CryptFilter::AesV3, Some(Object::Real(r))) => {
+            if !AESV3_LENGTH_REALS
+                .iter()
+                .any(|a| a.to_bits() == r.to_bits())
+            {
+                return Err(CryptError::Unsupported(
+                    "crypt filter /Length not in the engine table",
+                ));
+            }
+            true
         }
         (CryptFilter::AesV3, Some(_)) => true,
         (_, Some(Object::Integer(16))) => false,

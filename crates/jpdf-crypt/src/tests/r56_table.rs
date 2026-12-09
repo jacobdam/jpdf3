@@ -38,8 +38,9 @@ const BASES: [(&str, &str); 3] = [
     ("r6empty", "- owner6e"),
 ];
 const LENGTHS: &str = "- -2147483648 2147483647 2147483648 4294967295 4294967296 \
-    -9223372036854775808 9223372036854775807 32.0 256.0 16.0 32.5 .5 /32 /Foo true null (32) \
-    <20> [32] <<>> 6@0@R";
+    -9223372036854775808 9223372036854775807 32.0 256.0 16.0 32.5 .5 0.0 -1.5 -2.0 40.9 41.0 47.9 \
+    48.5 1023.0 1024.9 2147483647.0 2147483648.0 4294967296.0 /32 /Foo /41 /255 true false null \
+    (32) (41) <20> <ff> [32] [41] [] <<>> <<@/Length@41>> 6@0@R";
 const PLAIN: &[u8] = b"0 0 m 103 100 l S\n";
 const IV: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -49,12 +50,16 @@ fn rows() -> Vec<(&'static str, &'static str, String)> {
     for base in ["r5", "r6"] {
         for key in ["O", "U"] {
             out.extend((0..67).map(|n| (base, key, n.to_string())));
+            out.extend((49..67).map(|n| (base, key, format!("{n}.ff"))));
             for n in TAILS {
                 out.extend(["00", "ff"].map(|f| (base, key, format!("{n}.{f}"))));
             }
         }
         for key in ["OE", "UE", "Perms"] {
             out.extend((0..34).map(|n| (base, key, n.to_string())));
+            if key == "Perms" {
+                out.extend((17..34).map(|n| (base, key, format!("{n}.ff"))));
+            }
             out.push((base, key, "-".to_owned()));
         }
     }
@@ -286,8 +291,9 @@ fn cell_ok(cell: &str, qpdf: bool) -> bool {
     head_ok && parts.all(|p| opens && ["t", "t!", "w"].contains(&p))
 }
 
-/// What an unlock gave, for the memo: who, the key's first 8 hex digits, or the error.
-type Reading = Result<(Unlock, String), CryptError>;
+/// What an unlock gave, for the memo: who, the key's first 8 hex digits and the tolerance kinds
+/// of the handler's scheme (what the caller gets), or the error.
+type Reading = Result<(Unlock, String, Tolerances), CryptError>;
 
 /// The table's rows after its two header lines, checked against the script's rows in order.
 fn table() -> Vec<[&'static str; 7]> {
@@ -343,9 +349,9 @@ type Counts = (u32, u32, u32, Tolerances);
 
 /// Checks the rows `select` picks (by base, key and variant): each reads as both engines agree,
 /// opened (with qpdf's password kind and key, and the row's tolerance kinds) where both open
-/// it, not unlocked anywhere else. The key derivation is memoized by the scheme without its
-/// tolerances (the rows' fields mostly read the same leading bytes), so each distinct one runs
-/// once; the file is built and read for every row.
+/// it, not unlocked anywhere else. The unlock is memoized by the scheme the dictionary reads to
+/// (the rows' fields mostly read the same leading bytes), so each distinct one runs once; the
+/// file is built and read for every row.
 fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
     let limits = Limits::default();
     assert_eq!(limits.max_string_bytes_per_parse, STRING_LIMIT);
@@ -390,13 +396,16 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
         let reading = match &parsed {
             Err(e) => Err(e.clone()),
             Ok(s) => {
-                let mut bare = s.clone();
-                bare.tolerances = Tolerances::NONE;
+                let bare = s.clone();
                 match memo.iter().find(|(m, p, _)| *m == bare && *p == pw) {
                     Some((_, _, r)) => r.clone(),
                     None => {
-                        let r = unlock(&enc, doc.first_id(), password, &OwnCrypto, &OwnCrypto)
-                            .map(|h| (h.unlocked_by(), hex_of(h.file_key(), 4)));
+                        let r = unlock(&enc, doc.first_id(), password, &OwnCrypto, &OwnCrypto).map(
+                            |h| {
+                                let kinds = h.scheme().tolerances;
+                                (h.unlocked_by(), hex_of(h.file_key(), 4), kinds)
+                            },
+                        );
                         memo.push((bare, pw, r.clone()));
                         r
                     }
@@ -413,9 +422,8 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
             };
             let qkey = q.get(2..10).unwrap_or_default();
             assert_eq!(qkey, hex_of(&base(b).key, 4), "{line}: qpdf's key");
-            assert_eq!(reading, Ok((who, qkey.to_owned())), "{line}");
-            let tolerances = parsed.map(|s| s.tolerances).unwrap_or_default();
-            assert_eq!(tolerances, kinds(key, variant), "{line}");
+            let tolerances = kinds(key, variant);
+            assert_eq!(reading, Ok((who, qkey.to_owned(), tolerances)), "{line}");
             counts.1 = counts.1.saturating_add(1);
             counts.3 = counts.3.union(tolerances);
         } else {
@@ -432,14 +440,14 @@ fn hex_of(b: &[u8], n: usize) -> String {
 /// The table is the script's rows in its order, each cell in its vocabulary.
 #[test]
 fn table_has_the_scripts_rows() {
-    assert_eq!(table().len(), 3626);
+    assert_eq!(table().len(), 3984);
 }
 
 /// Every row but the long tails: the four kinds each appear, and the counts pin the rows.
 #[test]
 fn rows_read_as_the_engines_agree() {
     let (n, agreed, by_limit, seen) = check(|_, k, v| !long_tail(k, v));
-    assert_eq!((n, agreed, by_limit), (3554, 686, 0));
+    assert_eq!((n, agreed, by_limit), (3912, 924, 0));
     assert_eq!(
         seen.iter().collect::<Vec<_>>(),
         [
