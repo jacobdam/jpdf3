@@ -8,7 +8,7 @@ CONSTITUTION 12), so the owner applies it with signed commits. Files in
 - `ci.diff`: `git apply` from the repository root (69 lines added, 8 removed). actionlint 1.x
   reports nothing on the result, as on main.
 - `prev_artifacts.py`: the new judge script, copied to `ops/judge/prev_artifacts.py`.
-- `test-prev-artifacts.py`: its test (215 cases), moved to `ops/protected-tests/` on apply.
+- `test-prev-artifacts.py`: its test (221 cases), moved to `ops/protected-tests/` on apply.
 
 It is ADR 0036 clause 1's instance for #1016, the input
 `ops/proposals/judge-cache-scope.md`'s table left out ("filed as #1016").
@@ -49,7 +49,8 @@ artifact are writable by every job of the run, and the repository is read-only t
   `issues`, `actions`, `pages` and `id-token` scopes, and the verdict `checks: read` from this
   proposal), and neither does `owner-commands.yml`
   (`contents: write`, `pull-requests: write`, trusted code only). The test requires the
-  workflow-level block to be `contents: read` alone, and every
+  workflow-level block to be `contents: read` alone (every non-blank, non-comment line up to
+  the next top-level key; blank and comment lines inside it are cases), and every
   `permissions` line of `ci.yml`, and every line under it, in the plain block form
   (`permissions:` or `permissions: {}`, then `<scope>: read|write|none`) with `checks` never
   `write`, and fails on any other line naming `permissions` or `checks`. So a quoted value
@@ -154,7 +155,7 @@ In one signed commit, from the repository root, after checking nothing in
 1. Before the apply, on this PR's tree:
    `python3 -I ops/proposals/judge-prev-artifacts/test-prev-artifacts.py
    ops/proposals/judge-prev-artifacts/prev_artifacts.py <ci.yml with ci.diff applied>`:
-   `215/215 passed`. Against main's `ci.yml` it fails 22 of 203 (no recorder job, so its
+   `221/221 passed`. Against main's `ci.yml` it fails 22 of 209 (no recorder job, so its
    twelve script cases don't run and the grant cases have no `permissions: {}` to replace;
    by-name downloads), which is how the test tells the two apart. Run under Python 3.12 and 3.14 here.
 2. After the apply: `cargo xtask protected-tests` runs the entry on both platforms;

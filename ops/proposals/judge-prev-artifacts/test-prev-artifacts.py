@@ -367,8 +367,34 @@ def permission_problems(text: str) -> list[str]:
     return bad
 
 
-check("ci: the workflow-level token is contents: read only",
-      re.search(r"^permissions:\n  contents: read\n(?! )", ci, re.M) is not None, "")
+def top_permissions(text: str) -> list[str] | None:
+    """The non-blank, non-comment lines under the column-0 `permissions:` key, up to the next
+    column-0 line; None when there is no such key or it isn't a plain block."""
+    lines = text.splitlines()
+    heads = [i for i, line in enumerate(lines) if re.match(r"permissions\b", line)]
+    if len(heads) != 1 or lines[heads[0]] != "permissions:":
+        return None
+    body = []
+    for line in lines[heads[0] + 1:]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        if line.strip() and not line.lstrip().startswith("#"):
+            body.append(line)
+    return body
+
+
+check("ci: the workflow-level token is contents: read only", top_permissions(ci) == ["  contents: read"],
+      f"{top_permissions(ci)}")
+for name, old, new in [
+    ("deleted", "permissions:\n  contents: read\n", ""),
+    ("a scope added", "  contents: read\n", "  contents: read\n  checks: read\n"),
+    ("a scope after a blank line", "  contents: read\n", "  contents: read\n\n  issues: write\n"),
+    ("a scope after a comment line", "  contents: read\n", "  contents: read\n# x\n  actions: write\n"),
+    ("a flow mapping", "permissions:\n  contents: read\n", "permissions: {contents: read}\n"),
+    ("a second key", "permissions:\n  contents: read\n", "permissions:\n  contents: read\npermissions: write-all\n"),
+]:
+    t2 = ci.replace(old, new, 1)
+    check(f"ci: workflow-level block {name} is refused", t2 != ci and top_permissions(t2) != ["  contents: read"], "")
 check("ci: every permission is in the plain block form and none writes check runs", permission_problems(ci) == [],
       f"{permission_problems(ci)}")
 for form in ["checks: write", 'checks: "write"', "checks: 'write'", "checks:\n        write", '"checks": write']:
