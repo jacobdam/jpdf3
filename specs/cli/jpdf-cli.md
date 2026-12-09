@@ -138,23 +138,26 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   while reading that object (nesting depth, string bytes, the lexing budget) is reported as
   that limit, exit 2.
 - **A null value is no entry** (§7.3.7, #558). `Dict::get` returns no entry for a key whose
-  one entry has the direct value `null`. Keys are unique in a well-formed dictionary
-  (§7.3.7); with a duplicate key the first entry wins, null or not, as before #558, so every
-  duplicate key reads as it did before (`/Kids null /Kids [3 0 R]` is still `page tree /Kids
-  is not an array`, and `/Encrypt null /Encrypt null` still `encrypted documents`). qpdf, mutool and pdfinfo keep the last value instead (#739).
-  Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
-  which keeps the first reference `/Root` of the newest trailer (ADR 0039 point 3) and the
-  first integer `/Size` of each trailer (a null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`; the `/Encrypt` check also
-  looks for the key itself, to tell a trailer without it from one whose value is a lone null. In a file with one
-  trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
-  chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
-  unencrypted). `/Encrypt null /Encrypt 9 0 R` and `/Encrypt 9 0 R /Encrypt null` are both
-  still `encrypted documents` (exit 3), and `/Prev null /Prev N` is still `/Prev is not an
-  integer`, as is `/Prev null /Prev null`: a bad section, which since #1032 starts the rebuild
-  (exit 0 when it repairs the file, as for the one-page files of
+  entry has the direct value `null`. Keys are unique in a well-formed dictionary (§7.3.7); a
+  repeated key is read by its last entry, null or not, as qpdf, mutool and pdfinfo read every
+  repeat of specs/core/repeated-keys.md's tables (P22, #976; before it, the first entry won).
+  So `/Kids null /Kids [3 0 R]` is `[3 0 R]` and `/Kids [3 0 R] /Kids null` no `/Kids` (`page
+  tree /Kids is not an array`), and `/Encrypt null /Encrypt null` is no `/Encrypt`. Every
+  reader of an entry's value goes through `Dict::get`, `TrailerParts::fill_from` included: it
+  keeps the newest trailer's `/Root` when `Dict::get` reads a reference there (ADR 0039 point
+  3: an older trailer's `/Root` is not read) and a trailer's `/Size` when it reads an integer,
+  else takes `/Size` from an older trailer, so `/Root (x) /Root 1 0 R` takes `1 0 R` and
+  `/Root 1 0 R /Root (x)` none; the `/Encrypt` check also looks for the key itself, only to
+  tell a trailer without it from one whose last entry is null (the report's kind). In a file
+  with one trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the
+  `/Prev` chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
+  unencrypted). `/Encrypt null /Encrypt 9 0 R` is `encrypted documents` (exit 3) and
+  `/Encrypt 9 0 R /Encrypt null` unencrypted; `/Prev N /Prev null` ends the chain and
+  `/Prev null /Prev (x)` is `/Prev is not an integer`: a bad section, which since #1032 starts
+  the rebuild (exit 0 when it repairs the file, as for the one-page files of
   `crates/jpdf-engine/tests/open.rs`; exit 3 when the scan finds an `/Encrypt` value it
-  refuses; exit 2 with the chain read's error when it finds no root). An update's lone `/Encrypt null` in the newest
-  trailer, with its one `/Root` reference, over an older trailer's non-null `/Encrypt` is an
+  refuses; exit 2 with the chain read's error when it finds no root). An update's lone
+  `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's non-null `/Encrypt` is an
   unencrypted document (#861; exit 3 before it), as the three engines open it; without that
   `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its `/Root`
   reference, over an older non-null `/Encrypt`, whatever trailers lie between, is an
@@ -503,12 +506,11 @@ Self-check (#77):
   is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
   or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
-  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a
-  lone null (when that newest trailer has no `/Root` reference, it keeps no `/Root` then: an
-  older trailer's is not read, ADR 0039 point 3, so `info` exits 2 on it; a duplicate key with
-  a reference, `/Root 1 0 R /Root null` or `/Root null /Root 1 0 R`, keeps that reference). The
-  counts are pinned as a
-  second check (28 and 72 in two revisions, 124 in three). Here "opens" is the cross-reference
+  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value (no key, or a
+  null last entry); when that newest trailer has no `/Root` reference, it keeps no `/Root`
+  then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it. The counts
+  are pinned as a second check (112 and 216 in two revisions, 134 in three; 28, 72 and 124
+  before #976). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
   catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so

@@ -398,20 +398,15 @@ fn cases() -> Option<Vec<Case>> {
             update(file(Shape::default()), "/Root 1 0 R")?,
             vec![TrailerEntryFallback],
         ),
-        // A repeated /Root is read by its last entry (P22, #976): a usable last entry is the
-        // newest trailer's own, and an unusable one is none, so the older trailer gives it.
-        // (Before #976, `duplicate-root-usable-first`, `/Root 1 0 R /Root 7`, kept the first
-        // usable entry and `duplicate-root-unusable-first`, `/Root 7 /Root 1 0 R`, set this
-        // kind.)
+        // A repeated /Root is read by its last entry (P22, #976) and reported (#1120): a usable
+        // last entry is the newest trailer's own; an unusable one is no `/Root`, refused
+        // (`root_comes_from_the_newest_trailer_only`). (Before #976, `/Root 1 0 R /Root 7`,
+        // `duplicate-root-usable-first`, kept the first usable entry, and `/Root 7 /Root 1 0 R`,
+        // `duplicate-root-unusable-first`, also set `TrailerEntryFallback`.)
         (
-            "duplicate-root-usable-first",
-            file(trailer("/Size 5 /Root 1 0 R /Root 7")),
-            vec![RepeatedKey],
-        ),
-        (
-            "duplicate-root-unusable-first",
+            "duplicate-root-usable-last",
             file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
-            vec![TrailerEntryFallback, RepeatedKey],
+            vec![RepeatedKey],
         ),
         ("no-size", file(trailer("/Root 1 0 R")), vec![SizeMissing]),
         (
@@ -474,12 +469,12 @@ fn cases() -> Option<Vec<Case>> {
         (
             "xrefstm-repeat-value-last",
             file(trailer("/Size 5 /Root 1 0 R /XRefStm null /XRefStm 3")),
-            vec![XRefStmIgnored],
+            vec![XRefStmIgnored, RepeatedKey],
         ),
         (
             "xrefstm-repeat-null-last",
             file(trailer("/Size 5 /Root 1 0 R /XRefStm 3 /XRefStm null")),
-            vec![],
+            vec![RepeatedKey],
         ),
         // names (§7.3.5)
         (
@@ -917,6 +912,16 @@ fn root_comes_from_the_newest_trailer_only() {
     refused(
         "update-root-null",
         update(file(Shape::default()), "/Size 5 /Root null"),
+    );
+    // A repeated /Root whose last entry is not a reference is no /Root (P22, #976), in an
+    // update and in a file of one section; its first entry, a reference, is not read.
+    refused(
+        "update-duplicate-root-unusable-last",
+        update(file(Shape::default()), "/Size 5 /Root 1 0 R /Root 7"),
+    );
+    refused(
+        "duplicate-root-unusable-last",
+        Some(file(trailer("/Size 5 /Root 1 0 R /Root 7"))),
     );
     refused(
         "update-root-dict",

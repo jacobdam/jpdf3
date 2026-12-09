@@ -9,6 +9,11 @@ Amended 2026-12-07 (#1053, the owner's ruling, option 1): PLAN.md §8 moved "the
 opens ≥ 99.5% of what qpdf opens" from M1's exit criteria to M4's tolerance checkpoint; the
 two places below that cite it as M1's exit criterion now read it as that checkpoint, and their
 reasoning is unchanged.
+Amended 2026-12-09 (#976, P22, ADR 0033): a repeated key is read by its last entry, so point
+3's "later usable `/Root` or `/Size` entry of the newest trailer after an unusable first one"
+is gone: `/Root 7 /Root 1 0 R` is that trailer's own `/Root` (`duplicate-root-usable-last`,
+reported as `RepeatedKey`), `/Root 1 0 R /Root 7` has no `/Root` and is refused as
+`update-root-integer` is, and `TrailerEntryFallback` is only `/Size` from an older trailer.
 
 ## The problem class
 #932 (found while listing the tolerances on main for #587, PR #931): five fixtures of

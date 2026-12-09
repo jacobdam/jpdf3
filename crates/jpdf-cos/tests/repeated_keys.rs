@@ -14,11 +14,10 @@
 //!   other (`SPLIT`), they read its last entry alone so too; byte-identical files of different
 //!   rows read alike;
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
-//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as
-//!   the file with its last entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976)
-//!   changes on purpose, with the one-entry files jpdf reads each of them as today. That reading
-//!   leaves out `RepeatedKey` (#1120), which says that a key repeats, not which entry was read;
-//!   `jpdf_reports_each_repeat_it_reads` pins it on every row.
+//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads every file with
+//!   a repeat as the file with its last entry alone (`Dict::get`'s rule since #976). That
+//!   reading leaves out `RepeatedKey` (#1120), which says that a key repeats, not which entry
+//!   was read; `jpdf_reports_each_repeat_it_reads` pins it on every row.
 //!
 //! Each row compares a file with a repeat to the one-entry files of the same key, never to
 //! another key's or to what the engines read for one entry: how jpdf reads one entry (a lone
@@ -71,38 +70,6 @@ const SPLIT: &str = "\
     pages.Count:ab pages.Count:an pages.Count:nn pages.Count:anb pages.Count:abn \
     page.Type~pages:ab page.Type~pages:anb \
     page.Kids:aa page.Kids:ab page.Kids:ba page.Kids:na page.Kids:an page.Kids:nn page.Kids:anb page.Kids:abn";
-
-/// The rows (`<key>:<shape>`) jpdf reads unlike the file with their last entry alone, each with
-/// the one-entry files (`-`, `a`, `b`, `n`) whose reading jpdf gives it today (none: `*`):
-/// - `Dict::get` reads the first entry, a null included, so `ab` reads as `a`;
-/// - `update.Prev:na` and `:nn` read as `b`: `Dict::get` answers the first null, which is
-///   "/Prev is not an integer", the chain read's error `/N` gives, which since #1032 starts the
-///   rebuild (`rebuilt BadSection`);
-/// - `TrailerParts::fill_from` keeps the first usable `/Root` (a reference) and `/Size` (an
-///   integer), skipping a null or another type with `TrailerEntryFallback`, so
-///   the `na` rows of the `/Root` and `/Size` keys and the `ba` rows of the keys whose `b` is
-///   not usable (`trailer.Root~str`, `update.Root~str`, `trailer.Size`) read as `a` with that
-///   kind added, as no one-entry file does (`*`);
-/// - `trailer.Encrypt:an`, `:nn` and `:abn` are refused as encrypted documents, as `a` and `b`
-///   are (an unresolved reference counts as present): the trailer check asks whether
-///   `Dict::get` answers anything, and it answers their first entry (for `nn`, the first null).
-const JPDF_TODAY: &str = "\
-    trailer.Root:ab=a trailer.Root:ba=b trailer.Root:na=* trailer.Root:an=a trailer.Root:anb=a trailer.Root:abn=a \
-    trailer.Root~str:ab=a trailer.Root~str:ba=* trailer.Root~str:na=* trailer.Root~str:an=a trailer.Root~str:anb=a trailer.Root~str:abn=a \
-    trailer.Size:ab=a trailer.Size:ba=* trailer.Size:na=* trailer.Size:an=a trailer.Size:anb=a trailer.Size:abn=a \
-    trailer.Size~int:ab=a trailer.Size~int:ba=b trailer.Size~int:na=* trailer.Size~int:an=a trailer.Size~int:anb=a trailer.Size~int:abn=a \
-    trailer.Encrypt:an=ab trailer.Encrypt:nn=ab trailer.Encrypt:abn=ab \
-    update.Root:ab=a update.Root:ba=b update.Root:na=* update.Root:an=a update.Root:anb=a update.Root:abn=a \
-    update.Root~str:ab=a update.Root~str:ba=* update.Root~str:na=* update.Root~str:an=a update.Root~str:anb=a update.Root~str:abn=a \
-    update.Prev:ab=a update.Prev:ba=b update.Prev:na=b update.Prev:an=a update.Prev:nn=b update.Prev:anb=a update.Prev:abn=a \
-    catalog.Pages:ab=a catalog.Pages:ba=b catalog.Pages:na=-n catalog.Pages:an=a catalog.Pages:anb=a catalog.Pages:abn=a \
-    catalog.Type:ab=a catalog.Type:ba=-bn catalog.Type:na=-bn catalog.Type:an=a catalog.Type:anb=a catalog.Type:abn=a \
-    pages.Kids:ab=a pages.Kids:ba=b pages.Kids:na=-n pages.Kids:an=a pages.Kids:anb=a pages.Kids:abn=a \
-    pages.Count:ab=a pages.Count:ba=-bn pages.Count:na=-bn pages.Count:an=a pages.Count:anb=a pages.Count:abn=a \
-    pages.Type:ab=a pages.Type:ba=-bn pages.Type:na=-bn pages.Type:an=a pages.Type:anb=a pages.Type:abn=a \
-    page.Type:ab=a page.Type:ba=b page.Type:na=-n page.Type:an=a page.Type:anb=a page.Type:abn=a \
-    page.Type~pages:ab=a page.Type~pages:ba=b page.Type~pages:na=-n page.Type~pages:an=a page.Type~pages:anb=a page.Type~pages:abn=a \
-    page.Kids:na=-n page.Kids:an=ab page.Kids:abn=ab";
 
 fn values(shape: &str, a: &str, b: &str) -> Vec<String> {
     if shape == "-" {
@@ -485,19 +452,6 @@ fn identical_files_read_alike() {
     assert_eq!(rows[&("trailer.Root".to_owned(), "b".to_owned())], second);
 }
 
-/// Which of the one-entry files (`-`, `a`, `b`, `n`) jpdf reads like `reading`, or `*`.
-fn like(key: &str, reading: &str) -> String {
-    let same: String = ["-", "a", "b", "n"]
-        .into_iter()
-        .filter(|s| jpdf(&build(key, s)) == reading)
-        .collect();
-    if same.is_empty() {
-        "*".to_owned()
-    } else {
-        same
-    }
-}
-
 /// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds,
 /// rebuild or error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
@@ -549,19 +503,21 @@ fn jpdf_reads_a_repeated_key_as_its_last_entry() {
 /// entry's before #976 and no one-entry file read so (first usable entry with
 /// `TrailerEntryFallback` added), of the `/Size` order rows, where the size jpdf keeps decides
 /// `SizeTooSmall` (S2.1, S2.2 of PR #977), and of the update rows whose last `/Root` is not
-/// usable, which fall back to the base trailer's untyped second catalog (`5 0 R`) with
-/// `TrailerEntryFallback`, not to the update's typed `1 0 R`. And the cross-reference stream's
-/// `/Type` in both orders (#976's issue): `/XRef` last is the stream, `/Catalog` last is not a
-/// cross-reference section (`expected 'xref'` at the stream's object, with no rebuild yet,
-/// #577), so the typed error is pinned for both.
+/// usable, which keep no `/Root` (ADR 0039 point 3, #1011: an older trailer's is not read) and
+/// are refused as the update with that last entry alone is (before #1011 they fell back to the
+/// base trailer's untyped second catalog with `TrailerEntryFallback`, S1.1 of PR #1121). And the
+/// cross-reference stream's `/Type` in both orders (#976's issue): `/XRef` last is the stream;
+/// `/Catalog` last is not a cross-reference section, so the chain read fails there (`expected
+/// 'xref'`, pinned in jpdf-syntax's `a_prev_stream_is_read_by_its_last_type`) and since #1032 the
+/// rebuild reads the file (`NoSectionAtOffset`), as it reads the stream with `/Catalog` alone.
 const JPDF_EXACT: &str = "\
     trailer.Root:na=1+ trailer.Root~str:ba=1+ trailer.Root~str:na=1+ trailer.Size:ab=1+SizeMissing \
     trailer.Size:ba=1+ trailer.Size:na=1+ trailer.Size~int:a=1+ trailer.Size~int:b=1+SizeTooSmall \
     trailer.Size~int:ab=1+SizeTooSmall trailer.Size~int:ba=1+ trailer.Size~int:na=1+ \
     update.Root:na=1+ update.Root~str:ba=1+ update.Root~str:na=1+ \
-    update.Root:an=1+TrailerEntryFallback,CatalogType,PageTreeRootType,UntypedPage \
-    update.Root~str:ab=1+TrailerEntryFallback,CatalogType,PageTreeRootType,UntypedPage \
-    xrefstm.Type:ab=x+malformed+PDF:+expected+'xref'+at+byte+527 xrefstm.Type:ba=1+";
+    update.Root:an=x+malformed+PDF:+trailer+/Root+is+not+a+reference \
+    update.Root~str:ab=x+malformed+PDF:+trailer+/Root+is+not+a+reference \
+    xrefstm.Type:ab=1++rebuilt+NoSectionAtOffset xrefstm.Type:ba=1+";
 
 #[test]
 fn jpdf_readings_of_the_changed_rows_are_pinned() {
@@ -579,8 +535,8 @@ fn jpdf_readings_of_the_changed_rows_are_pinned() {
 /// more entries (every key of the table is one jpdf reads), whatever their values, unless the
 /// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
 /// dropped with it, and the scan notes none; the walk and the resolves on the rebuilt view
-/// still note theirs, but the four rebuilt rows repeat only `/Prev`). The rows jpdf refuses
-/// report nothing.
+/// still note theirs, but the eleven rebuilt rows repeat only `/Prev` or the cross-reference
+/// stream's `/Type`, which only the chain read reads). The rows jpdf refuses report nothing.
 #[test]
 fn jpdf_reports_each_repeat_it_reads() {
     let (mut repeated, mut single, mut rebuilt, mut refused) = (0, 0, 0, 0);
@@ -603,5 +559,5 @@ fn jpdf_reports_each_repeat_it_reads() {
             }
         }
     }
-    assert_eq!((repeated, single, rebuilt, refused), (101, 41, 4, 46));
+    assert_eq!((repeated, single, rebuilt, refused), (90, 42, 11, 61));
 }

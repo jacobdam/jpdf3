@@ -26,7 +26,7 @@ impl Dict {
     /// so (specs/core/repeated-keys.md; P22, ADR 0033, #739). This is the reader's one rule for
     /// a repeated key: it never answers `Some(Null)`, and it compares the stored keys with
     /// `key` only (no key with another key, no value with another value), scanning from the
-    /// last entry and stopping at the first match, so its work is at most the number of
+    /// last entry and stopping at the second match (the one that tells a repeat, [`Dict::lookup`]), so its work is at most the number of
     /// entries times the length of `key`.
     ///
     /// A value that is a reference is returned as it is: a reference to a null object is
@@ -37,25 +37,23 @@ impl Dict {
 
     /// [`Dict::get`]'s answer, and whether `key` has more than one entry, whatever their values
     /// (specs/core/recovery.md, [`Tolerance::RepeatedKey`]). Stored keys are compared with
-    /// `key` only (P22, ADR 0033); the scan stops at the second entry.
+    /// `key` only (P22, ADR 0033); the scan runs from the last entry and stops at the second
+    /// match.
     pub(crate) fn lookup(&self, key: &[u8]) -> Lookup<'_> {
         let mut values = self
             .0
             .iter()
+            .rev()
             .filter(|(k, _)| k.as_slice() == key)
             .map(|(_, v)| v);
-        let Some(first) = values.next() else {
+        let Some(last) = values.next() else {
             return Lookup {
                 value: None,
                 repeated: false,
             };
         };
         let repeated = values.next().is_some();
-        let value = if matches!(first, Object::Null) && !repeated {
-            None
-        } else {
-            Some(first)
-        };
+        let value = (!matches!(last, Object::Null)).then_some(last);
         Lookup { value, repeated }
     }
 

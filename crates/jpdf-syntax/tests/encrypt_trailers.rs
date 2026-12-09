@@ -20,12 +20,11 @@
 //! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
 //!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
-//!   with `1 0 R`; any other newest `/Root` (absent, null, a duplicate key, another type) gets
-//!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null, since without
-//!   one `/Root` reference a lone null decides nothing (where the newest trailer has no `/Root`
-//!   reference at all, the reader then keeps no `/Root`: since ADR 0039 point 3 an older
-//!   trailer's is not read, so the open refuses such a file later, in jpdf-cos, with
-//!   `trailer /Root is not a reference`);
+//!   with `1 0 R`; any other newest `/Root` that is not a reference (absent, null, another type,
+//!   or a last entry that is not a reference) gets "opened" exactly when no trailer has an
+//!   `/Encrypt` value, since without a `/Root` reference a null decides nothing (the reader
+//!   then keeps no `/Root`: since ADR 0039 point 3 an older trailer's is not read, so the open
+//!   refuses such a file later, in jpdf-cos, with `trailer /Root is not a reference`);
 //! - the set of combinations and the counts of files opened are pinned, as a second check;
 //! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
 //!   opens it; otherwise the answer the newest trailer's `/Encrypt` shape gives (an encrypted
@@ -33,7 +32,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Dict, Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
+use jpdf_syntax::{
+    Dict, Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances,
+    XrefDocument,
+};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -101,16 +103,28 @@ fn error(e: &SyntaxError) -> String {
     }
 }
 
-/// jpdf's whole reading of a file: `parse`'s answer and tolerance kinds, and `open`'s answer
-/// (an error without its offset).
+/// A report without `RepeatedKey` (#1120), which says that a key repeats, not which entry was
+/// read: a repeat and its last entry alone differ only by it (`jpdf_reports_each_repeat_it_reads`
+/// in jpdf-cos pins it on the trailer `/Encrypt` rows).
+fn read_as(recovery: Recovery) -> Recovery {
+    let kinds: Vec<Tolerance> = recovery
+        .tolerances()
+        .iter()
+        .filter(|k| *k != Tolerance::RepeatedKey)
+        .collect();
+    Recovery::new(recovery.rebuild(), Tolerances::of(&kinds))
+}
+
+/// jpdf's whole reading of a file: `parse`'s answer and tolerance kinds but `RepeatedKey`, and
+/// `open`'s answer (an error without its offset).
 fn whole_reading(data: &[u8]) -> String {
     let limits = Limits::default();
     let parsed = match XrefDocument::parse(data, &limits) {
-        Ok(doc) => format!("parsed {:?}", doc.recovery()),
+        Ok(doc) => format!("parsed {:?}", read_as(doc.recovery())),
         Err(e) => error(&e),
     };
     let opened = match XrefDocument::open(data, &limits) {
-        Ok(Opened::Plain(doc)) => format!("plain {:?}", doc.recovery()),
+        Ok(Opened::Plain(doc)) => format!("plain {:?}", read_as(doc.recovery())),
         Ok(Opened::Encrypted(doc)) => format!(
             "encrypted {:?} {:?} {:?}",
             doc.encryption_ref(),

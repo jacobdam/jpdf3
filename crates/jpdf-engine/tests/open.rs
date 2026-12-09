@@ -103,11 +103,11 @@ fn unsupported_structures_are_reported_as_unsupported() {
     );
 }
 
-/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
-/// duplicate key the first entry wins as before #558, null or not (#739), so a null
-/// `/Encrypt` before a reference is still refused. A `/Prev` that is not an integer was
-/// `Malformed` until #1032; it is a section that fails to parse, so it now starts the rebuild,
-/// whose view has the same one page (ADR 0021 point 2).
+/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). A duplicate
+/// key is read by its last entry, null or not (P22, #976; before it, the first entry won, so
+/// the all-null duplicates and `/Encrypt 9 0 R /Encrypt null` were refused). A `/Prev` that is
+/// not an integer was `Malformed` until #1032; it is a section that fails to parse, so it now
+/// starts the rebuild, whose view has the same one page (ADR 0021 point 2).
 #[test]
 fn null_trailer_values_are_no_entry() {
     let enc = Err(EngineError::Unsupported("encrypted documents"));
@@ -116,10 +116,12 @@ fn null_trailer_values_are_no_entry() {
         ("/Encrypt null", Ok((1, None))),
         ("/Prev null", Ok((1, None))),
         ("/Encrypt null /Prev null", Ok((1, None))),
-        // Near misses: a non-null value is still an entry, and a duplicate reads as before
-        // #558, all-null ones included (R4.1).
-        ("/Encrypt null /Encrypt null", enc.clone()),
-        ("/Prev null /Prev null", not_int.clone()),
+        // A duplicate whose last entry is null is no entry, all-null ones included (R4.1).
+        ("/Encrypt null /Encrypt null", Ok((1, None))),
+        ("/Prev null /Prev null", Ok((1, None))),
+        ("/Encrypt 9 0 R /Encrypt null", Ok((1, None))),
+        ("/Prev (x) /Prev null", Ok((1, None))),
+        // Near misses: a non-null value is still an entry, last or alone.
         ("/Encrypt << >>", enc.clone()),
         ("/Encrypt null /Encrypt 9 0 R", enc),
         ("/Prev (x)", not_int.clone()),
@@ -244,20 +246,24 @@ fn null_values_in_update_trailers() {
         open(&update(&format!("/Root 1 0 R /Prev {first_xref}"))),
         Ok(2)
     );
-    // A null `/Prev` before an integer reads as before #558 (not an integer): a bad section,
-    // which since #1032 starts the rebuild. The scan's view is the whole file: the last
-    // `2 0 obj` (2 kids) under the catalog of the base revision.
+    // A repeated `/Prev` is read by its last entry (P22, #976): an integer last is followed,
+    // with no rebuild (before #976, the null first was "not an integer", which since #1032
+    // started the rebuild); a null last ends the chain, so object 1, only in the base
+    // section, is not in the table.
     assert_eq!(
         open_cause(&update(&format!(
             "/Root 1 0 R /Prev null /Prev {first_xref}"
         ))),
-        Ok((2, Some(RebuildCause::BadSection)))
+        Ok((2, None))
     );
     assert_eq!(
         open(&update(&format!(
             "/Root 1 0 R /Prev {first_xref} /Prev null"
         ))),
-        Ok(2)
+        Err(EngineError::Malformed {
+            what: "catalog is not a dictionary",
+            offset: None,
+        })
     );
     // Near miss: /Prev null alone ends the chain, so the update has no /Root.
     assert_eq!(

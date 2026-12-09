@@ -252,7 +252,8 @@ fn the_encryption_dictionary_is_direct_or_an_indirect_dictionary() {
     assert_eq!(encrypted(&data).exempt().collect::<Vec<_>>(), [obj(3)]);
     // A duplicate key is read by its last entry (P22, #976; before it, every duplicate where
     // it decides was `Unsupported("duplicate /Encrypt key")`): a last reference is selected,
-    // whatever the first entry is, and a last null is no value, so the document is plain.
+    // whatever the first entry is, and a last null is no value, so the document is plain,
+    // reporting the repeat (#1120).
     for (keys, selected) in [
         ("/Encrypt 4 0 R /Encrypt 4 0 R", Some(obj(4))),
         ("/Encrypt null /Encrypt 4 0 R", Some(obj(4))),
@@ -263,7 +264,11 @@ fn the_encryption_dictionary_is_direct_or_an_indirect_dictionary() {
         let (data, _) = one(&format!("{ID} {keys}"));
         match selected {
             Some(r) => assert_eq!(encrypted(&data).encryption_ref(), Some(r), "{keys}"),
-            None => assert_eq!(plain(&data).recovery(), Recovery::default(), "{keys}"),
+            None => assert_eq!(
+                plain(&data).recovery(),
+                Recovery::with_tolerances(Tolerances::of(&[Tolerance::RepeatedKey])),
+                "{keys}"
+            ),
         }
     }
     // A resolve error of the dictionary's object is the open's.
@@ -297,12 +302,14 @@ fn the_id_is_the_encrypt_trailers_first_string() {
         );
         assert_eq!(opened(&data), refused, "{id}");
     }
-    // The repeated `/ID` is read by its first entry and reported (#1120).
+    // A repeated /ID is read by its last entry (P22, #976; before it, the first: `null /ID
+    // [<01>]` was no /ID, and `[<01>] /ID null` was `<01>`) and reported (#1120).
     for (id, want, repeated) in [
         ("[<01>]", &[1u8][..], false),
         ("[<01> 5]", &[1], false),
         ("[<> <01>]", &[], false),
-        ("[<01>] /ID null", &[1], true),
+        ("null /ID [<01>]", &[1], true),
+        ("[<02>] /ID [<01>]", &[1], true),
         ("[(ab) (cd)]", b"ab", false),
     ] {
         let (data, _) = file(
@@ -352,13 +359,20 @@ fn encrypt_comes_from_the_newest_trailer() {
             "/Root 1 0 R",
             Some(absent),
         ),
-        // Older values the newest trailer's reading doesn't read: a duplicate key, a value
-        // that is not a dictionary, a reference to a missing object. The key is still looked
-        // up for the report, so its repeat is reported too (#1120).
+        // Older values the newest trailer's reading doesn't read: a duplicate key whose last
+        // entry is a value, a value that is not a dictionary, a reference to a missing object.
+        // The key is still looked up for the report, so its repeat is reported too (#1120).
+        (
+            vec!["/Encrypt null /Encrypt 4 0 R", ""],
+            "/Root 1 0 R",
+            Some(absent.with(Tolerance::RepeatedKey)),
+        ),
+        // A duplicate whose last entry is null is no value (P22, #976): nothing ignored, the
+        // repeat reported.
         (
             vec!["/Encrypt 4 0 R /Encrypt null", ""],
             "/Root 1 0 R",
-            Some(absent.with(Tolerance::RepeatedKey)),
+            Some(Tolerances::of(&[Tolerance::RepeatedKey])),
         ),
         (vec!["/Encrypt (x)", ""], "/Root 1 0 R", Some(absent)),
         (vec!["/Encrypt 99 0 R", ""], "/Root 1 0 R", Some(absent)),
@@ -390,17 +404,21 @@ fn encrypt_comes_from_the_newest_trailer() {
             Some(null),
         ),
         // A /Root whose last entry is a reference decides as one reference does (P22, #976;
-        // before it, a duplicate /Root key decided nothing).
+        // before it, a duplicate /Root key decided nothing), and the repeat is reported (#1120).
         (
             vec![e.as_str(), ""],
             "/Root 1 0 R /Root 1 0 R",
-            Some(absent),
+            Some(absent.with(Tolerance::RepeatedKey)),
         ),
-        (vec![e.as_str(), ""], "/Root null /Root 1 0 R", Some(absent)),
+        (
+            vec![e.as_str(), ""],
+            "/Root null /Root 1 0 R",
+            Some(absent.with(Tolerance::RepeatedKey)),
+        ),
         (
             vec![e.as_str(), "/Encrypt null"],
             "/Root 1 0 R /Root 1 0 R",
-            Some(null),
+            Some(null.with(Tolerance::RepeatedKey)),
         ),
         // Without a /Root reference in the newest trailer, it decides nothing.
         (vec![e.as_str(), ""], "", None),
@@ -463,9 +481,11 @@ fn encrypt_comes_from_the_newest_trailer() {
     let doc = encrypted(&data);
     assert_eq!(doc.first_id(), [0x00, 0x11]);
     // Older sections are still read: a malformed /Prev there is the chain read's answer, where
-    // `parse` stops at the selecting trailer. The middle trailer's first /Prev, the one read, is
-    // `(x)`. Since #1032 that answer starts the rebuild, whose scan refuses the newest trailer's
-    // `/Encrypt` value (a rebuilt document is never decrypted, specs/core/rebuild.md item 5).
+    // `parse` stops at the selecting trailer. The oldest trailer's one /Prev is `(x)`. Since
+    // #1032 that answer starts the rebuild, whose scan refuses the newest trailer's `/Encrypt`
+    // value (a rebuilt document is never decrypted, specs/core/rebuild.md item 5). (Before #976
+    // the middle trailer's `/Prev (x)` before the file's own /Prev was the one read; P22 reads
+    // the last: the next case.)
     let (data, sections) = file(
         &OBJECTS,
         &[
@@ -476,8 +496,12 @@ fn encrypt_comes_from_the_newest_trailer() {
     );
     let oldest = sections.first().copied().unwrap_or_default();
     assert_eq!(
-        opened(&data),
+        chain_only(&data, &Limits::default(), true).0,
         Err(malformed("/Prev is not an integer", oldest))
+    );
+    assert_eq!(
+        opened(&data),
+        Err(SyntaxError::Unsupported("encrypted documents"))
     );
     let (data, _) = file(
         &OBJECTS,
@@ -487,15 +511,7 @@ fn encrypt_comes_from_the_newest_trailer() {
             &format!("/Size 8 /Root 1 0 R {e}"),
         ],
     );
-    let middle = sections.get(1).copied().unwrap_or_default();
-    assert_eq!(
-        chain_only(&data, &Limits::default(), true).0,
-        Err(malformed("/Prev is not an integer", middle))
-    );
-    assert_eq!(
-        opened(&data),
-        Err(SyntaxError::Unsupported("encrypted documents"))
-    );
+    assert_eq!(encrypted(&data).first_id(), [0x00, 0x11]);
     assert_eq!(
         XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
         Err(SyntaxError::Unsupported("encrypted documents"))

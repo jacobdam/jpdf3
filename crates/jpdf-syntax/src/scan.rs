@@ -10,7 +10,7 @@ use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::recovery::{Tolerance, Tolerances};
 use crate::stream;
-use crate::xref::{Entry, newest_per_number, one_root_ref};
+use crate::xref::{Entry, newest_per_number, root_is_ref};
 
 /// The look-back before `obj` steps over any run of white space, between the generation and
 /// `obj` and between the number and the generation (specs/core/rebuild.md item 2): it stops at
@@ -35,7 +35,7 @@ const COMMENT: &[u8] = b"%";
 pub(crate) struct Rebuilt {
     pub(crate) entries: Vec<Entry>,
     pub(crate) trailer: Dict,
-    /// [`Tolerance::EncryptNullOverOlder`] when the newest trailer's lone null left an older
+    /// [`Tolerance::EncryptNullOverOlder`] when the newest trailer's null left an older
     /// `/Encrypt` unread, as the chain read notes it.
     pub(crate) tolerances: Tolerances,
 }
@@ -98,37 +98,37 @@ impl Roots {
 
 /// What the `/Encrypt` keys of the trailers found say, in file order (ADR 0022 point 5 over the
 /// scan's view, ADR 0021 point 3; S1.5). A trailer here is a `trailer` dictionary or a
-/// cross-reference stream's dictionary.
+/// cross-reference stream's dictionary. Each entry is the one `Dict::get` reads (P22: a
+/// repeated key's last entry, none when that is null; #976), as in the chain read.
 #[derive(Default)]
 struct Encryption {
-    /// The newest trailer has exactly one `/Root` key and its value is a reference.
-    newest_root_is_one_ref: bool,
-    /// The newest trailer with an `/Encrypt` key holds one, whose value is `null`.
-    newest_key_is_lone_null: bool,
-    /// Some trailer has a non-null `/Encrypt` value or the key twice.
+    /// The newest trailer's `/Root`, as `Dict::get` reads it, is a reference.
+    newest_root_is_ref: bool,
+    /// The newest trailer with an `/Encrypt` key reads no value there (its last entry is null).
+    newest_key_is_null: bool,
+    /// Some trailer has an `/Encrypt` value.
     any_value: bool,
 }
 
 impl Encryption {
     /// Records the trailer dictionary `d`, newer than every one recorded before.
     fn record(&mut self, d: &Dict) {
-        self.newest_root_is_one_ref = one_root_ref(d);
-        let keys = d.0.iter().filter(|(k, _)| k == b"Encrypt").count();
-        if keys == 0 {
+        self.newest_root_is_ref = root_is_ref(d);
+        if !d.0.iter().any(|(k, _)| k == b"Encrypt") {
             return;
         }
         // `get` reads a null value as no entry (§7.3.7).
-        let lone_null = keys == 1 && d.get(b"Encrypt").is_none();
-        self.newest_key_is_lone_null = lone_null;
-        self.any_value |= !lone_null;
+        let null = d.get(b"Encrypt").is_none();
+        self.newest_key_is_null = null;
+        self.any_value |= !null;
     }
 
-    /// A lone `null` in the newest trailer with the key decides when the newest trailer has
-    /// one `/Root` reference, and older values are not read (the tolerance it returns notes
-    /// that); otherwise a null is no entry and any value refuses the document (a rebuilt
-    /// document is never decrypted).
+    /// A null in the newest trailer with the key decides when the newest trailer's `/Root` is
+    /// a reference, and older values are not read (the tolerance it returns notes that);
+    /// otherwise a null is no entry and any value refuses the document (a rebuilt document is
+    /// never decrypted). The scan's reads note no `RepeatedKey` (specs/core/recovery.md).
     fn check(&self) -> Result<Tolerances, SyntaxError> {
-        if self.newest_root_is_one_ref && self.newest_key_is_lone_null {
+        if self.newest_root_is_ref && self.newest_key_is_null {
             return Ok(if self.any_value {
                 Tolerances::of(&[Tolerance::EncryptNullOverOlder])
             } else {

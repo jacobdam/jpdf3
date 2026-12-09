@@ -590,13 +590,18 @@ fn a_hybrid_files_stream_comes_after_its_table() {
     // `/XRefStm null` is no entry: nothing is set.
     assert_eq!(read("", "/XRefStm null", "ok"), (null.clone(), NONE));
     // P22 (#976, S1.6 of PR #1121): a repeated `/XRefStm` is read by its last entry, so the
-    // readable stream is merged when its offset is last and not when a null is.
+    // readable stream is merged when its offset is last and not when a null is; the repeat is
+    // reported (#1120).
+    let repeated = Tolerances::of(&[Tolerance::RepeatedKey]);
     let last = "/XRefStm null /XRefStm {at}";
-    assert_eq!(read("", last, "ok"), (string("stream"), NONE));
-    assert_eq!(read("", "/XRefStm {at} /XRefStm null", "ok"), (null, NONE));
+    assert_eq!(read("", last, "ok"), (string("stream"), repeated));
+    assert_eq!(
+        read("", "/XRefStm {at} /XRefStm null", "ok"),
+        (null, repeated)
+    );
     assert_eq!(
         read("", "/XRefStm 9 /XRefStm {at}", "ok"),
-        (string("stream"), NONE)
+        (string("stream"), repeated)
     );
     // The merged stream is charged as a section (S2.5 of PR #1121): the table and the stream
     // open at `max_xref_sections` 2 and fail at 1, as the single entry does.

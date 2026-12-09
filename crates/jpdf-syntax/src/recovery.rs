@@ -34,10 +34,10 @@ pub enum Tolerance {
     /// A `startxref`, `/Prev` or entry offset at white space or a comment before the `xref`
     /// keyword or the object header it points to (§7.5.4, §7.5.5).
     OffsetBeforeToken,
-    /// The `/Root` or `/Size` the reader keeps is not the newest trailer's own first entry: its
-    /// first one is not usable and a later entry gives it, or, for `/Size` only, the newest has
-    /// none and an older trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer
-    /// only (ADR 0039 point 3).
+    /// The `/Size` the reader keeps is not the newest trailer's own: the newest has none usable
+    /// (its entry as `Dict::get` reads it, P22: absent, null or another type), and an older
+    /// trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer only (ADR 0039
+    /// point 3), so it never sets this.
     TrailerEntryFallback,
     /// No trailer of the chain has an integer `/Size` (§7.5.5, Table 15).
     SizeMissing,
