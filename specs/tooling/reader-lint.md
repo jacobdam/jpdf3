@@ -1,0 +1,178 @@
+# `cargo xtask reader-lint`: arms that catch `NeedData`, and state outside `DocState`
+
+Area: tooling
+ISO 32000-2 clauses: none (project tooling)
+Journeys: none
+Status: implemented
+
+ADR 0045 Enforcement 2 (task 7, #1158); docs/PRINCIPLES.md P30. Code: `xtask/src/reader_lint.rs`
+and its tokenizer `xtask/src/reader_lint/lex.rs`.
+
+## Behavior
+`cargo xtask reader-lint` (no arguments), run from the repository root, reads the non-test code
+of `jpdf-syntax`, `jpdf-cos` and `jpdf-engine` and fails (exit 1) on each site below that the
+allow list doesn't cover. It is also a step of `cargo xtask ci linux`
+(specs/tooling/ci-linux.md item 3b). It reads syntax, not types (ADR 0045 Enforcement 2).
+
+1. **What it reads.** For each crate of `SCOPE` (`crates/jpdf-syntax`, `crates/jpdf-cos`,
+   `crates/jpdf-engine`), `src/lib.rs`, then every file a non-test `mod NAME;` of a file it read
+   names: the `#[path = "…"]` before it, relative to that file's directory, else `NAME.rs` or
+   `NAME/mod.rs` in its module directory (the file's directory for `lib.rs`, `main.rs` and
+   `mod.rs`, else the directory named after the file). Integration tests (`tests/`) and files no
+   such `mod` names are not compiled into the crate and are not read.
+   **Test code is left out:** an item after the exact attribute `#[cfg(test)]` (with any
+   attributes after it) up to its first `;` or `,`, the end of its first `{…}` group, or the end
+   of the group it is in, whichever comes first. So a test module, a test function, a test
+   `thread_local!`, a test field, a test statement and a test arm are left out. An item cut short
+   by that rule (a `#[cfg(test)] const` whose value holds braces) is linted on: more, never less.
+   `cfg(test)` written any other way (`cfg(all(test))`, `#![cfg(test)]`) is not test code to the
+   lint.
+   The tokenizer drops comments (nested block comments included) and reads string literals
+   (`"…"`, `b"…"`, `c"…"`, raw `r#"…"#`, `br…`, `cr…`), character and byte literals and
+   lifetimes, so text in them is never code; raw identifiers keep their `r#` (`r#match` is not a
+   `match`).
+2. **Rule `need-data-arm`.** An arm of a `match`, or the pattern of an `if let` or `while let`
+   (each `let` of a chain), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
+   and `Self::NeedData` alike) and does anything but return it unchanged (item 3). ADR 0045 names
+   one exception, the engine's supply loop (task 9, #1159), which goes on the allow list by file
+   and function when it lands.
+3. **Returned unchanged.** The arm binds the whole error, as `b @ …` (the pattern is the error)
+   or `Err(b @ …)` spanning the pattern, and its body, after an optional `{ … }` around it and an
+   optional `return` (with its `;`), is exactly one of: `Err(b)`, `Err(b.into())`; or, for
+   `b @ …` only, `b` or `b.into()`. Anything else (a body with another statement, `Err(b)?`, a
+   wrapper, another name) is a site. An arm with a guard may return it unchanged, but it doesn't
+   count as the earlier arm of item 4 (its guard can let `NeedData` through).
+4. **Rule `catch-all`.** In a `match`, an arm before which no arm without a guard returns
+   `NeedData` unchanged, whose pattern holds anywhere (in a tuple, an or-pattern, under `Some`)
+   `Err(X)` with `X` one of `_`, `..`, a binding (`e`, `mut e`, `ref e`, `ref mut e`) or `e @ _`,
+   unless that `Err(e)` spans the whole pattern and the body returns `e` unchanged (`Err(e)` or
+   `Err(e.into())`, as item 3). A guard doesn't make an arm specific: `Err(_) if c` is a site.
+   It also reads two catch-alls the ADR's examples imply:
+   - in a `match` over a `Result` (an arm's pattern starts with `Ok` or `Err`), an arm whose
+     pattern is `_` or a binding, unless the binding's body is `b`, `b?`, `Some(b?)` or `Ok(b?)`
+     (with an optional `return` and braces): it passes the whole `Result` on;
+   - in a `match` over an error (an arm's pattern starts with `SyntaxError::` or `CosError::`),
+     an arm whose pattern is `_` or a binding, unless the body returns the binding unchanged as
+     item 3 allows for `b @ …`.
+
+   `Err(MEMORY)` and `Err(Kind::A)` (a constant or a path) are specific, not catch-alls.
+5. **Rule `cell`.** In `jpdf-syntax` and `jpdf-cos` only, every `Cell` or `RefCell` identifier
+   (a field's type, a type alias, a local, a path such as `std::cell::Cell::get`) outside
+   `CELL_MODULES`: `crates/jpdf-syntax/src/doc_state.rs` (`DocState`) and
+   `crates/jpdf-syntax/src/file_bytes.rs` (`FileBytes`, whose pins and recency ADR 0045 point 8
+   keeps outside the restore). It reads every identifier, not only fields, so an alias or a
+   wrapper can't hide one. `OnceCell` and other names are not read (the ADR names these two).
+   ADR 0046 task 2 adds the value cache's module to `CELL_MODULES` (ADR 0046 point 9 (c)).
+6. **Allow list** (`ENTRIES`): each entry names a file, a function (the innermost `fn` whose body
+   holds the site; `-` outside any), a rule, an exact count and a reason, and covers exactly that
+   many sites of that rule in that function. A count that doesn't match (more sites or fewer,
+   none included) is a problem, so a new site in a listed function, or an entry whose site went
+   away, fails the run. No entry covers an `unreadable` site. The entries on main:
+   - `xref.rs` `compressed`, `read_chain` and `parse_section`, `catch-all`: ADR 0045's three
+     `try_from` sites, whose error is `TryFromIntError`, not a `SyntaxError`;
+   - `lexer.rs` `reference_tail`, `catch-all`: `_` over `classify_regular`, which reads a word
+     already lexed from memory and no byte of the file, so it can't return `NeedData`;
+   - `jpdf-engine` `lib.rs` `open_bytes`, `catch-all`: `walk => (first, walk)` keeps the walk's
+     `Result` whole, and the `walk?` after the `match` returns its error unchanged;
+   - `xref.rs` `stopped`, `need-data-arm`: the restore of ADR 0045 point 4, which puts `DocState`
+     back to the last commit point and returns `got`, the `NeedData` unchanged, after the
+     `if let` (task 5 put it in `jpdf-syntax`; it is the operation boundary, like the supply
+     loop);
+   - `error.rs` `fmt`, `need-data-arm`: `Display` of the error itself, which writes its message
+     and handles nothing.
+7. **Known findings** are entries whose reason is an open issue (`Why::Open`): the run prints
+   each site as `reader-lint: known: <site> (open issue #N)` and doesn't fail on it. The one on
+   main is `jpdf-engine` `lib.rs` `from`, `need-data-arm`: `From<SyntaxError> for EngineError`
+   maps `NeedData` to `Unsupported("reading a file in chunks")` until the supply loop of task 9
+   (#1159) passes it on. It is a finding, not an allowance (#1158's note from PR #1221 R1.4):
+   #1159's PR removes the arm, and with it the entry, whose count then fails the run.
+8. **Output** (stderr): `reader-lint: known: …` per known site, then
+   `reader-lint: <file>:<line>: <function>: <rule>: <what>` per site that is a problem and
+   `reader-lint: entry `<file> <function> <rule>` expects N site(s), found M` per entry whose
+   count is off, then `reader-lint: N problem(s)` (exit 1), or
+   `reader-lint: ok (<files> files, <matches> matches)` (exit 0).
+
+## Persistence
+None: it reads source files and writes nothing.
+
+## Undo
+Not applicable.
+
+## Errors
+Exit 1, with one line `reader-lint: <reason>`, before any site is judged, when a crate's
+`src/lib.rs` or a file a `mod` names is missing, is not a regular file (a symlink included) or is
+larger than 4 MiB; when a `mod` names both `NAME.rs` and `NAME/mod.rs`, or one file twice; when a
+`#[path]` holds `..` or starts with `/`; when a `mod NAME;` sits inside a block (an inline
+module's, whose directory the lint doesn't compute); when a crate names more than 512 files; and
+when a file doesn't tokenize (an unterminated string, raw string, character literal or block
+comment, or unbalanced brackets). A run that read no `match` at all fails (`no match read:
+nothing was checked`).
+**Unreadable sites** (rule `unreadable`, never allowed, so each fails the run): a `match` whose
+scrutinee holds, outside brackets, `if`, `match`, `loop`, `while`, `for`, `async`, `const`,
+`else` or a label, or is empty (`match { x } {`); a `match` with no arms block; an arm with no
+`=>`, an empty pattern or no body; a block-bodied arm followed by `.` or `?`; an `if`-bodied arm
+whose `else` is not followed by `if` or a block; an `if let` with no block or a `let` with no `=`;
+and `include!`, whose file the lint doesn't read. Rewriting the code (a `let` before the
+`match`) clears them.
+
+## Limits
+Files: at most 4 MiB each (the largest source on main is under 200 KiB) and 512 per crate (20
+on main), both checked before reading; the walk visits each file once (a second visit is an
+error), so it ends. Every scan moves forward over a token list built once per file, skipping
+bracket groups by their precomputed closing index, so a file is linted in time linear in its
+tokens times its `fn`s (for the function names) and its `match` arms.
+
+## Security
+Inputs are the repository's own source files; it writes nothing and runs nothing. A symlinked
+module file is refused, so the walk stays in the checkout.
+Self-check:
+- Arithmetic: indexes only, each bounded by the token list's length (`get` where a bound isn't
+  already checked).
+- What broken implementation still passes? Each term has a should-reject case and a near-miss
+  should-accept case in `xtask/src/reader_lint/tests.rs` (Tests). The lint itself cannot see a
+  combinator that drops `NeedData` (`.ok()`, `.unwrap_or(…)`, `if let Ok(…) = … else`), a
+  `matches!` predicate followed by a swallow, a write that skips the undo log, or a `Cell` under
+  another name (`OnceCell`, an atomic): those are P30's reviewer vigilance and the starved-source
+  harness's (ADR 0045 Enforcement 3 and 4). Its `catch-all` rule over a `Result` or an error
+  reads only a `match` whose arms name `Ok`, `Err`, `SyntaxError::` or `CosError::` at a
+  pattern's start.
+- A run where nothing was checked fails: a missing `lib.rs` is an error and a run with no
+  `match` read is a problem.
+- Its parser is fail-closed where it can't delimit code (Errors, Unreadable sites), and its test
+  filter errs toward reading more (Behavior item 1).
+
+## Accessibility
+Not applicable (a command-line check).
+
+## Platforms
+Any host with the Rust toolchain; it is plain Rust with no external tool. `ci linux` runs it.
+
+## Performance
+Under a second on the three crates (20 files, about 120 `match` expressions).
+
+## Tests
+`xtask/src/reader_lint/tests.rs`:
+- `lexer_skips_comments_strings_and_literals`, `lexer_errors_fail_the_file`,
+  `lines_count_across_comments_and_strings`: item 1's tokenizer, with the same text as code as
+  the control.
+- `need_data_arms`, `need_data_in_if_let_and_while_let`: items 2 and 3, each body form accepted
+  and its near misses (`e` where `Err(e)` is needed, `Err(e)?`, another statement, another
+  name, no binding) rejected.
+- `catch_all_err_arms`, `an_earlier_unchanged_need_data_arm_covers_later_catch_alls`,
+  `catch_all_arms_over_a_result_or_an_error`: item 4, each wildcard form, nested and guarded
+  ones, the earlier arm (later, guarded or changing it doesn't cover), and the near misses of each
+  opener (`Some`, `Token::`, `Self::`, `Okay`).
+- `arm_bodies_without_commas`, `unreadable_matches`: block-like arm bodies with no comma, and each
+  unreadable site with its readable near miss.
+- `test_code_is_skipped`: each kind of `#[cfg(test)]` item left out, and each other spelling
+  linted.
+- `sites_name_the_innermost_function`, `cell_rule`: function names (nested, closure, outside
+  any `fn`, a `fn` pointer type) and item 5 in a syntax file, an engine file and each
+  `CELL_MODULES` file.
+- `the_module_walk_reads_non_test_modules`, `module_walk_errors`: item 1's walk (`#[path]`,
+  `pub(crate) mod`, `mod.rs`, nested files, unreached test and orphan files) and each walk error.
+- `judge_entries`, `unreadable_sites_are_never_allowed`: items 6 and 7.
+- `the_repository_passes`: the three crates on main pass with `ENTRIES`, each entry used.
+
+`xtask/src/ci_linux.rs`'s driver tests run the step in its place, and
+`xtask/tests/check_specs.rs` sees its line in a `ci linux` run.
