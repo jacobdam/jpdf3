@@ -365,9 +365,23 @@ pub fn run_result(outcome: Result<Vec<String>, (String, Vec<String>)>) -> Result
 
 /// The arguments after `cargo` for one target's run, with the judge's limits (CONTRACT §3).
 pub fn fuzz_run_args(target: &str, seconds: u32) -> Vec<String> {
+    run_args(target, None, Some(seconds))
+}
+
+/// The arguments after `cargo` that run one target on one saved input, with the same build
+/// flags and per-input limits as [`fuzz_run_args`] and no time budget (libFuzzer runs the
+/// file once and exits): the nightly's fuzz-crash Reproduce line (specs/tooling/nightly.md
+/// item 16).
+pub fn fuzz_repro_args(target: &str, input: &str) -> Vec<String> {
+    run_args(target, Some(input), None)
+}
+
+fn run_args(target: &str, input: Option<&str>, seconds: Option<u32>) -> Vec<String> {
     let mut args = vec![plus_nightly()];
-    args.extend(["fuzz", "run", "--debug-assertions", target, "--"].map(str::to_owned));
-    args.push(format!("-max_total_time={seconds}"));
+    args.extend(["fuzz", "run", "--debug-assertions", target].map(str::to_owned));
+    args.extend(input.map(str::to_owned));
+    args.push("--".to_owned());
+    args.extend(seconds.map(|s| format!("-max_total_time={s}")));
     args.push(format!("-rss_limit_mb={RSS_LIMIT_MB}"));
     args.push(format!("-timeout={INPUT_TIMEOUT_SECONDS}"));
     args
@@ -576,6 +590,24 @@ mod tests {
                 "engine_open",
                 "--",
                 "-max_total_time=30",
+                "-rss_limit_mb=2048",
+                "-timeout=10",
+            ]
+        );
+    }
+
+    #[test]
+    fn repro_args_run_one_input_with_the_same_flags_and_limits() {
+        assert_eq!(
+            fuzz_repro_args("engine_open", "fuzz/artifacts/engine_open/crash-0a"),
+            [
+                "+nightly-2026-11-20",
+                "fuzz",
+                "run",
+                "--debug-assertions",
+                "engine_open",
+                "fuzz/artifacts/engine_open/crash-0a",
+                "--",
                 "-rss_limit_mb=2048",
                 "-timeout=10",
             ]

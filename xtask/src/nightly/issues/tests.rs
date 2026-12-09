@@ -12,6 +12,7 @@ use super::*;
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const D: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
 fn run(op: Op, status: &'static str) -> Run {
     Run {
@@ -117,6 +118,60 @@ fn only_failed_cases_crashes_timeouts_and_regressions_are_findings() {
     assert!(findings(&[], None, Some(&[odd])).is_empty());
 }
 
+/// A run that never started (`record` of `None`, spec item 10: a tool failure) is no crash of
+/// `jpdf-cli`, so it is never filed; a started crash next to it still is, alone.
+#[test]
+fn a_run_that_never_started_is_not_filed() {
+    let unstarted = |op| Run {
+        op,
+        status: "crash",
+        exit: None,
+        signal: None,
+        ms: None,
+        stderr: Some("cannot start jpdf-cli".into()),
+    };
+    let mut only = night_file(A, ["ok", "ok", "ok", "ok", "ok"]);
+    only.runs = Some(OPS_ALL.iter().map(|&op| unstarted(op)).collect());
+    let mut mixed = night_file(B, ["ok", "crash", "ok", "ok", "ok"]);
+    if let Some(runs) = mixed.runs.as_mut() {
+        runs[0] = unstarted(Op::Info);
+    }
+    // Each of exit, signal and ms alone makes it a run that started: a crash with no exit
+    // code (a signal), or one with only a time, is filed.
+    let near = |f: &dyn Fn(&mut Run), blob: &str| {
+        let mut file = night_file(blob, ["ok", "ok", "ok", "ok", "ok"]);
+        if let Some(runs) = file.runs.as_mut() {
+            runs[0] = unstarted(Op::Info);
+            f(&mut runs[0]);
+        }
+        file
+    };
+    let files = [
+        only,
+        mixed,
+        near(&|r| r.exit = Some(101), C),
+        near(&|r| r.signal = Some(11), D),
+        near(&|r| r.ms = Some(5), &"e".repeat(40)),
+    ];
+    let found = findings(&[], None, Some(&files));
+    assert_eq!(
+        sigs(&found),
+        [
+            format!("regress:{B}"),
+            format!("regress:{C}"),
+            format!("regress:{D}"),
+            format!("regress:{}", "e".repeat(40)),
+        ]
+    );
+    let d = &found[0].detail;
+    assert!(
+        d.contains("`render1`: `crash`") && !d.contains("`info`"),
+        "{d}"
+    );
+}
+
+const OPS_ALL: [Op; 5] = [Op::Info, Op::Render1, Op::Render2, Op::Text1, Op::Text2];
+
 fn statuses(rows: &[(&str, Op, &str)]) -> Statuses {
     rows.iter()
         .map(|(b, op, st)| ((b.to_string(), *op), (st.to_string(), "u".into())))
@@ -132,9 +187,12 @@ fn a_regression_is_ok_the_night_before_and_error_or_not_implemented_now() {
         (A, Op::Text1, "error"),
         (A, Op::Text2, "ok"),
         (B, Op::Info, "ok"),
+        (D, Op::Info, "ok"),
+        (D, Op::Render1, "ok"),
     ]);
     // A: info ok→ok, render1 ok→error, render2 ok→not_implemented, text1 error→not_implemented,
-    // text2 ok→crash (a crash finding, not a regression); B missing now; C new.
+    // text2 ok→crash (a crash finding, not a regression); B missing now; C new; D: info
+    // ok→not_run (the time budget, never a regression), render1 ok→ok.
     let files = [
         night_file(
             A,
@@ -142,6 +200,7 @@ fn a_regression_is_ok_the_night_before_and_error_or_not_implemented_now() {
         ),
         missing(B),
         night_file(C, ["error", "error", "error", "error", "error"]),
+        night_file(D, ["not_run", "ok", "ok", "ok", "ok"]),
     ];
     let prev = Previous::Loaded("p.json".into(), before);
     let found = findings(&[], Some(&prev), Some(&files));
@@ -783,10 +842,25 @@ fn a_failed_fuzz_target_files_each_named_artifact_or_itself() {
         found[0].title,
         "nightly: fuzz target engine_open crashed: crash-0a1b"
     );
+    // The Reproduce line is the pass's own command on the one input: the pinned nightly,
+    // `--debug-assertions` and the per-input limits (AC.104).
+    assert!(
+        found[0].detail.contains(
+            "- Reproduce: `cargo +nightly-2026-11-20 fuzz run --debug-assertions engine_open \
+             fuzz/artifacts/engine_open/crash-0a1b -- -rss_limit_mb=2048 -timeout=10` (the \
+             pass's command; an input only the replay failed"
+        ),
+        "{}",
+        found[0].detail
+    );
+    // Both kinds of fuzz finding say a CI run keeps no input (AC.105).
+    for i in [0, 2] {
+        assert!(found[i].detail.contains(NOT_KEPT), "{}", found[i].detail);
+    }
     assert!(
         found[0]
             .detail
-            .contains("`cargo fuzz run engine_open fuzz/artifacts/engine_open/crash-0a1b`"),
+            .contains("also left in `fuzz/artifacts/engine_open/` on the machine"),
         "{}",
         found[0].detail
     );
@@ -861,6 +935,14 @@ fn only_a_bench_timeout_is_a_perf_finding() {
     let d = &found[0].detail;
     assert!(
         d.contains("20 regress files") && d.contains("signal 9, 1200000 ms"),
+        "{d}"
+    );
+    // The Reproduce line reruns the staged sample under the wrapper and the limit (AC.116).
+    assert!(
+        d.contains(
+            "- Reproduce: `cargo xtask nightly --fuzz-seconds 0` with the night's \
+             `--bench-minutes` (default 20)"
+        ),
         "{d}"
     );
     for st in ["ok", "skipped", "failed"] {
