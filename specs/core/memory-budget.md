@@ -307,10 +307,13 @@ budget they are re-parsed, with no error until the lexing budget runs out.
 
 ## Limits
 - Exact-boundary tests:
-  - `default_entry_limit_is_exact` (xref.rs): with the default limits, a subsection count of
-    2 097 152 passes the count check and fails on the missing first entry (`Malformed` at byte
-    14). 2 097 153 is refused with the limit error before any entry is read. Across two
-    subsections, 1 + 2 097 151 passes the count check and 1 + 2 097 152 is refused.
+  - `default_entry_limit_is_exact` (xref.rs): with the default limits and the document's
+    entry count seeded below 2 097 152, the entry that reaches the limit is read and kept and
+    the next is refused with the limit error after it is read, before it is kept, in one
+    subsection or the next. Entries are counted as read (#1141), so a subsection count alone
+    never hits the limit: at a full count, a subsection claiming 99 999 999 entries with none
+    behind it fails on the missing first entry (`Malformed`). Nothing is reserved from a count,
+    so the table never holds more than `max_xref_entries` entries.
   - `default_canvas_limit_is_exact` (raster.rs): `check_scene` with `RasterLimits::default()`
     passes 2^22 pixels (2048 × 2048 and 2^22 × 1) and refuses 2^22 + 1 (and 2049 × 2048).
   - `default_working_bytes_limit_is_exact` (raster.rs): a 2048 × 2048 canvas with 15 layers

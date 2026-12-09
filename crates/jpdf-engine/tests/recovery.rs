@@ -408,6 +408,18 @@ fn cases() -> Option<Vec<Case>> {
             file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
             vec![RepeatedKey],
         ),
+        // `/Prev 0` where offset 0 holds the header: no `/Prev` (ADR 0021 row 6, #1141). Its
+        // near misses, a section at offset 0, are in rebuild.rs (`prev_zero_at_a_section_is_followed`).
+        (
+            "prev-zero",
+            file(trailer("/Size 5 /Root 1 0 R /Prev 0")),
+            vec![PrevZero],
+        ),
+        (
+            "prev-zero-stream",
+            stream_file("", "/Prev 0", None),
+            vec![PrevZero],
+        ),
         ("no-size", file(trailer("/Root 1 0 R")), vec![SizeMissing]),
         (
             "size-not-integer",

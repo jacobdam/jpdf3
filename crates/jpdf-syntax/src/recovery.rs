@@ -62,6 +62,10 @@ pub enum Tolerance {
     /// A key with more than one entry in a dictionary, read by a caller that reports
     /// (§7.3.7: keys are unique; P22, ADR 0033; #1120). Set whatever the entries' values.
     RepeatedKey,
+    /// A `/Prev 0` where offset 0 holds no cross-reference section (the file header is there),
+    /// read as no `/Prev`, so the chain ends at the section that has it (§7.5.5: `/Prev` is the
+    /// offset of the previous section; ADR 0021 point 2, row 6; #558 item 2).
+    PrevZero,
     // jpdf-cos
     /// The catalog's `/Type` is not the name `Catalog` (§7.7.2).
     CatalogType,
@@ -79,7 +83,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -91,6 +95,7 @@ impl Tolerance {
         Self::XRefStmIgnored,
         Self::NameEscape,
         Self::RepeatedKey,
+        Self::PrevZero,
         Self::CatalogType,
         Self::PageTreeRootType,
         Self::UntypedPage,
@@ -98,8 +103,8 @@ impl Tolerance {
         Self::PermissionsOutOfRange,
     ];
 
-    const fn bit(self) -> u16 {
-        1u16 << match self {
+    const fn bit(self) -> u32 {
+        1u32 << match self {
             Self::StartxrefLayout => 0,
             Self::XrefEntryLayout => 1,
             Self::OffsetBeforeToken => 2,
@@ -116,13 +121,14 @@ impl Tolerance {
             Self::PageCountMismatch => 13,
             Self::PermissionsOutOfRange => 14,
             Self::EncryptAbsentOverOlder => 15,
+            Self::PrevZero => 16,
         }
     }
 }
 
 /// A set of [`Tolerance`] kinds, one bit each: bounded, with no per-object log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Tolerances(u16);
+pub struct Tolerances(u32);
 
 impl Tolerances {
     /// The empty set.

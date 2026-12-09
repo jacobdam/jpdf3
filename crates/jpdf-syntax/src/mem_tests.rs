@@ -415,10 +415,11 @@ fn charges_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
 fn every_allocation_site_is_a_charge() {
     let data = file(&[b"<< /A (b) >>"]);
     let (doc, n) = charges_of(|| XrefDocument::parse(&data, &Limits::default()).unwrap());
-    // 1 section offset (`visited`); 2 xref entries; the trailer `<< /Size 2 /Root 1 0 R >>`:
-    // 4 + 4 name bytes and 2 entries; 1 section span; 2 kept keys, each a sized copy and an
-    // extend; the kept trailer, sized and 2 pushes; the sort's scratch.
-    assert_eq!(n, 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1, "open");
+    // 1 section offset (`visited`); 1 section token start (`starts`, #1141); 2 xref entries;
+    // the trailer `<< /Size 2 /Root 1 0 R >>`: 4 + 4 name bytes and 2 entries; 1 section span;
+    // 2 kept keys, each a sized copy and an extend; the kept trailer, sized and 2 pushes; the
+    // sort's scratch.
+    assert_eq!(n, 1 + 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1, "open");
     // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry.
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 6, "resolve");
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");

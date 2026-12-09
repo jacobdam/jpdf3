@@ -419,12 +419,23 @@ impl<'a> XrefDocument<'a> {
             limits,
             budget,
         };
+        // Whether `offset` is a `/Prev 0` (ADR 0021 point 2, row 6).
+        let mut prev_zero = false;
+        // Where each `startxref` or `/Prev` section read so far starts its first token
+        // (`Section::start`): what a `/Prev 0` at a header is checked against.
+        let mut starts: HashMap<usize, ()> = HashMap::new();
+        let over_sections = |visited: &HashMap<usize, ()>, stm_read: usize| {
+            visited.len().saturating_add(stm_read) > limits.max_xref_sections
+        };
         loop {
+            // A `/Prev 0` back to a section read at offset 0 (a file without a header) is a
+            // loop like any other.
             if mem::hash_insert(&mut visited, offset, ())?.is_some() {
                 *cause = RebuildCause::PrevLoop;
                 return Err(malformed("/Prev loop in cross-reference chain", offset));
             }
-            if visited.len().saturating_add(stm_read) > limits.max_xref_sections {
+            // A `/Prev 0` counts as a section only once offset 0 is found to hold one (below).
+            if !prev_zero && over_sections(&visited, stm_read) {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
             // Sections, like objects, never overlap in a well-formed file; hostile files stack
@@ -433,15 +444,60 @@ impl<'a> XrefDocument<'a> {
                 *cause = RebuildCause::SectionsOverlap;
                 return Err(malformed("cross-reference sections overlap", offset));
             }
-            let section = parse_section(
-                src,
-                offset,
-                Want::Section,
-                &mut entries,
-                &mut total_entries,
-                &mut seen,
-                cause,
-            )?;
+            // `/Prev 0` where offset 0 holds no section (the file header is there, the usual
+            // case) is read as no `/Prev`: the chain ends at the section that has it (ADR 0021
+            // point 2, row 6, as qpdf and pdfinfo read it; mutool rebuilds). Offset 0 gets the
+            // test every `startxref` and `/Prev` offset gets, white space and comments before
+            // the token included (`OffsetBeforeToken`, so a header followed by an older table
+            // reaches that table, as on main): it holds no section when there is neither `xref`
+            // nor a cross-reference stream's dictionary there (the `NoSectionAtOffset` cause),
+            // and nothing was added to the entries, spans or the entry count. It holds no new
+            // section either when the token past the white space and comments at offset 0 starts
+            // a section this chain already read (a file whose only table follows its header),
+            // compared by where each section's token starts, not by the offset that reached it
+            // (`startxref 8` at the header's line break, R2.1 of PR #1219): that is the section
+            // with this `/Prev 0`, or a newer one, not an older one. What the
+            // look-ahead's lexer noted there (a name escape, a repeated `/Type`) is taken back,
+            // since nothing there is read; the bytes lexed and the objects parsed stay charged.
+            // Where offset 0 reaches a section not read yet (a file without a header, or a
+            // header and then the original table), `/Prev 0` is followed like any `/Prev`, and a
+            // section there that fails to parse is `BadSection`.
+            let read_there = if prev_zero && starts_before_token(data, 0) {
+                let start = Parser::new(data, 0, limits, budget).lexer.token_start()?;
+                !starts.contains_key(&start)
+            } else {
+                true
+            };
+            let noted = budget.noted();
+            let read = if !read_there {
+                None
+            } else {
+                match parse_section(
+                    src,
+                    offset,
+                    Want::Section,
+                    &mut entries,
+                    &mut total_entries,
+                    &mut seen,
+                    cause,
+                ) {
+                    Err(SyntaxError::Malformed { .. })
+                        if prev_zero && *cause == RebuildCause::NoSectionAtOffset =>
+                    {
+                        None
+                    }
+                    other => Some(other?),
+                }
+            };
+            let Some(section) = read else {
+                budget.restore(noted);
+                seen = seen.with(Tolerance::PrevZero);
+                break;
+            };
+            if prev_zero && over_sections(&visited, stm_read) {
+                return Err(SyntaxError::LimitExceeded("cross-reference sections"));
+            }
+            mem::hash_insert(&mut starts, section.start, ())?;
             let (mut section_trailer, end) = (section.trailer, section.end);
             if overlaps(&spans, offset, Some(end)) {
                 *cause = RebuildCause::SectionsOverlap;
@@ -573,7 +629,10 @@ impl<'a> XrefDocument<'a> {
             trailer.newest = false;
             match prev {
                 None => break,
-                Some(p) => offset = p,
+                Some(p) => {
+                    offset = p;
+                    prev_zero = p == 0;
+                }
             }
         }
         if trailer.fallback {
@@ -1434,6 +1493,9 @@ struct Section {
     end: usize,
     /// Whether it was a table (§7.5.4) rather than a stream (§7.5.8).
     table: bool,
+    /// Where its first token starts: its offset, or past the white space and comments before
+    /// `xref` (`OffsetBeforeToken`).
+    start: usize,
 }
 
 /// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`; or
@@ -1458,6 +1520,7 @@ fn parse_section(
         budget,
     } = src;
     *cause = RebuildCause::NoSectionAtOffset;
+    let mut start = offset;
     let mut p = Parser::new(data, offset, limits, budget);
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
@@ -1468,6 +1531,8 @@ fn parse_section(
     match first {
         Some(Token::Keyword(b"xref")) if want == Want::Section => {
             *cause = RebuildCause::BadSection;
+            // The keyword is the 4 bytes before the lexer's position.
+            start = p.lexer.pos().saturating_sub(4);
             if starts_before_token(data, offset) {
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
             }
@@ -1510,6 +1575,7 @@ fn parse_section(
                 trailer: dict,
                 end,
                 table: false,
+                start,
             });
         }
     }
@@ -1528,10 +1594,11 @@ fn parse_section(
             }
             _ => return Err(malformed("expected xref subsection count", at)),
         };
-        *total_entries = total_entries
-            .checked_add(count)
-            .filter(|t| *t <= limits.max_xref_entries)
-            .ok_or(SyntaxError::LimitExceeded("cross-reference entries"))?;
+        // ADR 0021 point 3: the count is a claim, not a size. Each entry counts against
+        // `max_xref_entries` once it is read (below), so a count alone never hits the limit; a
+        // count larger than the entries that follow fails at the first missing one, `Malformed`
+        // (`BadSection`, row 11), and a table that really holds more entries than the limit is
+        // `LimitExceeded` at the first entry past it. Nothing is reserved from the count.
         let mut num = start;
         // The end of the previous entry's keyword, for the record layout check.
         let mut previous: Option<usize> = None;
@@ -1570,6 +1637,10 @@ fn parse_section(
                 *seen = seen.with(Tolerance::XrefEntryLayout);
             }
             previous = Some(end);
+            *total_entries = total_entries
+                .checked_add(1)
+                .filter(|t| *t <= limits.max_xref_entries)
+                .ok_or(SyntaxError::LimitExceeded("cross-reference entries"))?;
             mem::push(entries, parsed)?;
             if i.saturating_add(1) < count {
                 num = num
@@ -1584,6 +1655,7 @@ fn parse_section(
             trailer,
             end: p.lexer.pos(),
             table: true,
+            start,
         }),
         _ => Err(malformed("trailer is not a dictionary", at)),
     }
@@ -1646,47 +1718,78 @@ mod tests {
         assert_eq!(find(b"xref\nstartxref\n0\n%%EOF").0, Ok((0, true)));
     }
 
+    /// ADR 0021 point 3 and row 11 (#1141): a subsection count is a claim, not a size. A count
+    /// past `max_xref_entries` with no entries behind it is damage: the first missing entry is
+    /// `Malformed` (the `trailer` keyword read as an entry, where the count ends), a
+    /// `BadSection` that starts the rebuild, which finds no object in this file and so answers
+    /// the chain read's error. Nothing is reserved from the count. Before #1141 both counts were
+    /// `LimitExceeded` at the count; `2097153` is one past the default limit.
     #[test]
-    fn huge_subsection_count_hits_the_limit_before_allocating() {
+    fn huge_subsection_count_is_damage_not_a_limit() {
         let l = Limits::default();
-        let data = b"xref\n0 99999999999\ntrailer\n<<>>\nstartxref\n0\n%%EOF";
-        assert_eq!(
-            XrefDocument::parse(data, &l).map(|_| ()),
-            Err(SyntaxError::LimitExceeded("cross-reference entries"))
-        );
+        for count in ["99999999999", "2097153"] {
+            let data = format!("xref\n0 {count}\ntrailer\n<<>>\nstartxref\n0\n%%EOF");
+            let bad = malformed("invalid xref entry", count.len().saturating_add(7));
+            assert_eq!(
+                XrefDocument::parse(data.as_bytes(), &l).map(|_| ()),
+                Err(bad.clone()),
+                "{count}"
+            );
+            assert_eq!(
+                chain_only(data.as_bytes(), &l, false),
+                (Err(bad), RebuildCause::BadSection),
+                "{count}"
+            );
+        }
     }
 
-    /// The default entry limit (2^21 since #146) at its exact boundary: a subsection header
-    /// declaring 2 097 152 entries passes the count check (it then fails on the missing first
-    /// entry, at byte 14), one more is refused before any entry is read. Two subsections are
-    /// summed.
+    /// The default entry limit (2^21 since #146) at its exact boundary, counted as entries are
+    /// read (ADR 0021 point 3, #1141): `parse_section` with the document's count seeded below
+    /// 2^21, the way the sections read before it leave it. The entry that reaches the limit is
+    /// read and kept; the next is refused, after it is read and before it is kept, in the same
+    /// subsection or the next. A count alone never hits the limit: at a full counter a
+    /// subsection claiming 99 999 999 entries with none behind it is `Malformed` at the first
+    /// missing one, and an empty subsection reads.
     #[test]
     fn default_entry_limit_is_exact() {
         let l = Limits::default();
         assert_eq!(l.max_xref_entries, 2_097_152);
-        let at = b"xref\n0 2097152\ntrailer\n<<>>\nstartxref\n0\n%%EOF";
-        assert_eq!(
-            XrefDocument::parse(at, &l).map(|_| ()),
-            Err(malformed("invalid xref entry", 14))
-        );
-        let past = b"xref\n0 2097153\ntrailer\n<<>>\nstartxref\n0\n%%EOF";
-        assert_eq!(
-            XrefDocument::parse(past, &l).map(|_| ()),
-            Err(SyntaxError::LimitExceeded("cross-reference entries"))
-        );
-        // Two subsections: 1 + 2 097 151 is at the limit, 1 + 2 097 152 one past.
-        let head = b"xref\n0 1\n0000000000 65535 f\r\n1 ";
-        let summed = |count: &str| {
-            let mut f = head.to_vec();
-            f.extend(count.as_bytes());
-            f.extend(b"\ntrailer\n<<>>\nstartxref\n0\n%%EOF");
-            XrefDocument::parse(&f, &l).map(|_| ())
+        let max = l.max_xref_entries;
+        let read = |seed: usize, table: &str| {
+            let data = format!("xref\n{table}trailer\n<< >>\n");
+            let budget = LexBudget::new(data.len(), &l);
+            let src = Source {
+                data: data.as_bytes(),
+                limits: &l,
+                budget: &budget,
+            };
+            let (mut entries, mut total) = (Vec::new(), seed);
+            let (mut seen, mut cause) = (Tolerances::NONE, RebuildCause::NoStartxref);
+            let got = parse_section(
+                src,
+                0,
+                Want::Section,
+                &mut entries,
+                &mut total,
+                &mut seen,
+                &mut cause,
+            )
+            .map(|_| ());
+            (got, entries.len(), total)
         };
-        assert_eq!(summed("2097151"), Err(malformed("invalid xref entry", 38)));
+        let limit = Err(SyntaxError::LimitExceeded("cross-reference entries"));
+        let one = "0 1\n0000000000 65535 f\r\n";
+        let two = "0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n";
+        let split = "0 1\n0000000000 65535 f\r\n5 1\n0000000009 00000 n\r\n";
+        assert_eq!(read(max.saturating_sub(1), one), (Ok(()), 1, max));
+        assert_eq!(read(max.saturating_sub(2), two), (Ok(()), 2, max));
+        assert_eq!(read(max.saturating_sub(1), two), (limit.clone(), 1, max));
+        assert_eq!(read(max.saturating_sub(1), split), (limit, 1, max));
         assert_eq!(
-            summed("2097152"),
-            Err(SyntaxError::LimitExceeded("cross-reference entries"))
+            read(max, "0 99999999\n"),
+            (Err(malformed("invalid xref entry", 15)), 0, max)
         );
+        assert_eq!(read(max, "0 0\n"), (Ok(()), 0, max));
     }
 
     /// A trailer with 10 000 duplicate `/Root` and `/Size` keys keeps 2 entries, in an exact
@@ -2649,6 +2752,167 @@ mod tests {
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
             Err(malformed("negative /Prev offset", at))
+        );
+    }
+
+    /// ADR 0021 point 2, row 6 (#1141, #558 item 2): `/Prev 0` where offset 0 holds no section
+    /// (the file header, or an object that is not a cross-reference stream) is read as no
+    /// `/Prev`, `PrevZero`. It counts as no section against `max_xref_sections`, and what the
+    /// look-ahead's lexer noted at offset 0 (a name escape, a repeated `/Type`) is taken back.
+    /// Another offset that holds no section is the chain read's `NoSectionAtOffset`, as before.
+    /// An encrypted document whose trailer has it opens as encrypted (before #1141 its
+    /// `Malformed` older section was refused, `Unsupported`), and `parse` still refuses it at
+    /// its `/Encrypt`.
+    #[test]
+    fn prev_zero_at_no_section_is_no_prev() {
+        let l = Limits::default();
+        let sections = |max_xref_sections| Limits {
+            max_xref_sections,
+            ..Limits::default()
+        };
+        let opened = |data: &[u8], limits: &Limits| {
+            XrefDocument::parse(data, limits).map(|d| (d.recovery(), d.entries.len()))
+        };
+        let prev_zero = Recovery::with_tolerances(Tolerances::of(&[Tolerance::PrevZero]));
+        let one = chain(&["/Size 1 /Prev 0"]);
+        let two = chain(&["/Size 1 /Prev 0", "/Size 1"]);
+        assert_eq!(opened(&one, &l), Ok((prev_zero, 1)));
+        assert_eq!(opened(&two, &l), Ok((prev_zero, 1)));
+        assert_eq!(opened(&one, &sections(1)), Ok((prev_zero, 1)));
+        assert_eq!(opened(&two, &sections(2)), Ok((prev_zero, 1)));
+        assert_eq!(
+            opened(&two, &sections(1)),
+            Err(SyntaxError::LimitExceeded("cross-reference sections"))
+        );
+        let at_one = chain(&["/Size 1 /Prev 1"]);
+        assert_eq!(
+            chain_only(&at_one, &l, false),
+            (
+                Err(malformed("expected 'xref'", 1)),
+                RebuildCause::NoSectionAtOffset
+            )
+        );
+        // The only table right after the header, reached before its token (`startxref 8`, the
+        // header's line break; or a blank line and `startxref 9`): the token past the header
+        // starts that section, read already, so `/Prev 0` ends the chain (R2.1 of PR #1219).
+        // The same through an update whose `/Prev` points at the white space before it.
+        let before = Recovery::with_tolerances(Tolerances::of(&[
+            Tolerance::OffsetBeforeToken,
+            Tolerance::PrevZero,
+        ]));
+        let at_eol = String::from_utf8_lossy(&one).replace("startxref\n9\n", "startxref\n8\n");
+        assert_eq!(opened(at_eol.as_bytes(), &l), Ok((before, 1)));
+        let blank = format!(
+            "%PDF-1.7\n{}",
+            String::from_utf8_lossy(&one).trim_start_matches("%PDF-1.7")
+        );
+        assert_eq!(opened(blank.as_bytes(), &l), Ok((before, 1)));
+        let update = String::from_utf8_lossy(&two).replacen("/Prev 9", "/Prev 8", 1);
+        assert_eq!(opened(update.as_bytes(), &l), Ok((before, 1)));
+        // An object at offset 0 that is not a cross-reference stream.
+        let mut odd = b"1 0 obj\n<< /Type /X /Type /X /A#zz 1 >>\nendobj\n".to_vec();
+        let at = odd.len();
+        odd.extend(
+            format!(
+                "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Prev 0 >>\nstartxref\n{at}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(opened(&odd, &l), Ok((prev_zero, 1)));
+        // Encrypted.
+        let encrypted = chain(&["/Size 1 /Encrypt 9 0 R /Prev 0"]);
+        assert_eq!(chain_only(&encrypted, &l, true).0, Ok(()));
+        assert_eq!(
+            opened(&encrypted, &l),
+            Err(SyntaxError::Unsupported("encrypted documents"))
+        );
+    }
+
+    /// The near misses of `prev_zero_at_no_section_is_no_prev` (ADR 0021 point 2, #1141): in a
+    /// file without a header, offset 0 holds a section, and `/Prev 0` is followed like any
+    /// `/Prev`, as before #1141. The update's `/Prev 0` reads the section at offset 0, whose
+    /// entry gives object 1, and counts it against `max_xref_sections`; a section there that
+    /// fails to parse is `BadSection`; and the section at offset 0 naming itself is a loop, as is
+    /// `startxref 0` at a header followed by `/Prev 0`. A header followed by an older table not
+    /// read yet is followed too, past the header (`OffsetBeforeToken`, R1.1 of PR #1219).
+    #[test]
+    fn prev_zero_at_a_section_is_followed() {
+        let l = Limits::default();
+        let head = "xref\n0 2\n0000000000 65535 f\r\n";
+        let tail = " 00000 n\r\ntrailer\n<< /Size 2 >>\n";
+        let obj_at = head.len().saturating_add(10).saturating_add(tail.len());
+        let mut bare = format!("{head}{obj_at:010}{tail}1 0 obj\n(old)\nendobj\n").into_bytes();
+        let update = bare.len();
+        bare.extend(
+            format!(
+                "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 2 /Prev 0 >>\nstartxref\n{update}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let doc = XrefDocument::parse(&bare, &l).expect("parses");
+        assert_eq!(doc.recovery(), Recovery::default());
+        assert_eq!(
+            doc.resolve(obj(1)).map(|o| (*o).clone()),
+            Ok(Object::String(b"old".to_vec()))
+        );
+        let sections = |max_xref_sections| Limits {
+            max_xref_sections,
+            ..Limits::default()
+        };
+        assert!(XrefDocument::parse(&bare, &sections(2)).is_ok());
+        assert_eq!(
+            XrefDocument::parse(&bare, &sections(1)).map(|_| ()),
+            Err(SyntaxError::LimitExceeded("cross-reference sections"))
+        );
+        let broken = String::from_utf8_lossy(&bare).replacen("65535 f", "65535 x", 1);
+        assert_eq!(
+            chain_only(broken.as_bytes(), &l, false),
+            (
+                Err(malformed("invalid xref entry", 8)),
+                RebuildCause::BadSection
+            )
+        );
+        let looped = b"xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 1 /Prev 0 >>\nstartxref\n0\n%%EOF\n";
+        assert_eq!(
+            chain_only(looped, &l, false),
+            (
+                Err(malformed("/Prev loop in cross-reference chain", 0)),
+                RebuildCause::PrevLoop
+            )
+        );
+        // A header, then the older table: offset 0 reaches it past the header
+        // (`OffsetBeforeToken`), and it is not read yet, so it is followed (R1.1 of PR #1219).
+        let mut after_header = b"%PDF-1.7\nxref\n0 2\n0000000000 65535 f\r\n".to_vec();
+        let obj_at = after_header.len().saturating_add(20).saturating_add(22);
+        after_header.extend(format!("{obj_at:010} 00000 n\r\ntrailer\n<< /Size 2 >>\n").as_bytes());
+        assert_eq!(after_header.len(), obj_at);
+        after_header.extend(b"1 0 obj\n(old)\nendobj\n");
+        let update = after_header.len();
+        after_header.extend(
+            format!(
+                "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 2 /Prev 0 >>\nstartxref\n{update}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let doc = XrefDocument::parse(&after_header, &l).expect("parses");
+        assert_eq!(
+            doc.recovery(),
+            Recovery::with_tolerances(Tolerances::of(&[Tolerance::OffsetBeforeToken]))
+        );
+        assert_eq!(
+            doc.resolve(obj(1)).map(|o| (*o).clone()),
+            Ok(Object::String(b"old".to_vec()))
+        );
+        // `startxref 0` at a header: the section after it is read at offset 0
+        // (`OffsetBeforeToken`), so its `/Prev 0` names it again.
+        let one = chain(&["/Size 1 /Prev 0"]);
+        let at_header = String::from_utf8_lossy(&one).replace("startxref\n9\n", "startxref\n0\n");
+        assert_eq!(
+            chain_only(at_header.as_bytes(), &l, false),
+            (
+                Err(malformed("/Prev loop in cross-reference chain", 0)),
+                RebuildCause::PrevLoop
+            )
         );
     }
 
