@@ -350,8 +350,52 @@ fn display_texts() {
         ),
         (SupplyError::Memory.to_string(), "limit exceeded: memory"),
         (need(&[0, 2]).to_string(), "file bytes needed: 2 chunks"),
+        (need(&[3]).to_string(), "file bytes needed: 1 chunk"),
     ];
     for (got, want) in cases {
         assert_eq!(got, want);
     }
+}
+
+/// A length within one CHUNK of `usize::MAX` (only an unclamped caller can declare it): the last
+/// chunk's span ends at the length without overflow, the host can supply it, and the read that
+/// named it then returns its bytes (R1.1).
+#[test]
+fn the_last_chunk_of_a_length_near_usize_max_has_a_span_and_can_be_supplied() {
+    let limits = Limits {
+        max_file_size: usize::MAX,
+        ..Limits::default()
+    };
+    let mut s = FileBytes::new(usize::MAX as u64, &limits).expect("at the limit");
+    let last = s.chunk_count() - 1;
+    let start = last * K;
+    let tail = usize::MAX - start;
+    assert_eq!(s.chunk_span(last), Some(start..usize::MAX));
+    assert_eq!(s.chunk_span(last + 1), None);
+    let range = usize::MAX - 1..usize::MAX;
+    assert_eq!(s.read(range.clone()), Err(need(&[last])));
+    let bytes = vec![7u8; tail + 1];
+    assert_eq!(
+        s.supply(last, &bytes),
+        Err(SupplyError::ChunkLength {
+            expected: tail,
+            got: tail + 1
+        })
+    );
+    assert_eq!(s.supply(last, &bytes[..tail]), Ok(()));
+    assert_eq!(
+        s.read(range).map(|b| b.map(|b| b.to_vec())),
+        Ok(Some(vec![7]))
+    );
+}
+
+/// The copy is charged, then the map node is refused: the store is still unchanged (R1.3).
+#[test]
+fn a_refused_node_charge_after_the_copy_leaves_the_store_unchanged() {
+    let data = file(K + 5);
+    let mut s = holding(&data, &[0]);
+    let gauge = refuse_from(1);
+    assert_eq!(give(&mut s, &data, 1), Err(SupplyError::Memory));
+    assert_eq!(gauge.reads.load(SeqCst), 2, "the copy, then the node");
+    assert_eq!(held(&s), [0]);
 }

@@ -137,9 +137,12 @@ impl FileBytes {
         if index >= self.count {
             return None;
         }
-        // index < count = ceil(len / CHUNK), so index × CHUNK < len and neither step overflows.
+        // index < count = ceil(len / CHUNK), so index × CHUNK < len: the product doesn't
+        // overflow and `len - start` is positive. The end is `start + min(CHUNK, len - start)`,
+        // at most `len`, so it doesn't overflow either, even for a length within one CHUNK of
+        // `usize::MAX`.
         let start = index.checked_mul(CHUNK)?;
-        let end = start.checked_add(CHUNK)?.min(self.len);
+        let end = start.checked_add(CHUNK.min(self.len.checked_sub(start)?))?;
         Some(start..end)
     }
 
@@ -187,13 +190,13 @@ impl FileBytes {
         let first = range.start / CHUNK;
         // range.end ≥ 1 here, since the range is non-empty.
         let last = range.end.saturating_sub(1) / CHUNK;
-        let mut missing = Vec::new();
-        for index in first..=last {
-            if !self.is_held(index) {
+        let absent = (first..=last).filter(|i| !self.is_held(*i)).count();
+        if absent > 0 {
+            // One reservation for the whole list, so the loop below allocates nothing more.
+            let mut missing = mem::with_capacity(absent)?;
+            for index in (first..=last).filter(|i| !self.is_held(*i)) {
                 mem::push(&mut missing, index)?;
             }
-        }
-        if !missing.is_empty() {
             return Err(SyntaxError::NeedData(ChunkSet(mem::arc(missing)?)));
         }
         if first == last {

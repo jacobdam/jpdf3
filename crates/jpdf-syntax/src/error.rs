@@ -23,9 +23,10 @@ impl fmt::Display for SyntaxError {
             Self::Malformed { what, offset } => write!(f, "malformed PDF: {what} at byte {offset}"),
             Self::LimitExceeded(which) => write!(f, "limit exceeded: {which}"),
             Self::Unsupported(what) => write!(f, "not implemented: {what}"),
-            Self::NeedData(chunks) => {
-                write!(f, "file bytes needed: {} chunks", chunks.as_slice().len())
-            }
+            Self::NeedData(chunks) => match chunks.as_slice().len() {
+                1 => write!(f, "file bytes needed: 1 chunk"),
+                n => write!(f, "file bytes needed: {n} chunks"),
+            },
         }
     }
 }

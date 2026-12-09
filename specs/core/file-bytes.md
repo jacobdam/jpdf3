@@ -50,7 +50,7 @@ the store, its errors and `SyntaxError::NeedData`. No reader reads through it ye
    `FileSlice` derefs to `[u8]`. Reads take `&self` and `supply` takes `&mut self`, so no
    chunk changes while a read borrows it (ADR 0045 point 8).
 5. **`SyntaxError::NeedData(ChunkSet)`** is a new variant. `ChunkSet::as_slice` gives the chunk
-   indices. Its text is `file bytes needed: N chunks`. `jpdf-engine` turns it into
+   indices. Its text is `file bytes needed: N chunks` (`1 chunk` for one). `jpdf-engine` turns it into
    `Unsupported("reading a file in chunks")`: no reader returns it before task 5, and task 9
    (#1159) replaces that arm with the supply loop that hands it to the caller (ADR 0045 point
    11). No reader matches it, so no reading changes.
@@ -83,13 +83,17 @@ No user sees these yet: no engine call reaches the store before task 5.
   default) and every loop of `read` runs at most that many steps.
 - Held chunks are bounded only by the chunk count and the process meter until task 10 adds
   `max_resident_file_bytes`. A copy is at most the range's length, at most the declared length.
-- The `ChunkSet` list is charged through `jpdf-mem` one push at a time and shared by `Arc`
-  (charged too), so cloning a `NeedData` allocates nothing.
+- The `ChunkSet` list is counted first, then reserved once through `jpdf-mem` at that length
+  and filled within it, and shared by `Arc` (charged too), so cloning a `NeedData` allocates
+  nothing.
 
 ## Security
 Self-check before review:
 - **Arithmetic on host-derived values.** `chunk_span` multiplies `index × CHUNK` with
-  `checked_mul` only after `index < count`, and adds `CHUNK` with `checked_add`; `read` divides
+  `checked_mul` only after `index < count`, and ends the span at
+  `start + min(CHUNK, len - start)` (`checked_sub`, `checked_add`), which is at most the length,
+  so the last chunk of a length within one `CHUNK` of `usize::MAX` has its span (an unclamped
+  caller can declare one; the test supplies and reads that chunk); `read` divides
   by the constant `CHUNK` and takes `end - 1` with `saturating_sub` on a non-empty range; `part`
   clips with `max`/`min` and `saturating_sub`. The declared length goes through
   `usize::try_from`. The crate denies `clippy::arithmetic_side_effects`.
@@ -134,8 +138,8 @@ bench measures whole-file reading once task 5 moves the reader onto the store.
 
 ## Tests
 `crates/jpdf-syntax/src/file_bytes_tests.rs`: the declared-length boundary; the chunk count and
-spans; each supply check at its boundary and the order of the checks; `NoProgress` with the
+spans, the last chunk of a length of `usize::MAX` included; each supply check at its boundary and the order of the checks; `NoProgress` with the
 store unchanged; every kind of range `read` meets (outside, empty, missing chunks of the range
-only, borrowed, copied, after supplying what `NeedData` named); refused charges on supply and
+only, borrowed, copied, after supplying what `NeedData` named); refused charges on supply (the copy's, and the map node's after the copy) and
 on read under a refusing gauge; the error texts. `crates/jpdf-engine/tests/boundaries.rs`: the
 engine's conversion of `NeedData`.
