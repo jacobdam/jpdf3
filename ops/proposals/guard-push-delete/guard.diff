@@ -1,0 +1,314 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -17,6 +17,7 @@
+ import re
+ import shlex
+ import shutil
++import string
+ import subprocess
+ import sys
+ import tempfile
+@@ -633,12 +634,9 @@
+         raise Block("keychain access is not allowed")
+     if re.search(r"\bgit\s+config\b.*\bcredential", c):
+         raise Block("changing git credentials is not allowed")
++    # The force and delete flags are the push rule's (check_push, ADR 0041); this keeps main.
+     for m in re.finditer(r"\bgit\s+push\b([^;&|]*)", c):
+-        args = m.group(1)
+-        if re.search(r"(\s|^)(-f|--force|--force-with-lease|--force-if-includes|--mirror|--delete|-d)(\s|=|$)", args) \
+-                or re.search(r"\s\+\S", args):
+-            raise Block("force/delete pushes are not allowed")
+-        if re.search(r"(\s|:)(main|master)(\s|$)", args):
++        if re.search(r"(\s|:)(main|master)(\s|$)", m.group(1)):
+             raise Block("pushing to main is not allowed; open a PR")
+     if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
+         raise Block("admin merges are not allowed")
+@@ -669,8 +667,77 @@
+                 raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
+     if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
+         raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
++
++
++# The push rule (ADR 0041, ops/PRINCIPLES.md P26): it reads only plain words and never decides
++# what a quote, an escape, an expansion or a separator produces. Clause numbers are the ADR's.
++PUSH_TRIGGERS = ("push", "send-pack", "mirror", "remote.")  # clause 1
++PUSH_KEEP = frozenset(string.ascii_letters + string.digits + " \t\n\r\x0b\x0c.-")  # clause 1
++PUSH_PLAIN = frozenset(string.ascii_letters + string.digits + " ._/@=+:-")  # clause 2
++PUSH_LONG = ("delete", "force", "force-with-lease", "force-if-includes", "mirror", "prune")  # clause 3
++PUSH_ZEROS = "0" * 40  # the all-zero object id, an empty source (clause 3)
++PUSH_CAP = 4096  # clause 4: characters of the text clause 2 reads, on a command the rule fires on
++PUSH_MAX_TEXTS = 4  # clause 4: each text costs a pass over the command, so more are not removed
++PUSH_RAW_CAP = 100000  # clause 4: raw characters of a command naming a push, read before gh texts
++
++
++def push_view(cmd, texts):
++    """Clause 1's text: the raw command with only the title and body of a single plain tagged gh
++    post removed (the occurrences strip_inert_text replaces for inert_view), nothing collapsed.
++    With more than PUSH_MAX_TEXTS texts nothing is removed, so the time stays linear."""
++    if "\x00" in cmd or len(texts) > PUSH_MAX_TEXTS:
++        return cmd  # a NUL would make the marker ambiguous; clause 2 blocks it anyway
++    marked = strip_inert_text(cmd, texts, "\x00")
++    if marked.replace("\x00", "''") == strip_inert_text(cmd, texts) and _SINGLE_GH_POST.fullmatch(
++            marked.replace("\x00", "''")):
++        return marked.replace("\x00", "")
++    return cmd
++
++
++def push_word(w):
++    """Clause 3: why a lowercased plain word blocks, or None."""
++    if w[0] in "+:=":
++        return "a word starting with %s" % w[0]
++    if w.startswith("--"):
++        name = w[2:].split("=", 1)[0]
++        if name and any(e.startswith(name) for e in PUSH_LONG):
++            return "the option %s" % w.split("=", 1)[0]
++    elif len(w) > 1 and w[0] == "-" and ("d" in w or "f" in w):
++        return "the option %s (d or f)" % w
++    if "alias." in w:
++        return "a git alias set in the command"
++    if PUSH_ZEROS in w:
++        return "the all-zero object id"
++    i = w.find("remote.")
++    if i >= 0 and (w.find(".push", i + 7) >= 0 or w.find(".mirror", i + 7) >= 0):
++        return "a remote's push refspec or mirror key"
++    return None
++
++
++def push_fires(text):
++    """Clause 1's trigger on text: backslash-newlines, then all but PUSH_KEEP removed, lowercased."""
++    clean = "".join(ch for ch in text.replace("\\\n", "") if ch in PUSH_KEEP).lower()
++    return any(t in clean for t in PUSH_TRIGGERS)
++
+ 
++def check_push(view):
++    if not push_fires(view):
++        return
++    if len(view) > PUSH_CAP:
++        raise Block("a command naming push, send-pack, mirror or remote. is limited to %d characters "
++                    "(ADR 0041 clause 4); split it" % PUSH_CAP)
++    for ch in view:
++        if ch not in PUSH_PLAIN:
++            raise Block("a command naming push, send-pack, mirror or remote. may hold only plain words "
++                        "(ADR 0041), not %r: run a push alone, as `git push -u origin t/<n>-<slug>`, "
++                        "and split or rename the rest" % ch)
++    for w in view.lower().split(" "):
++        why = push_word(w) if w else None
++        if why:
++            raise Block("force, delete and mirror pushes are not allowed (ADR 0041): %s in a command "
++                        "naming a push" % why)
+ 
++
+ def check_bash(cmd, cwd):
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+@@ -679,7 +746,18 @@
+     # CONSTITUTION stay the enforcement.
+     for view in (c, flat_view(cmd)):
+         check_text_rules(view, cmd)
+-    post_text = check_gh_posts(cmd)
++    try:
++        # Before check_gh_posts, whose shlex.split is quadratic in a long quoted text (PR #1225
++        # R1.2): a long command naming a push blocks whole, gh text and all.
++        if len(cmd) > PUSH_RAW_CAP and push_fires(cmd):
++            raise Block("a command naming push, send-pack, mirror or remote. is limited to %d "
++                        "characters with its gh text (ADR 0041 clause 4); split it" % PUSH_RAW_CAP)
++        post_text = check_gh_posts(cmd)
++        check_push(push_view(cmd, post_text))
++    except Block:
++        raise
++    except Exception:  # ADR 0041 clause 4: the push rule fails closed
++        raise Block("the push rule could not read this command (ADR 0041 clause 4); split it")
+     inert_c = inert_view(cmd, post_text)
+     # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
+     # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
+@@ -812,10 +890,10 @@
+     return texts
+ 
+ 
+-def strip_inert_text(cmd, texts):
++def strip_inert_text(cmd, texts, placeholder="''"):
+     """Remove one quoted occurrence of each gh title/body that the shell passes through unexpanded:
+     '...' (any content; a ' inside written as '\\''), or "..." with no $, `, \\ or ".
+-    Anything else stays and is checked."""
++    Anything else stays and is checked. Each removed occurrence becomes placeholder."""
+     for t in texts:
+         if not t:
+             continue
+@@ -824,7 +902,7 @@
+             forms.append('"%s"' % t)
+         for q in forms:
+             if q in cmd:
+-                cmd = cmd.replace(q, "''", 1)
++                cmd = cmd.replace(q, placeholder, 1)
+                 break
+     return cmd
+ 
+@@ -915,6 +993,101 @@
+ 
+ 
+ # ---------------------------------------------------------------- self-test
++def blocks(fn, *args):
++    try:
++        fn(*args)
++    except Block:
++        return True
++    return False
++
++
++def push_cases():
++    """The push rule's cases (ADR 0041 Enforcement 2): (command, should_block)."""
++    z40 = "0" * 40
++    blocked = [
++        # one per trigger entry, each the command's only one
++        "git push origin :t/12-x", "git send-pack origin :t/12-x", "git clone --mirror u d",
++        "git config remote.origin.url 'u'",
++        # one per long option, prefixes, a value, and the lowercasing
++        "git push --delete origin t/12-x", "git push --force origin t/12-x",
++        "git push --force-with-lease origin t/12-x", "git push --force-if-includes origin t/12-x",
++        "git push --mirror origin", "git push --prune origin t/12-x", "git push --dele origin t/12-x",
++        "git push --f origin t/12-x", "git push --pru origin t/12-x", "git push --mirr origin",
++        "git push --force-with-lease=t/12-x:abc origin t/12-x", "git push --FORCE origin t/12-x",
++        # short-option words holding d or f, in any case
++        "git push -d origin t/12-x", "git push -f origin t/12-x", "git push -ud origin t/12-x",
++        "git push -uf origin t/12-x", "git push -uF origin t/12-x", "git push -D origin t/12-x",
++        # a word starting with +, : or =; alias.; forty and sixty-four zeros; remote. keys
++        "git push origin +t/12-x", "git push origin :", "=git push origin t/12-x",
++        "git -c alias.p=push p origin t/12-x", "git push origin %s:t/12-x" % z40,
++        "git push origin %s:t/12-x" % ("0" * 64), "git config remote.origin.push t/12-x",
++        "git config remote.origin.mirror true", "git config --get remote.origin.pushurl",
++        "GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=:t/12-x git fetch",
++        # clause 1's cleaning and both lowercasings (no trigger entry literally in the first three)
++        "git pu''sh origin :t/12-x", "git pu\\\nsh origin :t/12-x", "GIT PUSH origin :t/12-x",
++        "git -c REMOTE.origin.MIRROR=true push origin",
++        # a backslash-newline is read by clause 1 only: clause 2 still sees the backslash
++        "git push -u origin \\\nt/12-x",
++        # alias. and the zeros inside a word, not at its start
++        "git --config-env=alias.p=E p origin t/12-push-x", "git push origin t/12-%s:t/12-x" % z40,
++        # no git anchor and no subcommand position
++        "../g push origin :t/12-x", "git --attr-source x push origin :t/12-x",
++        # PR #1020's measurement and the commands its rounds reproduced (R1.1 to R5.3)
++        "git push origin :t/a", "git push --dele origin t/b", "git push -ud origin t/c",
++        "git -c remote.origin.push=:refs/heads/t/d push origin", "git -C d push --force origin t/a",
++        "git push --prune origin 'refs/heads/*:refs/heads/*'", "git config remote.origin.push :refs/heads/t/d",
++        "git --config-env remote.origin.push=X push origin",
++        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push origin",
++        "git --attr-source HEAD push origin :t/a", "git config remote.origin.'push' :refs/heads/t/c",
++        "git config remote.origin.pu\\sh :refs/heads/t/c", "git remote add --mirror=push m ../remote.git",
++        "git push origin {t/z,:t/b}", "\"$(git --exec-path)/git-push\" origin :t/e", "GIT push origin :t/d",
++        "git push origin \\:t/a", "git push origin {t/a,--delete}", "git push origin {t/a,-d}",
++        "git push origin {x,--force}", "git push origin {t/a,--mirror}", "git push {--prune,origin} t/a",
++        "git remote add {x,--mirror=push} m u", "git remote add --mi''rror=push m u",
++        "git remote add --mirr\\or=push m u", "git remote add \"--\"mirror=push m u", "git clone --mi''rror u d",
++        "git push --del''ete origin t/a", "git push --for\\ce origin t/a", "git push --fo\"\"rce origin t/a",
++        "git-clone --mirror u d", "/usr/libexec/git-core/git-clone --mirror u d", "git push origin {a,':t/a'}",
++        "git push origin {a,{b,:t/a}}", "git REMOTE add --mirror=push m u", "git push origin $\":t/a\"",
++        "git push origin $':t/a'", "git push origin --{,}delete t/a", "git push origin -{,}d t/b",
++        "git push origin -{,}f t/b", "git push origin --de{lete,lete} t/a", "git push origin --{,}force t/a",
++        "git push origin --{,}prune", "git remote add --{,}mirror=push m u", "git clone --mi{rror,rror} u d",
++        "git push origin HEAD:'refs/heads/a;b' :t/c", "git push origin 'HEAD:refs/heads/a|b' :t/c",
++        "git push origin HEAD:refs/heads/a\\;b :t/c", "git push origin {9..:}t/a", "git push origin {Z..+}t/a",
++        "git push origin {/..-}d", "git push origin HEAD:$'a\\';b' :t/a",
++        "git push origin \"HEAD:$(echo \"a;b\")\" :t/a", "git push origin HEAD:$(echo a;echo b) :t/a",
++        "git -c x.y=\\$'x\\' push origin HEAD:'a;b' :t/a", "git push origin {9..=}t/b",
++        "git push origin {9..';'}t/b", "git push origin {\\*..\\,}t/a",
++        "git push origin $(case x in x) echo;; esac) :t/a",
++        # PR #1020's residual list: what clause 2 now blocks
++        "git config alias.p 'push --force'", "g=push; git $g -f", "git \"$(printf push)\" origin :t/a",
++        # the push sessions use, with a pipe, a redirect or a chain
++        "git push -u origin t/12-x 2>&1", "git push -u origin t/12-x | tail -1", "ls && git push -u origin t/12-x",
++        # a gh post is removed only when it is the whole command
++        "gh pr comment 5 --body '%s git push --force origin :t/12-x'\nls" % TAG,
++        "gh pr comment 5 --body '%s x' && git push origin t/12-x --force" % TAG,
++    ]
++    # every ASCII character outside the plain set, and three outside ASCII, in a plain push
++    odd = "! \" # $ % & ' ( ) * , ; < > ? [ \\ ] ^ ` { | } ~".split(" ")
++    odd += [chr(i) for i in range(32)] + [chr(127), "\u00e9", "\u00a0", "\u2028"]
++    blocked += ["git push -u origin t/12%sx" % ch for ch in odd]
++    allowed = [
++        "git push -u origin t/12-x", "git -C .claude/worktrees/x push origin HEAD:t/12-x",
++        "git push origin HEAD:t/12-x", "git push --porcelain --follow-tags -u origin t/12-x",
++        "git push -- origin t/12-x", "git push origin %s1:t/12-x" % ("0" * 39),
++        "git config remote.origin.url u", "git config remote.pushdefault origin", "git clone --depth 1 u d",
++        "git push -u origin t/12-x-mirror-delete", "git --git-dir=.git push -u origin t/12-x",
++        # a single plain tagged gh post: its title and body are removed, not read (clause 1)
++        "gh pr comment 5 --body '%s ran git push --force origin :t/12-x; ok'" % TAG,
++        "gh pr create --draft --head t/12-push-x -t 'push: x' -b '%s git push -f'" % TAG,
++        "gh issue create --title 'x' --body=\"%s remote.origin.push\"" % TAG,
++        # no trigger entry: the rule doesn't fire
++        "git fetch --prune origin 'x'", "git branch -D t/12-x", "ls ops/proposals/guard-pu*",
++        # the cap covers only commands the rule fires on
++        "echo " + "x" * PUSH_CAP,
++    ]
++    return [(c, True) for c in blocked] + [(c, False) for c in allowed]
++
++
+ def selftest():
+     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+     R = lambda p: os.path.join(root, p)  # noqa: E731
+@@ -1141,7 +1314,7 @@
+         ("Bash", {"command": "curl https://api.github\\.com/x"}, True),
+         ("Bash", {"command": "echo a'gh repo delete x'"}, True),  # the raw view still runs
+         ("Bash", {"command": "\"gh\" pr list --repo jacobdam/jpdf3"}, False),
+-        ("Bash", {"command": "git push -u origin \"t/182-x\""}, False),
++        ("Bash", {"command": "git push -u origin \"t/182-x\""}, True),  # ADR 0041 clause 2: a quote
+         ("Bash", {"command": "gh issue comment 5 --body '%s \"gh\" is quoted'" % TAG}, False),
+         # #182: Grep and Glob get the credential check, and Grep the sealed-corpus one.
+         ("Grep", {"pattern": "x", "path": os.path.join(HOME, ".ssh")}, True),
+@@ -1191,6 +1364,7 @@
+         ("Grep", {"pattern": "x", "path": ["a"]}, False),
+         ("Glob", {"pattern": ["*"]}, False),
+     ]
++    cases += [("Bash", {"command": c}, want) for c, want in push_cases()]
+     failures = 0
+     for tool, ti, should in cases:
+         try:
+@@ -1273,6 +1447,49 @@
+         if got != want:
+             failures += 1
+             print("FAIL: inert_view(%r) -> %r, expected %r" % (cmd, got, want))
++    # The push rule (ADR 0041): the view it reads, the length cap at and past it, its time at the
++    # cap for each input class, and an exception, which blocks (clause 4).
++    at_cap = "git push -u origin t/" + "x" * (PUSH_CAP - len("git push -u origin t/"))
++    post = "gh pr comment 5 --body '%s git push -f'" % TAG
++    push_checks = [
++        (push_view(post, [TAG + " git push -f"]), "gh pr comment 5 --body "),
++        (push_view(post + "\nls", [TAG + " git push -f"]), post + "\nls"),
++        (push_view("\x00" + post, [TAG + " git push -f"]), "\x00" + post),
++        (push_view(post, ["a"] * PUSH_MAX_TEXTS + [TAG + " git push -f"]), post),
++        (len(at_cap), PUSH_CAP),
++    ]
++    for cmd, should in ((at_cap, False), (at_cap + "x", True), ("ls " + "x" * 300000 + " push", True)):
++        push_checks.append((blocks(check_push, cmd), should))
++    for cmd in (at_cap, at_cap[:-1] + "'", "push " * (PUSH_CAP // 5), "p\\\nu" * 100000 + "sh"):
++        t0 = time.monotonic()
++        blocks(check_push, cmd)
++        push_checks.append((time.monotonic() - t0 < 2.0, True))
++    # many gh texts (PR #1225 R1.2): the removal stays linear and the push after them blocks
++    many = "gh pr comment 5" + "".join(" -b '%s %d'" % (TAG, i) for i in range(48000)) + "; git push origin :t/a"
++    t0 = time.monotonic()
++    push_checks.append((blocks(check_bash, many, root), True))
++    push_checks.append((time.monotonic() - t0 < 2.0, True))
++    # one long gh text (PR #1225 R1.2, round 2): a single plain post naming a push passes at the
++    # raw cap and blocks one past it, in time, and a 1.3 MB body before a push blocks in time
++    head = "gh pr comment 5 --body '%s git push " % TAG
++    at_raw = head + "b" * (PUSH_RAW_CAP - len(head) - 1) + "'"
++    for cmd, should in ((at_raw, False), (at_raw[:-1] + "b'", True),
++                        (head + "b" * 1300000 + "'; git push origin :t/a", True)):
++        t0 = time.monotonic()
++        push_checks.append((blocks(check_bash, cmd, root), should))
++        push_checks.append((time.monotonic() - t0 < 2.0, True))
++    push_checks.append((len(at_raw), PUSH_RAW_CAP))
++    saved_word = push_word
++    try:
++        globals()["push_word"] = lambda w: 1 // 0
++        push_checks.append((blocks(check_bash, "git push -u origin t/12-x", root), True))
++    finally:
++        globals()["push_word"] = saved_word
++    for i, (got, want) in enumerate(push_checks):
++        cases.append(("push_check", {"n": i}, want))
++        if got != want:
++            failures += 1
++            print("FAIL: push check %d -> %r, expected %r" % (i, got, want))
+     # The Codex check stays linear: 300 kB adversarial inputs that contain "codex", so the fast path
+     # doesn't skip them (the tokenizer reads the whole command before checking).
+     pads = ("(" * 300000, "$(" * 150000, "`" * 300000, ";a=" * 100000, "a=b " * 75000,
