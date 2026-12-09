@@ -188,7 +188,7 @@ unfolded (6); `~/.claude` unfolded (13); the checked path unfolded (13); no real
 a realpath for every path, Bash operands included (1); `check_write_path` without
 `resolve=True` (1); no firmlink strip (4); the firmlink prefix unfolded (4); the memory
 exception dropped (2); the memory exception tested on the folded path (3, PR #1255 R1.1's
-loosening); the memory exception without its exact firmlink cut (1); the firmlink cut taken
+loosening); the memory exception without its firmlink cut (1); the firmlink cut taken
 from a path that has no firmlink prefix (1). Five survive. Two are equivalent: the folded
 prefix cut by `len(FIRMLINK)` instead of the folded prefix's length (both ASCII, so equal; the
 cut is taken from the folded string, PR #1099 R2.1), and the `/` after the folded prefix
