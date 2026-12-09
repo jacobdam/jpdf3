@@ -14,7 +14,8 @@ use crate::standard::{FileKey, Unlock};
 pub(crate) const MIN_ROUNDS: u32 = 64;
 
 /// Algorithm 2.B's explicit loop cap (ADR 0022 point 11): the stop test ends the loop at the
-/// latest after 64 + 255 − 32 = 287 rounds, since E's last byte is at most 255.
+/// latest after 255 + 32 = 287 rounds (it stops once the rounds done reach E's last byte
+/// plus 32, and that byte is at most 255).
 pub(crate) const MAX_ROUNDS: u32 = 287;
 
 /// The longest K1 of Algorithm 2.B: 64 copies of a password of at most 127 bytes, a K of at

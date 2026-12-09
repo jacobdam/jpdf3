@@ -44,10 +44,11 @@ reviewers check.
    compares no values. So for any dictionary within the bound and any key, the outcome with
    the key repeated is the outcome on the dictionary rebuilt from `Dict::get`'s answer (no
    entry for `None`, one entry holding the value for `Some`): `repeats_read_as_the_rebuilt_dictionary`
-   checks it, with the work counts, for every key the handler reads and three it doesn't
-   (`Foo`, `/CF`'s `Other`, a `/CF` entry's `/AuthEvent`), in the encryption
-   dictionary, `/CF` and the `/CF` entry a filter names, of a revision 4 and a revision 5
-   dictionary and, for `/O`, `/U` and `/R`, a revision 6 one, with the user, the owner and no
+   checks it, with the work counts, for every key the handler reads and four it doesn't
+   (`Foo`, `/CF`'s `Other`, a `/CF` entry's `/AuthEvent`, and the dictionary `/Length` of
+   `/V` 4 and 5), in the encryption dictionary, `/CF` and the `/CF` entry a filter names, of
+   a revision 4 and a revision 5 dictionary, for `/Length` a `/V 2` one (`r3`) and, for `/O`,
+   `/U` and `/R`, a revision 6 one, with the user, the owner and no
    password (item 7, the shapes). At the bound, a dictionary of 64 stored entries with one
    repeat reads as its rebuilt dictionary, and one of 65 with one repeat is
    `Malformed("dictionary with more than 64 entries")` whatever its rebuilt dictionary does,
@@ -380,37 +381,34 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
 - The prepared password of revisions 5 and 6: 127 bytes, cut (`aes_candidates`: 127 bytes
   are kept, 129 cut to them, and a cut inside a character).
 - Work per call, revisions 2 to 4: at most two candidates; a user check is 52 MD5 runs (51 for
-  Algorithm 2, one for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 +
-  32 + 4 + 1024
-  + 4 bytes), 1 and 1 for revision 2; an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1)
-  followed by a user check. So a failed revision 3 or 4 unlock with two candidates is 310 MD5
-  runs and 120 RC4 passes, whatever the key length, pinned by
+  Algorithm 2, one for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most
+  32 + 32 + 4 + 1024 + 4 bytes), 1 and 1 for revision 2; an owner check is 51 MD5 runs and 20
+  RC4 passes (1 and 1) followed by a user check. So a failed revision 3 or 4 unlock with two
+  candidates is 310 MD5 runs and 120 RC4 passes, whatever the key length, pinned by
   `a_wrong_or_missing_password_fails_after_the_bounded_work`; each RC4 call is given a fixed
   `DecodeLimits` with an output cap of 32 bytes (its inputs are at most 32 bytes), not one
   derived from `Limits::decode_limits`: the decryption of document data (#581) takes the
   derived, charged one (P2, P8).
-- Work per call, revisions 5 and 6: one candidate and at most three hashes (a failure is two,
-  a user unlock two, an owner unlock three). Revision 5's hash is one SHA-256 run. Revision 6's
-  is one SHA-256 run, then Algorithm 2.B's rounds, each one AES-128 call over K1
-  and one SHA-2 run over E, both at most 64 × (127 + 64 + 48) = 15 296 bytes (`MAX_K1_BYTES`). The
-  stop test ends the loop after at most 287 rounds (E's last byte is at most 255), and the loop has
-  an explicit cap of
-  `MAX_ROUNDS` = 287 as well: `the_stop_test` drives the predicate on its own (a last byte of
-  32 stops after 64 rounds and not 63, 33 after 65 and not 64, 100 after 132 and not 131, 255
-  after 287 and not 286, nothing before 64), and `the_loop_cap` runs the loop with a predicate
-  that never stops and counts 287 AES calls and SHA-2 runs. No file steers the round count
-  (it follows from AES output), so the cap is reached by no fixture; the vectors pin each
-  run's count, taken from PR #888's independent script (it lands with #911), and `hostile_u_and_o_fail_after_the_bounded_work`
-  pins a wrong password on `/U` and `/O` of all 0xFF and all 0 bytes. So an unlock is at most
-  3 × (1 + 287) SHA-2 runs and 3 × 287 + 1 AES calls (the last for the key). Each AES call is
-  given a fixed `DecodeLimits` cap: 15 296 bytes for the rounds, 32 for `/UE` and `/OE` (the
-  tests' backend refuses any other).
-- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes for revisions 2 to 4; for 5 and 6
-  a 127-byte candidate, 64-byte SHA-2 outputs, K1 in one 15 296-byte buffer on the stack
-  reused across rounds, and each round's E in another) and two candidate slots held inline, so
-  jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s (at most 32 bytes
-  each for revisions 2
-  to 4, 15 296 for 5 and 6) are theirs to allocate (P8).
+- Work per call, revisions 5 and 6: one candidate and at most three hashes (a failure is two, a
+  user unlock two, an owner unlock three). Revision 5's hash is one SHA-256 run. Revision 6's
+  is one SHA-256 run, then Algorithm 2.B's rounds, each one AES-128 call over K1 and one SHA-2
+  run over E, both at most 64 × (127 + 64 + 48) = 15 296 bytes (`MAX_K1_BYTES`). The stop test
+  ends the loop after at most 287 rounds (E's last byte is at most 255), and the loop has an
+  explicit cap of `MAX_ROUNDS` = 287 as well: `the_stop_test` drives the predicate on its own
+  (a last byte of 32 stops after 64 rounds and not 63, 33 after 65 and not 64, 100 after 132
+  and not 131, 255 after 287 and not 286, nothing before 64), and `the_loop_cap` runs the loop
+  with a predicate that never stops and counts 287 AES calls and SHA-2 runs. No file steers the
+  round count (it follows from AES output), so the cap is reached by no fixture; the vectors
+  pin each run's count, taken from PR #888's independent script (it lands with #911), and
+  `hostile_u_and_o_fail_after_the_bounded_work` pins a wrong password on `/U` and `/O` of all
+  0xFF and all 0 bytes. So an unlock is at most 3 × (1 + 287) SHA-2 runs and 3 × 287 + 1 AES
+  calls (the last for the key). Each AES call is given a fixed `DecodeLimits` cap: 15 296 bytes
+  for the rounds, 32 for `/UE` and `/OE` (the tests' backend refuses any other).
+- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes for revisions 2 to 4; for 5 and 6 a
+  127-byte candidate, 64-byte SHA-2 outputs, K1 in one 15 296-byte buffer on the stack reused
+  across rounds, and each round's E in another) and two candidate slots held inline, so
+  jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s (at most 32
+  bytes each for revisions 2 to 4, 15 296 for 5 and 6) are theirs to allocate (P8).
 - Dictionary lookups: at most 26 `Dict::get` calls (a `/V 5` dictionary whose `/StmF`, `/StrF`
   and `/EFF` all name a `/CF` entry with `/CFM` and `/Length`: 10 entries of its own, 5 lookups
   for each of `/StmF` and `/StrF`, 6 for `/EFF`, which is read once to see whether it is there;
@@ -460,15 +458,13 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   `/UE` call, made with the key hash after the right password, and a `/Perms` and a `/UE`
   length error, and with `Debug` the handler and the candidate of a marker password, and
   finds neither the marker, its candidate, that key hash nor `r6`'s file key, pinning every
-  text. `nothing_formatted_holds_a_secret` formats, with
-  `Display` and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`,
-  an
-  `Unsupported` and two `Backend` errors (an output of the wrong length, and an error the
-  backend returned; each produced by `unlock`), and with `Debug` the handler, both candidates
-  of a marker password, both padded to 32 bytes, and a `Secret` holding the file key, and
-  finds neither the marker, its candidates or padded candidates (as hex in both cases, as a
-  byte list and as text) nor the file key; it pins every text, so a formatter that prints
-  nothing, or prints the bytes, fails.
+  text. `nothing_formatted_holds_a_secret` formats, with `Display` and `Debug`, a wrong-password, a
+  missing-password, a too-long-password, a `Malformed`, an `Unsupported` and two `Backend`
+  errors (an output of the wrong length, and an error the backend returned; each produced by
+  `unlock`), and with `Debug` the handler, both candidates of a marker password, both padded to
+  32 bytes, and a `Secret` holding the file key, and finds neither the marker, its candidates
+  or padded candidates (as hex in both cases, as a byte list and as text) nor the file key; it
+  pins every text, so a formatter that prints nothing, or prints the bytes, fails.
 - **Self-check:**
   - Arithmetic on input-derived values: `/Length` / 8 and `% 8` (constant divisors, after the
     range check), the conversions of `/V`, `/R` and `/P` (`try_from`, failures typed), the

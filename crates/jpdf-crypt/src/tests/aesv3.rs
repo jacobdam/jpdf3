@@ -686,6 +686,10 @@ fn base(file: &str) -> (Dict, Vec<u8>, [Option<&'static str>; 3]) {
             let (d, id, _) = super::vector("r4rc4");
             (d, id, [Some("user4"), Some("owner4"), None])
         }
+        "r3" => {
+            let (d, id, _) = super::vector("r3");
+            (d, id, [Some("user3"), Some("owner3"), None])
+        }
         "r5" => (
             vector("r5").0,
             Vec::new(),
@@ -715,9 +719,10 @@ fn whole(d: &Dict, id: &[u8], password: Option<&str>) -> Whole {
     (r, [c.md5.get(), c.rc4.get(), c.sha.get(), c.aes.get()])
 }
 
-/// For each key the handler reads (and `Foo`, `/CF`'s `Other` and a `/CF` entry's `AuthEvent`,
-/// which it doesn't), in the encryption dictionary, `/CF` and the `/CF` entry `/StdCF`: file,
-/// the key's path, its value `a` and another value `b`.
+/// For each key the handler reads (and the dictionary `/Length` of `/V` 4 and 5, `Foo`, `/CF`'s
+/// `Other` and a `/CF` entry's `AuthEvent`, which it doesn't), in the encryption dictionary,
+/// `/CF` and the `/CF` entry `/StdCF`: file, the key's path, its value `a` and another value
+/// `b`. `/Length` is read for `/V 2` only, so `r3` (`/V 2`) has its row.
 const REPEATS: &str = "\
 r5,r4rc4 | Filter | /Standard /Foo
 r5 | V | 5 4
@@ -726,6 +731,7 @@ r5 | R | 5 6
 r4rc4 | R | 4 3
 r5 | Length | 256 40
 r4rc4 | Length | 128 40
+r3 | Length | 128 40
 r5,r4rc4 | P | -4 -8
 r5 | O | = #11*48
 r5 | U | = #22*48
@@ -799,19 +805,19 @@ fn repeats_read_as_the_rebuilt_dictionary() {
             }
         }
     }
-    // 39 rows of 13 shapes and 3 rows of 4, each with 3 passwords. 739 of the 1 557 unlocks
-    // open, and 751 read otherwise than the dictionary with the first entry alone (a test
+    // 40 rows of 13 shapes and 3 rows of 4, each with 3 passwords. 751 of the 1 596 unlocks
+    // open, and 773 read otherwise than the dictionary with the first entry alone (a test
     // that only built repeats read as their first entry couldn't tell the rules apart); both
     // counts are this crate's, pinned so that a change of reading shows here.
-    assert_eq!(compared, (39 * 13 + 3 * 4) * 3);
-    assert_eq!((compared, opened, not_first), (1557, 739, 751));
+    assert_eq!(compared, (40 * 13 + 3 * 4) * 3);
+    assert_eq!((compared, opened, not_first), (1596, 751, 773));
 }
 
 /// The entry bound counts stored entries, a repeat included (ADR 0033 Enforcement 3), in the
 /// encryption dictionary, `/CF` and the `/CF` entry `/StdCF`, for revisions 4 and 5: 64 stored
 /// entries with one repeated key read as the 63-entry dictionary rebuilt from `Dict::get`'s
-/// answer, whichever entry is the good one, and 65 with one repeat are `Malformed` though the
-/// 64-entry rebuilt dictionary opens. Columns: file, the repeated key's path, a good value
+/// answer, whichever entry is the good one, and 65 with one repeat are `Malformed` whatever
+/// the 64-entry rebuilt dictionary does (it opens when the good entry is the last). Columns: file, the repeated key's path, a good value
 /// and a value that fails.
 #[test]
 fn the_entry_bound_counts_a_repeat() {
