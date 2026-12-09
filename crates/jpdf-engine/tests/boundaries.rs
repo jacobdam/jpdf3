@@ -6,10 +6,10 @@ use jpdf_engine::{CHUNK, Document, EngineError, FileBytes, Limits};
 use jpdf_testgen::{classic_pdf, minimal_pdf};
 
 /// `max_file_size` at the file's exact length opens; one byte less refuses it, through each entry
-/// point. `open_slice` and `open_vec` check it before their store is built and again in it
-/// (`FileBytes::whole`, `FileBytes::from_vec`), so their one-past side can't tell which check
-/// refused it and their at-limit side shows that none is stricter than `>`. `open` takes a store
-/// built under the default limits, so only its own check on the clamped limits decides there.
+/// point. Each checks the size on the clamped limits before its store is used and again in
+/// `XrefDocument::read`; `open_slice` and `open_vec` also check it as they build their store
+/// (`FileBytes::whole`, `FileBytes::from_vec`). The checks give the same error, so the one-past
+/// side can't tell which refused it, and the at-limit side shows that none is stricter than `>`.
 #[test]
 fn file_size_limit_is_exact() {
     let pdf = minimal_pdf(1);
