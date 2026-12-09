@@ -173,7 +173,8 @@ without seeds (≈ 1150 with seeds).
   `syntax_resolve` the Arlington set, `arlington_seeds` equals the library's set and fails
   outside a checkout, seed writing keeps fuzzer-found files; `jobs` (cores capped by
   targets, at least 1); `fuzz_run_args` (the exact `cargo fuzz run` arguments with the judge's
-  limits); `run_all` with `sh` commands: a batch of 2 runs at the same time (each waits for
+  limits); `fuzz_repro_args` (the same flags and per-input limits on one saved input, no time
+  budget: the nightly's Reproduce line, specs/tooling/nightly.md item 16); `run_all` with `sh` commands: a batch of 2 runs at the same time (each waits for
   the other's marker file), with 1 job they run one at a time in order, every failure is
   reported (exit code and signal), each log holds that command's stdout and stderr and is
   copied after its `---- <name> (ok|FAILED) ----` header in order, a log the command deleted

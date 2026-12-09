@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use jpdf_testgen::json::{self, Value};
 
 use super::extra::{BenchResult, FuzzResult};
-use super::{FileResult, Previous, current_statuses, is_blob};
+use super::{FileResult, Previous, current_statuses, is_blob, never_started};
 use crate::limits::CaseResult;
 use crate::steps::Outcome as Step;
 
@@ -63,6 +63,8 @@ fn shown_url(url: &str) -> String {
 
 /// Every finding of the night: failed limits cases in case order, then regress files with a
 /// crash or timeout in run order (blob-id order), then regressions by blob and op (spec item 16).
+/// A run that never started is a tool failure (spec item 10), not a `jpdf-cli` crash: it is
+/// never part of a finding.
 pub fn findings(
     limits: &[CaseResult],
     previous: Option<&Previous>,
@@ -108,7 +110,7 @@ pub fn findings(
             .runs
             .iter()
             .flatten()
-            .filter(|r| matches!(r.status, "crash" | "timeout"))
+            .filter(|r| matches!(r.status, "crash" | "timeout") && !never_started(r))
             .map(|r| {
                 format!(
                     "  - `{}`: `{}`, exit {}, signal {}, {} ms",
@@ -164,6 +166,11 @@ pub fn findings(
     out
 }
 
+/// Where a fuzz finding's input is (spec item 16): the CI job uploads only `nightly/*.json`,
+/// so a CI night's artifacts end with its runner.
+pub const NOT_KEPT: &str = "a CI run uploads only the JSON reports, so there the input is \
+                            lost with the runner and the crash must be found again";
+
 /// Most bytes in a fuzz target or artifact name that goes into a signature.
 pub const MAX_NAME: usize = 100;
 /// libFuzzer's prefix for an input that was only slow: never a finding of its own.
@@ -205,9 +212,16 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
                 title: format!("nightly: fuzz target {} crashed: {n}", t.name),
                 detail: format!(
                     "- Fuzz target `{}`, {seconds} s (specs/tooling/nightly.md item 13): \
-                     artifact `{prefix}{n}` in the nightly's output directory\n\
-                     - Reproduce: `cargo fuzz run {} fuzz/artifacts/{}/{n}`\n",
-                    t.name, t.name, t.name
+                     artifact `{prefix}{n}` in the nightly's output directory, also left \
+                     in `fuzz/artifacts/{}/` on the machine that ran it; {NOT_KEPT}\n\
+                     - Reproduce: `cargo {}`\n",
+                    t.name,
+                    t.name,
+                    crate::fuzz::fuzz_repro_args(
+                        &t.name,
+                        &format!("fuzz/artifacts/{}/{n}", t.name)
+                    )
+                    .join(" ")
                 ),
             });
         }
@@ -220,7 +234,7 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
                     "- Fuzz target `{}`, {seconds} s (specs/tooling/nightly.md item 13): \
                      crashed, hung or ran out of memory; {} artifacts copied, {} of them \
                      not named here for a name outside the allowed set or a path outside \
-                     `fuzz/<target>/` (slow units are not named either)\n\
+                     `fuzz/<target>/` (slow units are not named either); {NOT_KEPT}\n\
                      - Reproduce: `cargo xtask fuzz --target {} --seconds {seconds}`\n",
                     t.name,
                     t.artifacts.len(),
@@ -238,11 +252,15 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
             detail: format!(
                 "- Bench on {} regress files (specs/tooling/nightly.md item 12): `timeout` at \
                  the `--bench-minutes` limit, exit {}, signal {}, {} ms\n\
-                 - Reproduce: `cargo xtask bench`\n",
+                 - Reproduce: `cargo xtask nightly --fuzz-seconds 0` with the night's \
+                 `--bench-minutes` (default {}): it stages the same sample in \
+                 `DIR/bench-corpus/` and runs the bench under the memory wrapper and that \
+                 limit, which `cargo xtask bench` alone does not\n",
                 b.files,
                 num(b.exit),
                 num(b.signal),
-                num(b.ms)
+                num(b.ms),
+                super::extra::DEFAULT_BENCH_MINUTES
             ),
         });
     }

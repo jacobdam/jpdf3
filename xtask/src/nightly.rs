@@ -603,12 +603,18 @@ fn diff_for(previous: &Previous, files: &[FileResult]) -> (String, String) {
     }
 }
 
-/// Runs that never started (spec item 10: a tool failure, not a crash of `jpdf-cli`).
+/// A run that never started ([`record`] of `None`; spec item 10: a tool failure, not a crash
+/// of `jpdf-cli`).
+fn never_started(r: &Run) -> bool {
+    r.status == "crash" && r.exit.is_none() && r.signal.is_none() && r.ms.is_none()
+}
+
+/// Runs that never started.
 fn unstarted(files: &[FileResult]) -> usize {
     files
         .iter()
         .flat_map(|f| f.runs.iter().flatten())
-        .filter(|r| r.status == "crash" && r.exit.is_none() && r.signal.is_none() && r.ms.is_none())
+        .filter(|r| never_started(r))
         .count()
 }
 
