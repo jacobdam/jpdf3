@@ -1,7 +1,8 @@
 //! Corpus tiers (specs/tooling/corpus.md, issue #22, PLAN §6.1).
 //!
-//! Builds the agent-owned manifests from pinned git test suites and fetches tiers into a
-//! cache outside the repository, checking every file against its git blob id. Development
+//! Builds the agent-owned manifests from pinned git test suites (and plans the sample of pinned
+//! archives, whose members are read by range) and fetches tiers into a cache outside the
+//! repository, checking every file against its git blob id. Development
 //! tool only: it never parses PDF bytes, and PDFs are never committed (CONSTITUTION 18).
 //! Tiers are chosen by name from a fixed table, so the sealed tier can't be fetched
 //! (CONSTITUTION 13).
@@ -10,6 +11,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub mod archive;
 pub mod build;
 pub mod fetch;
 pub mod manifest;
@@ -34,6 +36,8 @@ pub enum Error {
         path: String,
         source: std::io::Error,
     },
+    /// A repository input refused or unreadable under P29 (ADR 0044; `jpdf_fsio`).
+    Repo(jpdf_fsio::ReadError),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +51,7 @@ impl fmt::Display for Error {
             Self::Build(m) => write!(f, "build: {m}"),
             Self::Usage(m) => write!(f, "{m}"),
             Self::Io { path, source } => write!(f, "{path}: {source}"),
+            Self::Repo(e) => write!(f, "{e}"),
         }
     }
 }
@@ -55,6 +60,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
+            Self::Repo(e) => Some(e),
             _ => None,
         }
     }
@@ -65,40 +71,87 @@ impl std::error::Error for Error {
 pub enum Tier {
     Smoke,
     Regress,
+    /// Shard `wide-NNNN` (ADR 0023 item 7), `1..=`[`sources::WIDE_SHARDS`].
+    Wide(u16),
 }
 
 impl Tier {
+    /// The tier named `name`: `smoke`, `regress`, or `wide-` and exactly four ASCII digits
+    /// naming a shard from 1 to [`sources::WIDE_SHARDS`]. A name is never a path.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "smoke" => Some(Self::Smoke),
             "regress" => Some(Self::Regress),
-            _ => None,
+            _ => {
+                let digits = name.strip_prefix("wide-")?;
+                if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let n: u16 = digits.parse().ok()?;
+                (1..=sources::WIDE_SHARDS)
+                    .contains(&n)
+                    .then_some(Self::Wide(n))
+            }
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Smoke => "smoke",
-            Self::Regress => "regress",
+            Self::Smoke => "smoke".into(),
+            Self::Regress => "regress".into(),
+            Self::Wide(n) => format!("wide-{n:04}"),
         }
     }
 
     /// The manifest path relative to the repository root.
-    pub fn manifest_rel(self) -> &'static str {
+    pub fn manifest_rel(self) -> String {
         match self {
-            Self::Smoke => "ops/judge/corpus/smoke.tsv",
-            Self::Regress => "tools/corpus/manifests/regress.tsv",
+            Self::Smoke => "ops/judge/corpus/smoke.tsv".into(),
+            Self::Regress => "tools/corpus/manifests/regress.tsv".into(),
+            Self::Wide(n) => format!("{WIDE_DIR_REL}/{n:04}.tsv"),
         }
     }
 
-    pub fn manifest(self) -> PathBuf {
-        repo_root().join(self.manifest_rel())
+    /// The archive pins `build` checks and `--repin` writes, relative to the repository root
+    /// (none for `smoke`, which this tool never builds).
+    pub fn pins_rel(self) -> Option<String> {
+        match self {
+            Self::Smoke => None,
+            Self::Regress => Some(archive::PINS_REL.into()),
+            Self::Wide(n) => Some(format!("{WIDE_DIR_REL}/{n:04}-pins.tsv")),
+        }
+    }
+
+    /// Reads the tier's manifest from the checkout at `root` as a repository input (P29:
+    /// no link at any component of its path, one hard link, at most
+    /// [`manifest::MAX_MANIFEST_BYTES`]) and parses it.
+    pub fn load(self, root: &Path) -> Result<manifest::Manifest, Error> {
+        let input = jpdf_fsio::read_repo_input(
+            root,
+            Path::new(&self.manifest_rel()),
+            manifest::MAX_MANIFEST_BYTES,
+        )
+        .map_err(Error::Repo)?;
+        manifest::load(&input)
     }
 }
 
-/// The checkout this tool was built from (item 8).
+/// The directory of the `wide` shards' manifests and pins, relative to the repository root.
+pub const WIDE_DIR_REL: &str = "tools/corpus/manifests/wide";
+
+/// The checkout this tool was built from (item 8): this crate's directory with its last two
+/// components removed lexically, so a link at `tools/corpus` can't move it (ADR 0044 clause 1).
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo gives an absolute crate path, which always has two parents. Should it not, the
+    // `..` spelling is kept: the repository-input read refuses it (no `..` in a root).
+    lexical_root(crate_dir).unwrap_or_else(|| crate_dir.join("../.."))
+}
+
+/// The directory two components above `crate_dir`, by removing them from the path
+/// (`Path::parent`), never by resolving `..` on the disk.
+pub fn lexical_root(crate_dir: &Path) -> Option<PathBuf> {
+    crate_dir.parent()?.parent().map(Path::to_path_buf)
 }
 
 /// Resolves the cache directory (item 7): `--cache`, `$JPDF_CORPUS_CACHE`, or
@@ -205,8 +258,66 @@ mod tests {
             assert_eq!(Tier::parse(other), None, "{other}");
         }
         for t in [Tier::Smoke, Tier::Regress] {
-            assert!(t.manifest().is_file(), "{}", t.manifest().display());
+            let path = repo_root().join(t.manifest_rel());
+            assert!(path.is_file(), "{}", path.display());
         }
+    }
+
+    /// ADR 0023 item 7: `wide-` and four digits from 0001 to the last shard, nothing else; the
+    /// name maps to the shard's paths under `tools/corpus/manifests/wide/` only.
+    #[test]
+    fn wide_shard_names() {
+        let last = format!("wide-{:04}", sources::WIDE_SHARDS);
+        assert_eq!(Tier::parse("wide-0001"), Some(Tier::Wide(1)));
+        assert_eq!(Tier::parse("wide-0042"), Some(Tier::Wide(42)));
+        assert_eq!(Tier::parse(&last), Some(Tier::Wide(sources::WIDE_SHARDS)));
+        let past = format!("wide-{:04}", sources::WIDE_SHARDS + 1);
+        for bad in "wide-0000 wide-1 wide-001 wide-00001 Wide-0001 wide_0001 wide-+001 \
+                    wide-00a1 wide-0001/ wide-9999 wide- -0001 wide-0001.tsv wide-\u{0661}001"
+            .split(' ')
+            .filter(|s| !s.is_empty())
+            .chain([past.as_str(), "wide-0001 ", " wide-0001", "wide--001"])
+        {
+            assert_eq!(Tier::parse(bad), None, "{bad:?}");
+        }
+        let t = Tier::Wide(7);
+        assert_eq!(t.name(), "wide-0007");
+        assert_eq!(t.manifest_rel(), "tools/corpus/manifests/wide/0007.tsv");
+        assert_eq!(
+            t.pins_rel().as_deref(),
+            Some("tools/corpus/manifests/wide/0007-pins.tsv")
+        );
+        assert_eq!(Tier::Regress.pins_rel().as_deref(), Some(archive::PINS_REL));
+        assert_eq!(Tier::Smoke.pins_rel(), None);
+        for t in [Tier::Smoke, Tier::Regress, Tier::Wide(1), Tier::Wide(99)] {
+            assert_eq!(Tier::parse(&t.name()), Some(t));
+        }
+    }
+
+    /// ADR 0044 clause 1: a crate directory reached through a link still gives its lexical
+    /// grandparent, where resolving `..` on the disk would give the link target's.
+    #[test]
+    fn the_root_is_the_lexical_grandparent() {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("jpdf-corpus-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("other/tools/corpus")).unwrap();
+        std::fs::create_dir_all(base.join("checkout/tools")).unwrap();
+        let crate_dir = base.join("checkout/tools/corpus");
+        std::os::unix::fs::symlink(base.join("other/tools/corpus"), &crate_dir).unwrap();
+        assert_eq!(lexical_root(&crate_dir), Some(base.join("checkout")));
+        let resolved = crate_dir.join("../..").canonicalize().unwrap();
+        assert_eq!(resolved, base.join("other"), "what `..` on the disk gives");
+        assert_eq!(lexical_root(Path::new("/corpus")), None);
+        let root = repo_root();
+        assert!(root.components().all(|c| matches!(
+            c,
+            std::path::Component::RootDir | std::path::Component::Normal(_)
+        )));
+        assert!(root.join("tools/corpus/Cargo.toml").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

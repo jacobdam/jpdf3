@@ -3,7 +3,7 @@
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
-use crate::lexer::{Parser, Token};
+use crate::lexer::{LexBudget, Parser, Token};
 use crate::mem;
 use crate::object::{Dict, Object};
 use crate::stream;
@@ -29,7 +29,10 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
             _ => return Ok(None),
         }
         Ok(match p.parse_object()? {
-            Object::Dict(d) if d.get(b"Type").and_then(Object::as_name) == Some(&b"XRef"[..]) => {
+            Object::Dict(d)
+                if p.lexer.budget().get(&d, b"Type").and_then(Object::as_name)
+                    == Some(&b"XRef"[..]) =>
+            {
                 Some(d)
             }
             _ => None,
@@ -58,11 +61,12 @@ pub(crate) fn read_body_and_entries(
         p.lexer.check_budget()?;
         return Err(malformed("cross-reference stream without data", offset));
     }
+    let budget = p.lexer.budget();
     // §7.5.8.2 makes every value here direct; how the engines read an indirect `/Length` is not
     // measured yet (#1027), so it is refused, as every stream section was before #575.
     let mut indirect = false;
     let length = || {
-        stream::length_of(dict, |_| {
+        stream::length_of(dict, budget, |_| {
             indirect = true;
             Ok(stream::Length::Unusable)
         })
@@ -78,46 +82,39 @@ pub(crate) fn read_body_and_entries(
         ));
     }
     let end = p.lexer.pos();
-    match dict.get(b"Filter") {
+    match budget.get(dict, b"Filter") {
         None => {}
         Some(Object::Array(filters)) if filters.is_empty() => {}
         Some(_) => return Err(FILTERED),
     }
     let raw = data.get(body).unwrap_or_default();
-    read_entries(
-        raw,
-        dict,
-        offset,
-        data.len(),
-        limits,
-        entries,
-        total_entries,
-    )?;
+    read_entries(raw, dict, offset, limits, budget, entries, total_entries)?;
     Ok(end)
 }
 
 /// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
-/// appended to `entries`. `file_len` is the file's length: a type 1 offset at or past it reads
-/// as free, as in a table ([`crate::Tolerance::OffsetPastEnd`]). Each `/Index` subsection's count
-/// is added to `total_entries` against `max_xref_entries` once its records are found in the
-/// data, before they are read.
+/// appended to `entries`. A type 1 offset at or past the end of the file stays in use, as in a
+/// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index`
+/// subsection's count is added to `total_entries` against `max_xref_entries` once its records
+/// are found in the data, before they are read. A repeated `/W`, `/Index` or `/Size` key read
+/// here is noted in `budget`.
 pub(crate) fn read_entries(
     raw: &[u8],
     dict: &Dict,
     offset: usize,
-    file_len: usize,
     limits: &Limits,
+    budget: &LexBudget,
     entries: &mut Vec<Entry>,
     total_entries: &mut usize,
 ) -> Result<(), SyntaxError> {
     let bad_index = || malformed("invalid /Index in cross-reference stream", offset);
-    let w = widths(dict, offset)?;
+    let w = widths(dict, offset, budget)?;
     let record = w.iter().sum::<usize>();
     // §7.5.8.2: `/Index` defaults to `[0 Size]`.
     let default;
-    let pairs: &[Object] = match dict.get(b"Index") {
+    let pairs: &[Object] = match budget.get(dict, b"Index") {
         None => {
-            let size = match dict.get(b"Size") {
+            let size = match budget.get(dict, b"Size") {
                 Some(Object::Integer(s)) if *s >= 0 => *s,
                 _ => return Err(malformed("cross-reference stream without /Size", offset)),
             };
@@ -156,7 +153,7 @@ pub(crate) fn read_entries(
             let at = cursor;
             cursor = cursor.saturating_add(record);
             let rec = raw.get(at..cursor).unwrap_or_default();
-            mem::push(entries, entry(num, rec, w, file_len, offset)?)?;
+            mem::push(entries, entry(num, rec, w, offset)?)?;
             if i.saturating_add(1) < count {
                 num = num
                     .checked_add(1)
@@ -174,9 +171,9 @@ pub(crate) fn read_entries(
 
 /// `/W`: exactly three integers from 0 to [`MAX_FIELD_WIDTH`], the second not 0 (§7.5.8.2: a
 /// field of width 0 takes its default, and the second field has none).
-fn widths(dict: &Dict, offset: usize) -> Result<[usize; 3], SyntaxError> {
+fn widths(dict: &Dict, offset: usize, budget: &LexBudget) -> Result<[usize; 3], SyntaxError> {
     let bad = || malformed("invalid /W in cross-reference stream", offset);
-    let Some(Object::Array(items)) = dict.get(b"W") else {
+    let Some(Object::Array(items)) = budget.get(dict, b"W") else {
         return Err(bad());
     };
     let [a, b, c] = items.as_slice() else {
@@ -197,13 +194,7 @@ fn widths(dict: &Dict, offset: usize) -> Result<[usize; 3], SyntaxError> {
 }
 
 /// One entry of object `num` from its record `rec` of `w` field widths (§7.5.8.3, Table 18).
-fn entry(
-    num: u32,
-    rec: &[u8],
-    w: [usize; 3],
-    file_len: usize,
-    offset: usize,
-) -> Result<Entry, SyntaxError> {
+fn entry(num: u32, rec: &[u8], w: [usize; 3], offset: usize) -> Result<Entry, SyntaxError> {
     let (f1, rest) = rec.split_at_checked(w[0]).unwrap_or_default();
     let (f2, f3) = rest.split_at_checked(w[1]).unwrap_or_default();
     // A type field of width 0 defaults to type 1.
@@ -214,12 +205,11 @@ fn entry(
         1 => {
             // The generation defaults to 0.
             let generation = u16::try_from(field(f3)).map_err(|_| bad())?;
-            match u32::try_from(field(f2)) {
-                Ok(o) if usize::try_from(o).is_ok_and(|o| o < file_len) => {
-                    Entry::in_use(num, o, generation)
-                }
-                _ => Entry::past_end(num, generation),
-            }
+            Entry::in_use(
+                num,
+                u32::try_from(field(f2)).unwrap_or(u32::MAX),
+                generation,
+            )
         }
         2 => {
             // The index has no default, and the stream's number is an object number.

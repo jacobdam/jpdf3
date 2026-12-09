@@ -2,6 +2,7 @@
 //! Tests): one test per member of each set the reader distinguishes (`/W`, `/Index`, entry
 //! types, data length, `/Filter`, limits, `/Prev` mixes, `/XRefStm` outcomes).
 
+use crate::xref::chain_only;
 use crate::xref_stream::{FILTERED, MAX_FIELD_WIDTH};
 use crate::{Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, Tolerances, XrefDocument};
 
@@ -16,6 +17,8 @@ const NO_OBJSTM: SyntaxError = SyntaxError::Malformed {
     offset: 0,
 };
 const WIDE: SyntaxError = SyntaxError::Unsupported("object stream index past 65535");
+/// Where an entry offset past `u32` is kept (`u32::MAX`, past the end of every file here).
+const MAX_OFFSET: usize = 4_294_967_295;
 
 fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
@@ -129,8 +132,12 @@ fn parse(data: &[u8]) -> Result<XrefDocument<'_>, SyntaxError> {
     XrefDocument::parse(data, &Limits::default())
 }
 
+/// The chain read's error: since #1032 a `Malformed` one starts the rebuild, whose answer
+/// the rebuild's own tests pin (specs/core/rebuild.md).
 fn parse_err(data: &[u8]) -> SyntaxError {
-    parse(data).map(|_| ()).expect_err("must fail")
+    chain_only(data, &Limits::default(), false)
+        .0
+        .expect_err("must fail")
 }
 
 fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), SyntaxError> {
@@ -304,7 +311,6 @@ fn entry_types_resolve_as_table_18_says() {
             .map(|v| (*v).clone());
         (got, doc.recovery().tolerances())
     };
-    let past = NONE.with(Tolerance::OffsetPastEnd);
     let null = Ok(Object::Null);
     let header = |o: usize| Err(bad("object header does not match xref", o));
     let compressed = Err(NO_OBJSTM);
@@ -317,7 +323,9 @@ fn entry_types_resolve_as_table_18_says() {
         (0, at, 0, 0, (null.clone(), NONE)),
         (3, at, 0, 0, (null.clone(), NONE)),
         (255, at, 0, 0, (null.clone(), NONE)),
-        (1, len, 0, 0, (null.clone(), past)),
+        // At or past the end of the file the entry stays in use, and its object isn't there
+        // (#999; specs/core/rebuild.md item 1): past `u32`, kept as `u32::MAX`.
+        (1, len, 0, 0, (header(probe.len()), NONE)),
         (
             1,
             len.saturating_sub(1),
@@ -325,7 +333,7 @@ fn entry_types_resolve_as_table_18_says() {
             0,
             (header(probe.len().saturating_sub(1)), NONE),
         ),
-        (1, big.saturating_add(1), 0, 0, (null.clone(), past)),
+        (1, big.saturating_add(1), 0, 0, (header(MAX_OFFSET), NONE)),
         (2, 7, 0, 0, (compressed.clone(), NONE)),
         (2, 7, 65535, 0, (compressed.clone(), NONE)),
         (2, 7, 65536, 0, (Err(WIDE), NONE)),
@@ -469,7 +477,10 @@ fn prev_chains_mix_tables_and_streams() {
     tail(&mut stream_over_table, at);
     let doc = parse(&stream_over_table).expect("opens");
     assert_eq!(value(&doc, 2), string("new"));
-    assert_eq!(doc.trailer().get(b"Root"), Some(&Object::Ref(obj(1))));
+    // The table is read (object 1 is only there), but not its `/Root`: since ADR 0039 point 3
+    // `/Root` comes from the newest trailer only, here the stream's, which has none.
+    assert!(value(&doc, 1).is_ok_and(|o| o.as_dict().is_some()));
+    assert_eq!(doc.trailer().get(b"Root"), None);
     // A table over that stream: object 2 = (newest), `/Prev` the stream.
     let newest = put(&mut out, 2, b"(newest)");
     let top = put_table(&mut out, 2, &[newest], b"", &format!("/Size 4 /Prev {at}"));
@@ -802,7 +813,9 @@ fn the_stream_read_is_inside_the_lexing_budget() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            XrefDocument::parse(&data, &l).map(|_| ())
+            // The chain read's own budget checks: since #1032 a `Malformed` answer starts the
+            // rebuild, which charges more.
+            chain_only(&data, &l, false).0
         };
         let spent = SyntaxError::LimitExceeded("bytes lexed per document");
         assert_eq!(with_slack(n - 1), Err(spent), "{body}");
@@ -969,5 +982,42 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             NONE.with(Tolerance::EncryptAbsentOverOlder),
             "{i}"
         );
+    }
+}
+
+/// #1120: the entries read notes a repeated `/W`, `/Index` and, without `/Index`, `/Size` in
+/// the document's budget; a repeat of a key it doesn't read there (`/Size` beside `/Index`,
+/// `/Prev`) notes nothing. In a file `/Size` is a trailer entry too, which the chain read notes
+/// first, so this calls the entries read alone.
+#[test]
+fn the_entries_read_notes_the_keys_it_reads_repeated() {
+    use crate::lexer::LexBudget;
+    use crate::xref_stream::read_entries;
+    let raw = [1u8, 0, 0, 0, 9, 0, 0];
+    let limits = Limits::default();
+    for (dict, repeated) in [
+        ("/W [1 4 2] /Size 1", false),
+        ("/W [1 4 2] /W [1 4 2] /Size 1", true),
+        ("/W [1 4 2] /Size 1 /Size 1", true),
+        ("/W [1 4 2] /Index [0 1] /Index [0 1]", true),
+        ("/W [1 4 2] /Index [0 1] /Size 1 /Size 1", false),
+        ("/W [1 4 2] /Size 1 /Prev 0 /Prev 0", false),
+    ] {
+        let src = format!("<< {dict} >>");
+        let budget = LexBudget::new(src.len(), &limits);
+        let parsed = crate::lexer::Parser::new(src.as_bytes(), 0, &limits, &budget).parse_object();
+        let Ok(Object::Dict(d)) = parsed else {
+            panic!("{dict}: {parsed:?}");
+        };
+        let (mut entries, mut total) = (Vec::new(), 0);
+        read_entries(&raw, &d, 0, &limits, &budget, &mut entries, &mut total)
+            .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        assert_eq!(entries.len(), 1, "{dict}");
+        let want = if repeated {
+            Tolerances::of(&[Tolerance::RepeatedKey])
+        } else {
+            NONE
+        };
+        assert_eq!(budget.noted(), want, "{dict}");
     }
 }

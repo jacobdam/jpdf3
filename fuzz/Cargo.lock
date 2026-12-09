@@ -60,6 +60,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpdf-alloc"
+version = "0.0.0"
+dependencies = [
+ "jpdf-mem",
+]
+
+[[package]]
 name = "jpdf-backends"
 version = "0.0.0"
 dependencies = [
@@ -88,8 +95,10 @@ dependencies = [
 name = "jpdf-fuzz"
 version = "0.0.0"
 dependencies = [
+ "jpdf-alloc",
  "jpdf-backends",
  "jpdf-engine",
+ "jpdf-mem",
  "jpdf-syntax",
  "jpdf-testgen",
  "jpdf-traits",

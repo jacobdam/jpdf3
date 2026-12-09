@@ -18,13 +18,26 @@ Status: implemented
    | `syntax_resolve` | the same input both raw and through the template; `XrefDocument::parse`, then `resolve` on `/Root` and on object numbers 0–255 twice, and `stream_data` on each stream that resolves | `resolve` on in-use, free, missing and re-read objects and overlap checks (template half); stream bodies and `/Length` recovery wherever a mutated input holds `stream` (specs/core/streams.md); mismatched headers and generations only through the raw half, which mutates the `engine_open` seeds |
    | `backend_flate` | the bytes inflated raw and as zlib, and the `jpdf_testgen::deflate_from_fuzz_ops` template (opcode bytes for literals, copies, block changes and stored blocks, written as fixed-Huffman and stored blocks) inflated raw, each under a 1 MiB cap; then the bytes deflated (format and level from the first byte) and inflated back | `jpdf_backends::MinizFlate` (specs/core/backend-flate.md): Huffman decoding, back-references, truncation, the output cap and its buffer capacity, the round trip |
    | `backend_crypto` | the `jpdf_testgen::crypto_from_fuzz_bytes` template: byte 0 the flags (bit 0: AES-256), byte 1 the RC4 key length minus 1, byte 2 the split point (byte 2 modulo the payload length plus 1, so offsets 0 to 255), 16 IV bytes, 32 bytes of key material, then the payload (a short input reads as zero-padded), so every input is a valid call; the payload hashed with every algorithm in one update and in two, RC4'd and back, AES-CBC encrypted with PKCS #7 and decrypted back, each at its exact output cap and one below, then decrypted as hostile ciphertext with and without padding | `jpdf_backends::OwnCrypto` (specs/core/backend-crypto.md): the hashes' framing split at offsets 0 to 255 of the payload, RC4 with 1- to 256-byte keys, AES-128/256-CBC, the padding check (the unpadded decryption's plaintext without its valid PKCS #7 padding, or `Malformed` when that padding is invalid, never another result), the output cap and its buffer capacity |
+   **Memory cap** (ADR 0017 §1, P8; #519): every target installs
+   `jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP)` as its `#[global_allocator]`, the
+   hard cap at 1024 MiB, and installs it as `jpdf-mem`'s gauge in its one `fuzz_target!`'s
+   `init` (`jpdf_mem::install(&ALLOC)`), as jpdf-cli does, so the engine's own charges refuse
+   at the soft cap `S` = 896 MiB with a typed error and any allocation past 1024 MiB is refused
+   by the allocator: Rust aborts, and libFuzzer saves the input as a crash. The cap is below
+   `HARD_CAP` (1536 MiB) because AddressSanitizer's shadow memory, redzones and quarantine come
+   on top of the counted bytes under `-rss_limit_mb=2048`. `cargo xtask nightly` also replays
+   each corpus without a sanitizer under `ulimit -v 2097152` (specs/tooling/nightly.md item 13).
    A `cli_args` target is not added: argument parsing lives in the `jpdf-cli` binary and is
    covered by `tools/jpdf-cli/tests/cli.rs`; a target needs a library entry point (later, if
    the parser grows).
 3. **Seeds.** `tools/jpdf-testgen` (workspace crate, no dependencies) writes small PDFs whose
    xref offsets are correct by construction: 0/1/3-page files, a 2-update incremental file, a
    nested page tree, and a truncated file (`engine_open`); three chunk-format inputs
-   (`engine_objects`); `syntax_resolve` gets both sets; `backend_flate` gets four template
+   (`engine_objects`), plus the Arlington set (specs/tooling/arlington.md item 13: the minimal
+   and full sample of every Arlington object at PDF 2.0, links 3 levels deep, in the chunk
+   format, at most 4096 bytes each; 670 from the vendored model, built offline by
+   `xtask::fuzz::arlington_seeds`, written like the others under the git-ignored
+   `fuzz/corpus/`); `syntax_resolve` gets all three sets; `backend_flate` gets four template
    inputs (literals, copies, a stored block, a copy too far back), whose streams CPython's `zlib`
    read once as their tests say; `backend_crypto` gets four (AES-128 with a partial last block,
    AES-256 with whole blocks, a 256-byte RC4 key, a header with no payload). The same generator writes the test files
@@ -93,11 +106,15 @@ Not applicable (tooling).
 - Targets do not compile: `fuzz targets do not build with nightly-2026-11-20 (a build failure, not a crash)`, exit 1.
 - `fuzz/` not formatted (`ci linux` only): exit 1.
 - Unknown `--target`: lists the known targets, exit 1.
+- The vendored Arlington model doesn't load: `xtask: fuzz: arlington seeds: <problem>`, exit 1,
+  before any target runs.
 - Bad arguments: the problem and the usage line, exit 2 (`--seconds` outside 1–3600, unknown flag, missing value).
 - Crash/hang/OOM: `crash, hang or out-of-memory in [targets]; artifacts are in fuzz/artifacts/ …`, exit 1.
 
 ## Limits
 Targets use `Limits::default()`, the same as `jpdf-cli`, so a finding is a real-world bug.
+Their heap is capped at 1024 MiB by `CappedAlloc` (item 2): an allocation that would take the
+counted bytes past it is refused and aborts.
 The run limits mirror the judge: 2048 MB RSS per target process (parallel runs can use up to
 `jobs` × 2048 MB together: 8 GB for a batch of 4 of the 5 targets on the 4-core, 16 GB `ubuntu-24.04` runner, the
 same per-process limit as the judge's one-at-a-time runs; only that runner is sized for it:
@@ -144,7 +161,9 @@ without seeds (≈ 1150 with seeds).
   2000 deterministic pseudo-random inputs (up to 4 KiB, dense in 0xFF and PDF tokens) give
   correct offsets and open without panicking, raw and through the template.
 - `xtask/src/fuzz.rs` unit tests: argument parsing (bounds, unknown flags), every target in
-  `fuzz/Cargo.toml` has seeds, seed writing keeps fuzzer-found files; `jobs` (cores capped by
+  `fuzz/Cargo.toml` has seeds, each target gets its own set and only `engine_objects` and
+  `syntax_resolve` the Arlington set, `arlington_seeds` equals the library's set and fails
+  outside a checkout, seed writing keeps fuzzer-found files; `jobs` (cores capped by
   targets, at least 1); `fuzz_run_args` (the exact `cargo fuzz run` arguments with the judge's
   limits); `run_all` with `sh` commands: a batch of 2 runs at the same time (each waits for
   the other's marker file), with 1 job they run one at a time in order, every failure is
@@ -160,6 +179,14 @@ without seeds (≈ 1150 with seeds).
   pinned date only as a whole toolchain name, `cargo_fuzz_pinned` only the exact
   `cargo-fuzz <version>` line, `needs_nightly`/`needs_cargo_fuzz` and the two install
   commands). Running the install commands happens only on CI and has no unit test.
+- `xtask/src/fuzz.rs` `every_target_installs_the_capped_allocator`: each of the five target
+  files named in `fuzz/Cargo.toml` has exactly one `#[global_allocator]`, directly above
+  `static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);`,
+  and exactly one line that starts with `fuzz_target!(` (unindented), whose `init` installs the
+  gauge (a text check: the targets build only on nightly). `crates/jpdf-alloc` `the_fuzz_cap_is_1024_mib` pins the value.
+  #519's PR records a hand probe: `engine_open` built without a sanitizer with an extra
+  allocation of 8 × the first byte MiB passes at 800 MiB and, at 1120 MiB, aborts with
+  `memory allocation of 1174405120 bytes failed` and a saved `crash-…` artifact.
 - `xtask/tests/check_specs.rs`: `fuzz` usage errors exit 2; `ci linux` in a tree without
   `fuzz/` ends with the fuzz error line and exits 1.
 - `cargo fuzz list` (as the judge runs it) lists the five targets; `cargo xtask fuzz --short` runs them.

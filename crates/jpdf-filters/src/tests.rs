@@ -607,20 +607,21 @@ fn the_count_stops_at_the_cap_before_reading_further() {
 
 #[test]
 fn the_document_budget_spans_stages_and_calls() -> Result<(), FilterError> {
-    let l = limits(100, 7);
+    let l = limits(100, 9);
     let mut budget = DecodeBudget::new(&l);
+    // A first call takes 2 bytes.
+    let h = dict(vec![("Filter", name("ASCIIHexDecode"))]);
+    let out = crate::decode(&chain(&h)?, b"4142>", &l, &mut budget, &NoFlate)?;
+    assert_eq!(&*out.data, b"AB");
+    assert_eq!(budget.remaining(), 7);
+    // A later call gets only what is left: stage 1 gives 5 bytes (2 left), stage 2 needs 3 and
+    // is refused at its cap, which it is charged (#1009).
     let d = dict(vec![("Filter", names("ASCIIHexDecode RunLengthDecode"))]);
     let c = chain(&d)?;
-    // Stage 1 gives 5 bytes (2 left), stage 2 needs 3.
     assert_eq!(
         crate::decode(&c, b"0261626380>", &l, &mut budget, &NoFlate),
         Err(FilterError::LimitExceeded("decoded bytes per document"))
     );
-    assert_eq!(budget.remaining(), 2);
-    // A later call gets only what is left.
-    let h = dict(vec![("Filter", name("ASCIIHexDecode"))]);
-    let out = crate::decode(&chain(&h)?, b"4142>", &l, &mut budget, &NoFlate)?;
-    assert_eq!(&*out.data, b"AB");
     assert_eq!(budget.remaining(), 0);
     assert_eq!(
         crate::decode(&chain(&h)?, b"41>", &l, &mut budget, &NoFlate),
@@ -649,6 +650,83 @@ fn a_malformed_stage_keeps_the_charges_before_it() -> Result<(), FilterError> {
     Ok(())
 }
 
+/// A counting pass that fails is charged its work (#1009): at its cap, the cap, whatever count
+/// it held; on any other error, the count it reached, for each decoder. The error is chosen
+/// before the charge.
+#[test]
+fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
+    let stream = FilterError::LimitExceeded("decoded bytes per stream");
+    let document = FilterError::LimitExceeded("decoded bytes per document");
+    // One repeat run of 128 bytes: the count is 0 when the run passes the cap.
+    let run128 = b"\x81x\x80";
+    let cases = [
+        // (per-stream cap, document budget, error, budget left)
+        (100, 1000, &stream, 900),
+        (1000, 50, &document, 0),
+        // The per-stream cap sets the cap with 150 left; after the charge 50 are left, below
+        // the per-stream limit, so a charge taken first would name the document.
+        (100, 150, &stream, 50),
+        (50, 50, &stream, 0),
+    ];
+    for (per_stream, per_document, want, left) in cases {
+        let l = limits(per_stream, per_document);
+        let mut budget = DecodeBudget::new(&l);
+        let d = dict(vec![("Filter", name("RunLengthDecode"))]);
+        let out = crate::decode(&chain(&d)?, run128, &l, &mut budget, &NoFlate);
+        assert_eq!(out, Err(want.clone()), "{l:?}");
+        assert_eq!(budget.remaining(), left, "{l:?}");
+    }
+    // Malformed after some output: each decoder is charged the count it reached.
+    let cut_lzw = crate::tests_lzw::ISO_EXAMPLE.get(..8).unwrap_or_default();
+    let rows: [(&str, &[u8], FilterError, u64); 6] = [
+        (
+            "ASCIIHexDecode",
+            b"4142zz>",
+            malformed("ASCIIHexDecode: not a hexadecimal digit", 4),
+            2,
+        ),
+        (
+            "ASCIIHexDecode",
+            b"414243",
+            malformed("ASCIIHexDecode: no > at the end", 6),
+            3,
+        ),
+        (
+            "ASCII85Decode",
+            b"z~x",
+            malformed("ASCII85Decode: ~ not followed by >", 1),
+            4,
+        ),
+        (
+            "RunLengthDecode",
+            b"\x00a\x01b",
+            malformed("RunLengthDecode: literal run cut short", 2),
+            1,
+        ),
+        (
+            "RunLengthDecode",
+            b"\x00a\x00b",
+            malformed("RunLengthDecode: no 128 at the end", 4),
+            2,
+        ),
+        (
+            "LZWDecode",
+            cut_lzw,
+            malformed("LZWDecode: no EOD code (257) at the end", 8),
+            10,
+        ),
+    ];
+    for (f, input, want, charged) in rows {
+        let l = limits(100, 1000);
+        let mut budget = DecodeBudget::new(&l);
+        let d = dict(vec![("Filter", name(f))]);
+        let out = crate::decode(&chain(&d)?, input, &l, &mut budget, &NoFlate);
+        assert_eq!(out, Err(want), "{f}");
+        assert_eq!(budget.remaining(), 1000 - charged, "{f}");
+    }
+    Ok(())
+}
+
 /// A gauge whose counted bytes are always past the soft cap, so every charge is refused. It
 /// counts its reads, so a test sees whether an allocation was attempted.
 #[derive(Debug)]
@@ -670,7 +748,8 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
     static FULL: Full = Full(AtomicUsize::new(0));
     assert!(crate::mem::meter().install(&FULL).is_ok());
     let d = dict(vec![("Filter", name("ASCIIHexDecode"))]);
-    // Over the cap: refused before any allocation (the gauge refuses every one) or charge.
+    // Over the cap: refused before any allocation (the gauge refuses every one), charged its
+    // cap of 1 (#1009).
     let tight = limits(1, 100);
     let mut budget = DecodeBudget::new(&tight);
     let out = chain(&d).and_then(|c| crate::decode(&c, b"4142>", &tight, &mut budget, &NoFlate));
@@ -678,7 +757,7 @@ fn a_refused_allocation_is_the_memory_limit_after_the_charge() {
         out,
         Err(FilterError::LimitExceeded("decoded bytes per stream"))
     );
-    assert_eq!(budget.remaining(), 100);
+    assert_eq!(budget.remaining(), 99);
     assert_eq!(
         FULL.0.load(SeqCst),
         0,

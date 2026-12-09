@@ -29,7 +29,7 @@ pub(crate) const MEM_KIB: u64 = 2_097_152;
 const MEM_PROBE: &str = "ulimit -v 2097152 && ulimit -v";
 /// Sets the limit, then becomes `jpdf-cli` (`$0`) with its arguments (`$@`), never
 /// interpolated. A failed `ulimit` exits 125: a crash, never a run without the limit.
-const MEM_WRAPPER: &str = "ulimit -v 2097152 || exit 125; exec \"$0\" \"$@\"";
+pub(crate) const MEM_WRAPPER: &str = "ulimit -v 2097152 || exit 125; exec \"$0\" \"$@\"";
 /// stderr bytes kept per run: the last ones (spec item 5).
 const STDERR_CAP: u64 = 4096;
 /// Largest previous results file read.
@@ -680,8 +680,9 @@ trait Steps {
     fn stale_summary(&mut self) -> Step;
     /// Item 12: the bench on the first verified files (`Failed` only for status `failed`).
     fn bench(&mut self, jobs: &[Job], mem: bool) -> (Step, extra::BenchResult);
-    /// Item 13: the extra fuzz pass (`Failed` only for status `failed`).
-    fn fuzz(&mut self) -> (Step, extra::FuzzResult);
+    /// Item 13: the extra fuzz pass and the corpus replay, through the memory wrapper when
+    /// `mem` (`Failed` only for status `failed`).
+    fn fuzz(&mut self, mem: bool) -> (Step, extra::FuzzResult);
     /// Item 14: this night's `nightly.json` from the bench's and the fuzz pass's results.
     fn summary(&mut self, bench: &extra::BenchResult, fuzz: &extra::FuzzResult) -> Step;
     /// Item 16: issues for the night's findings; `files` is `None` when the night stopped
@@ -770,7 +771,7 @@ fn sequence(s: &mut dyn Steps, log: &mut Log, night: &mut Night) -> Option<()> {
     log.push("stale-summary", s.stale_summary());
     let (benched, bench) = s.bench(&jobs, mem);
     log.push("bench", benched);
-    let (fuzzed, fuzz) = s.fuzz();
+    let (fuzzed, fuzz) = s.fuzz(mem);
     log.push("fuzz", fuzzed);
     let extra = &*night.extra.insert(Extra { bench, fuzz });
     log.push("summary", s.summary(&extra.bench, &extra.fuzz));
@@ -781,7 +782,13 @@ fn sequence(s: &mut dyn Steps, log: &mut Log, night: &mut Night) -> Option<()> {
 /// code, `steps::exit_code` of the log, after printing `JUDGE-INFRA-FAILURE` exactly when it is
 /// 75 (item 10).
 pub fn run(root: &Path, opts: &Options) -> u8 {
-    let log = drive(&mut Real { root, opts }, Log::printing("xtask: nightly: "));
+    let corpus_root = jpdf_corpus::repo_root();
+    let real = &mut Real {
+        root,
+        corpus_root: &corpus_root,
+        opts,
+    };
+    let log = drive(real, Log::printing("xtask: nightly: "));
     if let Some(line) = steps::infra_line(&log) {
         eprintln!("{line}");
     }
@@ -792,6 +799,9 @@ pub fn run(root: &Path, opts: &Options) -> u8 {
 /// invariant 4).
 struct Real<'a> {
     root: &'a Path,
+    /// The checkout whose regress manifest the corpus step reads as a repository input
+    /// ([`jpdf_corpus::repo_root`], lexical; ADR 0044), a scratch tree in tests.
+    corpus_root: &'a Path,
     opts: &'a Options,
 }
 
@@ -840,13 +850,14 @@ impl Steps for Real<'_> {
             self.opts.cache.clone(),
             std::env::var_os("JPDF_CORPUS_CACHE").map(PathBuf::from),
             std::env::var_os("HOME").map(PathBuf::from),
-            &jpdf_corpus::repo_root(),
+            self.corpus_root,
         )
         .map_err(|e| Step::Failed(e.to_string()))?;
-        let m =
-            manifest::load(&Tier::Regress.manifest()).map_err(|e| Step::Failed(e.to_string()))?;
-        let entries = fetch::select(m.entries, self.opts.limit);
-        let dir = jpdf_corpus::sub_dir(&cache, Tier::Regress.name())
+        let m = Tier::Regress
+            .load(self.corpus_root)
+            .map_err(|e| Step::Failed(e.to_string()))?;
+        let entries = night_rows(m.entries, self.opts.limit);
+        let dir = jpdf_corpus::sub_dir(&cache, &Tier::Regress.name())
             .map_err(|e| Step::Failed(e.to_string()))?;
         Ok(Corpus { entries, dir })
     }
@@ -951,10 +962,10 @@ impl Steps for Real<'_> {
         (extra::bench_outcome(&b), b)
     }
 
-    fn fuzz(&mut self) -> (Step, extra::FuzzResult) {
+    fn fuzz(&mut self, mem: bool) -> (Step, extra::FuzzResult) {
         let root = self.root;
         let f = extra::run_fuzz(root, &self.opts.out, self.opts.fuzz_seconds, &mut |secs| {
-            extra::real_pass(root, secs)
+            extra::real_pass(root, secs, mem)
         });
         eprintln!("{}", extra::fuzz_line(&f));
         (extra::fuzz_outcome(&f), f)
@@ -990,6 +1001,17 @@ impl Steps for Real<'_> {
             &night,
         )
     }
+}
+
+/// The manifest's git rows: archive rows (ADR 0023) are left out until #941 picks the fixed
+/// part of them the nightly runs (spec item 3), so the night never downloads the whole sample.
+fn git_rows(entries: Vec<manifest::Entry>) -> Vec<manifest::Entry> {
+    entries.into_iter().filter(|e| e.member.is_none()).collect()
+}
+
+/// The rows a night runs: the git rows, then `--limit` over them in blob-id order.
+fn night_rows(entries: Vec<manifest::Entry>, limit: Option<usize>) -> Vec<manifest::Entry> {
+    fetch::select(git_rows(entries), limit)
 }
 
 /// The rows as jobs: a row whose cached file fails the blob check is missing (spec item 3).

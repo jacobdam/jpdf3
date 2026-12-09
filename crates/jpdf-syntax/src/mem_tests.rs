@@ -393,7 +393,9 @@ fn the_lexing_budget_is_checked_before_memory() {
         // lexing budget of 0 is spent, and the gauge refuses from its second read.
         gauge.refuse_from(1);
         let budget = LexBudget::new(2, &limits);
-        let got = Parser::new(b"  ", 0, &limits, &budget).parse_object();
+        let got = Parser::new(b"  ", 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from);
         assert_eq!(got, Err(want), "slack {slack}");
         assert_eq!(gauge.reads(), reads, "slack {slack}");
     }
@@ -449,7 +451,11 @@ fn every_allocation_site_is_a_charge() {
         (b"<< /K 1 >>", 2),
     ] {
         let budget = LexBudget::new(src.len(), &limits);
-        let (got, n) = charges_of(|| Parser::new(src, 0, &limits, &budget).parse_object());
+        let (got, n) = charges_of(|| {
+            Parser::new(src, 0, &limits, &budget)
+                .parse_object()
+                .map_err(SyntaxError::from)
+        });
         assert!(got.is_ok(), "{got:?}");
         assert_eq!(n, pushes, "{}", String::from_utf8_lossy(src));
     }
@@ -457,7 +463,9 @@ fn every_allocation_site_is_a_charge() {
     let src = b"(\\n\\r\\t\\b\\f)";
     let budget = LexBudget::new(src.len(), &limits);
     assert_eq!(
-        Parser::new(src, 0, &limits, &budget).parse_object(),
+        Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from),
         Ok(Object::String(vec![b'\n', b'\r', b'\t', 0x08, 0x0C]))
     );
 }
@@ -538,7 +546,9 @@ fn every_push_path_propagates_a_refusal_at_its_growth() {
         let what = String::from_utf8_lossy(src);
         let parse = || {
             let budget = LexBudget::new(src.len(), &limits);
-            Parser::new(src, 0, &limits, &budget).parse_object()
+            Parser::new(src, 0, &limits, &budget)
+                .parse_object()
+                .map_err(SyntaxError::from)
         };
         gauge.set_room(usize::MAX);
         assert!(parse().is_ok(), "{what}");

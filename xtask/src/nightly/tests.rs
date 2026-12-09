@@ -892,7 +892,12 @@ fn no_previous_file_means_no_diff_said_so() {
     let root = Path::new("/nonexistent-root");
     let step = |path: &Path| {
         let opts = p(&["--previous", &path.display().to_string()]).unwrap();
-        Real { root, opts: &opts }.previous()
+        Real {
+            root,
+            corpus_root: root,
+            opts: &opts,
+        }
+        .previous()
     };
     assert_eq!(step(&other), Ok(Previous::Nothing(note.clone())));
     // A previous file that exists but is invalid fails the diff: a schema that is not an
@@ -951,6 +956,35 @@ fn only_verified_files_become_runnable_jobs() {
         (good.blob.as_str(), good.url.as_str())
     );
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_night_takes_git_rows_only() {
+    let row = |url: &str| {
+        let member = manifest::check_url(url).unwrap();
+        manifest::Entry {
+            blob: "0".repeat(40),
+            size: 1,
+            url: url.to_string(),
+            member,
+        }
+    };
+    let git = row("https://raw.githubusercontent.com/o/r/c/a#zip=x;data=30;csize=1;method=0.pdf");
+    let archive =
+        row("https://digitalcorpora.s3.amazonaws.com/a.zip#zip=x.pdf;data=30;csize=1;method=0");
+    assert!(git.member.is_none() && archive.member.is_some());
+    let kept = git_rows(vec![archive.clone(), git.clone(), archive.clone()]);
+    assert_eq!(kept, std::slice::from_ref(&git));
+    // `--limit` counts git rows only, even when an archive row sorts first.
+    let mut first = archive;
+    first.blob = "0".repeat(40);
+    let mut git = git;
+    git.blob = "5".repeat(40);
+    let mut later = git.clone();
+    later.blob = "f".repeat(40);
+    let rows = vec![later.clone(), first, git.clone()];
+    assert_eq!(night_rows(rows.clone(), Some(1)), [git.clone()]);
+    assert_eq!(night_rows(rows, None), [git, later]);
 }
 
 #[test]
@@ -1073,3 +1107,61 @@ fn only_a_cli_the_runner_can_exec_is_accepted() {
 }
 
 mod driver;
+
+/// ADR 0044 Verification, `cargo xtask nightly`'s manifest load through the corpus step: a
+/// symbolic link at the manifest, at `tools/corpus/manifests` and at `tools/corpus`, and a hard
+/// link at the manifest, each fail the step before any request; each link leads to a stand-in
+/// manifest with no rows, which the step reads when it is the checkout itself.
+#[test]
+fn corpus_step_refuses_a_linked_manifest() {
+    use std::os::unix::fs::symlink;
+    let base = scratch("corpus-links").canonicalize().unwrap();
+    let rel = &Tier::Regress.manifest_rel();
+    let make = |name: &str, bytes: &str| {
+        let root = base.join(name);
+        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(root.join(rel), bytes).unwrap();
+        root
+    };
+    let stand_in = make("stand-in", "# no rows\n");
+    let opts = p(&["--cache", &base.join("cache").display().to_string()]).unwrap();
+    let step = |corpus_root: &Path| {
+        Real {
+            root: Path::new("/nonexistent-root"),
+            corpus_root,
+            opts: &opts,
+        }
+        .corpus()
+    };
+    let row = format!(
+        "{}\t5\thttps://raw.githubusercontent.com/o/r/c/f.pdf\n",
+        blob(1)
+    );
+    for (i, part) in ["tools/corpus", "tools/corpus/manifests", rel]
+        .iter()
+        .enumerate()
+    {
+        let root = make(&format!("link{i}"), &row);
+        let at = root.join(part);
+        if at.is_dir() {
+            std::fs::remove_dir_all(&at).unwrap();
+        } else {
+            std::fs::remove_file(&at).unwrap();
+        }
+        symlink(stand_in.join(part), &at).unwrap();
+        match step(&root) {
+            Err(Step::Failed(m)) => assert!(m.contains("symbolic link"), "{part}: {m}"),
+            Err(other) => panic!("{part}: {other:?}"),
+            Ok(c) => panic!("{part}: followed the link to {} rows", c.entries.len()),
+        }
+    }
+    let root = make("hard", &row);
+    std::fs::hard_link(root.join(rel), base.join("second-name")).unwrap();
+    match step(&root) {
+        Err(Step::Failed(m)) => assert!(m.contains("2 hard links"), "{m}"),
+        Err(other) => panic!("{other:?}"),
+        Ok(c) => panic!("read a hard-linked manifest: {} rows", c.entries.len()),
+    }
+    assert_eq!(step(&stand_in).map(|c| c.entries.len()), Ok(0));
+    std::fs::remove_dir_all(&base).unwrap();
+}

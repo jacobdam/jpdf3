@@ -496,6 +496,34 @@ mod tests {
             &rec,
             &none
         ));
+        // #1134: refs that are not object ids (both, only `after`, only `before`), naming this
+        // same record-only range (HEAD~1 is `head`, HEAD is `rec`), so only the object-id check
+        // makes the result false.
+        assert_eq!(
+            run(&dir, &["rev-parse", "HEAD~1", "HEAD"]),
+            format!("{head}\n{rec}")
+        );
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            "HEAD~1",
+            "HEAD",
+            &none
+        ));
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            &head,
+            "HEAD",
+            &none
+        ));
+        assert!(!push_records_only(
+            &mut git,
+            "refs/heads/main",
+            "HEAD~1",
+            &rec,
+            &none
+        ));
         let code = commit(&dir, "src/a.rs=3");
         assert!(!push_records_only(
             &mut git,
@@ -571,14 +599,7 @@ mod tests {
             &resolved,
             &none
         ));
-        // Not object ids, or an unknown one: not a record change.
-        assert!(!push_records_only(
-            &mut git,
-            "refs/heads/main",
-            "HEAD~1",
-            "HEAD",
-            &none
-        ));
+        // An unknown object id: not a record change.
         assert!(!push_records_only(
             &mut git,
             "refs/heads/main",

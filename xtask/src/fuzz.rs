@@ -1,6 +1,6 @@
 //! `cargo xtask fuzz [--short] [--seconds N] [--target NAME]`. Spec: specs/tooling/fuzz.md.
 //!
-//! Writes the jpdf-testgen seeds into `fuzz/corpus/<target>/`, builds the targets, then runs
+//! Writes the jpdf-testgen and Arlington seeds into `fuzz/corpus/<target>/`, builds the targets, then runs
 //! every target from `cargo fuzz list` (or just `--target`) with the judge's memory limit.
 //! Uses the dated nightly [`NIGHTLY`], so a broken nightly release cannot turn PRs red.
 
@@ -12,9 +12,9 @@ pub const SHORT_SECONDS: u32 = 30;
 pub const NIGHTLY_SECONDS: u32 = 300;
 
 /// The judge's address-space budget (CONTRACT §3 runs with `-rss_limit_mb=2048`).
-const RSS_LIMIT_MB: u32 = 2048;
+pub(crate) const RSS_LIMIT_MB: u32 = 2048;
 /// One input taking longer than this is a hang, which counts as a crash.
-const INPUT_TIMEOUT_SECONDS: u32 = 10;
+pub(crate) const INPUT_TIMEOUT_SECONDS: u32 = 10;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Options {
@@ -49,36 +49,57 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     Ok(opts)
 }
 
-/// Seed sets per target. A target missing here starts from an empty corpus.
-pub fn seeds_for(target: &str) -> Vec<(&'static str, Vec<u8>)> {
-    match target {
-        "engine_open" => jpdf_testgen::engine_open_seeds(),
+/// Seed sets per target. A target missing here starts from an empty corpus. `arlington` is
+/// [`arlington_seeds`]'s set, which both template targets also get.
+pub fn seeds_for(target: &str, arlington: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+    let named =
+        |seeds: Vec<(&'static str, Vec<u8>)>| seeds.into_iter().map(|(n, b)| (n.to_owned(), b));
+    let mut seeds: Vec<(String, Vec<u8>)> = match target {
+        "engine_open" => named(jpdf_testgen::engine_open_seeds()).collect(),
         // Both template targets read the chunk format.
-        "engine_objects" => jpdf_testgen::engine_objects_seeds(),
+        "engine_objects" => named(jpdf_testgen::engine_objects_seeds()).collect(),
         // Reads its input both raw and through the template: give it both seed sets.
-        "syntax_resolve" => {
-            let mut seeds = jpdf_testgen::engine_open_seeds();
-            seeds.extend(jpdf_testgen::engine_objects_seeds());
-            seeds
-        }
+        "syntax_resolve" => named(jpdf_testgen::engine_open_seeds())
+            .chain(named(jpdf_testgen::engine_objects_seeds()))
+            .collect(),
         // The deflate_from_fuzz_ops format (raw bytes are read as streams too).
-        "backend_flate" => jpdf_testgen::flate_seeds(),
+        "backend_flate" => named(jpdf_testgen::flate_seeds()).collect(),
         // The crypto_from_fuzz_bytes header, then a payload.
-        "backend_crypto" => jpdf_testgen::crypto_seeds(),
+        "backend_crypto" => named(jpdf_testgen::crypto_seeds()).collect(),
         _ => Vec::new(),
+    };
+    if matches!(target, "engine_objects" | "syntax_resolve") {
+        seeds.extend_from_slice(arlington);
     }
+    seeds
 }
 
-/// Writes seeds as `seed-<name>` files, overwriting earlier seed files and keeping whatever
-/// the fuzzer added to the corpus.
-pub fn write_seeds(fuzz_dir: &Path, target: &str) -> Result<usize, String> {
-    let seeds = seeds_for(target);
+/// The Arlington objects as chunk-format seeds (specs/tooling/arlington.md item 13): the minimal
+/// and full sample of every object at PDF 2.0, links 3 levels deep, from the vendored model of
+/// the checkout at `root` (offline).
+pub fn arlington_seeds(root: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let source = jpdf_arlington::Source::Vendored(root.join(jpdf_arlington::vendor::DATA_DIR));
+    let model = jpdf_arlington::load(&source).map_err(|e| format!("arlington seeds: {e}"))?;
+    let opts = jpdf_arlington::samples::Options {
+        version: jpdf_arlington::model::Version { major: 2, minor: 0 },
+        max_depth: 3,
+    };
+    Ok(jpdf_arlington::pdf::seeds(&model, &opts))
+}
+
+/// Writes `seeds` for `target` as `seed-<name>` files, overwriting earlier seed files and
+/// keeping whatever the fuzzer added to the corpus.
+pub fn write_seeds(
+    fuzz_dir: &Path,
+    target: &str,
+    seeds: &[(String, Vec<u8>)],
+) -> Result<usize, String> {
     if seeds.is_empty() {
         return Ok(0);
     }
     let dir = fuzz_dir.join("corpus").join(target);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    for (name, bytes) in &seeds {
+    for (name, bytes) in seeds {
         let path = dir.join(format!("seed-{name}"));
         std::fs::write(&path, bytes)
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -90,7 +111,7 @@ pub fn write_seeds(fuzz_dir: &Path, target: &str) -> Result<usize, String> {
 /// Bump it in an audit, like `rust-toolchain.toml`.
 pub const NIGHTLY: &str = "nightly-2026-11-20";
 
-fn plus_nightly() -> String {
+pub(crate) fn plus_nightly() -> String {
     format!("+{NIGHTLY}")
 }
 
@@ -296,9 +317,10 @@ pub fn run_report(root: &Path, opts: &Options) -> Result<Report, String> {
     }
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let jobs = jobs(cores, targets.len());
+    let arlington = arlington_seeds(root)?;
     let mut runs = Vec::new();
     for t in &targets {
-        let n = write_seeds(&fuzz_dir, t)?;
+        let n = write_seeds(&fuzz_dir, t, &seeds_for(t, &arlington))?;
         eprintln!(
             "xtask: fuzz: {t}: {n} seed(s), {} s ({jobs} at a time)",
             opts.seconds
@@ -781,12 +803,92 @@ mod tests {
             ]
         );
         for n in names {
-            assert!(!seeds_for(n).is_empty(), "{n} has no seeds");
+            assert!(!seeds_for(n, &[]).is_empty(), "{n} has no seeds");
         }
-        // Each target gets its own format's seeds (a mix-up still passes the check above).
-        assert_eq!(seeds_for("backend_flate"), jpdf_testgen::flate_seeds());
-        assert_eq!(seeds_for("backend_crypto"), jpdf_testgen::crypto_seeds());
-        assert_eq!(seeds_for("engine_open"), jpdf_testgen::engine_open_seeds());
+        // Each target gets its own format's seeds (a mix-up still passes the check above), and
+        // only the two template targets get the Arlington set.
+        let named = |seeds: Vec<(&str, Vec<u8>)>| -> Vec<(String, Vec<u8>)> {
+            seeds.into_iter().map(|(n, b)| (n.to_owned(), b)).collect()
+        };
+        let a = vec![("arlington-X-full.bin".to_owned(), b"<<>>".to_vec())];
+        let objects = named(jpdf_testgen::engine_objects_seeds());
+        let open = named(jpdf_testgen::engine_open_seeds());
+        assert_eq!(
+            seeds_for("backend_flate", &a),
+            named(jpdf_testgen::flate_seeds())
+        );
+        assert_eq!(
+            seeds_for("backend_crypto", &a),
+            named(jpdf_testgen::crypto_seeds())
+        );
+        assert_eq!(seeds_for("engine_open", &a), open);
+        assert_eq!(seeds_for("engine_objects", &a), [&objects[..], &a].concat());
+        assert_eq!(
+            seeds_for("syntax_resolve", &a),
+            [&open[..], &objects[..], &a].concat()
+        );
+        assert_eq!(seeds_for("no_such_target", &a), []);
+    }
+
+    /// The Arlington set is the library's seeds of the vendored model at 2.0, depth 3.
+    #[test]
+    fn arlington_seeds_come_from_the_vendored_model() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let seeds = arlington_seeds(&root).unwrap();
+        let model = jpdf_arlington::load(&jpdf_arlington::Source::Vendored(
+            root.join(jpdf_arlington::vendor::DATA_DIR),
+        ))
+        .unwrap();
+        let opts = jpdf_arlington::samples::Options {
+            version: jpdf_arlington::model::Version { major: 2, minor: 0 },
+            max_depth: 3,
+        };
+        assert_eq!(seeds, jpdf_arlington::pdf::seeds(&model, &opts));
+        assert!(seeds.iter().any(|(n, _)| n == "arlington-Catalog-full.bin"));
+        let missing = std::env::temp_dir().join(format!("xtask-no-repo-{}", std::process::id()));
+        let e = arlington_seeds(&missing).unwrap_err();
+        assert!(e.starts_with("arlington seeds: "), "{e}");
+    }
+
+    /// Every target installs `CappedAlloc` at `FUZZ_CAP` as its global allocator and, in its
+    /// one `fuzz_target!`'s `init`, as `jpdf-mem`'s gauge (ADR 0017 §1, §4; specs/tooling/fuzz.md
+    /// item 2). The text is the check: the targets build only on nightly, outside the workspace.
+    #[test]
+    fn every_target_installs_the_capped_allocator() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let manifest = std::fs::read_to_string(root.join("fuzz/Cargo.toml")).unwrap();
+        let paths: Vec<&str> = manifest
+            .lines()
+            .filter_map(|l| l.strip_prefix("path = \""))
+            .filter_map(|l| l.strip_suffix('"'))
+            .filter(|p| p.starts_with("fuzz_targets/"))
+            .collect();
+        assert_eq!(paths.len(), 5, "{paths:?}");
+        let alloc = [
+            "#[global_allocator]",
+            "static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);",
+        ];
+        for p in paths {
+            let text = std::fs::read_to_string(root.join("fuzz").join(p)).unwrap();
+            let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+            assert_eq!(
+                lines.windows(2).filter(|w| *w == alloc).count(),
+                1,
+                "{p}: the allocator at FUZZ_CAP"
+            );
+            assert_eq!(text.matches("#[global_allocator]").count(), 1, "{p}");
+            let targets: Vec<&&str> = lines
+                .iter()
+                .filter(|l| l.starts_with("fuzz_target!("))
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    &"fuzz_target!(init: jpdf_mem::install(&ALLOC).expect(\"the only install\"), |data: &[u8]| {"
+                ],
+                "{p}: the gauge in init"
+            );
+        }
     }
 
     #[test]
@@ -795,10 +897,12 @@ mod tests {
         let corpus = dir.join("corpus/engine_open");
         std::fs::create_dir_all(&corpus).ok();
         std::fs::write(corpus.join("found-by-fuzzer"), b"x").ok();
-        assert_eq!(write_seeds(&dir, "engine_open"), Ok(6));
+        let seeds = seeds_for("engine_open", &[]);
+        assert_eq!(write_seeds(&dir, "engine_open", &seeds), Ok(6));
         assert!(corpus.join("seed-one-page.pdf").is_file());
         assert!(corpus.join("found-by-fuzzer").is_file());
-        assert_eq!(write_seeds(&dir, "no_such_target"), Ok(0));
+        assert_eq!(write_seeds(&dir, "no_such_target", &[]), Ok(0));
+        assert!(!dir.join("corpus/no_such_target").exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

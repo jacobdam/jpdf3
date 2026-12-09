@@ -55,8 +55,8 @@ fn the_process_gauge_bounds_the_public_api() {
     }
     // FlateDecode: the miniz adapter's buffer is charged to the same meter. At a per-stream cap
     // of 2 its buffer is exactly 2 bytes, so a soft cap of 2 decodes `AB`; at 1 the adapter's
-    // refusal is the memory limit, with nothing charged to the budget (the length is charged
-    // only after the backend returns).
+    // refusal is the memory limit, and the failed stage is charged its bound (#1009): the cap, 2,
+    // below the input's length times 1032.
     GAUGE.0.store(usize::MAX, SeqCst);
     let zlib = MinizFlate
         .deflate(
@@ -77,7 +77,7 @@ fn the_process_gauge_bounds_the_public_api() {
     };
     for (room, want, left) in [
         (2, Ok(b"AB".to_vec()), 998),
-        (1, Err(FilterError::LimitExceeded("memory")), 1000),
+        (1, Err(FilterError::LimitExceeded("memory")), 998),
     ] {
         GAUGE.0.store(room, SeqCst);
         let mut budget = DecodeBudget::new(&l);

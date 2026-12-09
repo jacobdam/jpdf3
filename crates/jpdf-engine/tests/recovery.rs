@@ -79,24 +79,104 @@ fn file(shape: Shape<'_>) -> Vec<u8> {
 /// `base` with an update that writes object 4 again (the same page), with `trailer` and
 /// `/Prev` to `base`'s section (ISO 32000-2 §7.5.6).
 fn update(base: Vec<u8>, trailer: &str) -> Option<Vec<u8>> {
+    update_objects(base, 4, &[PAGE], trailer)
+}
+
+/// `base` with an update that writes `bodies` as objects `first`, `first + 1`, ..., in one
+/// subsection, with `trailer` and `/Prev` to `base`'s section. A `trailer` that holds `PREV`
+/// gets the offset there instead, and no `/Prev` after it.
+fn update_objects(base: Vec<u8>, first: usize, bodies: &[&str], trailer: &str) -> Option<Vec<u8>> {
     let at = base.windows(9).rposition(|w| w == b"startxref")?;
     let prev: usize = String::from_utf8_lossy(base.get(at.saturating_add(9)..)?)
         .split_whitespace()
         .next()?
         .parse()
         .ok()?;
+    let trailer = if trailer.contains("PREV") {
+        trailer.replace("PREV", &prev.to_string())
+    } else {
+        format!("{trailer} /Prev {prev}")
+    };
     let mut out = base;
-    let obj = out.len();
-    out.extend(format!("4 0 obj\n{PAGE}\nendobj\n").as_bytes());
+    let mut records = String::new();
+    for (num, body) in (first..).zip(bodies) {
+        records.push_str(&record(out.len()));
+        out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
     let xref_at = out.len();
+    let n = bodies.len();
     out.extend(
         format!(
-            "xref\n4 1\n{}trailer\n<< {trailer} /Prev {prev} >>\nstartxref\n{xref_at}\n%%EOF\n",
-            record(obj)
+            "xref\n{first} {n}\n{records}trailer\n<< {trailer} >>\nstartxref\n{xref_at}\n%%EOF\n"
         )
         .as_bytes(),
     );
     Some(out)
+}
+
+/// A file read through a cross-reference stream (ISO 32000-2 §7.5.8): the catalog and the root
+/// as objects 1 and 2, both pages (3 and 4) in the object stream 5 (§7.5.7), and the
+/// cross-reference stream 6, whose dictionary is `/Type /XRef /Size 7 /W [1 4 2] /Root 1 0 R
+/// /Length 49` then `xref`. `objstm` follows the object stream's own `/Type /ObjStm /N 2
+/// /First f /Length l`. With `hybrid`, a table section with only object 0 follows, whose
+/// trailer is `hybrid` with `XREFSTM` replaced by the stream's offset, and `startxref` names
+/// the table (§7.5.8.4).
+fn stream_file(objstm: &str, xref: &str, hybrid: Option<&str>) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let catalog = out.len();
+    out.extend(format!("1 0 obj\n{CATALOG}\nendobj\n").as_bytes());
+    let pages = out.len();
+    out.extend(format!("2 0 obj\n{PAGES}\nendobj\n").as_bytes());
+    let head = objstm_head();
+    let content = format!("{head}{PAGE} {PAGE}");
+    let objstm_at = out.len();
+    out.extend(
+        format!(
+            "5 0 obj\n<< /Type /ObjStm /N 2 /First {} /Length {} {objstm} >>\nstream\n\
+             {content}\nendstream\nendobj\n",
+            head.len(),
+            content.len()
+        )
+        .as_bytes(),
+    );
+    let at = out.len();
+    let one = |kind: u8, field: usize, gen_or_index: u16| {
+        let mut r = vec![kind];
+        r.extend(u32::try_from(field).unwrap_or(u32::MAX).to_be_bytes());
+        r.extend(gen_or_index.to_be_bytes());
+        r
+    };
+    let records = [
+        one(0, 0, 65535),
+        one(1, catalog, 0),
+        one(1, pages, 0),
+        one(2, 5, 0),
+        one(2, 5, 1),
+        one(1, objstm_at, 0),
+        one(1, at, 0),
+    ]
+    .concat();
+    out.extend(
+        format!(
+            "6 0 obj\n<< /Type /XRef /Size 7 /W [1 4 2] /Root 1 0 R /Length {} {xref} >>\n\
+             stream\n",
+            records.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(records);
+    out.extend(b"\nendstream\nendobj\n");
+    let start = match hybrid {
+        None => at,
+        Some(t) => {
+            let table = out.len();
+            let t = t.replace("XREFSTM", &at.to_string());
+            out.extend(format!("xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< {t} >>\n").as_bytes());
+            table
+        }
+    };
+    out.extend(format!("startxref\n{start}\n%%EOF\n").as_bytes());
+    out
 }
 
 fn with(objects: Vec<&str>) -> Shape<'_> {
@@ -125,6 +205,22 @@ fn last_entry_bare_lf(data: Vec<u8>) -> Option<Vec<u8>> {
         ]
         .concat(),
     )
+}
+
+/// The object stream's `/First` and `/Length` again, after [`stream_file`]'s own (the same
+/// values).
+static OBJSTM_FIRST: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("/First {}", objstm_head().len()));
+static OBJSTM_LENGTH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "/Length {}",
+        format!("{}{PAGE} {PAGE}", objstm_head()).len()
+    )
+});
+
+/// The pairs [`stream_file`]'s object stream starts with.
+fn objstm_head() -> String {
+    format!("3 0 4 {} ", PAGE.len().saturating_add(1))
 }
 
 /// A fixture: its name (as in specs/core/recovery.md), the file, the kinds it sets.
@@ -266,7 +362,9 @@ fn cases() -> Option<Vec<Case>> {
             }),
             vec![OffsetBeforeToken],
         ),
-        // in-use offsets past the end (#78)
+        // In-use offsets past the end: no tolerance since #999. An entry nothing resolves
+        // changes nothing (ADR 0021 row 4); one the open resolves starts the rebuild
+        // (crates/jpdf-engine/tests/rebuild.rs).
         (
             "past-end-unused",
             file(Shape {
@@ -274,7 +372,7 @@ fn cases() -> Option<Vec<Case>> {
                 moved: vec![(4, PAST_END)],
                 ..Shape::default()
             }),
-            vec![OffsetPastEnd],
+            vec![],
         ),
         (
             "past-end-replaced",
@@ -293,16 +391,8 @@ fn cases() -> Option<Vec<Case>> {
             update(file(Shape::default()), "/Size 5 /Root 1 0 R")?,
             vec![],
         ),
-        (
-            "update-no-root",
-            update(file(Shape::default()), "/Size 5")?,
-            vec![TrailerEntryFallback],
-        ),
-        (
-            "update-root-integer",
-            update(file(Shape::default()), "/Size 5 /Root 7")?,
-            vec![TrailerEntryFallback],
-        ),
+        // `update-no-root` and `update-root-integer` are refused since ADR 0039 point 3
+        // (`root_comes_from_the_newest_trailer_only`).
         (
             "update-no-size",
             update(file(Shape::default()), "/Root 1 0 R")?,
@@ -314,14 +404,14 @@ fn cases() -> Option<Vec<Case>> {
         // usable entry and `duplicate-root-unusable-first`, `/Root 7 /Root 1 0 R`, set this
         // kind.)
         (
-            "duplicate-root-usable-last",
-            file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
-            vec![],
+            "duplicate-root-usable-first",
+            file(trailer("/Size 5 /Root 1 0 R /Root 7")),
+            vec![RepeatedKey],
         ),
         (
-            "update-duplicate-root-unusable-last",
-            update(file(Shape::default()), "/Size 5 /Root 1 0 R /Root 7")?,
-            vec![TrailerEntryFallback],
+            "duplicate-root-unusable-first",
+            file(trailer("/Size 5 /Root 7 /Root 1 0 R")),
+            vec![TrailerEntryFallback, RepeatedKey],
         ),
         ("no-size", file(trailer("/Root 1 0 R")), vec![SizeMissing]),
         (
@@ -534,12 +624,242 @@ fn cases() -> Option<Vec<Case>> {
             file(page_count("<< /Type /Pages /Kids [3 0 R 4 0 R] >>")),
             vec![PageCountMismatch],
         ),
+        // ADR 0039's neighbors of `count-wrong`, each kept by its Decision point 3.
+        (
+            "count-zero",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 0 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-negative",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count -1 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-wrong-low",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-wrong-3",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
         (
             "count-real",
             file(page_count(
                 "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2.0 >>",
             )),
             vec![PageCountMismatch],
+        ),
+        // a repeated key the open reads (#1120): each reading site, then near misses
+        (
+            "repeat-trailer-size",
+            file(trailer("/Size 5 /Size 5 /Root 1 0 R")),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-update-root",
+            update(file(Shape::default()), "/Size 5 /Root 1 0 R /Root 1 0 R")?,
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-update-prev",
+            update(
+                file(Shape::default()),
+                "/Size 5 /Root 1 0 R /Prev PREV /Prev PREV",
+            )?,
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-older-root-size-unread",
+            update(
+                file(trailer("/Size 5 /Size 5 /Root 1 0 R /Root 1 0 R")),
+                "/Size 5 /Root 1 0 R",
+            )?,
+            vec![],
+        ),
+        (
+            "repeat-older-size-read",
+            update(file(trailer("/Size 5 /Size 5 /Root 1 0 R")), "/Root 1 0 R")?,
+            vec![TrailerEntryFallback, RepeatedKey],
+        ),
+        (
+            "repeat-older-encrypt",
+            update(
+                file(trailer("/Size 5 /Root 1 0 R /Encrypt 9 0 R /Encrypt 9 0 R")),
+                "/Size 5 /Root 1 0 R",
+            )?,
+            vec![EncryptAbsentOverOlder, RepeatedKey],
+        ),
+        (
+            "repeat-unread-keys",
+            file(Shape {
+                objects: vec![
+                    "<< /Type /Catalog /Pages 2 0 R /Lang (a) /Lang (b) >>",
+                    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /X 1 /X 1 >>",
+                    PAGE,
+                    "<< /Type /Page /Parent 2 0 R /Parent 2 0 R /MediaBox [0 0 1 1] >>",
+                ],
+                trailer: Some("/Size 5 /Root 1 0 R /Info 1 0 R /Info 1 0 R"),
+                ..Shape::default()
+            }),
+            vec![],
+        ),
+        ("stream-intact", stream_file("", "", None), vec![]),
+        (
+            "repeat-xref-type",
+            stream_file("", "/Type /XRef", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-size",
+            stream_file("", "/Size 7", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-w",
+            stream_file("", "/W [1 4 2]", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-index",
+            stream_file("", "/Index [0 7] /Index [0 7]", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-index-once",
+            stream_file("", "/Index [0 7]", None),
+            vec![],
+        ),
+        (
+            "repeat-xref-filter",
+            stream_file("", "/Filter [] /Filter []", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-length",
+            stream_file("", "/Length 49", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-xref-unread",
+            stream_file("", "/X 1 /X 1", None),
+            vec![],
+        ),
+        (
+            "repeat-objstm-type",
+            stream_file("/Type /ObjStm", "", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-objstm-n",
+            stream_file("/N 2", "", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-objstm-first",
+            stream_file(&OBJSTM_FIRST, "", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-objstm-filter",
+            stream_file("/Filter [] /Filter []", "", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-objstm-length",
+            stream_file(&OBJSTM_LENGTH, "", None),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-objstm-unread",
+            stream_file("/X 1 /X 1", "", None),
+            vec![],
+        ),
+        (
+            "hybrid-intact",
+            stream_file("", "", Some("/Size 7 /Root 1 0 R /XRefStm XREFSTM")),
+            vec![],
+        ),
+        (
+            "repeat-xrefstm",
+            stream_file(
+                "",
+                "",
+                Some("/Size 7 /Root 1 0 R /XRefStm XREFSTM /XRefStm XREFSTM"),
+            ),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-catalog-pages",
+            file(catalog("<< /Type /Catalog /Pages 2 0 R /Pages 2 0 R >>")),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-catalog-type",
+            file(catalog("<< /Type /Catalog /Type /Catalog /Pages 2 0 R >>")),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-root-type",
+            file(root(
+                "<< /Type /Pages /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            )),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-root-kids",
+            file(root(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Kids [3 0 R 4 0 R] /Count 2 >>",
+            )),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-root-count",
+            file(root(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Count 2 >>",
+            )),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-kid-type",
+            file(with(vec![
+                CATALOG,
+                PAGES,
+                PAGE,
+                "<< /Type /Page /Type /Page >>",
+            ])),
+            vec![RepeatedKey],
+        ),
+        (
+            "repeat-kid-kids",
+            file(with(vec![
+                CATALOG,
+                PAGES,
+                PAGE,
+                "<< /Parent 2 0 R /Kids null /Kids null >>",
+            ])),
+            vec![UntypedPage, RepeatedKey],
+        ),
+        // A typed kid's `/Kids` decides nothing, so it is not read.
+        (
+            "repeat-kid-kids-typed",
+            file(with(vec![
+                CATALOG,
+                PAGES,
+                PAGE,
+                "<< /Type /Page /Kids null /Kids null >>",
+            ])),
+            vec![],
         ),
         // two kinds in one file
         (
@@ -568,6 +888,64 @@ fn each_tolerance_sets_exactly_its_kind() {
         assert_eq!(doc.recovery().rebuild(), None, "{name}");
         assert_eq!(doc.recovery().is_intact(), kinds.is_empty(), "{name}");
     }
+}
+
+/// ADR 0039 point 3: `/Root` comes from the newest trailer only. An update trailer whose `/Root`
+/// is absent (`update-no-root`), not a reference (`update-root-integer`, `/Root null`) or a
+/// direct catalog dictionary (naming the older page tree, or a page tree of 3 pages the update
+/// adds) is refused with the error of a chain with no `/Root`, where before ADR 0039 the first
+/// three opened as 2 pages with `TrailerEntryFallback`. The near miss `update-with-root` (an
+/// update with its own `/Root`) opens, as in `cases()`.
+#[test]
+fn root_comes_from_the_newest_trailer_only() {
+    let refused = |name: &str, data: Option<Vec<u8>>| {
+        let err = Document::open(&data.expect("fixture"), &Limits::default()).map(|_| ());
+        assert_eq!(
+            err,
+            Err(jpdf_engine::EngineError::Malformed {
+                what: "trailer /Root is not a reference",
+                offset: None,
+            }),
+            "{name}"
+        );
+    };
+    refused("update-no-root", update(file(Shape::default()), "/Size 5"));
+    refused(
+        "update-root-integer",
+        update(file(Shape::default()), "/Size 5 /Root 7"),
+    );
+    refused(
+        "update-root-null",
+        update(file(Shape::default()), "/Size 5 /Root null"),
+    );
+    refused(
+        "update-root-dict",
+        update(
+            file(Shape::default()),
+            "/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>",
+        ),
+    );
+    let three = "<< /Type /Pages /Kids [6 0 R 7 0 R 8 0 R] /Count 3 >>";
+    let page = "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 300 300] >>";
+    refused(
+        "update-root-dict-new-tree",
+        update_objects(
+            file(Shape::default()),
+            5,
+            &[three, page, page, page],
+            "/Size 9 /Root << /Type /Catalog /Pages 5 0 R >>",
+        ),
+    );
+    // Near miss: the same update with a catalog object of its own as /Root opens its 3 pages.
+    let data = update_objects(
+        file(Shape::default()),
+        5,
+        &[three, page, page, page, "<< /Type /Catalog /Pages 5 0 R >>"],
+        "/Size 10 /Root 9 0 R",
+    );
+    let doc = Document::open(&data.expect("fixture"), &Limits::default()).expect("opens");
+    assert_eq!(doc.page_count(), 3);
+    assert!(doc.recovery().is_intact());
 }
 
 /// `data` with object 5's header naming object 6, so its entry doesn't hold it.

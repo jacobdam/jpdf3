@@ -4,6 +4,7 @@
 //! (`Parser`, `XrefDocument`) as the code under test.
 
 use crate::lexer::{LexBudget, Parser, Token};
+use crate::xref::chain_only;
 use crate::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
 
 /// The expected error, built here rather than through the crate's own `malformed` helper, so
@@ -14,7 +15,9 @@ fn err(what: &'static str, offset: usize) -> SyntaxError {
 
 fn parse_with(src: &[u8], limits: &Limits) -> Result<Object, SyntaxError> {
     let budget = LexBudget::new(src.len(), limits);
-    Parser::new(src, 0, limits, &budget).parse_object()
+    Parser::new(src, 0, limits, &budget)
+        .parse_object()
+        .map_err(SyntaxError::from)
 }
 
 fn parse(src: &[u8]) -> Result<Object, SyntaxError> {
@@ -68,7 +71,11 @@ fn objects_per_document_limit_is_exact() {
         ..Limits::default()
     };
     let budget = LexBudget::new(16, &limits);
-    let next = |src: &[u8]| Parser::new(src, 0, &limits, &budget).parse_object();
+    let next = |src: &[u8]| {
+        Parser::new(src, 0, &limits, &budget)
+            .parse_object()
+            .map_err(SyntaxError::from)
+    };
     assert!(next(b"[1 2]").is_ok());
     assert_eq!(next(b"[3]"), Ok(Object::Array(vec![Object::Integer(3)])));
     assert_eq!(
@@ -111,10 +118,13 @@ fn lex_budget_is_checked_after_each_token() {
         };
         let budget = LexBudget::new(src.len(), &limits);
         let mut p = Parser::new(src, 0, &limits, &budget);
-        let first = p.parse_object();
-        let end = first
-            .is_ok()
-            .then(|| p.lexer.next_token().map(|t| t.is_none()));
+        let first = p.parse_object().map_err(SyntaxError::from);
+        let end = first.is_ok().then(|| {
+            p.lexer
+                .next_token()
+                .map_err(SyntaxError::from)
+                .map(|t| t.is_none())
+        });
         (first, end)
     };
     assert_eq!(lex(4), (Ok(Object::String(b"xx".to_vec())), Some(Ok(true))));
@@ -131,7 +141,9 @@ fn lex_budget_is_checked_after_each_token() {
 fn lexed(src: &[u8]) -> (Result<Object, SyntaxError>, usize) {
     let limits = Limits::default();
     let budget = LexBudget::new(src.len(), &limits);
-    let r = Parser::new(src, 0, &limits, &budget).parse_object();
+    let r = Parser::new(src, 0, &limits, &budget)
+        .parse_object()
+        .map_err(SyntaxError::from);
     (r, budget.used())
 }
 
@@ -189,7 +201,10 @@ fn opening_delimiter_tokens_are_checked() {
                 ..Limits::default()
             };
             let budget = LexBudget::new(src.len(), &limits);
-            Parser::new(src, 0, &limits, &budget).lexer.next_token()
+            Parser::new(src, 0, &limits, &budget)
+                .lexer
+                .next_token()
+                .map_err(SyntaxError::from)
         };
         assert_eq!(at(n), Ok(Some(want)), "{src:?}: at the budget");
         assert_eq!(
@@ -243,7 +258,9 @@ fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
                 lex_budget_slack: slack,
                 ..Limits::default()
             };
-            XrefDocument::parse(data, &limits).map(|_| ())
+            // The chain read's own check: since #1032 a `Malformed` answer starts the rebuild,
+            // which charges more.
+            chain_only(data, &limits, false).0
         };
         assert_eq!(at(2), Err(malformed), "{data:?}");
         assert_eq!(
@@ -746,7 +763,9 @@ fn lexed_at(src: &[u8], max: usize) -> (Result<Object, SyntaxError>, usize) {
         ..Limits::default()
     };
     let budget = LexBudget::new(src.len(), &limits);
-    let r = Parser::new(src, 0, &limits, &budget).parse_object();
+    let r = Parser::new(src, 0, &limits, &budget)
+        .parse_object()
+        .map_err(SyntaxError::from);
     (r, budget.used())
 }
 

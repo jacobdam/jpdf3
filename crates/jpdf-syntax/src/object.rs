@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::{Tolerance, Tolerances};
+
 /// An indirect reference `num gen R`. ISO 32000-2 §7.3.10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjRef {
@@ -30,13 +32,52 @@ impl Dict {
     /// A value that is a reference is returned as it is: a reference to a null object is
     /// still an entry here, and a caller that resolves it decides what null means there.
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(k, _)| k.as_slice() == key)
-            .map(|(_, v)| v)
-            .filter(|v| !matches!(v, Object::Null))
+        self.lookup(key).value
     }
+
+    /// [`Dict::get`]'s answer, and whether `key` has more than one entry, whatever their values
+    /// (specs/core/recovery.md, [`Tolerance::RepeatedKey`]). Stored keys are compared with
+    /// `key` only (P22, ADR 0033); the scan stops at the second entry.
+    pub(crate) fn lookup(&self, key: &[u8]) -> Lookup<'_> {
+        let mut values = self
+            .0
+            .iter()
+            .filter(|(k, _)| k.as_slice() == key)
+            .map(|(_, v)| v);
+        let Some(first) = values.next() else {
+            return Lookup {
+                value: None,
+                repeated: false,
+            };
+        };
+        let repeated = values.next().is_some();
+        let value = if matches!(first, Object::Null) && !repeated {
+            None
+        } else {
+            Some(first)
+        };
+        Lookup { value, repeated }
+    }
+
+    /// [`Dict::get`], adding [`Tolerance::RepeatedKey`] to `seen` when `key` has more than one
+    /// entry: the read of a caller that reports.
+    pub fn get_noting(&self, key: &[u8], seen: &mut Tolerances) -> Option<&Object> {
+        let found = self.lookup(key);
+        if found.repeated {
+            *seen = seen.with(Tolerance::RepeatedKey);
+        }
+        found.value
+    }
+}
+
+/// What [`Dict::lookup`] answers. Crate-private: another crate reports a repeat through
+/// [`Dict::get_noting`], which only adds the kind to a report; P22 forbids branching on it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Lookup<'a> {
+    /// The value [`Dict::get`] answers.
+    pub(crate) value: Option<&'a Object>,
+    /// Whether the key has more than one entry.
+    pub(crate) repeated: bool,
 }
 
 /// A stream object (ISO 32000-2 §7.3.8): its dictionary and where its raw data lies in the file.

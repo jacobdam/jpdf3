@@ -1,6 +1,6 @@
 //! `Document::open` on generated files. Spec: specs/cli/jpdf-cli.md.
 
-use jpdf_engine::{Document, EngineError, Limits};
+use jpdf_engine::{Document, EngineError, Limits, RebuildCause};
 use jpdf_testgen::{Revision, minimal_pdf, page_tree, write_revision};
 
 /// Writes `objects` (numbered from `first_num`) followed by a classic xref table and trailer,
@@ -28,6 +28,11 @@ fn build<T: AsRef<[u8]>>(
 
 fn open(bytes: &[u8]) -> Result<usize, EngineError> {
     Document::open(bytes, &Limits::default()).map(|d| d.page_count())
+}
+
+/// The page count and the rebuild's cause (ADR 0021 point 2; specs/core/rebuild.md).
+fn open_cause(bytes: &[u8]) -> Result<(usize, Option<RebuildCause>), EngineError> {
+    Document::open(bytes, &Limits::default()).map(|d| (d.page_count(), d.recovery().rebuild()))
 }
 
 #[test]
@@ -66,19 +71,15 @@ fn follows_prev_into_older_sections() {
     assert_eq!(open(&file), Ok(2));
 }
 
+/// A `/Prev` loop was `Malformed` until #1032; it now starts the rebuild, which finds the
+/// catalog the trailer names (ADR 0021 point 2).
 #[test]
-fn prev_loop_is_malformed() {
+fn prev_loop_starts_the_rebuild() {
     // The xref offset does not depend on the trailer, so build once to learn it, then point
     // /Prev back at the same section.
     let (_, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let (looped, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), &format!("/Prev {xref_at}"));
-    assert_eq!(
-        open(&looped),
-        Err(EngineError::Malformed {
-            what: "/Prev loop in cross-reference chain",
-            offset: Some(xref_at),
-        })
-    );
+    assert_eq!(open_cause(&looped), Ok((1, Some(RebuildCause::PrevLoop))));
 }
 
 #[test]
@@ -102,40 +103,30 @@ fn unsupported_structures_are_reported_as_unsupported() {
     );
 }
 
-/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). A duplicate
-/// key is read by its last entry, null or not (P22, #976; before it, the first entry won, so
-/// the all-null duplicates and `/Encrypt 9 0 R /Encrypt null` were refused).
+/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
+/// duplicate key the first entry wins as before #558, null or not (#739), so a null
+/// `/Encrypt` before a reference is still refused. A `/Prev` that is not an integer was
+/// `Malformed` until #1032; it is a section that fails to parse, so it now starts the rebuild,
+/// whose view has the same one page (ADR 0021 point 2).
 #[test]
 fn null_trailer_values_are_no_entry() {
     let enc = Err(EngineError::Unsupported("encrypted documents"));
-    let not_int = Err(EngineError::Malformed {
-        what: "/Prev is not an integer",
-        offset: None,
-    });
+    let not_int = Ok((1, Some(RebuildCause::BadSection)));
     for (extra, expected) in [
-        ("/Encrypt null", Ok(1)),
-        ("/Prev null", Ok(1)),
-        ("/Encrypt null /Prev null", Ok(1)),
-        // A duplicate whose last entry is null is no entry, all-null ones included (R4.1).
-        ("/Encrypt null /Encrypt null", Ok(1)),
-        ("/Prev null /Prev null", Ok(1)),
-        ("/Encrypt 9 0 R /Encrypt null", Ok(1)),
-        ("/Prev (x) /Prev null", Ok(1)),
-        // Near misses: a non-null value is still an entry, last or alone.
+        ("/Encrypt null", Ok((1, None))),
+        ("/Prev null", Ok((1, None))),
+        ("/Encrypt null /Prev null", Ok((1, None))),
+        // Near misses: a non-null value is still an entry, and a duplicate reads as before
+        // #558, all-null ones included (R4.1).
+        ("/Encrypt null /Encrypt null", enc.clone()),
+        ("/Prev null /Prev null", not_int.clone()),
         ("/Encrypt << >>", enc.clone()),
         ("/Encrypt null /Encrypt 9 0 R", enc),
         ("/Prev (x)", not_int.clone()),
         ("/Prev null /Prev (x)", not_int),
     ] {
-        let (file, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), extra);
-        let expected = expected.map_err(|e| match e {
-            EngineError::Malformed { what, .. } => EngineError::Malformed {
-                what,
-                offset: Some(xref_at),
-            },
-            other => other,
-        });
-        assert_eq!(open(&file), expected, "{extra}");
+        let (file, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), extra);
+        assert_eq!(open_cause(&file), expected, "{extra}");
     }
 }
 
@@ -246,18 +237,27 @@ fn null_values_in_update_trailers() {
         out
     };
     let update = |trailer: &str| update_of(&base, trailer);
-    // The older section is read: its /Root makes the update's /Pages count 2 pages.
-    assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
+    // The older section is read: the catalog (object 1) is only there, and it makes the
+    // update's /Pages count 2 pages. The update names /Root itself: since ADR 0039 point 3 an
+    // older trailer's /Root is not read.
     assert_eq!(
-        open(&update(&format!("/Prev null /Prev {first_xref}"))),
+        open(&update(&format!("/Root 1 0 R /Prev {first_xref}"))),
         Ok(2)
     );
+    // A null `/Prev` before an integer reads as before #558 (not an integer): a bad section,
+    // which since #1032 starts the rebuild. The scan's view is the whole file: the last
+    // `2 0 obj` (2 kids) under the catalog of the base revision.
     assert_eq!(
-        open(&update(&format!("/Prev {first_xref} /Prev null"))),
-        Err(EngineError::Malformed {
-            what: "trailer /Root is not a reference",
-            offset: None,
-        })
+        open_cause(&update(&format!(
+            "/Root 1 0 R /Prev null /Prev {first_xref}"
+        ))),
+        Ok((2, Some(RebuildCause::BadSection)))
+    );
+    assert_eq!(
+        open(&update(&format!(
+            "/Root 1 0 R /Prev {first_xref} /Prev null"
+        ))),
+        Ok(2)
     );
     // Near miss: /Prev null alone ends the chain, so the update has no /Root.
     assert_eq!(
@@ -305,7 +305,9 @@ fn null_values_in_update_trailers() {
         enc
     );
     assert_eq!(
-        open(&update(&format!("/Encrypt 9 0 R /Prev {first_xref}"))),
+        open(&update(&format!(
+            "/Root 1 0 R /Encrypt 9 0 R /Prev {first_xref}"
+        ))),
         enc
     );
 }
@@ -367,7 +369,11 @@ fn deep_nesting_and_huge_numbers_in_objects() {
 
 /// Each page object hides the next one inside a literal string, so resolving every kid would
 /// rescan the rest of the file (quadratic). The second kid starts inside the first one's span,
-/// so it is rejected as overlapping before any rescan.
+/// so it is rejected as overlapping before any rescan. Since #999 that entry is a missed entry
+/// (specs/core/rebuild.md item 1): the scan rebuilds the view once, where the hidden kids are
+/// no definitions, so the second kid is null. At this size the whole open (the chain read, the
+/// walk, the scan and the second walk) answers at 3 bytes lexed per byte of the file; 2 is the
+/// limit.
 #[test]
 fn objects_nested_in_strings_are_rejected_as_overlapping() {
     let pages = 2000;
@@ -403,13 +409,8 @@ fn objects_nested_in_strings_are_rejected_as_overlapping() {
         )
         .as_bytes(),
     );
-    assert_eq!(
-        open(&file),
-        Err(EngineError::Malformed {
-            what: "indirect objects overlap",
-            offset: Some(offsets[3]),
-        })
-    );
+    assert_eq!(open_within(&file, 3), Err(NULL_KID));
+    assert_eq!(open_within(&file, 2), Err(LEXED));
 }
 
 /// Each trailer's /Prev points to a section hidden inside its own string, so every section
@@ -711,7 +712,10 @@ fn large_valid_files_fit_the_lexing_budget() {
 }
 
 /// Kid headers hidden on one comment line all share the body that follows, so every kid would
-/// re-parse the same expensive dictionary. Overlapping objects are rejected instead.
+/// re-parse the same expensive dictionary. Overlapping objects are rejected instead: since #999
+/// the second kid's entry is a missed entry, the rebuilt view has no definition of it (its
+/// header is in a comment). At this size the whole open answers at 3 bytes lexed per byte of
+/// the file; 2 is the limit.
 #[test]
 fn overlapping_objects_sharing_one_body_are_rejected() {
     let kids = 50;
@@ -748,19 +752,32 @@ fn overlapping_objects_sharing_one_body_are_rejected() {
         )
         .as_bytes(),
     );
-    assert_eq!(
-        open(&file),
-        Err(EngineError::Malformed {
-            what: "indirect objects overlap",
-            offset: Some(offsets[3]),
-        })
-    );
+    assert_eq!(open_within(&file, 3), Err(NULL_KID));
+    assert_eq!(open_within(&file, 2), Err(LEXED));
 }
 
+const NULL_KID: EngineError = EngineError::Malformed {
+    what: "page tree kid is not a dictionary",
+    offset: None,
+};
+
+const LEXED: EngineError = EngineError::LimitExceeded("bytes lexed per document");
+
+/// The open of `file` with a lexing budget of `factor` bytes per byte of it, no slack.
+fn open_within(file: &[u8], factor: usize) -> Result<usize, EngineError> {
+    let limits = Limits {
+        lex_budget_factor: factor,
+        lex_budget_slack: 0,
+        ..Limits::default()
+    };
+    Document::open(file, &limits).map(|d| d.page_count())
+}
+
+/// The only page's entry at an offset past `u32` stays in use (#999): the walk's resolve finds
+/// no object there, which starts the rebuild, and the scan finds the page.
 #[test]
-fn out_of_range_xref_offset_reads_as_null() {
+fn out_of_range_xref_offset_starts_the_rebuild() {
     let mut bad = minimal_pdf(1);
-    // Point object 3 (the only page) at an offset beyond u32: the kid resolves to null.
     let marker = b" 00000 n\r\n";
     let entry_at = bad
         .windows(marker.len())
@@ -768,20 +785,17 @@ fn out_of_range_xref_offset_reads_as_null() {
         .unwrap()
         - 10;
     bad[entry_at..entry_at + 10].copy_from_slice(b"9999999999");
-    // The xref still parses; only the page itself is missing.
-    assert_eq!(
-        open(&bad),
-        Err(EngineError::Malformed {
-            what: "page tree kid is not a dictionary",
-            offset: None,
-        })
-    );
+    assert_eq!(open_cause(&bad), Ok((1, Some(RebuildCause::UsedEntry))));
 }
 
-/// #78: an incremental update whose trailer omits `/Root` (§7.5.6 says it should repeat it; real
-/// writers don't) takes it from the older trailer.
+/// ADR 0039 point 3 (which reverses #78's `/Root` item): an incremental update whose trailer has
+/// no `/Root` reference (absent, `null`, an integer, a direct dictionary) is refused with the
+/// error of a chain with no `/Root` (qpdf and mutool find no `/Root` in all but the direct
+/// dictionary, which they read as the catalog, not the older trailer's); only `/Size` still comes
+/// from the older trailer. Before ADR 0039 this test was
+/// `update_trailer_without_root_uses_the_older_root` and these updates opened as 2 pages.
 #[test]
-fn update_trailer_without_root_uses_the_older_root() {
+fn update_trailer_without_root_is_refused() {
     let (mut file, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let update = |file: &[u8], trailer: &str| {
         let mut out = file.to_vec();
@@ -800,20 +814,30 @@ fn update_trailer_without_root_uses_the_older_root() {
         );
         out
     };
-    assert_eq!(open(&update(&file, "/Size 5")), Ok(2));
-    assert_eq!(open(&update(&file, "")), Ok(2));
-    assert_eq!(open(&update(&file, "/Size 5 /Root 9")), Ok(2));
+    let refused = Err(EngineError::Malformed {
+        what: "trailer /Root is not a reference",
+        offset: None,
+    });
+    for trailer in [
+        "/Size 5",
+        "",
+        "/Size 5 /Root 9",
+        "/Size 5 /Root null",
+        "/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>",
+    ] {
+        assert_eq!(open(&update(&file, trailer)), refused, "{trailer}");
+    }
+    // The update's own /Root opens it; the /Size half of #78 stays: an update without /Size
+    // takes the older trailer's.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
+    assert_eq!(open(&update(&file, "/Root 1 0 R")), Ok(2));
     // Near miss: no trailer in the chain has a usable /Root.
     let (no_root, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let no_root = String::from_utf8_lossy(&no_root).replace("/Root 1 0 R", "/Root 1    ");
     file = no_root.into_bytes();
-    assert_eq!(
-        open(&update(&file, "/Size 5")),
-        Err(EngineError::Malformed {
-            what: "trailer /Root is not a reference",
-            offset: None,
-        })
-    );
+    assert_eq!(open(&update(&file, "/Size 5")), refused);
+    // Its update with its own /Root opens: the older trailer's /Root is not read at all.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
 }
 
 /// #78: a page tree kid without a `/Type` name is a page unless it has `/Kids`; a wrong name is
@@ -861,10 +885,12 @@ fn kid_without_type_is_inferred_from_its_shape() {
     }
 }
 
-/// #78: the only page's xref offset in `u32` but at or past the end of the file reads as free,
-/// so the kid is null; one byte before the end it is in use and its header is checked.
+/// #999 (#78 read such an entry as free until then): the only page's xref offset at or past the
+/// end of the file, or one byte before it, holds no object, so the walk's resolve starts the
+/// rebuild and the scan finds the page (qpdf 12.4.2, mutool 1.28.6 and pdfinfo 26.11.0 read its
+/// 1 page too, crates/jpdf-engine/tests/rebuild.rs).
 #[test]
-fn xref_offset_past_end_of_file_reads_as_null() {
+fn xref_offset_past_end_of_file_starts_the_rebuild() {
     let good = minimal_pdf(1);
     let marker = b" 00000 n\r\n";
     let entry_at = good
@@ -875,38 +901,29 @@ fn xref_offset_past_end_of_file_reads_as_null() {
     let pointing_at = |offset: usize| {
         let mut bad = good.clone();
         bad[entry_at..entry_at + 10].copy_from_slice(format!("{offset:010}").as_bytes());
-        open(&bad)
+        open_cause(&bad)
     };
     let len = good.len();
-    let null_kid = Err(EngineError::Malformed {
-        what: "page tree kid is not a dictionary",
-        offset: None,
-    });
-    assert_eq!(pointing_at(len), null_kid);
-    assert_eq!(pointing_at(len + 1), null_kid);
-    assert_eq!(pointing_at(4_294_967_295), null_kid);
-    assert_eq!(
-        pointing_at(len - 1),
-        Err(EngineError::Malformed {
-            what: "object header does not match xref",
-            offset: Some(len - 1),
-        })
-    );
+    for offset in [len, len + 1, 4_294_967_295, len - 1] {
+        assert_eq!(
+            pointing_at(offset),
+            Ok((1, Some(RebuildCause::UsedEntry))),
+            "{offset}"
+        );
+    }
 }
 
-/// #78: `startxref` at an integer that starts no cross-reference stream is malformed (exit 2),
-/// not unsupported (exit 3).
+/// #78: `startxref` at an integer that starts no cross-reference stream holds no section: it
+/// was malformed (exit 2) until #1032 and now starts the rebuild (ADR 0021 point 2), never
+/// unsupported (exit 3).
 #[test]
-fn startxref_at_a_non_xref_object_is_malformed() {
+fn startxref_at_a_non_xref_object_starts_the_rebuild() {
     let (pdf, xref_at) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let tail = format!("startxref\n{xref_at}\n");
     let at_catalog = String::from_utf8_lossy(&pdf).replace(&tail, "startxref\n9\n");
     assert_eq!(
-        open(at_catalog.as_bytes()),
-        Err(EngineError::Malformed {
-            what: "expected 'xref'",
-            offset: Some(9),
-        })
+        open_cause(at_catalog.as_bytes()),
+        Ok((1, Some(RebuildCause::NoSectionAtOffset)))
     );
     // A cross-reference stream there is read as one since #575 (`/Size 2` asks for 2 records of
     // 4 bytes; the data is empty), and a filtered one is unsupported until its data is decoded.

@@ -12,3 +12,7 @@ workspace = true
 
 [dependencies]
 jpdf-fsio = { path = "../fsio" }
+jpdf-testgen = { path = "../jpdf-testgen" }
+
+[dev-dependencies]
+jpdf-syntax = { path = "../../crates/jpdf-syntax" }

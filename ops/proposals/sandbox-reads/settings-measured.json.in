@@ -1,0 +1,42 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.codex/**)",
+      "Read(./ops/judge/corpus/exam.tsv)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": ["gh *"],
+    "filesystem": {
+      "denyRead": [
+        "~/.ssh",
+        "~/.codex",
+        "~/.config/gh",
+        "~/Library/Keychains",
+        "~/**/ops/judge/corpus/exam.tsv"
+      ],
+      "allowWrite": [
+        "~/.cargo",
+        "~/.rustup",
+        "@REAL_HOME@/.cargo",
+        "@REAL_HOME@/.rustup",
+        "~/Library/Developer",
+        "~/Library/Caches"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "index.crates.io",
+        "static.crates.io",
+        "crates.io"
+      ]
+    }
+  }
+}

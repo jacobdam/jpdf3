@@ -834,6 +834,8 @@ mod tests {
             ("boolean", "TRUE", "not boolean"),
             ("null", "0", "not null"),
             ("name", "a/b", "not name"),
+            // Names are printable ASCII only: a non-ASCII letter makes the item no name (AC.1).
+            ("name", "Caf\u{e9}", "not name"),
             ("string", "abc", "not string"),
             ("string-ascii", "'it''s'", "not string-ascii"),
             // The `'` after `t` closes the string and the one after `s` opens none: one item
@@ -914,6 +916,22 @@ mod tests {
             let got = v.possible.for_type(0).and_then(|l| l.first()).map(form);
             assert_eq!(got, Some("malformed"), "{text}");
         }
+        // A call whose name is no identifier, inside a gate, makes the whole item malformed,
+        // gates dropped, not a gated unsupported item.
+        for text in [
+            "fn:SinceVersion(1.5,fn:a-b(1))",
+            "fn:SinceVersion(1.5,fn:(1))",
+        ] {
+            let v = interpret(&key("name", "", &format!("[{text}]"), ""));
+            assert_eq!(
+                v.possible,
+                PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                    form: "malformed".into(),
+                    text: text.into(),
+                }))]),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -955,6 +973,8 @@ mod tests {
             "(@K>=0) && (@K<=1) && ((@K mod 8)==0)",
             "@K<fn:NumberOfPages()",
             "(@K>0) || (@K<-1)",
+            // A single `&` joins nothing.
+            "@K>=0 & @K<=1",
             "fn:BitClear(5)",
         ] {
             let v = interpret(&key("number", "", "", &format!("[fn:Eval({expr})]")));
@@ -1129,6 +1149,14 @@ mod tests {
             ("rectangle", "@", "malformed"),
             ("integer;name", "[1];[A];[B]", "malformed"),
             ("integer;name", "1;[A]", "malformed"),
+            // A key reference follows the name rule: no non-ASCII letter (AC.1).
+            ("name", "@Caf\u{e9}", "malformed"),
+            // A predicate default whose function name is no identifier is malformed, not named.
+            ("integer", "fn:a-b(1)", "malformed"),
+            ("integer", "fn:(1)", "malformed"),
+            // A per-type entry whose outer brackets don't enclose it all (`fn:X(1)][fn:Y(2)`
+            // inside) is malformed, not read as a predicate.
+            ("integer;name", "[fn:X(1)][fn:Y(2)];[]", "malformed"),
             ("date", "'D:2020'", "date literal"),
         ];
         for (ty, text, want) in cases {
@@ -1306,9 +1334,17 @@ mod tests {
             ])
         );
         assert_eq!(
-            forms("[A1,'x y',null]"),
-            ["name A1", "String(\"x y\")", "Null"]
+            forms("[A1,'x y',null,true,false]"),
+            [
+                "name A1",
+                "String(\"x y\")",
+                "Null",
+                "Bool(true)",
+                "Bool(false)"
+            ]
         );
+        // A non-ASCII letter is in no name (AC.1).
+        assert_eq!(forms("[Caf\u{e9}]"), ["malformed"]);
         let v = interpret(&key("string-text", "", "['a,b']", ""));
         assert_eq!(
             v.possible,
@@ -1469,6 +1505,45 @@ mod tests {
         ] {
             assert_eq!(split_items(text, sep), None, "{text:?}");
         }
+        // Exactly MAX_DEPTH brackets nest, `(` and `[` mixed; one more is malformed (AS.8).
+        // Pinned as a literal, so changing the constant fails here.
+        assert_eq!(crate::parse::MAX_DEPTH, 16);
+        let nest = |n: usize| {
+            let open: String = (0..n).map(|i| if i % 2 == 0 { '(' } else { '[' }).collect();
+            let close: String = open
+                .chars()
+                .rev()
+                .map(|c| if c == '(' { ')' } else { ']' })
+                .collect();
+            format!("{open}x{close}")
+        };
+        let at = nest(16);
+        assert_eq!(split_items(&at, Sep::Comma), Some(vec![at.as_str()]));
+        assert_eq!(split_items(&nest(17), Sep::Comma), None);
+        // Brackets inside a string don't count toward the depth.
+        let quoted = format!("'{}'", "(".repeat(17));
+        assert_eq!(
+            split_items(&quoted, Sep::Comma),
+            Some(vec![quoted.as_str()])
+        );
+        // Through `interpret`, a hand-built list's own `[` is one level: 15 inside is read,
+        // 16 is one malformed item with the whole field as its text.
+        let mut row = key("name", "", "", "");
+        row.possible_values = format!("[{}]", nest(15));
+        let v = interpret(&row);
+        assert_eq!(
+            v.possible.for_type(0).and_then(|l| l.first()).map(form),
+            Some("not name")
+        );
+        row.possible_values = format!("[{}]", nest(16));
+        let v = interpret(&row);
+        assert_eq!(
+            v.possible,
+            PerType::All(vec![plain(Item::Unsupported(Unsupported {
+                form: "malformed".into(),
+                text: row.possible_values.clone(),
+            }))])
+        );
     }
 
     #[test]

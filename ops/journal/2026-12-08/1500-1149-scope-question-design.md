@@ -1,0 +1,9 @@
+## 15:00 UTC #1149 Design: a rejected scope regrade or dispute is a quick owner question (ADR 0048)
+- Session: design-technical owner-routed #1149
+- Picked: a because #1149 is the open owner-work route of the owner's comment https://github.com/jacobdam/jpdf3/issues/1147#issuecomment-7520183617 (option 2 of #1147's design question, quoted in the picked-up reply), with no open PR and no skip label
+- Did: claimed #1149; wrote ops/adr/0048-a-rejected-scope-regrade-is-a-quick-owner-question.md (design output 2), P33 in ops/PRINCIPLES.md and the index row, in PR #1152 (`design`, strict lane, closes #1147 and #1149). The ADR: a regrade or dispute rests on scope only in a fixed triage form quoting a clause that was on main before the issue's first PR; a reviewer's rejection of it becomes one `Scope question` comment on the PR (draft, `ai-review` failure, `owner-todo`); the owner's answer is final; K and the cap don't move while it waits; one open question per PR, two per issue; the design step is not spent; no question for a finding a reviewer ties to a CONSTITUTION rule. Two tasks, filed when the design is accepted: the review-rule text, and `cargo xtask metrics` counting the questions. The replay of PR #1127's S1.1 was checked against the PR's comments and ADR 0044's commit time.
+- Result: round 3 clean; `ai-review` success posted on this commit, PR marked ready, `owner-todo` and the window comment on #1149 (24-hour window, no auto-merge); "done:" for the owner comment waits for the merge
+- Cost: about 45% of the session's context; review rounds 3/4; regraded 0, overturned by the next reviewer 0; deferred: none (R1.3 to R1.9 and R2.2, minors and nits, fixed)
+- Codex: skipped (no code under crates/ or tools/)
+- Lesson: pending file 2026-12-08-1500-1149-scope-question-design.md
+- Ignored: none

@@ -18,6 +18,8 @@ pub enum Error {
     Fetch(String),
     /// The vendored copy does not match the pins, or can't be written.
     Vendor(String),
+    /// Samples can't be written as PDF files (specs/tooling/arlington.md item 13).
+    Pdf(String),
     Io {
         path: String,
         source: std::io::Error,
@@ -42,6 +44,7 @@ impl fmt::Display for Error {
             Self::Limit(m) => write!(f, "limit exceeded: {m}"),
             Self::Fetch(m) => write!(f, "fetch: {m}"),
             Self::Vendor(m) => write!(f, "vendored: {m}"),
+            Self::Pdf(m) => write!(f, "pdfs: {m}"),
             Self::Io { path, source } => write!(f, "{path}: {source}"),
         }
     }

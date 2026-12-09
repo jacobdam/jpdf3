@@ -6,14 +6,17 @@ table), §7.5.5 (trailer), §7.5.6 (incremental updates), §7.5.8.4 (hybrid file
 (Table 21), §7.7.2 (catalog), §7.7.3 (page tree)
 Journeys: none (no UI yet; ADR 0021 Requirements on future callers 5 leaves how the apps show a
 repaired document to the first save flow)
-Status: implemented (#587, ADR 0021 task 1); no rebuild yet (#577)
+Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
+(#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
+#999 removed `OffsetPastEnd` (ADR 0021 point 7); `RepeatedKey` is #1120 (part 4 of #739)
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
 
 ## Behavior
 1. **Admission rule** (ADR 0021 point 1). Every deviation from ISO 32000-2 the reader accepts
-   is a **tolerance** listed in the table below, or the **rebuild** (#577). Anything else is
+   is a **tolerance** listed in the table below, or the **rebuild** (specs/core/rebuild.md).
+   Anything else is
    `Malformed`. A tolerance has one reading given the file's own cross-reference data: it never
    chooses between two objects for one reference. Bytes and entries the reader never looks at
    are not tolerances: what follows an object's value (a missing `endobj`), the file header
@@ -24,11 +27,15 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    ignored), an odd final digit of a hexadecimal string (§7.3.4.3), white space and comments
    between tokens (§7.2.3, §7.2.4).
 2. **The report.** `jpdf_syntax::Recovery` holds the rebuild's cause (`RebuildCause`, the causes
-   of ADR 0021 point 2; always `None` until #577) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (16 kinds, `Tolerance::ALL`), so the report is bounded and
+   of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference, and
+   then the kinds the chain read and the scan's lexer noted are dropped with the chain's view,
+   specs/core/rebuild.md item 6) and a `Tolerances` set: one bit per kind of
+   the exhaustive enum `Tolerance` (16 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
+   #999, is `RepeatedKey`'s), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
-     the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`). A resolve
+     the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`,
+     `RepeatedKey`). A resolve
      that fails takes back what it noted, so only reads that succeeded report (test
      `a_failed_resolve_reports_no_tolerance`). The kinds noted by resolves are kept with the
      lexing budget (`LexBudget`), which every parse of the document shares; the view (entries,
@@ -44,7 +51,10 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
    view, an entry overridden by a newer section's entry for the same number is not read
    (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
-   number, `/XRefStm null`) sets nothing. The three stream rows (#796) have no kind yet, so
+   number, `/XRefStm null`) sets nothing. The exception is `RepeatedKey`: it is set for a
+   repeated key a reporting read reads, whatever the entries' values, two equal ones included,
+   since telling whether a repeat changed the reading would compare its values, which ADR 0033
+   rules out (P22). The three stream rows (#796) have no kind yet, so
    they set nothing until #980 adds theirs.
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
@@ -60,11 +70,17 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 ### The tolerances
 Engines: qpdf 12.4.2 (`qpdf --show-pages`, counting `page` lines, and `qpdf --check` for
 warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11.0
-(`pdfinfo -l 100 -box`, counting `MediaBox` lines), run on 2026-12-06 on the fixtures of
+(`pdfinfo -l 100 -box`, counting `MediaBox` lines), run on 2026-12-06 (and on 2026-12-07 for
+ADR 0039's probe: the `/Count` and trailer `/Root` cells, with `mutool info` and pdfinfo's
+`Pages:` line too) on the fixtures of
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
-engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. Every row but seven was on main before ADR 0025 merged (2026-12-05), so it is listed
+engine shows 2 pages, each without a failure for that page, "none" that it shows no page,
+"2 of 5" that it reports 5 and shows 2, and "warns" that it prints a warning or repairs. An
+engine's own count is not what it shows: mutool prints one `<page pagenum="0">` element when it
+fails, which shows no page, and pdfinfo's `Pages:` line is the root's `/Count`, whatever the
+kids. jpdf opens every fixture of `cases()` as 2 pages; the inputs listed as refused are
+`root_comes_from_the_newest_trailer_only`'s. Every row but eight was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
@@ -74,7 +90,9 @@ that reads it (specs/core/streams.md item 4); `EncryptNullOverOlder` (#870) and
 `EncryptAbsentOverOlder` (#1042) their committed engine table
 `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv` and the test that reads it, and
 `PermissionsOutOfRange` (#882) the probe table of specs/core/security-handler.md item 7, whose
-script and output are not committed yet (#881).
+script and output are not committed yet (#881). `RepeatedKey` (#1120) changes no reading, so its
+fixtures were not run through the engines; how they read a repeat is specs/core/repeated-keys.md's
+table, for the keys its row names.
 The FlateDecode Adler-32 row (#574) has no evidence yet: the Inflate backend ignores the
 checksum, so jpdf-filters accepts it unmeasured, and #1006 measures it (specs/core/filters.md,
 Consensus behavior); nothing on the open path decodes streams yet.
@@ -84,8 +102,7 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
 | `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr`, `entry-last-bare-lf` (only the last entry) → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
 | `OffsetBeforeToken` (syntax) | A `startxref`, `/Prev` or in-use entry offset at white space or a `%` before the `xref` keyword or the `N G obj` header it leads to (a stream section's header excepted: refused until #1027 measures it, specs/core/xref.md), which the reader skips as it skips white space between tokens. | `startxref-offset-at-eol` → 2 (qpdf warns "extraneous whitespace seen before xref"), 2, 2; `object-offset-at-eol` → 2, 2, 2 | `intact` |
-| `OffsetPastEnd` (syntax) | An in-use entry whose offset is at or past the end of the file (or past `u32`) is read as free, so a reference to it is null (#78; #577 removes this tolerance). Set when such an entry is the newest for its number. | `past-end-unused` (object 5, unused) → 2 (qpdf warns), 2 (mutool repairs), 2 | `past-end-replaced` (an update's entry replaces it) |
-| `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's own: the newest has none usable for that key (its entry as `Dict::get` reads it, P22: absent, null, or another type), and an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `update-duplicate-root-unusable-last` (`/Root 1 0 R /Root 7`) → 0 (qpdf: "last occurrence overrides earlier ones", then "unable to find /Root dictionary"), 1 (mutool errors), 2, as `update-root-integer` | `update-with-root`, `duplicate-root-usable-last` (`/Root 7 /Root 1 0 R` in one trailer) → 2 (qpdf warns of the duplicate), 2, 2 |
+| `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: its first one is not usable and a later entry of that trailer gives it, or, for `/Size` only, the newest has no usable one and an older trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer only (ADR 0039 point 3): an update trailer whose `/Root` is absent, not a reference or a direct dictionary is refused with `trailer /Root is not a reference` (`root_comes_from_the_newest_trailer_only`). | `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first`; refused since ADR 0039: `update-no-root`, `update-root-integer`, `/Root null` → none (qpdf: "unable to find /Root dictionary", exit 2), none (mutool: "non-page object in page tree", then "cannot find page tree"), 2; a direct catalog dictionary naming the older page tree → 2, 2, 2, or a page tree of 3 pages the update adds → 3, 3, 2 (the older tree) |
 | `SizeMissing` (syntax) | No trailer of the chain has an integer `/Size` (Table 15: required); nothing reads `/Size`. | `no-size`, `size-not-integer` → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `intact` |
 | `SizeTooSmall` (syntax) | An in-use or compressed (type 2, #575) entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
 | `EncryptNullOverOlder` (syntax) | The newest trailer's `/Encrypt` is null (alone, or as the last entry of a repeated key, P22) and its `/Root` is a reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
@@ -96,10 +113,11 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | none yet, #980 (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with bytes glued after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23 | `endstream` followed by white space |
 | none yet, #980 (syntax) | A `/Length` missing, not an integer, unusable, negative, past the end of the file, or not followed by `endstream`: the data runs to the first `endstream`, minus one end-of-line marker before it (specs/core/streams.md item 7; ADR 0021 point 7). | its rows in specs/core/streams.md's table → both engines recover | a usable `/Length` followed by `endstream` |
 | `NameEscape` (syntax) | §7.3.5: `#` introduces two hexadecimal digits, and a name holds no 0 byte. A `#` not followed by two hexadecimal digits is kept as `#`; `#00` is read as a 0 byte. Set by the lexer, in any object or trailer read. | `name-stray-hash` (`/X#`), `name-one-hex-digit` (`/X#4`), `name-hash-non-hex` (`/X#zz`), `name-hash-00`, `name-in-trailer` → 2 (qpdf warns), 2, 2 (pdfinfo prints syntax errors for `/X#4`) | `name-escape` (`/X#23`), `name-hash-01` |
+| `RepeatedKey` (syntax) | §7.3.7: a dictionary's keys are unique. A key with two or more entries, whatever their values, in a dictionary a reporting read reads it from; it is read by P22's rule (`Dict::lookup` answers what `Dict::get` answers, today the first entry, which #976 changes, and whether the key repeats, comparing stored keys with the looked-up name only). Noted by: the chain read's trailer reads (`/Root` in the newest trailer, the only one read for it since ADR 0039 point 3; `/Size` in each trailer read while that entry is still missing, `/Prev`, `/XRefStm` in a table's trailer, an older trailer's `/Encrypt` once the newest has decided, the `/ID` beside the selected `/Encrypt` in `XrefDocument::open`); a cross-reference stream's `/Type`, `/Length`, `/Filter`, `/W`, `/Index` and, without `/Index`, `/Size`; in a resolve (taken back when it fails), a stream's `/Length` and an object stream's `/Type`, `/Filter`, `/N`, `/First` and `/Length`; the walk's catalog `/Pages` and `/Type`, root `/Type`, `/Kids` and `/Count`, each kid's `/Type`, and the `/Kids` of a kid whose `/Type` is not a name. Not noted: the rebuild scan's reads (its view replaces the chain's, specs/core/rebuild.md item 6), the newest trailer's `/Encrypt` repeat (refused), and jpdf-crypt's `Scheme::tolerances` and jpdf-filters' chain, which note it once they report on the open path (#581). | `repeat-trailer-size`, `duplicate-root-usable-first`, `repeat-update-root`, `repeat-update-prev`, `repeat-older-size-read` (with `TrailerEntryFallback`), `repeat-older-encrypt` (with `EncryptAbsentOverOlder`), `repeat-xrefstm`, `repeat-xref-type`, `-size`, `-w`, `-index`, `-filter`, `-length`, `repeat-objstm-type`, `-n`, `-first`, `-filter`, `-length`, `repeat-catalog-pages`, `-type`, `repeat-root-type`, `-kids`, `-count`, `repeat-kid-type`, `-kids` (with `UntypedPage`) → not run through the engines (the kind changes no reading). specs/core/repeated-keys.md's table (`crates/jpdf-cos/tests/engines/repeated_keys.tsv`) measures how they read a repeat for the trailer's `/Root`, `/Size` and `/Encrypt`, an update's `/Root` and `/Prev`, the catalog's `/Pages` and `/Type`, the root's `/Kids`, `/Count` and `/Type` and a kid's `/Type` and `/Kids`: each engine reads each repeat as its last entry alone, so `duplicate-root-usable-first` opens in jpdf and in none of them (below). `/XRefStm`, `/ID`, an older trailer's `/Size` and `/Encrypt` and the cross-reference and object stream keys are unmeasured | `repeat-older-root-size-unread` (an older trailer's repeats, not read), `repeat-unread-keys` (`/Lang`, `/X`, `/Parent`, `/Info`), `repeat-xref-unread`, `repeat-xref-index-once`, `repeat-objstm-unread`, `repeat-kid-kids-typed` (a typed kid's `/Kids`, not read), `stream-intact`, `hybrid-intact` |
 | `CatalogType` (cos) | The catalog's `/Type` is not the name `Catalog` (§7.7.2); it decides nothing. | `catalog-untyped`, `catalog-typed-foo` → 2 (qpdf warns), 2, 2 | `catalog-type-indirect` (`/Type 5 0 R`, object 5 `/Catalog`) |
 | `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |
 | `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
-| `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). | `count-wrong` (`/Count 5`) → 2, an error ("Invalid number of pages"), 2; `count-missing` and `count-indirect-free` (a reference to a free object) → 2, 1 (error), 0; `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
+| `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). Kept on every fixture by ADR 0039 point 3: qpdf shows the same 2 pages. | `count-wrong` (`/Count 5`), `count-wrong-3` (`/Count 3`) → 2, 2 of 5 (3) ("Document claims to have 5 pages, but only has 2", then fails at page 3), 2 of 5 (3) (`Pages: 5`, fails on each later page); `count-missing` and `count-indirect-free` (a reference to a free object) → 2, none ("too many kids in page tree", then "cannot find page 0"), none ("Page count in top-level pages object is wrong type (null)"); `count-zero` (`/Count 0`) → 2, none (as `count-missing`), none ("Invalid page count 0"); `count-negative` (`/Count -1`) → 2, none ("Invalid number of pages"), none ("Invalid page count -1"); `count-wrong-low` (`/Count 1`) → 2, 1 ("too many kids in page tree"), 1 (`Pages: 1`); `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
 | none yet, #1006 (filters) | §7.4.4.1 and RFC 1950: a zlib stream ends with the Adler-32 of its data. A FlateDecode stream whose Adler-32 is wrong decodes to its bytes (`jpdf_traits::Inflate` lets a backend ignore the checksum; the miniz adapter does). Not on the open path yet. | none yet (#1006) | the same stream with its Adler-32 (`damaged_streams` in `crates/jpdf-filters/tests/flate.rs` has both) |
 | `PermissionsOutOfRange` (crypt) | `/P` outside the signed 32-bit range is read by its low 32 bits (§7.6.4.2; the table and probe in specs/core/security-handler.md item 7). Not on the open's path until #581. | `permissions_are_the_low_32_bits` rows marked `t` | its rows without `t` (`-4`, `2147483647`) |
 
@@ -107,22 +125,25 @@ Two fixtures set two kinds or none on purpose: `two-kinds` sets `StartxrefLayout
 `CatalogType` together, and `intact` (the generator's own shape, `jpdf_testgen`'s layout) sets
 none.
 
-The rows where fewer than two engines read the fixture as jpdf does (`update-no-root`,
-`update-root-integer`, `count-missing`, `count-indirect-free`, and `count-wrong` for mutool) are
-older decisions (#78, PR #734) kept as they are; #932 asks whether to keep them.
+A row listed without an enumeration (ADR 0025 Requirements on future callers 1) keeps an input
+of its pattern while qpdf, or a majority of the engines on its row, read it as jpdf does, the
+reading picks one object per reference, and jpdf shows every page an engine on its row shows;
+any other input is read strictly (ADR 0039 point 1, P14). By that rule `PageCountMismatch` keeps
+all its fixtures, where mutool and pdfinfo show fewer pages or none and qpdf shows jpdf's 2, and
+`TrailerEntryFallback` lost its older-trailer `/Root` (ADR 0039 point 3): qpdf and mutool find
+no `/Root` in `update-no-root`, and read a direct dictionary `/Root` as the catalog where jpdf
+read the older trailer's. A session that questions such a row reruns its engines on its
+fixtures and near misses and records the commands and versions here (ADR 0039 Requirements on
+future callers 1).
 
-A repeated key is read by P22's one rule, `Dict::get`'s (#739, #976): the last entry, and no
-entry when that is null, for every dictionary the reader reads, `fill_from`'s `/Root` and
-`/Size` and the trailer `/Encrypt` and `/ID` included. ISO 32000-2 §7.3.7 says keys are
-unique, so this is a tolerance: its row above, with no kind until #1120 adds one (a lookup that
-tells a reporting read the key repeats). Its evidence is the engine tables of
-specs/core/repeated-keys.md: qpdf, mutool and pdfinfo read every repeat of every row as the
-file with its last entry alone (1,704 readings; the cross-reference stream's `/Type` rows show
-the page each engine reads but not which entry it took), and jpdf reads every repeat row as its
-last entry alone (`jpdf_reads_a_repeated_key_as_its_last_entry` in both tests). Where the
-engines split on a repeat, they split as on its last entry alone, on what that value means, so
-the rule refuses no repeat of its own (ADR 0025 point 3 needs no exception); the reading of
-that one entry is the one-entry rule's question, unchanged.
+A repeated key is read by P22's rule (`Dict::get`'s first entry, and `fill_from`'s first usable
+entry for `/Root` and `/Size`); `RepeatedKey` reports that a key read repeats, not which entry
+was read. The engines keep the last entry, so `duplicate-root-usable-first` (`/Root 1 0 R
+/Root 7`) opens in jpdf and in none of them. #739 decides that reading (#976).
+`crates/jpdf-cos/tests/repeated_keys.rs` checks the kind on each of the table's 192 files
+(`jpdf_reports_each_repeat_it_reads`: set on each of the 101 repeat files jpdf opens from the
+chain's view, never on a one-entry file or a rebuilt one) and leaves it out of the reading it
+compares between a repeat and its one-entry files.
 
 ## Persistence
 Nothing is written. The report lives with the opened `Document`. ADR 0021 Requirements on
@@ -142,10 +163,10 @@ bytes from the keyword to the end, inside the 64 KiB window `find_startxref` sea
 search is not charged to the lexing budget, as before); `entry_is_record` at most 21 bytes
 around each entry (the 18 before its keyword's end, the 2 after, and for a subsection's first
 entry the byte before those 18), not charged either: constant work per entry, so at most
-21 × `max_xref_entries` bytes per document. The past-end and
-`/Size` checks are one pass each over the deduplicated entries (at most `max_xref_entries`),
-after the sort. Item 4's resolves go through `XrefDocument::resolve` and its limits (lexing
-budget, objects per document, retained bytes, `jpdf-mem`).
+21 × `max_xref_entries` bytes per document. The `/Size` check is one pass over the deduplicated
+entries (at most `max_xref_entries`), after the sort. Item 4's resolves go through
+`XrefDocument::resolve` and its limits (lexing budget, objects per document, retained bytes,
+`jpdf-mem`).
 
 ## Security
 - **What could be abused:** the report is information for later layers (ADR 0021
@@ -164,6 +185,16 @@ budget, objects per document, retained bytes, `jpdf-mem`).
   no fixture sets.
 - A run where nothing was checked: `intact` must report nothing and every listed fixture must
   open as 2 pages, so a fixture that fails earlier than its tolerance fails the test.
+- `RepeatedKey` (#1120): `Dict::lookup` scans the entries once, as `Dict::get` did, and stops
+  at the key's second entry; it allocates nothing and does no arithmetic. `fill_from` counts
+  each trailer's `/Root` and `/Size` entries in `u8`s with `saturating_add`. No limit changes
+  and no read is added: each noting site reads the key it read before. Each site was checked
+  by hand-reverting it to `Dict::get`: every one of the 22 reverts fails a test (the
+  cross-reference stream's own `/Size` read only in
+  `the_entries_read_notes_the_keys_it_reads_repeated`, since the trailer read of the same key
+  notes a file's repeat first). What still passes: a reporting read added later that uses
+  `Dict::get` (reviewer vigilance, P11, P22), and a repeat whose key no fixture repeats
+  (`/ID` has its own test in jpdf-syntax, `the_id_is_the_encrypt_trailers_first_string`).
 
 ## Accessibility
 Not applicable (no UI).
@@ -184,3 +215,9 @@ escape; no measurable change.
   `startxref_must_point_inside_the_file` (the layout answer).
 - `crates/jpdf-syntax/src/recovery.rs`: `every_kind_has_its_own_bit`.
 - `crates/jpdf-crypt/src/tests.rs`: `permissions_are_the_low_32_bits` (the `t` column).
+- `RepeatedKey` (#1120): `crates/jpdf-cos/tests/repeated_keys.rs`
+  `jpdf_reports_each_repeat_it_reads`; `crates/jpdf-syntax/src/stream_tests.rs`
+  `a_repeated_length_is_reported_by_a_resolve_that_succeeds`;
+  `crates/jpdf-syntax/src/xref_stream_tests.rs`
+  `the_entries_read_notes_the_keys_it_reads_repeated`; the `/ID` row of
+  `crates/jpdf-syntax/src/encrypted_tests.rs` `the_id_is_the_encrypt_trailers_first_string`.

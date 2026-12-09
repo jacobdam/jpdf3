@@ -6,7 +6,7 @@ Journeys: none (development tool; ops/judge/CONTRACT.md §2, PLAN §6.1 "Corpora
 Status: implemented (the regress tier and the diff (#300), the bench and extra fuzz time
 (#301), and filing issues (item 16) in two parts: limits cases and regress files (#302), the
 fuzz pass and the bench (#383); a previous file of another schema counts as no previous
-(#500))
+(#500); the fuzz corpus replay under the address-space limit (#519))
 
 ## Behavior
 1. **Usage.**
@@ -39,8 +39,10 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
 3. **Files.** The tier is always `regress` (`tools/corpus/manifests/regress.tsv`, through
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's
-   parser and limits, the rows are selected (item 1), and `jpdf_corpus::fetch::fetch` downloads
-   what the cache lacks (8 jobs, its usual checks and retries). Then every row's
+   parser and limits; its archive rows (ADR 0023, `#zip=` members) are left out until #941 picks
+   the fixed part of them a night runs, so a night never downloads the whole sample (`--limit`
+   counts the git rows only); the rows are selected (item 1), and `jpdf_corpus::fetch::fetch`
+   downloads what the cache lacks (8 jobs, its usual checks and retries). Then every row's
    `<cache>/regress/<blob>.pdf` is checked again with `jpdf_corpus::fetch::is_verified` (a
    regular file with the manifest's size and git blob id; a FIFO doesn't block it). A row that
    fails the check is **missing**: it is listed in the results and never run, so a stale or
@@ -196,8 +198,8 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     such exit of `jpdf-cli`.
 
 11. **Limits cases** (#25). After the build, the memory probe and the watchdog, and before the
-    fetch (so a night without network still runs them), the nightly runs the ten cases of
-    specs/tooling/limits.md at its default size (500 MiB) with the same `jpdf-cli` and memory
+    fetch (so a night without network still runs them), the nightly runs the cases of
+    specs/tooling/limits.md (fourteen, and `re-resolve` on macOS) at its default size (500 MiB) with the same `jpdf-cli` and memory
     wrapper, checks each run's memory report against the committed baseline
     `ops/metrics/limits-peaks.json` at 500 for the host's platform (`linux` or `macos`, ADR 0017
     §4), and writes `DIR/limits.json`. A failed
@@ -233,18 +235,40 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     then with `CI` set the missing tools are installed exactly as `cargo xtask fuzz` on CI
     does (the pinned nightly and cargo-fuzz), then `cargo xtask fuzz --seconds S`'s pass runs
     every target from `cargo fuzz list` (specs/tooling/fuzz.md: the judge's 2048 MB RSS limit,
-    10 s per input, one target per core at a time). The file names in each
-    `fuzz/artifacts/<target>/` are noted before the pass; after it, the regular files (no
-    symlinks, no directories) that are new there are copied to `DIR/fuzz/<target>/`, at most
+    10 s per input, one target per core at a time), then the replay below. The file names in
+    each `fuzz/artifacts/<target>/` are noted before the pass; after the replay, the regular
+    files (no symlinks, no directories) that are new there are copied to `DIR/fuzz/<target>/`, at most
     100 per target by name order (more are counted on stderr and left in `fuzz/artifacts/`),
     for each target whose run started (the fuzz pass can stop before later targets start: a
     target that can't start ends it, after the started ones end; those not started are not
     listed). A copy that fails stops that target's copies; the ones made before it stay
     listed.
+    **The replay** (ADR 0017 §4, #519): the targets whose run started are built again without
+    a sanitizer (`cargo +nightly-2026-11-20 fuzz build --sanitizer none --debug-assertions
+    --target-dir target/fuzz-replay`, an absolute path; AddressSanitizer reserves terabytes of
+    shadow address space at start, so its build can't run under a real `RLIMIT_AS`), and each
+    one's binary, `target/fuzz-replay/<host>/release/<target>` (the host from the `host: ` line
+    of `rustc +nightly-2026-11-20 -vV`), runs every file of `fuzz/corpus/<target>/` once:
+    `-runs=0 -rss_limit_mb=2048 -timeout=10 -artifact_prefix=<root>/fuzz/artifacts/<target>/
+    <root>/fuzz/corpus/<target>`, through item 6's memory wrapper when the `memory` step found
+    that the limit applies (always on Linux; on macOS the replay runs without it). The replays
+    run like the pass (`fuzz::run_all`: one per core, in `cargo fuzz list` order), with their
+    logs in `target/fuzz-logs/replay/<target>.log`, each copied to stderr after its
+    `---- <target> (ok|FAILED) ----` header. A replay that ends with anything but exit 0 (an
+    abort, such as an allocation refused past the targets' 1024 MiB cap or past the
+    address-space limit, a panic, a hang over 10 s, the RSS limit) fails its target, as a crash
+    in the pass does, and libFuzzer saves the input to `fuzz/artifacts/<target>/`, where the
+    copy finds it as new. A build that fails, no host line, a missing binary (checked for every
+    target before any replay runs: through the wrapper a failed `exec` would read as a failed
+    target), a log that can't be created or a replay that can't start is an error,
+    `replay: <error>`, kept only when the pass had none; the targets that failed before it still
+    count. With no target started there is no replay and no build. The replay checks only each
+    exit status: it records no counted or OS peak and has no baseline (P8's "Not yet").
     Status: a failure before any target ran (no project, a failed install, list or build, a
     seed that can't be written), a target that couldn't start, a log that couldn't be
-    created, or an artifact that couldn't be copied is `failed`, a tool failure; else any
-    target that crashed, hung or ran out of memory makes it `crash` (what the engine did:
+    created, a replay error, or an artifact that couldn't be copied is `failed`, a tool
+    failure; else any target that crashed, hung or ran out of memory in the pass or the replay
+    makes it `crash` (what the engine did:
     recorded, not a tool failure); else `ok`.
 14. **Summary** `DIR/nightly.json`. An earlier one is removed before the bench (the
     `stale-summary` step, item 15; a failed removal is a tool failure, its own `Failed` entry
@@ -402,7 +426,11 @@ log prints each `Failed` reason as it is recorded); `JUDGE-INFRA-FAILURE` is pri
 `failed`, the step's tool failure line follows (`bench: <error>`, `fuzz: <error>`), whose
 error is the same text as in `nightly.json` (`release build failed (<status>)`,
 `cannot copy <path>: <io error>`, `cannot start <path>`, `jpdf-bench ended with "<status>"`,
-`fuzz/Cargo.toml not found …`, the fuzz tool's messages). A usage error prints the problem and the usage line.
+`fuzz/Cargo.toml not found …`, the fuzz tool's messages, `replay: fuzz targets do not build
+without a sanitizer (a build failure, not a crash)`, `replay: no host triple in `rustc -vV``,
+`replay: no replay binary <path>`). Before the replays, the fuzz step prints
+`xtask: nightly: fuzz: replaying <t> corpora without a sanitizer` (with ` under ulimit -v`
+when the wrapper is used). A usage error prints the problem and the usage line.
 
 ## Limits
 - Per run: CONTRACT §1 time limits (item 4) and the 2 GiB address-space limit where the OS
@@ -425,7 +453,13 @@ error is the same text as in `nightly.json` (`release build failed (<status>)`,
   counted in its target's finding.
 - Bench: `--bench-minutes` ≤ 120 of wall time, killed at the limit; a sample of ≤ 20 files.
 - Fuzz: `--fuzz-seconds` ≤ 3600 per target (libFuzzer's `-max_total_time`), so the pass takes
-  ⌈targets / cores⌉ × S plus the build; ≤ 100 artifacts copied per target.
+  ⌈targets / cores⌉ × S plus the build; ≤ 100 artifacts copied per target. The replay runs
+  each corpus file once, ≤ 10 s each (a slower one fails its target), under the 2 GiB
+  address-space limit and 2048 MB RSS, plus a second build of the targets. Its time is the
+  corpus size: on CI, which starts from the seeds each night, the pass bounds it (the inputs it
+  kept in S seconds, ≤ 4096 bytes each); a local `fuzz/corpus/` grows across runs
+  (specs/tooling/fuzz.md, Persistence), so a local replay runs every earlier run's inputs too,
+  with no overall time limit.
 - Exact-boundary tests: `--limit` 200 000 passes and 200 001 fails, 0 fails; `--max-minutes`
   1440 passes, 1441 and 0 fail; `--bench-minutes` 0 and 120 pass, 121 fails, and 1 gives a
   60 s limit; `--fuzz-seconds` 0 and 3600 pass, 3601 fails; a bench sample of exactly 20
@@ -450,7 +484,8 @@ error is the same text as in `nightly.json` (`release build failed (<status>)`,
   `$0` and `$@`, never interpolated.
 - **Bench and fuzz:** the bench reads only files that passed the blob check (copies, item 12)
   and runs under the memory wrapper and a time limit; the fuzz pass is `cargo xtask fuzz`'s,
-  with its limits. Artifacts are copied, never opened or parsed; their names are escaped.
+  with its limits, and the replay runs our own fuzz binaries on the pass's corpus with the same
+  limits under the memory wrapper (the binary and its arguments as `$0` and `$@`). Artifacts are copied, never opened or parsed; their names are escaped.
   Only regular files are copied (a symlink planted in `fuzz/artifacts/` is not followed).
 - **Issues (item 16):** every body and comment starts with the agent tag (CONSTITUTION 1); no
   stderr, no corpus bytes and nothing from the sealed corpus (the tier is `regress`); titles
@@ -551,7 +586,10 @@ Self-check:
   adapters (`Real` in `xtask/src/nightly.rs`; the functions they wrap have their own tests);
   a real fuzz pass (the nightly toolchain and minutes of fuzzing:
   `run_fuzz` with real targets runs only in the local run and the nightly job, its parts are
-  unit-tested in `fuzz.rs` and here); the real jpdf-bench under the memory wrapper (a local
+  unit-tested in `fuzz.rs` and here); the replay's real build and `rustc -vV` call (`replay`;
+  its arguments, the host line, the commands and the runs with fake binaries are tested, and
+  #519's PR records the five targets built without a sanitizer and replayed through the wrapper
+  on Linux, all exit 0, and a probe input past the cap saved as a crash); the real jpdf-bench under the memory wrapper (a local
   run). Local runs on the cached tier, including `--previous` naming the output's own
   `regress.json` and the bench and fuzz pass, are recorded in the PRs (#300's, #301's).
 
@@ -560,7 +598,7 @@ Not applicable (command-line tool).
 
 ## Platforms
 Linux (the judge's CI) and macOS. On macOS the address-space limit is not applied (item 6),
-like the judge's own helper.
+like the judge's own helper; the fuzz replay (item 13) runs there without it.
 
 ## Performance
 Today `jpdf-cli` answers `info` and exits 3 for the rest, so the 5250-file tier takes a few
@@ -573,7 +611,8 @@ budgeted parts is 120 + 1 (one run past the budget) + 20 (bench) + ⌈5 targets 
 (`backend_crypto`) and lowered it to 720 s, so the night's fuzz time stays 60 min on one core. A test checks that this sum, for the
 number of fuzz targets in `fuzz/fuzz_targets/`, leaves at least 30 min of the 240 for the rest:
 the limits part, the fetch, the release builds, the cargo-fuzz install (built from source on
-CI: this job has no cache for it) and the fuzz targets' build. That 30 min is an estimate; none
+CI: this job has no cache for it), the fuzz targets' two builds (with AddressSanitizer for the
+pass, without for the replay) and the replay itself (item 13). That 30 min is an estimate; none
 of those steps has been timed in the CI job yet (the first nightly run will show it). A local
 run with `--limit 30 --bench-minutes 5 --fuzz-seconds 10` took 58 s (before the limits part
 was added).
@@ -586,9 +625,16 @@ artifact copy and its cap (and a copy that fails midway), the fuzz pass with a f
 a bench sample that can't be copied, a stale `nightly.json` that can't be removed, the fuzz
 statuses, a tree without `fuzz/`, `nightly.json`'s shape, and the outcomes of the
 `stale-summary`, `bench`, `fuzz` and `summary` steps: only a `failed` bench or fuzz pass, a
-failed removal or a failed write is `Failed`), `xtask/src/nightly.rs` unit tests (argument parsing and boundaries, the deadline, the classifier
+failed removal or a failed write is `Failed`; the replay (item 13): its build arguments, the
+host line and its near misses, libFuzzer's arguments, the command with and without the memory
+wrapper, fake binaries that exit 0, abort and exit 1 (the two failed targets in order, each
+log written, each binary's exact arguments, and on Linux the 2 GiB limit the binary sees), a
+missing binary that stops it before any run, no replay with no target started, and the merge
+into the pass's report in a table (no double entry, target order, a replay error kept only
+when the pass had none)), `xtask/src/nightly.rs` unit tests (argument parsing and boundaries, the deadline, the classifier
 and memory wrapper with fake `jpdf-cli` scripts, missing files, the results JSON, the previous-file
-validator, the diff), `tools/bench/src/engine.rs`
+validator, the diff, the git rows a night takes and `--limit` over them, an archive row
+sorting first, `the_night_takes_git_rows_only`), `tools/bench/src/engine.rs`
 `run_child_reports_the_exit_code_or_the_signal`, `tools/corpus/tests/corpus.rs`
 `is_verified_accepts_only_the_exact_file`. The limits part (item 11): `xtask/src/limits/tests.rs`
 (specs/tooling/limits.md "Tests"). The order and the exit code (items 10, 11, 12 and 15):

@@ -121,7 +121,7 @@ fn the_output_is_charged_by_its_length_its_buffer_held_within_the_cap() {
     let (out, left) = run("FlateDecode", None, b"z", &fake, &limits(40, 1000));
     assert_eq!(out.as_deref(), Ok(&b"hello"[..]));
     assert_eq!(left, 1000 - 5);
-    // A buffer one past the cap: refused with the limit that set it, nothing charged.
+    // A buffer one past the cap: refused with the limit that set it, charged its length (#1009).
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
     let document = FilterError::LimitExceeded("decoded bytes per document");
     for (l, want) in [
@@ -132,7 +132,7 @@ fn the_output_is_charged_by_its_length_its_buffer_held_within_the_cap() {
         let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
         let (out, left) = run("FlateDecode", None, b"z", &fake, &l);
         assert_eq!(out.as_ref(), Err(want), "{l:?}");
-        assert_eq!(left, l.max_decoded_bytes_per_document, "{l:?}");
+        assert_eq!(left, l.max_decoded_bytes_per_document - 5, "{l:?}");
     }
 }
 
@@ -141,7 +141,8 @@ fn a_truncated_stream_is_refused_whatever_was_decoded() {
     let fake = Fake::new(Ok((b"partial".to_vec(), 7, DecodeStatus::Truncated)));
     let (out, left) = run("FlateDecode", None, b"12345", &fake, &limits(100, 1000));
     assert_eq!(out, Err(malformed(CUT_SHORT, 5)));
-    assert_eq!(left, 1000);
+    // Charged the 7 bytes decoded before the cut (#1009).
+    assert_eq!(left, 1000 - 7);
 }
 
 #[test]
@@ -163,10 +164,17 @@ fn each_backend_error_maps_to_one_filter_error() {
         (BackendError::LimitExceeded("output"), stream.clone()),
     ];
     for (e, want) in cases {
+        // Each error is charged the most 3 input bytes decode to, 3 × 1032, within the cap of
+        // 10 000, but `Truncated`, which means nothing was decoded, 0 (#1009).
+        let charged = if e == BackendError::Truncated {
+            0
+        } else {
+            3096
+        };
         let fake = Fake::new(Err(e.clone()));
-        let (out, left) = run("FlateDecode", None, b"abc", &fake, &limits(100, 1000));
+        let (out, left) = run("FlateDecode", None, b"abc", &fake, &limits(10_000, 100_000));
         assert_eq!(out, Err(want), "{e:?}");
-        assert_eq!(left, 1000, "{e:?}");
+        assert_eq!(left, 100_000 - charged, "{e:?}");
     }
     // The output limit is the document budget's when that set the cap (ties go to the stream).
     for (l, want) in [(limits(100, 99), document), (limits(99, 99), stream)] {
@@ -187,7 +195,56 @@ fn a_failed_flate_stage_keeps_the_charges_before_it() {
         &limits(100, 1000),
     );
     assert_eq!(out, Err(malformed(INVALID, 0)));
-    assert_eq!(left, 1000 - 2);
+    // Stage 1's 2 bytes, then the failed stage's bound: 2 × 1032 within its cap of 100 (#1009).
+    assert_eq!(left, 1000 - 2 - 100);
+}
+
+/// A failed FlateDecode stage is charged its work (#1009): a backend error, which reports no
+/// length, the most its input can decode to (1032 bytes per input byte) within the cap; a cut
+/// stream or a buffer past the cap its length within the cap. Each error is chosen before the
+/// charge.
+#[test]
+fn a_failed_flate_stage_is_charged_its_work() {
+    // One input byte: 1032 under a cap above it, at it, and one below it.
+    for (cap, charged) in [(2000, 1032), (1032, 1032), (1031, 1031)] {
+        let fake = Fake::new(Err(BackendError::Malformed("bad")));
+        let (out, left) = run("FlateDecode", None, b"x", &fake, &limits(cap, 10_000));
+        assert_eq!(out, Err(malformed(INVALID, 0)), "{cap}");
+        assert_eq!(left, 10_000 - charged, "{cap}");
+    }
+    let stream = FilterError::LimitExceeded("decoded bytes per stream");
+    // The per-stream cap of 100 sets the cap with 150 left; a charge taken first would leave 50
+    // and name the document.
+    let fake = Fake::new(Err(BackendError::LimitExceeded("output")));
+    let (out, left) = run("FlateDecode", None, b"abc", &fake, &limits(100, 150));
+    assert_eq!(out, Err(stream.clone()));
+    assert_eq!(left, 50);
+    // A buffer past the cap: the same order (39 left after the 5 charged would name the
+    // document), and a length past the cap is charged the cap.
+    let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
+    let (out, left) = run("FlateDecode", None, b"z", &fake, &limits(39, 40));
+    assert_eq!((out, left), (Err(stream.clone()), 35));
+    let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
+    let (out, left) = run("FlateDecode", None, b"z", &fake, &limits(3, 1000));
+    assert_eq!((out, left), (Err(stream), 1000 - 3));
+    // A cut stream whose bytes pass the cap is charged the cap.
+    let fake = Fake::new(Ok((b"partial".to_vec(), 7, DecodeStatus::Truncated)));
+    let (out, left) = run("FlateDecode", None, b"12345", &fake, &limits(5, 1000));
+    assert_eq!((out, left), (Err(malformed(CUT_SHORT, 5)), 1000 - 5));
+}
+
+/// A predictor step that fails after counting rows is charged the rows counted (#1009).
+#[test]
+fn a_failed_predictor_step_is_charged_its_count() {
+    // PNG over rows of three bytes: the first row's algorithm byte is 0, the second's 5.
+    let fake = Fake::complete(b"\x00\x01\x02\x03\x05\x01\x01\x01");
+    let png = ints("Predictor=12 Columns=3");
+    let (out, left) = run("FlateDecode", Some(png), b"z", &fake, &limits(100, 1000));
+    assert_eq!(
+        out,
+        Err(malformed("PNG predictor: row algorithm byte above 4", 4))
+    );
+    assert_eq!(left, 1000 - 8 - 3);
 }
 
 #[test]
@@ -226,7 +283,8 @@ fn the_predictor_runs_on_the_inflated_bytes() {
         out,
         Err(FilterError::LimitExceeded("decoded bytes per document"))
     );
-    assert_eq!(left, 13 - 8);
+    // The refused predictor step is charged its cap, the 5 left (#1009).
+    assert_eq!(left, 0);
 }
 
 #[test]

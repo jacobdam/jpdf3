@@ -1,6 +1,9 @@
 # Proposal: an owner command is the comment's first word, in any case, exactly (#630)
 
-Status: proposed for #630 (audit 0007 AS.1 and Codex CX.2, PR #627), 2026-12-08.
+Status: **applied** by the owner for #630 (#1098), 2026-12-08, in one signed commit:
+`owner-commands.diff` as is, and `test.sh` moved to `ops/protected-tests/hold-automerge/test.sh`
+(manifest entry `hold-automerge`, unchanged), which tests it. Proposed for #630 (audit 0007 AS.1
+and Codex CX.2, PR #627).
 `.github/workflows/owner-commands.yml` is protected (CONSTITUTION 12), so the owner applies
 [`owner-command-word/owner-commands.diff`](owner-command-word/owner-commands.diff) with a signed
 commit. It is made against main at b9cfb10a (the newest change to the workflow is bb8c0f57).

@@ -1,6 +1,7 @@
 # Proposal: the trusted judge jobs restore no cache and take the reference job's uploads by id
 
-Status: proposed for #252 (`ops-security`, `ops-sev:high`), 2026-12-07. Against main 44dd2f0.
+Status: **applied** by the owner for #252 (#1132), 2026-12-08, in one signed commit: `ci.diff` as
+is. Proposed for #252 (`ops-security`, `ops-sev:high`), 2026-12-07. Against main 44dd2f0.
 Touches `.github/workflows/ci.yml` only (protected, CONSTITUTION 12), so the owner applies it with
 signed commits. File: [`judge-cache-scope/ci.diff`](judge-cache-scope/ci.diff) (`git apply`
 from the repository root; 66 lines added, 57 removed; actionlint 1.x reports nothing on the

@@ -1942,3 +1942,35 @@ fn vendored_value_forms_match_the_spec_list() {
         "specs/tooling/arlington.md item 11's table differs from the summary"
     );
 }
+
+/// specs/tooling/arlington.md item 12: `generate` succeeds for every vendored object at each
+/// version and depth, and at 2.0 with depth 3 the counts equal the spec's.
+#[test]
+fn vendored_objects_generate_samples() {
+    use jpdf_arlington::samples::{Label, MAX_DEPTH, Options, generate as samples};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let model = load(&Source::Vendored(root.join("data"))).expect("vendored model loads");
+    assert_eq!(model.objects.len(), 613);
+    for version in [v(1, 0), v(1, 4), v(2, 0)] {
+        for max_depth in [0, 3, MAX_DEPTH] {
+            let opts = Options { version, max_depth };
+            let (mut minimal, mut full, mut total) = (0, 0, 0);
+            for name in model.objects.keys() {
+                let s = samples(&model, name, &opts).expect("a known object, depth under the cap");
+                minimal += s
+                    .samples
+                    .iter()
+                    .filter(|x| x.label == Label::Minimal)
+                    .count();
+                full += s.samples.iter().filter(|x| x.label == Label::Full).count();
+                total += s.samples.len();
+            }
+            eprintln!(
+                "{version} depth {max_depth}: minimal {minimal}, full {full}, samples {total}"
+            );
+            if version == v(2, 0) && max_depth == 3 {
+                assert_eq!((minimal, full), (568, 568), "item 12's counts");
+            }
+        }
+    }
+}

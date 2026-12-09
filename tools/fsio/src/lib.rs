@@ -1,6 +1,11 @@
 //! jpdf-fsio — opens local files without blocking, for `jpdf-cli` and the development tools
-//! (specs/tooling/fsio.md). The one place that knows the per-target `O_NONBLOCK` values.
+//! (specs/tooling/fsio.md). The one place that knows the per-target `O_NONBLOCK` values, and
+//! the one reader of repository inputs under P29 ([`read_repo_input`], ADR 0044).
 #![forbid(unsafe_code)]
+
+mod repo;
+
+pub use repo::{NO_LINK_FLAGS, NoLinkFlags, ReadError, ReadErrorKind, RepoInput, read_repo_input};
 
 use std::fs::{File, OpenOptions};
 use std::io;

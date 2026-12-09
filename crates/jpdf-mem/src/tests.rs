@@ -221,14 +221,28 @@ fn allocation_outside_the_path_passes_s_by_one_request() {
     assert_eq!(m.check(1), refused(1));
 }
 
-/// A gauge whose first read waits until another thread has started its own `admit` and had
-/// time to finish it (S2.1, S3.1 of PR #551). The wait is bounded: a second thread that never
-/// starts sets `timed_out`, which fails the test instead of hanging it (S4.2, S5.1).
+/// Waits for `done` (bounded at 10 s); false on timeout, so a mutant that never sets it fails
+/// a test instead of hanging it (S4.2, S5.1 of PR #551).
+fn wait_for(done: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while !done() {
+        if start.elapsed() >= std::time::Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
+/// A gauge whose first read waits until a second admit on [`PAUSED_METER`] is either blocked
+/// on the admission lock (the meter's `waited` count) or done (S2.1, S3.1 of PR #551; R6.2 of
+/// its round 6, #637). Either way the second admit has gone as far as it can while the first
+/// one reads, so the test needs no sleep.
 struct Paused {
     counted: AtomicUsize,
     armed: AtomicBool,
     reading: AtomicBool,
-    other_started: AtomicBool,
+    other_done: AtomicBool,
     timed_out: AtomicBool,
 }
 
@@ -237,17 +251,13 @@ impl Gauge for Paused {
         let now = self.counted.load(Ordering::SeqCst);
         if self.armed.swap(false, Ordering::SeqCst) {
             self.reading.store(true, Ordering::SeqCst);
-            let start = std::time::Instant::now();
-            while !self.other_started.load(Ordering::SeqCst) {
-                if start.elapsed() >= std::time::Duration::from_secs(10) {
-                    self.timed_out.store(true, Ordering::SeqCst);
-                    return now;
-                }
-                std::thread::yield_now();
+            let other_waits_or_is_done = wait_for(|| {
+                PAUSED_METER.waited.load(Ordering::SeqCst) > 0
+                    || self.other_done.load(Ordering::SeqCst)
+            });
+            if !other_waits_or_is_done {
+                self.timed_out.store(true, Ordering::SeqCst);
             }
-            // Without the lock the other admit, its allocation and its release take
-            // microseconds; with it, the other admit waits here.
-            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         now
     }
@@ -256,41 +266,52 @@ impl Gauge for Paused {
     }
 }
 
+/// 10 bytes of room below `S`.
+static PAUSED: Paused = Paused {
+    counted: AtomicUsize::new(S - 10),
+    armed: AtomicBool::new(true),
+    reading: AtomicBool::new(false),
+    other_done: AtomicBool::new(false),
+    timed_out: AtomicBool::new(false),
+};
+/// The meter of `admits_never_pass_on_the_same_room` (static, so [`PAUSED`] can read it).
+static PAUSED_METER: Meter<'static> = Meter::new();
+
 #[test]
 fn admits_never_pass_on_the_same_room() {
-    // 10 bytes of room. A pauses inside its gauge read. B admits 10, allocates them (the
-    // count grows by 10) and releases its reservation, so the reserved total is back to 0
-    // while B's bytes stay counted. Without the lock A would still pass on its stale read.
-    let g = Paused {
-        counted: AtomicUsize::new(S.checked_sub(10).expect("room")),
-        armed: AtomicBool::new(true),
-        reading: AtomicBool::new(false),
-        other_started: AtomicBool::new(false),
-        timed_out: AtomicBool::new(false),
-    };
-    let m = Meter::new();
-    m.install(&g).expect("install");
+    // 10 bytes of room. A pauses inside its gauge read. With the lock, B waits for it and is
+    // then refused on A's reservation. Without it, B admits 10, allocates them (the count grows
+    // by 10) and releases its reservation, so the reserved total is back to 0 while B's bytes
+    // stay counted, and A would pass on its stale read.
+    let (g, m) = (&PAUSED, &PAUSED_METER);
+    m.install(g).expect("install");
     let (a, b) = std::thread::scope(|s| {
         let a = s.spawn(|| m.admit(10));
-        while !g.reading.load(Ordering::SeqCst) {
-            std::thread::yield_now();
-        }
+        // A gauge that is never read (no gauge installed, a check that skips it) leaves A
+        // done without pausing: the test fails here instead of waiting for it.
+        let a_reads = wait_for(|| g.reading.load(Ordering::SeqCst));
         let b = std::thread::Builder::new().spawn_scoped(s, || {
-            g.other_started.store(true, Ordering::SeqCst);
-            let r = m.admit(10)?;
-            g.counted.fetch_add(10, Ordering::SeqCst);
-            drop(r);
-            Ok::<usize, MemError>(10)
+            let done = m.admit(10).map(|r| {
+                g.counted.fetch_add(10, Ordering::SeqCst);
+                drop(r);
+                10
+            });
+            g.other_done.store(true, Ordering::SeqCst);
+            done
         });
-        // B marks itself started from its own body, so A's pause ends only once B runs. A
-        // refused spawn releases A before the test fails, so the scope can end.
+        // A refused spawn releases A before the test fails, so the scope can end.
         if b.is_err() {
-            g.other_started.store(true, Ordering::SeqCst);
+            g.other_done.store(true, Ordering::SeqCst);
         }
         let b = b.expect("spawn b");
+        assert!(a_reads, "A read the gauge within 10 s");
         (a.join().expect("join a"), b.join().expect("join b"))
     });
-    assert!(!g.timed_out.load(Ordering::SeqCst), "B started within 10 s");
+    assert!(
+        !g.timed_out.load(Ordering::SeqCst),
+        "B waited or ended within 10 s"
+    );
+    assert_eq!(m.waited.load(Ordering::SeqCst), 1, "B waited for A's lock");
     // A's reservation is still held here, as its allocation would be.
     assert_eq!(
         a.as_ref().map(Reservation::bytes),
@@ -337,9 +358,27 @@ fn helpers_hold_their_reservation_while_allocating() {
         DURING.try_btree_insert(&mut t, Spy(2), ()).map(|_| ()),
         Ok(())
     );
-    // One internal node of (Spy, ()): 11 × 1 + 0 + 13 × 8 = 115 bytes.
-    assert_eq!(SEEN.load(Ordering::SeqCst), 115);
+    // One internal node of (Spy, ()): a leaf of 8 + 2 + 2 + 11 × 1 + 0 = 23 bytes, padded to
+    // 24, then 12 × 8 edges = 120 bytes.
+    assert_eq!(SEEN.load(Ordering::SeqCst), 120);
     assert_eq!(DURING.reserved(), 0, "released once inserted");
+}
+
+#[test]
+fn meter_debug_shows_the_gauge_and_the_reserved_total() {
+    let g = Fake::new(H);
+    let m = Meter::new();
+    assert_eq!(
+        format!("{m:?}"),
+        "Meter { gauge_installed: false, reserved: 0 }"
+    );
+    m.install(&g).expect("install");
+    let r = m.admit(7).expect("7");
+    assert_eq!(
+        format!("{m:?}"),
+        "Meter { gauge_installed: true, reserved: 7 }"
+    );
+    drop(r);
 }
 
 #[test]
@@ -541,8 +580,49 @@ fn soft_cap_boundary_try_box() {
 fn soft_cap_boundary_try_arc() {
     let g = Fake::new(H);
     let m = meter(&g);
-    // 8 bytes of value plus the strong and weak counts.
+    // The strong and weak counts, then 8 bytes of value.
     boundary(&g, 24, || m.try_arc(5u64));
+    // 16 + 3 bytes, padded to the counts' alignment of 8: 24, not 19.
+    boundary(&g, 24, || m.try_arc([5u8; 3]));
+    // A 64-byte value aligned to 64 starts at offset 64, past the counts' 16 bytes: 128, not 80
+    // (CX.10 of audit 0007).
+    #[derive(Debug)]
+    #[repr(align(64))]
+    struct Wide([u8; 64]);
+    boundary(&g, 128, || m.try_arc(Wide([5; 64])));
+    g.room(128);
+    assert_eq!(m.try_arc(Wide([6; 64])).map(|w| w.0[63]), Ok(6));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn btree_node_estimate_counts_every_field() {
+    // (u32, u64): a leaf of 8 + 2 + 2 + 11 × 4 + 11 × 8 = 144 bytes, then 12 × 8 edges: 240,
+    // std's node size for these types (audit 0007 AC.2; 11 × 12 + 13 × 8 = 236 left out the
+    // two u16 fields).
+    assert_eq!(btree_node_bytes::<u32, u64>(), Ok(240));
+    // (u8, u8): 8 + 2 + 2 + 11 + 11 = 34, padded to 40, then 96: 136.
+    assert_eq!(btree_node_bytes::<u8, u8>(), Ok(136));
+    // A 16-aligned key starts at 16, after the 12 bytes of the first three fields: 16 + 176 =
+    // 192, then 96: 288.
+    assert_eq!(btree_node_bytes::<u128, ()>(), Ok(288));
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn layouts_past_isize_are_overflow() {
+    assert_eq!(arc_bytes::<[u8; 16]>(), Ok(32));
+    // A layout's size, rounded up to its alignment, is at most `isize::MAX` (BIG = 2⁶³ − 1):
+    // 8 + (BIG − 15) = 2⁶³ − 8 fits, 8 + (BIG − 14) rounds up to 2⁶³ and doesn't.
+    let bytes = |n| Layout::from_size_align(n, 1).expect("a byte array's layout");
+    assert_eq!(
+        c_layout(&[Layout::new::<u64>(), bytes(BIG - 14)]),
+        Err(MemError::Overflow)
+    );
+    assert_eq!(
+        c_layout(&[Layout::new::<u64>(), bytes(BIG - 15)]).map(|l| l.size()),
+        Ok(BIG - 7)
+    );
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -550,12 +630,13 @@ fn soft_cap_boundary_try_arc() {
 fn soft_cap_boundary_try_btree_insert() {
     let g = Fake::new(H);
     let m = meter(&g);
-    // 11 × (4 + 8) + 13 × 8 = 236 bytes, checked on every insert.
+    // One internal node, 240 bytes (`btree_node_estimate_counts_every_field`), checked on
+    // every insert.
     let mut t: BTreeMap<u32, u64> = BTreeMap::new();
-    boundary(&g, 236, || m.try_btree_insert(&mut t, 1, 2));
+    boundary(&g, 240, || m.try_btree_insert(&mut t, 1, 2));
     assert_eq!(t.len(), 1);
-    g.room(235);
-    assert_eq!(m.try_btree_insert(&mut t, 2, 3).map(|_| ()), refused(236));
+    g.room(239);
+    assert_eq!(m.try_btree_insert(&mut t, 2, 3).map(|_| ()), refused(240));
     assert_eq!(t.len(), 1, "unchanged on refusal");
 }
 

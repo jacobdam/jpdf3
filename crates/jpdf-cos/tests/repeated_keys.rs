@@ -14,8 +14,11 @@
 //!   other (`SPLIT`), they read its last entry alone so too; byte-identical files of different
 //!   rows read alike;
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
-//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads every file with
-//!   a repeat as the file with its last entry alone (`Dict::get`'s rule since #976).
+//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as
+//!   the file with its last entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976)
+//!   changes on purpose, with the one-entry files jpdf reads each of them as today. That reading
+//!   leaves out `RepeatedKey` (#1120), which says that a key repeats, not which entry was read;
+//!   `jpdf_reports_each_repeat_it_reads` pins it on every row.
 //!
 //! Each row compares a file with a repeat to the one-entry files of the same key, never to
 //! another key's or to what the engines read for one entry: how jpdf reads one entry (a lone
@@ -23,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use jpdf_syntax::{Limits, XrefDocument};
+use jpdf_syntax::{Limits, Recovery, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/repeated_keys.tsv");
 
@@ -68,6 +71,38 @@ const SPLIT: &str = "\
     pages.Count:ab pages.Count:an pages.Count:nn pages.Count:anb pages.Count:abn \
     page.Type~pages:ab page.Type~pages:anb \
     page.Kids:aa page.Kids:ab page.Kids:ba page.Kids:na page.Kids:an page.Kids:nn page.Kids:anb page.Kids:abn";
+
+/// The rows (`<key>:<shape>`) jpdf reads unlike the file with their last entry alone, each with
+/// the one-entry files (`-`, `a`, `b`, `n`) whose reading jpdf gives it today (none: `*`):
+/// - `Dict::get` reads the first entry, a null included, so `ab` reads as `a`;
+/// - `update.Prev:na` and `:nn` read as `b`: `Dict::get` answers the first null, which is
+///   "/Prev is not an integer", the chain read's error `/N` gives, which since #1032 starts the
+///   rebuild (`rebuilt BadSection`);
+/// - `TrailerParts::fill_from` keeps the first usable `/Root` (a reference) and `/Size` (an
+///   integer), skipping a null or another type with `TrailerEntryFallback`, so
+///   the `na` rows of the `/Root` and `/Size` keys and the `ba` rows of the keys whose `b` is
+///   not usable (`trailer.Root~str`, `update.Root~str`, `trailer.Size`) read as `a` with that
+///   kind added, as no one-entry file does (`*`);
+/// - `trailer.Encrypt:an`, `:nn` and `:abn` are refused as encrypted documents, as `a` and `b`
+///   are (an unresolved reference counts as present): the trailer check asks whether
+///   `Dict::get` answers anything, and it answers their first entry (for `nn`, the first null).
+const JPDF_TODAY: &str = "\
+    trailer.Root:ab=a trailer.Root:ba=b trailer.Root:na=* trailer.Root:an=a trailer.Root:anb=a trailer.Root:abn=a \
+    trailer.Root~str:ab=a trailer.Root~str:ba=* trailer.Root~str:na=* trailer.Root~str:an=a trailer.Root~str:anb=a trailer.Root~str:abn=a \
+    trailer.Size:ab=a trailer.Size:ba=* trailer.Size:na=* trailer.Size:an=a trailer.Size:anb=a trailer.Size:abn=a \
+    trailer.Size~int:ab=a trailer.Size~int:ba=b trailer.Size~int:na=* trailer.Size~int:an=a trailer.Size~int:anb=a trailer.Size~int:abn=a \
+    trailer.Encrypt:an=ab trailer.Encrypt:nn=ab trailer.Encrypt:abn=ab \
+    update.Root:ab=a update.Root:ba=b update.Root:na=* update.Root:an=a update.Root:anb=a update.Root:abn=a \
+    update.Root~str:ab=a update.Root~str:ba=* update.Root~str:na=* update.Root~str:an=a update.Root~str:anb=a update.Root~str:abn=a \
+    update.Prev:ab=a update.Prev:ba=b update.Prev:na=b update.Prev:an=a update.Prev:nn=b update.Prev:anb=a update.Prev:abn=a \
+    catalog.Pages:ab=a catalog.Pages:ba=b catalog.Pages:na=-n catalog.Pages:an=a catalog.Pages:anb=a catalog.Pages:abn=a \
+    catalog.Type:ab=a catalog.Type:ba=-bn catalog.Type:na=-bn catalog.Type:an=a catalog.Type:anb=a catalog.Type:abn=a \
+    pages.Kids:ab=a pages.Kids:ba=b pages.Kids:na=-n pages.Kids:an=a pages.Kids:anb=a pages.Kids:abn=a \
+    pages.Count:ab=a pages.Count:ba=-bn pages.Count:na=-bn pages.Count:an=a pages.Count:anb=a pages.Count:abn=a \
+    pages.Type:ab=a pages.Type:ba=-bn pages.Type:na=-bn pages.Type:an=a pages.Type:anb=a pages.Type:abn=a \
+    page.Type:ab=a page.Type:ba=b page.Type:na=-n page.Type:an=a page.Type:anb=a page.Type:abn=a \
+    page.Type~pages:ab=a page.Type~pages:ba=b page.Type~pages:na=-n page.Type~pages:an=a page.Type~pages:anb=a page.Type~pages:abn=a \
+    page.Kids:na=-n page.Kids:an=ab page.Kids:abn=ab";
 
 fn values(shape: &str, a: &str, b: &str) -> Vec<String> {
     if shape == "-" {
@@ -256,19 +291,34 @@ fn fnv1a64(data: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// jpdf's reading: the page count and the tolerance kinds, or the error.
-fn jpdf(data: &[u8]) -> String {
+/// jpdf's open: `XrefDocument::parse`, then the page walk; the page count and the report.
+fn open(data: &[u8]) -> Result<(usize, Recovery), jpdf_cos::CosError> {
     let limits = Limits::default();
-    let opened = XrefDocument::parse(data, &limits)
+    XrefDocument::parse(data, &limits)
         .map_err(jpdf_cos::CosError::from)
         .and_then(|doc| {
             let (pages, walked) = jpdf_cos::flat_page_tree(&doc, &limits)?;
-            Ok((pages, doc.recovery().adding(walked).tolerances()))
-        });
-    match opened {
-        Ok((pages, tolerances)) => {
-            let kinds: Vec<String> = tolerances.iter().map(|k| format!("{k:?}")).collect();
-            format!("{pages} {}", kinds.join(","))
+            Ok((pages, doc.recovery().adding(walked)))
+        })
+}
+
+/// jpdf's reading: the page count, the tolerance kinds but `RepeatedKey` and the rebuild's
+/// cause, or the error.
+fn jpdf(data: &[u8]) -> String {
+    match open(data) {
+        // Since #1032 a file whose chain read is malformed (`update.Prev`'s `/N`) is rebuilt;
+        // the cause is part of the reading, so the rebuilt view is told from the chain's.
+        Ok((pages, recovery)) => {
+            let kinds: Vec<String> = recovery
+                .tolerances()
+                .iter()
+                .filter(|k| *k != Tolerance::RepeatedKey)
+                .map(|k| format!("{k:?}"))
+                .collect();
+            match recovery.rebuild() {
+                None => format!("{pages} {}", kinds.join(",")),
+                Some(cause) => format!("{pages} {} rebuilt {cause:?}", kinds.join(",")),
+            }
         }
         Err(e) => format!("x {e}"),
     }
@@ -435,8 +485,21 @@ fn identical_files_read_alike() {
     assert_eq!(rows[&("trailer.Root".to_owned(), "b".to_owned())], second);
 }
 
-/// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds or
-/// error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
+/// Which of the one-entry files (`-`, `a`, `b`, `n`) jpdf reads like `reading`, or `*`.
+fn like(key: &str, reading: &str) -> String {
+    let same: String = ["-", "a", "b", "n"]
+        .into_iter()
+        .filter(|s| jpdf(&build(key, s)) == reading)
+        .collect();
+    if same.is_empty() {
+        "*".to_owned()
+    } else {
+        same
+    }
+}
+
+/// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds,
+/// rebuild or error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
 /// files (a nested page tree), so on those two keys only a null entry tells a repeat's
 /// readings apart (`trailer.Encrypt:na` is refused, as `a` is, while `an` opens, as `n` does).
@@ -510,4 +573,35 @@ fn jpdf_readings_of_the_changed_rows_are_pinned() {
         checked += 1;
     }
     assert_eq!(checked, 18);
+}
+
+/// #1120: every file jpdf opens reports `RepeatedKey` exactly when its row's key has two or
+/// more entries (every key of the table is one jpdf reads), whatever their values, unless the
+/// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
+/// dropped with it, and the scan notes none; the walk and the resolves on the rebuilt view
+/// still note theirs, but the four rebuilt rows repeat only `/Prev`). The rows jpdf refuses
+/// report nothing.
+#[test]
+fn jpdf_reports_each_repeat_it_reads() {
+    let (mut repeated, mut single, mut rebuilt, mut refused) = (0, 0, 0, 0);
+    for (k, _, _) in KEYS {
+        for s in SHAPES.split_whitespace() {
+            let Ok((_, recovery)) = open(&build(k, s)) else {
+                refused += 1;
+                continue;
+            };
+            let reported = recovery.tolerances().contains(Tolerance::RepeatedKey);
+            if recovery.rebuild().is_some() {
+                rebuilt += 1;
+                assert!(!reported, "{k}:{s}");
+            } else if s.len() > 1 {
+                repeated += 1;
+                assert!(reported, "{k}:{s}");
+            } else {
+                single += 1;
+                assert!(!reported, "{k}:{s}");
+            }
+        }
+    }
+    assert_eq!((repeated, single, rebuilt, refused), (101, 41, 4, 46));
 }

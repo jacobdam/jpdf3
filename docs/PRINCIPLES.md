@@ -119,9 +119,14 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `JPDF_MEM_CAP_MIB` and `JPDF_MEM_REPORT` (`tools/jpdf-cli/tests/memory.rs`); the limits
   harness against its baseline (specs/tooling/limits.md) in `cargo xtask ci linux` at `--mib 64`
   on every PR and in the nightly at 500 MiB (task 8, #517), and with the footprint on macOS in
-  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518). Not yet:
+  `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518); every fuzz target
+  under `CappedAlloc` at 1024 MiB with its gauge (`every_target_installs_the_capped_allocator`
+  in `xtask/src/fuzz.rs`) and the nightly's replay of each corpus without a sanitizer under
+  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13). Not yet:
   jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
-  in `cargo xtask ci linux` (task 6); the nightly fuzz replay (task 10).
+  in `cargo xtask ci linux` (task 6); for replayed fuzz inputs, the counted peak against a
+  baseline and the OS peak under 2 GiB − 64 MiB (the replay checks only each exit status, under
+  the 1024 MiB cap and the 2 GiB address-space limit).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
   stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
@@ -347,9 +352,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   repeated keys or refuses, compares or picks among a repeated key's values: for any key it
   reads, in a dictionary within its entry bound, its outcome with the key repeated equals
   its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
-  entry holding the value for `Some`). The rule's reading is measured by its own P14 table,
-  with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
-  twice" value.
+  entry holding the value for `Some`), except the recovery report's `RepeatedKey`, which
+  jpdf-syntax's lookup (`Dict::lookup`) sets for a repeat (#1120, specs/core/recovery.md).
+  The rule's reading is measured by its own P14 table, with a near miss for each caller
+  (#739); a tolerance's own table doesn't repeat the "key twice" value.
 - **Decided in:** ADR 0033.
 - **Enforced by:** measurement: the engine tables of specs/core/repeated-keys.md and their
   tests, which check each engine and jpdf against the last-entry reading on every repeat row
@@ -357,8 +363,9 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   scans for repeated keys is reviewer vigilance.
 - **Reviewers check:** no code outside jpdf-syntax iterates a dictionary's entries to find,
   count, compare or choose among repeated keys (counting all entries for a size bound is
-  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` (directly or
-  through a helper that calls it); a security handler value accepted outside ADR 0033
+  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` or
+  `Dict::get_noting` (directly or through a helper that calls one), never reading whether a
+  key repeats; a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
 
@@ -385,6 +392,30 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   a minor (clause 5).
 - **Paths:** `tools/corpus/`, `tools/fsio/`, `xtask/src/nightly.rs`, `specs/tooling/corpus.md`,
   `specs/tooling/fsio.md`.
+
+## P30. The reader reads only through `FileBytes`; a run that stops for missing bytes leaves its state as at its last commit point
+- **Invariant:** for any file and any sequence of supplies, reruns, evictions and cancels, each
+  operation that ends gives the result it gives on the file with every chunk held, run after
+  the same operations that ended before it, under the same limits (but for
+  `LimitExceeded("memory")`); a run that ends in `NeedData`, and a cancel, leave `DocState` as it
+  was at its operation's last commit point; every `NeedData` names at least one chunk not held when it
+  was returned; no code outside `FileBytes` reads the file's bytes.
+- **Decided in:** ADR 0045.
+- **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
+  `FileBytes`; its mutable state is `DocState`, written only through logged methods), task 6
+  the starved-source harness (measurement), task 7 the `cargo xtask` lint on `NeedData` arms,
+  catch-all error arms and `Cell`/`RefCell` fields outside `DocState` and `FileBytes`; reviewer vigilance for
+  what they don't see.
+- **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
+  code catches `NeedData` outside the engine's supply loop, by an arm or by a combinator; every
+  write a reader makes that outlives a run goes through a `DocState` method that logs it, and
+  no reader keeps state between runs anywhere else; only the readers ADR 0045 point 6 names
+  (or a later ADR adds) have commit points, and a rerun runs nothing before the last one; a
+  `NeedData` names only the chunks of the range being read (or, for the rebuild scan, its next
+  batch), never the whole file; linearization data decides only fetch order, never what an
+  object is.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-cos/`, `crates/jpdf-engine/`,
+  `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
 
 ## P31. A job checks only its own trace; workers hold replicas; edits live in an overlay; display items name their source
 - **Invariant:** a job (one engine call the host makes, ADR 0045's operation) gives a final
