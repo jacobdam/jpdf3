@@ -2,8 +2,8 @@
 //! audit 0001). Spec:
 //! specs/cli/jpdf-cli.md (the CLI prints these messages, ops/judge/CONTRACT.md §1).
 
-use jpdf_engine::{CHUNK, Document, EngineError, FileBytes, Limits};
-use jpdf_testgen::{classic_pdf, minimal_pdf};
+use jpdf_engine::{Document, EngineError, FileBytes, Limits};
+use jpdf_testgen::minimal_pdf;
 
 /// `max_file_size` at the file's exact length opens; one byte less refuses it, through each entry
 /// point. Each checks the size on the clamped limits before its store is used and again in
@@ -87,52 +87,5 @@ fn open_error_text_names_the_offset() {
     assert_eq!(
         e.map_err(|e| e.to_string()),
         Err("malformed PDF: startxref not found at byte 0".to_string())
-    );
-}
-
-/// A store missing a chunk the open reads (ADR 0045 task 5, #1157): the walk's resolve of page
-/// 4, in chunk 1, is `NeedData`, which the engine reports as not implemented until the supply
-/// loop of task 9 (#1159) passes it on. (That no miss is kept, so no rebuild starts, is
-/// `a_resolve_into_a_missing_chunk_is_need_data_and_the_rerun_matches` in jpdf-syntax.) Objects 3 and 5
-/// are strings that put page 4 in chunk 1 and the table in chunk 3, so the `startxref` window
-/// (the last 64 KiB) reads chunks 2 and 3 only. With every chunk held, `open` reads the file as
-/// `open_slice` does.
-#[test]
-fn a_store_missing_a_chunk_the_open_reads_is_not_implemented_yet() {
-    let string = |n: usize| {
-        let mut s = b"(".to_vec();
-        s.resize(n, b'x');
-        s.push(b')');
-        s
-    };
-    let objects = [
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
-        string(CHUNK),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
-        string(CHUNK.saturating_mul(2)),
-    ];
-    let bodies: Vec<&[u8]> = objects.iter().map(Vec::as_slice).collect();
-    let file = classic_pdf(&bodies, b"");
-    let page = file.windows(7).position(|w| w == b"4 0 obj");
-    assert_eq!(page.map(|at| at / CHUNK), Some(1));
-    assert_eq!(file.len().saturating_sub(64 * 1024) / CHUNK, 2);
-    let open = |missing: Option<usize>| {
-        let len = u64::try_from(file.len()).expect("small");
-        let mut store = FileBytes::new(len, &Limits::default()).expect("within the limit");
-        for (i, chunk) in file.chunks(CHUNK).enumerate() {
-            if Some(i) != missing {
-                store.supply(i, chunk).expect("a new chunk");
-            }
-        }
-        Document::open(store, &Limits::default()).map(|d| (d.page_count(), d.recovery()))
-    };
-    let whole =
-        Document::open_slice(&file, &Limits::default()).map(|d| (d.page_count(), d.recovery()));
-    assert_eq!(whole.as_ref().map(|(pages, _)| *pages), Ok(1));
-    assert_eq!(open(None), whole);
-    assert_eq!(
-        open(Some(1)),
-        Err(EngineError::Unsupported("reading a file in chunks"))
     );
 }

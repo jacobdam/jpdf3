@@ -59,4 +59,4 @@ pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};
 pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object, Stream};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
-pub use xref::{Opened, XrefDocument};
+pub use xref::{Opened, ReadFailure, XrefDocument};

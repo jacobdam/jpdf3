@@ -100,6 +100,7 @@ name = "jpdf-engine"
 version = "0.0.0"
 dependencies = [
  "jpdf-cos",
+ "jpdf-mem",
  "jpdf-syntax",
  "jpdf-testgen",
 ]

@@ -53,10 +53,10 @@ chunk a view of it); task 5 (#1157) passes `NeedData` through the chain read, ta
    `FileSlice` derefs to `[u8]`. Reads take `&self` and `supply` takes `&mut self`, so no
    chunk changes while a read borrows it (ADR 0045 point 8).
 5. **`SyntaxError::NeedData(ChunkSet)`** is a new variant. `ChunkSet::as_slice` gives the chunk
-   indices. Its text is `file bytes needed: N chunks` (`1 chunk` for one). `jpdf-engine` turns
-   it into `Unsupported("reading a file in chunks")`: since task 5 every reader passes it on
-   (specs/core/reader-input.md items 6 to 9), and task 9 (#1159) replaces that arm with the
-   supply loop that hands it to the caller (ADR 0045 point 11).
+   indices. Its text is `file bytes needed: N chunks` (`1 chunk` for one). Since task 5 every reader
+   passes it on (specs/core/reader-input.md items 6 to 9), and since task 9 (#1159)
+   `jpdf-engine`'s supply loop hands it to the caller (ADR 0045 point 11;
+   specs/core/supply-loop.md).
 6. **Helpers:** `len`, `is_empty`, `chunk_count`, `is_held(index)` and `chunk_span(index)`
    (the chunk's byte range, `None` at or past the count, checked the same way as `supply`).
    Task 9's `jpdf-cli` and the command protocol answer `NeedData` by these ranges.
@@ -78,8 +78,8 @@ None.
 | `read` | `SyntaxError::NeedData(set)` | a chunk of the range not held |
 | `read` | `SyntaxError::LimitExceeded("memory")` | the missing-chunk list's or the cross-chunk copy's charge refused |
 
-No user sees these yet: jpdf-cli supplies the file whole, and `Document::open` of a partial
-store reports `NeedData` as `Unsupported("reading a file in chunks")` until task 9.
+No user sees these yet: jpdf-cli supplies the file whole (until #1260), and the engine passes
+`NeedData` to its caller (`Step::NeedData`, `EngineError::NeedData`; specs/core/supply-loop.md).
 
 ## Limits
 - `max_file_size` bounds the declared length (boundary: at the limit taken, one byte more

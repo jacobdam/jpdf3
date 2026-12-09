@@ -90,7 +90,8 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
    missed-entry flag back first, then restores, so the flag is the commit point's. A restore
    whose charge is refused (doc-state item 5) is the answer instead. The chain read and the
    rebuild run before an `XrefDocument` exists: their `NeedData` leaves no document, and the
-   store goes with it (task 9, #1159, keeps it across a rerun of `open`).
+   store comes back with it (`parse_keeping`, specs/core/supply-loop.md item 2) for a rerun of
+   `open`.
 8. **`XrefDocument::supply(index, bytes)`** supplies a chunk to the document's own store
    (`FileBytes::supply`, its checks and errors), so the operation can be rerun after
    `NeedData`; it writes nothing else.
@@ -100,9 +101,8 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
    copy (jpdf-cli `info`, which supplies the file whole). `jpdf-engine` re-exports `FileBytes`,
    `CHUNK` and `SupplyError`. The clamp tests and the file size boundary run through all three
    (`each_open` in crates/jpdf-engine/tests/open.rs, `file_size_limit_is_exact`). A store missing a chunk the open reads is
-   `Unsupported("reading a file in chunks")` until task 9's supply loop passes `NeedData` to
-   the caller; no engine operation is begun yet, so the open restores nothing (task 9 brackets
-   it).
+   `EngineError::NeedData` (task 9's supply loop, specs/core/supply-loop.md item 5); no engine
+   operation is begun, so the open restores nothing.
 
 ## Persistence
 None: read-only.
@@ -114,7 +114,7 @@ None.
 No new error kind. `NeedData` (specs/core/file-bytes.md) can come from every read listed above
 when the store lacks a chunk; with every chunk held (every production path today: jpdf-cli and
 the fuzz targets supply the file whole) no read returns it. Through the engine it is
-`Unsupported("reading a file in chunks")` (item 9). A refused copy is `LimitExceeded("memory")`, as every `jpdf-mem` charge.
+`EngineError::NeedData` (item 9; specs/core/supply-loop.md). A refused copy is `LimitExceeded("memory")`, as every `jpdf-mem` charge.
 
 ## Limits
 Every existing limit keeps its value, its check and its place: the lexing budget is charged per
@@ -201,9 +201,9 @@ known chunks (`the_fixture_lies_where_the_tests_say` pins them), and one slot re
 - `a_slot_read_passes_need_data_on_past_its_budget_check`: `<` as chunk 0's last byte under a
   spent budget: `NeedData([1])`, and with chunk 1 held, `LimitExceeded("bytes lexed per job")`.
 
-crates/jpdf-engine/tests/boundaries.rs: `a_store_missing_a_chunk_the_open_reads_is_not_implemented_yet`
-(a page in a missing chunk: `Unsupported("reading a file in chunks")`; a full store opens as
-`open_slice` does).
+crates/jpdf-engine/tests/supply.rs: `document_open_passes_need_data_on` (task 9 replaced
+`a_store_missing_a_chunk_the_open_reads_is_not_implemented_yet`: a store missing a chunk is
+`NeedData` naming it; a full store opens as `open_slice` does).
 
 Hand mutants (each fails the test named): `read_xref_stm` without its `NeedData` arm
 (`a_hybrid_stream…`); `answer` without its arm (`a_slot_read…`); `stopped` restoring nothing
