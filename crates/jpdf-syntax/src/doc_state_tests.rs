@@ -118,12 +118,13 @@ fn a_restore_undoes_each_kind_of_write_and_the_rerun_charges_the_same() {
     doc.begin(OPEN).unwrap();
     let start = seen(&doc);
     let run = |doc: &XrefDocument<'_>| {
+        let before = crate::mem::charges();
         let got: Vec<_> = (1..=4).map(|n| doc.resolve(obj(n))).collect();
         assert!(got[..3].iter().all(Result::is_ok), "{got:?}");
         assert!(matches!(got[3], Err(SyntaxError::Malformed { .. })));
-        seen(doc)
+        (seen(doc), crate::mem::charges() - before)
     };
-    let first = run(&doc);
+    let (first, first_charges) = run(&doc);
     // Every kind changed.
     assert!(first.used > start.used && first.objects > start.objects);
     assert_eq!(
@@ -139,7 +140,7 @@ fn a_restore_undoes_each_kind_of_write_and_the_rerun_charges_the_same() {
     assert_eq!(seen(&doc), start);
     assert_eq!(doc.state().log_len(), 0);
     // Still in progress: the rerun's writes are logged and restored again.
-    assert_eq!(run(&doc), first);
+    assert_eq!(run(&doc), (first, first_charges));
     doc.restore().unwrap();
     assert_eq!(seen(&doc), start);
 }
@@ -481,4 +482,40 @@ fn a_restore_inserts_a_removed_key_again() {
     refuse(gauge, usize::MAX);
     s.insert_span(70, 80).unwrap();
     assert_eq!(s.log_len(), 1, "PAGE in progress");
+}
+
+/// `begin` makes the state at that moment the commit point, counters included: writes made
+/// before it with no operation in progress, or between an `end` and the next `begin`, are kept
+/// by a restore.
+#[test]
+fn begin_is_the_commit_point_after_earlier_writes() {
+    let data = four();
+    let mut doc = parse(&data);
+    doc.resolve(obj(3)).unwrap();
+    doc.retain(5).unwrap();
+    doc.begin(PAGE).unwrap();
+    let begun = seen(&doc);
+    assert_eq!(begun.cached, 1);
+    doc.resolve(obj(4)).unwrap();
+    doc.retain(7).unwrap();
+    doc.restore().unwrap();
+    assert_eq!(seen(&doc), begun);
+    // Between an `end` and the next `begin`.
+    doc.resolve(obj(2)).unwrap();
+    doc.end();
+    doc.resolve(obj(4)).unwrap();
+    doc.begin(OPEN).unwrap();
+    let again = seen(&doc);
+    assert_eq!(again.cached, 3);
+    doc.resolve(obj(1)).unwrap();
+    doc.restore().unwrap();
+    assert_eq!(seen(&doc), again);
+    // A `begin` that cancels another operation: the cancelled state, with the writes before the
+    // first operation, is the new commit point.
+    doc.resolve(obj(1)).unwrap();
+    doc.begin(PAGE).unwrap();
+    assert_eq!(seen(&doc), again);
+    doc.resolve(obj(1)).unwrap();
+    doc.restore().unwrap();
+    assert_eq!(seen(&doc), again);
 }

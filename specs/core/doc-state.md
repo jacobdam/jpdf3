@@ -17,7 +17,8 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
    `lexer.rs`: bytes lexed `used`, objects built `objects`, tolerances `noted`), and from
    `XrefDocument` the spans, the object cache, the object-stream tables, `retained`, the
    missed-entry flag and the object-stream load flag. `XrefDocument` keeps one field, `state`,
-   and its other fields are set when its view is built and never written again. After this
+   and no read writes its other fields: they are set when its view is built, except
+   `decryptor`, which `EncryptedDocument::attach` sets through `&mut self` (item 6). After this
    part no `Cell` or `RefCell` field is left in `jpdf-syntax` outside `doc_state.rs` (the
    thread-local charge counter of `mem.rs` is test-only, not a field).
 2. **Counters and maps.** The counters (`used`, `objects`, `noted`, `retained`, the missed flag,
@@ -103,6 +104,7 @@ Self-check before review:
   | no operation | — | a restore after `end`, and with none begun, changes nothing |
   | begin, same operation | — | its logged writes stay logged and are restored later |
   | begin, another operation | the first operation's writes | the second's commit point is the cancelled state |
+| begin's commit point | writes after `begin` | counter and map writes before `begin` with no operation, and between `end` and the next `begin` |
   | first write per key | the commit-point value, after two writes | one entry for insert, take back, insert |
   | log charge refused | — (write refused, state unchanged) | the map's charge refused after the entry: unchanged, and restore leaves it so |
   | clear ends the operation | — | writes after the clear are not logged |
@@ -126,7 +128,8 @@ insert per distinct key; a restore walks the log once.
 `crates/jpdf-syntax/src/doc_state_tests.rs`: a restore after each kind of write (bytes lexed,
 objects built, a span, a cache entry, `retained` by a resolve and by `retain`, a noted
 tolerance, the missed flag, an object-stream table, the load flag, a span written over a
-commit-point value), with the rerun after it making the same writes and charges; one log entry
+commit-point value), with the rerun after it making the same writes and the same number of
+`jpdf-mem` charges; `begin` as the commit point after earlier writes; one log entry
 per key; `commit`, `end`, `cancel` and `begin` (same and another operation); no logging and no
 extra charge without an operation, one charge per distinct key with one; a refused log charge
 and a refused map charge after it; a refused re-insert on restore; clearing the caches; the
