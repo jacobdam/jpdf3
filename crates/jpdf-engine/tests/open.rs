@@ -33,8 +33,10 @@ fn each_open(bytes: &[u8], limits: &Limits) -> Result<(usize, Limits), EngineErr
     let read = |d: Document| (d.page_count(), d.limits().clone());
     let slice = Document::open_slice(bytes, limits).map(read);
     let vec = Document::open_vec(bytes.to_vec(), limits).map(read);
-    let store = FileBytes::whole(bytes, &Limits::default()).expect("a store");
-    let open = Document::open(store, limits).map(read);
+    let open = FileBytes::whole(bytes, &Limits::default())
+        .map_err(EngineError::from)
+        .and_then(|store| Document::open(store, limits))
+        .map(read);
     assert_eq!(vec, slice, "open_vec");
     assert_eq!(open, slice, "open");
     slice
