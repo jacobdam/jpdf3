@@ -1,15 +1,23 @@
 //! Tests of revisions 5 and 6 (specs/core/security-handler.md, Tests). `r5`, `r6`, `r6empty`,
 //! `r6meta`, `r6perm` and `r6utf8` come from files qpdf 12.4.2 encrypted (`--bits=256`, with
 //! `--force-R5` for `r5`; fixtures we created, CONSTITUTION 18: only their dictionary values
-//! are committed), each key qpdf's `--show-encryption-key` output. Passwords: `userN`/`ownerN`
-//! with the name's suffix (`r6empty`: the empty user password, owner `owner6e`; `r6utf8`: `日本`
-//! and `ö`).
+//! are committed), each key qpdf's `--show-encryption-key` output. The others an independent
+//! Python implementation (`crates/jpdf-crypt/probe/r56.py`: hashlib, LibreSSL's AES) wrote from
+//! chosen salts and keys (its `forge` mode): `r6cut` (user `x` × 127 then `yz`, owner `x` × 127
+//! then `ow`: both cut to the same 127 bytes), `r6pmis` (`/Perms` encrypts the permissions
+//! -3392 with the marker, `/P` is -4), `r6pnom` (`/Perms` without the marker), `r6pf` (`/P` is
+//! -3904 in both), `r5f`, `r6long` (user `user`, owner `o` × 127 then `p`) and `r6eq`, whose
+//! `/U` validation hash stops at round 76 on a last byte of 44 (76 − 32). Passwords:
+//! `userN`/`ownerN` with the name's suffix (`r6empty`: the empty user password, owner `owner6e`;
+//! `r6utf8`: `日本` and `ö`), `user`/`owner` for the Python's.
 //!
-//! The round counts of each Algorithm 2.B run come from PR #888's independent Python
-//! implementation (`crates/jpdf-crypt/probe/r56.py` at fc026eb), not from this crate; the
-//! script, with its `check` mode that recomputes them, lands with #911 (ADR 0033 task 2).
+//! The round counts of each Algorithm 2.B run, and each key, come from that Python
+//! implementation, not from this crate: its `check` mode unlocks every case of
+//! `aes_vectors_unlock_with_the_user_and_the_owner_password` and exits non-zero when a who, a
+//! key or a round count differs (`crates/jpdf-crypt/probe/r56.txt` holds its output).
 
 use super::*;
+use crate::PermsCheck;
 use crate::aesv3::{Ctx, MAX_ROUNDS, stop};
 use crate::password::aes_candidate;
 
@@ -20,7 +28,14 @@ r6 6 -4 true 581adb583ff7007d2e4c33ebd48e37318d7e0880462a8cd4ef5dfecc551e340184b
 r6empty 6 -4 true 8f0fc7538836d8be7d9f6bfc90b95eaa9c877582814551f23230d6eae02778a270d29e32cb052ae480228bfd7c5e55b6 d631d3a5260834329b7590c6de4ac0748bb1e059616572ab4851bccc871780eeca94bc97ff95ec9c1cb41bb6ed7a9de7 7e0a4cea0aa87323125329a9f5b120147ded07b4b5e9533715efed3809abd752 769c9585de1a4ee92015dbdb2c2a882a7b3003b3c0fa7276a45a9a22bf6a361d 9d123d33677f3ca66f32fd0fb9580b2e 3a678ed8737b8626e02c194c3856caf6623f3c517dca2599d4a1753ccf6a9d2c
 r6meta 6 -4 false 04b9c17bf1cafd4686824959b9348e351ce16851e573c4fd7f2728b6b3d30cf6ced6bcb1de07c8c6a60c7cc844b5370c 42622a5c2b9617909c8e062fdb203fb6fb2f01acb843bbb17d2359a11d910be1f1430a86661a22d41155fc57754bf140 3f7df38c833bad377690c712749cd77478b758091eea06a878535817fb78676c f3bffbd893bf13ba9889ad6ff7a14d9671c56adcbc83101e0773646af8453426 878400057fdd1a92311bd79104697101 fe1c142ebef420904399245c8451aac83feb0939f48664e870724e54e92400b7
 r6perm 6 -3392 true ac9d12960ddd525523b3f1af2c80c3369ecffb02fd79d6f4e31862ed9fb76c6d720cc15a5205f981065f0473d442ba12 fbbe3b47bf2205f16c294d901cdc6974af16479bbaeccc562cb22cdec6f6ffd89924ef54e8769369d985d44186991b34 b984cd6d32c4f38e4ea125dc659d82af4b1395dd5fd6fb519e027182bd05d738 fac21fd65528e594807bac86edf758263ca0010c2ff63850a406f840ff32e422 769d5a6da864c0b0e35df941ba0597e5 decd5f073b9fec70c93335e2a4d61a450d55acb4ae39ab720ce4dc093d366dd3
-r6utf8 6 -4 true 5402c9ac6dec492b794f3976e167cb25c7fed50cf7f4bd0bbe280d6c5edb9d36b7c8b58366c1bb834bb6a32a6b4f58c7 e47534af634d795c42ec1dab4f14122996823fd1d64b0107fb99f7191500c972e73f2101650fa7a3708c68f49516b63a ea5a4f3369b3ee79ae3d6015f1b47492c2490d226320e91864fb4ed8daa0d5fd 043a81c415937c4ed983d080e54738ef072e457c6c9ef10940fa373a99d09ace 932abc65438c65a8d63251c263593b77 37a8a3fa1ce4d00fcdce2cbbe2492f1be1286985ca946bedf485bd413844bfc0";
+r6utf8 6 -4 true 5402c9ac6dec492b794f3976e167cb25c7fed50cf7f4bd0bbe280d6c5edb9d36b7c8b58366c1bb834bb6a32a6b4f58c7 e47534af634d795c42ec1dab4f14122996823fd1d64b0107fb99f7191500c972e73f2101650fa7a3708c68f49516b63a ea5a4f3369b3ee79ae3d6015f1b47492c2490d226320e91864fb4ed8daa0d5fd 043a81c415937c4ed983d080e54738ef072e457c6c9ef10940fa373a99d09ace 932abc65438c65a8d63251c263593b77 37a8a3fa1ce4d00fcdce2cbbe2492f1be1286985ca946bedf485bd413844bfc0
+r6cut 6 -4 true 11a8e1351bbfdff75c8e734c8e1e1591650c30a47906aa0554e64303ec261922cdebd791f0f1892c7ad2a0b0c6ba291c 102134d5ddf5a7a3e15d641d78104df1842d41028394292f5238e6ffe121bde528afa62fda2da80cba3e32cc17df8bfa e5aee2d212499fd614f29cd225d2e6fce87c5e0ee33fa512d5773e2666002142 16e206d08700a5c2d4c8bfba9ac2318ffbead79d290875d97bba8f24e5d628e8 7243e4cf1dae9c1ffbfb1cfb57a66fd3 86c8259835a5e9b9bce059076bb03b58ea059639c7ee8570c6bea9373ab3684c
+r6pmis 6 -4 true 668eeba2d7b14530d468c95af5bb17f026da7cf8c864787201edd7da7376caa4bdb109551199fa288b47fa218b84bad3 55141fa25bbe2a333005240612560aa051f704a08a0424ce45a332f35d672f3966f9520641d6d40a4557d96bcdae9890 d8133f252d7e174ac36d85e2e0995e7439e33b8b636f77b1d0c353a1c5256ca0 d409009b710a4c08a3d1834c3de42600c8eaa3b21a83771e6e866c80b94954bc 924a49f54963eeb23dcde3698bf54f9e bb2da17850180eae02c8cdacf2189bcceeb8cc551797b7f22813f6fc27e8f6a8
+r6pnom 6 -4 true b46d9536f4320074d3dfe1ee16923f4d5d925639067c3928920f3b632d456ad3ed2751da8c1de5feede8ea7bc5bceb6e 4246379f6a700b64ef58943bdd2297ce7269e6b20c13253f59069d9bcac47eccad5a050fbc7cd65aa87f338b1a75b7c3 2ac6c40e3df105ff6a0fa7613d38f3d3adbbb89175f9c5eea51ef1c2941cc348 fa461fdc9e1c69f43c98b736a6de8462c5434d1488cd87e05ab0a3f6ab3d6dbc f4a61dd732fa4887ca7a702be6b59830 2b5ea7998f5a35b8febe43f25a9773bf6730e8423acf03c23e56b367f6a30ea5
+r6pf 6 -3904 true 29d5fe2dfceffbbf50f39f86e40f40d383744df429ffde47484da13e3fa667df8598ed4345ac3a70c03fec6e3cb591fb 6956a3544a68605441e20de46078d35740b2511a6afde62c8f250697b0627e6387237b9aa9ba81d4fb4255d73dc5a1c6 6cdae1d78704365c27042a46ec5db342c3af2089c1b697466765fb07ca5ce2d5 8ed270c58a34b869af007445f8de6cd9e8c5ab72ad904f1f380a2cb52aee373d f34e5548cac45db10f943cf2b60536f5 e92dcfb123daecf9809130d06e10f0601bdfccd764aee5de3dc324faeeddaf33
+r5f 5 -4 true d03020f379bd7b6d11c2699a1b751b5643c1c4525d61d74ab34090fb455887efa3b96f28d8724ab32b569c6888cc5dd3 b49c8e9e4ac518196ae32dc434d4cd0b01828ea21a7526293eb7d49ffeb5602569072c8522f8a965bcbb48fd888bfd22 df5ddc62cf8af330bda3fae5ed27a2c4501180b2d40f65f2450b61719a24fb6a 044fa2ba8a682b518b8dcbea906a655c7d63c27386148e0c69eb194e4764791d 8f173c1954d561a298e332339b1f1db7 df348668c539895d4ee4ff708215731e5b4fc4f618ec265c284c571521c50808
+r6eq 6 -4 true d41e79d178c83f9550d76f815aaefa768f4c69d5ab574763cf66158f8e43ec54b0799dd83460206ca537e833f546b073 90cc9bedeceeffe84b80092e45e9476709d256706bc9e2ad0a0edf24d6d7d5f8a50ddbf8cbfa68d32c5926127f807d7d 449496e375b3eaf86ad3291480a0a1e2ea453cfc18c1f55a0d5ca2faddf2384a 464ea2fdb4c9fd92b43bec64f49b590378068f224c86e9a564765fee409ea349 c830f604fb952c61dd9c91a406deef6b e1f2bd9d7ee8428840f80c1edea723519b76e5b9911f2adf7cbe0c1290b85bda
+r6long 6 -4 true 262a7e5918b62fa1085ee9ad5d821cfdc7b0a32c98fb94dbf08dea61c8abcb97bd9eceaa3fdf6ef24cde2004e5224f4f 9c8ccc78c67284fef01821767efd1424ac4ca03e7f47dcbf038052fc3f903b6fa5b74b8a01c6393dfb5f16b7cf714e15 0fb8b34a05530bbd9d272ef7c398e75bf74ac70f59f1ae8ea775c45e34b43a6e 7cb6671f5941fb7a36e63f5b127924b4a11d489774c0dc90244908002911df64 594651b1b147a34674da742d04dc48d1 a0eb9ea49ee9ea8c9eaaa64353a5156cb0c36d941f86d3c1ab53643a7dcc27d4";
 
 /// A vector's encryption dictionary (`/V 5`, `/Length 256`, one `/StdCF` filter with `/CFM
 /// /AESV3` and `/Length 32` for strings and streams, as qpdf writes it) and its file key.
@@ -77,8 +92,8 @@ fn edited(file: &str, edits: &str) -> Dict {
     d
 }
 
-/// What an unlock gave: who and the file key.
-type Unlocked = (Unlock, Vec<u8>);
+/// What an unlock gave: who, the file key, the permissions and the `/Perms` check.
+type Unlocked = (Unlock, Vec<u8>, u32, PermsCheck);
 
 /// The result of an unlock and its (SHA-2 runs, AES calls) counts.
 type Outcome = (Result<Unlocked, CryptError>, (u32, u32));
@@ -94,7 +109,7 @@ fn run_rounds(d: &Dict, id: &[u8], password: Option<&str>) -> (Outcome, String) 
     let c = Counting::default();
     let r = unlock(d, id, password, &c, &c).map(|h| {
         let k = h.file_key().to_vec();
-        (h.unlocked_by(), k)
+        (h.unlocked_by(), k, h.permissions(), h.perms_check())
     });
     assert_eq!((c.md5.get(), c.rc4.get()), (0, 0), "MD5 or RC4 for /V 5");
     let mut rounds: Vec<u32> = Vec::new();
@@ -114,15 +129,17 @@ fn run(file: &str, password: Option<&str>) -> Outcome {
 
 /// The work of an unlock whose Algorithm 2.B runs took `rounds` rounds each (0 for revision
 /// 5's SHA-256): one SHA-256 run per hash plus one SHA-2 run and one AES call per round, then,
-/// when it unlocks, one AES call for `/UE` or `/OE`.
-fn work(rounds: &str, unlocked: bool) -> (u32, u32) {
+/// when it unlocks, one AES call for `/UE` or `/OE` and, for revision 6, one for `/Perms`.
+fn work(rounds: &str, unlocked: bool, revision: u8) -> (u32, u32) {
     let r: Vec<u32> = rounds.split(',').filter_map(|n| n.parse().ok()).collect();
     let sum: u32 = r.iter().sum();
     let n = u32::try_from(r.len()).unwrap_or(0);
-    (
-        n.saturating_add(sum),
-        sum.saturating_add(u32::from(unlocked)),
-    )
+    let extra = match (unlocked, revision) {
+        (false, _) => 0,
+        (true, 5) => 1,
+        _ => 2,
+    };
+    (n.saturating_add(sum), sum.saturating_add(extra))
 }
 
 const X127: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
@@ -130,8 +147,9 @@ const X127: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 /// Every vector unlocks with its user and its owner password to its key, and the work pins
 /// how many rounds each Algorithm 2.B run took (the Python's counts) and which checks ran: a
 /// user unlock is two hashes (validation, key), an owner unlock three (the failed user
-/// validation, then the owner's two), a failure two. Columns: file, password (`~` for none),
-/// who (`-` for `IncorrectPassword`, `?` for `PasswordRequired`), the rounds of each hash.
+/// validation, then the owner's two), a failure two. Columns: file, password (`~` for none,
+/// `X127` for 127 × `x`, `X126` for 126, `O127` for 127 × `o`), who (`-` for
+/// `IncorrectPassword`, `?` for `PasswordRequired`), the rounds of each hash.
 #[test]
 fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
     assert_eq!(X127.len(), 127);
@@ -141,14 +159,27 @@ fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
         r6empty ~ User 65,67; r6empty owner6e Owner 64,66,68;\
         r6meta user6m User 68,68; r6meta owner6m Owner 66,74,65;\
         r6perm user6p User 64,64; r6perm owner6p Owner 78,71,89; r6perm nope - 71,66;\
-        r6utf8 日本 User 64,66; r6utf8 ö Owner 65,69,67";
+        r6utf8 日本 User 64,66; r6utf8 ö Owner 65,69,67;\
+        r5f user User 0,0; r5f owner Owner 0,0,0;\
+        r6cut X127 User 66,77; r6cut X127y User 66,77; r6cut X127yz User 66,77;\
+        r6cut X127ow User 66,77; r6cut X126 - 64,66;\
+        r6pmis user User 74,98; r6pmis owner Owner 69,68,67; r6pnom user User 74,67;\
+        r6pf user User 83,64; r6pf owner Owner 73,68,66;\
+        r6eq user User 76,76; r6eq owner Owner 73,71,70;\
+        r6long user User 73,68; r6long O127 Owner 72,69,67; r6long O127p Owner 72,69,67";
     let mut n = 0;
     for case in cases.split(';') {
         let f: Vec<&str> = case.split_whitespace().collect();
-        let pw = (f[1] != "~").then_some(f[1]);
+        let pw = match f[1] {
+            "~" => None,
+            "X126" => Some(X127.get(1..).unwrap_or("").to_string()),
+            p => Some(p.replace("X127", X127).replace("O127", &"o".repeat(127))),
+        };
         let (_, file_key) = vector(f[0]);
-        let (got, rounds) = run_rounds(&vector(f[0]).0, &[], pw);
+        let revision = if f[0].starts_with("r5") { 5 } else { 6 };
+        let (got, rounds) = run_rounds(&vector(f[0]).0, &[], pw.as_deref());
         assert_eq!(rounds, f[3], "{case}: the rounds of each hash");
+        let got = (got.0.map(|(who, key, ..)| (who, key)), got.1);
 
         let want = match f[2] {
             "User" => Ok((Unlock::User, file_key)),
@@ -157,10 +188,10 @@ fn aes_vectors_unlock_with_the_user_and_the_owner_password() {
             _ => Err(CryptError::PasswordRequired),
         };
         let unlocked = want.is_ok();
-        assert_eq!(got, (want, work(f[3], unlocked)), "{case}");
+        assert_eq!(got, (want, work(f[3], unlocked, revision)), "{case}");
         n += 1;
     }
-    assert_eq!(n, 17);
+    assert_eq!(n, 34);
     // The empty password given as text is the missing one.
     assert_eq!(run("r6empty", Some("")), run("r6empty", None));
 }
@@ -250,9 +281,97 @@ fn hostile_u_and_o_fail_after_the_bounded_work() {
         let (r, w) = run_on(&d, &[], Some("x"));
         assert_eq!(
             (r, w),
-            (Err(CryptError::IncorrectPassword), work(rounds, false))
+            (Err(CryptError::IncorrectPassword), work(rounds, false, 6))
         );
         assert!(w.1 <= MAX_ROUNDS.saturating_mul(2), "{fill}");
+    }
+}
+
+/// `/Perms` (Algorithm 13, revision 6 only): the permissions that apply and what the check
+/// found. Columns: file, edits, password, permissions (hex), check.
+#[test]
+fn the_perms_check() {
+    let cases = "\
+        r6 | - | user6 | fffffffc Match
+        r6 | - | owner6 | fffffffc Match
+        r6perm | - | user6p | fffff2c0 Match
+        r6pf | - | user | fffff0c0 Match
+        r6pmis | - | user | fffff2c0 Mismatch
+        r6pmis | - | owner | fffff2c0 Mismatch
+        r6pmis | P -3900 | user | fffff0c0 Mismatch
+        r6pmis | P -3900 | owner | fffff0c0 Mismatch
+        r6 | P -3392 | user6 | fffff2c0 Mismatch
+        r6 | P 0 | user6 | 00000000 Mismatch
+        r6 | P 4294963904 | user6 | fffff2c0 Mismatch
+        r6pnom | - | user | fffffffc NoMarker
+        r6pnom | P 0 | user | 00000000 NoMarker
+        r6pnom | P -1 | user | ffffffff NoMarker
+        r6meta | - | user6m | fffffffc Match
+        r6meta | EncryptMetadata true | user6m | fffffffc Match
+        r6 | EncryptMetadata false | user6 | fffffffc Match
+        r5 | - | user5 | fffffffc NotChecked
+        r5 | P 0 | user5 | 00000000 NotChecked
+        r5f | - | user | fffffffc NotChecked";
+    for line in cases.lines() {
+        let f: Vec<&str> = line.split(" | ").map(str::trim).collect();
+        let edits = if f[1] == "-" { "" } else { f[1] };
+        let (r, _) = run_on(&edited(f[0], edits), &[], Some(f[2]));
+        let got = r.map(|(_, _, p, c)| format!("{p:08x} {c:?}"));
+        assert_eq!(got, Ok(f[3].to_string()), "{line}");
+    }
+}
+
+/// The marker and the permission bytes, on `/Perms` blocks encrypted here with `r6`'s file key
+/// (AES-256, one block, a zero IV): bytes 0 to 3 (low-order first), 4 to 7 (not read), 8
+/// (`/EncryptMetadata`'s letter, not read), 9 to 11 (the marker), 12 to 15 (not read). With
+/// `adb`, the block's permissions meet `r6`'s `/P` -4: -3392 (`c0f2ffff`, also with bytes 4 to 8
+/// and 12 to 15 changed) and two blocks whose bytes 2 and 3 are not `ffff` give their
+/// intersection, -4 itself `Match`. A marker that differs from `adb` in one byte, in case, by a
+/// NUL, or by a shift of one byte either way is `NoMarker`, `/P` applying whole though the
+/// block grants less. Columns: the block (hex), the permissions (hex) and the check.
+#[test]
+fn the_perms_block() {
+    let cases = "c0f2ffffffffffff54616462a4b22b39:fffff2c0:Mismatch \
+        c0f2ffff000000004661646200000000:fffff2c0:Mismatch \
+        fcffffffffffffff54616462a4b22b39:fffffffc:Match \
+        fcff0000ffffffff54616462a4b22b39:0000fffc:Mismatch \
+        fcff3412ffffffff54616462a4b22b39:1234fffc:Mismatch \
+        c0f2ffffffffffff54786462a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54617862a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54616478a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54414442a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54006462a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff616462a4b22b3900:fffffffc:NoMarker \
+        c0f2ffffffffffffff54616462a4b22b:fffffffc:NoMarker";
+    let (base, file_key) = vector("r6");
+    let limits = DecodeLimits {
+        max_output_bytes: 16,
+        max_image_pixels: 0,
+        max_image_dimension: 0,
+        max_image_components: 0,
+        max_working_bytes: 0,
+        max_ops: 0,
+    };
+    for row in cases.split_whitespace() {
+        let f: Vec<&str> = row.split(':').collect();
+        let enc = OwnCrypto.aes_cbc(
+            Direction::Encrypt,
+            &file_key,
+            &[0; 16],
+            &hex(f[0]),
+            Padding::None,
+            &limits,
+        );
+        let Ok(perms) = enc else { panic!("{row}") };
+        let mut d = base.clone();
+        for (k, v) in &mut d.0 {
+            if k.as_slice() == b"Perms" {
+                *v = Object::String(perms.clone());
+            }
+        }
+        let (r, _) = run_on(&d, &[], Some("user6"));
+        let got = r.map(|(_, _, p, c)| format!("{p:08x}:{c:?}"));
+        assert_eq!(got, Ok(format!("{}:{}", f[1], f[2])), "{row}");
     }
 }
 
@@ -460,8 +579,8 @@ fn aes_candidates() {
 }
 
 /// A backend that returns a digest or an AES output of the wrong length, or fails, is a
-/// `Backend` error, on every kind of call: the 2.B rounds (any input length but 32) and `/UE`
-/// (32 bytes, after a validation that passed).
+/// `Backend` error, on every kind of call: the 2.B rounds (any input length but 16 and 32),
+/// `/UE` (32 bytes, after a validation that passed) and `/Perms` (16, after the key).
 #[test]
 fn a_backend_returning_the_wrong_length_is_an_error() {
     // File, what the backend does wrong (`+` one AES output byte more, `-` one less, `x` a
@@ -469,7 +588,8 @@ fn a_backend_returning_the_wrong_length_is_an_error() {
     // and the error.
     let cases = "r6 h 0 SHA-2 digest length; r5 h 0 SHA-2 digest length; r6 + 0 AES output length;\
         r6 - 0 AES output length; r6 + 32 AES output length; r5 - 32 AES output length;\
-        r6 x 0 test backend";
+        r6 x 0 test backend; r6 + 16 AES output length; r6 - 16 AES output length;\
+        r6 x 16 test backend, a 16-byte call";
     for case in cases.split(';') {
         let f: Vec<&str> = case.trim().splitn(4, ' ').collect();
         let c = Counting {
@@ -480,9 +600,10 @@ fn a_backend_returning_the_wrong_length_is_an_error() {
             aes_len: f[2].parse().unwrap_or(0),
             ..Counting::default()
         };
+        let text: &'static str = Box::leak(f[3].to_string().into_boxed_str());
         let want = match f[1] {
-            "x" => BackendError::Malformed("test backend"),
-            _ => BackendError::InvalidArgument(Box::leak(f[3].to_string().into_boxed_str())),
+            "x" => BackendError::Malformed(text),
+            _ => BackendError::InvalidArgument(text),
         };
         let pw = if f[0] == "r5" { "user5" } else { "user6" };
         let got = unlock(&vector(f[0]).0, &[], Some(pw), &c, &c).map(|h| h.unlocked_by());
@@ -528,6 +649,14 @@ fn nothing_formatted_holds_an_aes_secret() {
     assert_eq!((&data, hash.len()), (ue, 32));
     // The hash that would decrypt `/UE` is a secret too.
     needles.extend(encodings(&hash));
+    // A failure of the `/Perms` call, made with the file key after the right password.
+    let c = perms_fails();
+    let after_perms = unlock(&d, &[], Some("user6"), &c, &c).err();
+    let perms = d.0.iter().find(|(k, _)| k.as_slice() == b"Perms");
+    let Some((_, Object::String(perms))) = perms else {
+        panic!("/Perms")
+    };
+    assert_eq!(*c.failed.borrow(), Some((file_key.clone(), perms.clone())));
     let errors = [
         run("r6", Some(marker)).0.err(),
         run("r6", None).0.err(),
@@ -541,6 +670,7 @@ fn nothing_formatted_holds_an_aes_secret() {
             ..Counting::default()
         }),
         after_key,
+        after_perms,
         run_on(&edited("r6", "Perms +1"), &[], Some(marker)).0.err(),
         run_on(&edited("r6", "UE -1"), &[], Some(marker)).0.err(),
     ];
@@ -562,6 +692,8 @@ fn nothing_formatted_holds_an_aes_secret() {
         "Backend(Malformed(\"test backend\"))",
         "crypto backend: malformed input: test backend, a 32-byte call",
         "Backend(Malformed(\"test backend, a 32-byte call\"))",
+        "crypto backend: malformed input: test backend, a 16-byte call",
+        "Backend(Malformed(\"test backend, a 16-byte call\"))",
         "malformed encryption dictionary: /Perms not 16 bytes",
         "Malformed(\"/Perms not 16 bytes\")",
         "malformed encryption dictionary: /UE not 32 bytes",
@@ -574,7 +706,7 @@ fn nothing_formatted_holds_an_aes_secret() {
     assert_eq!(h.file_key(), file_key, "the needle is the real key");
     let handler = format!("{h:?}");
     assert!(handler.starts_with("StandardHandler { scheme: Scheme { version: 5, revision: 6"));
-    let tail = "unlocked_by: User, .. }";
+    let tail = "unlocked_by: User, permissions: 4294967292, perms_check: Match, .. }";
     assert!(handler.ends_with(tail), "{handler}");
     assert_eq!(format!("{:?}", aes_candidate(marker)), "Secret");
     assert_eq!(
@@ -605,6 +737,15 @@ fn secret_extend_and_clear() {
     assert!(s.extend(&[9]));
     assert_eq!(s.as_slice(), [9]);
     assert_eq!(s.prefix(4), [9]);
+}
+
+/// A backend whose 16-byte AES call (`/Perms`) fails.
+fn perms_fails() -> Counting {
+    Counting {
+        fail_aes: true,
+        aes_len: 16,
+        ..Counting::default()
+    }
 }
 
 /// The dictionary at `path` (`CF`, `CF.StdCF`; empty for the encryption dictionary), read
@@ -703,10 +844,11 @@ fn base(file: &str) -> (Dict, Vec<u8>, [Option<&'static str>; 3]) {
     }
 }
 
-/// What an unlock gave, compared whole: who, the file key and the scheme, or the error; and
+/// What an unlock gave, compared whole: who, the file key, the scheme, the permissions and the
+/// `/Perms` check, or the error; and
 /// its (MD5, RC4, SHA-2, AES) counts.
 type Whole = (
-    Result<(Unlock, Vec<u8>, crate::Scheme), CryptError>,
+    Result<(Unlock, Vec<u8>, crate::Scheme, u32, PermsCheck), CryptError>,
     [u32; 4],
 );
 
@@ -714,7 +856,8 @@ fn whole(d: &Dict, id: &[u8], password: Option<&str>) -> Whole {
     let c = Counting::default();
     let r = unlock(d, id, password, &c, &c).map(|h| {
         let who = h.unlocked_by();
-        (who, h.file_key().to_vec(), h.scheme().clone())
+        let (p, check) = (h.permissions(), h.perms_check());
+        (who, h.file_key().to_vec(), h.scheme().clone(), p, check)
     });
     (r, [c.md5.get(), c.rc4.get(), c.sha.get(), c.aes.get()])
 }
@@ -755,7 +898,9 @@ r4rc4 | CF.StdCF.Length | 16 5
 r5,r4rc4 | CF.StdCF.AuthEvent | /DocOpen /EFOpen
 r6 | O | = #11*48
 r6 | U | = #22*48
-r6 | R | 6 5";
+r6 | R | 6 5
+r6 | P | -4 -3392
+r6 | Perms | = #55*16";
 
 /// ADR 0033 Enforcement 3 (P22): for each row of `REPEATS`, each shape of the key's entries
 /// (letters in file order: `a`, `b`, `n` null, `d` a dictionary, `s` a 1025-byte string) and
@@ -805,12 +950,12 @@ fn repeats_read_as_the_rebuilt_dictionary() {
             }
         }
     }
-    // 40 rows of 13 shapes and 3 rows of 4, each with 3 passwords. 751 of the 1 596 unlocks
-    // open, and 773 read otherwise than the dictionary with the first entry alone (a test
+    // 40 rows of 13 shapes and 5 rows of 4, each with 3 passwords. 763 of the 1 620 unlocks
+    // open, and 793 read otherwise than the dictionary with the first entry alone (a test
     // that only built repeats read as their first entry couldn't tell the rules apart); both
     // counts are this crate's, pinned so that a change of reading shows here.
-    assert_eq!(compared, (40 * 13 + 3 * 4) * 3);
-    assert_eq!((compared, opened, not_first), (1596, 751, 773));
+    assert_eq!(compared, (40 * 13 + 5 * 4) * 3);
+    assert_eq!((compared, opened, not_first), (1620, 763, 793));
 }
 
 /// The entry bound counts stored entries, a repeat included (ADR 0033 Enforcement 3), in the

@@ -1,5 +1,5 @@
 //! The file key and the password checks of revisions 5 and 6 (ISO 32000-2 §7.6.4.3.3
-//! Algorithm 2.A, §7.6.4.3.4 Algorithm 2.B, §7.6.4.4 Algorithms 11 and 12), on the `Hasher`
+//! Algorithm 2.A, §7.6.4.3.4 Algorithm 2.B, §7.6.4.4 Algorithms 11 to 13), on the `Hasher`
 //! and `Cipher` traits (P2, P3).
 
 use jpdf_traits::{BackendError, Cipher, DecodeLimits, Direction, HashAlgorithm, Hasher, Padding};
@@ -8,7 +8,7 @@ use crate::CryptError;
 use crate::dict::{AesFields, Scheme};
 use crate::password::AesCandidate;
 use crate::secret::Secret;
-use crate::standard::{FileKey, Unlock};
+use crate::standard::{FileKey, PermsCheck, Unlock};
 
 /// Algorithm 2.B's least number of rounds (step e).
 pub(crate) const MIN_ROUNDS: u32 = 64;
@@ -87,6 +87,40 @@ impl Ctx<'_> {
             .map(Some)
     }
 
+    /// Algorithm 13, for revision 6 (ISO 32000-2 defines it for revision 6 only, and ADR 0022
+    /// point 8 applies it there): `/Perms` decrypted with the file key (AES-256 in ECB mode on
+    /// one block, which is CBC with a zero IV). With the `adb` marker in bytes 9 to 11, bytes 0
+    /// to 3 (low-order first) are permissions: equal to `/P`, they apply; different, the
+    /// document gets the intersection of the two. Without the marker, `/P` alone applies. Byte
+    /// 8 (`T` or `F`, `/EncryptMetadata`) is not compared. Returns the permissions that apply
+    /// and what the check found.
+    pub(crate) fn perms(&self, key: &FileKey) -> Result<(u32, PermsCheck), CryptError> {
+        let p = self.scheme.permissions;
+        if self.scheme.revision != 6 {
+            return Ok((p, PermsCheck::NotChecked));
+        }
+        let block = self.aes::<16>(
+            Direction::Decrypt,
+            key.as_slice(),
+            &[0; 16],
+            &self.fields.perms,
+        )?;
+        let b = block.as_slice();
+        if b.get(9..12) != Some(b"adb".as_slice()) {
+            return Ok((p, PermsCheck::NoMarker));
+        }
+        let mut low = [0u8; 4];
+        for (dst, src) in low.iter_mut().zip(b) {
+            *dst = *src;
+        }
+        let perms = u32::from_le_bytes(low);
+        Ok(if perms == p {
+            (p, PermsCheck::Match)
+        } else {
+            (p & perms, PermsCheck::Mismatch)
+        })
+    }
+
     /// Algorithm 2.A's hash: Algorithm 2.B for revision 6, and for revision 5 SHA-256 of the
     /// password, the salt and `udata`. ISO 32000-2 deprecates revision 5 and gives it no hash
     /// of its own; the single SHA-256 is Adobe's Extension Level 3 (Adobe Supplement to ISO
@@ -160,8 +194,8 @@ impl Ctx<'_> {
             .ok_or(length("SHA-2 digest length"))
     }
 
-    /// AES-CBC without padding, its output cap `N` bytes (32 for `/OE` and `/UE`,
-    /// [`MAX_K1_BYTES`] in Algorithm 2.B): fixed caps, as RC4's 32 (spec Limits).
+    /// AES-CBC without padding, its output cap `N` bytes (32 for `/OE` and `/UE`, 16 for
+    /// `/Perms`, [`MAX_K1_BYTES`] in Algorithm 2.B): fixed caps, as RC4's 32 (spec Limits).
     /// Its output is as long as its input (the `Cipher` contract); another length is the
     /// backend's error.
     fn aes<const N: usize>(
