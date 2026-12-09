@@ -1,0 +1,129 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -420,6 +420,11 @@ jobs:
+       contents: read
+       actions: write   # read baselines; delete the exam results artifact after grading
+       issues: read     # count open sev:* issues for the ADR 0009 gates (nightly)
++      checks: read     # read an earlier run's judge-artifacts record (#1016)
++    # #1016: the ids of this job's own uploads, for the judge-artifacts record below.
++    outputs:
++      baseline_id: ${{ steps.publish.outputs.artifact-id }}
++      gates_id: ${{ steps.gates.outputs.artifact-id }}
+     steps:
+       - name: All upstream jobs must have succeeded (skipped/cancelled = fail; macOS only nightly)
+         env:
+@@ -466,27 +471,51 @@ jobs:
+         with:
+           name: e2e-macos
+           path: e2e/e2e-macos
+-      - name: Locate ratchet baseline (latest successful main run)
++      # #1016, ADR 0036 clause 1: an earlier run's main-code jobs can upload or replace an
++      # artifact by name, so the baseline and the gates report come only by the ids that run's
++      # judge-artifacts job recorded (prev_artifacts.py lists every case).
++      - name: Locate ratchet baseline (latest successful main run's judge-artifacts record)
+         id: base
+         env:
+           GH_TOKEN: ${{ github.token }}
++        run: python3 -I judge/ops/judge/prev_artifacts.py --repo "$GITHUB_REPOSITORY" --out "$GITHUB_OUTPUT"
++      - name: Ratchet baseline (by id)
++        if: steps.base.outputs.status == 'found'
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          artifact-ids: ${{ steps.base.outputs.baseline_id }}
++          run-id: ${{ steps.base.outputs.run_id }}
++          github-token: ${{ github.token }}
++          path: baseline
++      - name: Previous gates report (by id, nightly)
++        if: steps.base.outputs.status == 'found' && steps.base.outputs.gates_id != '' && env.NIGHTLY == 'true'
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          artifact-ids: ${{ steps.base.outputs.gates_id }}
++          run-id: ${{ steps.base.outputs.run_id }}
++          github-token: ${{ github.token }}
++          path: prev-gates
++      # Only while the newest successful main run predates the record (until the apply's own
++      # run succeeds): by name, as before #1016.
++      - name: Ratchet baseline (a run from before the record, by name)
++        id: legacy
++        if: steps.base.outputs.status == 'legacy'
++        env:
++          GH_TOKEN: ${{ github.token }}
++          RUN: ${{ steps.base.outputs.run_id }}
+         run: |
+-          ids=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success \
+-                 --limit 30 --json databaseId,event -q '.[] | select(.event=="push" or .event=="schedule") | .databaseId')
+-          if [ -z "$ids" ]; then echo "status=none-ever" >> "$GITHUB_OUTPUT"; exit 0; fi
+-          latest=$(echo "$ids" | head -1)
+-          if gh run download "$latest" -R "$GITHUB_REPOSITORY" -n ratchet-baseline -D baseline; then
++          if gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n ratchet-baseline -D baseline; then
+             echo "status=found" >> "$GITHUB_OUTPUT"
+           else
+             echo "status=missing" >> "$GITHUB_OUTPUT"
+           fi
+-          gh run download "$latest" -R "$GITHUB_REPOSITORY" -n gates-report -D prev-gates || true
++          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n gates-report -D prev-gates || true
+       - name: Verdict (smoke)
+         id: verdict
+         run: |
+           python3 judge/ops/judge/verdict.py --tier smoke --ref judge-ref/ref/smoke --results results/smoke \
+             --corpus corpus/smoke --probes judge-ref/probes \
+-            --baseline-status "${{ steps.base.outputs.status }}" --baseline baseline/baseline.json \
++            --baseline-status "${{ steps.legacy.outputs.status || steps.base.outputs.status }}" --baseline baseline/baseline.json \
+             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
+             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
+             --junit results/smoke/junit.xml --out report
+@@ -543,6 +572,7 @@ jobs:
+             gates/gates.json
+           retention-days: 30
+       - name: Upload gates report (nightly)
++        id: gates
+         if: always() && env.NIGHTLY == 'true'
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+@@ -550,6 +580,7 @@ jobs:
+           path: gates/gates.json
+           retention-days: 90
+       - name: Publish new ratchet baseline (main only, on pass)
++        id: publish
+         if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+@@ -557,6 +588,37 @@ jobs:
+           path: report/baseline.json
+           retention-days: 90
+ 
++  # ---------------------------------------------------------------- trusted: the verdict's record
++  # #1016, ADR 0036 clause 1: a later run's verdict takes this run's ratchet baseline and gates
++  # report only by the ids this job writes as a notice on its own check run
++  # (ops/judge/prev_artifacts.py). Any job of the run can upload or replace an artifact by name;
++  # none can write another job's check run (no job has `checks: write`), and this job prints
++  # nothing but the checked ids. A run whose verdict failed records nothing: a later verdict
++  # reads only successful runs.
++  judge-artifacts:
++    needs: verdict
++    if: needs.verdict.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
++    runs-on: ubuntu-24.04
++    timeout-minutes: 5
++    permissions: {}
++    steps:
++      - name: Record the verdict's upload ids
++        env:
++          BASELINE_ID: ${{ needs.verdict.outputs.baseline_id }}
++          GATES_ID: ${{ needs.verdict.outputs.gates_id }}
++        run: |
++          python3 -I - <<'RECORD'
++          import os, re, sys
++          b, g, nightly = os.environ["BASELINE_ID"], os.environ["GATES_ID"], os.environ["NIGHTLY"]
++          if not re.fullmatch("[0-9]+", b):
++              sys.exit(f"no ratchet-baseline upload id: {b!r}")
++          if nightly == "true" and not re.fullmatch("[0-9]+", g):
++              sys.exit(f"no gates-report upload id on a nightly: {g!r}")
++          if nightly != "true" and g != "":
++              sys.exit(f"a gates-report upload id off a nightly: {g!r}")
++          print(f"::notice title=judge-artifacts::ratchet-baseline={b} gates-report={g or 'none'}")
++          RECORD
++
+   # ---------------------------------------------------------------- trusted: the required check
+   # ADR 0020. Passes a full run only when the full verdict succeeded, and a records-only PR only
+   # when the classifier said so (exactly `true`) on a pull_request into the default branch and
