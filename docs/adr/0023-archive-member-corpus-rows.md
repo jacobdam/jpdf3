@@ -24,6 +24,9 @@ checks each member's CRC-32 against the pinned directory, since its blob id is c
 the same bytes (item 2's reason for skipping the check holds for `fetch` only).
 specs/tooling/corpus.md item 10 describes the whole build. Until #941, `cargo xtask nightly`
 runs the git rows only (item 9).
+Amended by ADR 0050 (#1192): a build may span several runs, each stopped by a deadline, through
+checked per-archive records in the cache, and it keeps the members it read as the tier's fetch
+cache; so item 8's download "at each run" holds only on a machine without a build's kept files.
 
 ## Context
 PLAN §6.1 samples two large real-world sets into the `regress` tier (about 20k files, nightly)

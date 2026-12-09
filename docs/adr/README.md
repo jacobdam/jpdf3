@@ -34,6 +34,7 @@ renumbered; a new ADR takes the number after the highest in either folder or in 
 | 0044 | product | [0044-a-tool-opens-its-repository-inputs-without-following-links.md](0044-a-tool-opens-its-repository-inputs-without-following-links.md): A tool opens its repository inputs with no link at any component, in one open; its writes are checked once |
 | 0045 | product | [0045-a-reader-run-that-stops-for-missing-bytes-keeps-only-what-a-resumable-reader-committed.md](0045-a-reader-run-that-stops-for-missing-bytes-keeps-only-what-a-resumable-reader-committed.md): A reader run that stops for missing bytes keeps only what a resumable reader committed, so no read needs the whole file in memory |
 | 0046 | product | [0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md](0046-a-job-checks-only-its-trace-runs-on-replicas-and-keeps-edits-in-an-overlay.md): A job checks only its own trace, so its result doesn't depend on history; workers hold replicas; edits live in an overlay over an unchanged base |
+| 0050 | product | [0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md](0050-a-corpus-build-longer-than-a-session-resumes-from-checked-archive-records.md): A corpus build longer than a session resumes from checked per-archive records, and keeps what it read |
 
 ## Process ADRs moved to ops/adr/ by ADR 0029
 
