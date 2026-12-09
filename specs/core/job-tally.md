@@ -34,8 +34,8 @@ comes later, so the cache, the spans and `retained` stay per document here.
    `open`) starts at a zero tally, and its rebuild (the chain read's, and the used-entry one,
    which keeps the budget, specs/core/doc-state.md item 7) charges the same tally. Until a
    `begin`, everything read on the reader is that first job.
-5. **`Document::open` is one job** (ADR 0046 point 1). It reads with `XrefDocument::parse`,
-   walks the page tree, rebuilds and walks again when the used-entry trigger fires
+5. **`Document::open` is one job** (ADR 0046 point 1; so is `open_vec`: both run
+   `open_bytes`). It reads with `XrefDocument::parse_bytes`, walks the page tree, rebuilds and walks again when the used-entry trigger fires
    (specs/core/rebuild.md item 1), and takes the report, beginning no operation, so by item 4
    the read, both walks and the scan charge one tally against the per-job limits, and an
    open's total work keeps the bound one per-document budget gave it (P11's "one lexing budget,
@@ -43,7 +43,7 @@ comes later, so the cache, the spans and `retained` stay per document here.
    (specs/core/doc-state.md item 4): ADR 0045 task 9 (#1159) brackets engine calls with
    operations once task 10 (#1160) counts the undo log in P8's derivation.
 6. **`jpdf-cli` runs each command as one job** (ADR 0046 point 2, Requirements on future
-   callers point 8): its one command, `info`, calls `Document::open` once, which is one job
+   callers point 8): its one command, `info`, calls `Document::open_vec` once, which is one job
    (item 5). A later command that makes more engine calls brackets them as one job.
 7. **The report.** `XrefDocument::recovery()` joins the view's tolerances with the tally's
    kinds: those of the job in progress, or of the last job when none is. A new job starts with
