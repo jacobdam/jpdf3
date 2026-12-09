@@ -39,10 +39,11 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    paths catch only `Malformed` (for example the chain read's rebuild and its `/Prev 0`
    tolerance, the used-entry rebuild, the scan's resync, the lexer's resume, an unusable
    indirect `/Length`, the look-ahead for a cross-reference stream at a section offset, and
-   jpdf-cos's reads for the report), and a hybrid file's `/XRefStm` read catches `Malformed` and `Unsupported` (the
-   `XRefStmIgnored` tolerance). So a cancel never starts a rebuild or a tolerance. Before this
-   part the `/XRefStm` read ignored every error but a limit; it now returns `NeedData` and
-   `Cancelled` as it returns a limit (ADR 0049 point 6 names the two kinds it ignores).
+   jpdf-cos's reads for the report), and a hybrid file's `/XRefStm` read catches `Malformed` and
+   `Unsupported` (the `XRefStmIgnored` tolerance). So a cancel never starts a rebuild or a
+   tolerance. Before this part the `/XRefStm` read ignored every error but a limit; it now
+   returns `NeedData` and `Cancelled` as it returns a limit (ADR 0049 point 6 names the two
+   kinds it ignores).
 5. **After `Cancelled`, the caller cancels the job** (ADR 0045 point 5): `XrefDocument::cancel`
    puts `DocState` back to the operation's last commit point (the tally included) and ends it.
    The same call again is a new job: `begin` of the operation (no longer in progress) sets the
