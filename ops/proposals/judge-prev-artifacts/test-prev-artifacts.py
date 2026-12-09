@@ -290,6 +290,9 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.stderr.write("gh: Bad Gateway (HTTP 502)\\n"); sys.exit(1)
         a = json.load(open({str(t / 'answers.json')!r}))
         p = sys.argv[2]
+        art = os.environ.get("FAKE_GH_ART")
+        if art and "/actions/artifacts/" in p:
+            sys.stderr.write("gh: Bad Gateway (HTTP 502)\\n" if art == "502" else "connection reset by peer\\n"); sys.exit(1)
         if sys.argv[1] != "api" or p not in a:
             sys.stderr.write("gh: Not Found (HTTP 404)\\n"); sys.exit(1)
         print(json.dumps(a[p]))
@@ -310,6 +313,11 @@ with tempfile.TemporaryDirectory() as tmp:
     p = main_run("--repo", "jacobdam/jpdf3", "--out", str(out), extra={"FAKE_GH_FAIL": "1"})
     check("main: an infra failure exits 1 with the marker and writes nothing",
           p.returncode == 1 and P.INFRA_MARKER in p.stdout and not out.exists(), f"{p.returncode} {p.stdout} {p.stderr}")
+    for kind in ["502", "nostatus"]:
+        p = main_run("--repo", "jacobdam/jpdf3", "--out", str(out), extra={"FAKE_GH_ART": kind})
+        check(f"main: an artifact read failing with {kind} is infra, not missing",
+              p.returncode == 1 and P.INFRA_MARKER in p.stdout and not out.exists(), f"{p.returncode} {p.stdout}")
+        out.unlink(missing_ok=True)
     answers2 = dict(answers)
     answers2.pop(ART + "7")
     (t / "answers.json").write_text(json.dumps({k.replace(R, "jacobdam/jpdf3"): v for k, v in answers2.items()}))
@@ -359,6 +367,8 @@ def permission_problems(text: str) -> list[str]:
     return bad
 
 
+check("ci: the workflow-level token is contents: read only",
+      re.search(r"^permissions:\n  contents: read\n(?! )", ci, re.M) is not None, "")
 check("ci: every permission is in the plain block form and none writes check runs", permission_problems(ci) == [],
       f"{permission_problems(ci)}")
 for form in ["checks: write", 'checks: "write"', "checks: 'write'", "checks:\n        write", '"checks": write']:

@@ -8,7 +8,7 @@ CONSTITUTION 12), so the owner applies it with signed commits. Files in
 - `ci.diff`: `git apply` from the repository root (69 lines added, 8 removed). actionlint 1.x
   reports nothing on the result, as on main.
 - `prev_artifacts.py`: the new judge script, copied to `ops/judge/prev_artifacts.py`.
-- `test-prev-artifacts.py`: its test (212 cases), moved to `ops/protected-tests/` on apply.
+- `test-prev-artifacts.py`: its test (215 cases), moved to `ops/protected-tests/` on apply.
 
 It is ADR 0036 clause 1's instance for #1016, the input
 `ops/proposals/judge-cache-scope.md`'s table left out ("filed as #1016").
@@ -47,7 +47,8 @@ artifact are writable by every job of the run, and the repository is read-only t
 - Writing another check run's annotations through the API takes `checks: write`. No job of
   `ci.yml` has it (the workflow's default is `contents: read`; the jobs that widen it add
   `issues`, `actions`, `pages` and `id-token` scopes), and neither does `owner-commands.yml`
-  (`contents: write`, `pull-requests: write`, trusted code only). The test requires every
+  (`contents: write`, `pull-requests: write`, trusted code only). The test requires the
+  workflow-level block to be `contents: read` alone, and every
   `permissions` line of `ci.yml`, and every line under it, in the plain block form
   (`permissions:` or `permissions: {}`, then `<scope>: read|write|none`) with `checks` never
   `write`, and fails on any other line naming `permissions` or `checks`. So a quoted value
@@ -152,7 +153,7 @@ In one signed commit, from the repository root, after checking nothing in
 1. Before the apply, on this PR's tree:
    `python3 -I ops/proposals/judge-prev-artifacts/test-prev-artifacts.py
    ops/proposals/judge-prev-artifacts/prev_artifacts.py <ci.yml with ci.diff applied>`:
-   `212/212 passed`. Against main's `ci.yml` it fails 22 of 200 (no recorder job, so its
+   `215/215 passed`. Against main's `ci.yml` it fails 22 of 203 (no recorder job, so its
    twelve script cases don't run and the grant cases have no `permissions: {}` to replace;
    by-name downloads), which is how the test tells the two apart. Run under Python 3.12 and 3.14 here.
 2. After the apply: `cargo xtask protected-tests` runs the entry on both platforms;
@@ -172,7 +173,7 @@ What the test covers: `resolve()` against a fake API in every row of the table a
 missing branch beside its nearest valid input, each infra read failing, reruns with the job
 carried into attempts 2 and 3 or rerun in attempt 2), `main()` with a fake `gh` (the four output
 lines, the infra exit with its marker and no outputs, gh's own `(HTTP 404)` on an artifact read
-as `missing`, a bad `--repo` refused before any read), and the workflow: the recorder's script,
+as `missing`, a 502 or a failure with no status there as infra, a bad `--repo` refused before any read), and the workflow: the recorder's script,
 cut from `ci.yml`, run on valid and invalid ids for both events, its output read back by the
 reader's pattern, and the wiring (every permission in the plain form with no `checks: write`,
 each grant spelling above refused; `permissions: {}`, no `uses:`, `needs: verdict` only and no
