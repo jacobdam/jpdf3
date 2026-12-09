@@ -81,12 +81,13 @@ backend, the budget), once, for every stream decode.
    charged twice. Whichever of task 1 and ADR 0045 task 3 (#1155) lands second puts it there:
    task 1 writes it into `DocState` if #1155 is on main, else #1155 moves it with
    `LexBudget`'s counters. Its kind is ADR 0046's, not this ADR's: per document until ADR 0046
-   task 1 (#1105) and task 4 (#1108) land, with the same history dependence that ADR 0046 names
-   for the lexing budget (its gap 1: a later job's decodes see an earlier job's charges, point
-   7's re-decodes included), and per job after them, when P31 holds for it; this ADR adds no
-   other kind of dependence. #1108 turns this counter into the tally's events and adds the
-   cancel check at its charges. Every later decode of the document's stream data (content
-   streams and images in M2) goes through the document's seam, so it charges the same counter
+   task 1 (#1105) and task 4 (#1108, whose part 2, #1242, puts it in the tally) land, with the
+   same history dependence that ADR 0046 names for the lexing budget (its gap 1: a later job's
+   decodes see an earlier job's charges, point 7's re-decodes included), and per job after them,
+   when P31 holds for it; this ADR adds no other kind of dependence. #1108 added the cancel check
+   at its charges (specs/core/cancel.md), and its part 2, #1242, turns this counter into the
+   tally's events after task 1. Every later decode of the document's stream data (content streams
+   and images in M2) goes through the document's seam, so it charges the same counter
    (Requirements on future callers point 1).
 3. **jpdf-engine builds the backends and attaches the decoder.** jpdf-engine depends on
    jpdf-filters and on jpdf-backends with its default `miniz-oxide` feature, builds the

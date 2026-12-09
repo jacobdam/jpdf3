@@ -104,7 +104,10 @@ impl From<EngineError> for Failure {
     fn from(e: EngineError) -> Self {
         let code = match e {
             EngineError::Unsupported(_) => EXIT_NOT_IMPLEMENTED,
-            EngineError::Malformed { .. } | EngineError::LimitExceeded(_) => EXIT_ERROR,
+            // `Cancelled` can't happen: the CLI opens with no signal (specs/core/cancel.md).
+            EngineError::Malformed { .. }
+            | EngineError::LimitExceeded(_)
+            | EngineError::Cancelled => EXIT_ERROR,
         };
         Self {
             code,

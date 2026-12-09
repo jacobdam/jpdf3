@@ -510,7 +510,7 @@ fn prev_chains_mix_tables_and_streams() {
 /// `data` `"ok"`, `"long"` (one byte over), `"short"` (one byte in all), `"escape"` or `"huge"` (`/Index [4 2097000]`). `xrefstm` goes in
 /// the trailer, `{at}` replaced by the stream's offset. Its offsets don't depend on the
 /// trailer.
-fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
+pub(crate) fn hybrid(table4: &str, xrefstm: &str, data: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let one = put(&mut out, 1, CATALOG);
     let two = put(&mut out, 2, b"(two)");

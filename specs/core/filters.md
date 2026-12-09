@@ -153,8 +153,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
 5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_job` for one
    job (ADR 0046 point 2; `DecodeBudget::new(&limits)`, kept by the caller across the job's
    calls; neither `Copy` nor `Clone`, so a charge can't be lost on a copy). No product code
-   makes one yet; ADR 0046 task 4 (#1108) keeps the document's one counter in the job's tally
-   (P34). In this spec, "the document budget" and the Per document item name this counter.
+   makes one yet; ADR 0049 task 1 (#1024) moves the document's one counter into jpdf-syntax,
+   and #1242 then puts it in the job's tally (P34; specs/core/cancel.md item 7). In this spec, "the document budget" and the Per
+   document item name this counter. It also holds the job's cancel signal
+   (`DecodeBudget::with_cancel`): every stage checks it before it reads its cap, and a set
+   signal is `Cancelled` with nothing charged for that stage (specs/core/cancel.md item 6).
 
 ### Consensus behavior (CONSTITUTION 17)
 Real files break these encodings (a missing EOD marker, a leading `<~`, a RunLength stream cut
@@ -196,6 +199,7 @@ None (read-only).
 - `Unsupported(what)`: `/F`, an indirect `/Filter` or `/DecodeParms`, an indirect entry of a
   `/DecodeParms` dictionary that is read (item 4), Crypt, and the `Inflate` backend's own
   `Unsupported` (item 3).
+- `Cancelled`: the job's cancel signal was set at a stage's checkpoint (item 5).
 No message holds stream bytes. The engine maps these to its own errors when it calls the
 pipeline (not yet).
 

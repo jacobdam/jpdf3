@@ -55,6 +55,7 @@ pub(crate) fn flate(
     limits: &Limits,
     budget: &mut DecodeBudget,
 ) -> Result<Vec<u8>, FilterError> {
+    budget.checkpoint()?;
     let decode_limits = limits.decode_limits(budget.remaining);
     let cap = decode_limits.max_output_bytes;
     let decoded = match inflate.inflate(input, FlateFormat::Zlib, &decode_limits) {
