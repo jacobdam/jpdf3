@@ -35,7 +35,8 @@ comes later, so the cache, the spans and `retained` stay per document here.
    which keeps the budget, specs/core/doc-state.md item 7) charges the same tally. Until a
    `begin`, everything read on the reader is that first job.
 5. **`Document::open` is one job** (ADR 0046 point 1; so is `open_vec`: both run
-   `open_bytes`). It reads with `XrefDocument::parse_bytes`, walks the page tree, rebuilds and walks again when the used-entry trigger fires
+   `open_bytes`). It reads with `XrefDocument::parse_bytes`, walks the page tree, rebuilds and
+   walks again when the used-entry trigger fires
    (specs/core/rebuild.md item 1), and takes the report, beginning no operation, so by item 4
    the read, both walks and the scan charge one tally against the per-job limits, and an
    open's total work keeps the bound one per-document budget gave it (P11's "one lexing budget,
