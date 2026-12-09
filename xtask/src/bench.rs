@@ -183,8 +183,9 @@ mod tests {
             }
             target_dir(c)
         };
-        // With nothing set here, a cargo config of the user's (in any ancestor directory) may
-        // still move it, so only the form is checked; the three cases below pin the values.
+        // With nothing set here, a cargo config of the user's (in an ancestor directory or
+        // `$CARGO_HOME`) may still move it, so only the form is checked; the three cases below
+        // pin the values.
         assert!(run(None, None).is_ok_and(|d| d.is_absolute()));
         assert_eq!(
             run(Some(("CARGO_TARGET_DIR", &moved)), None),
