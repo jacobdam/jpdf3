@@ -133,8 +133,10 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   `jobs_capped`, `failing_jobs` as an object of name to count), `stuck` (`blocked` and
   `flaky`, each a list of `{number, title, age_days}`) and `lag` (`audits` and `retros`, each a
   list of `{record, date, since_previous}`, plus `merges_since_audit` and `days_since_retro`).
-  A missing value (no median, no previous record, no audit) is `null`. Strings are escaped:
-  `"` and `\` with a backslash, every control character and U+2028/U+2029 as `\uXXXX`. Titles
+  A missing value (no median, no previous record, no audit) is `null`. Strings are escaped by
+  the escaper the tools share (`jpdf_bench::json::string`, so limits.json and the bench report
+  escape alike): `"` and `\` with a backslash, LF, CR and tab as `\n`, `\r` and `\t`, every
+  other control character (C0, DEL and C1) and U+2028/U+2029 as `\uXXXX`. Titles
   keep their original text (no `|` replacement).
 
 Not covered: review findings

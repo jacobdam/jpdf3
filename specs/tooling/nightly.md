@@ -32,10 +32,11 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
    - Each flag at most once; an unknown flag, a missing value, a value out of range or not a
      plain decimal number is a usage error (exit 2) before anything runs.
 2. **Build.** `$CARGO build --release --locked -p jpdf-cli` (the judge's build, CONTRACT §1), then
-   `<target>/release/jpdf-cli` (`<target>` = `$CARGO_TARGET_DIR` or `target`, as in
-   specs/tooling/bench.md item 11; `CARGO_BUILD_TARGET_DIR`, a config `build.target-dir` or
-   `build.target` are not supported: with one of them set, an older binary at that path would
-   be run). A failed build, or no executable file at that path, is a tool failure.
+   `<target>/release/jpdf-cli` (`<target>` as in specs/tooling/bench.md item 11: the target
+   directory `cargo metadata` reports, which follows `CARGO_TARGET_DIR`,
+   `CARGO_BUILD_TARGET_DIR` and a config `build.target-dir`; `build.target` is not supported:
+   with it set, an older binary at that path would be run). A failed build or `cargo
+   metadata`, or no executable file at that path, is a tool failure.
 3. **Files.** The tier is always `regress` (`tools/corpus/manifests/regress.tsv`, through
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's

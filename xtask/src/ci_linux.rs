@@ -63,33 +63,16 @@ pub enum Copied {
 /// The `ci linux` step: copies the committed snapshot to `site/dashboard/data.json` when the
 /// web build wrote `site/dashboard/`.
 pub fn copy_into_site(repo: &Path, site: &Path) -> Result<Copied, String> {
-    use std::io::Read as _;
     let dir = site.join("dashboard");
     if !dir.is_dir() {
         return Ok(Copied::NoPage);
     }
     let src = repo.join(SNAPSHOT);
-    let file = match jpdf_fsio::open_nonblocking(&src) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Copied::NoSnapshot),
-        Err(e) => return Err(format!("open {}: {e}", src.display())),
+    let Some(bytes) = crate::bounded::read_regular(&src, MAX_SNAPSHOT_BYTES)
+        .map_err(|e| format!("{}: {e}", src.display()))?
+    else {
+        return Ok(Copied::NoSnapshot);
     };
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("open {}: {e}", src.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{}: not a regular file", src.display()));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_SNAPSHOT_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("read {}: {e}", src.display()))?;
-    if u64::try_from(bytes.len()).map_or(true, |n| n > MAX_SNAPSHOT_BYTES) {
-        return Err(format!(
-            "{}: larger than {MAX_SNAPSHOT_BYTES} bytes",
-            src.display()
-        ));
-    }
     let dst = dir.join("data.json");
     fs::write(&dst, bytes).map_err(|e| format!("write {}: {e}", dst.display()))?;
     Ok(Copied::Yes)

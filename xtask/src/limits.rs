@@ -430,20 +430,33 @@ const MAX_STRING: u64 = 32 * MIB - 4096;
 /// The entries of a `max-per-object` dictionary page: 2 objects each, just under 2^20.
 const MAX_ENTRIES: u64 = (1 << 19) - 1024;
 
-/// The bytes of one `max-per-object` page pair's two payloads (the string and the dictionary
-/// entries), a lower bound on the pair's size.
-fn pair_bytes() -> u64 {
-    let entries: u64 = (0..MAX_ENTRIES)
-        .map(|k| len(format!(" /k{k} 0").as_bytes()))
-        .sum();
-    MAX_STRING.saturating_add(entries)
+/// The bytes of the dictionary entries ` /k0 0` to ` /k{n-1} 0`: 5 bytes each plus the
+/// decimal digits of `k`, summed one digit count at a time (k in [10^(d-1), 10^d) has d
+/// digits; 0 has one). AC.119 (audit 0007): computed once, not by formatting each entry.
+const fn entry_bytes(n: u64) -> u64 {
+    let mut total = n.saturating_mul(5);
+    let mut digits: u64 = 1;
+    let mut lo: u64 = 0;
+    let mut hi: u64 = 10;
+    while lo < n {
+        let end = if hi < n { hi } else { n };
+        total = total.saturating_add(end.saturating_sub(lo).saturating_mul(digits));
+        lo = hi;
+        hi = hi.saturating_mul(10);
+        digits = digits.saturating_add(1);
+    }
+    total
 }
 
+/// The bytes of one `max-per-object` page pair's two payloads (the string and the dictionary
+/// entries), a lower bound on the pair's size.
+const PAIR_BYTES: u64 = MAX_STRING.saturating_add(entry_bytes(MAX_ENTRIES));
+
 /// `max-per-object` page pairs for `target`: as many whole pairs as fit, at least one. Each
-/// pair is at least [`pair_bytes`], so the file reaches half the target (one pair when the
+/// pair is at least [`PAIR_BYTES`], so the file reaches half the target (one pair when the
 /// target is under two pairs, else ⌊T / pair⌋ pairs ≥ T − pair ≥ T/2).
 fn max_pairs(target: u64) -> u64 {
-    target.checked_div(pair_bytes()).unwrap_or(0).max(1)
+    target.checked_div(PAIR_BYTES).unwrap_or(0).max(1)
 }
 
 /// `nested-strings` pages: the first kid's string holds every later header and close (45

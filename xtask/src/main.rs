@@ -4,6 +4,7 @@
 mod admit;
 mod arlington;
 mod bench;
+mod bounded;
 mod ci_linux;
 mod ci_macos;
 mod dashboard;
