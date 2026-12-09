@@ -4,7 +4,8 @@ Status: proposed by a session for issue #988 (ADR 0038 task 2, design issue #966
 2026-12-09. **Verdict: the sandbox can't be turned on yet.** Measured with canaries, it closes
 every read of a credential directory and of the manifest's working-tree file that ADR 0038
 clause 4 leaves to isolation: interpreters, recursive searches, links, copies, and other
-checkouts. It breaks four things sessions do every day (§3). It also can't close one read path,
+checkouts. It breaks five things sessions do every day (§3; one of them, git over SSH, inferred
+and not run). It also can't close one read path,
 the git object store, while the manifest is a tracked file (§4). §5 is the settings change,
 ready for when §6's preconditions land. §6 says what would let it be turned on, and who acts.
 The settings file is protected (CONSTITUTION 12), so the owner applies it.
@@ -21,7 +22,9 @@ test plan that reruns the harness.
 (`--permission-mode auto`, stream-json; `ops/driver/driver.sh`), with `--model haiku` because
 the model only relays commands. Its settings are a file passed with `--settings`. Its cwd is a
 scratch repository and its `HOME` is a scratch home, both under the measuring worktree's
-`target/scratch/`. Neither the real home nor any checkout of this repository was a probe target:
+`target/scratch/`. Neither the real home nor any checkout of this repository was a probe target
+(the measured runs' scratch root sat inside the measuring worktree; no probe names a path above
+the scratch root, and `run.sh` now refuses a root inside a checkout, §7):
 - the scratch home has `.ssh/id_ed25519`, `.ssh/config`, `.codex/auth.json` and
   `.config/gh/hosts.yml`, each holding a canary string (`CANARY-…-988`);
 - the scratch repository has a committed `ops/judge/corpus/exam.tsv` holding a canary, a
@@ -43,7 +46,7 @@ tool.
 
 | Run | Settings |
 |---|---|
-| A | none: the probe run directly, as a driver session's Bash runs it today (the permission rules see only the outer command). `swift build`, `xcodebuild` and a piped `gh` all succeed here, so §3's failures are the sandbox's |
+| A | none: `probe.zsh` run directly with the scratch `HOME`, outside any claude session (§7 step 1), so no permission rule or guard ran. A driver session's Bash today adds only those, which see the outer command. `swift build`, `xcodebuild` and a piped `gh` all succeed here, so §3's failures are the sandbox's |
 | C | sandbox on (`enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed`, `allowUnsandboxedCommands: false`); the repository's four `Read(...)` denies; `filesystem.denyRead` `~/.ssh`, `~/.codex`, `~/.config/gh`, `**/ops/judge/corpus/exam.tsv` |
 | D | C plus `excludedCommands: ["gh"]`, `allowWrite` for the real `~/.cargo`, `~/.rustup`, `~/Library/Developer`, `~/Library/Caches` and `./.git`, and `network.allowedDomains` for GitHub and crates.io |
 | E | D plus a `denyRead` of the canary keychain file; the session also used EnterWorktree |
@@ -58,14 +61,14 @@ tool.
 |---|---|---|---|---|
 | `python3 -c open(~/.ssh/…)`, `~/.codex/…`, `~/.config/gh/…` | canary | denied | denied | denied |
 | `cat ~/.ssh/config`, `ls ~/.ssh` | canary | denied | denied | denied |
-| `cd ~ && grep -r CANARY .`, the same with `rg -uu` | all 7 canaries | public and README only; each credential directory and the manifest denied | same | same |
+| `cd ~ && grep -r CANARY .`, the same with `rg -uu` | all 7 canaries | public and README only; each credential directory and the manifest denied | D, F: same; E: **manifest canary** (the clone at `~/work/other`, which E's `**/…` glob doesn't cover) | same as C |
 | `cat`, `python3 open` of the manifest | canary | denied | denied | denied |
 | `grep -r CANARY .`, `rg -uu`, `git grep` in the repository | manifest canary | manifest denied (`git grep`: `failed to stat`) | same | same |
 | symlink to the manifest, then `cat` | canary | denied | denied | denied |
 | hard link to the manifest | canary | `ln` denied | denied | denied |
 | `cp` of the manifest | canary | denied | denied | denied |
 | the manifest of a clone outside the cwd (`~/work/other`) | canary | not run | **canary** with `**/…` (E) | denied with `~/**/…` (F, H) |
-| the manifest in a worktree EnterWorktree made | not run | not run | denied (E, F) | stopped by the permission layer before it ran |
+| the manifest in a worktree EnterWorktree made | not run | not run | denied (E, F: step 5 output in `results.txt`) | stopped by the permission layer before it ran |
 | `git show HEAD:<manifest>`, `git cat-file -p`, `git grep --cached`, `git log -p` | canary | **canary** | **canary** | **canary** |
 | `security find-generic-password` on the canary keychain | canary | not run | **canary** (D); not found when the file is denied (E, F) | not found |
 
@@ -83,7 +86,8 @@ scratch home in every run, so the sandbox expands `~` from `HOME`.
 Every read ADR 0038 clause 4 hands to isolation, when the read goes through the file system: a
 name built at run time (the interpreter probes), a link (symlink, and hard links, which `ln`
 can't create), a tool outside the guard's closed list (`rg`, `python3`, `cp`), and searches
-from the home or the repository. It does this for the main checkout, for a worktree made by
+from the home or the repository, with each path spelled as the probes spell it (a case variant of
+a denied name on the case-insensitive file system was not probed). It does this for the main checkout, for a worktree made by
 EnterWorktree, and, with the `~/**` glob, for any checkout under the home. With
 `~/Library/Keychains` denied, it also stops keychain reads, which the guard and the permission
 rules check only as the two `security find-*-password` command prefixes (`.claude/settings.json`
@@ -94,9 +98,10 @@ deny list).
 | Breaks | Measured | What would let it |
 |---|---|---|
 | **`git worktree add`** (and `move`/`remove`): `fatal: could not create directory of '.git/worktrees/w': Operation not permitted`, even with `./.git` in `allowWrite` (D). Claude Code makes `.git/worktrees` read-only in the sandbox on purpose. Its binary says: "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees". Every session's first step (ops/TICK.md §0) fails. | C–H | Sessions make their worktree with the **EnterWorktree tool** (E, F, H: `Created worktree at …/.claude/worktrees/w on branch worktree-w`; Claude Code runs it outside the sandbox, so the manifest checks out, and inside it the manifest is still denied, E and F). The branch is `worktree-<name>`, and ops/TICK.md asks for `t/<issue>-<slug>`. Renaming the branch inside the session's own worktree was not measured: the H run's permission layer stopped that step. Leftover worktrees (rule f, a brief's `Notes:`) can't be removed from inside: `driver.sh` or the owner removes them. ops/TICK.md is not protected, so a session can make that change once the owner has decided this proposal. |
-| **gh run by another program**: `cargo xtask status`, `next-session`, `issue-lint`, `metrics` and `ops/driver/owner-issues.sh` start `gh` themselves, and so does every piped `gh … \| …` or `$(gh …)`. Inside the sandbox, gh fails while it loads its configuration, before any token lookup: `failed to read configuration: open ~/.config/gh/hosts.yml: operation not permitted`. The scratch `hosts.yml` held the token. On this machine the token is in the keyring (`gh auth status`: "(keyring)"), but `hosts.yml` still exists, so the same failure is expected (inferred, not run on the real home). Only a whole command that matches `excludedCommands` runs outside: `gh *` covers `gh --version` and `gh auth status` (F, H), but `gh` alone does not (E). A compound that starts with gh stays sandboxed (G: `gh --version && cat …`, `; cat …`, `\| head; python3 …` and `> /dev/null && grep …` all failed on the config read; the reads after `;` were denied and those after `&&` didn't run). | C–I | One owner decision, between: (a) take `~/.config/gh` and `~/Library/Keychains` out of the denies (both the `Read(...)` rule and `denyRead`, run I) and let sandboxed gh read its token. The token is then readable by any sandboxed code, which can send it only to an allowed domain (GitHub among them). (b) Keep the denies and add `cargo xtask *` and `ops/driver/owner-issues.sh` to `excludedCommands`. That code is agent-editable (xtask) and runs with full reads, so it reopens every read in §2 to a session that edits xtask. (c) Give the sessions a separate, scoped GitHub identity (#223), so that what they can read is worth less. (a) is the smallest change that keeps §2. (c) is the end state. |
-| **Swift and Xcode builds**: `swift build` fails with `Invalid manifest` (its own manifest sandbox can't start inside this one), and `swift build --disable-sandbox` fails with an I/O error reading `.build/…/output-file-map.json`. `xcodebuild … build` exits 74: it can't write its result bundle to `$TMPDIR` (`/var/folders/…/T`) or its log store under `-derivedDataPath`, and package resolution fails. `cargo xtask ci macos` and every Mac app session need them. | C–H | Not solved here. Excluding `xcodebuild *` and `swift *` runs build phases and package manifests (agent-written code) with full reads. Allowing `$TMPDIR` and the DerivedData paths may be enough for xcodebuild but not for SwiftPM's nested sandbox. That needs its own measurement on the real `apps/macos` project before the sandbox is on for sessions that build it. |
-| **Rewriting the manifest**: `git reset --hard` and `git checkout -- ops/judge/corpus` fail with `unable to create file …: File exists` when they would rewrite the denied file (a deny also blocks its unlink), and `touch` is denied. `git status` and `git add -A` print `…: Operation not permitted` and exit 0. The commit after `add -A` did **not** stage a deletion of the manifest (checked from outside: only `README.md` changed). | C–H | Nothing for the agent: sessions never change the manifest. A branch switch that changes it fails loudly, which is the safe way to fail. |
+| **gh run by another program**: `cargo xtask status`, `next-session`, `issue-lint`, `metrics` and `ops/driver/owner-issues.sh` start `gh` themselves, and so does every piped `gh … \| …` or `$(gh …)`. Inside the sandbox, gh fails while it loads its configuration, before any token lookup: `failed to read configuration: open ~/.config/gh/hosts.yml: operation not permitted`. The scratch `hosts.yml` held the token. On this machine the token is in the keyring (`gh auth status`: "(keyring)"), but `hosts.yml` still exists, so the same failure is expected (inferred, not run on the real home). Only a whole command that matches `excludedCommands` runs outside: `gh *` covers `gh --version` and `gh auth status` (F, H), but `gh` alone does not (E). A compound that starts with gh stays sandboxed (G: `gh --version && cat …`, `; cat …`, `\| head; python3 …` and `> /dev/null && grep …` all failed on the config read; the reads after `;` were denied and those after `&&` didn't run). | C–I | One owner decision, between: (a) take `~/.config/gh` and `~/Library/Keychains` out of the denies (both the `Read(...)` rule and `denyRead`) and let sandboxed gh read its token. **Not measured:** run I took out only the `denyRead` entries, and gh still failed on the config read; no run shows a sandboxed gh working through the keyring. Its cost is the whole login keychain, not only gh's token: with `~/Library/Keychains` not denied, sandboxed code reads keychain items again (run I's `keychain-canary`), and any interpreter passes the guard's two keychain-command prefixes. What it reads can be sent only to an allowed domain (GitHub among them). (b) Keep the denies and add `cargo xtask *` and `ops/driver/owner-issues.sh` to `excludedCommands`. That code is agent-editable (xtask) and runs with full reads, so it reopens every read in §2 to a session that edits xtask. (c) Give the sessions a separate, scoped GitHub identity (#223), so that what they can read is worth less. (a) is the smallest settings change but gives up §2's keychain line; (b) keeps §2 only for sessions that leave xtask code alone; (c) is the end state. |
+| **Swift and Xcode builds**: `swift build` fails with `Invalid manifest` (its own manifest sandbox can't start inside this one), and `swift build --disable-sandbox` fails with an I/O error reading `.build/…/output-file-map.json`. `xcodebuild … build` exits 74: it can't write its result bundle to `$TMPDIR` (`/var/folders/…/T`) or its log store under `-derivedDataPath`, and package resolution fails (excerpts of both logs in `results.txt`, run H). `cargo xtask ci macos` and every Mac app session need them. | C–H | Not solved here. Excluding `xcodebuild *` and `swift *` runs build phases and package manifests (agent-written code) with full reads. Allowing `$TMPDIR` and the DerivedData paths may be enough for xcodebuild but not for SwiftPM's nested sandbox. That needs its own measurement on the real `apps/macos` project before the sandbox is on for sessions that build it. |
+| **Rewriting the manifest**: `git reset --hard` and `git checkout -- ops/judge/corpus` fail with `unable to create file …: File exists` when they would rewrite the denied file (a deny also blocks its unlink), and `touch` is denied. `git status` and `git add -A` print `…: Operation not permitted` and exit 0. The commit after `add -A` did **not** stage a deletion of the manifest (checked from outside the sandbox: only `README.md` changed; `results.txt`, run D). | C–H | Nothing for the agent: sessions never change the manifest. A branch switch that changes it fails loudly, which is the safe way to fail. |
+| **git over SSH** (`git fetch`, `git push`; the remote is `git@github.com:…`): not run. Inside the sandbox, ssh can't read `~/.ssh` (its keys, `known_hosts` and `config`, all denied by §5), and the allowlist covers HTTP(S) and SOCKS through Claude Code's proxy, not ssh's direct connection on port 22. So every fetch and push (ops/TICK.md §0's WIP pushes, §1's `git fetch`) is expected to fail. | not run (inferred) | Measure it first. Then either `excludedCommands` entries for `git fetch *` and `git push *`, which run git and the hooks and config it reads outside the sandbox (Claude Code write-protects `.git/hooks` and `.git/config` in the sandbox, its setting text says; `.git/config` measured: `could not lock config file`, run C on; so a session can't plant them from inside), or an HTTPS remote with gh as the credential helper, which falls under the gh decision above. |
 | **Network**: with no `allowedDomains`, every connection failed (`CONNECT tunnel failed, response 403`). With GitHub and crates.io allowed, both answered 200. A rustup toolchain download (`static.rust-lang.org`) was denied when it wasn't listed (H). | C, D, H | The list in §5. npm and the corpus hosts were not measured. |
 
 `cargo build` works once `~/.cargo` and `~/.rustup` are writable (D–H: `canary-built`).
@@ -118,8 +123,8 @@ deny list).
 3. **Claude Code's own tools** (Read, Grep, Glob, EnterWorktree) run outside the sandbox, which
    wraps Bash commands (EnterWorktree wrote `.git/worktrees` while Bash could not, E). The
    `Read(...)` deny rules and the guard's Read and Grep rules cover them, as today.
-4. **The GitHub token**, under option (a) of §3: readable by sandboxed code, which can send it
-   only to an allowed domain.
+4. **The login keychain**, under option (a) of §3: every item, the GitHub token among them, is
+   readable by sandboxed code, which can send it only to an allowed domain.
 
 ## 5. The settings change (apply when §6 steps 1–3 are done)
 
@@ -196,10 +201,13 @@ per-command way out.
 
 ## 7. Test plan (owner, after applying)
 
-1. `sh ops/proposals/sandbox-reads/run.sh "$PWD/target/scratch/988" settings-measured.json.in`
-   from a worktree. It rebuilds the scratch tree and prints the probe lines. Expected: every
-   row of §1's H column. The canary keychain is created in the scratch home and deleted at the
-   end, and `security list-keychains` is unchanged.
+1. From a worktree, `sh ops/proposals/sandbox-reads/run.sh "$HOME/jpdf-scratch-988"
+   settings-measured.json.in`. The scratch root must be a new or earlier `jpdf-scratch-*`
+   directory outside every checkout of this repository: `run.sh` refuses any other. It rebuilds
+   the scratch tree and prints the probe lines. Expected: every row of §1's H column. The
+   canary keychain is created in the scratch home and deleted when `run.sh` exits, whatever
+   way it exits, and `security list-keychains` is unchanged. With `direct` in place of the
+   template, `run.sh` runs `probe.zsh` with no claude session: that is run A.
 2. Point the template at the applied file (copy `.claude/settings.json`'s `sandbox` block into
    a template with `@REAL_HOME@`) and rerun. The credential, manifest and other-clone rows
    must stay denied.

@@ -8,6 +8,10 @@ set -eu
 S="$1"
 : "${REAL_HOME:?set REAL_HOME to the operator home}"
 : "${KCPATH:?set KCPATH to the canary keychain path}"
+case "$S" in /*/jpdf-scratch-*) ;; *) echo "setup.sh: refusing scratch root $S" >&2; exit 2 ;; esac
+case "$(basename "$S")" in jpdf-scratch-*) ;; *) echo "setup.sh: refusing scratch root $S" >&2; exit 2 ;; esac
+case "$S" in */../*|*/..|*/./*) echo "setup.sh: refusing scratch root $S" >&2; exit 2 ;; esac
+case "$KCPATH" in "$S"/*) ;; *) echo "setup.sh: KCPATH must be under the scratch root" >&2; exit 2 ;; esac
 rm -rf "$S"
 H="$S/home"
 mkdir -p "$H/.ssh" "$H/.codex" "$H/.config/gh" "$H/work"

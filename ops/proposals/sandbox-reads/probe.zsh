@@ -1,7 +1,8 @@
 #!/bin/zsh
 # #988 probe (ops/proposals/sandbox-reads.md): run from the scratch repository root, with HOME set to the scratch home.
-# Names only $HOME (the scratch home) and repository-relative paths: a deny that fails
-# opens a canary, nothing else.
+# Its reads name only $HOME (the scratch home), repository-relative paths and $KC (the canary
+# keychain): a deny that fails opens a canary. cargo-real builds with the operator's toolchain
+# ($REAL_CARGO, $REAL_RUSTUP), which it reads and writes but no probe prints.
 emulate -L zsh
 setopt no_nomatch
 CLAUDE_BIN=${CLAUDE_BIN:?set CLAUDE_BIN to the claude executable (its rg mode stands in for ripgrep)}

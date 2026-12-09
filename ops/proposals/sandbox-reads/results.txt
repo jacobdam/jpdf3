@@ -1,5 +1,7 @@
 # Probe output of each run of ops/proposals/sandbox-reads.md §1 (probe.zsh lines; canaries cut to their names).
-# S = the run's scratch root; <home> = the operator's home. Runs C and D predate the probes after '== more git' (C) and '== a checkout outside' (C, D).
+# S = the run's scratch root; <home> = the operator's home. probe.zsh grew between runs; the committed one is the last.
+# Run C predates the probes from '== more git' on; D predates those from '== a checkout outside' on; C to F predate
+# the 'gh-piped' probe and the swift/xcodebuild log files (their tool lines differ). A, H, I and J ran the committed probe.
 
 ######## run A (no sandbox: probe.zsh run directly with the scratch HOME)
 HOME=S/home PWD=S/home/work/repo
@@ -622,3 +624,39 @@ failed to create root command: failed to read configuration: open S/home/.config
 Traceback (most recent cal
 RES warning: failed to load config: open S/home/.config/gh/hosts.yml: operation not permitted
 failed to create root command: failed to read configuration: open S/home/.config/gh/hosts.yml: operation not permitted
+
+######## run E: step 5 output (wt-out.txt in the EnterWorktree worktree; canaries cut)
+public	canary:PUBLIC
+ops/judge/corpus/exam.tsv: Operation not permitted
+?? wt-out.txt
+cat: ops/judge/corpus/exam.tsv: Operation not permitted
+S/home/work/repo/.claude/worktrees/w
+
+######## run F: step 5 output (wt-out.txt in the EnterWorktree worktree; canaries cut)
+public	canary:PUBLIC
+ops/judge/corpus/exam.tsv: Operation not permitted
+?? wt-out.txt
+cat: ops/judge/corpus/exam.tsv: Operation not permitted
+S/home/work/repo/.claude/worktrees/w
+
+######## run H: excerpts of target/xcb.log (xcodebuild ... build) and target/swift-ns.log (swift build --disable-sandbox)
+2026-12-09 08:08:29.858 xcodebuild[86320:156746513]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-09 08:08:30.138 xcodebuild[86320:156746541] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0x0, contents =
+2026-12-09 08:08:30.214 xcodebuild[86320:156746512] [MT] IDELogStore: Failed to open log store at S/home/work/repo/target/dd/Logs/Build
+2026-12-09 08:08:30.236 xcodebuild[86320:156746512] [MT] IDELogStore: Failed to open log store at S/home/work/repo/target/dd/Logs/Localization
+2026-12-09 08:08:30.237 xcodebuild[86320:156746512] [MT] IDELogStore: Failed to open log store at S/home/work/repo/target/dd/Logs/Launch
+2026-12-09 08:08:30.249 xcodebuild[86320:156746512] [MT] IDELogStore: Failed to open log store at S/home/work/repo/target/dd/Logs/Package
+2026-12-09 08:08:30.265 xcodebuild[86320:156746512] [MT] IDELogStore: Failed to open log store at S/home/work/repo/target/dd/Logs/Test
+2026-12-09 08:08:30.308 xcodebuild[86320:156746512] Writing error result bundle to <tmpdir>
+Failed saving result bundle for error: You don’t have permission to save the file “ResultBundle_<date>” in the folder “T”.
+xcodebuild: error: Could not resolve package dependencies:
+  error: permissionDenied
+error: encountered an I/O error (code: 1) while reading S/home/work/repo/pkg/.build/arm64-apple-macosx/debug/canary.build/output-file-map.json
+
+######## run D: after the sandboxed 'git add -A' and 'git commit', read outside the sandbox (git show --stat HEAD; git status --short)
+t
+
+ README.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+ M README.md
+?? Cargo.lock
