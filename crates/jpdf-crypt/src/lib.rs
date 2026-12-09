@@ -1,12 +1,13 @@
 //! jpdf-crypt: the standard security handler (ISO 32000-2 §7.6.4), see PLAN.md §2.3 and
 //! specs/core/security-handler.md.
 //!
-//! This part (#579) reads the encryption dictionary of revisions 2 to 4, derives the file key
-//! (Algorithm 2) and checks a password as the user password (Algorithms 4 to 6) and as the
-//! owner password (Algorithm 7), following ADR 0022 and P12. Revisions 5 and 6 are #580;
-//! decrypting strings and streams is #581.
+//! It reads the encryption dictionary, derives the file key and checks a password as the user
+//! and as the owner password, following ADR 0022 and P12: revisions 2 to 4 with Algorithms 2
+//! to 7 (#579), 5 and 6 with Algorithms 2.A, 2.B, 11 and 12 (#910). The revision 6 `/Perms` check
+//! (Algorithm 13) is #911; decrypting strings and streams is #581.
 #![forbid(unsafe_code)]
 
+mod aesv3;
 mod dict;
 mod error;
 mod password;

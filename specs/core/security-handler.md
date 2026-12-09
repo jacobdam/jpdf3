@@ -2,14 +2,18 @@
 
 Area: syntax (`crates/jpdf-crypt`; the encrypted open, items 8 and 9, in `crates/jpdf-syntax`)
 ISO 32000-2 clauses: §7.5.5 (Table 15), §7.5.6, §7.6.2 (Table 20), §7.6.4.2 (Tables 21 and
-22), §7.6.4.3.2 (Algorithm 2), §7.6.4.4 (Algorithms 3 to 7), §7.6.5 (Table 25), §14.4, Annex D
-(PDFDocEncoding)
+22), §7.6.4.3.2 (Algorithm 2), §7.6.4.3.3 (Algorithm 2.A), §7.6.4.3.4 (Algorithm 2.B),
+§7.6.4.4 (Algorithms 3 to 7, 11 and 12), §7.6.5 (Table 25), §14.4, Annex D (PDFDocEncoding)
 Journeys: J-RD-30 (reading every standard scheme), J-RD-04 (no password kept); the open with a
 password is #581's
-Status: implemented, revisions 2 to 4 (#579, part 1 of 3: #580 adds revisions 5 and 6, #581
-decrypts strings and streams and wires the open); the encrypted open (ADR 0022 task 1, #720)
+Status: implemented, revisions 2 to 4 (#579) and the revision 5 and 6 file key (#910, ADR 0033
+task 1: the dictionary read strictly, Algorithms 2.A, 2.B, 11 and 12); the encrypted open (ADR
+0022 task 1, #720). Still to come: the revision 6 `/Perms` check (Algorithm 13, #911), the
+revision 5 and 6 tolerances with their engine tables (#912), and #581, which decrypts strings
+and streams and wires the open
 
-Decided in ADR 0022; P12 is the principle reviewers check.
+Decided in ADR 0022 and, for revisions 5 and 6, ADR 0033; P12 and P22 are the principles
+reviewers check.
 
 ## Behavior
 1. **Entry point:** `jpdf_crypt::unlock(encrypt, first_id, password, hasher, cipher)` →
@@ -18,12 +22,14 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    reference left among them is `Unsupported("indirect value in the encryption
    dictionary")`). `first_id` is the first element of the `/ID` the caller selected (point 5),
    the empty string when the document has none: that choice and its tolerance kind are task
-   1's, not this crate's. `password` is text (`None`: no password from the caller, which is
-   tried as the empty password). `hasher` and `cipher` are the `jpdf-traits` backends (P2,
+   1's, not this crate's. Revisions 5 and 6 don't read it. `password` is text (`None`: no password
+   from the caller, which is tried as the empty password). `hasher` and `cipher` are the
+   `jpdf-traits` backends (P2,
    P3); jpdf-crypt names no backend crate except as a dev-dependency.
-2. **Order:** the password length, the dictionary (item 3), the `/ID` length, then the checks
-   (items 4 to 6). The first failure in this order is the result, and no hash or cipher call
-   runs before all three pass (`the_first_failure_in_order_is_the_result` pins both). The
+2. **Order:** the password length, the dictionary (item 3), the `/ID` length (revisions 2 to
+   4 only), then the checks (items 4 and 5). The first failure in this order is the result,
+   and no hash or cipher call runs before these pass (`the_first_failure_in_order_is_the_result`
+   and `aes_id_and_order` pin both). The
    dictionary's entry counts are checked before any lookup in it (item 3), so everything
    before the checks is bounded work.
 3. **The dictionary** (Tables 20, 21, 25). The encryption dictionary, its `/CF` and the `/CF`
@@ -31,28 +37,49 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    looked up in `/CF` at most 127 bytes (ISO 32000-2 Annex C's name limit), each checked
    before any lookup in it: past either, `Malformed` (`dictionary_entry_bounds`, at the bound
    and one past it for each, and past it with an entry a lookup would also refuse, so the
-   bound's error comes first). The encryption dictionary defines 12 keys and real `/CF`
-   dictionaries a few, so no file is expected to reach the bound. Each key, in the order read:
+   bound's error comes first). The bound counts stored entries, a repeated key's included.
+   Every entry is read through `Dict::get` (ADR 0033 Decision point 1, P22): a key that
+   appears more than once is read by jpdf-syntax's one rule (its last entry, none when that is
+   null; specs/core/repeated-keys.md), and jpdf-crypt inspects no entries for repeats and
+   compares no values. So for any dictionary within the bound and any key, the outcome with
+   the key repeated is the outcome on the dictionary rebuilt from `Dict::get`'s answer (no
+   entry for `None`, one entry holding the value for `Some`): `repeats_read_as_the_rebuilt_dictionary`
+   checks it, with the work counts, for every key the handler reads and three it doesn't
+   (`Foo`, `/CF`'s `Other`, a `/CF` entry's `/AuthEvent`), in the encryption
+   dictionary, `/CF` and the `/CF` entry a filter names, of a revision 4 and a revision 5
+   dictionary and, for `/O`, `/U` and `/R`, a revision 6 one, with the user, the owner and no
+   password (item 7, the shapes). At the bound, a dictionary of 64 stored entries with one
+   repeat reads as its rebuilt dictionary, and one of 65 with one repeat is
+   `Malformed("dictionary with more than 64 entries")` whatever its rebuilt dictionary does,
+   in each of the three. The encryption dictionary defines 12 keys and real `/CF`
+   dictionaries a few, so no file is expected to reach the bound. Each key, in the order
+   read:
 
    | Key | Accepted | Otherwise |
    |---|---|---|
    | `/Filter` | the name `/Standard` | missing or not a name: `Malformed`; another name: `Unsupported` |
-   | `/V`, `/R` | integers (`/V` defaults to 0) forming one of the pairs (1, 2), (1, 3), (2, 3), (4, 4) | `/R` above 6: `Unsupported`; `/V 3`: `Unsupported`; (5, 5) and (5, 6): `Unsupported` until #580; `/R` missing: `Malformed`; any other pair, `/V 0` included: `Malformed` |
+   | `/V`, `/R` | integers (`/V` defaults to 0) forming one of the pairs (1, 2), (1, 3), (2, 3), (4, 4), (5, 5), (5, 6) | `/R` above 6: `Unsupported`; `/V 3`: `Unsupported`; `/R` missing: `Malformed`; any other pair, `/V 0` included: `Malformed` |
    | `/Length` (`/V 2` only) | an integer, a multiple of 8 from 40 to 128; default 40 | `Malformed` |
    | `/P` | any integer, read by its low 32 bits in two's complement (item 7) | missing or not an integer: `Malformed` |
-   | `/O`, `/U` | strings of exactly 32 bytes | `Malformed` |
-   | `/EncryptMetadata` (`/V 4` only) | a boolean; default `true` | `Malformed` |
-   | `/StmF`, `/StrF`, `/EFF` (`/V 4` only) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), `/V2` or `/AESV2` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
-   | `/CF` entry `/Length` (`/CFM` `/V2` or `/AESV2` only) | absent or 16 (bytes, the standard handler's unit) | another integer: `Unsupported`; not an integer: `Malformed` |
+   | `/O`, `/U` (`/R` 2 to 4) | strings of exactly 32 bytes | `Malformed` |
+   | `/O`, `/U` (`/R` 5 and 6) | strings of exactly 48 bytes (item 7) | `Malformed` |
+   | `/OE`, `/UE` (`/R` 5 and 6) | strings of exactly 32 bytes | `Malformed` |
+   | `/Perms` (`/R` 5 and 6) | a string of exactly 16 bytes (item 7) | `Malformed` |
+   | `/EncryptMetadata` (`/V` 4 and 5) | a boolean; default `true` | `Malformed` |
+   | `/StmF`, `/StrF`, `/EFF` (`/V` 4 and 5) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), or, for `/V 4`, `/V2` or `/AESV2`, for `/V 5`, `/AESV3` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
+   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, 32 or 256 for `/AESV3` (item 7) | another integer: `Unsupported`; not an integer: `Malformed` |
 
-   The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2` and 16 for `/V 4`, whose
-   dictionary `/Length` is not read (Table 20 defines it for `/V` 2 and 3; qpdf 12.4.2 and
-   mutool 1.28.6 both open a `/V 4` file with `/Length 40` or none to the 16-byte key). Other
-   keys (`/SubFilter`, `/OE`, `/UE`, `/Perms`, `/AuthEvent`) are not read for revisions 2 to 4.
-   Revisions 2 and 3 use RC4 with the file key for strings, streams and embedded files.
+   The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2`, 16 for `/V 4` and 32 for `/V
+   5`; the dictionary `/Length` of `/V` 4 and 5 is not read (Table 20 defines it for `/V` 2 and
+   3; qpdf 12.4.2 and mutool 1.28.6 both open a `/V 4` file with `/Length 40` or none to the
+   16-byte key; `aes_dictionary_edits` opens a `/V 5` one with `/Length 40` or none). Other
+   keys (`/SubFilter`, `/AuthEvent`) are not read; `/OE`, `/UE` and `/Perms` are not read for
+   revisions 2 to 4. Revisions 2 and 3 use RC4 with the file key for strings, streams and
+   embedded files.
 4. **Candidates** (ADR 0022 point 1): the password text, at most `MAX_PASSWORD_INPUT_BYTES`
-   (1024) bytes of UTF-8, gives (a) its PDFDocEncoding when every character has a code there,
-   then (b) its UTF-8 bytes when they differ from (a). Each is cut to 32 bytes and the two are
+   (1024) bytes of UTF-8 for every revision. For revisions 2 to 4 it gives (a) its PDFDocEncoding
+   when every character has a code there, then (b) its UTF-8 bytes when they differ from (a). Each
+   is cut to 32 bytes and the two are
    compared after the cut, so the same bytes are never checked twice; whether (a) exists is
    decided by every character, those after the cut too. The encoding is qpdf 12.4.2's, checked
    for U+0001 to U+007F except U+000A (after an `é`, since qpdf passes an all-ASCII password
@@ -62,6 +89,13 @@ Decided in ADR 0022; P12 is the principle reviewers check.
    U+00A1 to U+00FF themselves except U+00AD, the 40 characters have the codes 0x18 to 0x1F
    and 0x80 to 0xA0, and nothing else has a code (U+0018 to U+001F, U+007F, U+0080 to U+00A0
    and U+00AD included).
+   For revisions 5 and 6 the one candidate is the text's UTF-8 bytes cut to 127 bytes, the cut
+   possibly inside a character (`aes_candidates`). ADR 0022 point 1 names two, (a) the text
+   prepared with SASLprep and (b) its UTF-8 bytes when they differ, and uses (a) only for
+   printable ASCII text until the SASLprep task (task 2) merges; SASLprep leaves printable
+   ASCII unchanged, so (a) is (b) there and one candidate is all there is. qpdf 12.4.2 and
+   mutool 1.28.6 cut at 127 bytes too: both open `r6cut` with 127, 128 and 129 bytes of its
+   password and refuse 126 (PR #888's probe, item 7; `r6cut`'s vector lands with #911).
 5. **Checks** (point 2): each candidate as user password, in order, then each as owner
    password; the first that unlocks ends the search, so one call runs at most four checks.
    - *User* (Algorithm 6): the candidate padded to 32 bytes (Algorithm 2 step a) gives the
@@ -78,11 +112,31 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      2`: once; `/R` 3 and 4: 20 passes with the key XOR 19 down to 0); the result is checked as
      a padded user password. So an owner check is two derivations (Algorithm 3's key, then
      Algorithm 2's), as ADR 0022 point 11 allows.
+   - *Revisions 5 and 6* (Algorithms 11 and 12, then 2.A's last steps): `/U` and `/O` are read
+     as a 32-byte hash, an 8-byte validation salt and an 8-byte key salt. The user check
+     compares the hash of the candidate and `/U`'s validation salt with `/U`'s first 32 bytes;
+     the owner check the hash of the candidate, `/O`'s validation salt and the 48 bytes of `/U`
+     with `/O`'s first 32. When they are equal, the hash with the key salt (and the same `/U`
+     bytes for the owner) is the key that decrypts `/UE` (user) or `/OE` (owner) with AES-256 in
+     CBC mode, a zero IV and no padding, into the 32-byte file key. A plain comparison (point 4).
+     The hash is SHA-256 of its input for revision 5 and Algorithm 2.B for revision 6: K is
+     SHA-256 of the input; then each round builds K1, 64 copies of the candidate, K and the `/U`
+     bytes (none for the user), encrypts it into E with AES-128 in CBC mode (the first 16 bytes
+     of K the key, the next 16 the IV, no padding), and takes SHA-256, SHA-384 or SHA-512 of E as
+     the new K by E's first 16 bytes as a big-endian number modulo 3 (computed as their sum
+     modulo 3, since 256 is 1 modulo 3). After a round, with n the number of rounds done, the
+     loop stops when n is at least 64 and E's last byte is at most n − 32 (`stop`; item 7 shows
+     both engines read it so); the result is K's first 32 bytes. One candidate, user check
+     first: a user unlock is two hashes, an owner unlock three (the user validation that
+     failed, then the owner's two), a failure two. Revisions 5 and 6 make no MD5 or RC4 call.
 6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length,
    `/P` as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded
-   files: `Identity`, `Rc4` or `AesV2`), `unlocked_by()` (`User` or `Owner`) and the file key,
-   which nothing outside jpdf-crypt can read. The password is not kept. `EncryptionInfo` and
-   the typed permission set are task 3's; the object keys (Algorithm 1) and decryption #581's.
+   files: `Identity`, `Rc4`, `AesV2` or `AesV3`), `unlocked_by()` (`User` or `Owner`) and the
+   file key, which nothing outside jpdf-crypt can read. The password is not kept. For revision
+   6, `/P` is what `scheme()` reports until the `/Perms` check (Algorithm 13, ADR 0022 point
+   8) lands with #911; this part checks `/Perms`'s length only. `EncryptionInfo`, the typed
+   permission set and an owner unlock's grant of every permission are ADR 0022 task 3's; the
+   object keys (Algorithm 1) and decryption #581's.
 7. **Where this differs from ADR 0022's or ISO 32000-2's text, and why** (each measured on
    files we made, with qpdf 12.4.2 and mutool 1.28.6, the engines P14 names):
    - Point 11 reads an `/O` or `/U` longer than 32 bytes by its leading bytes, as a tolerance
@@ -131,6 +185,54 @@ Decided in ADR 0022; P12 is the principle reviewers check.
      and its output are not committed yet (#881).
      A `/P` outside the signed 32-bit range is the tolerance kind `PermissionsOutOfRange`, in
      `Scheme::tolerances` (P11; its row is in specs/core/recovery.md).
+   - Revisions 5 and 6 are read strictly (ADR 0033 Decision point 4): every value ISO 32000-2
+     gives, and nothing else, until #912 commits the engine table of each neighborhood (P14).
+     The evidence below is PR #888's probe (`crates/jpdf-crypt/probe/r56.py` and its output
+     `probe/r56.txt` on its branch at fc026eb: an independent implementation on hashlib and
+     LibreSSL's `openssl enc`, with qpdf 12.4.2 and mutool 1.28.6, on a forged revision 6 file
+     edited one entry at a time); the script lands with #911 (its `forge` and `check` modes)
+     and #912 (its `probe` mode).
+     - Algorithm 2.B step e: both engines open `r6eq`, whose `/U` validation hash stops at
+       round 76 on a last byte of 44 (76 − 32): "at most n − 32" with n the rounds done, as
+       ADR 0022 point 11 reads it. Reading "less than" would run on and derive another hash;
+       reading n as the rounds done minus one (stop when n − 1 ≥ 64 and the byte ≤ n − 33)
+       derives another hash for `r6perm` and `r6utf8`, whose `/U` both engines and jpdf
+       open, so their vectors fail it; "less than" fails `the_stop_test` (a last byte of 32
+       stops after round 64), and `r6eq`'s vector, which shows it on a file, lands with #911.
+     - `/O` and `/U` of exactly 48 bytes, `/OE` and `/UE` of 32 and `/Perms` of 16 (Table 21):
+       any other length is `Malformed`. Both engines open an `/O` or `/U` of 49 and 64 bytes
+       and a `/Perms` of 15 or 17; that is ADR 0022 point 11's tolerance (longer values read by
+       their leading 48 bytes) and #912's sweep, not read here. At 47 bytes, or a `/U` of 40,
+       mutool refuses and qpdf opens; `/OE` and `/UE` of 31 or 33: qpdf opens, mutool refuses;
+       a missing `/Perms`: qpdf refuses, mutool opens.
+     - An `/AESV3` crypt filter's `/Length`: absent, 32 or 256, the values ISO 32000-2 Table 25
+       gives (2020 edition): "The standard security handler expresses the Length entry in
+       bytes (e.g., 32 means a length of 256 bits)", and "When CFM is AESV3, the Length key
+       shall have a value of 256". The PDF Association's resolved errata issue 184 (2022) adds
+       "for public-key security handlers, and 32 for the standard security handler"; 256 stays
+       read, as ADR 0033 Decision point 4 decided: the edition's text gives it, and both
+       engines open 32 and 256 with no warning, to the same 32-byte key. Any other integer is
+       `Unsupported`, as for `/V 4`, though both engines open 16 (mutool warns), 15 and 17
+       (PR #888's S4.3); mutool refuses 255 and 257, qpdf opens them; 31 and 33 were not
+       probed; #912 sweeps -1 to 1024. A name or a real is `Malformed` (mutool opens both,
+       qpdf every value probed; ADR 0033).
+     - A `/CF` filter of a `/V 5` dictionary with `/CFM /AESV2` or `/V2`: both open, mutool
+       reading it as `/AESV3` ("illegal encryption method for revision 5/6, assuming AESV3")
+       and qpdf as written, so no reading is chosen: `Malformed`.
+     - `/V 4` with `/R 6` and `/V 5` with `/R 4`: both refuse; `Malformed`.
+     - A key twice: read by jpdf-syntax's rule (item 3, P22), whose engine table (#975,
+       specs/core/repeated-keys.md) holds PR #888's rows
+       (`crates/jpdf-crypt/tests/engines/r56_repeats.txt`): both engines read the last value,
+       as `Dict::get` does, but for `pdupwrong` (a wrong `/P` after a valid one: qpdf refuses,
+       mutool opens), whose last value `/Wrong` jpdf refuses as not an integer. So no
+       first-value reading of a repeat ships (ADR 0033 Decision point 3).
+   - Revision 5's hash is one SHA-256 run over the password and the salt, and for the
+     owner's two hashes the 48 bytes of `/U` too (as for revision 6):
+     ISO 32000-2 deprecates revision 5 and gives it no hash of its own (its Algorithm 2.A uses
+     2.B); the single SHA-256 is Adobe's Extension Level 3 (Adobe Supplement to ISO 32000,
+     BaseVersion 1.7). qpdf 12.4.2 writes it (`r5`, whose key jpdf derives to qpdf's
+     `--show-encryption-key`), and both engines open PR #888's forged `r5f` with either
+     password (its vector lands with #911).
 8. **The encrypted open** (jpdf-syntax; ADR 0022 point 5 and Enforcement 1, task 1, #720).
    `XrefDocument::open(data, limits)` reads the cross-reference chain as `XrefDocument::parse`
    does and returns `Opened::Plain(doc)`, the same document `parse` returns, or
@@ -242,7 +344,7 @@ Not applicable.
 | `Unsupported(what)` | item 3's unsupported schemes and forms; a reference in the dictionary | 3 |
 | `IncorrectPassword` | a password was given and no check unlocks | 2 |
 | `PasswordRequired` | no password was given and the empty password doesn't unlock | 2 |
-| `Backend(e)` | a backend failed, or returned a digest other than 16 bytes or an RC4 output of another length than its input | 2 |
+| `Backend(e)` | a backend failed, or returned an MD5 digest other than 16 bytes, a SHA-2 digest of another length than its algorithm's, or an RC4 or AES output of another length than its input | 2 |
 
 `IncorrectPassword` and `PasswordRequired` don't say which check came closest, and their text
 is the same for every revision (point 10). No variant carries a password, a candidate, a key
@@ -267,12 +369,19 @@ For unlocking, no `Limits` field applies: the work doesn't depend on the documen
 bounds (ADR 0022 point 11), each with its exact-boundary test:
 - The password: 1024 bytes pass to the checks, 1025 fail with no hash run
   (`password_input_boundary`; multi-byte text counts bytes).
-- The first `/ID` element: 1024 bytes are hashed, 1025 are `Malformed` with no hash run
-  (`id_boundary`).
-- `/O` and `/U`: 32 bytes pass, 31 and 33 are `Malformed`; `/Length`: 40 and 128 pass, 32,
-  41, 127 and 136 fail (`dictionary_edits`).
-- Work per call: at most two candidates; a user check is 52 MD5 runs (51 for Algorithm 2, one
-  for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 + 32 + 4 + 1024
+- The first `/ID` element (revisions 2 to 4): 1024 bytes are hashed, 1025 are `Malformed`
+  with no hash run (`id_boundary`); revisions 5 and 6 don't read it, so 1025 bytes open
+  (`aes_id_and_order`).
+- `/O` and `/U`: 32 bytes pass, 31 and 33 are `Malformed` for revisions 2 to 4; 48 pass and
+  47, 49 and 64 are `Malformed` for 5 and 6. `/OE` and `/UE`: 32 pass, 31 and 33 fail;
+  `/Perms`: 16 passes, 15 and 17 fail. `/Length`: 40 and 128 pass, 32, 41, 127 and 136 fail;
+  an `/AESV3` filter's: 32 and 256 pass, 15, 16, 17, 31, 33, 255 and 257 fail
+  (`dictionary_edits`, `aes_dictionary_edits`).
+- The prepared password of revisions 5 and 6: 127 bytes, cut (`aes_candidates`: 127 bytes
+  are kept, 129 cut to them, and a cut inside a character).
+- Work per call, revisions 2 to 4: at most two candidates; a user check is 52 MD5 runs (51 for
+  Algorithm 2, one for Algorithm 5) and 20 RC4 passes for revisions 3 and 4 (MD5 over at most 32 +
+  32 + 4 + 1024
   + 4 bytes), 1 and 1 for revision 2; an owner check is 51 MD5 runs and 20 RC4 passes (1 and 1)
   followed by a user check. So a failed revision 3 or 4 unlock with two candidates is 310 MD5
   runs and 120 RC4 passes, whatever the key length, pinned by
@@ -280,12 +389,35 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   `DecodeLimits` with an output cap of 32 bytes (its inputs are at most 32 bytes), not one
   derived from `Limits::decode_limits`: the decryption of document data (#581) takes the
   derived, charged one (P2, P8).
-- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes) and two candidate slots held
-  inline, so jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s
-  (at most 32 bytes each) are theirs to allocate (P8).
-- Dictionary lookups: at most 24 `Dict::get` calls, each over at most 64 entries (item 3's
-  bound, checked first), comparing names of at most 127 bytes against them, with no
-  allocation (`dictionary_entry_bounds`).
+- Work per call, revisions 5 and 6: one candidate and at most three hashes (a failure is two,
+  a user unlock two, an owner unlock three). Revision 5's hash is one SHA-256 run. Revision 6's
+  is one SHA-256 run, then Algorithm 2.B's rounds, each one AES-128 call over K1
+  and one SHA-2 run over E, both at most 64 × (127 + 64 + 48) = 15 296 bytes (`MAX_K1_BYTES`). The
+  stop test ends the loop after at most 287 rounds (E's last byte is at most 255), and the loop has
+  an explicit cap of
+  `MAX_ROUNDS` = 287 as well: `the_stop_test` drives the predicate on its own (a last byte of
+  32 stops after 64 rounds and not 63, 33 after 65 and not 64, 100 after 132 and not 131, 255
+  after 287 and not 286, nothing before 64), and `the_loop_cap` runs the loop with a predicate
+  that never stops and counts 287 AES calls and SHA-2 runs. No file steers the round count
+  (it follows from AES output), so the cap is reached by no fixture; the vectors pin each
+  run's count, taken from PR #888's independent script (it lands with #911), and `hostile_u_and_o_fail_after_the_bounded_work`
+  pins a wrong password on `/U` and `/O` of all 0xFF and all 0 bytes. So an unlock is at most
+  3 × (1 + 287) SHA-2 runs and 3 × 287 + 1 AES calls (the last for the key). Each AES call is
+  given a fixed `DecodeLimits` cap: 15 296 bytes for the rounds, 32 for `/UE` and `/OE` (the
+  tests' backend refuses any other).
+- Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes for revisions 2 to 4; for 5 and 6
+  a 127-byte candidate, 64-byte SHA-2 outputs, K1 in one 15 296-byte buffer on the stack
+  reused across rounds, and each round's E in another) and two candidate slots held inline, so
+  jpdf-crypt makes no heap allocation of its own; the backends' returned `Vec`s (at most 32 bytes
+  each for revisions 2
+  to 4, 15 296 for 5 and 6) are theirs to allocate (P8).
+- Dictionary lookups: at most 26 `Dict::get` calls (a `/V 5` dictionary whose `/StmF`, `/StrF`
+  and `/EFF` all name a `/CF` entry with `/CFM` and `/Length`: 10 entries of its own, 5 lookups
+  for each of `/StmF` and `/StrF`, 6 for `/EFF`, which is read once to see whether it is there;
+  `lookups_are_bounded` pins the 26), each over at most 64 entries (item 3's
+  bound, checked first), comparing names of at most 127 bytes against them and no values
+  (`Dict::get`, P22), with no allocation (`dictionary_entry_bounds`,
+  `the_entry_bound_counts_a_repeat`).
 
 ## Security
 - **The encrypted open** (item 8): what it hands out is file data the handler doesn't decrypt
@@ -312,17 +444,25 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     an accepted neighbour (`the_encryption_dictionary_is_direct_or_an_indirect_dictionary`,
     `the_id_is_the_encrypt_trailers_first_string`), and the newest-trailer rule has its
     nearest misses (`encrypt_comes_from_the_newest_trailer`).
-- **Secrets** (point 3, P12): the candidates, padded passwords, file key, RC4 keys and MD5
-  outputs are `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug` that
-  prints `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
+- **Secrets** (point 3, P12): the candidates, padded passwords, file key, RC4 keys, MD5
+  outputs, SHA-2 outputs (K of Algorithm 2.B and the hashes of 2.A), K1 and E are
+  `Secret<N>` values: a fixed array and a length, no derived trait, a `Debug` that prints
+  `Secret`, bytes reachable only inside the crate, zeroed and passed through `black_box`
   on drop (best effort, not claimed). Each `Vec` a backend returns is copied into a `Secret` and
   overwritten in place at once, whatever its length (`secret_storage` reads the zeroed buffer
   back). The PDFDocEncoding candidate is built in a `Secret` byte by byte, so a character with
   no code, which ends the conversion, drops a `Secret` too. Not claimed: the backends' internal
   state, copies the compiler makes when it moves a value, the spare capacity of a `Vec`, and the
   caller's `&str`.
-- **Leak test** (Enforcement 3): `nothing_formatted_holds_a_secret` formats, with `Display`
-  and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`, an
+- **Leak test** (Enforcement 3): `nothing_formatted_holds_an_aes_secret` formats, with
+  `Display` and `Debug`, a revision 6 wrong-password, missing-password and `Malformed` error
+  and two `Backend` errors (a short SHA-2 digest, an AES failure), an AES failure on the
+  `/UE` call, made with the key hash after the right password, and a `/Perms` and a `/UE`
+  length error, and with `Debug` the handler and the candidate of a marker password, and
+  finds neither the marker, its candidate, that key hash nor `r6`'s file key, pinning every
+  text. `nothing_formatted_holds_a_secret` formats, with
+  `Display` and `Debug`, a wrong-password, a missing-password, a too-long-password, a `Malformed`,
+  an
   `Unsupported` and two `Backend` errors (an output of the wrong length, and an error the
   backend returned; each produced by `unlock`), and with `Debug` the handler, both candidates
   of a marker password, both padded to 32 bytes, and a `Secret` holding the file key, and
@@ -333,7 +473,10 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   - Arithmetic on input-derived values: `/Length` / 8 and `% 8` (constant divisors, after the
     range check), the conversions of `/V`, `/R` and `/P` (`try_from`, failures typed), the
     candidate position (`saturating_add`, bounded by 32) and the padding index
-    (`saturating_sub`, below 32). Nothing else.
+    (`saturating_sub`, below 32); for revisions 5 and 6, the buffer positions of `Secret`'s
+    `extend` (`saturating_add`, then a checked range), the sum of E's first 16 bytes
+    (`saturating_add`, at most 4 080) and `% 3`, and the stop test's `last + 32`
+    (`saturating_add`). Nothing else.
   - What broken implementation still passes? The qpdf vectors cover each revision, RC4 40 bits
     (revision 2) and 128 bits, `/V 4` RC4 and AESV2, `/EncryptMetadata false`, the empty user
     password, a PDFDocEncoding password, a UTF-8 one, and one that opens only with the UTF-8
@@ -350,6 +493,23 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     `version_4_crypt_filters`. Not seen: an RC4 key of 7 to 15 bytes other than through
     `/Length` 120 (a valid dictionary that doesn't open that file: no vector), and a revision 4
     file written by another producer than qpdf.
+    Revisions 5 and 6: 6 qpdf-made dictionaries (revision 5, revision 6 with a user password,
+    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords), 17
+    password cases, each with its key and the round count of every Algorithm 2.B run as PR
+    #888's independent script counted them, so a wrong stop test, a wrong hash choice in step
+    c, a wrong K1, a swapped salt or a missing `/U` in the owner hash derives another hash and
+    fails; `r6perm` and `r6utf8` tell the rounds-done reading from an off-by-one one (item
+    7). The longest K1 (a 127-byte candidate, a 64-byte K, 48 bytes of `/U`) is reached by
+    `the_loop_cap`, not by a vector; the forged vectors that reach it from a file (`r6long`),
+    tell "at most" from "less than" in step e (`r6eq`) and pin the 127-byte cut in a file
+    (`r6cut`) land with #911. Every row of item 3's `/V 5` terms has a rejected value and its
+    accepted neighbour in `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is
+    tested on each kind of AES call (rounds, `/UE`) and on SHA-2. The repeated-key reading has
+    `repeats_read_as_the_rebuilt_dictionary` (item 3): a rule of jpdf-crypt's own that differs
+    from `Dict::get`'s answer on a shape it builds fails it. Not seen: a revision 5 or 6 file
+    written by another producer than qpdf, a password that SASLprep changes (ADR 0022 task 2),
+    a repeat shape the test doesn't build (a value type or position it omits; ADR 0033
+    Verification), and a repeated-key rule in another crate (reviewer vigilance, P22).
   - Filters, gates, parsers: item 3's table is the parser; each term has a should-reject case
     and a should-accept neighbour with every other entry as the vector has it. A dictionary
     with nothing to check (no `/Filter`) is `Malformed`, not unlocked.
@@ -366,7 +526,11 @@ The same on every target.
 
 ## Performance
 A revision 3 or 4 unlock is at most 310 MD5 runs over short input and 120 RC4 passes over 16
-or 32 bytes; no budget is set, and nothing measures it.
+or 32 bytes. A revision 6 unlock is at most three Algorithm 2.B runs of 64 to 287 rounds over
+at most 15 296 bytes each (64 to 89 rounds per run on the vectors). No budget is set, and
+nothing measures it. Our own SHA-2 and AES are slow unoptimized: the revision 6 vector test took
+93 s in a debug build, so the workspace `Cargo.toml` builds `jpdf-backends` with `opt-level = 3`
+in the dev profile (4 s; overflow checks stay on).
 
 ## Tests
 The encrypted open (items 8 and 9): `crates/jpdf-syntax/src/encrypted_tests.rs`
@@ -396,5 +560,24 @@ a counting wrapper:
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 
-The ISO 32000-2 text has no worked examples for Algorithms 2 to 7, so the vectors are qpdf's
-and the Python implementation's.
+`crates/jpdf-crypt/src/tests/aesv3.rs`, revisions 5 and 6, on the same counting wrapper (which
+also counts SHA-2 runs and AES calls and checks each AES call's cap):
+- `aes_vectors_unlock_with_the_user_and_the_owner_password`: 6 qpdf-made dictionaries
+  (`--bits=256`, `--force-R5` for `r5`; only their values and qpdf's `--show-encryption-key`
+  output are committed), 17 password cases with the key, the work and the rounds of each hash
+  in order (read from the SHA-2 input lengths the counting wrapper records), which also
+  asserts that no MD5 or RC4 call runs.
+- `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
+  stop test and the work bound.
+- `aes_dictionary_edits` (64 rows, and the owner password refused on a 49-byte `/O` and `/U`),
+  `lookups_are_bounded`, `aes_scheme`, `aes_id_and_order`, `aes_candidates`: item 3's `/V 5`
+  terms, items 2 and 4. Each rejected row asserts that no hash or cipher call ran.
+- `repeats_read_as_the_rebuilt_dictionary` and `the_entry_bound_counts_a_repeat`: item 3's
+  repeated keys and entry bound (ADR 0033 Enforcement 3).
+- `a_backend_returning_the_wrong_length_is_an_error` (its revision 5 and 6 cases),
+  `nothing_formatted_holds_an_aes_secret`, `secret_extend_and_clear`, and in `src/secret.rs`
+  `clear_zeroes_the_used_bytes`.
+
+The ISO 32000-2 text has no worked examples for Algorithms 2 to 7 or 2.A to 13, and #580 found
+no published revision 5 or 6 vectors to check against, so the vectors are qpdf's and the Python
+implementations'.
