@@ -15,6 +15,10 @@ pub enum SyntaxError {
     /// range read (ADR 0045 point 2). Not `Malformed` and not a tolerance: every reader passes
     /// it on unchanged, and the host supplies the chunks and reruns the operation.
     NeedData(ChunkSet),
+    /// The job's cancel signal was set at a budget checkpoint (ADR 0046 point 7;
+    /// specs/core/cancel.md). Not a result: like `NeedData`, every reader passes it on
+    /// unchanged, and the engine then cancels the job's operation (ADR 0045 point 5).
+    Cancelled,
 }
 
 impl fmt::Display for SyntaxError {
@@ -27,6 +31,7 @@ impl fmt::Display for SyntaxError {
                 1 => write!(f, "file bytes needed: 1 chunk"),
                 n => write!(f, "file bytes needed: {n} chunks"),
             },
+            Self::Cancelled => write!(f, "cancelled"),
         }
     }
 }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::Limits;
+use crate::cancel::Cancel;
 use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
@@ -33,11 +34,16 @@ use crate::recovery::{Tolerance, Tolerances};
 /// Its counters are the job's tally ([`Tally`]), and `DocState` counters (ADR 0045 point 4): a
 /// restore puts them back to their values at the commit point ([`DocState::restore`]), and
 /// [`DocState::begin`] sets them to zero.
+///
+/// Its checks are the job's budget checkpoints, so each also reads the job's cancel signal (ADR
+/// 0046 point 7; specs/core/cancel.md). The signal is not part of the tally: no restore or
+/// `begin` changes it, only [`LexBudget::set_cancel`].
 #[derive(Debug)]
 pub(crate) struct LexBudget {
     tally: Tally,
     max: usize,
     max_objects: usize,
+    cancel: Cancel,
 }
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
@@ -73,7 +79,13 @@ impl LexBudget {
             tally: Tally::zero(),
             max: limits.lex_budget(data_len),
             max_objects: limits.max_objects_per_job,
+            cancel: Cancel::never(),
         }
+    }
+
+    /// The signal every later check reads.
+    pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
+        self.cancel = cancel;
     }
 
     pub(crate) fn note(&self, kind: Tolerance) {
@@ -99,13 +111,15 @@ impl LexBudget {
         self.tally.noted.set(kinds);
     }
 
+    /// Charges one object built, then checks the object count and the cancel signal, in that
+    /// order: a count over the limit is `LimitExceeded` even with the signal set.
     pub(crate) fn charge_object(&self) -> Result<(), SyntaxError> {
         let n = self.tally.objects.get().saturating_add(1);
         self.tally.objects.set(n);
         if n > self.max_objects {
             return Err(SyntaxError::LimitExceeded("objects per job"));
         }
-        Ok(())
+        self.cancel.check()
     }
 
     /// Bytes lexed so far (tests: proves whether an object was re-parsed).
@@ -133,13 +147,15 @@ impl LexBudget {
         self.max.saturating_sub(self.tally.used.get())
     }
 
-    /// The lexing budget, then the memory checkpoint (P8): every loop over input bytes or
-    /// tokens runs this check, so it is also each input loop's `checkpoint()`. With both spent,
-    /// the lexing budget's error wins.
+    /// The lexing budget, then the cancel signal, then the memory checkpoint (P8): every loop
+    /// over input bytes or tokens runs this check, so it is also each input loop's
+    /// `checkpoint()` and its cancel check (ADR 0046 point 7). The first that fails decides the
+    /// error: a spent budget is `LimitExceeded` even with the signal set.
     pub(crate) fn check(&self) -> Result<(), SyntaxError> {
         if self.tally.used.get() > self.max {
             return Err(SyntaxError::LimitExceeded("bytes lexed per job"));
         }
+        self.cancel.check()?;
         mem::checkpoint()
     }
 }
@@ -387,6 +403,11 @@ impl DocState {
 
     pub(crate) fn budget(&self) -> &LexBudget {
         &self.budget
+    }
+
+    /// The signal the budget's checks read from now on ([`LexBudget::set_cancel`]).
+    pub(crate) fn set_cancel(&mut self, cancel: Cancel) {
+        self.budget.set_cancel(cancel);
     }
 
     pub(crate) fn spans(&self) -> Ref<'_, BTreeMap<usize, usize>> {

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Limits;
+use crate::cancel::Cancel;
 use crate::doc_state::{DocState, Operation};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
@@ -218,6 +219,23 @@ pub(crate) fn chain_only(
     (got, cause)
 }
 
+/// The chain read alone, as `parse` reads it, with a budget that checks `cancel` (tests that
+/// count the checks the chain read makes before a rebuild starts).
+#[cfg(test)]
+pub(crate) fn chain_with_cancel(data: &[u8], limits: &Limits, cancel: Cancel) {
+    let mut budget = LexBudget::new(data.len(), limits);
+    budget.set_cancel(cancel);
+    let mut cause = RebuildCause::NoStartxref;
+    let _ = XrefDocument::read_chain(
+        data.into(),
+        limits,
+        Mode::Refuse,
+        &budget,
+        &mut cause,
+        &mut false,
+    );
+}
+
 /// The bytes and objects the chain read alone charged to a fresh budget before it answered,
 /// as `parse` reads it.
 #[cfg(test)]
@@ -259,7 +277,18 @@ impl XrefDocument {
 
     /// [`XrefDocument::parse`] of the file `bytes` holds.
     pub fn parse_bytes(bytes: FileBytes, limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::read(bytes, limits, Mode::Refuse).map(|(doc, _)| doc)
+        Self::parse_bytes_with_cancel(bytes, limits, Cancel::never())
+    }
+
+    /// [`XrefDocument::parse_bytes`] as a job that checks `cancel` at every budget checkpoint
+    /// (ADR 0046 point 7; specs/core/cancel.md): a set signal is `Cancelled`, and no reader is
+    /// returned. The reader returned keeps checking `cancel` until [`Self::set_cancel`].
+    pub fn parse_bytes_with_cancel(
+        bytes: FileBytes,
+        limits: &Limits,
+        cancel: Cancel,
+    ) -> Result<Self, SyntaxError> {
+        Self::read(bytes, limits, Mode::Refuse, cancel).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
@@ -271,7 +300,7 @@ impl XrefDocument {
 
     /// [`XrefDocument::open`] of the file `bytes` holds.
     pub fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Opened, SyntaxError> {
-        match Self::read(bytes, limits, Mode::Select)? {
+        match Self::read(bytes, limits, Mode::Select, Cancel::never())? {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -285,12 +314,14 @@ impl XrefDocument {
         bytes: FileBytes,
         limits: &Limits,
         mode: Mode,
+        cancel: Cancel,
     ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
         if bytes.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
         let data = Input::from(&bytes);
-        let budget = LexBudget::new(data.len(), limits);
+        let mut budget = LexBudget::new(data.len(), limits);
+        budget.set_cancel(cancel);
         // The step of the chain read under way: the cause of a `Malformed` error from it.
         let mut cause = RebuildCause::NoStartxref;
         let mut selected = false;
@@ -714,6 +745,14 @@ impl XrefDocument {
     /// and ends it (ADR 0045 point 5). Without one, nothing happens.
     pub fn cancel(&mut self) -> Result<(), SyntaxError> {
         self.state.cancel()
+    }
+
+    /// The cancel signal every later budget checkpoint of this reader reads (ADR 0046 point 7;
+    /// specs/core/cancel.md), the next job's: a check that finds it set returns `Cancelled`, and
+    /// the caller then runs [`Self::cancel`]. [`Cancel::never`] removes it. No restore, `begin`
+    /// or rebuild changes it.
+    pub fn set_cancel(&mut self, cancel: Cancel) {
+        self.state.set_cancel(cancel);
     }
 
     /// A commit point of the operation in progress (ADR 0045 point 6), for a resumable reader:
@@ -1514,8 +1553,9 @@ struct Source<'d, 'b> {
 /// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
-/// A limit is returned as it is, and so is `NeedData` (ADR 0045 point 2): a stream whose chunks
-/// aren't held yet is not a stream that can't be read, so it is never `XRefStmIgnored`.
+/// A limit, `NeedData` and `Cancelled` are returned as they are (ADR 0045 point 2): a stream
+/// whose chunks aren't held yet is not a stream that can't be read, so it is never
+/// `XRefStmIgnored`.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
@@ -1548,9 +1588,14 @@ fn read_xref_stm(
     });
     let end = match read {
         Ok(end) => end,
-        Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
-        Err(e @ SyntaxError::NeedData(_)) => return Err(e),
-        Err(_) => {
+        // Only a stream that can't be read is ignored: a limit, missing bytes and a cancel are
+        // returned as they are (ADR 0049 point 6; specs/core/cancel.md item 4).
+        Err(
+            e @ (SyntaxError::LimitExceeded(_) | SyntaxError::NeedData(_) | SyntaxError::Cancelled),
+        ) => {
+            return Err(e);
+        }
+        Err(SyntaxError::Malformed { .. } | SyntaxError::Unsupported(_)) => {
             entries.truncate(kept);
             src.budget.restore(noted);
             return Ok(false);
