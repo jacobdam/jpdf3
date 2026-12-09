@@ -50,6 +50,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "syntax_file_bytes"
+path = "fuzz_targets/syntax_file_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "backend_flate"
 path = "fuzz_targets/backend_flate.rs"
 test = false

@@ -14,9 +14,14 @@ use std::io::Write;
 mod crypto;
 mod flate;
 pub mod json;
+mod store;
 
 pub use crypto::{CRYPTO_HEADER_LEN, CryptoCase, crypto_from_fuzz_bytes, crypto_seeds};
 pub use flate::{MAX_FLATE_OPS, deflate_from_fuzz_ops, flate_seeds};
+pub use store::{
+    MAX_STORE_OPS, STORE_HEADER_LEN, STORE_OP_LEN, StoreCase, StoreOp, store_byte,
+    store_from_fuzz_bytes, store_seeds,
+};
 
 /// File header with the binary comment line that ISO 32000-2 §7.5.2 recommends.
 pub const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
