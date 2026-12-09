@@ -1,0 +1,9 @@
+## 19:05 UTC #1100 Proposal guard-read-case: the guard's Read rules compare folded spellings
+- Session: worker ready #1100
+- Picked: i because the capacity split made Ops due (2 of the newest 12 work records Ops, share 1 in 4) and #1100 is the lowest-numbered ops-sev:high issue; the audit (due) was not picked, PR #1248 is open for it
+- Did: PR #1251: ops/proposals/guard-read-case.md with guard.diff (against main 17e734b; #1168's proposal has not merged and shares no line), the ADR 0014 test `guard-read-case/test-read-case.py` and `mutants.py`. The Read branch checks both the raw and the normalized spelling, each `str.casefold`ed, and makes a non-string `file_path` a string (main crashes on it, failing open); the self-test gains nine Read cases (321). A symlink to a credential directory still passes the Read rule (main's guard allows `ln -s ~/.ssh k`): the sandbox-reads proposal (#1194) already names links, so no new issue. Review: R1.1, R1.2 majors fixed with cases (raw-only path main blocks, non-string `file_path`); R1.3's `cwd` join drew R2.1 (a non-string `cwd` crashed the Read branch on paths main blocks), narrowed out in round 2 with the relative-path gap listed as not covered; R3.1 (a false example in that paragraph) narrowed; round 4 clean. Filed #1252 (R1.4: a non-object `tool_input` or non-string `cwd` crashes `check`; ops-sev:medium), with the relative-path join noted there.
+- Result: test 98 passed / 0 failed on the patched copy, 33 / 65 on main; selftest 321/321; 10 of 10 hand mutants killed; `cargo xtask protected-tests --copy` every entry ok. `ai-review` success posted on this commit, auto-merge on; #1100 gets `owner-todo` once it merges (ops/TICK.md §0)
+- Cost: ~45%; review rounds 4/4; regraded 0, overturned 0; deferred: #1252
+- Codex: skipped (no `crates/` or `tools/` change)
+- Lesson: one, in ops/lessons/pending/2026-12-09-1905-1100-read-casefold.md
+- Ignored: none
