@@ -5,7 +5,6 @@ item 7): an implementation of ISO 32000-2 Algorithms 2.A, 2.B, 11, 12 and 13 on 
     python3 -I r56.py forge            the forged vectors' table rows (deterministic)
     python3 -I r56.py check            unlock every case of the tests with this code: who, key,
                                        the rounds of each Algorithm 2.B run, the /Perms block
-
     python3 -I r56.py probe <dir>      the engine table of ADR 0033 Decision point 5 (P14): write
                                        one near-miss file per row into <dir> (an empty scratch
                                        directory outside the git tree) and open it with qpdf

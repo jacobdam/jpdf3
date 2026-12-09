@@ -658,7 +658,7 @@ non-zero, after every case, when a forged row or a case's who, key or rounds dif
 test file; for revision 6 it prints the decrypted `/Perms` block, the source of
 `the_perms_check`'s `Match`, `Mismatch` and `NoMarker` rows. `probe/r56.txt` holds both
 outputs with the tool versions. `python3 -I r56.py probe <empty scratch dir>` writes item 7's
-engine table (3,626 rows, about 4 minutes; it needs qpdf and mutool) to standard output, the
+engine table (3,626 rows, a few minutes; it needs qpdf and mutool) to standard output, the
 committed `crates/jpdf-crypt/tests/engines/r56_tolerances.tsv`, which
 `crates/jpdf-crypt/src/tests/r56_table.rs` reads: `table_has_the_scripts_rows` (the rows, in
 the script's order, each cell in its vocabulary), `rows_read_as_the_engines_agree` (every row
