@@ -17,12 +17,12 @@
 //! key or a round count differs (`crates/jpdf-crypt/probe/r56.txt` holds its output).
 
 use super::*;
-use crate::PermsCheck;
 use crate::aesv3::{Ctx, MAX_ROUNDS, stop};
 use crate::password::aes_candidate;
+use crate::{MAX_AES_FIELD_BYTES, PermsCheck};
 
 /// Name, `/R`, `/P`, `/EncryptMetadata`, `/O`, `/U`, `/OE`, `/UE`, `/Perms`, the file key.
-const VECTORS: &str = "\
+pub(super) const VECTORS: &str = "\
 r5 5 -4 true 4b813a68b33b0618761fda51be07722d21e8929035a78f9cbfc36cd524f0dffc8063604376e02ad6bac95d7acef8f4e3 0f42fdd239c3e792df667f3db3a2d9b0fa194e328106d96ceb05c4e75dbf7f73ee7133da0abfba8179bc2f5430145a86 a35c75310bbf720c98e50eb174884565c0ed06f177b92dac4418bf6410a178b7 fddb3b00570cf14c9dd0e77b5da08788a8753fa91516d4f3d8ad078d92840c0b 4b751d6667e221bdc717f12dba3d69fa 9d38586f24e630ced9cca7f3ddcc764cbf6d01af46fd74f41382cba511053e97
 r6 6 -4 true 581adb583ff7007d2e4c33ebd48e37318d7e0880462a8cd4ef5dfecc551e340184b9cabda19024c37a4e14efbb26f8d7 390eeb2408ff97f14232ef4f0250dee714b2af3e23aac392deebb8117a9bad8cc6c63c424bebc9532bfc0c3de6559b8a 22c085ac3ef06f22bbdbd2770d31281266c27e30c03b32fe917c70b885b02d26 dad2d796f08202d803512898c8b77363ac4d9683ee77645164bc32bdcff03f9c ce7450777d7771d53bc6e71f41a1ee8b c064fbe2ea544381e3c118f091f9c77000fca42dd8d9f8f725a4bcc3428512f8
 r6empty 6 -4 true 8f0fc7538836d8be7d9f6bfc90b95eaa9c877582814551f23230d6eae02778a270d29e32cb052ae480228bfd7c5e55b6 d631d3a5260834329b7590c6de4ac0748bb1e059616572ab4851bccc871780eeca94bc97ff95ec9c1cb41bb6ed7a9de7 7e0a4cea0aa87323125329a9f5b120147ded07b4b5e9533715efed3809abd752 769c9585de1a4ee92015dbdb2c2a882a7b3003b3c0fa7276a45a9a22bf6a361d 9d123d33677f3ca66f32fd0fb9580b2e 3a678ed8737b8626e02c194c3856caf6623f3c517dca2599d4a1753ccf6a9d2c
@@ -311,7 +311,14 @@ fn the_perms_check() {
         r6 | EncryptMetadata false | user6 | fffffffc Match
         r5 | - | user5 | fffffffc NotChecked
         r5 | P 0 | user5 | 00000000 NotChecked
-        r5f | - | user | fffffffc NotChecked";
+        r5f | - | user | fffffffc NotChecked
+        r6 | Perms -1 | user6 | fffffffc NotChecked
+        r6 | Perms -16 | user6 | fffffffc NotChecked
+        r6 | Perms +1 | user6 | fffffffc Match
+        r6 | Perms +17 | user6 | fffffffc Match
+        r6pmis | Perms -1 | user | fffffffc NotChecked
+        r6pmis | Perms +1 | user | fffff2c0 Mismatch
+        r6pmis | Perms +17 | owner | fffff2c0 Mismatch";
     for line in cases.lines() {
         let f: Vec<&str> = line.split(" | ").map(str::trim).collect();
         let edits = if f[1] == "-" { "" } else { f[1] };
@@ -377,21 +384,25 @@ fn the_perms_block() {
 
 /// Edits of `r6`'s (or `r5`'s) dictionary and what `unlock` with its user password gives:
 /// `ok` (unlocked by the user password), `pw` (a valid dictionary this password doesn't
-/// open), or the error. The `/V 5` dictionary is read strictly (ADR 0033 Decision point 4):
-/// each length has its value and the values one byte either side.
+/// open), or the error. The `/V 5` dictionary reads the lengths its engine table marks
+/// agreed (ADR 0033 Decision point 5; `r56_table` holds every row): each accepted length and
+/// range has its ends and the values one byte past them.
 const EDITS: &str = "\
-r6 | O +1 => M:/O not 48 bytes
-r6 | O +16 => M:/O not 48 bytes
-r6 | O -1 => M:/O not 48 bytes
+r6 | O +1 => ok
+r6 | O +16 => ok
+r6 | O -1 => M:/O not 32 bytes or 48 or more
+r6 | O -16 => ok
+r6 | O -15 => M:/O not 32 bytes or 48 or more
+r6 | O -17 => M:/O not 32 bytes or 48 or more
 r6 | O - => M:/O missing
-r6 | O 1 => M:/O not 48 bytes
+r6 | O 1 => M:/O is not a string
 r6 | O R => U:indirect value in the encryption dictionary
-r6 | U +1 => M:/U not 48 bytes
-r6 | U +16 => M:/U not 48 bytes
-r6 | U -1 => M:/U not 48 bytes
-r6 | U -16 => M:/U not 48 bytes
+r6 | U +1 => ok
+r6 | U +16 => ok
+r6 | U -1 => M:/U not 48 bytes or more
+r6 | U -16 => M:/U not 48 bytes or more
 r6 | U - => M:/U missing
-r6 | U /U => M:/U not 48 bytes
+r6 | U /U => M:/U is not a string
 r6 | OE +1 => M:/OE not 32 bytes
 r6 | OE -1 => M:/OE not 32 bytes
 r6 | OE - => M:/OE missing
@@ -400,14 +411,20 @@ r6 | OE R => U:indirect value in the encryption dictionary
 r6 | UE +1 => M:/UE not 32 bytes
 r6 | UE -1 => M:/UE not 32 bytes
 r6 | UE - => M:/UE missing
-r6 | Perms +1 => M:/Perms not 16 bytes
-r6 | Perms -1 => M:/Perms not 16 bytes
+r6 | Perms +1 => ok
+r6 | Perms -1 => ok
+r6 | Perms -16 => ok
+r6 | Perms +17 => ok
+r6 | Perms +18 => M:/Perms longer than 33 bytes
 r6 | Perms - => M:/Perms missing
-r6 | Perms 1 => M:/Perms not 16 bytes
+r6 | Perms 1 => M:/Perms is not a string
 r5 | Perms - => M:/Perms missing
-r5 | O +1 => M:/O not 48 bytes
-r5 | O -1 => M:/O not 48 bytes
-r5 | U +1 => M:/U not 48 bytes
+r5 | Perms -1 => ok
+r5 | O +1 => ok
+r5 | O -1 => M:/O not 32 bytes or 48 or more
+r5 | O -16 => ok
+r5 | U +1 => ok
+r5 | U -1 => M:/U not 48 bytes or more
 r5 | UE -1 => M:/UE not 32 bytes
 r6 | R 5 => pw
 r5 | R 6 => pw
@@ -425,17 +442,47 @@ r6 | CF cf:CFM=/AESV3,Length=32 => ok
 r6 | CF cf:CFM=/None => ok
 r6 | CF cf: => ok
 r6 | CF cf:CFM=/AESV3,Length=256 => ok
-r6 | CF cf:CFM=/AESV3,Length=16 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=15 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=17 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=31 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=33 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=255 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=257 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=0 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=-1 => U:crypt filter /Length other than 32 or 256
-r6 | CF cf:CFM=/AESV3,Length=/32 => M:crypt filter /Length is not an integer
-r6 | CF cf:CFM=/AESV3,Length=32.0 => M:crypt filter /Length is not an integer
+r6 | CF cf:CFM=/AESV3,Length=16 => ok
+r6 | CF cf:CFM=/AESV3,Length=15 => ok
+r6 | CF cf:CFM=/AESV3,Length=17 => ok
+r6 | CF cf:CFM=/AESV3,Length=31 => ok
+r6 | CF cf:CFM=/AESV3,Length=33 => ok
+r6 | CF cf:CFM=/AESV3,Length=255 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=257 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=0 => ok
+r6 | CF cf:CFM=/AESV3,Length=-1 => ok
+r6 | CF cf:CFM=/AESV3,Length=-2 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=40 => ok
+r6 | CF cf:CFM=/AESV3,Length=41 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=47 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=48 => ok
+r6 | CF cf:CFM=/AESV3,Length=1016 => ok
+r6 | CF cf:CFM=/AESV3,Length=1023 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=1024 => ok
+r6 | CF cf:CFM=/AESV3,Length=1025 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=1032 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=-2147483648 => ok
+r6 | CF cf:CFM=/AESV3,Length=-2147483649 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=2147483647 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=2147483648 => ok
+r6 | CF cf:CFM=/AESV3,Length=4294967295 => ok
+r6 | CF cf:CFM=/AESV3,Length=4294967296 => ok
+r6 | CF cf:CFM=/AESV3,Length=4294967297 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=9223372036854775807 => ok
+r6 | CF cf:CFM=/AESV3,Length=9223372036854775806 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=/32 => ok
+r6 | CF cf:CFM=/AESV3,Length=32.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=47.9 => ok
+r6 | CF cf:CFM=/AESV3,Length=4294967296.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=-2.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=0.0 => ok
+r6 | CF cf:CFM=/AESV3,Length=-0.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=1.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=40.9 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=41.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=2147483648.0 => U:crypt filter /Length not in the engine table
+r6 | CF cf:CFM=/AESV3,Length=/41 => ok
+r6 | CF cf:CFM=/AESV3,Length=true => ok
 r6 | CF cf:CFM=/AESV3,Length=R => U:indirect value in the encryption dictionary
 r6 | CF cf:CFM=/None,Length=16 => ok
 r6 | CF cf:CFM=/AESV2,Length=16 => M:/CFM not /None or /AESV3 for /V 5
@@ -444,6 +491,28 @@ r6 | CF cf:CFM=/AESV4 => M:/CFM not /None or /AESV3 for /V 5
 r6 | StmF /Other => M:crypt filter not in /CF
 r6 | StrF /Identity => ok
 r6 | CF - => M:crypt filter not in /CF";
+
+/// `MAX_AES_FIELD_BYTES` at its exact boundary in the handler (ADR 0033 Decision point 5): a
+/// `/U` or `/O` of that many bytes unlocks by its leading 48, with the user and the owner
+/// password; one byte more is `Malformed` before any hash. In a file the parser's default
+/// string limit stops both first (`r56_table`'s tails).
+#[test]
+fn aes_field_length_boundary() {
+    let at = MAX_AES_FIELD_BYTES.saturating_sub(48);
+    for (k, wrong) in [
+        ("U", "M:/U not 48 bytes or more"),
+        ("O", "M:/O not 32 bytes or 48 or more"),
+    ] {
+        let d = edited("r6", &format!("{k} +{at}"));
+        for (pw, who) in [("user6", Unlock::User), ("owner6", Unlock::Owner)] {
+            let got = run_on(&d, &[], Some(pw)).0.map(|r| r.0);
+            assert_eq!(got, Ok(who), "{k} {pw}");
+        }
+        let over = edited("r6", &format!("{k} +{}", at.saturating_add(1)));
+        let got = run_on(&over, &[], Some("user6"));
+        assert_eq!(got, (Err(error(wrong)), (0, 0)), "{k}");
+    }
+}
 
 #[test]
 fn aes_dictionary_edits() {
@@ -470,9 +539,12 @@ fn aes_dictionary_edits() {
         assert_eq!(got, want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 64);
-    // The owner password meets the same strict lengths: the refusal comes before any work.
-    for (edits, want) in [("U +1", "M:/U not 48 bytes"), ("O +1", "M:/O not 48 bytes")] {
+    assert_eq!(n, 103);
+    // The owner password meets the same lengths: the refusal comes before any work.
+    for (edits, want) in [
+        ("U -1", "M:/U not 48 bytes or more"),
+        ("O -1", "M:/O not 32 bytes or 48 or more"),
+    ] {
         let got = run_on(&edited("r6", edits), &[], Some("owner6"));
         assert_eq!(got, (Err(error(want)), (0, 0)), "{edits}");
     }
@@ -671,7 +743,9 @@ fn nothing_formatted_holds_an_aes_secret() {
         }),
         after_key,
         after_perms,
-        run_on(&edited("r6", "Perms +1"), &[], Some(marker)).0.err(),
+        run_on(&edited("r6", "Perms +18"), &[], Some(marker))
+            .0
+            .err(),
         run_on(&edited("r6", "UE -1"), &[], Some(marker)).0.err(),
     ];
     let texts: Vec<String> = errors
@@ -694,8 +768,8 @@ fn nothing_formatted_holds_an_aes_secret() {
         "Backend(Malformed(\"test backend, a 32-byte call\"))",
         "crypto backend: malformed input: test backend, a 16-byte call",
         "Backend(Malformed(\"test backend, a 16-byte call\"))",
-        "malformed encryption dictionary: /Perms not 16 bytes",
-        "Malformed(\"/Perms not 16 bytes\")",
+        "malformed encryption dictionary: /Perms longer than 33 bytes",
+        "Malformed(\"/Perms longer than 33 bytes\")",
         "malformed encryption dictionary: /UE not 32 bytes",
         "Malformed(\"/UE not 32 bytes\")",
     ];
@@ -950,12 +1024,14 @@ fn repeats_read_as_the_rebuilt_dictionary() {
             }
         }
     }
-    // 40 rows of 13 shapes and 5 rows of 4, each with 3 passwords. 763 of the 1 620 unlocks
-    // open, and 793 read otherwise than the dictionary with the first entry alone (a test
+    // 40 rows of 13 shapes and 5 rows of 4, each with 3 passwords. 772 of the 1 620 unlocks
+    // open, and 783 read otherwise than the dictionary with the first entry alone (a test
     // that only built repeats read as their first entry couldn't tell the rules apart); both
-    // counts are this crate's, pinned so that a change of reading shows here.
+    // counts are this crate's, pinned so that a change of reading shows here (#912's engine
+    // table moved them from 763 and 793: a 1025-byte `/O` or `/U` and a `/Length` of 16 now
+    // open).
     assert_eq!(compared, (40 * 13 + 5 * 4) * 3);
-    assert_eq!((compared, opened, not_first), (1620, 763, 793));
+    assert_eq!((compared, opened, not_first), (1620, 772, 783));
 }
 
 /// The entry bound counts stored entries, a repeat included (ADR 0033 Enforcement 3), in the

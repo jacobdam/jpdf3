@@ -41,8 +41,9 @@ pub enum Unlock {
 /// What the `/Perms` check (Algorithm 13) found (ADR 0022 point 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermsCheck {
-    /// Revisions 2 to 5: no `/Perms` check (ISO 32000-2 defines it for revision 6); `/P`
-    /// applies.
+    /// Revisions 2 to 5: no `/Perms` check (ISO 32000-2 defines it for revision 6); or a
+    /// revision 6 `/Perms` shorter than 16 bytes (`PermsLength`, ADR 0033 Decision point 5).
+    /// `/P` applies.
     NotChecked,
     /// `/Perms` decrypts with its `adb` marker to the permissions of `/P`.
     Match,

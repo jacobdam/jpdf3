@@ -45,8 +45,9 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// The candidate as user password (Algorithm 11), then as owner password (Algorithm 12);
-    /// the file key and who unlocked it, or `None`.
+    /// The candidate as user password (Algorithm 11), then as owner password (Algorithm 12;
+    /// not for a 32-byte `/O`, which has no salts, ADR 0033 Decision point 5); the file key and
+    /// who unlocked it, or `None`.
     pub(crate) fn unlock(
         &self,
         pw: &AesCandidate,
@@ -54,6 +55,9 @@ impl Ctx<'_> {
         let u = self.scheme.u();
         if let Some(key) = self.check(pw, u, &[], &self.fields.user_key)? {
             return Ok(Some((key, Unlock::User)));
+        }
+        if self.scheme.owner_short {
+            return Ok(None);
         }
         let o = self.scheme.o();
         Ok(self
@@ -92,19 +96,15 @@ impl Ctx<'_> {
     /// one block, which is CBC with a zero IV). With the `adb` marker in bytes 9 to 11, bytes 0
     /// to 3 (low-order first) are permissions: equal to `/P`, they apply; different, the
     /// document gets the intersection of the two. Without the marker, `/P` alone applies. Byte
-    /// 8 (`T` or `F`, `/EncryptMetadata`) is not compared. Returns the permissions that apply
-    /// and what the check found.
+    /// 8 (`T` or `F`, `/EncryptMetadata`) is not compared. A `/Perms` shorter than 16 bytes
+    /// is not checked (`PermsLength`, ADR 0033 Decision point 5). Returns the permissions that
+    /// apply and what the check found.
     pub(crate) fn perms(&self, key: &FileKey) -> Result<(u32, PermsCheck), CryptError> {
         let p = self.scheme.permissions;
-        if self.scheme.revision != 6 {
+        let (6, Some(perms)) = (self.scheme.revision, &self.fields.perms) else {
             return Ok((p, PermsCheck::NotChecked));
-        }
-        let block = self.aes::<16>(
-            Direction::Decrypt,
-            key.as_slice(),
-            &[0; 16],
-            &self.fields.perms,
-        )?;
+        };
+        let block = self.aes::<16>(Direction::Decrypt, key.as_slice(), &[0; 16], perms)?;
         let b = block.as_slice();
         if b.get(9..12) != Some(b"adb".as_slice()) {
             return Ok((p, PermsCheck::NoMarker));

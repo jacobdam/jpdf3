@@ -1066,8 +1066,9 @@ fn a_limit_in_a_report_read_fails_the_open() {
 }
 
 /// Every kind the open can set has a fixture that sets it, so a kind no reader sets fails
-/// here. jpdf-crypt's kind is not on the open's path until #581 wires the handler in; its own
-/// test (`permissions_are_the_low_32_bits`) sets it.
+/// here. jpdf-crypt's kinds are not on the open's path until #581 wires the handler in; its own
+/// tests set them (`permissions_are_the_low_32_bits`, and the engine table's
+/// `rows_read_as_the_engines_agree` for the four of ADR 0033 Decision point 5).
 #[test]
 fn every_kind_has_a_fixture() {
     let set = cases()
@@ -1078,7 +1079,16 @@ fn every_kind_has_a_fixture() {
         });
     let open_kinds: Vec<_> = Tolerance::ALL
         .into_iter()
-        .filter(|k| *k != Tolerance::PermissionsOutOfRange)
+        .filter(|k| {
+            ![
+                Tolerance::PermissionsOutOfRange,
+                Tolerance::PasswordFieldLong,
+                Tolerance::OwnerFieldShort,
+                Tolerance::PermsLength,
+                Tolerance::CryptFilterLength,
+            ]
+            .contains(k)
+        })
         .collect();
     assert_eq!(set.iter().collect::<Vec<_>>(), open_kinds);
 }

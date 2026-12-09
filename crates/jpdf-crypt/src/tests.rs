@@ -17,6 +17,7 @@ use crate::standard::pad;
 use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unlock, unlock};
 
 mod aesv3;
+mod r56_table;
 
 /// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
 /// (`-` for none), `/EncryptMetadata`, `/O`, `/U` (`_` stands for the 16 bytes qpdf pads
@@ -553,8 +554,8 @@ r3 | V 1 => pw
 r3 | V 4 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | V 5 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | V 6 => M:/V and /R are not a pair ISO 32000-2 defines
-r3 | V 5; R 5 => M:/O not 48 bytes
-r3 | V 5; R 6 => M:/O not 48 bytes
+r3 | V 5; R 5 => M:/U not 48 bytes or more
+r3 | V 5; R 6 => M:/U not 48 bytes or more
 r2 | V 1; R 3 => pw
 r2 | V 2; R 2 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | P - => M:/P missing
