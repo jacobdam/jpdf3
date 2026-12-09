@@ -99,30 +99,29 @@ backend, the budget), once, for every stream decode.
    Front ends pass no backend: P1's "bindings enter only through jpdf-engine" and
    CONSTITUTION 6 hold, and P3 holds (the third-party crate is still reached only through
    jpdf-backends).
-4. **The jpdf-cli gate lifts with the first decode on its path, in one PR, with two harness
-   cases; a third comes with object streams.** ADR 0017's condition names "#146's history with
-   a maximal decode after it". On the open path the cross-reference streams are all read by the
-   chain read, before any object is resolved, so with #1024 alone the only reachable order is
-   a decode first and the history after it. The PR that wires the engine's decoder (task 3)
-   therefore changes the gate (tools/jpdf-cli/tests/dependency_gate.rs): its allowed set gains
-   the workspace crates jpdf-filters and jpdf-backends at their paths, and a new rule admits
-   registry packages by name and exact version, only miniz_oxide 0.8.9 and adler2 2.0.1 (the
-   registry packages `cargo tree` resolves for jpdf-backends today), with the gate's parser
-   reading the lines `cargo tree` prints for registry packages and a control test for each new
-   rule (another version of an allowed registry package fails, as an unlisted one does). It also
-   adds to the
-   limits harness (specs/tooling/limits.md) the cases that order allows: (a) the most decoded
-   bytes a cross-reference stream can produce within the limits, then `cache-history`'s pages;
-   (b) a chain of cross-reference streams whose decodes together reach the per-document decode
-   budget, each within the per-stream cap, which ends with exit 2 and the decoded-bytes limit's
-   kind (case (a) ends with exit 0, or exit 2 when its entries pass `max_xref_entries`; the
-   task's spec row fixes which). Both pass against their baselines on Linux (in
-   `cargo xtask ci linux`) and on macOS (the worker runs `cargo xtask ci macos`'s limits step on
-   the mini and posts its output on the PR, since CI runs it on pushes to main only). The
-   history-then-decode order becomes reachable with filtered object streams, so task 4 adds
-   case (c): `cache-history`'s pages, then a page whose objects are in an object stream that
-   decodes to the per-stream cap. This amends ADR 0017's condition only in when each order's
-   case lands: each lands in the PR that makes its order reachable.
+4. **The jpdf-cli gate lifts with the first decode on its path, in one PR, with two harness cases; a
+   third comes with object streams.** ADR 0017's condition names "#146's history with a maximal
+   decode after it". On the open path the cross-reference streams are all read by the chain read,
+   before any object is resolved, so with #1024 alone the only reachable order is a decode first and
+   the history after it. The PR that wires the engine's decoder (task 3) therefore changes the gate
+   (tools/jpdf-cli/tests/dependency_gate.rs): its allowed set gains the workspace crates
+   jpdf-filters and jpdf-backends at their paths, and a new rule admits registry packages by name
+   and exact version, only miniz_oxide 0.8.9 and adler2 2.0.1 (the registry packages `cargo tree`
+   resolves for jpdf-backends today), with the gate's parser reading the lines `cargo tree` prints
+   for registry packages and a control test for each new rule (another version of an allowed
+   registry package fails, as an unlisted one does). It also adds to the limits harness
+   (specs/tooling/limits.md) the cases that order allows: (a) the most decoded bytes a
+   cross-reference stream can produce within the limits, then `cache-history`'s pages; (b) a chain
+   of cross-reference streams whose decodes' charges (point 2) together pass the per-document decode
+   budget, each stream within the per-stream cap, which ends with exit 2 and the decoded-bytes
+   limit's kind (case (a) ends with exit 0, or exit 2 when its entries pass `max_xref_entries`; the
+   task's spec row fixes which). Both pass against their baselines on Linux (in `cargo xtask ci
+   linux`) and on macOS (the worker runs `cargo xtask ci macos`'s limits step on the mini and posts
+   its output on the PR, since CI runs it on pushes to main only). The history-then-decode order
+   becomes reachable with filtered object streams, so task 4 adds case (c): `cache-history`'s pages,
+   then a page whose objects are in an object stream that decodes to the per-stream cap. This amends
+   ADR 0017's condition only in when each order's case lands: each lands in the PR that makes its
+   order reachable.
 5. **Decryption comes before decoding, in jpdf-syntax, through the Decryptor.** For an object
    stream of an encrypted document, jpdf-syntax hands the raw bytes to the attached
    `Decryptor` first (#581 adds its stream method and decides a leading `Crypt` stage, §7.4.10,
@@ -154,8 +153,9 @@ clamped limits, and charges the document's one decode counter in jpdf-syntax's d
 a cross-reference or object stream either decodes its whole chain or fails with `Malformed` at
 its offset, a `LimitExceeded` with the limit's own kind, or `Unsupported`, and a failed decode
 caches nothing. Concretely: a FlateDecode stream with `/Predictor 12` at `startxref` opens
-through `jpdf-cli info` with exit 0; a file whose decodes together pass the decoded-bytes limit
-exits 2 with that limit's kind, whichever stream kinds the decodes came from; a caller's
+through `jpdf-cli info` with exit 0; a file whose decodes' charges (each stage's output, a
+predictor step's included, specs/core/filters.md) together pass the decoded-bytes limit exits 2 with
+that limit's kind, whichever stream kinds the decodes came from; a caller's
 tightened `max_decoded_bytes_per_stream` stops a decode the default would allow.
 
 ## Enforcement
@@ -184,17 +184,18 @@ tightened `max_decoded_bytes_per_stream` stops a decode the default would allow.
   the document's, and `NoDecoder`'s message per kind (today's exit-3 texts).
 - Task 2's tests in jpdf-filters: each refused chain (each image filter, `Crypt` in a
   cross-reference stream) fails before any charge (the counter unchanged); a decode lowers the
-  counter it is handed by exactly the decoded length, and a second decode through the same
-  decoder fails at what the first left (a decoder that builds its own counter fails both); and
-  an integration
-  test (crates/jpdf-filters/tests/, with the jpdf-backends dev-dependency it already has) opens
-  a FlateDecode + `/Predictor 12` cross-reference stream file through `XrefDocument::parse` with
-  the jpdf-filters decoder, the file verified once with qpdf and mutool.
+  counter it is handed by exactly its charges (each stage's output, the predictor step's included),
+  and a second decode through the same decoder fails at what the first left (a decoder that builds
+  its own counter fails both); and an integration test (crates/jpdf-filters/tests/, with the
+  jpdf-backends dev-dependency it already has) opens a FlateDecode + `/Predictor 12` cross-reference
+  stream file through `XrefDocument::parse` with the jpdf-filters decoder, the file verified once
+  with qpdf and mutool.
 - Task 3's engine and jpdf-cli tests open the same file through `Document::open` and
   `jpdf-cli info` (exit 0), and the same file with `max_decoded_bytes_per_stream` set one below
-  the stream's decoded length exits 2; a chain of two Flate cross-reference streams, each under
-  the per-stream cap, opens with the decoded-bytes limit set to their total and exits 2 with
-  that limit's kind one byte below it; the `NoDecoder`, "default limits" and "fresh counter"
+  its largest stage output exits 2; a chain of two Flate cross-reference streams, each under the
+  per-stream cap, opens with the decoded-bytes limit set to the sum of both decodes' charges
+  (each stage's output, the predictor step's included) and exits 2 with that limit's kind one
+  byte below it; the `NoDecoder`, "default limits" and "fresh counter"
   mutants of the engine's decoder fail them.
 - The harness cases (a) to (c) on Linux and macOS; ADR 0045's starved-source harness (#1164)
   covers point 2's restore once it lands, with a chain of two filtered sections as a fixture
