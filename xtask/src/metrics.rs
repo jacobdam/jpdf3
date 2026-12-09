@@ -973,23 +973,12 @@ fn render_ci_md(o: &mut String, ci: &Ci) {
     }
 }
 
-/// A JSON string literal: `"` and `\` escaped with a backslash, control characters and
-/// U+2028/U+2029 as `\uXXXX`.
+/// A JSON string literal, written by the one escaper the tools share
+/// ([`jpdf_bench::json::string`]): `"` and `\` with a backslash, LF, CR and tab as `\n`, `\r`
+/// and `\t`, every other control character (C0, DEL, C1) and U+2028/U+2029 as `\uXXXX`.
 pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len().saturating_add(2));
-    o.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
-                // Control characters above U+FFFF don't exist, so one escape suffices.
-                let _ = write!(o, "\\u{:04x}", u32::from(c));
-            }
-            c => o.push(c),
-        }
-    }
-    o.push('"');
+    jpdf_bench::json::string(&mut o, s);
     o
 }
 
@@ -2225,7 +2214,9 @@ mod tests {
             !text.contains('\u{2028}') && !text.contains('\u{1}'),
             "{text}"
         );
-        assert_eq!(json_str("a\"\\\n\u{2029}"), "\"a\\\"\\\\\\u000a\\u2029\"");
+        assert_eq!(json_str("a\"\\\n\u{2029}"), "\"a\\\"\\\\\\n\\u2029\"");
+        // AC.118 (audit 0007): the same escapes as limits.json's, C1 included.
+        assert_eq!(json_str("\u{85}\u{1b}"), "\"\\u0085\\u001b\"");
         // No index, no reviews: nulls.
         let empty = render_json(
             &compute(

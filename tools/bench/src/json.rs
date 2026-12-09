@@ -13,9 +13,10 @@ pub fn string(out: &mut String, s: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            // Other C0 controls, DEL and the line/paragraph separators (which break some
-            // JavaScript consumers) as \u escapes.
-            c if c < ' ' || c == '\u{7f}' || c == '\u{2028}' || c == '\u{2029}' => {
+            // Every other control character (C0, DEL and C1: `char::is_control`) and the
+            // line/paragraph separators (which break some JavaScript consumers) as \u escapes.
+            // Control characters above U+FFFF don't exist, so one escape suffices.
+            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
                 let _ = write!(out, "\\u{:04x}", u32::from(c));
             }
             c => out.push(c),
@@ -74,6 +75,12 @@ mod tests {
         assert_eq!(s(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(s("\n\r\t"), r#""\n\r\t""#);
         assert_eq!(s("\u{0}\u{1f}\u{7f}"), r#""\u0000\u001f\u007f""#);
+        // C1 (U+0080 to U+009F) too, and the characters either side of each range stay raw.
+        assert_eq!(s("\u{80}\u{85}\u{9f}"), r#""\u0080\u0085\u009f""#);
+        assert_eq!(
+            s(" ~\u{a0}\u{2027}\u{202a}"),
+            "\" ~\u{a0}\u{2027}\u{202a}\""
+        );
         assert_eq!(s("\u{2028}\u{2029}"), "\"\\u2028\\u2029\"");
         assert_eq!(s("Ünïcødé 文書.pdf"), "\"Ünïcødé 文書.pdf\"");
         assert_eq!(s("</script>"), "\"</script>\"");

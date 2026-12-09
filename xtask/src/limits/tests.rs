@@ -123,6 +123,23 @@ fn the_valid_classes_have_their_page_counts() {
     );
 }
 
+/// AC.115 (audit 0007): `dense-kids` at the page limit (spec item 4) opens with every page,
+/// so the verdict the spec claims at the limit holds, not only at the smallest target's
+/// 524 288 pages. 128 000 000 bytes is the smallest target with 1 000 000 pages (one byte
+/// less has 999 999), so this is the cheapest file at the limit.
+#[test]
+fn dense_kids_opens_at_the_page_limit() {
+    let at_limit = 128_000_000;
+    assert_eq!(Limits::default().max_pages, 1_000_000);
+    assert_eq!(dense_pages(at_limit), 1_000_000);
+    assert_eq!(dense_pages(at_limit - 1), 999_999);
+    let c = CASES.iter().find(|c| c.id == "dense-kids").unwrap();
+    let mut v = Vec::new();
+    (c.generate)(&mut Out::new(&mut v), at_limit).unwrap();
+    let pages = Document::open_slice(&v, &Limits::default()).map(|d| d.page_count());
+    assert_eq!(pages, Ok(1_000_000));
+}
+
 /// The rebuild classes reach the scan by the trigger each is built for, and open with their one
 /// page; the near misses differ only by that trigger or by the fake header's string.
 #[test]
@@ -287,11 +304,25 @@ fn default_size_parameters_sit_where_the_spec_says() {
     assert_eq!(max_pairs(t), 13);
 }
 
+/// AC.119 (audit 0007): the closed form counts what formatting each entry counts, at every
+/// digit-count boundary and at `MAX_ENTRIES` (the sum `pair_bytes` formerly made per call).
+#[test]
+fn entry_bytes_matches_the_formatted_entries() {
+    let formatted = |n: u64| -> u64 { (0..n).map(|k| len(format!(" /k{k} 0").as_bytes())).sum() };
+    for n in [
+        0, 1, 9, 10, 11, 99, 100, 101, 999, 1000, 1001, 99_999, 100_000, 100_001,
+    ] {
+        assert_eq!(entry_bytes(n), formatted(n), "{n}");
+    }
+    assert_eq!(entry_bytes(MAX_ENTRIES), formatted(MAX_ENTRIES));
+    assert_eq!(PAIR_BYTES, MAX_STRING + formatted(MAX_ENTRIES));
+}
+
 /// R1.1 (PR #349): the max-per-object pair count reaches half the target and stays under
 /// 512 MiB at every `--mib` (the payloads plus at most 4 KiB per pair of headers and xref).
 #[test]
 fn max_per_object_fits_at_every_size() {
-    let pair = pair_bytes();
+    let pair = PAIR_BYTES;
     for mib in MIN_MIB..=MAX_MIB {
         let t = mib * MIB;
         let pairs = max_pairs(t);

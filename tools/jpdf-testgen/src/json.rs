@@ -355,6 +355,35 @@ mod tests {
         }
     }
 
+    /// Audit 0007's missed mutants (#641): each one-letter escape arm, the control-character
+    /// boundary in strings (U+001F refused, U+0020 kept) and the error text.
+    #[test]
+    fn escapes_boundaries_and_messages() {
+        for (text, want) in [
+            (r#""\b""#, "\u{8}"),
+            (r#""\f""#, "\u{c}"),
+            (r#""\n""#, "\n"),
+            (r#""\r""#, "\r"),
+            (r#""\t""#, "\t"),
+        ] {
+            assert_eq!(parse(text), Ok(s(want)), "{text}");
+        }
+        assert_eq!(parse("\"a b\""), Ok(s("a b")));
+        assert_eq!(parse("\"\u{7f}\""), Ok(s("\u{7f}")));
+        assert_eq!(
+            parse("\"a\u{1f}b\""),
+            Err("JSON: control character in string at byte 3".to_owned())
+        );
+        assert_eq!(
+            parse("[1,]"),
+            Err("JSON: unexpected character at byte 3".to_owned())
+        );
+        assert_eq!(
+            parse("1 2"),
+            Err("JSON: trailing data at byte 2".to_owned())
+        );
+    }
+
     #[test]
     fn bounds_depth() {
         let ok = "[".repeat(MAX_DEPTH) + &"]".repeat(MAX_DEPTH);
