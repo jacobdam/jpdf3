@@ -477,7 +477,10 @@ fn prev_chains_mix_tables_and_streams() {
     tail(&mut stream_over_table, at);
     let doc = parse(&stream_over_table).expect("opens");
     assert_eq!(value(&doc, 2), string("new"));
-    assert_eq!(doc.trailer().get(b"Root"), Some(&Object::Ref(obj(1))));
+    // The table is read (object 1 is only there), but not its `/Root`: since ADR 0039 point 3
+    // `/Root` comes from the newest trailer only, here the stream's, which has none.
+    assert!(value(&doc, 1).is_ok_and(|o| o.as_dict().is_some()));
+    assert_eq!(doc.trailer().get(b"Root"), None);
     // A table over that stream: object 2 = (newest), `/Prev` the stream.
     let newest = put(&mut out, 2, b"(newest)");
     let top = put_table(&mut out, 2, &[newest], b"", &format!("/Size 4 /Prev {at}"));

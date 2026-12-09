@@ -113,7 +113,8 @@ This part changes no reading. It adds a measurement and pins what jpdf reads tod
    #976 changes these 91 rows on purpose, from this table.
 5. **Not this table's question:** how jpdf reads one entry (an update without `/Root`, a lone
    null, a missing object), where jpdf and the engines also differ on some rows (`update.Root`
-   `-`: jpdf takes the base trailer's `/Root`, qpdf and mutool fail). Each repeat row is
+   `-`: pdfinfo takes the base trailer's `/Root`, while jpdf, since ADR 0039 point 3, and qpdf
+   and mutool fail). Each repeat row is
    compared with the one-entry files of the same key only.
 6. **Keys left out, and where they are measured:**
    - the trailer's `/ID`: jpdf reads it only for an encrypted document, where it feeds the file
