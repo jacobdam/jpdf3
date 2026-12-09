@@ -2,7 +2,8 @@
 //! Tests). The vectors come from files qpdf 12.4.2 encrypted (fixtures we created,
 //! CONSTITUTION 18); each row's key is qpdf's `--show-encryption-key` output.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use jpdf_backends::OwnCrypto;
 use jpdf_syntax::{Dict, ObjRef, Object, Tolerance, Tolerances};
@@ -14,6 +15,8 @@ use crate::password::candidates;
 use crate::secret::{Secret, wipe};
 use crate::standard::pad;
 use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unlock, unlock};
+
+mod aesv3;
 
 /// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
 /// (`-` for none), `/EncryptMetadata`, `/O`, `/U` (`_` stands for the 16 bytes qpdf pads
@@ -168,7 +171,10 @@ fn error(want: &str) -> CryptError {
 /// Counts MD5 runs and RC4 passes around `OwnCrypto`, and refuses an RC4 call whose output
 /// cap isn't 32; `short_md5` makes MD5 return 15 bytes, `long_rc4` and `short_rc4` make RC4
 /// return one byte more or less than its input (on calls with `rc4_len` input bytes only, when
-/// set), `fail_rc4` makes RC4 fail.
+/// set), `fail_rc4` makes RC4 fail. The same for SHA-2 runs and AES calls (`aesv3` tests):
+/// an AES call is refused unless its cap is 32 for 32 input bytes (`/UE`, `/OE`) and 15 296
+/// otherwise (ADR 0022 point 11's K1 bound, written here as a literal). `fail_aes` honours
+/// `aes_len` too. `sha_lens` records the bytes each SHA-2 run hashed, in order.
 #[derive(Default)]
 struct Counting {
     md5: Cell<u32>,
@@ -179,6 +185,32 @@ struct Counting {
     /// When not 0, `long_rc4` and `short_rc4` change only the calls with this input length.
     rc4_len: usize,
     fail_rc4: bool,
+    sha: Cell<u32>,
+    aes: Cell<u32>,
+    short_sha: bool,
+    long_aes: bool,
+    short_aes: bool,
+    /// When not 0, `long_aes` and `short_aes` change only the calls with this input length.
+    aes_len: usize,
+    fail_aes: bool,
+    sha_lens: Rc<RefCell<Vec<usize>>>,
+    /// The key and the data of the AES call `fail_aes` failed.
+    failed: RefCell<Option<(Vec<u8>, Vec<u8>)>>,
+}
+
+/// A SHA-2 state that records how many bytes it hashed.
+struct Recording(Box<dyn HashState>, usize, Rc<RefCell<Vec<usize>>>);
+
+impl HashState for Recording {
+    fn update(&mut self, data: &[u8]) {
+        self.1 = self.1.saturating_add(data.len());
+        self.0.update(data);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.2.borrow_mut().push(self.1);
+        self.0.finish()
+    }
 }
 
 struct Short(Box<dyn HashState>);
@@ -197,11 +229,14 @@ impl HashState for Short {
 
 impl Hasher for Counting {
     fn start(&self, algorithm: HashAlgorithm) -> Result<Box<dyn HashState>, BackendError> {
-        if algorithm == HashAlgorithm::Md5 {
-            self.md5.set(self.md5.get().saturating_add(1));
+        let md5 = algorithm == HashAlgorithm::Md5;
+        let count = if md5 { &self.md5 } else { &self.sha };
+        count.set(count.get().saturating_add(1));
+        let mut state = OwnCrypto.start(algorithm)?;
+        if !md5 {
+            state = Box::new(Recording(state, 0, Rc::clone(&self.sha_lens)));
         }
-        let state = OwnCrypto.start(algorithm)?;
-        Ok(if self.short_md5 {
+        Ok(if (md5 && self.short_md5) || (!md5 && self.short_sha) {
             Box::new(Short(state))
         } else {
             state
@@ -239,7 +274,29 @@ impl Cipher for Counting {
         padding: Padding,
         limits: &DecodeLimits,
     ) -> Result<Vec<u8>, BackendError> {
-        OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)
+        self.aes.set(self.aes.get().saturating_add(1));
+        let cap = if data.len() == 32 { 32 } else { 15_296 };
+        if limits.max_output_bytes != cap {
+            return Err(BackendError::InvalidArgument("test: AES cap"));
+        }
+        let here = self.aes_len == 0 || self.aes_len == data.len();
+        if self.fail_aes && here {
+            *self.failed.borrow_mut() = Some((key.to_vec(), data.to_vec()));
+            // With `aes_len` set, the text names the length of the call that failed.
+            return Err(BackendError::Malformed(match (self.aes_len, data.len()) {
+                (0, _) => "test backend",
+                (_, 32) => "test backend, a 32-byte call",
+                _ => "test backend, a longer call",
+            }));
+        }
+        let mut out = OwnCrypto.aes_cbc(direction, key, iv, data, padding, limits)?;
+        if self.long_aes && here {
+            out.push(0);
+        }
+        if self.short_aes && here {
+            out.pop();
+        }
+        Ok(out)
     }
 }
 
@@ -491,8 +548,8 @@ r3 | V 1 => pw
 r3 | V 4 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | V 5 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | V 6 => M:/V and /R are not a pair ISO 32000-2 defines
-r3 | V 5; R 5 => U:security handler revisions 5 and 6
-r3 | V 5; R 6 => U:security handler revisions 5 and 6
+r3 | V 5; R 5 => M:/O not 48 bytes
+r3 | V 5; R 6 => M:/O not 48 bytes
 r2 | V 1; R 3 => pw
 r2 | V 2; R 2 => M:/V and /R are not a pair ISO 32000-2 defines
 r3 | P - => M:/P missing

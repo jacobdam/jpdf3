@@ -55,6 +55,27 @@ impl<const N: usize> Secret<N> {
         }
     }
 
+    /// Appends all of `src`; `false` (and nothing appended) when it doesn't fit.
+    pub(crate) fn extend(&mut self, src: &[u8]) -> bool {
+        let end = self.len.saturating_add(src.len());
+        match self.bytes.get_mut(self.len..end) {
+            Some(dst) => {
+                dst.copy_from_slice(src);
+                self.len = end;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Empties it, overwriting the bytes in use with zeros.
+    pub(crate) fn clear(&mut self) {
+        if let Some(used) = self.bytes.get_mut(..self.len) {
+            used.fill(0);
+        }
+        self.len = 0;
+    }
+
     pub(crate) fn as_slice(&self) -> &[u8] {
         self.bytes.get(..self.len).unwrap_or(&[])
     }
@@ -95,4 +116,22 @@ impl<const N: usize> fmt::Debug for Secret<N> {
 pub(crate) fn wipe(v: &mut Vec<u8>) {
     v.iter_mut().for_each(|b| *b = 0);
     std::hint::black_box(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Secret;
+
+    /// `clear` zeroes the bytes that were in use, not only the length.
+    #[test]
+    fn clear_zeroes_the_used_bytes() {
+        let mut s = Secret::<4>::from_prefix(&[1, 2, 3]);
+        s.clear();
+        assert_eq!(s.bytes, [0; 4]);
+        assert_eq!(s.len, 0);
+        // Full storage too.
+        let mut s = Secret::<4>::from_prefix(&[1, 2, 3, 4]);
+        s.clear();
+        assert_eq!((s.bytes, s.len), ([0; 4], 0));
+    }
 }
