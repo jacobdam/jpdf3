@@ -145,7 +145,11 @@ Each round K runs in this order:
      (to M10). One on the ops track (rule d's track test) gets `ops-security` and the
      `ops-sev:*` it would have once merged, in `Ops`, and only `ops-sev:medium` / `ops-sev:low`
      ones may be deferred: a reproduced finding that would be `ops-sev:critical` or
-     `ops-sev:high` on main (another login's text read as the owner's, say) is fixed in the PR. A finding that would be `sev:high` or above by that table (a hang on hostile
+     `ops-sev:high` on main (another login's text read as the owner's, say) is fixed in the PR,
+     except, until ADR 0047 task 2's proposal is applied, a pass through a guard write rule's
+     reading on main found in a proposal that changes only how that rule compares paths, which is
+     not a finding of that proposal but belongs to task 2's issue (#1169), filed and graded
+     already (ADR 0047 clause 6). A finding that would be `sev:high` or above by that table (a hang on hostile
      input, say) is never deferred once it reproduces: it is fixed in the PR. If a reviewer
      accepts a dispute that it isn't real, it is dropped. If a reviewer accepts a regrade because
      it didn't reproduce, file it as a `sev:high` issue with the attempt, so rule d picks it up;
