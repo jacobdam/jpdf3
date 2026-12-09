@@ -64,18 +64,20 @@ runs and what proves that the output equals one uninterrupted run**.
    after every planned member of that archive has been read, decoded, CRC-checked and kept
    (point 3), staged under a new name (`create_new`, a name with the run's process id that no run
    reads) and renamed into place, never written through a link.
-   **A record is hostile input.** It is opened as `fetch` opens a cached file (no link followed,
-   a regular file only, a non-blocking open whose handle is checked again; specs/tooling/corpus.md
-   item 6), read with a cap of 32 MiB (65 535 entries, the zip reader's limit, of at most 339
+   **A record is hostile input.** It is opened with no symbolic link followed at its name
+   (tools/fsio's `NO_LINK_FLAGS`, specs/tooling/fsio.md) and non-blocking (`OPEN_FLAGS`), and
+   the handle must be a regular file (not `fetch`'s cached-file open, which follows links);
+   it is read with a cap of 32 MiB (65 535 entries, the zip reader's limit, of at most 339
    bytes each: a 255-byte name, two 20-digit offsets, a 40-digit blob id and four separators,
    fit under it with the header line), and parsed strictly; a blob id must be 40 lowercase hex
    digits before it names a path. A record refused by any of these is not used (point 6).
    **One run per tier at a time.** A run holds an exclusive lock on a file in `build/<tier>/`
    (`File::try_lock`, which the OS drops when the process dies) and refuses to start when
-   another run holds it (a usage error); the lock file is opened under the same rules as a
-   record (no link followed, a regular file only, a non-blocking open whose handle is checked
-   again), and anything else at its name is a usage error, before any request. Holding it, the
-   run removes the staged names a killed run left there.
+   another run holds it (a usage error), and any other failure of the lock is an error too,
+   before any request; the lock file is opened (and created when missing) with the same flags
+   as a record and its handle must be a regular file, and anything else at its name is a usage
+   error, before any request. Holding it, the run removes the staged names a killed run left
+   there.
 3. **The build keeps what it read.** Each archive member's decoded bytes are written to
    `<cache>/<tier>/<blob>.pdf` exactly as `fetch` writes a file (a `.part` file created new,
    checked for size and blob id, then renamed; specs/tooling/corpus.md item 6). So the files a
@@ -118,7 +120,8 @@ runs and what proves that the output equals one uninterrupted run**.
      header the host changed between runs fails the record. Each row's data offset is then the
      publishing run's own computation, and also the offset the kept bytes were read at.
    A record that fails any of these is deleted and its archive read again, under the same
-   deadline; it is never an error and never trusted. The number of records not used is printed.
+   deadline; it is never an error and never trusted. A run prints each record it doesn't use,
+   naming the archive and the reason, and the archives it reads.
 7. **The pins.** Records are bound to pins: with the committed pins file a record must match
    it; with `--repin` each run takes the host's pins and uses only the records that match them,
    so an archive the host changed between runs is read again and the pins a run writes are the
@@ -211,7 +214,7 @@ more against the kept files (specs/tooling/corpus.md item 6).
 ## Tasks
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
-| 1 | **Resumable archive build** in `tools/corpus` (points 1 to 7): the records, the kept files, the deadline flag and its exit status, the record read (point 2's hostile-input rules) and the lock, the publish check with its local header pass, the checked-archive type, and `make_dirs` moved to the publish step; tests (a) to (f); specs/tooling/corpus.md items 5, 7, 10 and 11, Errors, Limits (disk: about 60 GB kept per shard) and Tests. Estimate: about 450 lines of code, so about 900 with tests, plus about 120 of spec. | #1192 |
+| 1 | **Resumable archive build** in `tools/corpus` (points 1 to 7): the records, the kept files, the deadline flag and its exit status, the record read (point 2's hostile-input rules) and the lock, the publish check with its local header pass, the checked-archive type, and `make_dirs` moved to the publish step; tests (a) to (f); specs/tooling/corpus.md items 5, 7, 10 and 11 (with the lines a run prints: each record not used and why, the archives it reads, the archives done), Errors, Limits (disk: about 60 GB kept per shard) and Tests. Estimate: about 450 lines of code, so about 900 with tests, plus about 120 of spec. | #1192 |
 | 2 | **Replay the regress build** on the Mac mini, against the committed pins (no `--repin`, so a host change fails the plan instead of showing as a diff): `build regress` stopped by its deadline at least twice and run until it publishes; `git diff` of `regress.tsv` against main must be empty (else a `bug` issue with the diff, and #1182 waits for its fix), and the archives each run read (printed by the run) must add up to the 200 sampled archives, each read once except an archive read again after its run printed it among the records not used (point 6), so a build that ignores its records fails the replay; record the runs, their times, the publishing run's header pass and kept-file check times in specs/tooling/corpus.md Performance. About 90 minutes of network, under 50 added lines. | task 1 |
 
 ## What reviewers check against
