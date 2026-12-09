@@ -597,7 +597,7 @@ fn the_stream_check_passes_the_lexing_limit_through() {
         lex_budget_slack,
         ..Limits::default()
     };
-    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
     for (tail, stream) in [("\nstream\nx\nendstream", true), ("", false)] {
         let mut objects = OBJECTS;
         let body = format!("<< /Filter /Standard >>{tail}");
@@ -627,14 +627,14 @@ fn the_stream_check_passes_the_lexing_limit_through() {
 }
 
 /// S1.10: the dictionary's resolve shares the document's budgets with the chain read: the
-/// smallest `max_objects_per_document` that opens the file is the one `parse` of the same file
+/// smallest `max_objects_per_job` that opens the file is the one `parse` of the same file
 /// with the key renamed needs plus the dictionary's objects (`<< /Filter /Standard >>`: the
 /// dictionary and its value, 2), and one less is the limit.
 #[test]
 fn the_dictionarys_resolve_counts_against_the_documents_objects() {
     let objects = ["<< /Type /Catalog >>", "<< /Filter /Standard >>"];
     let with = |n| Limits {
-        max_objects_per_document: n,
+        max_objects_per_job: n,
         ..Limits::default()
     };
     let least = |data: &[u8], parse: bool| {
@@ -660,7 +660,7 @@ fn the_dictionarys_resolve_counts_against_the_documents_objects() {
     assert_eq!(n, base + 2, "{n} {base}");
     assert_eq!(
         XrefDocument::open(&locked, &with(n - 1)).map(|_| ()),
-        Err(SyntaxError::LimitExceeded("objects per document"))
+        Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
 

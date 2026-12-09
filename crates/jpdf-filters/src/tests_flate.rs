@@ -123,7 +123,7 @@ fn the_output_is_charged_by_its_length_its_buffer_held_within_the_cap() {
     assert_eq!(left, 1000 - 5);
     // A buffer one past the cap: refused with the limit that set it, charged its length (#1009).
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
-    let document = FilterError::LimitExceeded("decoded bytes per document");
+    let document = FilterError::LimitExceeded("decoded bytes per job");
     for (l, want) in [
         (limits(39, 1000), &stream),
         (limits(39, 39), &stream),
@@ -132,7 +132,7 @@ fn the_output_is_charged_by_its_length_its_buffer_held_within_the_cap() {
         let fake = Fake::new(Ok((b"hello".to_vec(), 40, DecodeStatus::Complete)));
         let (out, left) = run("FlateDecode", None, b"z", &fake, &l);
         assert_eq!(out.as_ref(), Err(want), "{l:?}");
-        assert_eq!(left, l.max_decoded_bytes_per_document - 5, "{l:?}");
+        assert_eq!(left, l.max_decoded_bytes_per_job - 5, "{l:?}");
     }
 }
 
@@ -148,7 +148,7 @@ fn a_truncated_stream_is_refused_whatever_was_decoded() {
 #[test]
 fn each_backend_error_maps_to_one_filter_error() {
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
-    let document = FilterError::LimitExceeded("decoded bytes per document");
+    let document = FilterError::LimitExceeded("decoded bytes per job");
     let cases = [
         (BackendError::Truncated, malformed(CUT_SHORT, 3)),
         (BackendError::Malformed("bad block"), malformed(INVALID, 0)),
@@ -281,7 +281,7 @@ fn the_predictor_runs_on_the_inflated_bytes() {
     let (out, left) = run("FlateDecode", Some(png), b"z", &fake, &limits(100, 13));
     assert_eq!(
         out,
-        Err(FilterError::LimitExceeded("decoded bytes per document"))
+        Err(FilterError::LimitExceeded("decoded bytes per job"))
     );
     // The refused predictor step is charged its cap, the 5 left (#1009).
     assert_eq!(left, 0);

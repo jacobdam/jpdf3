@@ -162,7 +162,7 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   nothing. `LimitExceeded` and `Unsupported` never start the rebuild. A view doesn't change
   once `open` returns. The rebuild uses only limits that existed before it (the one lexing
   budget, carried over; `max_xref_entries` for every header found, with one table alive at a
-  time; `max_objects_per_document`, which ADR 0046 task 1 renames `max_objects_per_job`;
+  time; `max_objects_per_job`, named `max_objects_per_document` before ADR 0046 task 1;
   the per-parse limits; `jpdf-mem`; all within `open`'s job), its work is linear in the
   file's size, and every answer comes after a lexing-budget check of every byte lexed for
   it.

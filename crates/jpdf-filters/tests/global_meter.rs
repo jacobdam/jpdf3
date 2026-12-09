@@ -40,7 +40,7 @@ fn the_process_gauge_bounds_the_public_api() {
     )]);
     let c = chain(&d).expect("a valid chain");
     let l = Limits {
-        max_decoded_bytes_per_document: 1000,
+        max_decoded_bytes_per_job: 1000,
         ..Limits::default()
     };
     for (room, want) in [

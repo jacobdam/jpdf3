@@ -1030,7 +1030,7 @@ fn the_report_reads_never_fail_the_open() {
 
 /// Item 4: a limit met by a report read fails the open, never sets the kind. The catalog's
 /// `/Type` (object 5, `/Catalog`) is the last object the open builds, so the smallest
-/// `max_objects_per_document` that opens the file, minus one, stops at that resolve.
+/// `max_objects_per_job` that opens the file, minus one, stops at that resolve.
 #[test]
 fn a_limit_in_a_report_read_fails_the_open() {
     let data = file(with(vec![
@@ -1042,7 +1042,7 @@ fn a_limit_in_a_report_read_fails_the_open() {
     ]));
     let open = |n: usize| {
         let limits = Limits {
-            max_objects_per_document: n,
+            max_objects_per_job: n,
             ..Limits::default()
         };
         Document::open(&data, &limits).map(|d| d.recovery())
@@ -1051,15 +1051,13 @@ fn a_limit_in_a_report_read_fails_the_open() {
     assert_eq!(open(n), Ok(Recovery::with_tolerances(Tolerances::NONE)));
     assert_eq!(
         open(n - 1),
-        Err(jpdf_engine::EngineError::LimitExceeded(
-            "objects per document"
-        ))
+        Err(jpdf_engine::EngineError::LimitExceeded("objects per job"))
     );
     // Without the indirect `/Type`, the same limit opens the file: the failure is the report
     // read's.
     let direct = file(with(vec![CATALOG, PAGES, PAGE, PAGE, "/Catalog"]));
     let limits = Limits {
-        max_objects_per_document: n - 1,
+        max_objects_per_job: n - 1,
         ..Limits::default()
     };
     assert!(Document::open(&direct, &limits).is_ok());

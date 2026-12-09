@@ -269,12 +269,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.budget.check()
     }
 
-    /// The document's lexing budget, which also keeps the kinds its parses noted.
+    /// The job's lexing budget, which also keeps the kinds its parses noted (its tally).
     pub(crate) const fn budget(&self) -> &'b LexBudget {
         self.budget
     }
 
-    /// Fails if the per-document lexing budget is spent. `next_token` and `reference_tail`
+    /// Fails if the job's lexing budget is spent. `next_token` and `reference_tail`
     /// already check it before they return (#556), so this is for a caller that wants the check
     /// again before it answers.
     pub(crate) fn check_budget(&self) -> Result<(), SyntaxError> {
@@ -1292,7 +1292,7 @@ mod tests {
     #[test]
     fn objects_per_document_are_bounded_across_parses() {
         let limits = Limits {
-            max_objects_per_document: 5,
+            max_objects_per_job: 5,
             ..Limits::default()
         };
         let budget = LexBudget::new(16, &limits);
@@ -1305,7 +1305,7 @@ mod tests {
         let r = Parser::new(b"[1 2]", 0, &limits, &budget)
             .parse_object()
             .map_err(SyntaxError::from);
-        assert_eq!(r, Err(SyntaxError::LimitExceeded("objects per document")));
+        assert_eq!(r, Err(SyntaxError::LimitExceeded("objects per job")));
     }
 
     #[test]
@@ -1577,10 +1577,7 @@ mod tests {
         let r = Parser::new(&src, 0, &limits, &budget)
             .parse_object()
             .map_err(SyntaxError::from);
-        assert_eq!(
-            r,
-            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
-        );
+        assert_eq!(r, Err(SyntaxError::LimitExceeded("bytes lexed per job")));
         // Charged per byte: the scan stopped right after the budget, not at the end.
         assert!(budget.used() <= 12);
     }

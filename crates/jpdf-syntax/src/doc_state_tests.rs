@@ -18,14 +18,14 @@ const OPEN: Operation = Operation::new(1);
 const PAGE: Operation = Operation::new(2);
 const MEMORY: SyntaxError = SyntaxError::LimitExceeded("memory");
 
-fn obj(num: u32) -> ObjRef {
+pub(crate) fn obj(num: u32) -> ObjRef {
     ObjRef { num, generation: 0 }
 }
 
 /// A file with objects 1.. (`bodies`) in one classic xref section, `/Root 1 0 R`. With `miss`,
 /// the table lists object 2's offset for that object, so its read misses (the used-entry
 /// trigger).
-fn file(bodies: &[&[u8]], miss: Option<u32>) -> Vec<u8> {
+pub(crate) fn file(bodies: &[&[u8]], miss: Option<u32>) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (num, body) in (1..).zip(bodies) {
@@ -56,7 +56,7 @@ fn file(bodies: &[&[u8]], miss: Option<u32>) -> Vec<u8> {
 
 /// Objects 1 to 4: the catalog, a dictionary naming 1, an array, a name with a stray `#` (the
 /// `NameEscape` tolerance).
-fn four() -> Vec<u8> {
+pub(crate) fn four() -> Vec<u8> {
     file(
         &[
             b"<< /Type /Catalog >>",
@@ -70,18 +70,18 @@ fn four() -> Vec<u8> {
 
 /// Everything a restore puts back that a test can see from outside `DocState`.
 #[derive(Debug, PartialEq)]
-struct Seen {
-    used: usize,
-    objects: usize,
-    recovery: Recovery,
-    retained: u64,
-    cached: usize,
-    spans: BTreeMap<usize, usize>,
-    missed: bool,
-    loading_objstm: bool,
+pub(crate) struct Seen {
+    pub(crate) used: usize,
+    pub(crate) objects: usize,
+    pub(crate) recovery: Recovery,
+    pub(crate) retained: u64,
+    pub(crate) cached: usize,
+    pub(crate) spans: BTreeMap<usize, usize>,
+    pub(crate) missed: bool,
+    pub(crate) loading_objstm: bool,
 }
 
-fn seen(doc: &XrefDocument) -> Seen {
+pub(crate) fn seen(doc: &XrefDocument) -> Seen {
     let s = doc.state();
     Seen {
         used: s.budget().used(),
@@ -272,8 +272,10 @@ fn end_keeps_the_writes() {
 fn cancel_restores_and_ends() {
     let data = four();
     let mut doc = parse(&data);
-    let start = seen(&doc);
+    // `begin` sets the tally to zero (ADR 0046 point 9 (b)), so the commit point is the state
+    // after it, not the parse's.
     doc.begin(PAGE).unwrap();
+    let start = seen(&doc);
     doc.resolve(obj(3)).unwrap();
     doc.cancel().unwrap();
     assert_eq!(seen(&doc), start);
@@ -287,8 +289,10 @@ fn cancel_restores_and_ends() {
 fn begin_reruns_the_same_operation_and_cancels_another() {
     let data = four();
     let mut doc = parse(&data);
-    let start = seen(&doc);
+    // `begin` sets the tally to zero (ADR 0046 point 9 (b)), so the commit point is the state
+    // after it, not the parse's.
     doc.begin(PAGE).unwrap();
+    let start = seen(&doc);
     doc.resolve(obj(3)).unwrap();
     let written = seen(&doc);
     doc.begin(PAGE).unwrap();

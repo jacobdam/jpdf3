@@ -59,7 +59,7 @@ Not applicable.
 
 ## Errors
 No new error. A full cache is not an error: the object is re-parsed, and a file that resolves
-an uncached object too often still fails with `LimitExceeded("bytes lexed per document")`.
+an uncached object too often still fails with `LimitExceeded("bytes lexed per job")`.
 
 ## Limits
 - `max_retained_bytes_per_document` (default 128 MiB since #146; 256 MiB before) bounds what the cache holds, by the cost
@@ -73,7 +73,7 @@ an uncached object too often still fails with `LimitExceeded("bytes lexed per do
   parse. `shared_object_resolved_many_times_fits_the_default_budget`: a 2 MiB object resolved 11
   times by `XrefDocument::resolve` stays under the default limits (it parses once); its
   control, with a retained limit of 0, succeeds four times and fails the fifth resolve with
-  `bytes lexed per document`, proving the test reaches the re-parse path. There is no engine
+  `bytes lexed per job`, proving the test reaches the re-parse path. There is no engine
   test: today `flat_page_count` resolves each object once.
 - Overlap checks (`objects_nested_in_strings_are_rejected_as_overlapping`,
   `overlapping_objects_sharing_one_body_are_rejected` in `crates/jpdf-engine/tests/open.rs`)

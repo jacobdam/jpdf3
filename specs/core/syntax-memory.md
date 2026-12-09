@@ -38,7 +38,7 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    entries, which reads a parsed dictionary and allocates nothing (`fill_from`, which keeps a
    trailer's `/Root` and `/Size`, reads them so since #976; before it, its own loop over the
    entries checkpointed once per entry). With both spent
-   at one check, the lexing budget's error (`bytes lexed per document`) is returned and the
+   at one check, the lexing budget's error (`bytes lexed per job`) is returned and the
    gauge is not read.
 4. **Charging sites** (all of the crate's non-test allocations):
 
@@ -67,7 +67,7 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    `retained_bytes` is unchanged). The `Arc` is charged before the object's span is recorded,
    and a span the resolve recorded is taken back when its cache entry is refused, so a failed
    resolve makes no other object overlap. The bytes it lexed and the objects it produced stay
-   charged to the lexing budget and `max_objects_per_document`, as for any re-parse. Resolving
+   charged to the lexing budget and `max_objects_per_job`, as for any re-parse. Resolving
    the object again is a new resolve, on the same path as a first one against what the
    document holds by then. A free or missing object (or one of another generation) is null
    again, without parsing, and its null is never cached. An in-use object that isn't cached
@@ -189,12 +189,12 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   before #976): 3 ignored entries read no gauge; a kept key's buffer reads it, each read
   refused alone is the memory error ending there, and two kept keys read twice as many.
 - `a_retry_pays_the_per_document_budgets_again`: a resolve refused at its cache entry, then
-  lifted, at `max_objects_per_document` 3 (the open's 2 objects, the refused resolve's 1: the
+  lifted, at `max_objects_per_job` 3 (the open's 2 objects, the refused resolve's 1: the
   retry is that limit's error) and 4 (the value, cached); the refused resolve leaves the lexing
   budget used exactly as a successful one does, and only the section's span.
 - `a_retry_needs_the_refused_bytes_in_the_lexing_budget`: the same refusal with a lexing budget
   of exactly the open's 73 bytes plus 12 for each of the two resolves: at 97 the retry returns
-  the value, at 96 it is `bytes lexed per document`.
+  the value, at 96 it is `bytes lexed per job`.
 - `the_xref_stream_read_propagates_a_refusal`: a file whose one section is a cross-reference
   stream, and a hybrid file whose `/XRefStm` is that stream, each gauge read refused in turn,
   alone: the memory error, ending at that read (not "expected 'xref'", nor the `/XRefStm`

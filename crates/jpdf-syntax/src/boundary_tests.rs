@@ -62,12 +62,12 @@ fn as_integer_reads_only_integers() {
     }
 }
 
-/// `max_objects_per_document` at its exact boundary, across parses: 3 + 2 objects reach a
+/// `max_objects_per_job` at its exact boundary, across parses: 3 + 2 objects reach a
 /// limit of 5; one more object is refused.
 #[test]
 fn objects_per_document_limit_is_exact() {
     let limits = Limits {
-        max_objects_per_document: 5,
+        max_objects_per_job: 5,
         ..Limits::default()
     };
     let budget = LexBudget::new(16, &limits);
@@ -80,7 +80,7 @@ fn objects_per_document_limit_is_exact() {
     assert_eq!(next(b"[3]"), Ok(Object::Array(vec![Object::Integer(3)])));
     assert_eq!(
         next(b"4"),
-        Err(SyntaxError::LimitExceeded("objects per document"))
+        Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
 
@@ -99,7 +99,7 @@ fn lex_budget_is_exact() {
     assert_eq!(lex(4), Ok(Object::Integer(1234)));
     assert_eq!(
         lex(3),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
 }
 
@@ -130,10 +130,7 @@ fn lex_budget_is_checked_after_each_token() {
     assert_eq!(lex(4), (Ok(Object::String(b"xx".to_vec())), Some(Ok(true))));
     assert_eq!(
         lex(3),
-        (
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
-            None
-        )
+        (Err(SyntaxError::LimitExceeded("bytes lexed per job")), None)
     );
 }
 
@@ -175,7 +172,7 @@ fn lex_budget_is_exact_for_every_token_kind() {
         assert_eq!(at(n), want, "{text}: at the budget");
         assert_eq!(
             at(n.saturating_sub(1)),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            Err(SyntaxError::LimitExceeded("bytes lexed per job")),
             "{text}: one byte under"
         );
     }
@@ -209,7 +206,7 @@ fn opening_delimiter_tokens_are_checked() {
         assert_eq!(at(n), Ok(Some(want)), "{src:?}: at the budget");
         assert_eq!(
             at(n.saturating_sub(1)),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            Err(SyntaxError::LimitExceeded("bytes lexed per job")),
             "{src:?}: one byte under"
         );
     }
@@ -235,7 +232,7 @@ fn lex_error_after_a_spent_budget_is_the_budget_error() {
         assert_eq!(at(n), Err(malformed), "{src:?}: at the budget");
         assert_eq!(
             at(n.saturating_sub(1)),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            Err(SyntaxError::LimitExceeded("bytes lexed per job")),
             "{src:?}: one byte under"
         );
     }
@@ -265,7 +262,7 @@ fn malformed_startxref_token_after_a_spent_budget_is_the_budget_error() {
         assert_eq!(at(2), Err(malformed), "{data:?}");
         assert_eq!(
             at(1),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            Err(SyntaxError::LimitExceeded("bytes lexed per job")),
             "{data:?}"
         );
     }
@@ -305,7 +302,7 @@ fn xref_document_lex_budget_is_exact() {
         lex_budget_slack: slack,
         ..Limits::default()
     };
-    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
     assert!(XrefDocument::parse(&f, &limits(parsed)).is_ok());
     assert_eq!(
         XrefDocument::parse(&f, &limits(parsed.saturating_sub(1))).map(|_| ()),
@@ -695,7 +692,7 @@ fn resolves_that_lex_nothing_answer_after_a_budget_error() {
     assert_eq!(doc.resolve(r(1, 0)), Ok(first.clone()));
     assert_eq!(
         doc.resolve(r(2, 0)).map(|_| ()),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
     let spent = doc.read_state().0;
     assert_eq!(doc.resolve(r(1, 0)), Ok(first));
@@ -776,7 +773,7 @@ fn lexed_at(src: &[u8], max: usize) -> (Result<Object, SyntaxError>, usize) {
 /// and the stop counts are what pin the run's own checks.
 #[test]
 fn lexing_budget_stops_whitespace_and_comment_runs_mid_scan() {
-    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
     for src in [&b"        /A"[..], b"%123456\n/A"] {
         assert_eq!(src.len(), 10);
         let (r, used) = lexed_at(src, 10);

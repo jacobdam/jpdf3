@@ -472,11 +472,11 @@ fn an_encrypted_documents_compressed_objects_are_unsupported() {
 
 /// The table read and the object's parse are inside the lexing budget, checked before every
 /// answer: each exit at `n` lexed bytes answers at a budget of `n` and is the limit at `n − 1`.
-/// A compressed object counts against `max_objects_per_document`.
+/// A compressed object counts against `max_objects_per_job`.
 #[test]
 fn the_compressed_resolve_is_inside_the_document_limits() {
     let (dict, body) = objstm(&USUAL);
-    let lexing = SyntaxError::LimitExceeded("bytes lexed per document");
+    let lexing = SyntaxError::LimitExceeded("bytes lexed per job");
     let cases = [
         ("opens", file(&dict, &body, "null", &[(4, 1, 0)])),
         (
@@ -531,7 +531,7 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
     let data = file(&dict, &body, "null", &[(4, 1, 0)]);
     let count = |max: usize| {
         let l = Limits {
-            max_objects_per_document: max,
+            max_objects_per_job: max,
             ..Limits::default()
         };
         XrefDocument::parse(&data, &l).map(|doc| doc.resolve(obj(1)).and(doc.resolve(obj(4))))
@@ -541,11 +541,11 @@ fn the_compressed_resolve_is_inside_the_document_limits() {
         .expect("some limit opens and resolves");
     assert!(matches!(
         count(objects.saturating_sub(1)),
-        Ok(Err(SyntaxError::LimitExceeded("objects per document")))
+        Ok(Err(SyntaxError::LimitExceeded("objects per job")))
     ));
     // The compressed object is one of them: resolving only the stream fits one fewer.
     let l = Limits {
-        max_objects_per_document: objects.saturating_sub(1),
+        max_objects_per_job: objects.saturating_sub(1),
         ..Limits::default()
     };
     let doc = XrefDocument::parse(&data, &l).expect("opens");

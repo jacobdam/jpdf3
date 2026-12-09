@@ -210,10 +210,11 @@ object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 
   file and a hybrid file).
 - Object streams: the table read and each object's parse are lexed, so they charge the lexing
   budget, checked before each answer (a refused memory charge answers as it is), and each
-  object counts against `max_objects_per_document`. A slot ends at the next offset, so the
+  object counts against `max_objects_per_job`. A slot ends at the next offset, so the
   objects of one object stream are lexed at most once each while their table and values stay
   cached; past the retained limit a table is lexed again per resolve, which the lexing budget
-  bounds. The pairs vector grows as pairs are read (a huge `/N` allocates nothing until its
+  bounds. Both budgets are per job (ADR 0046 point 2; specs/core/job-tally.md): each job
+  starts at zero, and `Document::open` is one job. The pairs vector grows as pairs are read (a huge `/N` allocates nothing until its
   integers are there). Tests: `the_compressed_resolve_is_inside_the_document_limits` (four
   exits, each at `n` and `n − 1` lexed bytes; the object limit at the limit and one under),
   `the_table_is_cached_within_the_retained_limit` (at the limit, one under, one under the

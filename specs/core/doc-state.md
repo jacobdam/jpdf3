@@ -54,6 +54,9 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
    (ADR 0045 point 6: the decision to rebuild is one). The open's own rebuild (the chain read
    `Malformed`) runs before any `XrefDocument` exists, so it has no operation; task 5 gives the
    open one.
+8. **The tally** (ADR 0046 point 9 (b), task 1; specs/core/job-tally.md): `begin` of another
+   operation sets the lexing budget's counters and kinds to zero before its commit point;
+   nothing else of this spec changes.
 
 ## Persistence
 None: the state lives as long as its document.
@@ -70,7 +73,7 @@ This is the reader's undo, not the user's: no user action is undone.
 ## Limits
 - The log holds at most one entry per distinct key written since the commit point, whatever
   the number of writes: span starts (bounded by the objects and sections the operation reads,
-  `max_xref_sections` and `max_objects_per_document`), cached references and table numbers
+  `max_xref_sections` and `max_objects_per_job`), cached references and table numbers
   (bounded by the entries the view lists, `max_xref_entries`). Each entry is one `jpdf-mem`
   charge (`btree_insert`), made before the write. The values it keeps are values the maps held
   at the commit point (the `Arc`s or `usize` ends), already counted in `retained` then; only a

@@ -261,7 +261,7 @@ fn assert_exact_budget(data: &[u8]) {
     assert_eq!(within(data, used), Ok(used));
     assert_eq!(
         within(data, used.saturating_sub(1)),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
 }
 
@@ -349,11 +349,11 @@ fn the_scan_answers_within_the_budget() {
     }
 }
 
-/// The smallest `max_objects_per_document` at which the scan answers `data`.
+/// The smallest `max_objects_per_job` at which the scan answers `data`.
 fn least_objects(data: &[u8]) -> usize {
     let at = |n| {
         let limits = Limits {
-            max_objects_per_document: n,
+            max_objects_per_job: n,
             ..Limits::default()
         };
         scan_with(data, &limits).0.map(|_| ())
@@ -361,12 +361,12 @@ fn least_objects(data: &[u8]) -> usize {
     let least = (1..1000).find(|n| at(*n).is_ok()).unwrap_or(0);
     assert_eq!(
         at(least.saturating_sub(1)),
-        Err(SyntaxError::LimitExceeded("objects per document"))
+        Err(SyntaxError::LimitExceeded("objects per job"))
     );
     least
 }
 
-/// Every object the scan builds counts against `max_objects_per_document`, used or not: an
+/// Every object the scan builds counts against `max_objects_per_job`, used or not: an
 /// unused `[1 2 3]` adds its 4 objects, at the limit and one under.
 #[test]
 fn the_scan_counts_every_object_it_builds() {
@@ -485,17 +485,17 @@ fn the_rebuild_keeps_the_chain_reads_charges() {
     assert_eq!(parse(&bytes(chain_bytes + scan_bytes)), rebuilt);
     assert_eq!(
         parse(&bytes(chain_bytes + scan_bytes - 1)),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
     let objects = |n| Limits {
-        max_objects_per_document: n,
+        max_objects_per_job: n,
         ..Limits::default()
     };
     let least = least_objects(&data) + chain_objects;
     assert_eq!(parse(&objects(least)), rebuilt);
     assert_eq!(
         parse(&objects(least - 1)),
-        Err(SyntaxError::LimitExceeded("objects per document"))
+        Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
 
@@ -559,10 +559,10 @@ fn the_used_entry_rebuild_keeps_what_was_spent() {
     );
     assert_eq!(
         rebuilt(run(&slack(bytes + scan_bytes - 1))),
-        Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+        Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
     let max_objects = |n| Limits {
-        max_objects_per_document: n,
+        max_objects_per_job: n,
         ..Limits::default()
     };
     let least = least_objects(&data) + objects;
@@ -572,7 +572,7 @@ fn the_used_entry_rebuild_keeps_what_was_spent() {
     );
     assert_eq!(
         rebuilt(run(&max_objects(least - 1))),
-        Err(SyntaxError::LimitExceeded("objects per document"))
+        Err(SyntaxError::LimitExceeded("objects per job"))
     );
 }
 
