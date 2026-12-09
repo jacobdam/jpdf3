@@ -48,6 +48,7 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    | array item, dictionary entry | `push` |
    | xref entry | `push` |
    | section offsets seen (`/Prev` loop detection, a `HashMap<usize, ()>` in place of the `HashSet`) | `hash_insert` |
+   | section token starts read (the `/Prev 0` check, #1141; a `HashMap<usize, ()>`, one per `startxref` or `/Prev` section read) | `hash_insert` |
    | section span, object span | `btree_insert` |
    | resolve cache entry | `btree_insert` |
    | the `Arc` of a resolved object, also the null of a free, missing or other-generation object | `arc` |

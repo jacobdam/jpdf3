@@ -49,7 +49,9 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    (`OffsetBeforeToken`): it holds no section when there is neither `xref` nor a
    cross-reference stream's dictionary there (the file header, then an object: the usual case),
    and none new when the token past the white space and comments at offset 0 (charged, one skip)
-   starts a section this chain already read (a file whose only table follows its header): that
+   starts a section this chain already read (a file whose only table follows its header; compared
+   by where each section's `xref` token starts, not by the offset that reached it, so a
+   `startxref` or `/Prev` at the white space before it counts, R2.1 of PR #1219): that
    section is the one with this `/Prev 0` or a newer one. What the look-ahead's lexer noted (a
    name escape, a repeated `/Type`) is taken back,
    and the bytes lexed and the objects parsed stay charged. Such a `/Prev 0` counts as no

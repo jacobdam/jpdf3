@@ -1373,3 +1373,44 @@ fn prev_zero_at_a_section_is_followed() {
         );
     }
 }
+
+/// R2.1 of PR #1219: the only table right after the header, with `/Prev 0`, reached before its
+/// token (`startxref 8`, the header's line break: `prev-zero-reached-at-eol`), and the same
+/// table under an update whose `/Prev` is 8 (`prev-zero-update-at-eol`). The token past the
+/// header starts that table, read already, so `/Prev 0` ends the chain (`PrevZero`), and the
+/// offset before the token is `OffsetBeforeToken`. On 2026-12-09 (`JPDF_REBUILD_DUMP`): qpdf
+/// 12.4.2 reads both as 2 pages, warning only "extraneous whitespace seen before xref" (and the
+/// pages' missing `/Resources`); mutool 1.28.6 reads 2 pages after "invalid offset for previous
+/// xref section" and a repair; pdfinfo 26.11.0 reads 2 pages with no message.
+#[test]
+fn prev_zero_back_to_a_table_reached_before_its_token() {
+    let head = "xref\n0 5\n";
+    let trailer = "trailer\n<< /Size 5 /Root 1 0 R /Prev 0 >>\n";
+    let objects = body(2);
+    let section_len = HEADER
+        .len()
+        .saturating_add(head.len())
+        .saturating_add(5 * 20)
+        .saturating_add(trailer.len());
+    let mut table = format!("{HEADER}{head}0000000000 65535 f\r\n");
+    for o in offsets(&objects, 4) {
+        let _ = write!(table, "{:010} 00000 n\r\n", o.saturating_add(section_len));
+    }
+    let base = table + trailer + &objects;
+    let eol = HEADER.len().saturating_sub(1);
+    let at_eol = base.clone() + &format!("startxref\n{eol}\n%%EOF\n");
+    let both = Ok((
+        2,
+        Recovery::with_tolerances(Tolerances::of(&[
+            Tolerance::OffsetBeforeToken,
+            Tolerance::PrevZero,
+        ])),
+    ));
+    assert_eq!(open("prev-zero-reached-at-eol", &at_eol), both);
+    let update_at = base.len();
+    let update = base
+        + &format!(
+            "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 5 /Root 1 0 R /Prev {eol} >>\nstartxref\n{update_at}\n%%EOF\n"
+        );
+    assert_eq!(open("prev-zero-update-at-eol", &update), both);
+}

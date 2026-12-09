@@ -421,6 +421,9 @@ impl<'a> XrefDocument<'a> {
         };
         // Whether `offset` is a `/Prev 0` (ADR 0021 point 2, row 6).
         let mut prev_zero = false;
+        // Where each `startxref` or `/Prev` section read so far starts its first token
+        // (`Section::start`): what a `/Prev 0` at a header is checked against.
+        let mut starts: HashMap<usize, ()> = HashMap::new();
         let over_sections = |visited: &HashMap<usize, ()>, stm_read: usize| {
             visited.len().saturating_add(stm_read) > limits.max_xref_sections
         };
@@ -450,8 +453,10 @@ impl<'a> XrefDocument<'a> {
             // nor a cross-reference stream's dictionary there (the `NoSectionAtOffset` cause),
             // and nothing was added to the entries, spans or the entry count. It holds no new
             // section either when the token past the white space and comments at offset 0 starts
-            // a section this chain already read (a file whose only table follows its header):
-            // that is the section with this `/Prev 0`, or a newer one, not an older one. What the
+            // a section this chain already read (a file whose only table follows its header),
+            // compared by where each section's token starts, not by the offset that reached it
+            // (`startxref 8` at the header's line break, R2.1 of PR #1219): that is the section
+            // with this `/Prev 0`, or a newer one, not an older one. What the
             // look-ahead's lexer noted there (a name escape, a repeated `/Type`) is taken back,
             // since nothing there is read; the bytes lexed and the objects parsed stay charged.
             // Where offset 0 reaches a section not read yet (a file without a header, or a
@@ -459,7 +464,7 @@ impl<'a> XrefDocument<'a> {
             // section there that fails to parse is `BadSection`.
             let read_there = if prev_zero && starts_before_token(data, 0) {
                 let start = Parser::new(data, 0, limits, budget).lexer.token_start()?;
-                !visited.contains_key(&start)
+                !starts.contains_key(&start)
             } else {
                 true
             };
@@ -492,6 +497,7 @@ impl<'a> XrefDocument<'a> {
             if prev_zero && over_sections(&visited, stm_read) {
                 return Err(SyntaxError::LimitExceeded("cross-reference sections"));
             }
+            mem::hash_insert(&mut starts, section.start, ())?;
             let (mut section_trailer, end) = (section.trailer, section.end);
             if overlaps(&spans, offset, Some(end)) {
                 *cause = RebuildCause::SectionsOverlap;
@@ -1487,6 +1493,9 @@ struct Section {
     end: usize,
     /// Whether it was a table (§7.5.4) rather than a stream (§7.5.8).
     table: bool,
+    /// Where its first token starts: its offset, or past the white space and comments before
+    /// `xref` (`OffsetBeforeToken`).
+    start: usize,
 }
 
 /// ISO 32000-2 §7.5.4: `xref`, subsections `start count` + entries, then `trailer << … >>`; or
@@ -1511,6 +1520,7 @@ fn parse_section(
         budget,
     } = src;
     *cause = RebuildCause::NoSectionAtOffset;
+    let mut start = offset;
     let mut p = Parser::new(data, offset, limits, budget);
     // Bytes that don't lex at a section offset are not a section either (#78): only a limit
     // error is returned as it is.
@@ -1521,6 +1531,8 @@ fn parse_section(
     match first {
         Some(Token::Keyword(b"xref")) if want == Want::Section => {
             *cause = RebuildCause::BadSection;
+            // The keyword is the 4 bytes before the lexer's position.
+            start = p.lexer.pos().saturating_sub(4);
             if starts_before_token(data, offset) {
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
             }
@@ -1563,6 +1575,7 @@ fn parse_section(
                 trailer: dict,
                 end,
                 table: false,
+                start,
             });
         }
     }
@@ -1642,6 +1655,7 @@ fn parse_section(
             trailer,
             end: p.lexer.pos(),
             table: true,
+            start,
         }),
         _ => Err(malformed("trailer is not a dictionary", at)),
     }
@@ -2778,6 +2792,23 @@ mod tests {
                 RebuildCause::NoSectionAtOffset
             )
         );
+        // The only table right after the header, reached before its token (`startxref 8`, the
+        // header's line break; or a blank line and `startxref 9`): the token past the header
+        // starts that section, read already, so `/Prev 0` ends the chain (R2.1 of PR #1219).
+        // The same through an update whose `/Prev` points at the white space before it.
+        let before = Recovery::with_tolerances(Tolerances::of(&[
+            Tolerance::OffsetBeforeToken,
+            Tolerance::PrevZero,
+        ]));
+        let at_eol = String::from_utf8_lossy(&one).replace("startxref\n9\n", "startxref\n8\n");
+        assert_eq!(opened(at_eol.as_bytes(), &l), Ok((before, 1)));
+        let blank = format!(
+            "%PDF-1.7\n{}",
+            String::from_utf8_lossy(&one).trim_start_matches("%PDF-1.7")
+        );
+        assert_eq!(opened(blank.as_bytes(), &l), Ok((before, 1)));
+        let update = String::from_utf8_lossy(&two).replacen("/Prev 9", "/Prev 8", 1);
+        assert_eq!(opened(update.as_bytes(), &l), Ok((before, 1)));
         // An object at offset 0 that is not a cross-reference stream.
         let mut odd = b"1 0 obj\n<< /Type /X /Type /X /A#zz 1 >>\nendobj\n".to_vec();
         let at = odd.len();
