@@ -105,7 +105,9 @@ fn metadata_command(cargo: &OsStr, root: &Path) -> Command {
 
 /// Runs `cmd` (a [`metadata_command`]) and returns its `target_directory`.
 fn target_dir(mut cmd: Command) -> Result<PathBuf, String> {
+    // Cargo's own diagnostics (a lockfile `--locked` refuses, a bad config) reach the user.
     let out = cmd
+        .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
     if !out.status.success() {
@@ -168,10 +170,14 @@ mod tests {
     fn target_dir_follows_every_way_to_move_it() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let moved = root.join("target/scratch/moved-target");
+        // An empty CARGO_HOME, so a user's own `build.target-dir` can't move the default.
+        let home = root.join("target/scratch/empty-cargo-home");
+        std::fs::create_dir_all(&home).unwrap();
         let run = |env: Option<(&str, &Path)>, config: Option<&Path>| {
             let mut c = metadata_command(&cargo(), root);
             c.env_remove("CARGO_TARGET_DIR")
-                .env_remove("CARGO_BUILD_TARGET_DIR");
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env("CARGO_HOME", &home);
             if let Some((k, v)) = env {
                 c.env(k, v);
             }

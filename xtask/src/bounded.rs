@@ -1,7 +1,9 @@
-//! The one bounded read of a regular file in xtask (AC.117, audit 0007): `cargo xtask
-//! nightly`'s previous results (specs/tooling/nightly.md item 9) and `cargo xtask ci linux`'s
-//! dashboard snapshot (specs/tooling/dashboard.md) both read through it. Manifests are read
-//! through `jpdf_fsio::read_repo_input` instead (P29).
+//! The bounded read of a regular file that follows a symlink at the path (AC.117, audit
+//! 0007): `cargo xtask nightly`'s previous results (specs/tooling/nightly.md item 9), `cargo
+//! xtask ci linux`'s dashboard snapshot (specs/tooling/dashboard.md) and the web step's
+//! results file (`web::read_results`) read through it. Two reads keep rules of their own:
+//! `dashboard::read_gates` refuses a symlink at the path itself (`symlink_metadata`), and
+//! manifests are read through `jpdf_fsio::read_repo_input` (P29, no link at any component).
 
 use std::io::Read as _;
 use std::path::Path;
