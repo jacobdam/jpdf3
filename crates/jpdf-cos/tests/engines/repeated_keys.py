@@ -28,6 +28,9 @@ the file) ties the two.
 Run from the repository root, with a scratch directory outside the git tree:
     /opt/homebrew/bin/python3 -I crates/jpdf-cos/tests/engines/repeated_keys.py <scratch dir> \
         > crates/jpdf-cos/tests/engines/repeated_keys.tsv
+and, for the cross-reference observation of `xrefstm.Type` (`xref_variant`, S2.4 of PR #1121):
+    /opt/homebrew/bin/python3 -I crates/jpdf-cos/tests/engines/repeated_keys.py <scratch dir> \
+        --xref > crates/jpdf-cos/tests/engines/repeated_keys_xref.tsv
 """
 
 import json
@@ -168,6 +171,14 @@ def xref_stream_file(data, offs, key, values):
     return bytes(data)
 
 
+def xref_variant(data):
+    """An `xrefstm` row's file with object 9's stream record made free at generation 7 (S2.4 of
+    PR #1121): a reader that uses the stream reads object 9 as free; one that rebuilds the table
+    from the objects finds `9 0 obj` in use. The record is the tenth of 7 bytes each."""
+    at = data.index(b"\nstream\n", data.index(b"10 0 obj\n")) + len(b"\nstream\n") + 9 * 7
+    return data[:at] + b"\x00\x00\x00\x00\x00\x00\x07" + data[at + 7:]
+
+
 def fnv1a64(data):
     """FNV-1a, 64 bits: ties the test's file to this one by content (the `fnv` column)."""
     h = 0xCBF29CE484222325
@@ -243,6 +254,26 @@ def pdfinfo(path):
     return ",".join(widths) or "x"
 
 
+def qpdf_xref(path):
+    """Object 9 in qpdf's cross-reference table: `used` (it rebuilt the table), `free` (it read
+    the stream, whose free records it doesn't list), `x` (no table)."""
+    rc, out, _ = run(["qpdf", "--show-xref", path])
+    lines = out.splitlines()
+    if rc not in (0, 3) or not any(line.startswith("1/0: ") for line in lines):
+        return "x"
+    return "used" if any(line.startswith("9/0: ") for line in lines) else "free"
+
+
+def mutool_xref(path):
+    """Object 9's record in mutool's table: `free7` (the stream's), `used`, or `x`."""
+    name = os.path.basename(path)
+    rc, out, _ = run([MUTOOL, "show", name, "xref"], cwd=os.path.dirname(path) or ".")
+    for line in out.splitlines() if rc == 0 else []:
+        if line.startswith("00009: "):
+            return {"0000000000 00007 f": "free7"}.get(line[7:].strip(), "used")
+    return "x"
+
+
 def readings(path):
     return [qpdf(path), mutool(path), pdfinfo(path)]
 
@@ -282,11 +313,26 @@ def version(cmd):
     return (out or err).splitlines()[0].strip()
 
 
+def xref_main(scratch):
+    """`--xref`: object 9 of `xref_variant` of the `xrefstm.Type` rows `a`, `b`, `ab`, `ba`."""
+    print("# " + "; ".join(version(c) for c in (["qpdf", "--version"], [MUTOOL, "-v"])))
+    print("shape\tfnv\tqpdf\tmutool")
+    for shape in ["a", "b", "ab", "ba"]:
+        data = xref_variant(build("xrefstm.Type", shape))
+        path = os.path.join(scratch, f"xref__{shape}.pdf")
+        with open(path, "wb") as f:
+            f.write(data)
+        print("\t".join([shape, fnv1a64(data), qpdf_xref(path), mutool_xref(path)]))
+
+
 def main():
     scratch = sys.argv[1]
     if MUTOOL is None:
         sys.exit("mutool not found on PATH")
     os.makedirs(scratch, exist_ok=True)
+    if sys.argv[2:] == ["--xref"]:
+        xref_main(scratch)
+        return
     tools = (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])
     print("# " + "; ".join(version(c) for c in tools))
     controls(scratch)

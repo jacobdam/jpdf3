@@ -800,6 +800,14 @@ fn cases() -> Option<Vec<Case>> {
             vec![RepeatedKey],
         ),
         (
+            // A null first entry and a usable last one: read as the last (P22, #976), which
+            // before #976 was refused ("catalog /Pages is not a reference"); its one-entry
+            // control is `intact`.
+            "repeat-catalog-pages-null-first",
+            file(catalog("<< /Type /Catalog /Pages null /Pages 2 0 R >>")),
+            vec![RepeatedKey],
+        ),
+        (
             "repeat-catalog-type",
             file(catalog("<< /Type /Catalog /Type /Catalog /Pages 2 0 R >>")),
             vec![RepeatedKey],
@@ -815,6 +823,14 @@ fn cases() -> Option<Vec<Case>> {
             "repeat-root-kids",
             file(root(
                 "<< /Type /Pages /Kids [3 0 R 4 0 R] /Kids [3 0 R 4 0 R] /Count 2 >>",
+            )),
+            vec![RepeatedKey],
+        ),
+        (
+            // As above for the root's `/Kids` (before #976, "page tree /Kids is not an array").
+            "repeat-root-kids-null-first",
+            file(root(
+                "<< /Type /Pages /Kids null /Kids [3 0 R 4 0 R] /Count 2 >>",
             )),
             vec![RepeatedKey],
         ),

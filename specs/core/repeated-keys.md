@@ -87,9 +87,16 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
      rebuilds: qpdf, given a stream whose last `/Type` is not `/XRef`, prints "xref not found" and
      reconstructs (for a repeat, after warning "dictionary has duplicated key /Type; last
      occurrence overrides earlier ones"), while mutool 1.28.6 reads the stream's records whatever
-     its `/Type` (S1.5 of PR #1121: a record it holds survives in `mutool show`). Those
-     observations are not in the table; jpdf's readings of both orders are pinned
-     (`JPDF_EXACT`).
+     its `/Type` (S1.5 of PR #1121: a record it holds survives in `mutool show`). The script's
+     `--xref` mode records this (S2.4 of PR #1121) in
+     `crates/jpdf-cos/tests/engines/repeated_keys_xref.tsv`: on `xrefstm.Type` `a`, `b`, `ab` and
+     `ba` with object 9's stream record made free at generation 7 (`xref_variant`, `9 0 obj`
+     still in the body), qpdf lists object 9 in use (it rebuilt) for `b` and `ab` and leaves it
+     out (it read the stream, whose free records it doesn't list) for `a` and `ba`, and mutool
+     shows the free generation-7 record for all four.
+     `the_xref_stream_type_decides_whether_the_stream_is_used` ties each file and pins the
+     readings, and jpdf's: object 9 free for `a` and `ba`, in use for `b` and `ab` (the rebuild,
+     #1032), as qpdf reads it. jpdf's whole readings of both orders are pinned (`JPDF_EXACT`).
    - A lone null reads as no entry in every engine and row, except pdfinfo's untyped kid with
      `/Kids null` (`0`, a page it could not read), which it reads unlike a kid with no `/Kids`
      (page 103).
@@ -266,13 +273,15 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
 12. **The rule (#976; P22, ADR 0033 Decision point 1).** `Dict::get` reads a key with more
    than one entry by its last entry, and answers no entry when that entry is null; it never
    answers `Some(Null)`, and it compares the stored keys with the looked-up name only,
-   scanning from the last entry and stopping at the first match (at most the number of entries
-   times the name's length). The other readings become this one:
-   - `TrailerParts::fill_from` keeps a trailer's `/Root` when `Dict::get` reads a reference
-     there, and its `/Size` when it reads an integer; otherwise that trailer gives none, and an
+   scanning from the last entry and stopping at the second match (`Dict::lookup`, which also
+   tells a reporting read that the key repeats, `RepeatedKey`, #1120; at most the number of
+   entries times the name's length). The other readings become this one:
+   - `TrailerParts::fill_from` keeps the newest trailer's `/Root` when `Dict::get` reads a
+     reference there (an older trailer's is not read, ADR 0039 point 3, #1011), and a trailer's
+     `/Size` when it reads an integer; otherwise that trailer gives none, and for `/Size` an
      older one may, with `TrailerEntryFallback` (specs/core/recovery.md). It no longer walks the
-     entries (so a repeat whose last entry is not usable is no entry, though an earlier one is,
-     and `TrailerEntryFallback` is set only for a value from an older trailer);
+     entries (so a repeat whose last entry is not usable is no entry, though an earlier one is:
+     `update.Root:an` reads as `update.Root:n`, refused, which resolves S1.1 of PR #1121);
    - the trailer `/Encrypt` check reads `/Encrypt` and the newest trailer's `/Root` through
      `Dict::get`: a repeated `/Encrypt` is no longer `Unsupported("duplicate /Encrypt key")`,
      and a repeated `/Root` whose last entry is a reference qualifies the newest trailer's
@@ -280,7 +289,9 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
      trailer without one (`EncryptAbsentOverOlder`) from one whose last entry is null
      (`EncryptNullOverOlder`);
    - `take_value` moves out the entry `Dict::get` reads (the last), for the selected
-     `/Encrypt` and `/ID`.
+     `/Encrypt` and `/ID`;
+   - the rebuild scan (#1032, specs/core/rebuild.md item 5) reads each trailer's `/Encrypt` and
+     the newest one's `/Root` the same way (`xref::root_is_ref`); its reads note no kind.
    Every repeat row of both tables reads in jpdf as the file with its last entry alone, as it
    does in each engine (`jpdf_reads_a_repeated_key_as_its_last_entry` in both tests: 136 rows
    in part 1's, 432 in part 2's), and every duplicate row of
@@ -289,8 +300,14 @@ Parts 1 and 2 changed no reading: they added the measurement and pinned what jpd
    rows, part 2's 111), they split as on its last entry alone, on what that value means, not
    on which entry they take, so the rule refuses no repeat of its own: such a row reads as jpdf
    reads its last entry (item 5's question, unchanged), and ADR 0025 point 3's exception is not
-   used. A writer never writes a key twice (ADR 0033 Requirements on future callers).
-   The tolerance's row is in specs/core/recovery.md, with no kind until #1120.
+   used. A split repeat row that jpdf opens still meets ADR 0039's test for an exempt split
+   (S1.2 of PR #1121; `split_repeats_jpdf_opens_meet_adr_0039` checks it row by row and pins the
+   set): qpdf or two of the three engines show as many pages as jpdf opens, and no engine shows
+   more. For `page.Kids:an`, `:nn` and `:abn` (an untyped kid whose last `/Kids` is null, read
+   as a page with `UntypedPage`), qpdf and mutool show page 103 as jpdf does and pdfinfo shows
+   only a page it could not read, item 3's one lone-null exception; with no `/Kids` all three
+   show 103. A writer never writes a key twice (ADR 0033 Requirements on future callers).
+   The tolerance's row is in specs/core/recovery.md; its kind is `RepeatedKey` (#1120).
 
 ## Persistence
 Nothing is written. A writer never writes a key twice (ADR 0033 Requirements on future

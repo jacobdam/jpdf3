@@ -26,8 +26,8 @@ impl Dict {
     /// so (specs/core/repeated-keys.md; P22, ADR 0033, #739). This is the reader's one rule for
     /// a repeated key: it never answers `Some(Null)`, and it compares the stored keys with
     /// `key` only (no key with another key, no value with another value), scanning from the
-    /// last entry and stopping at the second match (the one that tells a repeat, [`Dict::lookup`]), so its work is at most the number of
-    /// entries times the length of `key`.
+    /// last entry and stopping at the second match (the one that tells a repeat,
+    /// `Dict::lookup`), so its work is at most the number of entries times the length of `key`.
     ///
     /// A value that is a reference is returned as it is: a reference to a null object is
     /// still an entry here, and a caller that resolves it decides what null means there.

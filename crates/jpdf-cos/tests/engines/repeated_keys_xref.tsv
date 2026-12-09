@@ -1,0 +1,6 @@
+# qpdf version 12.4.2; mutool version 1.28.6
+shape	fnv	qpdf	mutool
+a	04fa0d7e4cf11267	free	free7
+b	89b2ee170a7c9a0f	used	free7
+ab	0dc6199cd60fd3aa	used	free7
+ba	695e8961955f6cc4	free	free7

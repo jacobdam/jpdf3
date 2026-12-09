@@ -531,6 +531,126 @@ fn jpdf_readings_of_the_changed_rows_are_pinned() {
     assert_eq!(checked, 18);
 }
 
+const XREF_TABLE: &str = include_str!("engines/repeated_keys_xref.tsv");
+
+/// The script's `xref_variant`: object 9's record in the cross-reference stream made free at
+/// generation 7, so a reader that uses the stream reads object 9 as free and one that rebuilds
+/// the table finds `9 0 obj` in use.
+fn xref_variant(mut data: Vec<u8>) -> Vec<u8> {
+    let find = |data: &[u8], what: &[u8], from: usize| {
+        data.get(from..)
+            .and_then(|tail| tail.windows(what.len()).position(|w| w == what))
+            .map(|i| i.saturating_add(from))
+    };
+    let object = find(&data, b"10 0 obj\n", 0).unwrap_or_default();
+    let stream = find(&data, b"\nstream\n", object).unwrap_or_default();
+    let at = stream.saturating_add(8).saturating_add(9 * 7);
+    if let Some(record) = data.get_mut(at..at.saturating_add(7)) {
+        record.copy_from_slice(&[0, 0, 0, 0, 0, 0, 7]);
+    }
+    data
+}
+
+/// S2.4 of PR #1121: the `xrefstm.Type` rows show page 103 in every engine and shape, so they
+/// can't show whether an engine used the stream. On `xref_variant` of each order and its
+/// one-entry controls, qpdf uses the stream exactly when `/XRef` is the last `/Type` (`free`)
+/// and rebuilds the table otherwise (`used`), and mutool reads the stream's records whatever
+/// the `/Type` (`free7`). jpdf reads object 9 as qpdf does: free (null) from the stream, in use
+/// from the rebuild (#1032).
+#[test]
+fn the_xref_stream_type_decides_whether_the_stream_is_used() {
+    let mut lines = XREF_TABLE.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|l| l.starts_with("# qpdf version "))
+    );
+    assert_eq!(lines.next(), Some("shape\tfnv\tqpdf\tmutool"));
+    let mut rows = Vec::new();
+    for line in lines {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [shape, fnv, q, m] = <[&str; 4]>::try_from(f).unwrap_or_default();
+        let data = xref_variant(build("xrefstm.Type", shape));
+        assert_eq!(fnv, fnv1a64(&data), "{shape}");
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let nine = doc.resolve(jpdf_syntax::ObjRef {
+            num: 9,
+            generation: 0,
+        });
+        let jpdf = match nine.as_deref() {
+            Ok(jpdf_syntax::Object::Null) => "free",
+            Ok(_) => "used",
+            Err(_) => "x",
+        };
+        rows.push(format!("{shape}={q},{m},{jpdf}"));
+    }
+    assert_eq!(
+        rows.join(" "),
+        "a=free,free7,free b=used,free7,used ab=used,free7,used ba=free,free7,free"
+    );
+}
+
+/// The split repeat rows jpdf opens (S1.2 of PR #1121). Each reads as its last entry alone, a
+/// one-entry file jpdf already opened before #976 with the same engine split, so the rule adds no
+/// reading of its own; each still meets ADR 0039's test for an exempt tolerance the engines
+/// split on, checked here row by row: qpdf, or two of the three engines, show as many pages as
+/// jpdf opens, and no engine shows more (jpdf hides no page). `page.Kids:an`, `:nn` and `:abn`
+/// read as the untyped kid with `/Kids null` (`UntypedPage`): qpdf and mutool show page 103, as
+/// jpdf does, and pdfinfo a page it could not read (`0`, item 3's one lone-null exception;
+/// with no `/Kids`, `page.Kids:-`, all three show 103).
+const JPDF_OPENS_SPLIT: &str = "update.Prev:ab update.Prev:anb pages.Count:ab pages.Count:an \
+    pages.Count:nn pages.Count:anb pages.Count:abn page.Kids:an page.Kids:nn page.Kids:abn";
+
+/// The pages an engine reading shows: one per width but a `0` (a page it could not read); none
+/// for `x`.
+fn shown(reading: &str) -> usize {
+    if reading == "x" {
+        return 0;
+    }
+    reading.split(',').filter(|w| *w != "0").count()
+}
+
+#[test]
+fn split_repeats_jpdf_opens_meet_adr_0039() {
+    let table = table();
+    let mut opened = Vec::new();
+    for row in SPLIT.split_whitespace() {
+        let (key, shape) = row.split_once(':').unwrap_or_default();
+        let reading = jpdf(&build(key, shape));
+        if reading.starts_with('x') {
+            continue;
+        }
+        let pages: usize = reading
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_default();
+        let engines = table
+            .get(&(key.to_owned(), shape.to_owned()))
+            .cloned()
+            .unwrap_or_default();
+        let counts = engines.each_ref().map(|r| shown(r));
+        let agree = counts.iter().filter(|c| **c == pages).count();
+        assert!(
+            counts[0] == pages || agree >= 2,
+            "{row}: {pages} {engines:?}"
+        );
+        assert!(
+            counts.iter().all(|c| *c <= pages),
+            "{row}: {pages} {engines:?}"
+        );
+        assert_eq!(reading, jpdf(&build(key, &last(shape))), "{row}");
+        opened.push(row);
+    }
+    assert_eq!(
+        opened.join(" "),
+        JPDF_OPENS_SPLIT
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+}
+
 /// #1120: every file jpdf opens reports `RepeatedKey` exactly when its row's key has two or
 /// more entries (every key of the table is one jpdf reads), whatever their values, unless the
 /// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
