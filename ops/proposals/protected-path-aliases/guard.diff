@@ -16,7 +16,7 @@
 +    return s.casefold()
  
  
-@@ -308,14 +319,30 @@
+@@ -308,14 +319,36 @@
      if rel is None or rel.startswith("../"):
          return False
 -    return any(rel == p.rstrip("/") or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED)
@@ -38,30 +38,35 @@
 +    A Bash operand is compared as text only, with no file-system call per word (ADR 0047 clauses
 +    4 and 6), so a symlink there, and /.vol/<dev>/<ino> spellings, stay a residual."""
      p = os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(path)))
--    base = os.path.join(HOME, ".claude")
+     base = os.path.join(HOME, ".claude")
 -    if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", p):
 -        return False
 -    return p == base or p.startswith(base + os.sep)
-+    base = fold(os.path.join(HOME, ".claude"))
-+    firm = fold(FIRMLINK)
-+    for q in (fold(p), fold(os.path.realpath(p))) if resolve else (fold(p),):
++    memory = re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)"
++    fbase, firm = fold(base), fold(FIRMLINK)
++    for s in (p, os.path.realpath(p)) if resolve else (p,):
++        q = fold(s)
 +        # cut the prefix from the folded string: folding can change a path's length
 +        for r in (q, q[len(firm):] if q.startswith(firm + "/") else q):
-+            if re.match(re.escape(os.path.join(base, "projects")) + r"/[^/]+/memory(/|$)", r):
++            if not (r == fbase or r.startswith(fbase + os.sep)):
 +                continue
-+            if r == base or r.startswith(base + os.sep):
++            # the memory exception is main's, by exact spelling (the written path or its exact
++            # firmlink cut), so no folded alias is a new directory under ~/.claude where names
++            # are case-sensitive (PR #1255 R1.1)
++            raw = s[len(firm):] if fold(s[:len(firm) + 1]) == firm + "/" else s
++            if not re.match(memory, raw):
 +                return True
 +    return False
  
  
-@@ -382,5 +409,5 @@
+@@ -382,5 +415,5 @@
  
  def check_write_path(path, cwd):
 -    if is_home_claude(path, cwd):
 +    if is_home_claude(path, cwd, resolve=True):
          raise Block("writing under ~/.claude is not allowed for agents (CONSTITUTION 12)")
      rel = repo_rel(path, cwd)
-@@ -919,4 +946,10 @@
+@@ -919,4 +952,10 @@
      root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
      R = lambda p: os.path.join(root, p)  # noqa: E731
 +    import atexit, tempfile  # a symlink to ~/.claude in a temp directory, removed at exit
@@ -72,7 +77,7 @@
 +    DATA = "/System/Volumes/Data"  # FIRMLINK as macOS spells it
      cases = [
          # (tool, input, should_block)
-@@ -1010,4 +1043,51 @@
+@@ -1010,4 +1049,53 @@
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/memory/note.md"), "content": "n"}, False),
          ("Write", {"file_path": os.path.join(HOME, ".claude/projects/x/settings.json"), "content": "n"}, True),
 +        # Case and Unicode aliases of protected paths (#817 CX.14, #963): one per entry, and near misses.
@@ -103,7 +108,9 @@
 +        ("Write", {"file_path": R("Constitution.md.txt"), "content": "x"}, False),
 +        ("Write", {"file_path": R(".Github-notes.md"), "content": "x"}, False),
 +        ("Write", {"file_path": os.path.join(HOME, ".Claude/settings.json"), "content": "{}"}, True),
-+        ("Write", {"file_path": os.path.join(HOME, ".CLAUDE/Projects/x/Memory/note.md"), "content": "n"}, False),
++        ("Write", {"file_path": os.path.join(HOME, ".CLAUDE/projects/x/memory/note.md"), "content": "n"}, True),
++        ("Write", {"file_path": os.path.join(HOME, ".claude/Projects/x/Memory/note.md"), "content": "n"}, True),
++        ("Write", {"file_path": os.path.join(HOME, ".claude/project" + chr(0x17F) + "/x/memory/a"), "content": "n"}, True),
 +        ("Write", {"file_path": os.path.join(HOME, ".Claude/projects/x/Settings.json"), "content": "n"}, True),
 +        ("Write", {"file_path": os.path.join(HOME, ".claude-notes/x.md"), "content": "n"}, False),
 +        ("Write", {"file_path": DATA + os.path.join(HOME, ".claude/settings.json"), "content": "{}"}, True),

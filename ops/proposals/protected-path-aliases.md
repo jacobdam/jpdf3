@@ -88,7 +88,8 @@ the `PROTECTED` tuple untouched for other guard proposals.
 |---|---|---|
 | any letter case of any `PROTECTED` entry, file or directory prefix | yes | one self-test case per entry, the allocator file in two spellings |
 | `ſ` for `s`, `K` (U+212A) for `k`, the ligature `ﬆ` (U+FB06) for `st` | yes | casefold maps each; APFS opens them as the ASCII name |
-| `~/.Claude/...` except `~/.claude/projects/*/memory/` in any case, in a write tool or a Bash operand | yes | home folded too; the memory exception folds the same way |
+| `~/.Claude/...` in any case, in a write tool or a Bash operand | yes | home folded too |
+| a folded alias of a memory note path: `~/.CLAUDE/projects/x/memory/`, `~/.claude/Projects/x/Memory/`, `~/.claude/projectſ/x/memory/` | yes | the memory exception is main's, by exact spelling (the path as written, or with an exact firmlink prefix cut), so no alias of it is a new directory under `~/.claude` where names are case-sensitive (PR #1255 R1.1); a note at `~/.claude/projects/<p>/memory/`, as written or through the firmlink, stays allowed |
 | `~/.claude` through the `/System/Volumes/Data` firmlink (any case or fold, `/Syﬆem/...` included), in a write tool or a Bash operand | yes | `is_home_claude` cuts the folded firmlink prefix from the folded path (PR #1099 R1.3, R2.1); nothing else guards `~/.claude`, since it is outside the repo |
 | `~/.claude` through a symlink, in a `Write` or `Edit` path | yes | the write tool's one path is also checked as its folded realpath |
 | a repo path through the firmlink | yes | `repo_rel` finds `.git` along that spelling, as before |
@@ -119,7 +120,8 @@ tracked file is one.
 
 - New input: A reads `git merge-base --all` output, checked as one hex id (`[ -n "$mb" ]` and no
   character outside `0-9a-f`) before it reaches the classifier, which checks it again as a full
-  id. B reads no new input: the same path strings, folded.
+  id. `[ -n "$mb" ]` is defence in depth: `git merge-base --all` already exits 1 when there is no
+  merge base, so no test tells it apart. B reads no new input: the same path strings, folded.
 - Fails closed: A turns more PRs into full runs, never fewer (the old condition is still
   required); a shallow fetch, a git error or two merge bases is a full run. B blocks more paths,
   never fewer (folding is applied to both sides of each comparison, and the spelling as written
@@ -163,11 +165,12 @@ parent instead of the merge base (2); the own diff to the merge commit instead o
 own result ignored (2); the merge result ignored (1); `fetch-depth: 2` (1). The Linux entry (bash
 5) was not run here; CI's `ci linux` runs it once applied.
 
-**B.** 44 new self-test cases: one alias per `PROTECTED` entry (18 Writes, the allocator file in two
+**B.** 46 new self-test cases: one alias per `PROTECTED` entry (18 Writes, the allocator file in two
 spellings) and an `Edit` of `CONSTITUTION.MD`; the U+017F, U+212A and U+FB06 spellings (the last in
-`CONSTITUTION.md` and in the firmlink); five near misses in the repo that stay allowed; nine other
-home cases (four allowed: a memory note in any case and through the firmlink, `~/.claude-notes`, and
-`/System/Volumes/DataX`, which is not the firmlink), among them a `Write` through a symlink to
+`CONSTITUTION.md` and in the firmlink); four near misses in the repo and one plain path
+(`ops/proposals/x.md`) that stay allowed; eleven other home cases (three allowed: a memory note
+through the firmlink, `~/.claude-notes`, and `/System/Volumes/DataX`, which is not the firmlink;
+three folded aliases of a memory note path blocked), among them a `Write` through a symlink to
 `~/.claude` the self-test makes in a temp directory and removes at exit; seven Bash cases: five
 blocked (`cp` to `~/.CLAUDE` and through the firmlink, `cp`, `rm` and `git checkout` of repo
 aliases) and two allowed (a copy to `ops/Proposals/`, and a `cp` through the symlink, the residual
@@ -175,22 +178,21 @@ of a Bash operand, pinned so a realpath per operand fails).
 
 | Run (a patched copy in a scratch git repo, main 824bf6e7) | Result |
 |---|---|
-| `python3 -I .claude/hooks/guard.py --selftest`, patched | 356/356 |
+| `python3 -I .claude/hooks/guard.py --selftest`, patched | 358/358 |
+| `is_home_claude`, patched (both `resolve` values) against main's, over 4224 spellings (firmlink prefixes, `.claude` cases, memory path aliases, `..`) | none main blocks passes |
 | the same, main's guard | 312/312 |
 
-Mutants of the proposed guard, killed: `fold` the identity (32 failures); `fold` as `lower()` (3:
-the U+017F and U+FB06 cases); the path unfolded in `is_protected_rel` (24); the entries unfolded
-(6); `~/.claude` unfolded (10); the path as written unfolded (2); the realpath unfolded (1); no
-realpath (1); a realpath for every path, Bash operands included (1); `check_write_path` without
-`resolve=True` (1); no firmlink strip (4); the firmlink prefix unfolded (4); the memory exception
-dropped (3). Four survive. Two are equivalent: the prefix cut by `len(FIRMLINK)` instead of the
-folded prefix's length (both ASCII, so equal; the cut is taken from the folded string, PR #1099
-R2.1), and the `/` after the prefix (without it a cut `/System/Volumes/DataX...` is a relative
-path, never inside `~/.claude`). Two differ only through a symlink inside `~/.claude`, which the
-self-test can't make since it writes nothing there: the path as written left unfolded when
-resolving (its folded realpath decides unless a component under `~/.claude` links out), and the
-memory exception returning allowed instead of trying the next spelling (a memory-directory symlink
-to elsewhere in `~/.claude`).
+Mutants of the proposed guard, killed: `fold` the identity (33 failures); `fold` as `lower()`
+(3: the U+017F and U+FB06 cases); the path unfolded in `is_protected_rel` (24); the entries
+unfolded (6); `~/.claude` unfolded (13); the checked path unfolded (13); no realpath (1);
+a realpath for every path, Bash operands included (1); `check_write_path` without
+`resolve=True` (1); no firmlink strip (4); the firmlink prefix unfolded (4); the memory
+exception dropped (2); the memory exception tested on the folded path (3, PR #1255 R1.1's
+loosening); the memory exception without its exact firmlink cut (1); the firmlink cut taken
+from a path that has no firmlink prefix (1). Two survive, both equivalent: the folded prefix
+cut by `len(FIRMLINK)` instead of the folded prefix's length (both ASCII, so equal; the cut is
+taken from the folded string, PR #1099 R2.1), and the `/` after the folded prefix (without it a
+cut `/System/Volumes/DataX...` is a relative path, never inside `~/.claude`).
 
 ## Risk if not applied
 
@@ -210,7 +212,7 @@ own checks ran against the changed file.
 3. Part B: `git apply ops/proposals/protected-path-aliases/guard.diff`.
 4. Set this file's Status line to the applying commit(s); the `.md` and the two `.diff` files
    stay as the record (ADR 0014 invariant 5).
-5. `python3 -I .claude/hooks/guard.py --selftest` (356 cases) and `cargo xtask protected-tests`
+5. `python3 -I .claude/hooks/guard.py --selftest` (358 cases) and `cargo xtask protected-tests`
    (`ci-records-fast-path: ok`, `guard-reactions: ok`) pass on macOS; CI's `ci linux` runs the
    Linux entry.
 6. After merge: a new session's `Write` of `Constitution.md` is blocked; the next records-only
