@@ -45,8 +45,9 @@ artifact are writable by every job of the run, and the repository is read-only t
 
 - A job's workflow commands (`::notice::`) annotate only that job's own check run.
 - Writing another check run's annotations through the API takes `checks: write`. No job of
-  `ci.yml` has it (the workflow's default is `contents: read`; the jobs that widen it add
-  `issues`, `actions`, `pages` and `id-token` scopes), and neither does `owner-commands.yml`
+  `ci.yml` has it (the workflow's default is `contents: read`; the jobs that set their own add
+  `issues`, `actions`, `pages` and `id-token` scopes, and the verdict `checks: read` from this
+  proposal), and neither does `owner-commands.yml`
   (`contents: write`, `pull-requests: write`, trusted code only). The test requires the
   workflow-level block to be `contents: read` alone, and every
   `permissions` line of `ci.yml`, and every line under it, in the plain block form
