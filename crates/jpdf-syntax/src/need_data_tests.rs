@@ -336,3 +336,54 @@ fn a_slot_read_passes_need_data_on_past_its_budget_check() {
         Err(SyntaxError::LimitExceeded("bytes lexed per job"))
     );
 }
+
+/// The reads that run before a document exists give the store back with every error, holding
+/// the chunks it held (specs/core/supply-loop.md item 2): the chain read's `NeedData`, a final
+/// error, the chain read's rebuild stopped in its scan, and the used-entry rebuild stopped in
+/// its scan; and `into_bytes` gives a document's store back.
+#[test]
+fn a_failed_read_gives_the_store_back() {
+    let data = spread();
+    let held = |bytes: &FileBytes| (0..5).filter(|i| bytes.is_held(*i)).collect::<Vec<_>>();
+    let keeping = |data: &[u8], missing: &[usize], limits: &Limits| {
+        XrefDocument::parse_keeping(store(data, missing), limits, crate::Cancel::never())
+            .map(|_| ())
+            .expect_err("fails")
+    };
+    let f = keeping(&data, &[4], &Limits::default());
+    assert!(need(&f.error, &[4]), "{:?}", f.error);
+    assert_eq!(held(&f.bytes), [0, 1, 2, 3]);
+    let tight = Limits {
+        max_xref_entries: 1,
+        ..Limits::default()
+    };
+    let f = keeping(&data, &[], &tight);
+    assert_eq!(
+        f.error,
+        SyntaxError::LimitExceeded("cross-reference entries")
+    );
+    assert_eq!(held(&f.bytes), [0, 1, 2, 3, 4]);
+    // No `startxref`: the scan of the rebuild reads from chunk 0 and stops at chunk 1 (it skips chunk 2's stream data by its `/Length`).
+    let mut broken = data.clone();
+    let at = broken
+        .windows(9)
+        .position(|w| w == b"startxref")
+        .expect("the keyword");
+    broken.splice(at..at.saturating_add(9), *b"startxrex");
+    let f = keeping(&broken, &[1], &Limits::default());
+    assert!(need(&f.error, &[1]), "{:?}", f.error);
+    assert_eq!(held(&f.bytes), [0, 2, 3, 4]);
+    // Entry 5 gives the catalog's offset: resolving it misses, and the used-entry rebuild's scan
+    // stops at chunk 1.
+    let doc = parse(&data, &[1]).expect("the chain read needs chunks 3 and 4");
+    let _ = doc.resolve(obj(5));
+    assert!(doc.missed_entry());
+    let Err(f) = doc.rebuild_used_entry_keeping() else {
+        panic!("the scan needs chunk 1");
+    };
+    assert!(need(&f.error, &[1]), "{:?}", f.error);
+    assert_eq!(held(&f.bytes), [0, 2, 3, 4]);
+    let doc = parse(&data, &[1]).expect("the chain read needs chunks 3 and 4");
+    assert_eq!(held(&doc.into_bytes()), [0, 2, 3, 4]);
+    assert!(need(&f.into_error(), &[1]));
+}

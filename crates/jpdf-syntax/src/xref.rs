@@ -170,6 +170,30 @@ pub struct XrefDocument {
     encrypted: bool,
 }
 
+/// A read of the file that ended in an error before it built a document (the chain read, the
+/// rebuild scan), with the store it read: [`XrefDocument::parse_keeping`] and
+/// [`XrefDocument::rebuild_used_entry_keeping`] give it back so that the engine can supply the
+/// chunks a [`SyntaxError::NeedData`] names and read again (ADR 0045 points 3 and 11;
+/// specs/core/supply-loop.md item 2).
+#[derive(Debug)]
+pub struct ReadFailure {
+    /// The read's error.
+    pub error: SyntaxError,
+    /// The store the read read, with every chunk it held.
+    pub bytes: FileBytes,
+}
+
+impl ReadFailure {
+    fn new(error: SyntaxError, bytes: FileBytes) -> Self {
+        Self { error, bytes }
+    }
+
+    /// The error alone; the store is dropped.
+    pub fn into_error(self) -> SyntaxError {
+        self.error
+    }
+}
+
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
 /// nothing but its encryption dictionary until a handler is attached (ADR 0022 Enforcement 1).
 #[derive(Debug)]
@@ -288,6 +312,18 @@ impl XrefDocument {
         limits: &Limits,
         cancel: Cancel,
     ) -> Result<Self, SyntaxError> {
+        Self::parse_keeping(bytes, limits, cancel).map_err(ReadFailure::into_error)
+    }
+
+    /// [`XrefDocument::parse_bytes_with_cancel`] that gives the store back with its error, so
+    /// the engine's supply loop can supply the chunks a `NeedData` names and run the open again
+    /// (ADR 0045 points 3 and 11; specs/core/supply-loop.md item 2). Every error comes with the
+    /// store, unchanged but for the chunks it held.
+    pub fn parse_keeping(
+        bytes: FileBytes,
+        limits: &Limits,
+        cancel: Cancel,
+    ) -> Result<Self, ReadFailure> {
         Self::read(bytes, limits, Mode::Refuse, cancel).map(|(doc, _)| doc)
     }
 
@@ -300,7 +336,9 @@ impl XrefDocument {
 
     /// [`XrefDocument::open`] of the file `bytes` holds.
     pub fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Opened, SyntaxError> {
-        match Self::read(bytes, limits, Mode::Select, Cancel::never())? {
+        match Self::read(bytes, limits, Mode::Select, Cancel::never())
+            .map_err(ReadFailure::into_error)?
+        {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -315,9 +353,12 @@ impl XrefDocument {
         limits: &Limits,
         mode: Mode,
         cancel: Cancel,
-    ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
+    ) -> Result<(Self, Option<EncryptEntry>), ReadFailure> {
         if bytes.len() > limits.max_file_size {
-            return Err(SyntaxError::LimitExceeded("file size"));
+            return Err(ReadFailure::new(
+                SyntaxError::LimitExceeded("file size"),
+                bytes,
+            ));
         }
         let data = Input::from(&bytes);
         let mut budget = LexBudget::new(data.len(), limits);
@@ -331,13 +372,16 @@ impl XrefDocument {
             // is read: a `Malformed` older section after it is refused the same way, not
             // rebuilt, so the selected value is never dropped (the scan may not see its trailer).
             Err(SyntaxError::Malformed { .. }) if selected => {
-                return Err(SyntaxError::Unsupported("encrypted documents"));
+                return Err(ReadFailure::new(
+                    SyntaxError::Unsupported("encrypted documents"),
+                    bytes,
+                ));
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
                 return Self::rebuild(bytes, limits, budget, cause, e).map(|doc| (doc, None));
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
         let doc = Self {
             bytes,
@@ -366,12 +410,15 @@ impl XrefDocument {
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
-    ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(bytes, limits, budget, cause, None)?.ok_or(error)
+    ) -> Result<Self, ReadFailure> {
+        match Self::rebuilt_by_scan(bytes, limits, budget, cause, None)? {
+            Ok(doc) => Ok(doc),
+            Err(bytes) => Err(ReadFailure::new(error, bytes)),
+        }
     }
 
-    /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
-    /// root. `op` is the operation in progress, which goes on in the new view with its state
+    /// The scan's view with `cause` set ([`Self::rebuild`]), or the store back when the scan
+    /// finds no root. `op` is the operation in progress, which goes on in the new view with its state
     /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
     fn rebuilt_by_scan(
         bytes: FileBytes,
@@ -379,12 +426,14 @@ impl XrefDocument {
         budget: LexBudget,
         cause: RebuildCause,
         op: Option<Operation>,
-    ) -> Result<Option<Self>, SyntaxError> {
-        let Some(view) = scan::scan(Input::from(&bytes), limits, &budget)? else {
-            return Ok(None);
+    ) -> Result<Result<Self, FileBytes>, ReadFailure> {
+        let view = match scan::scan(Input::from(&bytes), limits, &budget) {
+            Ok(Some(view)) => view,
+            Ok(None) => return Ok(Err(bytes)),
+            Err(e) => return Err(ReadFailure::new(e, bytes)),
         };
         budget.restore(Tolerances::NONE);
-        Ok(Some(Self {
+        Ok(Ok(Self {
             bytes,
             limits: limits.clone(),
             entries: view.entries,
@@ -808,11 +857,23 @@ impl XrefDocument {
     /// returned as it is; an encrypted one is `Unsupported("encrypted documents")`, since the
     /// scan's view would drop its `/Encrypt`.
     pub fn rebuild_used_entry(self) -> Result<Option<Self>, SyntaxError> {
+        self.rebuild_used_entry_keeping()
+            .map(Result::ok)
+            .map_err(ReadFailure::into_error)
+    }
+
+    /// [`Self::rebuild_used_entry`] that gives the store back: with its error, and in place of
+    /// `None` when the scan finds no root, so the engine's supply loop can supply the chunks a
+    /// `NeedData` names and run the open again (specs/core/supply-loop.md item 2).
+    pub fn rebuild_used_entry_keeping(self) -> Result<Result<Self, FileBytes>, ReadFailure> {
         if !self.missed_entry() {
-            return Ok(Some(self));
+            return Ok(Ok(self));
         }
         if self.encrypted || self.decryptor.is_some() {
-            return Err(SyntaxError::Unsupported("encrypted documents"));
+            return Err(ReadFailure::new(
+                SyntaxError::Unsupported("encrypted documents"),
+                self.bytes,
+            ));
         }
         // `this` goes out of scope at the end of the block: every field not moved out (the
         // table, the trailer, the cache, the spans, the object streams) is dropped there.
@@ -914,6 +975,13 @@ impl XrefDocument {
             self.state.restore()?;
         }
         got
+    }
+
+    /// The store this document reads, given back when the document is dropped
+    /// (specs/core/supply-loop.md item 2): the engine supplies the chunks a `NeedData` named and
+    /// reads the file again from it.
+    pub fn into_bytes(self) -> FileBytes {
+        self.bytes
     }
 
     /// Supplies chunk `index` of the file (ADR 0045 point 8; [`FileBytes::supply`], whose checks

@@ -105,9 +105,12 @@ impl From<EngineError> for Failure {
         let code = match e {
             EngineError::Unsupported(_) => EXIT_NOT_IMPLEMENTED,
             // `Cancelled` can't happen: the CLI opens with no signal (specs/core/cancel.md).
+            // Nor can `NeedData`: the CLI supplies the file whole (specs/core/supply-loop.md;
+            // #1260 answers it by ranges).
             EngineError::Malformed { .. }
             | EngineError::LimitExceeded(_)
-            | EngineError::Cancelled => EXIT_ERROR,
+            | EngineError::Cancelled
+            | EngineError::NeedData(_) => EXIT_ERROR,
         };
         Self {
             code,
