@@ -920,3 +920,40 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
         );
     }
 }
+
+/// #1120: the entries read notes a repeated `/W`, `/Index` and, without `/Index`, `/Size` in
+/// the document's budget; a repeat of a key it doesn't read there (`/Size` beside `/Index`,
+/// `/Prev`) notes nothing. In a file `/Size` is a trailer entry too, which the chain read notes
+/// first, so this calls the entries read alone.
+#[test]
+fn the_entries_read_notes_the_keys_it_reads_repeated() {
+    use crate::lexer::LexBudget;
+    use crate::xref_stream::read_entries;
+    let raw = [1u8, 0, 0, 0, 9, 0, 0];
+    let limits = Limits::default();
+    for (dict, repeated) in [
+        ("/W [1 4 2] /Size 1", false),
+        ("/W [1 4 2] /W [1 4 2] /Size 1", true),
+        ("/W [1 4 2] /Size 1 /Size 1", true),
+        ("/W [1 4 2] /Index [0 1] /Index [0 1]", true),
+        ("/W [1 4 2] /Index [0 1] /Size 1 /Size 1", false),
+        ("/W [1 4 2] /Size 1 /Prev 0 /Prev 0", false),
+    ] {
+        let src = format!("<< {dict} >>");
+        let budget = LexBudget::new(src.len(), &limits);
+        let parsed = crate::lexer::Parser::new(src.as_bytes(), 0, &limits, &budget).parse_object();
+        let Ok(Object::Dict(d)) = parsed else {
+            panic!("{dict}: {parsed:?}");
+        };
+        let (mut entries, mut total) = (Vec::new(), 0);
+        read_entries(&raw, &d, 0, &limits, &budget, &mut entries, &mut total)
+            .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        assert_eq!(entries.len(), 1, "{dict}");
+        let want = if repeated {
+            Tolerances::of(&[Tolerance::RepeatedKey])
+        } else {
+            NONE
+        };
+        assert_eq!(budget.noted(), want, "{dict}");
+    }
+}

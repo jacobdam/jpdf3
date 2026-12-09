@@ -16,7 +16,9 @@
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
 //!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as
 //!   the file with its last entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976)
-//!   changes on purpose, with the one-entry files jpdf reads each of them as today.
+//!   changes on purpose, with the one-entry files jpdf reads each of them as today. That reading
+//!   leaves out `RepeatedKey` (#1120), which says that a key repeats, not which entry was read;
+//!   `jpdf_reports_each_repeat_it_reads` pins it on every row.
 //!
 //! Each row compares a file with a repeat to the one-entry files of the same key, never to
 //! another key's or to what the engines read for one entry: how jpdf reads one entry (a lone
@@ -24,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use jpdf_syntax::{Limits, XrefDocument};
+use jpdf_syntax::{Limits, Recovery, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/repeated_keys.tsv");
 
@@ -241,22 +243,28 @@ fn fnv1a64(data: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// jpdf's reading: the page count, the tolerance kinds and the rebuild's cause, or the error.
-fn jpdf(data: &[u8]) -> String {
+/// jpdf's open: `XrefDocument::parse`, then the page walk; the page count and the report.
+fn open(data: &[u8]) -> Result<(usize, Recovery), jpdf_cos::CosError> {
     let limits = Limits::default();
-    let opened = XrefDocument::parse(data, &limits)
+    XrefDocument::parse(data, &limits)
         .map_err(jpdf_cos::CosError::from)
         .and_then(|doc| {
             let (pages, walked) = jpdf_cos::flat_page_tree(&doc, &limits)?;
             Ok((pages, doc.recovery().adding(walked)))
-        });
-    match opened {
+        })
+}
+
+/// jpdf's reading: the page count, the tolerance kinds but `RepeatedKey` and the rebuild's
+/// cause, or the error.
+fn jpdf(data: &[u8]) -> String {
+    match open(data) {
         // Since #1032 a file whose chain read is malformed (`update.Prev`'s `/N`) is rebuilt;
         // the cause is part of the reading, so the rebuilt view is told from the chain's.
         Ok((pages, recovery)) => {
             let kinds: Vec<String> = recovery
                 .tolerances()
                 .iter()
+                .filter(|k| *k != Tolerance::RepeatedKey)
                 .map(|k| format!("{k:?}"))
                 .collect();
             match recovery.rebuild() {
@@ -514,4 +522,33 @@ fn jpdf_readings_the_letters_dont_name_are_pinned() {
             assert!(JPDF_EXACT.contains(&format!("{row}=")), "{row}");
         }
     }
+}
+
+/// #1120: every file jpdf opens reports `RepeatedKey` exactly when its row's key has two or
+/// more entries (every key of the table is one jpdf reads), whatever their values, unless the
+/// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
+/// dropped with it, and the scan notes none). The rows jpdf refuses report nothing.
+#[test]
+fn jpdf_reports_each_repeat_it_reads() {
+    let (mut repeated, mut single, mut rebuilt, mut refused) = (0, 0, 0, 0);
+    for (k, _, _) in KEYS {
+        for s in SHAPES.split_whitespace() {
+            let Ok((_, recovery)) = open(&build(k, s)) else {
+                refused += 1;
+                continue;
+            };
+            let reported = recovery.tolerances().contains(Tolerance::RepeatedKey);
+            if recovery.rebuild().is_some() {
+                rebuilt += 1;
+                assert!(!reported, "{k}:{s}");
+            } else if s.len() > 1 {
+                repeated += 1;
+                assert!(reported, "{k}:{s}");
+            } else {
+                single += 1;
+                assert!(!reported, "{k}:{s}");
+            }
+        }
+    }
+    assert_eq!((repeated, single, rebuilt, refused), (103, 46, 4, 39));
 }

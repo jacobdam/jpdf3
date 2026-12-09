@@ -231,6 +231,16 @@ impl LexBudget {
         self.noted.set(self.noted.get().with(kind));
     }
 
+    /// [`Dict::get`] for a read that reports: notes [`Tolerance::RepeatedKey`] when `key` has
+    /// more than one entry in `dict`, so a resolve that fails takes it back.
+    pub(crate) fn get<'d>(&self, dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
+        let found = dict.lookup(key);
+        if found.repeated {
+            self.note(Tolerance::RepeatedKey);
+        }
+        found.value
+    }
+
     pub(crate) fn noted(&self) -> Tolerances {
         self.noted.get()
     }
@@ -316,6 +326,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
 
     fn check(&self) -> Result<(), SyntaxError> {
         self.budget.check()
+    }
+
+    /// The document's lexing budget, which also keeps the kinds its parses noted.
+    pub(crate) const fn budget(&self) -> &'b LexBudget {
+        self.budget
     }
 
     /// Fails if the per-document lexing budget is spent. `next_token` and `reference_tail`

@@ -86,17 +86,18 @@ pub fn flat_page_tree(
             .as_dict()
             .ok_or(CosError::Malformed("catalog is not a dictionary"))?;
         let pages_ref = catalog
-            .get(b"Pages")
+            .get_noting(b"Pages", &mut tolerances)
             .and_then(Object::as_ref)
             .ok_or(CosError::Malformed("catalog /Pages is not a reference"))?;
-        (pages_ref, Entry::of(catalog.get(b"Type"), is_catalog))
+        let catalog_type = catalog.get_noting(b"Type", &mut tolerances);
+        (pages_ref, Entry::of(catalog_type, is_catalog))
     };
     // §7.7.2: the catalog is not a page tree node. No reference engine counts a catalog that
     // is its own page tree root (qpdf and pdfinfo: 0 pages, mutool: an error; #555).
     if pages_ref == root {
         return Err(CosError::Malformed("catalog is its own page tree root"));
     }
-    let (kids, root_type, count) = root_kids(doc, pages_ref, limits)?;
+    let (kids, root_type, count) = root_kids(doc, pages_ref, limits, &mut tolerances)?;
     // `kids` and `seen` stay alive while every kid is resolved. The memory budget counts them
     // as `jpdf_syntax::PAGE_WALK_BYTES` per page, assuming this exact-capacity set (no resize
     // peak); change both together (specs/core/memory-budget.md). Both are charged to the
@@ -119,8 +120,8 @@ pub fn flat_page_tree(
                 .as_dict()
                 .ok_or(CosError::Malformed("page tree kid is not a dictionary"))?;
             (
-                Entry::of(dict.get(b"Type"), NodeType::of),
-                Entry::of(dict.get(b"Kids"), is_present),
+                Entry::of(dict.get_noting(b"Type", &mut tolerances), NodeType::of),
+                Entry::of(dict.get_noting(b"Kids", &mut tolerances), is_present),
             )
         };
         // §7.7.3.2–§7.7.3.3 require /Type; real writers omit it. Read leniently
@@ -166,11 +167,13 @@ pub fn flat_page_tree(
 /// `/Pages`) and its `/Count` to read once the kids are walked.
 type RootKids = (Vec<ObjRef>, Entry<bool>, Entry<Option<i64>>);
 
-/// The page tree root's `/Kids` as compact references. ISO 32000-2 §7.7.3.2, Table 30.
+/// The page tree root's `/Kids` as compact references. ISO 32000-2 §7.7.3.2, Table 30. A
+/// repeated `/Type`, `/Count` or `/Kids` key is noted in `tolerances`.
 fn root_kids(
     doc: &XrefDocument<'_>,
     pages_ref: ObjRef,
     limits: &Limits,
+    tolerances: &mut Tolerances,
 ) -> Result<RootKids, CosError> {
     // The root's /Type doesn't decide anything: qpdf, mutool and pdfinfo all count the kids of
     // a root typed /Page, /Catalog or /Foo, or untyped, so it is read as /Pages since it has
@@ -180,9 +183,9 @@ fn root_kids(
         let dict = node
             .as_dict()
             .ok_or(CosError::Malformed("page tree root is not a dictionary"))?;
-        let root_type = Entry::of(dict.get(b"Type"), is_pages);
-        let count = Entry::of(dict.get(b"Count"), count_of);
-        let kids = dict.get(b"Kids");
+        let root_type = Entry::of(dict.get_noting(b"Type", tolerances), is_pages);
+        let count = Entry::of(dict.get_noting(b"Count", tolerances), count_of);
+        let kids = dict.get_noting(b"Kids", tolerances);
         match kids.and_then(Object::as_ref) {
             Some(r) => (r, root_type, count),
             None => return Ok((kid_refs(kids, limits)?, root_type, count)),

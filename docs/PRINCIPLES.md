@@ -351,7 +351,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   repeated keys or refuses, compares or picks among a repeated key's values: for any key it
   reads, in a dictionary within its entry bound, its outcome with the key repeated equals
   its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
-  entry holding the value for `Some`). The rule's reading is measured by its own P14 table,
+  entry holding the value for `Some`), except the recovery report's `RepeatedKey`, which
+  jpdf-syntax's lookup (`Dict::lookup`) sets for a repeat (#1120, specs/core/recovery.md). The rule's reading is measured by its own P14 table,
   with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
   twice" value.
 - **Decided in:** ADR 0033.

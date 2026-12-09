@@ -57,6 +57,9 @@ pub enum Tolerance {
     /// A `#` in a name not followed by two hexadecimal digits, kept as `#`, or a `#00`, read as
     /// a 0 byte (§7.3.5).
     NameEscape,
+    /// A key with more than one entry in a dictionary, read by a caller that reports
+    /// (§7.3.7: keys are unique; P22, ADR 0033; #1120). Set whatever the entries' values.
+    RepeatedKey,
     // jpdf-cos
     /// The catalog's `/Type` is not the name `Catalog` (§7.7.2).
     CatalogType,
@@ -74,7 +77,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -85,6 +88,7 @@ impl Tolerance {
         Self::EncryptAbsentOverOlder,
         Self::XRefStmIgnored,
         Self::NameEscape,
+        Self::RepeatedKey,
         Self::CatalogType,
         Self::PageTreeRootType,
         Self::UntypedPage,
@@ -97,6 +101,7 @@ impl Tolerance {
             Self::StartxrefLayout => 0,
             Self::XrefEntryLayout => 1,
             Self::OffsetBeforeToken => 2,
+            Self::RepeatedKey => 3,
             Self::TrailerEntryFallback => 4,
             Self::SizeMissing => 5,
             Self::SizeTooSmall => 6,

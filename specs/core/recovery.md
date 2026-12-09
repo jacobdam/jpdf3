@@ -8,7 +8,7 @@ Journeys: none (no UI yet; ADR 0021 Requirements on future callers 5 leaves how 
 repaired document to the first save flow)
 Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
 (#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
-#999 removed `OffsetPastEnd` (ADR 0021 point 7)
+#999 removed `OffsetPastEnd` (ADR 0021 point 7); `RepeatedKey` is #1120 (part 4 of #739)
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
@@ -30,7 +30,8 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference, and
    then the kinds the chain read and the scan's lexer noted are dropped with the chain's view,
    specs/core/rebuild.md item 6) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (16 kinds, `Tolerance::ALL`), so the report is bounded and
+   the exhaustive enum `Tolerance` (16 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
+   #999, is `RepeatedKey`'s), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`). A resolve
@@ -49,7 +50,10 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 3. **A kind is set exactly when its tolerance changed what was read**: for the reading of the
    view, an entry overridden by a newer section's entry for the same number is not read
    (`past-end-replaced`), and a deviation that changes nothing (a `/Size` above the highest
-   number, `/XRefStm null`) sets nothing. The three stream rows (#796) have no kind yet, so
+   number, `/XRefStm null`) sets nothing. The exception is `RepeatedKey`: it is set for a
+   repeated key a reporting read reads, whatever the entries' values, two equal ones included,
+   since telling whether a repeat changed the reading would compare its values, which ADR 0033
+   rules out (P22). The three stream rows (#796) have no kind yet, so
    they set nothing until #980 adds theirs.
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
@@ -99,6 +103,7 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | none yet, #980 (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with bytes glued after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23 | `endstream` followed by white space |
 | none yet, #980 (syntax) | A `/Length` missing, not an integer, unusable, negative, past the end of the file, or not followed by `endstream`: the data runs to the first `endstream`, minus one end-of-line marker before it (specs/core/streams.md item 7; ADR 0021 point 7). | its rows in specs/core/streams.md's table → both engines recover | a usable `/Length` followed by `endstream` |
 | `NameEscape` (syntax) | §7.3.5: `#` introduces two hexadecimal digits, and a name holds no 0 byte. A `#` not followed by two hexadecimal digits is kept as `#`; `#00` is read as a 0 byte. Set by the lexer, in any object or trailer read. | `name-stray-hash` (`/X#`), `name-one-hex-digit` (`/X#4`), `name-hash-non-hex` (`/X#zz`), `name-hash-00`, `name-in-trailer` → 2 (qpdf warns), 2, 2 (pdfinfo prints syntax errors for `/X#4`) | `name-escape` (`/X#23`), `name-hash-01` |
+| `RepeatedKey` (syntax) | §7.3.7: a dictionary's keys are unique. A key with two or more entries, whatever their values, in a dictionary a reporting read reads it from; it is read by P22's rule (`Dict::lookup` answers what `Dict::get` answers, today the first entry, which #976 changes, and whether the key repeats, comparing stored keys with the looked-up name only). Noted by: the chain read's trailer reads (`/Root` and `/Size` in each trailer read while that entry is still missing, `/Prev`, `/XRefStm` in a table's trailer, an older trailer's `/Encrypt` once the newest has decided, the `/ID` beside the selected `/Encrypt` in `XrefDocument::open`); a cross-reference stream's `/Type`, `/Length`, `/Filter`, `/W`, `/Index` and, without `/Index`, `/Size`; in a resolve (taken back when it fails), a stream's `/Length` and an object stream's `/Type`, `/Filter`, `/N`, `/First` and `/Length`; the walk's catalog `/Pages` and `/Type`, root `/Type`, `/Kids` and `/Count`, and each kid's `/Type` and `/Kids`. Not noted: the rebuild scan's reads (its view replaces the chain's, specs/core/rebuild.md item 6), the newest trailer's `/Encrypt` repeat (refused), and jpdf-crypt's `Scheme::tolerances` and jpdf-filters' chain, which note it once they report on the open path (#581). | `repeat-trailer-size`, `duplicate-root-usable-first`, `repeat-update-root`, `repeat-update-prev`, `repeat-older-root-read` (with `TrailerEntryFallback`), `repeat-older-encrypt` (with `EncryptAbsentOverOlder`), `repeat-xrefstm`, `repeat-xref-type`, `-size`, `-w`, `-index`, `-filter`, `-length`, `repeat-objstm-type`, `-n`, `-first`, `-filter`, `-length`, `repeat-catalog-pages`, `-type`, `repeat-root-type`, `-kids`, `-count`, `repeat-kid-type`, `-kids` → every engine opens a repeat as its last entry alone (`crates/jpdf-cos/tests/engines/repeated_keys.tsv`, specs/core/repeated-keys.md item 3; its rows are the "key twice" evidence for every kind, ADR 0033 Decision point 2) | `repeat-older-root-size-unread` (an older trailer's repeats, not read), `repeat-unread-keys` (`/Lang`, `/X`, `/Parent`, `/Info`), `repeat-xref-unread`, `repeat-xref-index-once`, `repeat-objstm-unread`, `stream-intact`, `hybrid-intact` |
 | `CatalogType` (cos) | The catalog's `/Type` is not the name `Catalog` (§7.7.2); it decides nothing. | `catalog-untyped`, `catalog-typed-foo` → 2 (qpdf warns), 2, 2 | `catalog-type-indirect` (`/Type 5 0 R`, object 5 `/Catalog`) |
 | `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |
 | `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
@@ -115,9 +120,13 @@ The rows where fewer than two engines read the fixture as jpdf does (`update-no-
 older decisions (#78, PR #734) kept as they are; #932 asks whether to keep them.
 
 A repeated key is read by P22's rule (`Dict::get`'s first entry, and `fill_from`'s first usable
-entry for `/Root` and `/Size`), not by a tolerance here: the engines keep the last entry, so
-`duplicate-root-usable-first` (`/Root 1 0 R /Root 7`) opens in jpdf and in none of them. #739
-decides that reading.
+entry for `/Root` and `/Size`); `RepeatedKey` reports that a key read repeats, not which entry
+was read. The engines keep the last entry, so `duplicate-root-usable-first` (`/Root 1 0 R
+/Root 7`) opens in jpdf and in none of them. #739 decides that reading (#976).
+`crates/jpdf-cos/tests/repeated_keys.rs` checks the kind on each of the table's 192 files
+(`jpdf_reports_each_repeat_it_reads`: set on each of the 103 repeat files jpdf opens from the
+chain's view, never on a one-entry file or a rebuilt one) and leaves it out of the reading it
+compares between a repeat and its one-entry files.
 
 ## Persistence
 Nothing is written. The report lives with the opened `Document`. ADR 0021 Requirements on

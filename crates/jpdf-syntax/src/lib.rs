@@ -42,6 +42,6 @@ pub use budget::{
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use jpdf_traits::Limits;
-pub use object::{Dict, ObjRef, Object, Stream};
+pub use object::{Dict, Lookup, ObjRef, Object, Stream};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
 pub use xref::{Opened, XrefDocument};
