@@ -24,10 +24,11 @@ LONG = 'PUSH_LONG = ("delete", "force", "force-with-lease", "force-if-includes",
 for e in ("delete", "force", "force-with-lease", "force-if-includes", "mirror", "prune"):
     M.append(("no long " + e, LONG, LONG.replace('"%s", ' % e, "").replace(', "%s"' % e, "")))
 M += [
-    ("collapse whitespace", '    joined = view.replace("\\\\\\n", "")',
-     '    view = " ".join(view.split())\n    joined = view.replace("\\\\\\n", "")'),
-    ("trigger on raw text", 'clean = "".join(ch for ch in joined if ch in PUSH_KEEP).lower()', 'clean = view.lower()'),
-    ("keep continuations", 'joined = view.replace("\\\\\\n", "")', 'joined = view'),
+    ("collapse whitespace", '    if not push_fires(view):',
+     '    view = " ".join(view.split())\n    if not push_fires(view):'),
+    ("trigger on raw text", 'clean = "".join(ch for ch in text.replace("\\\\\\n", "") if ch in PUSH_KEEP).lower()',
+     'clean = text.lower()'),
+    ("keep continuations", 'for ch in text.replace("\\\\\\n", "") if', 'for ch in text if'),
     ("no trigger lowercase", 'if ch in PUSH_KEEP).lower()', 'if ch in PUSH_KEEP)'),
     ("no word lowercase", 'for w in view.lower().split(" "):', 'for w in view.split(" "):'),
     ("start at git word", 'for w in view.lower().split(" "):',
@@ -60,11 +61,15 @@ M += [
     ("no check_push call", '        check_push(push_view(cmd, post_text))', '        pass'),
     # PR #1225 round 1 (R1.2 to R1.5)
     ("no text bound", ' or len(texts) > PUSH_MAX_TEXTS:', ':'),
-    ("clause 2 over joined", '    for ch in view:', '    for ch in joined:'),
+    ("clause 2 over joined", '    for ch in view:', '    for ch in view.replace("\\\\\\n", ""):'),
     ("alias at start only", 'if "alias." in w:', 'if w.startswith("alias."):'),
     ("zeros at start only", 'if PUSH_ZEROS in w:', 'if w.startswith(PUSH_ZEROS):'),
-    ("cap before trigger", '    if not any(t in clean for t in PUSH_TRIGGERS):\n        return\n    if len(view) > PUSH_CAP:',
-     '    if len(view) > PUSH_CAP:\n        raise Block("cap")\n    if not any(t in clean for t in PUSH_TRIGGERS):\n        return\n    if len(view) > PUSH_CAP:'),
+    # PR #1225 round 2 (R1.2 not closed): the raw cap before check_gh_posts
+    ("no raw cap", '        if len(cmd) > PUSH_RAW_CAP and push_fires(cmd):', '        if False:'),
+    ("raw cap >=", 'if len(cmd) > PUSH_RAW_CAP and', 'if len(cmd) >= PUSH_RAW_CAP and'),
+    ("raw cap +1", 'if len(cmd) > PUSH_RAW_CAP and', 'if len(cmd) > PUSH_RAW_CAP + 1 and'),
+    ("cap before trigger", '    if not push_fires(view):\n        return\n    if len(view) > PUSH_CAP:',
+     '    if len(view) > PUSH_CAP:\n        raise Block("cap")\n    if not push_fires(view):\n        return\n    if len(view) > PUSH_CAP:'),
 ]
 
 survived = []
