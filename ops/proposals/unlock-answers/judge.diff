@@ -1,0 +1,224 @@
+diff -ru old/.github/workflows/ci.yml new/.github/workflows/ci.yml
+--- old/.github/workflows/ci.yml
++++ new/.github/workflows/ci.yml
+@@ -134,6 +134,8 @@
+           retention-days: 7
+       # #252: the same draw (references, plan, probe inputs) for the verdict job, which
+       # downloads it by this step's id. Smoke corpus data only; the exam is never uploaded.
++      # #1133: the untrusted job can read this upload while it runs, so it holds no answer a
++      # run draws (the unlock page counts stay unwritten; verdict.py reads them with qpdf).
+       - name: Hand references and probe plan to the verdict job
+         id: refs
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+@@ -229,10 +231,6 @@
+           path: corpus/smoke
+           key: corpus-smoke-${{ hashFiles('judge/ops/judge/corpus/smoke.tsv') }}
+       - *fetch-smoke
+-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+-        with:
+-          artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
+-          path: probes
+       - name: fmt
+         working-directory: pr
+         run: cargo fmt --all --check
+@@ -249,6 +247,13 @@
+           if cargo metadata --no-deps --format-version 1 | grep -q '"name":"jpdf-cli"'; then
+             cargo build --release --locked -p jpdf-cli
+           fi
++      # #1133: the probe inputs land on disk only after the PR's build scripts and tests have
++      # run (a process they leave behind still could read them; this raises the bar only).
++      - name: Probe plan (the reference job's upload, by id)
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          artifact-ids: ${{ needs.reference.outputs.probe_plan_id }}
++          path: probes
+       - name: Run jpdf-cli on smoke corpus + probes
+         run: |
+           python3 judge/ops/judge/run_untrusted.py --bin pr/target/release/jpdf-cli \
+Only in new/ops/judge/__pycache__: policy.cpython-312.pyc
+Binary files old/ops/judge/__pycache__/reference.cpython-312.pyc and new/ops/judge/__pycache__/reference.cpython-312.pyc differ
+Binary files old/ops/judge/__pycache__/run_untrusted.cpython-312.pyc and new/ops/judge/__pycache__/run_untrusted.cpython-312.pyc differ
+Only in new/ops/judge/__pycache__: selftest.cpython-312.pyc
+Binary files old/ops/judge/__pycache__/verdict.cpython-312.pyc and new/ops/judge/__pycache__/verdict.cpython-312.pyc differ
+Binary files old/ops/judge/lib/__pycache__/common.cpython-312.pyc and new/ops/judge/lib/__pycache__/common.cpython-312.pyc differ
+diff -ru old/ops/judge/reference.py new/ops/judge/reference.py
+--- old/ops/judge/reference.py
++++ new/ops/judge/reference.py
+@@ -3,14 +3,15 @@
+ 
+ usage: reference.py MANIFEST CORPUS_DIR OUT_DIR [--probes PROBE_DIR] [--limit N]
+ 
+-OUT_DIR/reference.json, OUT_DIR/png/*, OUT_DIR/txt/*        (stay in the judge job)
++OUT_DIR/reference.json, OUT_DIR/png/*, OUT_DIR/txt/*        (for the verdict job; ci.yml uploads
++                                                              them before the untrusted job runs,
++                                                              so they hold nothing a run draws)
+ PROBE_DIR/probe-plan.json + PROBE_DIR/inputs/*                (handed to the untrusted job;
+                                                               contains no reference renders)
+ """
+ from __future__ import annotations
+ 
+ import argparse
+-import hashlib
+ import json
+ import os
+ import random
+@@ -199,14 +200,15 @@
+     """The "unlock" probes: decryption scored through `info --password`, without a renderer.
+ 
+     Each input is a fixture made here with a page count drawn on this run, encrypted by qpdf
+-    with --object-streams=generate, so the page tree sits in an encrypted object stream; the
+-    counts go to OUT_DIR/unlock.json with each input's sha256 (verdict.py stops on a mismatch:
+-    inputs and counts from two draws), and it stays in the judge job. Every revision R2 to R6
+-    gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf; one
+-    that fails stops the reference job as an infra failure, so no revision goes unscored.
++    with --object-streams=generate, so the page tree sits in an encrypted object stream. The
++    count is written nowhere (#1133): this job's OUT_DIR is uploaded before the untrusted job
++    runs, so verdict.py reads it back from the input itself with qpdf and the plan's password,
++    and unlock_problem below checks here that qpdf reads exactly the drawn count. Every revision
++    R2 to R6 gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf;
++    one that fails stops the reference job as an infra failure, so no revision goes unscored.
+     """
+     rng = random.SystemRandom()
+-    plan, want = [], {}
++    plan = []
+     refout.mkdir(parents=True, exist_ok=True)
+     for i in range(PROBE_COUNTS["unlock"]):
+         name, args = UNLOCK_REVS[i % len(UNLOCK_REVS)]
+@@ -221,11 +223,9 @@
+         why = unlock_problem(dst, name, n) if r.returncode in (0, 3) else f"qpdf exit {r.returncode}"
+         if why:
+             C.infra_fail(f"unlock input {dst.name}: {why}")
+-        want[dst.name] = {"pages": n, "sha256": hashlib.sha256(dst.read_bytes()).hexdigest()}
+         for who, pw, expect in (("user", USER_PW, "open"), ("owner", OWNER_PW, "open"), ("wrong", WRONG_PW, "refuse")):
+             plan.append({"id": f"unlock-{name}-{who}-{i}", "kind": "unlock", "input": f"probe:{dst.name}",
+                          "password": pw, "expect": expect})
+-    C.dump(refout / "unlock.json", want)
+     return plan
+ 
+ 
+diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
+--- old/ops/judge/selftest.py
++++ new/ops/judge/selftest.py
+@@ -394,6 +394,43 @@
+     expect(run(base, commit("ops/judge/z.py", other)) != [], "protected change signed by another key fails")
+ 
+ 
++def unlock_unit(work: Path, ref: Path, probes: Path) -> None:
++    """#1133: no unlock answers in the reference job's OUT_DIR (ci.yml uploads it before the
++    untrusted job runs); verdict.py reads each count from the input with qpdf. Needs qpdf, so it
++    runs with --e2e. The fixture's count is known here, not read back by the code under test."""
++    import reference as R
++    expect(not any("unlock" in f.name for f in ref.rglob("*")), "reference.py leaves no unlock file in OUT_DIR")
++    plan = C.load(probes / "probe-plan.json", {"probes": []})["probes"]
++    expect(sum(p["kind"] == "unlock" for p in plan) == 3 * R.PROBE_COUNTS["unlock"], "the plan holds every unlock probe")
++    pdir = work / "unlock-unit"
++    (pdir / "inputs").mkdir(parents=True)
++    src, dst = pdir / "src.pdf", pdir / "inputs" / "u.pdf"
++    R.unlock_fixture(src, 7, 3)
++    r = C.run_tool(["qpdf", "--object-streams=generate", "--encrypt", f"--user-password={R.USER_PW}",
++                    f"--owner-password={R.OWNER_PW}", "--bits=256", "--", str(src), str(dst)], 120)
++    expect(r.returncode in (0, 3) and R.unlock_problem(dst, "r6", 7) == "", "unlock unit: fixture of 7 pages made")
++
++    def grade(pw: str, expect_: str, res: dict, name: str = "u.pdf") -> tuple[bool, str] | str:
++        pr = {"id": "unlock-unit", "kind": "unlock", "input": f"probe:{name}", "password": pw, "expect": expect_}
++        try:
++            return V.check_unlock(pr, res, pdir)
++        except SystemExit as e:
++            return f"exit {e.code}"
++
++    out = lambda pages: {"status": "ok", "stdout": json.dumps({"pages": pages})}  # noqa: E731
++    for pw in (R.USER_PW, R.OWNER_PW):
++        expect(grade(pw, "open", out(7)) == (True, ""), f"unlock unit: 7 pages with {pw} passes")
++        expect(grade(pw, "open", out(8))[0] is False and grade(pw, "open", out(True))[0] is False,
++               f"unlock unit: 8 pages or true with {pw} fails")
++        expect(grade(pw, "open", {"status": "error"}) == (False, "error"), f"unlock unit: exit 2 with {pw} fails")
++    expect(grade(R.WRONG_PW, "refuse", {"status": "error"}) == (True, ""), "unlock unit: wrong password refused passes")
++    expect(grade(R.WRONG_PW, "refuse", out(7))[0] is False, "unlock unit: wrong password accepted fails")
++    expect(grade(R.USER_PW, "open", out(7), "gone.pdf") == "exit 75", "unlock unit: a missing input is an infra failure")
++    expect(grade(R.WRONG_PW, "refuse", {"status": "error"}, "gone.pdf") == "exit 75",
++           "unlock unit: a missing input is an infra failure for a refuse probe too")
++    expect(grade(R.WRONG_PW, "open", out(7)) == "exit 75", "unlock unit: a count qpdf can't read is an infra failure")
++
++
+ def e2e(corpus: Path, manifest: Path, work: Path) -> None:
+     print("e2e:")
+     sample = work / "sample.tsv"
+@@ -402,6 +439,7 @@
+     ref, probes = work / "ref", work / "probes"
+     subprocess.run([sys.executable, str(HERE / "reference.py"), str(sample), str(corpus), str(ref), "--probes", str(probes)],
+                    check=True, stderr=subprocess.DEVNULL)
++    unlock_unit(work, ref, probes)
+ 
+     def run_mode(mode: str) -> dict:
+         wrapper = work / f"fake-{mode}"
+diff -ru old/ops/judge/verdict.py new/ops/judge/verdict.py
+--- old/ops/judge/verdict.py
++++ new/ops/judge/verdict.py
+@@ -14,7 +14,6 @@
+ from __future__ import annotations
+ 
+ import argparse
+-import hashlib
+ import json
+ import math
+ import re
+@@ -97,38 +96,47 @@
+     return C.words(C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", *rng, str(pdf), "-"], 120).stdout.decode("utf-8", "replace"))
+ 
+ 
+-def check_unlock(pr: dict, r: dict, refdir: Path, probes: Path) -> tuple[bool, str]:
++def check_unlock(pr: dict, r: dict, probes: Path) -> tuple[bool, str]:
+     """`info FILE --password PW` on a fixture whose page tree is in an encrypted object stream.
+ 
+-    The user and owner passwords must print the page count reference.py drew for that input
+-    (OUT_DIR/unlock.json, never handed to the untrusted job); a wrong password must be a clean
+-    typed error (exit 2), not "unsupported" (3) and not a success. An input whose sha256 isn't
+-    the one recorded with its count comes from another draw (a reference cache saved by a
+-    concurrent run): that is the judge's fault, not the CLI's, so it stops as an infra failure.
++    The user and owner passwords must print the input's page count; a wrong password must be a
++    clean typed error (exit 2), not "unsupported" (3) and not a success. The count is read here
++    from the input with qpdf and the plan's password (#1133): reference.py draws it and writes
++    it nowhere, since everything that job uploads can be read by the untrusted job, and it
++    checked there that qpdf reads exactly the drawn count. Input and plan come from the reference
++    job's own upload (by id, #252), so a missing input or a qpdf failure is the judge's fault,
++    not the CLI's: it stops as an infra failure.
+     """
+     name = pr["input"].split(":", 1)[1]
+-    rec = C.load(refdir / "unlock.json", {}).get(name)
+     f = probes / "inputs" / name
+-    if isinstance(rec, dict) and f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() != rec.get("sha256"):
+-        C.infra_fail(f"unlock input {name} is not the one its count was drawn for (reference cache from another run)")
++    if not f.is_file():
++        C.infra_fail(f"unlock input {name} is missing")
++    want = None
++    if pr["expect"] != "refuse":
++        q = C.run_tool(["qpdf", f"--password={pr['password']}", "--show-npages", str(f)], 60)
++        try:
++            want = int(q.stdout.decode("ascii").strip()) if q.returncode == 0 else None
++        except (UnicodeDecodeError, ValueError):
++            want = None
++        if want is None:
++            C.infra_fail(f"unlock input {name}: qpdf can't read its page count (exit {q.returncode})")
+     st = r.get("status", "missing")
+     if pr["expect"] == "refuse":
+         return st == "error", "" if st == "error" else f"wrong password gave {st}, expected exit 2"
+     if st != "ok":
+         return False, st
+-    want = rec.get("pages") if isinstance(rec, dict) else None
+     try:
+         got = json.loads(r.get("stdout", ""))["pages"]
+     except (ValueError, KeyError, TypeError):
+         return False, "bad output"
+-    if type(got) is not int or type(want) is not int or got != want:
++    if type(got) is not int or got != want:
+         return False, f"pages {got!r}, expected {want!r}"
+     return True, ""
+ 
+ 
+ def check_probe(pr: dict, r: dict, ctx: dict) -> tuple[bool, str]:
+     if pr["kind"] == "unlock":
+-        return check_unlock(pr, r, ctx["refdir"], ctx["probes"])
++        return check_unlock(pr, r, ctx["probes"])
+     if r.get("status") != "ok":
+         return False, r.get("status", "missing")
+     k = pr["kind"]
