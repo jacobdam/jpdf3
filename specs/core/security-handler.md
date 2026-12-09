@@ -234,10 +234,10 @@ reviewers check.
        opens, mutool refuses), so they stay exactly 32 bytes.
      - `/Perms`, 0 to 33 bytes and missing: both engines open every length (qpdf warns that
        it doesn't match below 16, and not from 16 up, where the leading 16 bytes are the
-       base's), and split on a missing one (qpdf refuses, mutool opens), which stays `Malformed`. jpdf checks the
-       leading 16 bytes of a `/Perms` of 16 to 33 and doesn't check a shorter one
-       (`PermsLength`; `perms_check()` is `NotChecked`); longer than 33 is not in the table
-       and is `Malformed`.
+       base's), and split on a missing one (qpdf refuses, mutool opens), which stays
+       `Malformed`. jpdf checks the leading 16 bytes of a `/Perms` of 16 to 33 and doesn't
+       check a shorter one (`PermsLength`; `perms_check()` is `NotChecked`); longer than 33
+       is not in the table and is `Malformed`.
      - An `/AESV3` crypt filter's `/Length`, with a content stream the engines decrypt and
        compare with its plain text: 32 and 256 are the values ISO 32000-2 Table 25 gives
        (2020 edition): "The standard security handler expresses the Length entry in bytes
@@ -415,7 +415,8 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   (item 7), `/U` of 48 and 64 bytes passes and 47 and 32 fail; `/O` of 32, 48 and 64 passes
   and 31, 33 and 47 fail; at `MAX_AES_FIELD_BYTES` (32 MiB, the parser's default string
   limit) the parser stops the file first (`r56_table`'s tails); a longer one never reaches
-  the handler with the default limits and is `Malformed` with raised ones. `/OE` and `/UE`:
+  the handler through `Document::open`, which clamps every limit to its default (P1), and is
+  `Malformed` for a caller below it with raised limits. `/OE` and `/UE`:
   32 pass, 31 and 33 fail; `/Perms`: 0, 15, 16, 17 and 33 bytes pass, 34 fails. `/Length`: 40
   and 128 pass, 32, 41, 127 and 136 fail; an `/AESV3` filter's: -1, 0, 40, 48, 1016 and 1024
   pass, -2, 41, 47, 255, 257, 1023, 1025 and 1032 fail, and the extremes and their neighbors
@@ -663,6 +664,6 @@ committed `crates/jpdf-crypt/tests/engines/r56_tolerances.tsv`, which
 `crates/jpdf-crypt/src/tests/r56_table.rs` reads: `table_has_the_scripts_rows` (the rows, in
 the script's order, each cell in its vocabulary), `rows_read_as_the_engines_agree` (every row
 but the long tails: 686 rows both engines open, opened by jpdf with qpdf's password kind,
-qpdf's key and the row's kinds; the others not unlocked) and four `*_tails_read_as_the_engines_agree`
-tests, one per base and key (8 MiB opens; the string limit and one byte under it stop in the
-parser).
+qpdf's key and the row's kinds; the others not unlocked) and four
+`*_tails_read_as_the_engines_agree` tests, one per base and key (8 MiB opens; the string
+limit and one byte under it stop in the parser).
