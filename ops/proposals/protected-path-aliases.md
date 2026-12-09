@@ -89,7 +89,7 @@ the `PROTECTED` tuple untouched for other guard proposals.
 | any letter case of any `PROTECTED` entry, file or directory prefix | yes | one self-test case per entry, the allocator file in two spellings |
 | `ſ` for `s`, `K` (U+212A) for `k`, the ligature `ﬆ` (U+FB06) for `st` | yes | casefold maps each; APFS opens them as the ASCII name |
 | `~/.Claude/...` in any case, in a write tool or a Bash operand | yes | home folded too |
-| a folded alias of a memory note path: `~/.CLAUDE/projects/x/memory/`, `~/.claude/Projects/x/Memory/`, `~/.claude/projectſ/x/memory/` | yes | the memory exception is main's, by exact spelling (the path as written, or with the firmlink prefix, in any case, cut and the rest as written), so no alias of it is a new directory under `~/.claude` where names are case-sensitive (PR #1255 R1.1); a note at `~/.claude/projects/<p>/memory/`, as written or through the firmlink, stays allowed |
+| a folded alias of a memory note path: `~/.CLAUDE/projects/x/memory/`, `~/.claude/Projects/x/Memory/`, `~/.claude/projectſ/x/memory/` | yes | the memory exception is main's, by exact spelling (the path as written, or with the firmlink prefix, in any case or with `ſ`, cut and the rest as written; a prefix spelled with `ﬆ`, which folds to another length, is not cut, so such a note blocks), so no alias of it is a new directory under `~/.claude` where names are case-sensitive (PR #1255 R1.1); a note at `~/.claude/projects/<p>/memory/`, as written or through the firmlink, stays allowed |
 | `~/.claude` through the `/System/Volumes/Data` firmlink (any case or fold, `/Syﬆem/...` included), in a write tool or a Bash operand | yes | `is_home_claude` cuts the folded firmlink prefix from the folded path (PR #1099 R1.3, R2.1); nothing else guards `~/.claude`, since it is outside the repo |
 | `~/.claude` through a symlink, in a `Write` or `Edit` path | yes | the write tool's one path is also checked as its folded realpath |
 | a repo path through the firmlink | yes | `repo_rel` finds `.git` along that spelling, as before |
@@ -189,15 +189,18 @@ a realpath for every path, Bash operands included (1); `check_write_path` withou
 `resolve=True` (1); no firmlink strip (4); the firmlink prefix unfolded (4); the memory
 exception dropped (2); the memory exception tested on the folded path (3, PR #1255 R1.1's
 loosening); the memory exception without its exact firmlink cut (1); the firmlink cut taken
-from a path that has no firmlink prefix (1). Four survive. Two are equivalent: the folded
+from a path that has no firmlink prefix (1). Five survive. Two are equivalent: the folded
 prefix cut by `len(FIRMLINK)` instead of the folded prefix's length (both ASCII, so equal; the
 cut is taken from the folded string, PR #1099 R2.1), and the `/` after the folded prefix
 (without it a cut `/System/Volumes/DataX...` is a relative path, never inside `~/.claude`). Two
-differ only when `~/.claude` holds a symlink, which the self-test can't make since it writes
-nothing there: the memory exception returning allowed at once instead of trying the next
+differ only when `~/.claude` holds a symlink, which the self-test doesn't make (it writes
+nothing there): the memory exception returning allowed at once instead of trying the next
 spelling, and the memory exception reading the path as written for the realpath too (PR #1255
 R2.1). Either allows a `Write` of `~/.claude/projects/x/memory/settings.json` when that
-`memory` directory is a symlink to `~/.claude`, as main does; the proposed guard blocks it.
+`memory` directory is a symlink to `~/.claude`, as main does; the proposed guard blocks it. One
+only blocks more: the memory exception's firmlink cut matched case-sensitively, which blocks a
+note at `/system/volumes/data<HOME>/.claude/projects/x/memory/` that main and the proposed guard
+allow (PR #1255 R3.1).
 
 ## Risk if not applied
 
