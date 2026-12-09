@@ -160,8 +160,18 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         (owner, user, owner_short)
     } else {
         (
-            widen(field::<32>(encrypt, b"O", "/O missing", "/O not 32 bytes")?),
-            widen(field::<32>(encrypt, b"U", "/U missing", "/U not 32 bytes")?),
+            leading(&field::<32>(
+                encrypt,
+                b"O",
+                "/O missing",
+                "/O not 32 bytes",
+            )?),
+            leading(&field::<32>(
+                encrypt,
+                b"U",
+                "/U missing",
+                "/U not 32 bytes",
+            )?),
             false,
         )
     };
@@ -326,7 +336,8 @@ fn aes_string<'a>(
     }
 }
 
-/// The leading `N` bytes of `s`, zero-filled if it is shorter (callers check its length).
+/// The leading `N` bytes of `s`, zero-filled if it is shorter (a 32-byte `/O` or `/U` of
+/// revisions 2 to 4 in the 48-byte field; other callers check the length first).
 fn leading<const N: usize>(s: &[u8]) -> [u8; N] {
     let mut out = [0u8; N];
     for (o, b) in out.iter_mut().zip(s) {
@@ -345,15 +356,6 @@ fn aesv3_length_agreed(n: i64) -> bool {
         41..=1024 => n % 8 == 0,
         _ => AESV3_LENGTH_EXTREMES.contains(&n),
     }
-}
-
-/// A 32-byte `/O` or `/U` in the 48-byte field, its last 16 bytes zero.
-fn widen(v: [u8; 32]) -> [u8; 48] {
-    let mut out = [0u8; 48];
-    for (o, b) in out.iter_mut().zip(v) {
-        *o = b;
-    }
-    out
 }
 
 /// `/StmF`, `/StrF` or `/EFF` of a `/V` 4 or 5 dictionary: `/Identity` (the default), or the

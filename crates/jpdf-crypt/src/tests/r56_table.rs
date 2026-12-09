@@ -113,7 +113,7 @@ fn value(base: &[u8], variant: &str) -> Vec<u8> {
 /// The script's `lit`. Runs of bytes it writes as themselves are copied whole (the long
 /// tails, in an unoptimized test build).
 fn lit(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(b.len() + 2);
+    let mut out = Vec::with_capacity(b.len().saturating_add(2));
     out.push(b'(');
     for run in b.split_inclusive(|c| b"\\()\r\n".contains(c)) {
         let (last, head) = run.split_last().map_or((None, run), |(l, h)| (Some(*l), h));
@@ -188,7 +188,11 @@ fn build(b: &Base, key: &str, variant: &str) -> Vec<u8> {
     ) else {
         panic!("the content stream")
     };
-    let mut stream = format!("<< /Length {} >>\nstream\n", IV.len() + cipher.len()).into_bytes();
+    let mut stream = format!(
+        "<< /Length {} >>\nstream\n",
+        IV.len().saturating_add(cipher.len())
+    )
+    .into_bytes();
     stream.extend(IV);
     stream.extend(cipher);
     stream.extend(*b"\nendstream");
@@ -203,8 +207,8 @@ fn build(b: &Base, key: &str, variant: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut xref = String::from("xref\n0 7\n0000000000 65535 f \n");
     for (i, o) in objs.iter().enumerate() {
-        let _ = write!(xref, "{:010} 00000 n \n", out.len());
-        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        let _ = writeln!(xref, "{:010} 00000 n ", out.len());
+        out.extend(format!("{} 0 obj\n", i.saturating_add(1)).bytes());
         out.extend(o);
         out.extend(*b"\nendobj\n");
     }
@@ -354,7 +358,7 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
         if !select(b, key, variant) {
             continue;
         }
-        counts.0 += 1;
+        counts.0 = counts.0.saturating_add(1);
         let id = format!("{b} {key} {variant}");
         if file.as_ref().is_none_or(|(i, _)| *i != id) {
             let data = build(&base(b), key, variant);
@@ -374,7 +378,7 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
                 assert!(at_limit.iter().any(|l| l == n), "{line}: {e}");
                 let want = SyntaxError::LimitExceeded("string bytes in one object");
                 assert_eq!(e, want, "{line}");
-                counts.2 += 1;
+                counts.2 = counts.2.saturating_add(1);
                 continue;
             }
         };
@@ -412,7 +416,7 @@ fn check(select: impl Fn(&str, &str, &str) -> bool) -> Counts {
             assert_eq!(reading, Ok((who, qkey.to_owned())), "{line}");
             let tolerances = parsed.map(|s| s.tolerances).unwrap_or_default();
             assert_eq!(tolerances, kinds(key, variant), "{line}");
-            counts.1 += 1;
+            counts.1 = counts.1.saturating_add(1);
             counts.3 = counts.3.union(tolerances);
         } else {
             assert!(reading.is_err(), "{line}: {reading:?}");
