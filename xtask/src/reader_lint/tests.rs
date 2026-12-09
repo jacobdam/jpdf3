@@ -114,6 +114,10 @@ fn need_data_in_if_let_and_while_let() {
         "fn f() { while let Err(SyntaxError::NeedData(_)) = r() { supply(); } }",
         "fn f() { if let Some(x) = a && let Err(SyntaxError::NeedData(_)) = b { } }",
         "fn f() { if x { } else if let Err(SyntaxError::NeedData(_)) = b { } }",
+        // R2.1: a guard's `let`s, with no `{` later in the `match`, or a struct literal before.
+        "fn f() { match q { Ok(_) if x && let Err(SyntaxError::NeedData(_)) = r => Ok(None), Ok(v) => Ok(Some(v)), Err(e) => Err(e) } }",
+        "fn f() { match q { Ok(_) if let Err(SyntaxError::NeedData(_)) = r => Ok(None), Err(e) => Err(e) } }",
+        "fn f() { match q { Ok(_) if s == S { a: 1 } && let Err(SyntaxError::NeedData(_)) = r => Ok(None), Err(e) => Err(e) } }",
         // A guard's condition ends at its `=>`: the body's `let` is read once.
         "fn f() { match r { Ok(v) if v => if let Err(SyntaxError::NeedData(_)) = x { }, Ok(_) => 0 } }",
         // R1.1: a chain whose first condition is not a `let`.
@@ -130,6 +134,8 @@ fn need_data_in_if_let_and_while_let() {
         "fn f() { if let Err(SyntaxError::Malformed { .. }) = got { restore(); } }",
         "fn f() { if let Some(x) = a && let Err(e @ SyntaxError::NeedData(_)) = b { Err(e) } }",
         "fn f() { if x && let Err(e @ SyntaxError::NeedData(_)) = r { return Err(e); } }",
+        // R2.2: a guard's `let` returned unchanged by its arm's body.
+        "fn f() { match q { Ok(_) if let Err(e @ SyntaxError::NeedData(_)) = r => Err(e), Err(e) => Err(e) } }",
         // A guard's condition ends at its `=>`, with or without a block after it.
         "fn f() { match r { Ok(v) if v => 1, Ok(_) => { 2 } } }",
         "fn f() { match r { Ok(v) if v => 1 } }",
@@ -160,7 +166,10 @@ fn catch_all_err_arms() {
         "Ok(_) | Err(_) => 0",
         // R1.6: an or-pattern under `Err` with a wildcard alternative.
         "Err(SyntaxError::Limit | _) => 0",
-        "Err(SyntaxError::Limit(_) | e) => Err(e)",
+        "Err(SyntaxError::Limit(_) | ref e) => 0",
+        // R2.3: parentheses change nothing.
+        "Err((SyntaxError::Limit(_) | _)) => 0",
+        "Err((_)) => 0",
         // R1.3: `r#Err` names `Err`.
         "r#Err(_) => 0",
     ];

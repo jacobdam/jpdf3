@@ -35,7 +35,8 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
    `match` (R1.3 of PR #1258).
 2. **Rule `need-data-arm`.** An arm of a `match`, or the pattern of each `let` in the condition
    of an `if` or `while` (`if let`, `else if let`, `while let`, and every `let` of a chain,
-   `if x && let …` included; a match guard's condition ends at its `=>`), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
+   `if x && let …` included; a match guard's `let`s are read from the arm, from its `if` to its
+   `=>`, with the arm's body as theirs), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
    and `Self::NeedData` alike) and does anything but return it unchanged (item 3). ADR 0045 names
    one exception, the engine's supply loop (task 9, #1159), which goes on the allow list by file
    and function when it lands.
@@ -48,7 +49,9 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
 4. **Rule `catch-all`.** In a `match`, an arm before which no arm without a guard returns
    `NeedData` unchanged, whose pattern holds anywhere (in a tuple, an or-pattern, under `Some`)
    `Err(X)` with `X` one of `_`, `..`, a binding (`e`, `mut e`, `ref e`, `ref mut e`) or `e @ _`,
-   or an or-pattern with one such alternative (`Err(SyntaxError::Limit(_) | _)`),
+   or an or-pattern with one such alternative (`Err(SyntaxError::Limit(_) | _)`, parentheses
+   around it included; such an arm is a site even when its body returns the binding, since the
+   lint reads no binding from an or-pattern: write it as separate arms),
    unless that `Err(e)` spans the whole pattern and the body returns `e` unchanged (`Err(e)` or
    `Err(e.into())`, as item 3). A guard doesn't make an arm specific: `Err(_) if c` is a site.
    It also reads two catch-alls the ADR's examples imply:

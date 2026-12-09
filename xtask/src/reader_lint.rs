@@ -266,7 +266,7 @@ fn read(root: &Path, rel: &Path, max_file: u64) -> Result<String, String> {
     let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
     let real = fs::canonicalize(&p).map_err(|e| e.to_string())?;
     if !meta.is_file() || real != p {
-        return Err("not a regular file under the repository (a symlink on its path)".to_owned());
+        return Err("not a regular file, or a symlink on its path".to_owned());
     }
     if meta.len() > max_file {
         return Err(format!("larger than {max_file} bytes"));
@@ -327,12 +327,17 @@ pub fn lint_file(file: &str, src: &str, cell_rule: bool) -> Result<FileLint, Str
         mods: mods(&toks)?,
         ..FileLint::default()
     };
+    // Every `match` first, so the `if` of each guard it read is known below.
+    let mut guards = BTreeSet::new();
+    for i in 0..toks.len() {
+        if toks.t(i).word("match") {
+            out.matches = out.matches.saturating_add(1);
+            cx.check_match(i, &mut out.sites, &mut guards);
+        }
+    }
     for i in 0..toks.len() {
         let t = toks.t(i);
-        if t.word("match") {
-            out.matches = out.matches.saturating_add(1);
-            cx.check_match(i, &mut out.sites);
-        } else if t.word("if") || t.word("while") {
+        if (t.word("if") || t.word("while")) && !guards.contains(&i) {
             cx.check_let(i, &mut out.sites);
         } else if t.word("include") && toks.t(i.saturating_add(1)).is("!") {
             let what = "an `include!` the lint doesn't follow";
@@ -472,7 +477,8 @@ fn path_attr(toks: &Toks, i: usize) -> Option<String> {
 #[derive(Debug)]
 struct Arm {
     pat: (usize, usize),
-    guard: bool,
+    /// The guard's `if` and the arm's `=>`, when it has a guard.
+    guard: Option<(usize, usize)>,
     body: (usize, usize),
 }
 
@@ -531,7 +537,7 @@ impl Cx<'_> {
         self.t.s(a, b).iter().any(|x| x.word("NeedData"))
     }
 
-    fn check_match(&self, i: usize, sites: &mut Vec<Site>) {
+    fn check_match(&self, i: usize, sites: &mut Vec<Site>, guards: &mut BTreeSet<usize>) {
         let after = i.saturating_add(1);
         let Some(open) = self.brace(after, self.t.len()) else {
             return sites.push(self.site(i, Rule::Unreadable, "a `match` with no arms block"));
@@ -561,12 +567,17 @@ impl Cx<'_> {
         });
         let mut handled = false;
         for a in &arms {
+            // A guard's `let`s are read here, with the arm's body as theirs (spec item 2).
+            if let Some((g, arrow)) = a.guard {
+                guards.insert(g);
+                self.lets((g.saturating_add(1), arrow), a.body, sites);
+            }
             if self.names_need_data(a.pat) {
                 let ok = self
                     .binding(a.pat)
                     .is_some_and(|(b, ret)| self.unchanged(a.body, b, ret));
                 if ok {
-                    handled |= !a.guard;
+                    handled |= a.guard.is_none();
                 } else {
                     let what = "an arm naming `NeedData` that doesn't return it unchanged";
                     sites.push(self.site(a.pat.0, Rule::NeedDataArm, what));
@@ -636,7 +647,7 @@ impl Cx<'_> {
             }
             let s = k.saturating_add(1);
             let e = self.body_end(s, close)?;
-            let (pat, guard, body) = ((pos, pat_end), guard.is_some(), (s, e));
+            let (pat, guard, body) = ((pos, pat_end), guard.map(|g| (g, k)), (s, e));
             out.push(Arm { pat, guard, body });
             pos = if t.t(e).is(",") {
                 e.saturating_add(1)
@@ -758,23 +769,23 @@ impl Cx<'_> {
         forms.contains(&got)
     }
 
-    /// Item 2 for each `let` of the condition of the `if` or `while` at `i`: the condition
-    /// ends at its block, or at the `=>` of a match guard.
+    /// Item 2 for the `if` or `while` at `i` (not a match guard): its condition ends at its
+    /// block.
     fn check_let(&self, i: usize, sites: &mut Vec<Site>) {
-        let Some(mut open) = self.brace(i.saturating_add(1), self.t.len()) else {
+        let Some(open) = self.brace(i.saturating_add(1), self.t.len()) else {
             if self.t.t(i.saturating_add(1)).word("let") {
                 sites.push(self.site(i, Rule::Unreadable, "an `if let` with no block"));
             }
             return;
         };
-        let mut k = i.saturating_add(1);
-        while k < open {
-            if self.t.t(k).is("=>") {
-                open = k;
-            }
-            k = self.t.skip(k);
-        }
-        let mut k = i.saturating_add(1);
+        let body = (open, self.t.pair(open).saturating_add(1));
+        self.lets((i.saturating_add(1), open), body, sites);
+    }
+
+    /// Item 2 for each `let` of the condition `cond` (an `if`'s, a `while`'s or a match
+    /// guard's) whose code runs `body`.
+    fn lets(&self, (from, open): (usize, usize), body: (usize, usize), sites: &mut Vec<Site>) {
+        let mut k = from;
         while k < open {
             if !self.t.t(k).word("let") {
                 k = self.t.skip(k);
@@ -788,7 +799,6 @@ impl Cx<'_> {
                 return sites.push(self.site(k, Rule::Unreadable, "a `let` with no `=`"));
             }
             let pat = (k.saturating_add(1), e);
-            let body = (open, self.t.pair(open).saturating_add(1));
             let ok = |(b, ret)| self.unchanged(body, b, ret);
             if self.names_need_data(pat) && !self.binding(pat).is_some_and(ok) {
                 let what = "an `if let` naming `NeedData` that doesn't return it unchanged";
@@ -812,6 +822,14 @@ fn is_binding(t: &Tok) -> bool {
 /// [`wildcard`] of `inner`, or of any alternative of an or-pattern `inner` (`A | _`), which
 /// binds nothing the lint reads.
 fn or_wildcard(inner: &[Tok]) -> Option<String> {
+    if let [open, mid @ .., close] = inner
+        && open.is("(")
+        && close.is(")")
+        && one_group(inner)
+    {
+        // `Err((A | _))`: the parentheses change nothing.
+        return or_wildcard(mid);
+    }
     let mut alts: Vec<&[Tok]> = Vec::new();
     let (mut depth, mut from) = (0usize, 0usize);
     for (k, t) in inner.iter().enumerate() {
@@ -829,6 +847,22 @@ fn or_wildcard(inner: &[Tok]) -> Option<String> {
     }
     alts.push(inner.get(from..).unwrap_or(&[]));
     alts.iter().any(|a| wildcard(a).is_some()).then(String::new)
+}
+
+/// Whether `toks` is one bracket group: its first bracket closes at its last token.
+fn one_group(toks: &[Tok]) -> bool {
+    let mut depth = 0usize;
+    for (k, t) in toks.iter().enumerate() {
+        if t.opens() {
+            depth = depth.saturating_add(1);
+        } else if t.closes() {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return k.saturating_add(1) == toks.len();
+            }
+        }
+    }
+    false
 }
 
 /// When `inner` matches anything (`_`, `..`, `b`, `mut b`, `ref b`, `ref mut b`, `b @ _`):
