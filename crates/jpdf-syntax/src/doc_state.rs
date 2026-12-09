@@ -42,8 +42,8 @@ pub(crate) struct LexBudget {
 
 /// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
 /// (b); specs/core/job-tally.md). Zero when the budget is built, at the start of the read that
-/// opens the document (the first job's start, [`crate::XrefDocument::parse_as_job`]), and at
-/// every later [`DocState::begin`] of another job; commit points don't reset it. Outside any job (no operation begun since the last `end`) it keeps counting
+/// opens the document (its first job's start), and at every later [`DocState::begin`] of
+/// another job; commit points don't reset it. Outside any job (no operation begun since the last `end`) it keeps counting
 /// from where the last job left it, as the per-document budget did.
 #[derive(Debug)]
 struct Tally {

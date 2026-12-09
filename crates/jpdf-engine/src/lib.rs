@@ -9,7 +9,7 @@
 use std::fmt;
 
 use jpdf_cos::CosError;
-use jpdf_syntax::{Operation, SyntaxError, XrefDocument};
+use jpdf_syntax::{SyntaxError, XrefDocument};
 
 pub use jpdf_syntax::{Limits, RebuildCause, Recovery, Tolerance, Tolerances};
 
@@ -71,9 +71,6 @@ impl From<CosError> for EngineError {
     }
 }
 
-/// The job `open` is (ADR 0046 point 1): a document runs one `open`, so one number does.
-const OPEN: Operation = Operation::new(0);
-
 /// A document can move to the thread that runs it (ADR 0046 point 10; Enforcement 1): both the
 /// reader and the engine's document are `Send`. Neither needs `Sync`.
 const _: () = {
@@ -105,10 +102,13 @@ impl Document {
         if bytes.len() > limits.max_file_size {
             return Err(EngineError::LimitExceeded("file size"));
         }
-        // One job (ADR 0046 points 1 and 2; specs/core/job-tally.md): the chain read, the walk
-        // and the used-entry rebuild with its second walk charge one tally, from zero, against
-        // the per-job limits, so the open's total work keeps the bound one budget gave it.
-        let xref = XrefDocument::parse_as_job(bytes, limits, OPEN)?;
+        // One job (ADR 0046 points 1 and 2; specs/core/job-tally.md item 4): the reader's tally
+        // is zero when `parse` builds it and no operation is begun on it, so the chain read, the
+        // walk and the used-entry rebuild with its second walk charge one tally against the
+        // per-job limits, and the open's total work keeps the bound one budget gave it. No
+        // operation is begun, so no write is logged (ADR 0045 task 9, #1159, brackets the open
+        // once task 10, #1160, counts the log in P8).
+        let xref = XrefDocument::parse(bytes, limits)?;
         let walk = jpdf_cos::flat_page_tree(&xref, limits);
         // ADR 0021 point 2's second trigger (specs/core/rebuild.md item 1): an entry the walk
         // used didn't hold its object. Once the walk has ended `Ok` or `Malformed` (a limit or
@@ -125,9 +125,8 @@ impl Document {
                 if xref.missed_entry() =>
             {
                 match xref.rebuild_used_entry()? {
-                    Some(mut rebuilt) => {
+                    Some(rebuilt) => {
                         let again = jpdf_cos::flat_page_tree(&rebuilt, limits);
-                        rebuilt.end();
                         match (&walk, &again) {
                             (
                                 Ok(_),
@@ -142,11 +141,7 @@ impl Document {
                     None => (first, walk),
                 }
             }
-            walk => {
-                let mut xref = xref;
-                xref.end();
-                (first, walk)
-            }
+            walk => (first, walk),
         };
         let (page_count, walked) = walk?;
         Ok(Self {

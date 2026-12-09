@@ -241,26 +241,14 @@ impl<'a> XrefDocument<'a> {
     /// as soon as the trailer that selects its `/Encrypt` has been read: [`XrefDocument::open`]
     /// is the reader that returns it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::read(data, limits, Mode::Refuse, None).map(|(doc, _)| doc)
-    }
-
-    /// [`Self::parse`] as the first work of job `op` (ADR 0046 point 1; specs/core/job-tally.md):
-    /// the document is returned with `op` in progress, its tally holding what the read charged
-    /// and noted from zero, so the caller's later reads in the job (the page tree walk, the
-    /// used-entry rebuild) charge the same tally until it calls [`Self::end`].
-    pub fn parse_as_job(
-        data: &'a [u8],
-        limits: &Limits,
-        op: Operation,
-    ) -> Result<Self, SyntaxError> {
-        Self::read(data, limits, Mode::Refuse, Some(op)).map(|(doc, _)| doc)
+        Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
     /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
     /// 5 (specs/core/security-handler.md, Encrypted open).
     pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
-        match Self::read(data, limits, Mode::Select, None)? {
+        match Self::read(data, limits, Mode::Select)? {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -269,13 +257,11 @@ impl<'a> XrefDocument<'a> {
     /// The read of `parse` and `open`: the chain read, or the rebuild when the chain read is
     /// `Malformed` (ADR 0021 point 2; specs/core/rebuild.md item 1). With `Mode::Select`, also
     /// the selected `/Encrypt` entry; a rebuilt document never has one (the scan refuses
-    /// `/Encrypt`, point 3). `op`: the job the read is the first work of, in progress in the
-    /// document returned, whose commit point is that document's state.
+    /// `/Encrypt`, point 3).
     fn read(
         data: &'a [u8],
         limits: &Limits,
         mode: Mode,
-        op: Option<Operation>,
     ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
         if data.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
@@ -294,7 +280,7 @@ impl<'a> XrefDocument<'a> {
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
-                return Self::rebuild(data, limits, budget, cause, e, op).map(|doc| (doc, None));
+                return Self::rebuild(data, limits, budget, cause, e).map(|doc| (doc, None));
             }
             Err(e) => return Err(e),
         };
@@ -305,7 +291,7 @@ impl<'a> XrefDocument<'a> {
             trailer: chain.trailer,
             tolerances: chain.seen,
             rebuilt: None,
-            state: DocState::new(budget, chain.spans, op),
+            state: DocState::new(budget, chain.spans, None),
             decryptor: None,
             encrypted: chain.selected.is_some(),
         };
@@ -325,9 +311,8 @@ impl<'a> XrefDocument<'a> {
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
-        op: Option<Operation>,
     ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(data, limits, budget, cause, op)?.ok_or(error)
+        Self::rebuilt_by_scan(data, limits, budget, cause, None)?.ok_or(error)
     }
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no

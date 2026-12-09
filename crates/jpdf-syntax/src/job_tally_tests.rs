@@ -1,14 +1,12 @@
 //! The job's tally (ADR 0046 task 1, #1105; specs/core/job-tally.md, Tests): `begin` of another
-//! job sets the per-job counters and tolerance kinds to zero and keeps everything else; the
-//! read that opens a document can be a job's first work; each per-job limit, at its value and
-//! one below, in a job run after another job that used most of it.
+//! job sets the per-job counters and tolerance kinds to zero and keeps everything else;
+//! each per-job limit, at its value and one below, in a job run after another job that used most of it.
 
 use crate::doc_state::Operation;
 use crate::doc_state_tests::{file, four, obj, seen};
 use crate::recovery::{Tolerance, Tolerances};
 use crate::{Limits, SyntaxError, XrefDocument};
 
-const OPEN: Operation = Operation::new(1);
 const PAGE: Operation = Operation::new(2);
 const NEXT: Operation = Operation::new(3);
 
@@ -24,14 +22,19 @@ fn limits(bytes: usize, objects: usize) -> Limits {
 }
 
 /// `begin` of another job sets bytes lexed, objects built and the tolerance kinds noted to zero,
-/// and keeps the spans, the cache, `retained` and the view's own tolerances.
+/// and keeps the spans, the cache, `retained`, both flags (the missed-entry flag set by a read
+/// that missed) and the view's own tolerances.
 #[test]
 fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
-    let data = four();
+    let data = file(
+        &[b"<< /Type /Catalog >>", b"[1 2 3]", b"/A#zz", b"null"],
+        Some(4),
+    );
     let mut doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
-    doc.resolve(obj(4)).expect("resolves");
+    doc.resolve(obj(3)).expect("resolves");
+    assert!(doc.resolve(obj(4)).is_err(), "object 4's entry misses");
     let before = seen(&doc);
-    assert!(before.used > 0 && before.objects > 0);
+    assert!(before.used > 0 && before.objects > 0 && before.missed);
     assert!(before.recovery.tolerances().contains(Tolerance::NameEscape));
     doc.begin(PAGE).unwrap();
     let after = seen(&doc);
@@ -39,9 +42,15 @@ fn begin_sets_the_tally_to_zero_and_keeps_the_rest() {
     assert_eq!(after.recovery.tolerances(), Tolerances::NONE);
     assert_eq!(after.spans, before.spans);
     assert_eq!(
-        (after.cached, after.retained, after.missed),
-        (before.cached, before.retained, before.missed)
+        (
+            after.cached,
+            after.retained,
+            after.missed,
+            after.loading_objstm
+        ),
+        (before.cached, before.retained, true, false)
     );
+    assert!(doc.missed_entry(), "the rebuild trigger stays set");
 }
 
 /// What does not reset the tally: `begin` of the job in progress (its rerun), a commit point,
@@ -73,7 +82,8 @@ fn only_another_job_resets_the_tally() {
     assert_eq!(seen(&doc).used, 0);
 }
 
-/// A cancelled job's charges are gone, and the next job starts at zero either way.
+/// A cancelled job's charges are gone, and the next job starts at zero after reads with none in
+/// progress charged on from there.
 #[test]
 fn a_cancel_and_the_next_job_start_from_zero() {
     let data = four();
@@ -83,46 +93,10 @@ fn a_cancel_and_the_next_job_start_from_zero() {
     doc.cancel().unwrap();
     assert_eq!((seen(&doc).used, seen(&doc).objects), (0, 0));
     assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
-}
-
-/// `parse_as_job` charges the read to the job, which stays in progress: its rerun `begin` keeps
-/// the read's charges, a restore goes back to the read's end, and another job starts at zero.
-/// The read charges what `parse` charges.
-#[test]
-fn the_opening_read_is_the_jobs_first_work() {
-    let data = four();
-    let plain = XrefDocument::parse(&data, &Limits::default()).expect("opens");
-    let mut doc = XrefDocument::parse_as_job(&data, &Limits::default(), OPEN).expect("opens");
-    let read = seen(&doc);
-    assert_eq!(read, seen(&plain));
-    assert!(read.used > 0 && read.objects > 0);
-    doc.begin(OPEN).unwrap();
-    assert_eq!(seen(&doc), read, "OPEN is in progress: its rerun");
-    doc.resolve(obj(4)).unwrap();
-    doc.restore().unwrap();
-    assert_eq!(seen(&doc), read, "the commit point is the read's end");
-    doc.begin(PAGE).unwrap();
-    assert_eq!(seen(&doc).used, 0);
-}
-
-/// The opening read's rebuild (the chain read `Malformed`) keeps the job in progress too, with
-/// the chain read's and the scan's charges on its tally.
-#[test]
-fn the_opening_rebuild_stays_in_the_job() {
-    let mut data = four();
-    // Break `startxref`'s offset, so the chain read is `Malformed` and the scan rebuilds.
-    let at = data
-        .windows(9)
-        .rposition(|w| w == b"startxref")
-        .expect("has startxref");
-    data.truncate(at);
-    data.extend(b"startxref\n9999\n%%EOF\n");
-    let mut doc = XrefDocument::parse_as_job(&data, &Limits::default(), OPEN).expect("opens");
-    assert!(doc.recovery().rebuild().is_some());
-    let read = seen(&doc);
-    assert!(read.used > 0);
-    doc.begin(OPEN).unwrap();
-    assert_eq!(seen(&doc), read, "OPEN is in progress after the rebuild");
+    doc.resolve(obj(2)).unwrap();
+    assert!(seen(&doc).used > 0);
+    doc.begin(NEXT).unwrap();
+    assert_eq!((seen(&doc).used, seen(&doc).objects), (0, 0));
 }
 
 /// Objects 2 and 3: arrays of `small` and `small + 1` integers after the catalog, so object 3

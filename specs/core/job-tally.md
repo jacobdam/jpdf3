@@ -30,27 +30,26 @@ comes later, so the cache, the spans and `retained` stay per document here.
    tally is: the budget's first value, zero, is set when the reader is built, and nothing
    resets it until a `begin`. So a caller that never begins a job charges one budget for the
    document's life, as before this part.
-4. **The opening read as a job.** `XrefDocument::parse_as_job(data, limits, op)` reads as
-   `parse` does, with job `op` in progress from the start: the tally starts at zero when the
-   read starts, holds the read's charges and kinds when it returns, and that state is `op`'s
-   commit point (the chain read's rebuild included, which keeps the job, as the used-entry
-   rebuild does, specs/core/doc-state.md item 7). `begin(op)` then is the rerun and changes
-   nothing.
-5. **`Document::open` is one job** (ADR 0046 point 1). It reads with
-   `parse_as_job(bytes, limits, OPEN)`, walks the page tree, rebuilds and walks again when the
-   used-entry trigger fires (specs/core/rebuild.md item 1), takes the report, and calls `end`
-   on the view it keeps. The read, both walks and the scan charge one tally against the per-job
-   limits, so an open's total work keeps the bound one per-document budget gave it (P11's "one
-   lexing budget, carried over" holds within the job). Each document runs one `open`, so one
-   number names it (`OPEN`, 0).
+4. **The opening read starts the first job.** The read that builds a reader (`parse`,
+   `open`) starts at a zero tally, and its rebuild (the chain read's, and the used-entry one,
+   which keeps the budget, specs/core/doc-state.md item 7) charges the same tally. Until a
+   `begin`, everything read on the reader is that first job.
+5. **`Document::open` is one job** (ADR 0046 point 1). It reads with `XrefDocument::parse`,
+   walks the page tree, rebuilds and walks again when the used-entry trigger fires
+   (specs/core/rebuild.md item 1), and takes the report, beginning no operation, so by item 4
+   the read, both walks and the scan charge one tally against the per-job limits, and an
+   open's total work keeps the bound one per-document budget gave it (P11's "one lexing budget,
+   carried over" holds within the job). Its writes are not logged, as before this part
+   (specs/core/doc-state.md item 4): ADR 0045 task 9 (#1159) brackets engine calls with
+   operations once task 10 (#1160) counts the undo log in P8's derivation.
 6. **`jpdf-cli` runs each command as one job** (ADR 0046 point 2, Requirements on future
    callers point 8): its one command, `info`, calls `Document::open` once, which is one job
    (item 5). A later command that makes more engine calls brackets them as one job.
 7. **The report.** `XrefDocument::recovery()` joins the view's tolerances with the tally's
    kinds: those of the job in progress, or of the last job when none is. A new job starts with
    none (ADR 0046 point 6: a later job reports the kinds of its own tally). `Document::recovery`
-   is taken from the open's tally (`end` keeps it), so it holds every kind the open noted, as
-   before (specs/core/recovery.md).
+   is taken from the open's tally, so it holds every kind the open noted, as before
+   (specs/core/recovery.md).
 8. **Each `Limits` field's kind** (`jpdf_traits::LimitKind`, ADR 0046 point 2):
    `Limits::kinds()` lists every field with its kind, in declaration order, by an exhaustive
    destructuring whose every binding is used, so a new field fails to compile (or to pass
@@ -115,8 +114,7 @@ Self-check before review:
   cache, `retained` and the flag stay. A reset at the rerun, at `commit` or at `end`:
   `only_another_job_resets_the_tally`. An `open` whose walk runs in a job of its own (the
   read's charges dropped): both `jpdf-engine` `job.rs` tests fail (run by hand: 2 of 2
-  failed). A `parse_as_job` that begins its job after the read: the read's charges are zero
-  and `the_opening_read_is_the_jobs_first_work` fails. A field with the wrong kind:
+  failed). A field with the wrong kind:
   `every_field_has_its_kind` pins the per-job and per-document lists and the per-call count.
   A product caller that begins a second job on one document before task 2 makes its result
   history-dependent; no such caller exists, and reviewers check that (P31).
@@ -128,7 +126,7 @@ Self-check before review:
   | commit point | — | `commit()` keeps it; a restore goes back to it |
   | `end` | — | `end()` keeps it; reads after it count on |
   | cancel | back to the commit point (zero right after `begin`) | — |
-  | `parse_as_job` | starts at zero with the read | `begin(op)` after it is a rerun |
+  | the opening read | starts at zero with the read | reads after it, with no `begin`, count on |
   | the open's rebuild | — | the chain read's rebuild keeps the job and its charges |
   | `open` one job | — | the walk is charged on the read's tally |
 
@@ -147,7 +145,6 @@ One assignment per `begin`. No change to any read.
 ## Tests
 - `crates/jpdf-syntax/src/job_tally_tests.rs`: `begin_sets_the_tally_to_zero_and_keeps_the_rest`,
   `only_another_job_resets_the_tally`, `a_cancel_and_the_next_job_start_from_zero`,
-  `the_opening_read_is_the_jobs_first_work`, `the_opening_rebuild_stays_in_the_job`,
   `the_lexing_budget_is_per_job_at_its_boundary`, `the_object_count_is_per_job_at_its_boundary`.
 - `crates/jpdf-engine/tests/job.rs`: `the_lexing_budget_bounds_the_whole_open`,
   `the_object_count_bounds_the_whole_open` (a two-page file; at the least value it opens with,
