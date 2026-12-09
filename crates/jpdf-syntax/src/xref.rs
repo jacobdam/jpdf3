@@ -651,8 +651,9 @@ impl<'a> XrefDocument<'a> {
         self.decryptor = Some(decryptor);
     }
 
-    /// The trailer entries the engine uses (`/Root` as a reference, `/Size` as an integer), each
-    /// from the newest trailer in the `/Prev` chain that has a usable one.
+    /// The trailer entries the engine uses (`/Root` as a reference, `/Size` as an integer):
+    /// `/Root` from the newest trailer only (ADR 0039 point 3), `/Size` from the newest trailer
+    /// in the `/Prev` chain that has a usable one.
     pub fn trailer(&self) -> &Dict {
         &self.trailer
     }

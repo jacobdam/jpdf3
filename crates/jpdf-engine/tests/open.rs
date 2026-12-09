@@ -763,8 +763,9 @@ fn out_of_range_xref_offset_starts_the_rebuild() {
 
 /// ADR 0039 point 3 (which reverses #78's `/Root` item): an incremental update whose trailer has
 /// no `/Root` reference (absent, `null`, an integer, a direct dictionary) is refused with the
-/// error of a chain with no `/Root`, as qpdf and mutool find no `/Root` there; only `/Size` still
-/// comes from the older trailer. Before ADR 0039 this test was
+/// error of a chain with no `/Root` (qpdf and mutool find no `/Root` in all but the direct
+/// dictionary, which they read as the catalog, not the older trailer's); only `/Size` still comes
+/// from the older trailer. Before ADR 0039 this test was
 /// `update_trailer_without_root_uses_the_older_root` and these updates opened as 2 pages.
 #[test]
 fn update_trailer_without_root_is_refused() {

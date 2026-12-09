@@ -115,8 +115,10 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   from the older trailer, as qpdf, mutool and pdfinfo open it. `/Root` (a reference) comes from
   the newest trailer only (ADR 0039 point 3, which removed the older-trailer `/Root` #78 added):
   an update trailer whose `/Root` is absent, `null`, another non-reference value or a direct
-  dictionary exits 2 with `trailer /Root is not a reference`, as qpdf and mutool find no `/Root`
-  there (pdfinfo opens it).
+  dictionary exits 2 with `trailer /Root is not a reference`. For the first three, qpdf and
+  mutool find no `/Root` there (pdfinfo opens it); a direct dictionary qpdf and mutool read as
+  the catalog, where the older trailer's `/Root` was another object, so that reading was not
+  theirs either (reading the dictionary itself would accept a new input, ADR 0039 point 4).
 - **Page leaves without `/Type`.** A kid whose `/Type` is missing or not a name is inferred
   from its shape: with a non-null `/Kids` entry it is an intermediate node (so exit 3, `nested
   page trees`), without one (or with `/Kids null`, which §7.3.7 makes the same as no entry) a page. A kid whose `/Type` is a name other than `/Page` or `/Pages`
@@ -496,8 +498,10 @@ Self-check (#77):
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
   or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
   newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a
-  lone null (it keeps no `/Root` then: an older trailer's is not read, ADR 0039 point 3, so
-  `info` exits 2 on it). The counts are pinned as a
+  lone null (when that newest trailer has no `/Root` reference, it keeps no `/Root` then: an
+  older trailer's is not read, ADR 0039 point 3, so `info` exits 2 on it; a duplicate key with
+  a reference, `/Root 1 0 R /Root null` or `/Root null /Root 1 0 R`, keeps that reference). The
+  counts are pinned as a
   second check (28 and 72 in two revisions, 124 in three). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
   catalog `/Pages`).
