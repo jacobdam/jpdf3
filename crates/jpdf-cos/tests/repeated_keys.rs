@@ -527,7 +527,9 @@ fn jpdf_readings_the_letters_dont_name_are_pinned() {
 /// #1120: every file jpdf opens reports `RepeatedKey` exactly when its row's key has two or
 /// more entries (every key of the table is one jpdf reads), whatever their values, unless the
 /// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
-/// dropped with it, and the scan notes none). The rows jpdf refuses report nothing.
+/// dropped with it, and the scan notes none; the walk and the resolves on the rebuilt view
+/// still note theirs, but the four rebuilt rows repeat only `/Prev`). The rows jpdf refuses
+/// report nothing.
 #[test]
 fn jpdf_reports_each_repeat_it_reads() {
     let (mut repeated, mut single, mut rebuilt, mut refused) = (0, 0, 0, 0);

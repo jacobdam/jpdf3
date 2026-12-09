@@ -799,9 +799,20 @@ fn cases() -> Option<Vec<Case>> {
                 CATALOG,
                 PAGES,
                 PAGE,
+                "<< /Parent 2 0 R /Kids null /Kids null >>",
+            ])),
+            vec![UntypedPage, RepeatedKey],
+        ),
+        // A typed kid's `/Kids` decides nothing, so it is not read.
+        (
+            "repeat-kid-kids-typed",
+            file(with(vec![
+                CATALOG,
+                PAGES,
+                PAGE,
                 "<< /Type /Page /Kids null /Kids null >>",
             ])),
-            vec![RepeatedKey],
+            vec![],
         ),
         // two kinds in one file
         (

@@ -114,6 +114,8 @@ pub fn flat_page_tree(
         if r == pages_ref || mem::hash_insert(&mut seen, r, ())?.is_some() {
             return Err(CosError::Malformed("page tree node appears twice"));
         }
+        // A repeated `/Kids` is noted only when `/Kids` is read: when `/Type` names no type.
+        let mut kids_seen = Tolerances::NONE;
         let (type_entry, kids_entry) = {
             let node = doc.resolve(r)?;
             let dict = node
@@ -121,7 +123,7 @@ pub fn flat_page_tree(
                 .ok_or(CosError::Malformed("page tree kid is not a dictionary"))?;
             (
                 Entry::of(dict.get_noting(b"Type", &mut tolerances), NodeType::of),
-                Entry::of(dict.get_noting(b"Kids", &mut tolerances), is_present),
+                Entry::of(dict.get_noting(b"Kids", &mut kids_seen), is_present),
             )
         };
         // §7.7.3.2–§7.7.3.3 require /Type; real writers omit it. Read leniently
@@ -130,10 +132,14 @@ pub fn flat_page_tree(
         // these two stays malformed.
         let node_type = match type_entry.read(doc, NodeType::of)? {
             Some(t) => t,
-            None if kids_entry.read(doc, is_present)? => NodeType::Pages,
             None => {
-                tolerances = tolerances.with(Tolerance::UntypedPage);
-                NodeType::Page
+                tolerances = tolerances.union(kids_seen);
+                if kids_entry.read(doc, is_present)? {
+                    NodeType::Pages
+                } else {
+                    tolerances = tolerances.with(Tolerance::UntypedPage);
+                    NodeType::Page
+                }
             }
         };
         match node_type {

@@ -33,7 +33,7 @@ impl Dict {
     /// [`Dict::get`]'s answer, and whether `key` has more than one entry, whatever their values
     /// (specs/core/recovery.md, [`Tolerance::RepeatedKey`]). Stored keys are compared with
     /// `key` only (P22, ADR 0033); the scan stops at the second entry.
-    pub fn lookup(&self, key: &[u8]) -> Lookup<'_> {
+    pub(crate) fn lookup(&self, key: &[u8]) -> Lookup<'_> {
         let mut values = self
             .0
             .iter()
@@ -65,13 +65,14 @@ impl Dict {
     }
 }
 
-/// What [`Dict::lookup`] answers.
+/// What [`Dict::lookup`] answers. Crate-private, so no other crate reads whether a key repeats
+/// (P22): they report it through [`Dict::get_noting`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lookup<'a> {
+pub(crate) struct Lookup<'a> {
     /// The value [`Dict::get`] answers.
-    pub value: Option<&'a Object>,
+    pub(crate) value: Option<&'a Object>,
     /// Whether the key has more than one entry.
-    pub repeated: bool,
+    pub(crate) repeated: bool,
 }
 
 /// A stream object (ISO 32000-2 §7.3.8): its dictionary and where its raw data lies in the file.
