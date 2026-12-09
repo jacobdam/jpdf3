@@ -20,7 +20,7 @@
  import re
  import shlex
  import shutil
-@@ -669,9 +671,453 @@
+@@ -669,9 +671,493 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -83,8 +83,7 @@
 +_READ_HOME = re.compile(r"\$\{home\}|\$home(?![a-z0-9_])")
 +_READ_PWD = re.compile(r"\$\{pwd\}|\$pwd(?![a-z0-9_])|~\+")
 +_DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")
-+_BRACE_SPLIT = re.compile(r"[{},]")
-+_ZSH_MODIFIER = re.compile(r"\(:|\([^()]*:[a-zA-Z&]")  # (:h), (.:a), (N:s@x@y@)
++_ZSH_MODIFIER = re.compile(r"\(:|\([^()]*(:[a-zA-Z&]|P)")  # (:h), (.:a), (N:s@x@y@), (P%..%)
 +_STARS = re.compile(r"\*+")
 +_READ_OLD = re.compile(r"\$\{oldpwd\}|\$oldpwd(?![a-z0-9_])|~-")
 +_READ_USER = re.compile(r"(^|[=:])~(?=[a-z_])")
@@ -145,19 +144,19 @@
 +        if ch not in ")]}":
 +            out.append("*" if ch in "^~" or (ch == "#" and out) else ch)
 +    return "".join(out), dot
- 
- 
++
++
 +def _comps(p):
 +    return [c for c in p.split("/") if c not in ("", ".")]
 +
-+
+ 
 +def _dot_match(c, target, grouped, dotglob):
 +    """A component reaches a dot-named target: a leading * or ? never matches a leading dot in bash or
 +    zsh, unless a group made it or dotglob/globdots is on."""
 +    if c[:1] in ("*", "?") and not grouped and not dotglob:
 +        return False
 +    return _glob(c, target)
-+
+ 
 +
 +def _names_target(s, grouped, ctx):
 +    """The reason a word blocks by itself (it names a credential directory or the manifest), or
@@ -241,34 +240,75 @@
 +
 +
 +SEARCH_NAMES = GREP_TOOLS + RG_TOOLS + ALWAYS_TOOLS + FIND_TOOLS + ("git", "git-grep")
++_HITS = {t: dict({c: sum(1 << j for j, d in enumerate(t) if d == c) for c in t}, **{"?": (1 << len(t)) - 1})
++         for t in SEARCH_NAMES}  # per tool name, each character's bits j for _may_name
 +
 +
 +def _tool_words(forms, low):
 +    """(word index, fragment, tool) for each search tool or git a word may run, in order. A name
 +    is a fragment's last path component, with leading `+` and `=` and one leading `-` removed
 +    (`${:-rg}`; not `--grep`), and for
-+    a word starting with one `-`, also without its first option letter (`env -Srg`, `-S'grep`);
-+    and a word's grouped form, whose last component, if it holds a wildcard or a group, is matched
-+    as a glob against every tool name (`?[r]?[p]`, `gre{p,}`), as is each brace alternative of
-+    the word (`{g[r]ep,x}`), except a bare `*`
-+    or `**` (it names the first entry of a directory, never these tools by name)."""
++    a word starting with one `-`, any name it ends with (an option cluster, `env -Srg`,
++    `env -vS'grep`); and a word holding a wildcard or a group, matched against every tool name
++    by _may_name (`?[r]?[p]`, `gre{p,}`, `{gr{e,}p,x}`)."""
 +    for i, (g, fs, _, _) in enumerate(forms):
 +        for x in fs:
 +            last = x.rsplit("/", 1)[-1]
-+            one = low[i].startswith("-") and not low[i].startswith("--")
-+            for name in {last.lstrip("+="), last[1:] if last.startswith("-") and not last.startswith("--") else "",
-+                         last[2:] if one else ""}:
++            for name in {last.lstrip("+="), last[1:] if last.startswith("-") and not last.startswith("--") else ""}:
 +                if name in SEARCH_NAMES:
 +                    yield i, x, name
++            if low[i].startswith("-") and not low[i].startswith("--"):
++                for t in SEARCH_NAMES:
++                    if last.endswith(t) and last != t:
++                        yield i, x, t
 +        if not any(ch in low[i] for ch in "*?[]{}()"):
 +            continue
-+        # the whole word grouped, and each brace alternative grouped on its own ({g[r]ep,x})
-+        for piece in [g] + [_ungroup(p)[0] for p in _BRACE_SPLIT.split(low[i]) if p]:
-+            name = piece.rsplit("/", 1)[-1].lstrip("$!=-+")
-+            if name.strip("*") and name not in SEARCH_NAMES:
-+                for t in SEARCH_NAMES:
-+                    if _glob(name, t):
-+                        yield i, None, t
++        for t in SEARCH_NAMES:
++            if _may_name(low[i], t):
++                yield i, None, t
++
++
++def _may_name(w, name):
++    """True if the word w (a glob, braces expanded) may name `name` as its last component, in one
++    pass: bit j of a mask is j characters matched (free: no character but * used, so a bare * or
++    ** names no tool). In a brace or parenthesis group a character may be dropped, and `..` or `-`
++    match any run; `[...]` is one character; `^ ~ #` are *; `/` restarts the name, `$!=+:-` may."""
++    n, full = len(name), (1 << (len(name) + 1)) - 1
++    hits = _HITS[name]
++    free, used, depth, k, last_close = 1, 0, 0, 0, w.rfind("]")
++    while k < len(w):
++        ch = w[k]
++        k += 1
++        if ch in "{(":
++            depth += 1
++            continue
++        if ch in "})":
++            depth = max(0, depth - 1)
++            continue
++        if ch == ",":
++            continue
++        opt = depth > 0
++        if ch == "[":
++            j = k + (w[k:k + 1] in ("!", "^"))
++            j += w[j:j + 1] == "]"  # a ] first in the group is a member
++            if last_close < j:
++                continue  # an opener with no closer is dropped
++            k, ch = w.find("]", j) + 1, "?"
++        star = ch == "*" or ch in "^~" or (ch == "#" and k > 1) or (opt and (ch == "-" or w[k - 1:k + 1] == ".."))
++        if opt and ch == "." and w[k:k + 1] == ".":
++            k += 1
++        nfree, nused = (free, used) if opt else (0, 0)
++        if ch == "/":
++            nfree |= 1
++        elif star:
++            nfree |= full & ~((free & -free) - 1) if free else 0
++            nused |= full & ~((used & -used) - 1) if used else 0
++        else:
++            nused |= (((free | used) & hits.get(ch, 0)) << 1) & full
++            if ch in "$!=+:-":
++                nfree |= 1
++        free, used = nfree, nused
++    return bool(used >> n & 1)
 +
 +
 +def _recursive_long(f):
@@ -354,7 +394,7 @@
 +    ctx = {"cwd": cwd_l, "moved": moved, "checkouts": None,
 +           "dotglob": any(d in f for f in low for d in ("dotglob", "globdots", "glob_dots"))}
 +    if any(_ZSH_MODIFIER.search(f) for f in flat):
-+        raise Block("a zsh glob modifier ((:h), (:a), (:s...)) rewrites a path after the guard reads it; name the path")
++        raise Block("a zsh glob modifier or P qualifier ((:h), (:s...), (P...)) rewrites a path after the guard reads it; name the path")
 +    forms = []  # per word: (the grouped form, its fragments), expanded
 +    for f in low:
 +        f = _READ_HOME.sub(home, f)
@@ -474,7 +514,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -681,6 +1127,7 @@
+@@ -681,6 +1167,7 @@
          check_text_rules(view, cmd)
      post_text = check_gh_posts(cmd)
      inert_c = inert_view(cmd, post_text)
@@ -482,7 +522,7 @@
      # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
      # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
      # off the owner's terminal tabs by CONSTITUTION and TICK, which forbid going around the guard.
-@@ -904,13 +1351,22 @@
+@@ -904,13 +1391,22 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -507,7 +547,7 @@
      sys.exit(0)
  
  
-@@ -981,8 +1437,21 @@
+@@ -981,8 +1477,21 @@
          ("Bash", {"command": "ops/driver/codex-review.sh target/scratch/review-1.md target/scratch/codex-1.json"}, False),
          ("Bash", {"command": "./ops/driver/codex-review.sh a b"}, False),
          ("Bash", {"command": "cat ops/proposals/codex-second-reviewer.md"}, False),

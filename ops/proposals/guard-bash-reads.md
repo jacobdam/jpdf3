@@ -72,10 +72,10 @@ may be quoted text and `xargs` puts `git` last) and `git-grep` always; `find`, `
 later `-exec`, `-execdir`, `-ok` or `-okdir`, or
 with `xargs` anywhere in the command. A tool (or `git`) is found in any position by a fragment's
 last path component, with `+`, `=` and one leading `-` removed (`${:-rg}`; not `--grep`), and in
-a token starting with one `-`, also without its first option letter (`env -Srg`,
-`env -S'grep …'`); or by a token's grouped form, or any of its brace alternatives grouped on its
-own, whose last component holds a wildcard or group and matches the name as a glob (`gre?`,
-`?[r]?[p]`, `{g[r]ep,x}`, `gre{p,}` as `gre*`), except a bare `*` or `**`. Roots: every token after the first such tool, to the end of the command, in both
+a token starting with one `-`, any name it ends with (an option cluster: `env -Srg`,
+`env -vS'grep …'`); or by a token holding a wildcard or group that may expand to the name as its
+last component, each character in a brace or parenthesis group droppable and a range or `-` in
+one matching any run (`gre?`, `?[r]?[p]`, `{gr{e,}p,x}`, `gre{o..q}`), except a bare `*` or `**`. Roots: every token after the first such tool, to the end of the command, in both
 forms (and with `xargs` in the command, every token of it, since `xargs` reads its roots from
 its input), plus the search's own directory when it may give no root, plus the prefix of any
 recursive glob (`**`, `***`) anywhere in the command. A root token holding `$` and `home` or
@@ -103,8 +103,8 @@ uncounted. Each step only uncounts, so an error in it adds a root and never remo
 (`*`, `?`, `[`: git's `*` crosses `/`, so `'*.tsv'` reaches the corpus) blocks outright.
 
 **zsh modifiers.** A command with a token holding `(:` or a parenthesis group with a colon
-followed by a letter (`a(:h)`, `ops/tick(:s@tick@judge@)`, `x(.:a)`) blocks: a glob qualifier's
-modifier rewrites the path after the guard has read it.
+followed by a letter (`a(:h)`, `ops/tick(:s@tick@judge@)`, `x(.:a)`), or a `P` in a parenthesis
+group (`a(P%..%)`), blocks: a modifier or the `P` qualifier rewrites the path after the guard reads it.
 
 **Clause 3.** A command over 65536 characters, or not text, blocks (in `check_bash`, before
 any rule). The work is one pass per token with a constant per token: no `realpath`, no regex
@@ -124,9 +124,9 @@ from the repo root `.` now reaches the corpus (ADR 0038's intended block), so th
 `test-reads.py PATH` builds a scratch tree (a git repository with an empty `ops/judge/corpus`,
 a checkout inside it and one beside it, a fake home; no credential and no manifest anywhere),
 runs the copy's `--selftest`, then every case in-process (a crash is a failure), then the hook
-as Claude Code runs it for the fail-closed cases. On the proposed guard: 14705/14705; on main's,
+as Claude Code runs it for the fail-closed cases. On the proposed guard: 15440/15440; on main's,
 about 2% pass (section 1).
-- **Variant generator:** each of the 205 block cases also runs behind 33 prefixes (each
+- **Variant generator:** each of the 213 block cases also runs behind 33 prefixes (each
   separator, `(`, `$(`, backquote, `{`, `!`, `noglob`, `do`, `then`, `else`, `sudo`, `time`,
   `command`, `nice`, `nohup`, `exec`, `xargs`, a plain word, `if true; then`, `while`,
   `repeat 2`, `-`, `nocorrect`, `env A=1`, `A=1`, `builtin`, `timeout 5`, `caffeinate -i`),
@@ -147,17 +147,17 @@ about 2% pass (section 1).
   16 searches in one command pass and 17 block; with the checkout limit set to the tree's three
   checkouts a search passes, and at two it blocks (the test sets the limit; 256 itself is a
   constant).
-- **Timing units:** 38 inputs at the 65536-character cap, one per input class that takes
+- **Timing units:** 43 inputs at the 65536-character cap, one per input class that takes
   another path (plain words, separators, one long word, open groups, braces, brackets, group
   pairs, `*a` and `?` globs, glob components, recursive globs, home and `$PWD` words, relative
   and absolute roots, option words, unknown options, quoted words, pattern options, tools at and
   past the cap, fd redirections, `--`, directory words, git words, find options, dot names,
   tails, expansions, repeated `find`, `-exec find`, `git grep` and `git` words, `$'…'` quotes,
-  `..` words, brace alternatives, modifier-like groups), each under 2 s (the slowest takes about 1 s on the Mac mini).
+  `..` words, brace alternatives, nested braces, one brace word, star words, glob words naming tools, option clusters, modifier-like groups), each under 2 s (the slowest about 1.3 s on the Mac mini).
 - **Fail closed:** not JSON, a JSON list, `tool_input` a string, a command that isn't text, a
   `cwd` that isn't text, and `git` missing from `PATH` all exit 2; `ls` and a narrowed search
   exit 0; a crash on a `Read` still exits 1.
-- **Pass cases** (40) and the **listed false positives** (section 5) are asserted too, so a
+- **Pass cases** (41) and the **listed false positives** (section 5) are asserted too, so a
   change that blocks less or more shows.
 
 What the generator kills (ADR 0038 Verification): following `cd` (the clause-2 cases and
@@ -195,9 +195,9 @@ Ordinary commands that block (all asserted in `FALSE_POSITIVES` or the ledger's 
 - any search after a directory word with a relative word anywhere after it:
   `cd <abs> && grep -rn x crates`, `cd crates && grep -rn x .`, `cd crates && ls */src`; and the
   directory words themselves can be text (`git commit -m "cd into x"` before a search);
-- searches outside every checkout: `grep -rn x /usr/include`, `rg x ~/.cargo/registry`; a glob word that may name a tool (`ls ??` matches `rg`); a parenthesis group with a colon in it (`echo (a:b)`);
-- a `grep` word anywhere after a `git` word is read as git grep: from the checkout root
-  `git log --oneline | grep fix` and `git commit -m "fix grep usage"` block (way around:
+- searches outside every checkout: `grep -rn x /usr/include`, `rg x ~/.cargo/registry`; a glob word that may name a tool (`ls ??` matches `rg`); a one-dash word ending in a tool name (`echo -flag` reads `ag`); a parenthesis group with a colon or a `P` in it (`echo (a:b)`, `git log --format=(%P)`);
+- a `grep` word with a `git` word anywhere in the command is read as git grep: from the checkout root
+  `grep -n foo README.md && git status`, `git log --oneline | grep fix` and `git commit -m "fix grep usage"` block (way around:
   `git log --grep=fix`, or `rg fix -` for a pipe); a glob pathspec in a git grep (`git grep x -- '*.rs'`);
   a non-recursive grep with a context number (`grep -5 x file`) is read as recursive (the
   session's ugrep), so it blocks only when its words don't give a root;
@@ -235,7 +235,7 @@ them at the cap). PR #967 round 1's two cases (`cd ~/.config && cat gh/hosts.yml
    helpers = ["guard-bash-reads/ledger.tsv"]
    ```
 3. Test plan: `python3 -I .claude/hooks/guard.py --selftest` (all pass);
-   `cargo xtask protected-tests` (the new entry: `guard-bash-reads: 14705/14705 passed`, about
+   `cargo xtask protected-tests` (the new entry: `guard-bash-reads: 15440/15440 passed`, about
    15 s); in a live session, `grep -rn WORD .` and `rg WORD` from the root and
    `cd ~/.config && cat gh/hosts.yml` are blocked, `grep -rn WORD crates` passes.
 4. Set this file's Status to applied.
