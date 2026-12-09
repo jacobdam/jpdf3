@@ -384,8 +384,9 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     run --debug-assertions <target> fuzz/artifacts/<target>/<artifact> -- -rss_limit_mb=2048
     -timeout=10` (the pass's own command and per-input limits, `fuzz::fuzz_repro_args`, with no time
     budget: libFuzzer runs the one file and exits; the finding can't tell a pass artifact from one
-    the replay saved, and an input only the replay failed, with no sanitizer and under the memory
-    limit, can run clean with it, so the line says so and points to item 13's replay command), or
+    the replay saved, and an input only the replay failed, with no sanitizer and, where the
+    memory limit applies (Linux, item 6), under it, can run clean with it, so the line says so
+    and points to item 13's replay binary, run on that one file), or
     the counts of artifacts copied and not named and `cargo xtask fuzz --target <target> --seconds
     <S>`; either fuzz detail also says that a CI run uploads only the JSON reports
     (`nightly/*.json`), so there the input is lost with the runner and the crash must be found again

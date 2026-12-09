@@ -215,8 +215,9 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
                      artifact `{prefix}{n}` in the nightly's output directory, also left \
                      in `fuzz/artifacts/{}/` on the machine that ran it; {NOT_KEPT}\n\
                      - Reproduce: `cargo {}` (the pass's command; an input only the replay \
-                     failed, with no sanitizer and under the memory limit, can run clean here \
-                     and needs the replay's command, specs/tooling/nightly.md item 13)\n",
+                     failed, with no sanitizer and, where the memory limit applies (Linux), \
+                     under it, can run clean here and needs the replay's binary run on this one \
+                     file, specs/tooling/nightly.md item 13)\n",
                     t.name,
                     t.name,
                     crate::fuzz::fuzz_repro_args(
