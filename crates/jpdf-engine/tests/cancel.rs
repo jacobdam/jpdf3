@@ -74,19 +74,26 @@ fn the_open_stops_at_every_checkpoint_and_opens_again() {
         let checks = counter.checks.load(SeqCst);
         assert!(checks > 10, "{checks} checkpoints");
         if rebuild.is_some() {
-            // The chain read and the first walk alone, which misses: the rebuild's scan and
-            // second walk make checks after them, so they keep the open's signal.
+            // The chain read, the first walk (which misses: the rebuild's trigger) and the
+            // rebuild's scan alone: the second walk makes checks after them, so it checks the
+            // open's signal. And the chain read with the first walk alone: the scan makes
+            // checks after them.
             let (first, cancel) = fires_at(usize::MAX);
             let limits = Limits::default();
             let bytes = FileBytes::whole(&pdf, &limits).expect("store");
-            let xref = XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel);
-            // The walk misses the moved entry (`Malformed`): the trigger of the rebuild.
-            let walked = xref.map(|x| jpdf_cos::flat_page_tree(&x, &limits).is_err());
-            assert_eq!(walked, Ok(true), "the first walk misses");
-            let before = first.checks.load(SeqCst);
+            let xref =
+                XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel).expect("reads");
             assert!(
-                before > 0 && before < checks,
-                "{before} of {checks} before the rebuild"
+                jpdf_cos::flat_page_tree(&xref, &limits).is_err(),
+                "the first walk misses"
+            );
+            let walked = first.checks.load(SeqCst);
+            let rebuilt = xref.rebuild_used_entry().expect("rebuilds");
+            assert!(rebuilt.is_some(), "the scan finds a root");
+            let scanned = first.checks.load(SeqCst);
+            assert!(
+                0 < walked && walked < scanned && scanned < checks,
+                "{walked} after the walk, {scanned} after the scan, of {checks}"
             );
         }
         for k in 1..=checks {

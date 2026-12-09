@@ -70,7 +70,8 @@ fn never_and_a_flag() {
 }
 
 /// The open of a reader is a job: a signal set at any of its checkpoints, for every k, is
-/// `Cancelled`, and one more check than the open makes is never reached. The files: a chain
+/// `Cancelled`, and a signal set one check past the open's last stops the reader's next read,
+/// so the reader returned (a rebuilt one too) keeps the signal. The files: a chain
 /// read; a rebuild's scan, which makes checks after the chain read's (so the rebuild keeps the
 /// signal); and a hybrid file whose `/XRefStm` stream is read (a cancel there is returned, not
 /// read as `XRefStmIgnored`). The open with no signal gives the same reader as one whose signal
@@ -102,6 +103,11 @@ fn the_open_stops_at_every_checkpoint() {
                 "{before} of {checks} before the scan"
             );
         }
+        // The reader the open returns keeps its signal (a rebuilt one too): a signal set at the
+        // first check after the open stops the next read.
+        let (_, cancel) = fires_at(checks.saturating_add(1));
+        let opened = parse(&data, cancel).expect("opens");
+        assert_eq!(opened.resolve(obj(1)), Err(SyntaxError::Cancelled));
         for k in 1..=checks {
             let (_, cancel) = fires_at(k);
             assert_eq!(
@@ -110,8 +116,6 @@ fn the_open_stops_at_every_checkpoint() {
                 "k = {k}"
             );
         }
-        let (_, cancel) = fires_at(checks.saturating_add(1));
-        assert!(parse(&data, cancel).is_ok());
     }
 }
 

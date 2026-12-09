@@ -36,9 +36,10 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    checkpoint a new signal (the next job's); `Cancel::never()` removes it.
 4. **`Cancelled` passes through.** `SyntaxError::Cancelled` is not a result about the bytes.
    Like `NeedData`, every reader passes it on unchanged: the reader's tolerance and fallback
-   paths catch only `Malformed` (the chain read's rebuild, the used-entry rebuild, the scan's
-   resync, the lexer's resume, an unusable indirect `/Length`, a `/Root` or `/Type` read for the
-   report), and a hybrid file's `/XRefStm` read catches `Malformed` and `Unsupported` (the
+   paths catch only `Malformed` (for example the chain read's rebuild and its `/Prev 0`
+   tolerance, the used-entry rebuild, the scan's resync, the lexer's resume, an unusable
+   indirect `/Length`, the look-ahead for a cross-reference stream at a section offset, and
+   jpdf-cos's reads for the report), and a hybrid file's `/XRefStm` read catches `Malformed` and `Unsupported` (the
    `XRefStmIgnored` tolerance). So a cancel never starts a rebuild or a tolerance. Before this
    part the `/XRefStm` read ignored every error but a limit; it now returns `NeedData` and
    `Cancelled` as it returns a limit (ADR 0049 point 6 names the two kinds it ignores).
@@ -116,10 +117,13 @@ Self-check before review:
   - The signal checked before the limit: `a_spent_budget_wins_over_the_signal` fails.
   - A cancel caught as `Malformed` and tolerated (a rebuild started on it): the broken-chain
     fixture's every k must be `Cancelled`, not a rebuilt reader.
-  - A signal dropped by a rebuild: both rebuild fixtures assert that the open makes checks
-    after the part before the rebuild (the chain read alone in jpdf-syntax; the chain read and
-    the first walk in jpdf-engine), so the scan and second walk check the signal (by hand:
-    setting `Cancel::never()` before `rebuilt_by_scan`'s scan fails both, R1.2 of PR #1243).
+  - A signal dropped by a rebuild: in jpdf-syntax the open makes checks after the chain read
+    alone (the scan checks the signal), and a signal set one check past the open's last stops
+    the returned reader's next resolve (the rebuilt reader keeps it). In jpdf-engine the open
+    makes checks after the chain read and first walk (the scan) and after those and the
+    rebuild measured alone (the second walk). By hand (R1.2 and its round 2 check, PR #1243):
+    `Cancel::never()` set before the scan, after it, or on the rebuilt reader before the
+    second walk each fails a test.
   - A signal reset by `begin` or a restore: `begin_and_restore_keep_the_signal`.
   - A reader that swallows `Cancelled` (a tolerance or fallback that catches it): every fake
     signal is set at its k-th check only, so a swallowed cancel reads on and returns `Ok`. The
