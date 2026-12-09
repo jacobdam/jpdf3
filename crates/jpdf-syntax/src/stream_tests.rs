@@ -597,3 +597,41 @@ fn a_failed_stream_leaves_its_length_object_unread() {
     assert_eq!(*doc.resolve(obj(2)).expect("resolves"), Object::Integer(5));
     assert_eq!(doc.recovery(), want);
 }
+
+/// #1120: a resolve that reads a repeated `/Length` notes `RepeatedKey` in the document's
+/// report; one that fails (no `endstream`) takes it back, and a repeat of a key the resolve
+/// doesn't read (`/Filter`, which no open decodes yet) notes nothing.
+#[test]
+fn a_repeated_length_is_reported_by_a_resolve_that_succeeds() {
+    use crate::{Tolerance, Tolerances};
+    let n = len();
+    let repeated = Tolerances::of(&[Tolerance::RepeatedKey]);
+    let ok = |dict: &str| stream_body(dict, "\n", "\n");
+    let failed = |dict: &str| {
+        let mut body = format!("<< {dict} >>\nstream\n").into_bytes();
+        body.extend(DATA);
+        body.extend(b"\nendstrea");
+        body
+    };
+    for (body, resolves, want) in [
+        (ok(&format!("/Length {n}")), true, Tolerances::NONE),
+        (ok(&format!("/Length {n} /Length {n}")), true, repeated),
+        (ok(&format!("/Length {n} /Length 1")), true, repeated),
+        (
+            ok(&format!("/Length {n} /Filter [] /Filter []")),
+            true,
+            Tolerances::NONE,
+        ),
+        (
+            failed(&format!("/Length {n} /Length {n}")),
+            false,
+            Tolerances::NONE,
+        ),
+    ] {
+        let f = file(&[&body]);
+        let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
+        assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+        assert_eq!(doc.resolve(obj(1)).is_ok(), resolves);
+        assert_eq!(doc.recovery().tolerances(), want);
+    }
+}

@@ -46,16 +46,18 @@ impl Table {
         budget: &LexBudget,
     ) -> Result<Self, SyntaxError> {
         let dict = &stream.dict;
-        if dict.get(b"Type").and_then(Object::as_name) != Some(b"ObjStm") {
+        // A repeated key read here is noted in `budget`, so a resolve that fails takes it back.
+        if budget.get(dict, b"Type").and_then(Object::as_name) != Some(b"ObjStm") {
             return Err(malformed("object stream without /Type /ObjStm", at));
         }
-        match dict.get(b"Filter") {
+        match budget.get(dict, b"Filter") {
             None => {}
             Some(Object::Array(filters)) if filters.is_empty() => {}
             Some(_) => return Err(FILTERED),
         }
         let count = |key: &[u8]| {
-            dict.get(key)
+            budget
+                .get(dict, key)
                 .and_then(Object::as_integer)
                 .and_then(|v| usize::try_from(v).ok())
         };

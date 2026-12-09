@@ -41,7 +41,7 @@ SHAPES = [
 
 
 # The update trailer's /Root: a reference (the older trailer's), absent, null, not a reference,
-# and the key twice in each order (the engines keep the last entry, jpdf-syntax the first).
+# and the key twice in each order (the engines and, since #976, jpdf-syntax keep the last entry).
 ROOTS = [
     ("ref", "/Root 1 0 R"),
     ("absent", ""),

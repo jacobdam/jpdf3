@@ -145,13 +145,14 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    can't be repaired fails as before the rebuild. The rebuilt trailer holds `/Root` alone.
    **Encryption** (ADR 0021 point 3, until #568's design; ADR 0022 point 5 over the scan's
    trailers): the trailers are the `trailer` dictionaries that parse and the dictionaries of
-   streams with `/Type /XRef` (read before the stream's body), newest last in file order. When
-   the newest trailer with an `/Encrypt` key holds it once with a `null` value and the newest
-   trailer has exactly one `/Root` key, whose value is a reference (the chain read's test,
-   `xref::one_root_ref`), the document is unencrypted and older `/Encrypt` values are not read
-   (noted as `Tolerance::EncryptNullOverOlder` when one exists). Otherwise a null is no entry,
-   and any non-null `/Encrypt` value, or the key twice, in any trailer makes the document
-   `Unsupported("encrypted documents")`. Cross-reference streams and object streams are
+   streams with `/Type /XRef` (read before the stream's body), newest last in file order. Each
+   entry is the one `Dict::get` reads (P22, #976: a repeated key's last entry, none when that
+   is null), as in the chain read. When the newest trailer with an `/Encrypt` key has no value
+   there (a null, alone or last) and the newest trailer's `/Root` is a reference (the chain
+   read's test, `xref::root_is_ref`), the document is unencrypted and older `/Encrypt` values
+   are not read (noted as `Tolerance::EncryptNullOverOlder` when one exists). Otherwise a null
+   is no entry, and any `/Encrypt` value in any trailer makes the document
+   `Unsupported("encrypted documents")`. The scan notes no `RepeatedKey` (item 6). Cross-reference streams and object streams are
    otherwise read as plain objects (#578).
 6. **The view.** The rebuilt `XrefDocument` is a new value holding the scan's table and
    trailer, with `recovery().rebuild()` set to the cause; its table and trailer never change.
@@ -297,7 +298,7 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   same point), the lexer's position in place of the point fails rules 1 and 3, and a 7-byte
   step-back fails R5.1.
 - **Encryption.** A rebuilt document is never decrypted: any non-null `/Encrypt` the scan finds
-  refuses it, unless item 5's newest lone null decides first, as it does for the chain read
+  refuses it, unless item 5's newest null decides first, as it does for the chain read
   (on the safe side until #568's design says which `/Encrypt` a rebuilt document uses). A
   cross-reference stream's `/Encrypt` is read before its body, so a stream cut before its
   `endstream` is refused too. Not refused: a `trailer` dictionary that fails to parse, and a

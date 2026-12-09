@@ -103,11 +103,11 @@ fn unsupported_structures_are_reported_as_unsupported() {
     );
 }
 
-/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). With a
-/// duplicate key the first entry wins as before #558, null or not (#739), so a null
-/// `/Encrypt` before a reference is still refused. A `/Prev` that is not an integer was
-/// `Malformed` until #1032; it is a section that fails to parse, so it now starts the rebuild,
-/// whose view has the same one page (ADR 0021 point 2).
+/// #558: a trailer entry whose value is `null` is no entry (ISO 32000-2 §7.3.7). A duplicate
+/// key is read by its last entry, null or not (P22, #976; before it, the first entry won, so
+/// the all-null duplicates and `/Encrypt 9 0 R /Encrypt null` were refused). A `/Prev` that is
+/// not an integer was `Malformed` until #1032; it is a section that fails to parse, so it now
+/// starts the rebuild, whose view has the same one page (ADR 0021 point 2).
 #[test]
 fn null_trailer_values_are_no_entry() {
     let enc = Err(EngineError::Unsupported("encrypted documents"));
@@ -116,13 +116,14 @@ fn null_trailer_values_are_no_entry() {
         ("/Encrypt null", Ok((1, None))),
         ("/Prev null", Ok((1, None))),
         ("/Encrypt null /Prev null", Ok((1, None))),
-        // Near misses: a non-null value is still an entry, and a duplicate reads as before
-        // #558, all-null ones included (R4.1).
-        ("/Encrypt null /Encrypt null", enc.clone()),
-        ("/Prev null /Prev null", not_int.clone()),
+        // A duplicate whose last entry is null is no entry, all-null ones included (R4.1).
+        ("/Encrypt null /Encrypt null", Ok((1, None))),
+        ("/Prev null /Prev null", Ok((1, None))),
+        ("/Encrypt 9 0 R /Encrypt null", Ok((1, None))),
+        ("/Prev (x) /Prev null", Ok((1, None))),
+        // Near misses: a non-null value is still an entry, last or alone.
         ("/Encrypt << >>", enc.clone()),
-        ("/Encrypt null /Encrypt 9 0 R", enc.clone()),
-        ("/Encrypt 9 0 R /Encrypt null", enc),
+        ("/Encrypt null /Encrypt 9 0 R", enc),
         ("/Prev (x)", not_int.clone()),
         ("/Prev null /Prev (x)", not_int),
     ] {
@@ -131,11 +132,11 @@ fn null_trailer_values_are_no_entry() {
     }
 }
 
-/// #558 (S3.1): outside the trailer, a duplicate key whose first value is null reads as it did
-/// before #558 (the null), as any duplicate key does. Each caller of
-/// `Dict::get` gets one such row; qpdf, mutool and pdfinfo keep the last value instead (#739).
+/// #558 (S3.1), P22 (#976): outside the trailer, a duplicate key is read by its last entry, as
+/// qpdf, mutool and pdfinfo read it (before #976, the first, so `/Kids null /Kids [3 0 R]` was
+/// "page tree /Kids is not an array"); a last null is no entry.
 #[test]
-fn null_first_duplicate_reads_as_before() {
+fn a_duplicate_key_reads_as_its_last_entry() {
     let tree = |kids: &str| {
         [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -144,6 +145,8 @@ fn null_first_duplicate_reads_as_before() {
         ]
     };
     let (dup, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids null /Kids [3 0 R]"), "");
+    assert_eq!(open(&dup), Ok(1));
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &tree("/Kids [3 0 R] /Kids null"), "");
     assert_eq!(
         open(&dup),
         Err(EngineError::Malformed {
@@ -157,6 +160,13 @@ fn null_first_duplicate_reads_as_before() {
         "<< /Type /Page /Parent 2 0 R >>".to_string(),
     ];
     let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog, "");
+    assert_eq!(open(&dup), Ok(1));
+    let catalog = [
+        "<< /Type /Catalog /Pages 2 0 R /Pages null >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R >>".to_string(),
+    ];
+    let (dup, _) = build(b"%PDF-1.7\n", 1, &catalog, "");
     assert_eq!(
         open(&dup),
         Err(EngineError::Malformed {
@@ -164,7 +174,8 @@ fn null_first_duplicate_reads_as_before() {
             offset: None,
         })
     );
-    // A kid's /Type and an untyped kid's /Kids: the null leaves the kid an untyped page.
+    // A kid's /Type and an untyped kid's /Kids: a last null leaves the kid an untyped page, and
+    // a last value is the kid's (a node, which the flat walk doesn't read).
     let kid = |entries: &str| {
         [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -172,14 +183,31 @@ fn null_first_duplicate_reads_as_before() {
             format!("<< {entries} /Parent 2 0 R >>"),
         ]
     };
-    for entries in ["/Type null /Type /Pages", "/Kids null /Kids [4 0 R]"] {
+    let nested = Err(EngineError::Unsupported("nested page trees"));
+    for (entries, want) in [
+        ("/Type /Pages /Type null", Ok(1)),
+        ("/Kids [4 0 R] /Kids null", Ok(1)),
+        ("/Type null /Type /Pages", nested.clone()),
+        ("/Kids null /Kids [4 0 R]", nested.clone()),
+    ] {
         let (dup, _) = build(b"%PDF-1.7\n", 1, &kid(entries), "");
-        assert_eq!(open(&dup), Ok(1), "{entries}");
+        assert_eq!(open(&dup), want, "{entries}");
     }
-    // The object at startxref is not a cross-reference stream.
-    let at_startxref = b"%PDF-1.7\n1 0 obj << /Type null /Type /XRef /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n";
+    // The object at startxref: a /Type whose last entry is /XRef is a cross-reference stream
+    // (read as one, it fails at its missing /W), one whose last entry is null is not.
+    let at_startxref = |types: &str| {
+        format!("%PDF-1.7\n1 0 obj << {types} /Size 1 >> stream\nendstream\nendobj\nstartxref\n9\n%%EOF\n")
+            .into_bytes()
+    };
     assert_eq!(
-        open(at_startxref),
+        open(&at_startxref("/Type null /Type /XRef")),
+        Err(EngineError::Malformed {
+            what: "invalid /W in cross-reference stream",
+            offset: Some(9),
+        })
+    );
+    assert_eq!(
+        open(&at_startxref("/Type /XRef /Type null")),
         Err(EngineError::Malformed {
             what: "expected 'xref'",
             offset: Some(9),
@@ -188,7 +216,8 @@ fn null_first_duplicate_reads_as_before() {
 }
 
 /// #558: an older trailer's `/Encrypt null` and the newest trailer's `/Prev null` are no entry
-/// either; a null `/Prev` before a non-null one reads as before #558 (not an integer).
+/// either; a repeated `/Prev` is read by its last entry (P22, #976; before it, a null `/Prev`
+/// before a non-null one was "not an integer", and a non-null one before a null was followed).
 #[test]
 fn null_values_in_update_trailers() {
     let (base, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "/Encrypt null");
@@ -210,18 +239,31 @@ fn null_values_in_update_trailers() {
         out
     };
     let update = |trailer: &str| update_of(&base, trailer);
-    // The older section is read: its /Root makes the update's /Pages count 2 pages.
-    assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
-    // A null `/Prev` before an integer reads as before #558 (not an integer): a bad section,
-    // which since #1032 starts the rebuild. The scan's view is the whole file: the last
-    // `2 0 obj` (2 kids) under the catalog of the base revision.
+    // The older section is read: the catalog (object 1) is only there, and it makes the
+    // update's /Pages count 2 pages. The update names /Root itself: since ADR 0039 point 3 an
+    // older trailer's /Root is not read.
     assert_eq!(
-        open_cause(&update(&format!("/Prev null /Prev {first_xref}"))),
-        Ok((2, Some(RebuildCause::BadSection)))
+        open(&update(&format!("/Root 1 0 R /Prev {first_xref}"))),
+        Ok(2)
+    );
+    // A repeated `/Prev` is read by its last entry (P22, #976): an integer last is followed,
+    // with no rebuild (before #976, the null first was "not an integer", which since #1032
+    // started the rebuild); a null last ends the chain, so object 1, only in the base
+    // section, is not in the table.
+    assert_eq!(
+        open_cause(&update(&format!(
+            "/Root 1 0 R /Prev null /Prev {first_xref}"
+        ))),
+        Ok((2, None))
     );
     assert_eq!(
-        open(&update(&format!("/Prev {first_xref} /Prev null"))),
-        Ok(2)
+        open(&update(&format!(
+            "/Root 1 0 R /Prev {first_xref} /Prev null"
+        ))),
+        Err(EngineError::Malformed {
+            what: "catalog is not a dictionary",
+            offset: None,
+        })
     );
     // Near miss: /Prev null alone ends the chain, so the update has no /Root.
     assert_eq!(
@@ -269,7 +311,9 @@ fn null_values_in_update_trailers() {
         enc
     );
     assert_eq!(
-        open(&update(&format!("/Encrypt 9 0 R /Prev {first_xref}"))),
+        open(&update(&format!(
+            "/Root 1 0 R /Encrypt 9 0 R /Prev {first_xref}"
+        ))),
         enc
     );
 }
@@ -750,10 +794,14 @@ fn out_of_range_xref_offset_starts_the_rebuild() {
     assert_eq!(open_cause(&bad), Ok((1, Some(RebuildCause::UsedEntry))));
 }
 
-/// #78: an incremental update whose trailer omits `/Root` (§7.5.6 says it should repeat it; real
-/// writers don't) takes it from the older trailer.
+/// ADR 0039 point 3 (which reverses #78's `/Root` item): an incremental update whose trailer has
+/// no `/Root` reference (absent, `null`, an integer, a direct dictionary) is refused with the
+/// error of a chain with no `/Root` (qpdf and mutool find no `/Root` in all but the direct
+/// dictionary, which they read as the catalog, not the older trailer's); only `/Size` still comes
+/// from the older trailer. Before ADR 0039 this test was
+/// `update_trailer_without_root_uses_the_older_root` and these updates opened as 2 pages.
 #[test]
-fn update_trailer_without_root_uses_the_older_root() {
+fn update_trailer_without_root_is_refused() {
     let (mut file, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let update = |file: &[u8], trailer: &str| {
         let mut out = file.to_vec();
@@ -772,20 +820,30 @@ fn update_trailer_without_root_uses_the_older_root() {
         );
         out
     };
-    assert_eq!(open(&update(&file, "/Size 5")), Ok(2));
-    assert_eq!(open(&update(&file, "")), Ok(2));
-    assert_eq!(open(&update(&file, "/Size 5 /Root 9")), Ok(2));
+    let refused = Err(EngineError::Malformed {
+        what: "trailer /Root is not a reference",
+        offset: None,
+    });
+    for trailer in [
+        "/Size 5",
+        "",
+        "/Size 5 /Root 9",
+        "/Size 5 /Root null",
+        "/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>",
+    ] {
+        assert_eq!(open(&update(&file, trailer)), refused, "{trailer}");
+    }
+    // The update's own /Root opens it; the /Size half of #78 stays: an update without /Size
+    // takes the older trailer's.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
+    assert_eq!(open(&update(&file, "/Root 1 0 R")), Ok(2));
     // Near miss: no trailer in the chain has a usable /Root.
     let (no_root, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let no_root = String::from_utf8_lossy(&no_root).replace("/Root 1 0 R", "/Root 1    ");
     file = no_root.into_bytes();
-    assert_eq!(
-        open(&update(&file, "/Size 5")),
-        Err(EngineError::Malformed {
-            what: "trailer /Root is not a reference",
-            offset: None,
-        })
-    );
+    assert_eq!(open(&update(&file, "/Size 5")), refused);
+    // Its update with its own /Root opens: the older trailer's /Root is not read at all.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
 }
 
 /// #78: a page tree kid without a `/Type` name is a page unless it has `/Kids`; a wrong name is

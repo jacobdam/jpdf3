@@ -345,23 +345,27 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 
 ## P22. A repeated dictionary key is read by one rule, in jpdf-syntax
 - **Invariant:** how a key that appears more than once in a dictionary is read is decided
-  in jpdf-syntax, for every dictionary the reader reads (`Dict::get`; `TrailerParts::fill_from`
-  and PR #870's repeated-`/Root` check are the known second readings, which #739 makes one
-  rule with it). No crate other than jpdf-syntax inspects a dictionary's entries for
+  in jpdf-syntax, for every dictionary the reader reads: `Dict::get` reads the last entry, and
+  no entry when that is null, as qpdf, mutool and pdfinfo read every repeat measured (#739,
+  #976); `TrailerParts::fill_from` and the trailer `/Encrypt` and `/ID` reads use it. No crate
+  other than jpdf-syntax inspects a dictionary's entries for
   repeated keys or refuses, compares or picks among a repeated key's values: for any key it
   reads, in a dictionary within its entry bound, its outcome with the key repeated equals
   its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
-  entry holding the value for `Some`). The rule's reading is measured by its own P14 table,
-  with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
-  twice" value.
+  entry holding the value for `Some`), except the recovery report's `RepeatedKey`, which
+  jpdf-syntax's lookup (`Dict::lookup`) sets for a repeat (#1120, specs/core/recovery.md).
+  The rule's reading is measured by its own P14 table, with a near miss for each caller
+  (#739); a tolerance's own table doesn't repeat the "key twice" value.
 - **Decided in:** ADR 0033.
-- **Enforced by:** nothing yet; ADR 0033 task 1 adds jpdf-crypt's equivalence test
-  (measurement) and #739 the rule's table. That no other crate scans for repeated keys is
-  reviewer vigilance.
+- **Enforced by:** measurement: the engine tables of specs/core/repeated-keys.md and their
+  tests, which check each engine and jpdf against the last-entry reading on every repeat row
+  (#974, #975, #976); ADR 0033 task 1 adds jpdf-crypt's equivalence test. That no other crate
+  scans for repeated keys is reviewer vigilance.
 - **Reviewers check:** no code outside jpdf-syntax iterates a dictionary's entries to find,
   count, compare or choose among repeated keys (counting all entries for a size bound is
-  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` (directly or
-  through a helper that calls it); a security handler value accepted outside ADR 0033
+  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` or
+  `Dict::get_noting` (directly or through a helper that calls one), never reading whether a
+  key repeats; a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
 
@@ -452,6 +456,36 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `crates/jpdf-engine/`, `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-font/`,
   `crates/jpdf-color/`, `crates/jpdf-text/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
   `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
+
+## P34. Stream data is decoded through the document's one seam, one counter and the engine's backends
+- **Invariant:** every decode of a document's stream data runs `jpdf_filters::decode` through
+  the document's one `StreamDecoder` (a jpdf-syntax trait that jpdf-filters implements), built
+  by jpdf-engine over the backends it alone constructs from jpdf-backends, under the limits the
+  document was opened with (clamped, P1), and charges the document's one decode counter
+  (`DecodeBudget`), which lives in jpdf-syntax's document state and whose kind, per document or
+  per job, is ADR 0046's (P31). A cross-reference or object stream decodes its whole chain or
+  fails with `Malformed` at its offset, a `LimitExceeded` of the limit's own kind (the memory
+  refusal included), or `Unsupported`; a refused chain is refused before any stage runs; a
+  failed decode keeps its charges and caches nothing. Decryption runs before decoding, through
+  the `Decryptor`.
+- **Decided in:** ADR 0049.
+- **Enforced by:** nothing yet. ADR 0049 task 1 adds the types (the trait and its kind enum, the
+  required decoder argument of `XrefDocument::parse` and `open`, the limits and counter passed
+  by the document), task 2 the decoder's tests, task 3 the jpdf-cli dependency gate's new
+  allowed set and registry rule and the limits harness's decode cases, task 4 the
+  object-stream case; reviewer vigilance for what they don't see.
+- **Reviewers check:** no code outside jpdf-filters calls `jpdf_filters::decode` on a
+  document's stream data except through the seam; no code builds a second backend set, a
+  decoder with limits of its own, or a second decode counter for a document (a `DecodeBudget`
+  built outside jpdf-syntax's document state is a finding, tests of jpdf-filters' own functions
+  aside); the counter is restored with the other `DocState` counters on `NeedData` (P30); no
+  reader catches a `LimitExceeded` from a decode (only a `Malformed` or `Unsupported` at an
+  `/XRefStm` is ignored); the `StreamDecoder` never decrypts and the `Decryptor` never decodes;
+  a binding passes no backend or decoder; a backend that allocates outside `jpdf-mem` runs
+  inside an `admit` (P8); a new crate on the jpdf-cli path comes with its own limits-harness
+  case in the same PR.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
+  `crates/jpdf-backends/`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
 
 ## P35. A tool run longer than a session keeps checked per-unit records outside the checkout and publishes only what one run writes
 - **Invariant:** a development tool whose run can outlast a session (the archive build of

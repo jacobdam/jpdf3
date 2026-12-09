@@ -1,0 +1,9 @@
+## 04:50 UTC PR #1195 design window: owner /approve, ADR 0049 tasks filed, merged
+- Session: worker design-window #1195
+- Picked: rule c (`design-window`) because the owner's `/approve` (https://github.com/jacobdam/jpdf3/pull/1195#issuecomment-7540777330, 04:53 UTC) stands on PR #1195, after the head af051ac's `ai-review` success, which counts from the round 4 triage comment of 02:17 UTC; no `/hold` (ops/tick/design-technical.md step 5). The `git merge-tree` check against origin/main was clean.
+- Did: posted "picked up" on the `/approve`. Filed ADR 0049's four tasks (none filed before, no `Designed in: #1093` issue existed): task 1 is #1024 with its body rewritten to the ADR's scope (the seam, `NoDecoder`, `DecodeBudget` in jpdf-syntax, the cross-reference stream reads; #1029's folded nits kept), task 2 #1202 (`area:syntax`) and task 3 #1203 (`area:engine`), both new, `origin:discovery`, `exit-path`, M1, sub-issues of #1093; task 4 is #1037, narrowed to plain documents with harness case (c), `ready` removed for the Planner (it now depends on #1203). #1024 and #1037 keep their parents #575 and #576 (an issue has one parent; ops/TICK.md §0 links only a part whose parent is null). Every task has `Designed in: #1093` and a `Depends on:` line naming #1093 and the task before it. #581: `#1037` added to its body's `Depends on:` line and point 5's decrypt-then-decode order commented. The order rule of point 2 commented on #1155 and #1108. Commented `tasks filed: #1024, #1202, #1203, #1037 (PR #1195)` on #1093, enabled auto-merge, removed `owner-todo` from #1093, posted "done:".
+- Result: PR #1195 merged (1cf5acab), closing #1093. This records PR holds only this entry.
+- Cost: ~15% of context; review rounds n/a (no review round); regraded 0, overturned 0; deferred: none
+- Codex: skipped (no review round)
+- Lesson: none
+- Ignored: none

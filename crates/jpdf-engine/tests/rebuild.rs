@@ -453,10 +453,13 @@ fn comments_and_names_hold_no_keywords() {
 }
 
 /// ADR 0022 point 5 over the scan's trailers (ADR 0021 point 3; S1.5): the newest trailer with
-/// an `/Encrypt` key decides, so a lone null there, when the newest trailer has exactly one
-/// `/Root` reference, leaves an older `/Encrypt` unread; a cross-reference stream's dictionary
-/// counts as a trailer. Near misses: no `/Root`, a `/Root` that is not a reference or two in
-/// the newest trailer, `/Encrypt` twice, a newer non-null value. Engine readings (R2.3, the
+/// an `/Encrypt` key decides, so a null there, when the newest trailer's `/Root` is a
+/// reference, leaves an older `/Encrypt` unread; a cross-reference stream's dictionary counts as
+/// a trailer. Each entry is the one `Dict::get` reads (P22, #976: a repeated key's last), so
+/// `/Root` twice and `/Encrypt null` twice decide as their last entries alone do (before #976
+/// both were near misses, refused). Near misses: no `/Root`, a `/Root` that is not a reference
+/// (alone, or as the last of two), a last `/Encrypt` value after a null, a newer non-null value.
+/// Engine readings (R2.3, the
 /// `/Encrypt` object 9 is missing in every file): qpdf and pdfinfo read each as 1 unencrypted
 /// page, except that qpdf fails on `null-root-not-ref` (no `/Root` dictionary) and pdfinfo
 /// reports the missing object 9 on `null-no-root`, `null-root-not-ref` and `value-over-null`;
@@ -493,6 +496,32 @@ fn a_newer_null_encrypt_decides_in_the_scan() {
         + "trailer\n<< /Root 1 0 R /Encrypt null >>\n"
         + "8 0 obj\n<< /Type /XRef /Length 0 >>\nstream\n\nendstream\nendobj\n";
     assert_eq!(open("xref-stream-rootless-newest", &xref_rootless), enc);
+    // Repeats read as their last entry (P22, #976): the scan notes no `RepeatedKey`
+    // (specs/core/recovery.md).
+    for (name, newest) in [
+        (
+            "null-two-roots",
+            "trailer\n<< /Root 1 0 R /Root 1 0 R /Encrypt null >>\n",
+        ),
+        (
+            "null-root-ref-last",
+            "trailer\n<< /Root 1 /Root 1 0 R /Encrypt null >>\n",
+        ),
+        (
+            "null-twice",
+            "trailer\n<< /Root 1 0 R /Encrypt null /Encrypt null >>\n",
+        ),
+        (
+            "null-after-value",
+            "trailer\n<< /Root 1 0 R /Encrypt 9 0 R /Encrypt null >>\n",
+        ),
+    ] {
+        assert_eq!(
+            open(name, &(text.clone() + older + newest)),
+            null_over,
+            "{name}"
+        );
+    }
     for (name, newest) in [
         ("null-no-root", "trailer\n<< /Encrypt null >>\n"),
         // A `/Root` that is not a reference (S2.7).
@@ -501,12 +530,12 @@ fn a_newer_null_encrypt_decides_in_the_scan() {
             "trailer\n<< /Root 1 /Encrypt null >>\n",
         ),
         (
-            "null-two-roots",
-            "trailer\n<< /Root 1 0 R /Root 1 0 R /Encrypt null >>\n",
+            "null-root-not-ref-last",
+            "trailer\n<< /Root 1 0 R /Root 1 /Encrypt null >>\n",
         ),
         (
-            "null-twice",
-            "trailer\n<< /Root 1 0 R /Encrypt null /Encrypt null >>\n",
+            "value-after-null",
+            "trailer\n<< /Root 1 0 R /Encrypt null /Encrypt 9 0 R >>\n",
         ),
         (
             "value-over-null",

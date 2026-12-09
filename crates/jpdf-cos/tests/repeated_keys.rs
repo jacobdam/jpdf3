@@ -1,5 +1,5 @@
 //! #974 (part 1 of #739; P14, P22, ADR 0033): a repeated dictionary key, against the committed
-//! engine table.
+//! engine table; #976 (part 3): jpdf's rule, read from it.
 //!
 //! `tests/engines/repeated_keys.tsv` is the output of `tests/engines/repeated_keys.py`: for each
 //! key the reader reads (a row key `<dictionary>.<key>`) and each repeat shape (`-` no entry,
@@ -14,9 +14,10 @@
 //!   other (`SPLIT`), they read its last entry alone so too; byte-identical files of different
 //!   rows read alike;
 //! - jpdf (`XrefDocument::parse` and `flat_page_tree`: page count and tolerance kinds, or the
-//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads each such file as
-//!   the file with its last entry alone, except the rows `JPDF_TODAY` lists, which part 3 (#976)
-//!   changes on purpose, with the one-entry files jpdf reads each of them as today.
+//!   error) tells `a` from `b` on the keys `JPDF_DISTINGUISHED` names, and reads every file with
+//!   a repeat as the file with its last entry alone (`Dict::get`'s rule since #976). That
+//!   reading leaves out `RepeatedKey` (#1120), which says that a key repeats, not which entry
+//!   was read; `jpdf_reports_each_repeat_it_reads` pins it on every row.
 //!
 //! Each row compares a file with a repeat to the one-entry files of the same key, never to
 //! another key's or to what the engines read for one entry: how jpdf reads one entry (a lone
@@ -24,13 +25,13 @@
 
 use std::collections::BTreeMap;
 
-use jpdf_syntax::{Limits, XrefDocument};
+use jpdf_syntax::{Limits, Recovery, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/repeated_keys.tsv");
 
 /// The script's `KEYS`: the row key (`<dictionary>.<key>`, with a `~` suffix for a second pair of
 /// values) and the key's two values (`PREV`: the base section's offset).
-const KEYS: [(&str, &str, &str); 16] = [
+const KEYS: [(&str, &str, &str); 17] = [
     ("trailer.Root", "1 0 R", "5 0 R"),
     ("trailer.Root~str", "1 0 R", "(x)"),
     ("trailer.Size", "10", "/N"),
@@ -47,6 +48,7 @@ const KEYS: [(&str, &str, &str); 16] = [
     ("page.Type", "/Page", "/Foo"),
     ("page.Type~pages", "/Page", "/Pages"),
     ("page.Kids", "[4 0 R]", "[]"),
+    ("xrefstm.Type", "/XRef", "/Catalog"),
 ];
 
 /// The script's `SHAPES`, in its order.
@@ -68,38 +70,6 @@ const SPLIT: &str = "\
     pages.Count:ab pages.Count:an pages.Count:nn pages.Count:anb pages.Count:abn \
     page.Type~pages:ab page.Type~pages:anb \
     page.Kids:aa page.Kids:ab page.Kids:ba page.Kids:na page.Kids:an page.Kids:nn page.Kids:anb page.Kids:abn";
-
-/// The rows (`<key>:<shape>`) jpdf reads unlike the file with their last entry alone, each with
-/// the one-entry files (`-`, `a`, `b`, `n`) whose reading jpdf gives it today (none: `*`):
-/// - `Dict::get` reads the first entry, a null included, so `ab` reads as `a`;
-/// - `update.Prev:na` and `:nn` read as `b`: `Dict::get` answers the first null, which is
-///   "/Prev is not an integer", the chain read's error `/N` gives, which since #1032 starts the
-///   rebuild (`rebuilt BadSection`);
-/// - `TrailerParts::fill_from` keeps the first usable `/Root` (a reference) and `/Size` (an
-///   integer), skipping a null or another type with `TrailerEntryFallback`, so
-///   the `na` rows of the `/Root` and `/Size` keys and the `ba` rows of the keys whose `b` is
-///   not usable (`trailer.Root~str`, `update.Root~str`, `trailer.Size`) read as `a` with that
-///   kind added, as no one-entry file does (`*`);
-/// - `trailer.Encrypt:an`, `:nn` and `:abn` are refused as encrypted documents, as `a` and `b`
-///   are (an unresolved reference counts as present): the trailer check asks whether
-///   `Dict::get` answers anything, and it answers their first entry (for `nn`, the first null).
-const JPDF_TODAY: &str = "\
-    trailer.Root:ab=a trailer.Root:ba=b trailer.Root:na=* trailer.Root:an=a trailer.Root:anb=a trailer.Root:abn=a \
-    trailer.Root~str:ab=a trailer.Root~str:ba=* trailer.Root~str:na=* trailer.Root~str:an=a trailer.Root~str:anb=a trailer.Root~str:abn=a \
-    trailer.Size:ab=a trailer.Size:ba=* trailer.Size:na=* trailer.Size:an=a trailer.Size:anb=a trailer.Size:abn=a \
-    trailer.Size~int:ab=a trailer.Size~int:ba=b trailer.Size~int:na=* trailer.Size~int:an=a trailer.Size~int:anb=a trailer.Size~int:abn=a \
-    trailer.Encrypt:an=ab trailer.Encrypt:nn=ab trailer.Encrypt:abn=ab \
-    update.Root:ab=a update.Root:ba=b update.Root:na=* update.Root:an=a update.Root:anb=a update.Root:abn=a \
-    update.Root~str:ab=a update.Root~str:ba=* update.Root~str:na=* update.Root~str:an=a update.Root~str:anb=a update.Root~str:abn=a \
-    update.Prev:ab=a update.Prev:ba=b update.Prev:na=b update.Prev:an=a update.Prev:nn=b update.Prev:anb=a update.Prev:abn=a \
-    catalog.Pages:ab=a catalog.Pages:ba=b catalog.Pages:na=-n catalog.Pages:an=a catalog.Pages:anb=a catalog.Pages:abn=a \
-    catalog.Type:ab=a catalog.Type:ba=-bn catalog.Type:na=-bn catalog.Type:an=a catalog.Type:anb=a catalog.Type:abn=a \
-    pages.Kids:ab=a pages.Kids:ba=b pages.Kids:na=-n pages.Kids:an=a pages.Kids:anb=a pages.Kids:abn=a \
-    pages.Count:ab=a pages.Count:ba=-bn pages.Count:na=-bn pages.Count:an=a pages.Count:anb=a pages.Count:abn=a \
-    pages.Type:ab=a pages.Type:ba=-bn pages.Type:na=-bn pages.Type:an=a pages.Type:anb=a pages.Type:abn=a \
-    page.Type:ab=a page.Type:ba=b page.Type:na=-n page.Type:an=a page.Type:anb=a page.Type:abn=a \
-    page.Type~pages:ab=a page.Type~pages:ba=b page.Type~pages:na=-n page.Type~pages:an=a page.Type~pages:anb=a page.Type~pages:abn=a \
-    page.Kids:na=-n page.Kids:an=ab page.Kids:abn=ab";
 
 fn values(shape: &str, a: &str, b: &str) -> Vec<String> {
     if shape == "-" {
@@ -193,6 +163,9 @@ fn build(row: &str, shape: &str) -> Vec<u8> {
         data.extend_from_slice(b"\nendobj\n");
     }
     let base = data.len();
+    if where_ == "xrefstm" {
+        return xref_stream_file(data, &offs, key, &vals);
+    }
     data.extend_from_slice(b"xref\n0 7\n0000000000 65535 f\r\n");
     let off = |n: u32| offs.get(&n).copied().unwrap_or_default();
     for n in 1..7 {
@@ -234,6 +207,50 @@ fn build(row: &str, shape: &str) -> Vec<u8> {
     data
 }
 
+/// The script's `xref_stream_file`: `data` closed by object 10, an unfiltered cross-reference
+/// stream (`/W [1 4 2]`, objects 0 to 10) whose `key` has `values`, at `startxref`.
+fn xref_stream_file(
+    mut data: Vec<u8>,
+    offs: &BTreeMap<u32, usize>,
+    key: &str,
+    values: &[String],
+) -> Vec<u8> {
+    let at = data.len();
+    let mut rows = Vec::new();
+    for n in 0..11_u32 {
+        let off = if n == 10 {
+            Some(at)
+        } else {
+            offs.get(&n).copied()
+        };
+        match off {
+            Some(off) => {
+                rows.push(1);
+                rows.extend_from_slice(&u32::try_from(off).unwrap_or(u32::MAX).to_be_bytes());
+                rows.extend_from_slice(&[0, 0]);
+            }
+            None => {
+                rows.extend_from_slice(&[0, 0, 0, 0, 0]);
+                rows.extend_from_slice(if n == 0 { &[0xff, 0xff] } else { &[0, 0] });
+            }
+        }
+    }
+    let length = rows.len().to_string();
+    let items = [
+        ("Type", "/XRef"),
+        ("Size", "11"),
+        ("W", "[1 4 2]"),
+        ("Root", "1 0 R"),
+        ("Length", length.as_str()),
+    ];
+    data.extend_from_slice(b"10 0 obj\n");
+    data.extend_from_slice(&dict_text(&items, Some(key), values));
+    data.extend_from_slice(b"\nstream\n");
+    data.extend_from_slice(&rows);
+    data.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    data
+}
+
 fn fnv1a64(data: &[u8]) -> String {
     let h = data.iter().fold(0xCBF2_9CE4_8422_2325_u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01B3)
@@ -241,22 +258,28 @@ fn fnv1a64(data: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// jpdf's reading: the page count, the tolerance kinds and the rebuild's cause, or the error.
-fn jpdf(data: &[u8]) -> String {
+/// jpdf's open: `XrefDocument::parse`, then the page walk; the page count and the report.
+fn open(data: &[u8]) -> Result<(usize, Recovery), jpdf_cos::CosError> {
     let limits = Limits::default();
-    let opened = XrefDocument::parse(data, &limits)
+    XrefDocument::parse(data, &limits)
         .map_err(jpdf_cos::CosError::from)
         .and_then(|doc| {
             let (pages, walked) = jpdf_cos::flat_page_tree(&doc, &limits)?;
             Ok((pages, doc.recovery().adding(walked)))
-        });
-    match opened {
+        })
+}
+
+/// jpdf's reading: the page count, the tolerance kinds but `RepeatedKey` and the rebuild's
+/// cause, or the error.
+fn jpdf(data: &[u8]) -> String {
+    match open(data) {
         // Since #1032 a file whose chain read is malformed (`update.Prev`'s `/N`) is rebuilt;
         // the cause is part of the reading, so the rebuilt view is told from the chain's.
         Ok((pages, recovery)) => {
             let kinds: Vec<String> = recovery
                 .tolerances()
                 .iter()
+                .filter(|k| *k != Tolerance::RepeatedKey)
                 .map(|k| format!("{k:?}"))
                 .collect();
             match recovery.rebuild() {
@@ -313,7 +336,7 @@ fn table_has_this_tests_rows_each_tied_to_its_file() {
     let mut sorted = want.clone();
     sorted.sort();
     assert_eq!(got, sorted);
-    assert_eq!(got.len(), 16 * 12);
+    assert_eq!(got.len(), 17 * 12);
 }
 
 /// The one-entry file a row's last entry gives: `-`, `a`, `b` or `n`.
@@ -341,7 +364,7 @@ fn every_engine_reads_a_repeated_key_as_its_last_entry() {
             }
         }
     }
-    assert_eq!(checked, 16 * 8 * 3);
+    assert_eq!(checked, 17 * 8 * 3);
     // Where every engine reads `a` and `b` differently, a repeat shows which entry it takes.
     let distinguished: Vec<&str> = KEYS
         .iter()
@@ -429,27 +452,14 @@ fn identical_files_read_alike() {
     assert_eq!(rows[&("trailer.Root".to_owned(), "b".to_owned())], second);
 }
 
-/// Which of the one-entry files (`-`, `a`, `b`, `n`) jpdf reads like `reading`, or `*`.
-fn like(key: &str, reading: &str) -> String {
-    let same: String = ["-", "a", "b", "n"]
-        .into_iter()
-        .filter(|s| jpdf(&build(key, s)) == reading)
-        .collect();
-    if same.is_empty() {
-        "*".to_owned()
-    } else {
-        same
-    }
-}
-
 /// The keys whose `a` and `b` files jpdf reads differently (page count, tolerance kinds,
 /// rebuild or error), so that its reading of a repeat there shows which entry it took. jpdf refuses both
 /// `trailer.Encrypt` files (an unresolved reference counts as present) and both `page.Kids`
 /// files (a nested page tree), so on those two keys only a null entry tells a repeat's
-/// readings apart (`trailer.Encrypt:an` is refused, as `a` is, while `n` opens).
+/// readings apart (`trailer.Encrypt:na` is refused, as `a` is, while `an` opens, as `n` does).
 const JPDF_DISTINGUISHED: &str = "trailer.Root trailer.Root~str trailer.Size \
     trailer.Size~int update.Root update.Root~str update.Prev catalog.Pages catalog.Type \
-    pages.Kids pages.Count pages.Type page.Type page.Type~pages";
+    pages.Kids pages.Count pages.Type page.Type page.Type~pages xrefstm.Type";
 
 #[test]
 fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
@@ -467,39 +477,50 @@ fn jpdf_tells_a_from_b_on_the_keys_it_reads() {
     );
 }
 
+/// P22's rule (#976): jpdf reads every repeat row as the file with its last entry alone, as each
+/// engine does (`every_engine_reads_a_repeated_key_as_its_last_entry`). Before #976, 91 of the
+/// 128 rows read otherwise (`Dict::get` read the first entry, `TrailerParts::fill_from` the first
+/// usable one, and the trailer `/Encrypt` check refused a first entry whatever followed it).
+/// Where the engines split on a repeat (`SPLIT`), they split as on its last entry alone, so
+/// jpdf reads that row as it reads its last entry, whose reading is not this table's question.
 #[test]
-fn jpdf_reads_a_repeated_key_as_its_last_entry_except_the_rows_part_3_changes() {
+fn jpdf_reads_a_repeated_key_as_its_last_entry() {
     let mut differ = Vec::new();
+    let mut checked = 0;
     for (k, _, _) in KEYS {
         for s in repeats() {
-            let reading = jpdf(&build(k, s));
-            if reading != jpdf(&build(k, &last(s))) {
-                differ.push(format!("{k}:{s}={}", like(k, &reading)));
+            if jpdf(&build(k, s)) != jpdf(&build(k, &last(s))) {
+                differ.push(format!("{k}:{s}"));
             }
+            checked += 1;
         }
     }
-    assert_eq!(
-        differ.join(" "),
-        JPDF_TODAY.split_whitespace().collect::<Vec<_>>().join(" ")
-    );
+    assert_eq!(differ, Vec::<String>::new());
+    assert_eq!(checked, 17 * 8);
 }
 
-/// jpdf's whole reading (page count, `+`, tolerance kinds) of the rows whose letters in
-/// `JPDF_TODAY` don't name it: each `*` row, which reads as its first usable entry with
-/// `TrailerEntryFallback` added (for the update rows, the update's `1 0 R`, typed, not the base
-/// trailer's untyped `5 0 R`), and the `/Size` order rows, where the size jpdf keeps decides
-/// `SizeTooSmall` (S2.1, S2.2 of PR #977).
+/// jpdf's whole reading (page count, `+`, tolerance kinds) of the rows where it was not the last
+/// entry's before #976 and no one-entry file read so (first usable entry with
+/// `TrailerEntryFallback` added), of the `/Size` order rows, where the size jpdf keeps decides
+/// `SizeTooSmall` (S2.1, S2.2 of PR #977), and of the update rows whose last `/Root` is not
+/// usable, which keep no `/Root` (ADR 0039 point 3, #1011: an older trailer's is not read) and
+/// are refused as the update with that last entry alone is (before #1011 they fell back to the
+/// base trailer's untyped second catalog with `TrailerEntryFallback`, S1.1 of PR #1121). And the
+/// cross-reference stream's `/Type` in both orders (#976's issue): `/XRef` last is the stream;
+/// `/Catalog` last is not a cross-reference section, so the chain read fails there (`expected
+/// 'xref'`, pinned in jpdf-syntax's `a_prev_stream_is_read_by_its_last_type`) and since #1032 the
+/// rebuild reads the file (`NoSectionAtOffset`), as it reads the stream with `/Catalog` alone.
 const JPDF_EXACT: &str = "\
-    trailer.Root:na=1+TrailerEntryFallback trailer.Root~str:ba=1+TrailerEntryFallback \
-    trailer.Root~str:na=1+TrailerEntryFallback trailer.Size:ba=1+TrailerEntryFallback \
-    trailer.Size:na=1+TrailerEntryFallback trailer.Size~int:a=1+ \
-    trailer.Size~int:b=1+SizeTooSmall trailer.Size~int:ab=1+ \
-    trailer.Size~int:ba=1+SizeTooSmall trailer.Size~int:na=1+TrailerEntryFallback \
-    update.Root:na=1+TrailerEntryFallback update.Root~str:ba=1+TrailerEntryFallback \
-    update.Root~str:na=1+TrailerEntryFallback";
+    trailer.Root:na=1+ trailer.Root~str:ba=1+ trailer.Root~str:na=1+ trailer.Size:ab=1+SizeMissing \
+    trailer.Size:ba=1+ trailer.Size:na=1+ trailer.Size~int:a=1+ trailer.Size~int:b=1+SizeTooSmall \
+    trailer.Size~int:ab=1+SizeTooSmall trailer.Size~int:ba=1+ trailer.Size~int:na=1+ \
+    update.Root:na=1+ update.Root~str:ba=1+ update.Root~str:na=1+ \
+    update.Root:an=x+malformed+PDF:+trailer+/Root+is+not+a+reference \
+    update.Root~str:ab=x+malformed+PDF:+trailer+/Root+is+not+a+reference \
+    xrefstm.Type:ab=1++rebuilt+NoSectionAtOffset xrefstm.Type:ba=1+";
 
 #[test]
-fn jpdf_readings_the_letters_dont_name_are_pinned() {
+fn jpdf_readings_of_the_changed_rows_are_pinned() {
     let mut checked = 0;
     for row in JPDF_EXACT.split_whitespace() {
         let (row, want) = row.split_once('=').unwrap_or_default();
@@ -507,11 +528,156 @@ fn jpdf_readings_the_letters_dont_name_are_pinned() {
         assert_eq!(jpdf(&build(key, shape)).replace(' ', "+"), want, "{row}");
         checked += 1;
     }
-    assert_eq!(checked, 13);
-    // Every `*` row of JPDF_TODAY is here.
-    for row in JPDF_TODAY.split_whitespace() {
-        if let Some(row) = row.strip_suffix("=*") {
-            assert!(JPDF_EXACT.contains(&format!("{row}=")), "{row}");
+    assert_eq!(checked, 18);
+}
+
+const XREF_TABLE: &str = include_str!("engines/repeated_keys_xref.tsv");
+
+/// The script's `xref_variant`: object 9's record in the cross-reference stream made free at
+/// generation 7, so a reader that uses the stream reads object 9 as free and one that rebuilds
+/// the table finds `9 0 obj` in use.
+fn xref_variant(mut data: Vec<u8>) -> Vec<u8> {
+    let find = |data: &[u8], what: &[u8], from: usize| {
+        data.get(from..)
+            .and_then(|tail| tail.windows(what.len()).position(|w| w == what))
+            .map(|i| i.saturating_add(from))
+    };
+    let object = find(&data, b"10 0 obj\n", 0).unwrap_or_default();
+    let stream = find(&data, b"\nstream\n", object).unwrap_or_default();
+    let at = stream.saturating_add(8).saturating_add(9 * 7);
+    if let Some(record) = data.get_mut(at..at.saturating_add(7)) {
+        record.copy_from_slice(&[0, 0, 0, 0, 0, 0, 7]);
+    }
+    data
+}
+
+/// S2.4 of PR #1121: the `xrefstm.Type` rows show page 103 in every engine and shape, so they
+/// can't show whether an engine used the stream. On `xref_variant` of each order and its
+/// one-entry controls, qpdf uses the stream exactly when `/XRef` is the last `/Type` (`free`)
+/// and rebuilds the table otherwise (`used`), and mutool reads the stream's records whatever
+/// the `/Type` (`free7`). jpdf reads object 9 as qpdf does: free (null) from the stream, in use
+/// from the rebuild (#1032).
+#[test]
+fn the_xref_stream_type_decides_whether_the_stream_is_used() {
+    let mut lines = XREF_TABLE.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|l| l.starts_with("# qpdf version "))
+    );
+    assert_eq!(lines.next(), Some("shape\tfnv\tqpdf\tmutool"));
+    let mut rows = Vec::new();
+    for line in lines {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [shape, fnv, q, m] = <[&str; 4]>::try_from(f).unwrap_or_default();
+        let data = xref_variant(build("xrefstm.Type", shape));
+        assert_eq!(fnv, fnv1a64(&data), "{shape}");
+        let doc = XrefDocument::parse(&data, &Limits::default()).expect("opens");
+        let nine = doc.resolve(jpdf_syntax::ObjRef {
+            num: 9,
+            generation: 0,
+        });
+        let jpdf = match nine.as_deref() {
+            Ok(jpdf_syntax::Object::Null) => "free",
+            Ok(_) => "used",
+            Err(_) => "x",
+        };
+        rows.push(format!("{shape}={q},{m},{jpdf}"));
+    }
+    assert_eq!(
+        rows.join(" "),
+        "a=free,free7,free b=used,free7,used ab=used,free7,used ba=free,free7,free"
+    );
+}
+
+/// The split repeat rows jpdf opens (S1.2 of PR #1121). Each reads as its last entry alone, a
+/// one-entry file jpdf already opened before #976 with the same engine split, so the rule adds no
+/// reading of its own; each still meets ADR 0039's test for an exempt tolerance the engines
+/// split on, checked here row by row: qpdf, or two of the three engines, show as many pages as
+/// jpdf opens, and no engine shows more (jpdf hides no page). `page.Kids:an`, `:nn` and `:abn`
+/// read as the untyped kid with `/Kids null` (`UntypedPage`): qpdf and mutool show page 103, as
+/// jpdf does, and pdfinfo a page it could not read (`0`, item 3's one lone-null exception;
+/// with no `/Kids`, `page.Kids:-`, all three show 103).
+const JPDF_OPENS_SPLIT: &str = "update.Prev:ab update.Prev:anb pages.Count:ab pages.Count:an \
+    pages.Count:nn pages.Count:anb pages.Count:abn page.Kids:an page.Kids:nn page.Kids:abn";
+
+/// The pages an engine reading shows: one per width but a `0` (a page it could not read); none
+/// for `x`.
+fn shown(reading: &str) -> usize {
+    if reading == "x" {
+        return 0;
+    }
+    reading.split(',').filter(|w| *w != "0").count()
+}
+
+#[test]
+fn split_repeats_jpdf_opens_meet_adr_0039() {
+    let table = table();
+    let mut opened = Vec::new();
+    for row in SPLIT.split_whitespace() {
+        let (key, shape) = row.split_once(':').unwrap_or_default();
+        let reading = jpdf(&build(key, shape));
+        if reading.starts_with('x') {
+            continue;
+        }
+        let pages: usize = reading
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_default();
+        let engines = table
+            .get(&(key.to_owned(), shape.to_owned()))
+            .cloned()
+            .unwrap_or_default();
+        let counts = engines.each_ref().map(|r| shown(r));
+        let agree = counts.iter().filter(|c| **c == pages).count();
+        assert!(
+            counts[0] == pages || agree >= 2,
+            "{row}: {pages} {engines:?}"
+        );
+        assert!(
+            counts.iter().all(|c| *c <= pages),
+            "{row}: {pages} {engines:?}"
+        );
+        assert_eq!(reading, jpdf(&build(key, &last(shape))), "{row}");
+        opened.push(row);
+    }
+    assert_eq!(
+        opened.join(" "),
+        JPDF_OPENS_SPLIT
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+}
+
+/// #1120: every file jpdf opens reports `RepeatedKey` exactly when its row's key has two or
+/// more entries (every key of the table is one jpdf reads), whatever their values, unless the
+/// rebuild replaced the chain's view (specs/core/rebuild.md item 6: the chain read's kinds are
+/// dropped with it, and the scan notes none; the walk and the resolves on the rebuilt view
+/// still note theirs, but the eleven rebuilt rows repeat only `/Prev` or the cross-reference
+/// stream's `/Type`, which only the chain read reads). The rows jpdf refuses report nothing.
+#[test]
+fn jpdf_reports_each_repeat_it_reads() {
+    let (mut repeated, mut single, mut rebuilt, mut refused) = (0, 0, 0, 0);
+    for (k, _, _) in KEYS {
+        for s in SHAPES.split_whitespace() {
+            let Ok((_, recovery)) = open(&build(k, s)) else {
+                refused += 1;
+                continue;
+            };
+            let reported = recovery.tolerances().contains(Tolerance::RepeatedKey);
+            if recovery.rebuild().is_some() {
+                rebuilt += 1;
+                assert!(!reported, "{k}:{s}");
+            } else if s.len() > 1 {
+                repeated += 1;
+                assert!(reported, "{k}:{s}");
+            } else {
+                single += 1;
+                assert!(!reported, "{k}:{s}");
+            }
         }
     }
+    assert_eq!((repeated, single, rebuilt, refused), (90, 42, 11, 61));
 }

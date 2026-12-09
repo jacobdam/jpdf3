@@ -565,16 +565,64 @@ fn every_push_path_propagates_a_refusal_at_its_growth() {
     }
 }
 
-/// The trailer loop checkpoints once per entry, even over entries it ignores (S1.3, S2.2).
+/// `fill_from` reads each key as `Dict::get` does (P22, #976): no loop of its own over the
+/// entries, so entries it doesn't keep cost no gauge read (before #976 it walked every entry,
+/// checkpointing each, S1.3 and S2.2 of the PR that added it). It allocates only the two kept
+/// keys' exact buffers, and each of their gauge reads, refused alone, ends the call there.
 #[test]
-fn the_trailer_loop_checkpoints_each_entry() {
+fn the_trailer_parts_charge_only_the_kept_keys() {
     let gauge = fake();
     let junk = || crate::Dict(vec![(b"Junk".to_vec(), Object::Null); 3]);
-    for (refused, want, reads) in [(0, Err(MEMORY), 1), (2, Err(MEMORY), 3), (3, Ok(()), 3)] {
-        gauge.refuse_only(refused);
-        let got = crate::xref::TrailerParts::default().fill_from(junk());
-        assert_eq!(got, want, "read {refused} refused");
-        assert_eq!(gauge.reads(), reads, "read {refused} refused");
+    gauge.set_room(usize::MAX);
+    assert_eq!(
+        crate::xref::TrailerParts::default().fill_from(junk()),
+        Ok(())
+    );
+    assert_eq!(gauge.reads(), 0);
+    let kept = || {
+        let mut d = junk();
+        d.0.push((b"Root".to_vec(), Object::Ref(obj(1))));
+        d.0.push((b"Size".to_vec(), Object::Integer(2)));
+        d.0.push((b"Root".to_vec(), Object::Integer(7)));
+        d
+    };
+    gauge.set_room(usize::MAX);
+    assert_eq!(
+        crate::xref::TrailerParts::default().fill_from(kept()),
+        Ok(())
+    );
+    // The last `/Root` is not a reference, so only `/Size` is kept: its buffer's reads.
+    let total = gauge.reads();
+    assert!(total > 0);
+    for k in 0..total {
+        gauge.refuse_only(k);
+        let got = crate::xref::TrailerParts::default().fill_from(kept());
+        assert_eq!(got, Err(MEMORY), "read {k} refused");
+        assert_eq!(gauge.reads(), k.saturating_add(1), "read {k} refused");
+    }
+    let both = || {
+        let mut d = kept();
+        d.0.push((b"Root".to_vec(), Object::Ref(obj(1))));
+        d
+    };
+    gauge.set_room(usize::MAX);
+    assert_eq!(
+        crate::xref::TrailerParts::default().fill_from(both()),
+        Ok(())
+    );
+    let two = gauge.reads();
+    assert_eq!(two, total.saturating_mul(2), "two kept keys");
+    // Each read of either kept key's buffer, `/Root`'s (the first ones) included, refused
+    // alone, is the memory error ending there (S1.8 of PR #1121).
+    for k in 0..two {
+        gauge.refuse_only(k);
+        let got = crate::xref::TrailerParts::default().fill_from(both());
+        assert_eq!(got, Err(MEMORY), "two keys, read {k} refused");
+        assert_eq!(
+            gauge.reads(),
+            k.saturating_add(1),
+            "two keys, read {k} refused"
+        );
     }
 }
 

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::error::SyntaxError;
-use crate::lexer::{Lexer, ParseError, Resume};
+use crate::lexer::{LexBudget, Lexer, ParseError, Resume};
 use crate::object::{Dict, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
@@ -24,12 +24,13 @@ pub(crate) enum Length {
 
 /// The `/Length` of `dict`: direct, or through `indirect` for a reference (§7.3.8.2 allows an
 /// indirect object). `indirect` returns `Length::Unusable` for a reference whose value isn't
-/// an integer.
+/// an integer. A repeated `/Length` key is noted in `budget` ([`LexBudget::get`]).
 pub(crate) fn length_of(
     dict: &Dict,
+    budget: &LexBudget,
     indirect: impl FnOnce(crate::ObjRef) -> Result<Length, SyntaxError>,
 ) -> Result<Length, SyntaxError> {
-    match dict.get(b"Length") {
+    match budget.get(dict, b"Length") {
         Some(Object::Integer(n)) => Ok(Length::Value(*n)),
         Some(Object::Ref(r)) => indirect(*r),
         _ => Ok(Length::Unusable),

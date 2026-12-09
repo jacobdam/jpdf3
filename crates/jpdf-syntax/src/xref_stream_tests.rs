@@ -477,7 +477,10 @@ fn prev_chains_mix_tables_and_streams() {
     tail(&mut stream_over_table, at);
     let doc = parse(&stream_over_table).expect("opens");
     assert_eq!(value(&doc, 2), string("new"));
-    assert_eq!(doc.trailer().get(b"Root"), Some(&Object::Ref(obj(1))));
+    // The table is read (object 1 is only there), but not its `/Root`: since ADR 0039 point 3
+    // `/Root` comes from the newest trailer only, here the stream's, which has none.
+    assert!(value(&doc, 1).is_ok_and(|o| o.as_dict().is_some()));
+    assert_eq!(doc.trailer().get(b"Root"), None);
     // A table over that stream: object 2 = (newest), `/Prev` the stream.
     let newest = put(&mut out, 2, b"(newest)");
     let top = put_table(&mut out, 2, &[newest], b"", &format!("/Size 4 /Prev {at}"));
@@ -585,7 +588,73 @@ fn a_hybrid_files_stream_comes_after_its_table() {
         );
     }
     // `/XRefStm null` is no entry: nothing is set.
-    assert_eq!(read("", "/XRefStm null", "ok"), (null, NONE));
+    assert_eq!(read("", "/XRefStm null", "ok"), (null.clone(), NONE));
+    // P22 (#976, S1.6 of PR #1121): a repeated `/XRefStm` is read by its last entry, so the
+    // readable stream is merged when its offset is last and not when a null is; the repeat is
+    // reported (#1120).
+    let repeated = Tolerances::of(&[Tolerance::RepeatedKey]);
+    let last = "/XRefStm null /XRefStm {at}";
+    assert_eq!(read("", last, "ok"), (string("stream"), repeated));
+    assert_eq!(
+        read("", "/XRefStm {at} /XRefStm null", "ok"),
+        (null, repeated)
+    );
+    assert_eq!(
+        read("", "/XRefStm 9 /XRefStm {at}", "ok"),
+        (string("stream"), repeated)
+    );
+    // The merged stream is charged as a section (S2.5 of PR #1121): the table and the stream
+    // open at `max_xref_sections` 2 and fail at 1, as the single entry does.
+    for xrefstm in [last, "/XRefStm {at}"] {
+        let data = hybrid("", xrefstm, "ok");
+        assert_eq!(with_limits(&data, 9, 2), Ok(()), "{xrefstm}");
+        assert_eq!(with_limits(&data, 9, 1), Err(SECTIONS), "{xrefstm}");
+    }
+}
+
+/// P22 (#976, S1.7 of PR #1121): an older section reached by `/Prev` is a cross-reference
+/// stream when its dictionary's last `/Type` is `/XRef`: object 2, listed only there, resolves.
+/// Otherwise it is no section, the typed error at its offset. The stream's dictionary holds
+/// exactly the `/Type` entries given (S2.6: not `put_stream`, which writes `/Type /XRef` first).
+#[test]
+fn a_prev_stream_is_read_by_its_last_type() {
+    for (types, is_stream) in [
+        ("/Type /Catalog /Type /XRef", true),
+        ("/Type null /Type /XRef", true),
+        ("/Type /Catalog", false),
+        ("/Type /XRef /Type null", false),
+        ("/Type /XRef /Type /Catalog", false),
+        ("/Type /XRef", true),
+    ] {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let one = put(&mut out, 1, CATALOG);
+        let two = put(&mut out, 2, b"(old)");
+        let at = out.len();
+        let d = records(&[one, two], at);
+        out.extend(
+            format!(
+                "3 0 obj\n<< {types} /Size 4 /W [1 4 1] /Root 1 0 R /Length {} >>\nstream\n",
+                d.len()
+            )
+            .as_bytes(),
+        );
+        out.extend(&d);
+        out.extend(b"\nendstream\nendobj\n");
+        let top = put_table(
+            &mut out,
+            1,
+            &[one],
+            b"",
+            &format!("/Size 4 /Root 1 0 R /Prev {at}"),
+        );
+        tail(&mut out, top);
+        if is_stream {
+            let doc = parse(&out).expect("opens");
+            assert_eq!(value(&doc, 2), string("old"), "{types}");
+        } else {
+            assert_eq!(parse_err(&out), bad("expected 'xref'", at), "{types}");
+        }
+    }
 }
 
 /// A failed `/XRefStm` keeps its records' count, so `max_xref_entries` bounds every record read
@@ -918,5 +987,42 @@ fn a_newest_table_without_encrypt_decides_over_a_stream_and_a_long_chain() {
             NONE.with(Tolerance::EncryptAbsentOverOlder),
             "{i}"
         );
+    }
+}
+
+/// #1120: the entries read notes a repeated `/W`, `/Index` and, without `/Index`, `/Size` in
+/// the document's budget; a repeat of a key it doesn't read there (`/Size` beside `/Index`,
+/// `/Prev`) notes nothing. In a file `/Size` is a trailer entry too, which the chain read notes
+/// first, so this calls the entries read alone.
+#[test]
+fn the_entries_read_notes_the_keys_it_reads_repeated() {
+    use crate::lexer::LexBudget;
+    use crate::xref_stream::read_entries;
+    let raw = [1u8, 0, 0, 0, 9, 0, 0];
+    let limits = Limits::default();
+    for (dict, repeated) in [
+        ("/W [1 4 2] /Size 1", false),
+        ("/W [1 4 2] /W [1 4 2] /Size 1", true),
+        ("/W [1 4 2] /Size 1 /Size 1", true),
+        ("/W [1 4 2] /Index [0 1] /Index [0 1]", true),
+        ("/W [1 4 2] /Index [0 1] /Size 1 /Size 1", false),
+        ("/W [1 4 2] /Size 1 /Prev 0 /Prev 0", false),
+    ] {
+        let src = format!("<< {dict} >>");
+        let budget = LexBudget::new(src.len(), &limits);
+        let parsed = crate::lexer::Parser::new(src.as_bytes(), 0, &limits, &budget).parse_object();
+        let Ok(Object::Dict(d)) = parsed else {
+            panic!("{dict}: {parsed:?}");
+        };
+        let (mut entries, mut total) = (Vec::new(), 0);
+        read_entries(&raw, &d, 0, &limits, &budget, &mut entries, &mut total)
+            .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        assert_eq!(entries.len(), 1, "{dict}");
+        let want = if repeated {
+            Tolerances::of(&[Tolerance::RepeatedKey])
+        } else {
+            NONE
+        };
+        assert_eq!(budget.noted(), want, "{dict}");
     }
 }
