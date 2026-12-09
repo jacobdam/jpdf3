@@ -9,8 +9,8 @@ password is #581's
 Status: implemented, revisions 2 to 4 (#579) and the revision 5 and 6 file key (#910, ADR 0033
 task 1: the dictionary read strictly, Algorithms 2.A, 2.B, 11 and 12), the revision 6 `/Perms`
 check (#911, ADR 0033 task 2: Algorithm 13); the encrypted open (ADR 0022 task 1, #720). Still
-to come: the revision 5 and 6 tolerances with their engine tables (#912), and #581, which decrypts strings
-and streams and wires the open
+to come: the revision 5 and 6 tolerances with their engine tables (#912), and #581, which
+decrypts strings and streams and wires the open
 
 Decided in ADR 0022 and, for revisions 5 and 6, ADR 0033; P12 and P22 are the principles
 reviewers check.
@@ -129,22 +129,22 @@ reviewers check.
      both engines read it so); the result is K's first 32 bytes. One candidate, user check
      first: a user unlock is two hashes, an owner unlock three (the user validation that
      failed, then the owner's two), a failure two. Revisions 5 and 6 make no MD5 or RC4 call.
-6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length,
-   `/P` as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded
-   files: `Identity`, `Rc4`, `AesV2` or `AesV3`), `unlocked_by()` (`User` or `Owner`),
-   `permissions()` and `perms_check()`, and the file key, which nothing outside jpdf-crypt can
-   read. The password is not kept. `permissions()` is the 32 bits that apply: `/P` for
-   revisions 2 to 5 (`perms_check()` is `NotChecked`), and for revision 6 the result of the
-   `/Perms` check (Algorithm 13, ADR 0022 point 8), run after every unlock with the file key:
-   `/Perms` decrypted (AES-256, ECB on its one block, here CBC with a zero IV and no padding);
-   with the `adb` marker in bytes 9 to 11, its bytes 0 to 3 read low-order first are compared
-   with `/P`: equal, `/P` applies (`Match`); different, their intersection, the more
-   restrictive grant for each bit (`Mismatch`); without the marker, `/P` alone applies
-   (`NoMarker`). Byte 8 (`T` or `F` for `/EncryptMetadata`) is not compared, and nothing in
-   the check refuses a file: ADR 0022 point 8 keeps the file open and reports. `scheme()`'s
-   `/P` stays the dictionary's value. `EncryptionInfo`, the typed
-   permission set and an owner unlock's grant of every permission are ADR 0022 task 3's; the
-   object keys (Algorithm 1) and decryption #581's.
+6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length, `/P`
+   as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded files:
+   `Identity`, `Rc4`, `AesV2` or `AesV3`), `unlocked_by()` (`User` or `Owner`), `permissions()`
+   and `perms_check()`, and the file key, which nothing outside jpdf-crypt can read. The
+   password is not kept. `permissions()` is the 32 bits that apply: `/P` for revisions 2 to 5
+   (`perms_check()` is `NotChecked`), and for revision 6 the result of the `/Perms` check
+   (Algorithm 13, ADR 0022 point 8), run after every unlock with the file key: `/Perms`
+   decrypted (AES-256, ECB on its one block, here CBC with a zero IV and no padding); with the
+   `adb` marker in bytes 9 to 11, its bytes 0 to 3 read low-order first are compared with `/P`:
+   equal, `/P` applies (`Match`); different, their intersection, the more restrictive grant for
+   each bit (`Mismatch`); without the marker, `/P` alone applies (`NoMarker`). Byte 8 (`T` or
+   `F` for `/EncryptMetadata`) is not compared, and nothing in the check refuses a file (a
+   backend failure is still an error): ADR 0022 point 8 keeps the file open and reports.
+   `scheme()`'s `/P` stays the dictionary's value. `EncryptionInfo`, the typed permission set
+   and an owner unlock's grant of every permission are ADR 0022 task 3's; the object keys
+   (Algorithm 1) and decryption #581's.
 7. **Where this differs from ADR 0022's or ISO 32000-2's text, and why** (each measured on
    files we made, with qpdf 12.4.2 and mutool 1.28.6, the engines P14 names):
    - Point 11 reads an `/O` or `/U` longer than 32 bytes by its leading bytes, as a tolerance
@@ -500,28 +500,29 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     `version_4_crypt_filters`. Not seen: an RC4 key of 7 to 15 bytes other than through
     `/Length` 120 (a valid dictionary that doesn't open that file: no vector), and a revision 4
     file written by another producer than qpdf.
-    Revisions 5 and 6: 6 qpdf-made dictionaries (revision 5, revision 6 with a user password,
-    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords) and 7
-    forged by the independent script, 34 password cases, each with its key and the round count
-    of every Algorithm 2.B run as that script counts them (its `check` mode), so a wrong stop test, a wrong hash choice in step
-    c, a wrong K1, a swapped salt or a missing `/U` in the owner hash derives another hash and
-    fails; `r6perm` and `r6utf8` tell the rounds-done reading from an off-by-one one (item
-    7). The longest K1 (a 127-byte candidate, a 64-byte K, 48 bytes of `/U`) is reached by
-    `the_loop_cap`, not by a vector; forged vectors reach it from a file (`r6long`), tell "at
-    most" from "less than" in step e (`r6eq`) and pin the 127-byte cut in a file (`r6cut`).
-    The `/Perms` check: `the_perms_check` has a `Match` (`r6`, `r6perm`, `r6pf`), a `Mismatch`
-    either way (`r6pmis`, whose `/Perms` grants less than `/P`, and `r6` with a `/P` that
-    grants more or less than its `/Perms`), a `NoMarker` (`r6pnom`, its marker `xdb`), and
-    revision 5's `NotChecked` with `/P` 0, so a check that ignored the marker, took `/Perms`
-    or `/P` alone on a mismatch, or ran for revision 5 fails it; the equivalence test compares
-    the permissions and the check too, with revision 6 rows for `/P` and `/Perms`. Every row of item 3's `/V 5` terms has a rejected value and its
-    accepted neighbour in `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is
-    tested on each kind of AES call (rounds, `/UE`, `/Perms`) and on SHA-2. The repeated-key reading has
-    `repeats_read_as_the_rebuilt_dictionary` (item 3): a rule of jpdf-crypt's own that differs
-    from `Dict::get`'s answer on a shape it builds fails it. Not seen: a revision 5 or 6 file
-    written by another producer than qpdf, a password that SASLprep changes (ADR 0022 task 2),
-    a repeat shape the test doesn't build (a value type or position it omits; ADR 0033
-    Verification), and a repeated-key rule in another crate (reviewer vigilance, P22).
+    Revisions 5 and 6: 6 qpdf-made dictionaries (revision 5, revision 6 with a user password, an
+    empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords) and 7 forged
+    by the independent script, 34 password cases, each with its key and the round count of every
+    Algorithm 2.B run as that script counts them (its `check` mode), so a wrong stop test, a wrong
+    hash choice in step c, a wrong K1, a swapped salt or a missing `/U` in the owner hash derives
+    another hash and fails; `r6perm` and `r6utf8` tell the rounds-done reading from an off-by-one
+    one (item 7). The longest K1 (a 127-byte candidate, a 64-byte K, 48 bytes of `/U`) is reached by
+    `the_loop_cap`, not by a vector; forged vectors reach it from a file (`r6long`), tell "at most"
+    from "less than" in step e (`r6eq`) and pin the 127-byte cut in a file (`r6cut`). The `/Perms`
+    check: `the_perms_check` has a `Match` (`r6`, `r6perm`, `r6pf`), a `Mismatch` where `/Perms`
+    grants less than `/P` (`r6pmis`), where `/P` grants less (`r6` with `/P` -3392 or 0) and where
+    each grants a bit the other doesn't (`r6pmis` with `/P` -3900), a `NoMarker` (`r6pnom`, its
+    marker `xdb`), and revision 5's `NotChecked` with `/P` 0, so a check that ignored the marker,
+    took `/Perms` or `/P` alone on a mismatch, or ran for revision 5 fails it; the equivalence test
+    compares the permissions and the check too, with revision 6 rows for `/P` and `/Perms`. Every
+    row of item 3's `/V 5` terms has a rejected value and its accepted neighbour in
+    `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is tested on each kind of AES
+    call (rounds, `/UE`, `/Perms`) and on SHA-2. The repeated-key reading has
+    `repeats_read_as_the_rebuilt_dictionary` (item 3): a rule of jpdf-crypt's own that differs from
+    `Dict::get`'s answer on a shape it builds fails it. Not seen: a revision 5 or 6 file written by
+    another producer than qpdf, a password that SASLprep changes (ADR 0022 task 2), a repeat shape
+    the test doesn't build (a value type or position it omits; ADR 0033 Verification), and a
+    repeated-key rule in another crate (reviewer vigilance, P22).
   - Filters, gates, parsers: item 3's table is the parser; each term has a should-reject case
     and a should-accept neighbour with every other entry as the vector has it. A dictionary
     with nothing to check (no `/Filter`) is `Malformed`, not unlocked.

@@ -174,7 +174,8 @@ fn error(want: &str) -> CryptError {
 /// set), `fail_rc4` makes RC4 fail. The same for SHA-2 runs and AES calls (`aesv3` tests):
 /// an AES call is refused unless its cap is 16 for 16 input bytes (`/Perms`), 32 for 32
 /// (`/UE`, `/OE`) and 15 296 otherwise (ADR 0022 point 11's K1 bound, written here as a
-/// literal). `fail_aes` honours `aes_len` too. `sha_lens` records the bytes each SHA-2 run hashed, in order.
+/// literal). `fail_aes` honours `aes_len` too. `sha_lens` records the bytes each SHA-2 run
+/// hashed, in order.
 #[derive(Default)]
 struct Counting {
     md5: Cell<u32>,
