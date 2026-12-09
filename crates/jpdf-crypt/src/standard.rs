@@ -38,11 +38,28 @@ pub enum Unlock {
     Owner,
 }
 
+/// What the `/Perms` check (Algorithm 13) found (ADR 0022 point 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermsCheck {
+    /// Revisions 2 to 5: no `/Perms` check (ISO 32000-2 defines it for revision 6); `/P`
+    /// applies.
+    NotChecked,
+    /// `/Perms` decrypts with its `adb` marker to the permissions of `/P`.
+    Match,
+    /// `/Perms` decrypts with its marker to other permissions: the intersection of the two
+    /// applies (the more restrictive grant for each bit).
+    Mismatch,
+    /// `/Perms` decrypts without its marker: `/P` alone applies.
+    NoMarker,
+}
+
 /// An unlocked standard security handler: the validated scheme and the file key, which stays
 /// inside this crate (P12).
 pub struct StandardHandler {
     scheme: Scheme,
     unlocked_by: Unlock,
+    permissions: u32,
+    perms_check: PermsCheck,
     // Read by the decryption of strings and streams (#581); the tests read it now.
     _file_key: FileKey,
 }
@@ -56,6 +73,18 @@ impl StandardHandler {
         self.unlocked_by
     }
 
+    /// The permissions that apply, as 32 bits (Table 22): `/P`, or for revision 6 the
+    /// intersection of `/P` and `/Perms` when they differ ([`PermsCheck::Mismatch`]). An owner
+    /// unlock's grant of every permission is ADR 0022 task 3's.
+    pub fn permissions(&self) -> u32 {
+        self.permissions
+    }
+
+    /// What the revision 6 `/Perms` check found, for the report (ADR 0022 point 8).
+    pub fn perms_check(&self) -> PermsCheck {
+        self.perms_check
+    }
+
     #[cfg(test)]
     pub(crate) fn file_key(&self) -> &[u8] {
         self._file_key.as_slice()
@@ -67,6 +96,8 @@ impl fmt::Debug for StandardHandler {
         f.debug_struct("StandardHandler")
             .field("scheme", &self.scheme)
             .field("unlocked_by", &self.unlocked_by)
+            .field("permissions", &self.permissions)
+            .field("perms_check", &self.perms_check)
             .finish_non_exhaustive()
     }
 }
@@ -82,7 +113,7 @@ impl fmt::Debug for StandardHandler {
 /// and 4, 1 and 1 for revision 2) and as owner password (51 more MD5 runs and 20 RC4 passes, 1
 /// and 1, then a user check). Revisions 5 and 6: one candidate, at most three hashes (two
 /// validations and one key) of at most 287 Algorithm 2.B rounds each (one AES call per
-/// round), and one more AES call (the key).
+/// round), and two more AES calls (the key and, for revision 6, `/Perms`).
 pub fn unlock(
     encrypt: &Dict,
     first_id: &[u8],
@@ -102,9 +133,12 @@ pub fn unlock(
         let Some((file_key, unlocked_by)) = ctx.unlock(&password::aes_candidate(text))? else {
             return Err(not_found(password));
         };
+        let (permissions, perms_check) = ctx.perms(&file_key)?;
         return Ok(StandardHandler {
             scheme,
             unlocked_by,
+            permissions,
+            perms_check,
             _file_key: file_key,
         });
     }
@@ -137,6 +171,8 @@ pub fn unlock(
     }
     match found {
         Some((file_key, unlocked_by)) => Ok(StandardHandler {
+            permissions: scheme.permissions,
+            perms_check: PermsCheck::NotChecked,
             scheme,
             unlocked_by,
             _file_key: file_key,

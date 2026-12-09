@@ -3,13 +3,13 @@
 Area: syntax (`crates/jpdf-crypt`; the encrypted open, items 8 and 9, in `crates/jpdf-syntax`)
 ISO 32000-2 clauses: §7.5.5 (Table 15), §7.5.6, §7.6.2 (Table 20), §7.6.4.2 (Tables 21 and
 22), §7.6.4.3.2 (Algorithm 2), §7.6.4.3.3 (Algorithm 2.A), §7.6.4.3.4 (Algorithm 2.B),
-§7.6.4.4 (Algorithms 3 to 7, 11 and 12), §7.6.5 (Table 25), §14.4, Annex D (PDFDocEncoding)
+§7.6.4.4 (Algorithms 3 to 7 and 11 to 13), §7.6.5 (Table 25), §14.4, Annex D (PDFDocEncoding)
 Journeys: J-RD-30 (reading every standard scheme), J-RD-04 (no password kept); the open with a
 password is #581's
 Status: implemented, revisions 2 to 4 (#579) and the revision 5 and 6 file key (#910, ADR 0033
-task 1: the dictionary read strictly, Algorithms 2.A, 2.B, 11 and 12); the encrypted open (ADR
-0022 task 1, #720). Still to come: the revision 6 `/Perms` check (Algorithm 13, #911), the
-revision 5 and 6 tolerances with their engine tables (#912), and #581, which decrypts strings
+task 1: the dictionary read strictly, Algorithms 2.A, 2.B, 11 and 12), the revision 6 `/Perms`
+check (#911, ADR 0033 task 2: Algorithm 13); the encrypted open (ADR 0022 task 1, #720). Still
+to come: the revision 5 and 6 tolerances with their engine tables (#912), and #581, which decrypts strings
 and streams and wires the open
 
 Decided in ADR 0022 and, for revisions 5 and 6, ADR 0033; P12 and P22 are the principles
@@ -95,7 +95,7 @@ reviewers check.
    printable ASCII text until the SASLprep task (task 2) merges; SASLprep leaves printable
    ASCII unchanged, so (a) is (b) there and one candidate is all there is. qpdf 12.4.2 and
    mutool 1.28.6 cut at 127 bytes too: both open `r6cut` with 127, 128 and 129 bytes of its
-   password and refuse 126 (PR #888's probe, item 7; `r6cut`'s vector lands with #911).
+   password and refuse 126 (PR #888's probe, item 7; `r6cut`'s vector pins the cut on a file).
 5. **Checks** (point 2): each candidate as user password, in order, then each as owner
    password; the first that unlocks ends the search, so one call runs at most four checks.
    - *User* (Algorithm 6): the candidate padded to 32 bytes (Algorithm 2 step a) gives the
@@ -131,10 +131,18 @@ reviewers check.
      failed, then the owner's two), a failure two. Revisions 5 and 6 make no MD5 or RC4 call.
 6. **Result:** a `StandardHandler` with `scheme()` (a `Scheme`: `/V`, `/R`, the key length,
    `/P` as `u32`, `/EncryptMetadata`, and the `CryptFilter` for strings, streams and embedded
-   files: `Identity`, `Rc4`, `AesV2` or `AesV3`), `unlocked_by()` (`User` or `Owner`) and the
-   file key, which nothing outside jpdf-crypt can read. The password is not kept. For revision
-   6, `/P` is what `scheme()` reports until the `/Perms` check (Algorithm 13, ADR 0022 point
-   8) lands with #911; this part checks `/Perms`'s length only. `EncryptionInfo`, the typed
+   files: `Identity`, `Rc4`, `AesV2` or `AesV3`), `unlocked_by()` (`User` or `Owner`),
+   `permissions()` and `perms_check()`, and the file key, which nothing outside jpdf-crypt can
+   read. The password is not kept. `permissions()` is the 32 bits that apply: `/P` for
+   revisions 2 to 5 (`perms_check()` is `NotChecked`), and for revision 6 the result of the
+   `/Perms` check (Algorithm 13, ADR 0022 point 8), run after every unlock with the file key:
+   `/Perms` decrypted (AES-256, ECB on its one block, here CBC with a zero IV and no padding);
+   with the `adb` marker in bytes 9 to 11, its bytes 0 to 3 read low-order first are compared
+   with `/P`: equal, `/P` applies (`Match`); different, their intersection, the more
+   restrictive grant for each bit (`Mismatch`); without the marker, `/P` alone applies
+   (`NoMarker`). Byte 8 (`T` or `F` for `/EncryptMetadata`) is not compared, and nothing in
+   the check refuses a file: ADR 0022 point 8 keeps the file open and reports. `scheme()`'s
+   `/P` stays the dictionary's value. `EncryptionInfo`, the typed
    permission set and an owner unlock's grant of every permission are ADR 0022 task 3's; the
    object keys (Algorithm 1) and decryption #581's.
 7. **Where this differs from ADR 0022's or ISO 32000-2's text, and why** (each measured on
@@ -190,15 +198,16 @@ reviewers check.
      The evidence below is PR #888's probe (`crates/jpdf-crypt/probe/r56.py` and its output
      `probe/r56.txt` on its branch at fc026eb: an independent implementation on hashlib and
      LibreSSL's `openssl enc`, with qpdf 12.4.2 and mutool 1.28.6, on a forged revision 6 file
-     edited one entry at a time); the script lands with #911 (its `forge` and `check` modes)
-     and #912 (its `probe` mode).
+     edited one entry at a time). Its `forge` and `check` modes are committed with their
+     output (`crates/jpdf-crypt/probe/r56.py`, `probe/r56.txt`); its `probe` mode, which runs
+     the engines, lands with #912.
      - Algorithm 2.B step e: both engines open `r6eq`, whose `/U` validation hash stops at
        round 76 on a last byte of 44 (76 − 32): "at most n − 32" with n the rounds done, as
        ADR 0022 point 11 reads it. Reading "less than" would run on and derive another hash;
        reading n as the rounds done minus one (stop when n − 1 ≥ 64 and the byte ≤ n − 33)
        derives another hash for `r6perm` and `r6utf8`, whose `/U` both engines and jpdf
        open, so their vectors fail it; "less than" fails `the_stop_test` (a last byte of 32
-       stops after round 64), and `r6eq`'s vector, which shows it on a file, lands with #911.
+       stops after round 64), and `r6eq`'s vector shows it on a file.
      - `/O` and `/U` of exactly 48 bytes, `/OE` and `/UE` of 32 and `/Perms` of 16 (Table 21):
        any other length is `Malformed`. Both engines open an `/O` or `/U` of 49 and 64 bytes
        and a `/Perms` of 15 or 17; that is ADR 0022 point 11's tolerance (longer values read by
@@ -232,7 +241,7 @@ reviewers check.
      2.B); the single SHA-256 is Adobe's Extension Level 3 (Adobe Supplement to ISO 32000,
      BaseVersion 1.7). qpdf 12.4.2 writes it (`r5`, whose key jpdf derives to qpdf's
      `--show-encryption-key`), and both engines open PR #888's forged `r5f` with either
-     password (its vector lands with #911).
+     password (its vector is one of the tests').
 8. **The encrypted open** (jpdf-syntax; ADR 0022 point 5 and Enforcement 1, task 1, #720).
    `XrefDocument::open(data, limits)` reads the cross-reference chain as `XrefDocument::parse`
    does and returns `Opened::Plain(doc)`, the same document `parse` returns, or
@@ -398,11 +407,13 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
   and not 131, 255 after 287 and not 286, nothing before 64), and `the_loop_cap` runs the loop
   with a predicate that never stops and counts 287 AES calls and SHA-2 runs. No file steers the
   round count (it follows from AES output), so the cap is reached by no fixture; the vectors
-  pin each run's count, taken from PR #888's independent script (it lands with #911), and
+  pin each run's count, taken from the independent script (`probe/r56.py check` recomputes
+  them), and
   `hostile_u_and_o_fail_after_the_bounded_work` pins a wrong password on `/U` and `/O` of all
-  0xFF and all 0 bytes. So an unlock is at most 3 × (1 + 287) SHA-2 runs and 3 × 287 + 1 AES
-  calls (the last for the key). Each AES call is given a fixed `DecodeLimits` cap: 15 296 bytes
-  for the rounds, 32 for `/UE` and `/OE` (the tests' backend refuses any other).
+  0xFF and all 0 bytes. So an unlock is at most 3 × (1 + 287) SHA-2 runs and 3 × 287 + 2 AES
+  calls (the key and, for revision 6, `/Perms`). Each AES call is given a fixed `DecodeLimits`
+  cap: 15 296 bytes for the rounds, 32 for `/UE` and `/OE`, 16 for `/Perms` (the tests'
+  backend refuses any other).
 - Memory: fixed-size secrets (`Secret<N>`, at most 32 bytes for revisions 2 to 4; for 5 and 6 a
   127-byte candidate, 64-byte SHA-2 outputs, K1 in one 15 296-byte buffer on the stack reused
   across rounds, and each round's E in another) and two candidate slots held inline, so
@@ -454,8 +465,9 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
 - **Leak test** (Enforcement 3): `nothing_formatted_holds_an_aes_secret` formats, with
   `Display` and `Debug`, a revision 6 wrong-password, missing-password and `Malformed` error
   and two `Backend` errors (a short SHA-2 digest, an AES failure), an AES failure on the
-  `/UE` call, made with the key hash after the right password, and a `/Perms` and a `/UE`
-  length error, and with `Debug` the handler and the candidate of a marker password, and
+  `/UE` call, made with the key hash after the right password, one on the `/Perms` call,
+  made with the file key (the test checks the call's key and data), and a `/Perms` and a
+  `/UE` length error, and with `Debug` the handler and the candidate of a marker password, and
   finds neither the marker, its candidate, that key hash nor `r6`'s file key, pinning every
   text. `nothing_formatted_holds_a_secret` formats, with `Display` and `Debug`, a wrong-password, a
   missing-password, a too-long-password, a `Malformed`, an `Unsupported` and two `Backend`
@@ -489,17 +501,22 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     `/Length` 120 (a valid dictionary that doesn't open that file: no vector), and a revision 4
     file written by another producer than qpdf.
     Revisions 5 and 6: 6 qpdf-made dictionaries (revision 5, revision 6 with a user password,
-    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords), 17
-    password cases, each with its key and the round count of every Algorithm 2.B run as PR
-    #888's independent script counted them, so a wrong stop test, a wrong hash choice in step
+    an empty one, `/EncryptMetadata false`, restricted permissions, non-ASCII passwords) and 7
+    forged by the independent script, 34 password cases, each with its key and the round count
+    of every Algorithm 2.B run as that script counts them (its `check` mode), so a wrong stop test, a wrong hash choice in step
     c, a wrong K1, a swapped salt or a missing `/U` in the owner hash derives another hash and
     fails; `r6perm` and `r6utf8` tell the rounds-done reading from an off-by-one one (item
     7). The longest K1 (a 127-byte candidate, a 64-byte K, 48 bytes of `/U`) is reached by
-    `the_loop_cap`, not by a vector; the forged vectors that reach it from a file (`r6long`),
-    tell "at most" from "less than" in step e (`r6eq`) and pin the 127-byte cut in a file
-    (`r6cut`) land with #911. Every row of item 3's `/V 5` terms has a rejected value and its
+    `the_loop_cap`, not by a vector; forged vectors reach it from a file (`r6long`), tell "at
+    most" from "less than" in step e (`r6eq`) and pin the 127-byte cut in a file (`r6cut`).
+    The `/Perms` check: `the_perms_check` has a `Match` (`r6`, `r6perm`, `r6pf`), a `Mismatch`
+    either way (`r6pmis`, whose `/Perms` grants less than `/P`, and `r6` with a `/P` that
+    grants more or less than its `/Perms`), a `NoMarker` (`r6pnom`, its marker `xdb`), and
+    revision 5's `NotChecked` with `/P` 0, so a check that ignored the marker, took `/Perms`
+    or `/P` alone on a mismatch, or ran for revision 5 fails it; the equivalence test compares
+    the permissions and the check too, with revision 6 rows for `/P` and `/Perms`. Every row of item 3's `/V 5` terms has a rejected value and its
     accepted neighbour in `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is
-    tested on each kind of AES call (rounds, `/UE`) and on SHA-2. The repeated-key reading has
+    tested on each kind of AES call (rounds, `/UE`, `/Perms`) and on SHA-2. The repeated-key reading has
     `repeats_read_as_the_rebuilt_dictionary` (item 3): a rule of jpdf-crypt's own that differs
     from `Dict::get`'s answer on a shape it builds fails it. Not seen: a revision 5 or 6 file
     written by another producer than qpdf, a password that SASLprep changes (ADR 0022 task 2),
@@ -522,7 +539,7 @@ The same on every target.
 ## Performance
 A revision 3 or 4 unlock is at most 310 MD5 runs over short input and 120 RC4 passes over 16
 or 32 bytes. A revision 6 unlock is at most three Algorithm 2.B runs of 64 to 287 rounds over
-at most 15 296 bytes each (64 to 89 rounds per run on the vectors). No budget is set, and
+at most 15 296 bytes each (64 to 98 rounds per run on the vectors). No budget is set, and
 nothing measures it. Our own SHA-2 and AES are slow unoptimized: the revision 6 vector test took
 93 s in a debug build, so the workspace `Cargo.toml` builds `jpdf-backends` with `opt-level = 3`
 in the dev profile (4 s; overflow checks stay on).
@@ -559,11 +576,13 @@ a counting wrapper:
 also counts SHA-2 runs and AES calls and checks each AES call's cap):
 - `aes_vectors_unlock_with_the_user_and_the_owner_password`: 6 qpdf-made dictionaries
   (`--bits=256`, `--force-R5` for `r5`; only their values and qpdf's `--show-encryption-key`
-  output are committed), 17 password cases with the key, the work and the rounds of each hash
-  in order (read from the SHA-2 input lengths the counting wrapper records), which also
-  asserts that no MD5 or RC4 call runs.
+  output are committed) and 7 forged by `probe/r56.py forge`, 34 password cases with the
+  key, the work and the rounds of each hash in order (read from the SHA-2 input lengths the
+  counting wrapper records), which also asserts that no MD5 or RC4 call runs.
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
+- `the_perms_check`: item 6's `/Perms` check, 19 rows (file, edits, password, the
+  permissions and the check).
 - `aes_dictionary_edits` (64 rows, and the owner password refused on a 49-byte `/O` and `/U`),
   `lookups_are_bounded`, `aes_scheme`, `aes_id_and_order`, `aes_candidates`: item 3's `/V 5`
   terms, items 2 and 4. Each rejected row asserts that no hash or cipher call ran.
@@ -576,3 +595,13 @@ also counts SHA-2 runs and AES calls and checks each AES call's cap):
 The ISO 32000-2 text has no worked examples for Algorithms 2 to 7 or 2.A to 13, and #580 found
 no published revision 5 or 6 vectors to check against, so the vectors are qpdf's and the Python
 implementations'.
+
+`crates/jpdf-crypt/probe/r56.py` is that independent implementation for revisions 5 and 6
+(Algorithms 2.A, 2.B and 11 to 13, on hashlib and the `openssl enc` command; written from
+ISO 32000-2, not from jpdf). It runs by hand, not in CI (it needs `openssl`): `python3 -I
+r56.py forge` prints the forged rows of `VECTORS`, which must equal the test file's, and
+`python3 -I r56.py check` unlocks each case of
+`aes_vectors_unlock_with_the_user_and_the_owner_password` read from the test file and exits
+non-zero when its who, key or rounds differ from the test's row; for revision 6 it prints the
+decrypted `/Perms` block, the source of `the_perms_check`'s `Match`, `Mismatch` and
+`NoMarker` rows. `probe/r56.txt` holds both outputs with the tool versions.

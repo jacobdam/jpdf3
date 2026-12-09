@@ -172,9 +172,9 @@ fn error(want: &str) -> CryptError {
 /// cap isn't 32; `short_md5` makes MD5 return 15 bytes, `long_rc4` and `short_rc4` make RC4
 /// return one byte more or less than its input (on calls with `rc4_len` input bytes only, when
 /// set), `fail_rc4` makes RC4 fail. The same for SHA-2 runs and AES calls (`aesv3` tests):
-/// an AES call is refused unless its cap is 32 for 32 input bytes (`/UE`, `/OE`) and 15 296
-/// otherwise (ADR 0022 point 11's K1 bound, written here as a literal). `fail_aes` honours
-/// `aes_len` too. `sha_lens` records the bytes each SHA-2 run hashed, in order.
+/// an AES call is refused unless its cap is 16 for 16 input bytes (`/Perms`), 32 for 32
+/// (`/UE`, `/OE`) and 15 296 otherwise (ADR 0022 point 11's K1 bound, written here as a
+/// literal). `fail_aes` honours `aes_len` too. `sha_lens` records the bytes each SHA-2 run hashed, in order.
 #[derive(Default)]
 struct Counting {
     md5: Cell<u32>,
@@ -275,7 +275,10 @@ impl Cipher for Counting {
         limits: &DecodeLimits,
     ) -> Result<Vec<u8>, BackendError> {
         self.aes.set(self.aes.get().saturating_add(1));
-        let cap = if data.len() == 32 { 32 } else { 15_296 };
+        let cap = match data.len() {
+            16 | 32 => data.len(),
+            _ => 15_296,
+        };
         if limits.max_output_bytes != cap {
             return Err(BackendError::InvalidArgument("test: AES cap"));
         }
@@ -285,6 +288,7 @@ impl Cipher for Counting {
             // With `aes_len` set, the text names the length of the call that failed.
             return Err(BackendError::Malformed(match (self.aes_len, data.len()) {
                 (0, _) => "test backend",
+                (_, 16) => "test backend, a 16-byte call",
                 (_, 32) => "test backend, a 32-byte call",
                 _ => "test backend, a longer call",
             }));
@@ -857,7 +861,8 @@ fn nothing_formatted_holds_a_secret() {
     assert_eq!(h.file_key(), file_key, "the needle is the real key");
     let handler = format!("{h:?}");
     assert!(handler.starts_with("StandardHandler { scheme: Scheme { version: 2, revision: 3"));
-    assert!(handler.ends_with("unlocked_by: User, .. }"), "{handler}");
+    let tail = "unlocked_by: User, permissions: 4294967292, perms_check: NotChecked, .. }";
+    assert!(handler.ends_with(tail), "{handler}");
     let mut secrets: Vec<String> = marker_candidates.iter().map(|c| format!("{c:?}")).collect();
     secrets.extend(marker_candidates.iter().map(|c| format!("{:?}", pad(c))));
     secrets.push(format!("{:?}", Secret::<16>::from_prefix(&file_key)));
