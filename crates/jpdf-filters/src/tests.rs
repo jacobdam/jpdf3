@@ -168,18 +168,27 @@ fn filter_entry_shapes() {
         // External stream data is never read; `/F null` is no entry (§7.3.7).
         (
             dict(vec![("F", name("x")), ("Filter", name("FlateDecode"))]),
-            external,
+            external.clone(),
         ),
         (
             dict(vec![("F", Object::Null), ("Filter", name("FlateDecode"))]),
             Ok(vec![Flate]),
         ),
-        // A repeated key reads as the dictionary rebuilt from `Dict::get`'s answer (P22): the
-        // first entry, a null, so no entry.
+        // A repeated key reads as the dictionary rebuilt from `Dict::get`'s answer (P22): its
+        // last entry, none when that is null (#976; before it, the first entry, so these four
+        // read the other way).
         (
             dict(vec![
                 ("F", Object::Null),
                 ("F", name("x")),
+                ("Filter", name("FlateDecode")),
+            ]),
+            external.clone(),
+        ),
+        (
+            dict(vec![
+                ("F", name("x")),
+                ("F", Object::Null),
                 ("Filter", name("FlateDecode")),
             ]),
             Ok(vec![Flate]),
@@ -188,6 +197,13 @@ fn filter_entry_shapes() {
             dict(vec![
                 ("Filter", Object::Null),
                 ("Filter", name("FlateDecode")),
+            ]),
+            Ok(vec![Flate]),
+        ),
+        (
+            dict(vec![
+                ("Filter", name("FlateDecode")),
+                ("Filter", Object::Null),
             ]),
             Ok(vec![]),
         ),
@@ -263,11 +279,20 @@ fn decode_parms_shapes() {
             ]),
             keys("-"),
         ),
+        // A repeated /DecodeParms is read by its last entry (P22, #976; before it, the first).
         (
             dict(vec![
                 ("Filter", name(one)),
                 ("DecodeParms", null()),
                 ("DecodeParms", parms("A")),
+            ]),
+            keys("A"),
+        ),
+        (
+            dict(vec![
+                ("Filter", name(one)),
+                ("DecodeParms", parms("A")),
+                ("DecodeParms", null()),
             ]),
             keys("-"),
         ),

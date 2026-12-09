@@ -102,15 +102,12 @@ impl Entry {
     }
 }
 
-/// The trailer `d` has exactly one `/Root` key and its value is a reference: ADR 0022 point
-/// 5's condition for the newest trailer to decide when it has no `/Encrypt` value, read the
-/// same way by the chain read and the rebuild scan (specs/core/rebuild.md item 5).
-pub(crate) fn one_root_ref(d: &Dict) -> bool {
-    let mut roots = d.0.iter().filter(|(k, _)| k == b"Root");
-    matches!(
-        (roots.next(), roots.next()),
-        (Some((_, Object::Ref(_))), None)
-    )
+/// The trailer `d`'s `/Root`, as `Dict::get` reads it (P22: a repeated key's last entry), is a
+/// reference: ADR 0022 point 5's condition for the newest trailer to decide when it has no
+/// `/Encrypt` value, read the same way by the chain read and the rebuild scan
+/// (specs/core/rebuild.md item 5).
+pub(crate) fn root_is_ref(d: &Dict) -> bool {
+    matches!(d.get(b"Root"), Some(Object::Ref(_)))
 }
 
 /// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their
@@ -408,12 +405,13 @@ impl<'a> XrefDocument<'a> {
         let mut stm_tried: HashMap<usize, bool> = HashMap::new();
         let mut stm_read: usize = 0;
         // Set once the newest trailer has made the document unencrypted, to the tolerance kind
-        // an older trailer's `/Encrypt` value then sets: `EncryptNullOverOlder` for a lone
-        // `/Encrypt null` there, `EncryptAbsentOverOlder` for no `/Encrypt` key there.
+        // an older trailer's `/Encrypt` value then sets: `EncryptNullOverOlder` for an
+        // `/Encrypt` key whose last entry is null there, `EncryptAbsentOverOlder` for no
+        // `/Encrypt` key there.
         let mut encrypt_decided: Option<Tolerance> = None;
-        // Whether the newest trailer has exactly one `/Root` key, a reference; set when the
-        // first section is read.
-        let mut newest_root_is_one_ref: Option<bool> = None;
+        // Whether the newest trailer's `/Root` (as `Dict::get` reads it) is a reference; set
+        // when the first section is read.
+        let mut newest_root_is_ref: Option<bool> = None;
         // `Mode::Select`: the selected `/Encrypt` entry.
         let mut selected: Option<EncryptEntry> = None;
         let src = Source {
@@ -500,48 +498,35 @@ impl<'a> XrefDocument<'a> {
                 }
             }
             // The newest trailer decides (ADR 0022 point 5; #861, and the owner's ruling on #869,
-            // option 1). A non-null `/Encrypt` value there is unsupported (`parse`) or selected
-            // (`open`), and a duplicate key there (#739) is unsupported either way. With no
-            // `/Encrypt` value there (no key, or a lone `null`), when that trailer has exactly
-            // one `/Root` key and its value is a reference, the document is unencrypted and
-            // older trailers' `/Encrypt` are not read, as qpdf, mutool and pdfinfo read it
-            // (tests/engines/encrypt_trailers.tsv). Both are lenient reads (CONSTITUTION 17): an
-            // update trailer repeats the previous one's entries (§7.5.6), and by §7.3.7 a null
-            // is no entry. Without that `/Root` the newest trailer decides nothing, and the
-            // newest older trailer with an `/Encrypt` key is read as before #869: a lone null
-            // there is no entry, a value there is refused (below). A duplicate `/Root` key in
-            // the newest trailer, whatever its values, is not that `/Root` (a refusal on the
-            // safe side); separately, the trailer lookup (`fill_from`) keeps the newest
-            // trailer's first `/Root` entry whose value is a reference (ADR 0039 point 3).
-            let root_ok =
-                *newest_root_is_one_ref.get_or_insert_with(|| one_root_ref(&section_trailer));
+            // option 1). Each entry is the one `Dict::get` reads (P22: a repeated key's last
+            // entry, none when that is null; #739). An `/Encrypt` value there is unsupported
+            // (`parse`) or selected (`open`). With no `/Encrypt` value there (no key, or a null
+            // last entry), when that trailer's `/Root` is a reference, the document is
+            // unencrypted and older trailers' `/Encrypt` are not read, as qpdf, mutool and
+            // pdfinfo read it (tests/engines/encrypt_trailers.tsv). Both are lenient reads
+            // (CONSTITUTION 17): an update trailer repeats the previous one's entries (§7.5.6),
+            // and by §7.3.7 a null is no entry. Without that `/Root` the newest trailer decides
+            // nothing, and the newest older trailer with an `/Encrypt` key is read as before
+            // #869: a null there is no entry, a value there is refused (below). The rebuild scan
+            // reads the same `/Root` (`root_is_ref`). A repeated `/Root` there is noted by
+            // `fill_from`, a repeated `/Encrypt` here (`RepeatedKey`).
+            let root_ok = *newest_root_is_ref.get_or_insert_with(|| root_is_ref(&section_trailer));
             // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
             // looked at, and only their entries and `/ID` are read.
             let mut selects_here = false;
             if selected.is_none() && encrypt_decided.is_none() {
-                let keys = section_trailer
-                    .0
-                    .iter()
-                    .filter(|(k, _)| k == b"Encrypt")
-                    .count();
-                if section_trailer.get(b"Encrypt").is_some() {
+                if section_trailer.get_noting(b"Encrypt", &mut seen).is_some() {
                     if mode == Mode::Refuse {
                         return Err(SyntaxError::Unsupported("encrypted documents"));
                     }
-                    if keys > 1 {
-                        // ADR 0022 point 5, #739: a duplicate key where it decides is refused.
-                        return Err(SyntaxError::Unsupported("duplicate /Encrypt key"));
-                    }
                     if !trailer.newest {
-                        // Reached only when the newest trailer has no `/Encrypt` value and not
-                        // one `/Root` reference (tests/engines/encrypt_trailers.tsv). Mostly the
-                        // engines split there (qpdf and mutool find no `/Root`, pdfinfo reads
+                        // Reached only when the newest trailer has no `/Encrypt` value and its
+                        // `/Root` is not a reference (tests/engines/encrypt_trailers.tsv). Mostly
+                        // the engines split there (qpdf and mutool find no `/Root`, pdfinfo reads
                         // the older `/Encrypt`), and a refusal is no tolerance (P14, ADR 0025);
-                        // where all three open it, the refusal is the gate's: for
-                        // `/Root null /Root 1 0 R` (they keep the last entry) by P22's
-                        // first-entry rule, as for the lone null (#739), and for a direct catalog
-                        // dictionary (the table's `dict` rows that read `u u u`) because that
-                        // `/Root` is not a reference.
+                        // where all three open it, the refusal is the gate's: for a direct
+                        // catalog dictionary (the table's `dict` rows that read `u u u`),
+                        // because that `/Root` is not a reference.
                         return Err(SyntaxError::Unsupported(
                             "/Encrypt only in an older trailer",
                         ));
@@ -550,8 +535,10 @@ impl<'a> XrefDocument<'a> {
                 } else if root_ok {
                     // Only the newest trailer gets here with `root_ok`: with that `/Root` it
                     // selects or refuses a value, or decides here. An older trailer without a
-                    // value gets here only without it, and decides nothing.
-                    encrypt_decided = Some(if keys > 0 {
+                    // value gets here only without it, and decides nothing. An `/Encrypt` key
+                    // with no value is a null last entry.
+                    let keyed = section_trailer.0.iter().any(|(k, _)| k == b"Encrypt");
+                    encrypt_decided = Some(if keyed {
                         Tolerance::EncryptNullOverOlder
                     } else {
                         Tolerance::EncryptAbsentOverOlder
@@ -1194,15 +1181,18 @@ fn overlaps(spans: &BTreeMap<usize, usize>, start: usize, end: Option<usize>) ->
     inside_earlier || covers_later
 }
 
+/// A trailer entry kept: its key, in an exact buffer, and its value.
+type Kept = Option<(Vec<u8>, Object)>;
+
 /// The trailer entries the engine reads (ISO 32000-2 §7.5.5, Table 15), so a hostile trailer full
 /// of junk does not stay in memory while the rest of the document is parsed.
 pub(crate) struct TrailerParts {
-    root: Option<(Vec<u8>, Object)>,
-    size: Option<(Vec<u8>, Object)>,
+    root: Kept,
+    size: Kept,
     /// Whether the next trailer given to `fill_from` is the newest of the chain.
     newest: bool,
-    /// Whether a kept entry is not the newest trailer's first entry for its key
-    /// ([`Tolerance::TrailerEntryFallback`]).
+    /// Whether a kept entry is not the newest trailer's own (P22: the one `Dict::get` reads
+    /// there) ([`Tolerance::TrailerEntryFallback`]).
     fallback: bool,
     /// Whether a trailer read for a missing entry had more than one entry for that key
     /// ([`Tolerance::RepeatedKey`]).
@@ -1227,53 +1217,38 @@ impl TrailerParts {
     /// an update trailer without one, so the older trailer's is not read). `/Size` comes from
     /// the newest trailer that has a usable one: §7.5.6 says an update's trailer should repeat
     /// the earlier entries, and every engine reads an older `/Size` (#78).
-    /// Keys are unique in a well-formed dictionary (§7.3.7); with duplicates, the first usable
-    /// `/Root` (a reference) and the first usable `/Size` (an integer) win, so at most 2 entries
-    /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
-    /// its bytes, and the parsed key is dropped. A trailer is read for a key while that entry is
-    /// missing (for `/Root`, the newest trailer only): then two or more entries for it there set
-    /// `repeated`, whatever their values.
-    pub(crate) fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
-        // Whether this trailer had an unusable `/Root` or `/Size` before a usable one.
-        let (mut skipped_root, mut skipped_size) = (false, false);
-        // Whether this trailer is read for `/Root` (the newest only, ADR 0039 point 3) and
-        // `/Size`, and how many entries each has.
-        let (root_read, size_read) = (self.newest && self.root.is_none(), self.size.is_none());
-        let (mut roots, mut sizes) = (0u8, 0u8);
-        for (k, v) in trailer.0 {
-            // An input loop that allocates (P8), though it copies at most two keys.
-            mem::checkpoint()?;
-            match k.as_slice() {
-                b"Root" => roots = roots.saturating_add(1),
-                b"Size" => sizes = sizes.saturating_add(1),
-                _ => {}
+    /// A trailer's entry for a key is the one `Dict::get` reads (P22: the last, and none when
+    /// that is null); it is usable when `/Root` is a reference and `/Size` an integer. So at
+    /// most 2 entries are kept, each key in an exact buffer (specs/core/memory-budget.md): a
+    /// charged copy of its bytes, and the parsed trailer is dropped. A trailer is read for a
+    /// key while that entry is missing (for `/Root`, the newest trailer only): then two or more
+    /// entries for it there set `repeated`, whatever their values.
+    pub(crate) fn fill_from(&mut self, mut trailer: Dict) -> Result<(), SyntaxError> {
+        let from_older = !self.newest;
+        let is_ref = |v: &Object| matches!(v, Object::Ref(_));
+        let is_int = |v: &Object| matches!(v, Object::Integer(_));
+        for (key, read, slot, usable) in [
+            // An older trailer's `/Root` is never read (ADR 0039 point 3).
+            (
+                &b"Root"[..],
+                self.newest,
+                &mut self.root,
+                is_ref as fn(&Object) -> bool,
+            ),
+            (b"Size", true, &mut self.size, is_int),
+        ] {
+            if !read || slot.is_some() {
+                continue;
             }
-            let (slot, skipped) = match (k.as_slice(), &v) {
-                // An older trailer's `/Root` is never read (ADR 0039 point 3).
-                (b"Root", _) if !self.newest => continue,
-                (b"Root", Object::Ref(_)) => (&mut self.root, skipped_root),
-                (b"Size", Object::Integer(_)) => (&mut self.size, skipped_size),
-                (b"Root", _) => {
-                    skipped_root = true;
-                    continue;
-                }
-                (b"Size", _) => {
-                    skipped_size = true;
-                    continue;
-                }
-                _ => continue,
-            };
-            if slot.is_none() {
-                if skipped || !self.newest {
-                    self.fallback = true;
-                }
-                let mut exact = mem::with_capacity(k.len())?;
-                mem::extend_from_slice(&mut exact, &k)?;
-                *slot = Some((exact, v));
+            let found = trailer.lookup(key);
+            self.repeated |= found.repeated;
+            if !found.value.is_some_and(usable) {
+                continue;
             }
-        }
-        if (root_read && roots > 1) || (size_read && sizes > 1) {
-            self.repeated = true;
+            self.fallback |= from_older;
+            let mut exact = mem::with_capacity(key.len())?;
+            mem::extend_from_slice(&mut exact, key)?;
+            *slot = Some((exact, take_value(&mut trailer, key)));
         }
         Ok(())
     }
@@ -1289,12 +1264,13 @@ impl TrailerParts {
     }
 }
 
-/// Moves out the value of `key`'s first entry (null in its place), or null with no entry: the
-/// value `Dict::get` reads, when it reads one.
+/// Moves out the value `Dict::get` reads for `key` (its last entry; null in its place), or
+/// null with no entry or a null last entry (P22).
 fn take_value(trailer: &mut Dict, key: &[u8]) -> Object {
     trailer
         .0
         .iter_mut()
+        .rev()
         .find(|(k, _)| k == key)
         .map_or(Object::Null, |(_, v)| std::mem::replace(v, Object::Null))
 }
@@ -1713,31 +1689,49 @@ mod tests {
         );
     }
 
-    /// A trailer with 10 000 duplicate `/Root` and `/Size` keys keeps 2 entries: the first
-    /// usable of each (a non-reference `/Root` and a non-integer `/Size` are skipped, as before),
-    /// in an exact buffer.
+    /// A trailer with 10 000 duplicate `/Root` and `/Size` keys keeps 2 entries, in an exact
+    /// buffer: each key's last entry (P22, #976; before it, the first usable one, `1 0 R` and
+    /// `2`). A last entry that is not usable (a `/Root` that is not a reference, a `/Size` that
+    /// is not an integer) is no entry, though earlier entries are usable. Both report the repeat
+    /// (#1120).
     #[test]
     fn trailer_with_duplicate_keys_is_trimmed_to_two_entries() {
-        let mut body = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
-        let xref_at = body.len();
-        body.extend(
-            b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\ntrailer\n<< /Root 7 /Size (x)",
-        );
-        for _ in 0..10_000 {
-            body.extend(b" /Root 1 0 R /Size 2 /Root 5 0 R /Size 9 /Junk 1");
-        }
-        body.extend(format!(" >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+        let build = |last: &[u8]| {
+            let mut body = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+            let xref_at = body.len();
+            body.extend(
+                b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\ntrailer\n<< /Root 7 /Size (x)",
+            );
+            for _ in 0..10_000 {
+                body.extend(b" /Root 1 0 R /Size 2 /Root 5 0 R /Size 9 /Junk 1");
+            }
+            body.extend(last);
+            body.extend(format!(" >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+            body
+        };
+        let body = build(b"");
         let doc = XrefDocument::parse(&body, &Limits::default()).expect("parses");
         let t = &doc.trailer().0;
         assert_eq!(
             t,
             &vec![
-                (b"Root".to_vec(), Object::Ref(obj(1))),
-                (b"Size".to_vec(), Object::Integer(2)),
+                (b"Root".to_vec(), Object::Ref(obj(5))),
+                (b"Size".to_vec(), Object::Integer(9)),
             ]
         );
         assert_eq!(t.capacity(), 2);
         assert!(t.iter().all(|(k, _)| k.capacity() == 4));
+        assert_eq!(
+            doc.recovery().tolerances(),
+            Tolerances::of(&[Tolerance::RepeatedKey])
+        );
+        let body = build(b" /Root 7 /Size (x)");
+        let doc = XrefDocument::parse(&body, &Limits::default()).expect("parses");
+        assert_eq!(doc.trailer().0, Vec::new());
+        assert_eq!(
+            doc.recovery().tolerances(),
+            Tolerances::of(&[Tolerance::SizeMissing, Tolerance::RepeatedKey])
+        );
     }
 
     /// Objects and string bytes in `o` the way the parser counts them: every object once, and
@@ -2266,6 +2260,20 @@ mod tests {
             at(b"1 0 obj << /Size 3 /Type /XRef /W [1 2 1] >> stream"),
             stream
         );
+        // P22 (#976): a repeated /Type is read by its last entry, in both orders (#976's issue,
+        // S1.3 of PR #977): `/XRef` last is the stream, another name or a null last is not.
+        assert_eq!(
+            at(b"1 0 obj << /Size 3 /Type /Catalog /Type /XRef /W [1 2 1] >> stream"),
+            Err(malformed("stream without endstream", 67))
+        );
+        assert_eq!(
+            at(b"1 0 obj << /Size 3 /Type /XRef /Type /Catalog /W [1 2 1] >> stream"),
+            not_xref
+        );
+        assert_eq!(
+            at(b"1 0 obj << /Size 3 /Type /XRef /Type null /W [1 2 1] >> stream"),
+            not_xref
+        );
         assert_eq!(
             at(b"12 0 obj << /Type /Catalog /Pages 2 0 R >> endobj"),
             not_xref
@@ -2440,14 +2448,19 @@ mod tests {
             (&b"12 (abc\n"[..], malformed("expected 'xref'", 9)),
             // Whitespace first: the answer names the section offset, not the token's (S4.4).
             (&b"  (abc\n"[..], malformed("expected 'xref'", 9)),
-            // #558 (S2.2, S3.1): a lone null /Type is no entry, and a null before /XRef reads
-            // as before #558 (the null), so neither is a cross-reference stream.
+            // #558 (S2.2, S3.1): a lone null /Type is no entry, so not a cross-reference
+            // stream; P22 (#976): nor is a repeated /Type whose last entry is null or another
+            // name. (A null before /XRef is the stream: below.)
             (
-                &b"1 0 obj << /Type null /Type /XRef /Size 1 >> stream\n"[..],
+                &b"1 0 obj << /Type null /Size 1 >> stream\n"[..],
                 malformed("expected 'xref'", 9),
             ),
             (
-                &b"1 0 obj << /Type null /Size 1 >> stream\n"[..],
+                &b"1 0 obj << /Type /XRef /Type null /Size 1 >> stream\n"[..],
+                malformed("expected 'xref'", 9),
+            ),
+            (
+                &b"1 0 obj << /Type /XRef /Type /Catalog /Size 1 >> stream\n"[..],
                 malformed("expected 'xref'", 9),
             ),
         ] {
@@ -2470,6 +2483,25 @@ mod tests {
                 // The chain read's answer: since #1032 a `Malformed` one starts the rebuild.
                 assert_eq!(chain_only(&data, &l, false).0, Err(expected));
             }
+        }
+        // P22 (#976): a repeated /Type whose last entry is /XRef is read as a cross-reference
+        // stream (before #976, `/Type null /Type /XRef` was `expected 'xref'`): with no
+        // `endstream`, the stream's own error at its data.
+        for (first, data_at) in [("null", 61), ("/Catalog", 65), ("/XRef", 62)] {
+            let mut data = b"%PDF-1.7\n".to_vec();
+            data.extend(
+                format!("1 0 obj << /Type {first} /Type /XRef /Size 1 >> stream\n").as_bytes(),
+            );
+            let xref_at = data.len();
+            data.extend(b"xref\n0 1\n0000000000 65535 f\r\n");
+            data.extend(
+                format!("trailer\n<< /Size 1 /Prev 9 >>\nstartxref\n{xref_at}\n%%EOF").as_bytes(),
+            );
+            assert_eq!(
+                XrefDocument::parse(&data, &l).map(|_| ()),
+                Err(malformed("stream without endstream", data_at)),
+                "{first}"
+            );
         }
     }
 
@@ -2621,8 +2653,9 @@ mod tests {
     }
 
     /// #559 item 15, #861, #869: the newest trailer of the `/Prev` chain decides. A non-null
-    /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a lone `/Encrypt null` there,
-    /// when it has exactly one `/Root` key whose value is a reference, makes the document
+    /// `/Encrypt` value there is unsupported; no `/Encrypt` key or a null (last) `/Encrypt` entry
+    /// there, when its `/Root` is a reference as `Dict::get` reads it (P22: a duplicate key's
+    /// last entry, #976), makes the document
     /// unencrypted, and older trailers' `/Encrypt` are not read; without that `/Root` it decides
     /// nothing and an older value is unsupported (specs/cli/jpdf-cli.md, ADR 0022 point 5). The
     /// entry is checked once its section has parsed and passed the overlap check, so an error
@@ -2656,35 +2689,41 @@ mod tests {
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // A null or no key in a trailer whose own /Root is absent, null, not a reference or a
-        // duplicate key (R2.1) decides nothing, so the older /Encrypt is refused.
+        // A null or no key in a trailer whose own /Root is absent, null, not a reference, or a
+        // duplicate key whose last entry is null decides nothing, so the older /Encrypt is
+        // refused. A duplicate /Root whose last entry is a reference decides, as one reference
+        // does (P22, #976; before it, any duplicate /Root key decided nothing, R2.1 of PR #870).
         let roots = [
-            "",
-            "/Root null",
-            "/Root (x)",
-            "/Root 1",
-            "/Root 1 0 R /Root null",
+            ("", false),
+            ("/Root null", false),
+            ("/Root (x)", false),
+            ("/Root 1", false),
+            ("/Root 1 0 R /Root null", false),
+            ("/Root 1 0 R /Root 1", false),
+            ("/Root null /Root 1 0 R", true),
+            ("/Root 1 0 R /Root 1 0 R", true),
+            ("/Root (x) /Root 1 0 R", true),
         ];
-        for root in roots
-            .into_iter()
-            .chain(["/Root null /Root 1 0 R", "/Root 1 0 R /Root 1 0 R"])
-        {
-            for encrypt in ["/Encrypt null", ""] {
+        for (root, decides) in roots {
+            for encrypt in ["/Encrypt null", "", "/Encrypt 9 0 R /Encrypt null"] {
                 let data = updated(
                     "/Size 2 /Root 1 0 R /Encrypt 9 0 R",
                     &format!("/Size 2 {root} {encrypt}"),
                 );
+                let want = if decides { Ok(()) } else { encrypted.clone() };
                 assert_eq!(
                     XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
-                    encrypted,
+                    want,
                     "{root} {encrypt}"
                 );
             }
         }
         // Three-section chains, oldest first, one row per shape of each trailer's /Encrypt:
         // absent (`-`), a lone null (`N`), a reference (`E`), a duplicate key (`NN`: null twice,
-        // `EN`: a reference, then null), another key's null (`X`: `/EncryptX null`, `Y`:
-        // `/X null`), absent with `/Root 1 0 R` (`R`). `ok` or `enc` is the answer.
+        // with `/Root 1 0 R`; `EN`: a reference, then null, without `/Root`), another key's null
+        // (`X`: `/EncryptX null`, `Y`: `/X null`), absent with `/Root 1 0 R` (`R`). `ok` or `enc`
+        // is the answer. A duplicate reads as its last entry (P22, #976), so `NN` decides as `N`
+        // does (`E,-,NN` and `N,-,NN` were `enc` before #976) and `EN` is no value.
         let shape = |s: &str| match s {
             "-" => "/Size 1",
             "N" => "/Size 1 /Root 1 0 R /Encrypt null",
@@ -2696,8 +2735,8 @@ mod tests {
             _ => "/Size 1 /X null",
         };
         let rows = "E,-,- enc  -,E,- enc  -,-,E enc  E,-,N ok  E,N,- enc  N,-,- ok  E,N,E enc \
-                    N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN enc  E,-,EN enc \
-                    N,-,NN enc  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok \
+                    N,E,- enc  N,-,E enc  E,E,N ok  -,-,N ok  N,N,N ok  E,-,NN ok  E,-,EN enc \
+                    N,-,NN ok  E,NN,- enc  E,EN,- enc  EN,-,- ok  E,-,X enc  E,-,Y enc  -,-,X ok  -,-,Y ok  E,N,N ok  N,N,- ok \
                     E,N,R ok  N,E,R ok  E,E,R ok  E,-,R ok  -,E,R ok  EN,-,R ok  E,R,- enc \
                     E,R,N ok";
         let mut rows = rows.split_whitespace();

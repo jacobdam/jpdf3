@@ -15,6 +15,11 @@ Amended 2026-12-07 (#1042, the owner's ruling on #869, option 1): point 5, only 
 trailer decides; an update trailer without `/Encrypt`, with exactly one `/Root` reference,
 makes the document unencrypted, as one with `/Encrypt null` does, and an older trailer's
 `/Encrypt` is never the encryption dictionary, so that tolerance kind is gone.
+Amended 2026-12-08 (#976, P22, ADR 0033): point 5 reads the newest trailer's `/Root` and
+`/Encrypt` as `Dict::get` reads them, a repeated key's last entry (none when that is null),
+as qpdf, mutool and pdfinfo read them: a duplicate `/Root` whose last entry is a reference
+now lets the newest trailer decide, and a duplicate `/Encrypt` is read by its last entry,
+no longer refused.
 Amended 2026-12-06 (ADR 0037, the owner's ruling on #953): no wasm-bindgen. Point 1's JS
 `string` reaches the engine as UTF-8 bytes made by `TextEncoder`, which also turns a lone
 surrogate into U+FFFD; the rest of point 1 is unchanged.
@@ -136,9 +141,10 @@ scheme), and the one place where the decryption rule is applied.
 5. **Which `/Encrypt` and `/ID`.** A document's encryption is read from its view's trailers
    (ADR 0021's chain or scan view), and the newest trailer of the view decides (the owner's
    ruling on #869, option 1). A non-null `/Encrypt` value there is the encryption dictionary;
-   a duplicate key there is refused (`Unsupported`; the first entry wins, #739).
-   No `/Encrypt` value there (no key, or a lone `null`), when that trailer has exactly one
-   `/Root` key and its value is a reference, makes the document unencrypted, and no older
+   each entry is read as `Dict::get` reads it (P22: a repeated key's last entry, none when
+   that is null; #976, which removed the refusal of a duplicate key here).
+   No `/Encrypt` value there (no key, or a null), when that trailer's `/Root` is a reference,
+   makes the document unencrypted, and no older
    trailer's `/Encrypt` is read (#861, the owner's ruling on #842, option 1, for the null;
    #869 for no key). Both are lenient reads: by §7.5.6 an update trailer repeats the previous
    trailer's entries, and by §7.3.7 a null is no entry. The gate is jpdf's; the measured case
@@ -151,11 +157,12 @@ scheme), and the one place where the decryption rule is applied.
    `/Root 2 0 R` too, all three engines read the newest trailer's `/Encrypt 9 0 R`, a real
    encryption dictionary, as encryption (`e e e`, also when it follows a null), though none
    opens a file of that table whose `/Root` is that page tree node.
-   Without one `/Root` reference the newest trailer decides nothing (a duplicate `/Root` key
-   never lets it decide, a refusal on the safe side), and an older trailer's `/Encrypt` value
-   is refused (`Unsupported`): there the engines mostly split, and where all three open the
-   file the gate refuses it (`/Root null /Root 1 0 R` by P22's first-entry rule, #739; a
-   direct catalog dictionary as `/Root` because it is not a reference); an older trailer's
+   When its `/Root` is not a reference (as `Dict::get` reads it: a repeated key's last entry,
+   P22; since #976 a duplicate `/Root` whose last entry is a reference decides like one
+   reference, as the engines read it) the newest trailer decides nothing, and an older
+   trailer's `/Encrypt` value is refused (`Unsupported`): there the engines mostly split, and
+   where all three open the file the gate refuses it (a direct catalog dictionary as `/Root`,
+   because it is not a reference; `/Root null /Root 1 0 R` was the other case until #976); an older trailer's
    value is never read as the encryption dictionary. In a rebuilt
    view (ADR 0021 point 4) the newest trailer is the last in file order, since the scan
    already keeps the newest `/Root` by file order.

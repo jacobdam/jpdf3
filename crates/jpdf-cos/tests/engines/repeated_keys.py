@@ -11,7 +11,9 @@ and `b`, that lead to different pages, so a reading tells which entry an engine 
   reader that falls back to the base trailer's `/Root` is told from one that takes the
   update's `1 0 R`; every other row is a one-revision file);
 - `catalog.*`: object 1, the catalog; `pages.*`: object 2, the page tree root;
-  `page.*`: object 3, the root's one kid.
+  `page.*`: object 3, the root's one kid;
+- `xrefstm.*` (#976): the dictionary of object 10, an unfiltered cross-reference stream that
+  is the file's only section (ISO 32000-2 §7.5.8), with no trailer.
 
 Objects 1 to 3 are a catalog, a root and a page (width 103); objects 5, 6 and 4 are a second
 catalog, root and page (width 104), none typed. Object 9 is a /Standard R2 encryption
@@ -26,6 +28,9 @@ the file) ties the two.
 Run from the repository root, with a scratch directory outside the git tree:
     /opt/homebrew/bin/python3 -I crates/jpdf-cos/tests/engines/repeated_keys.py <scratch dir> \
         > crates/jpdf-cos/tests/engines/repeated_keys.tsv
+and, for the cross-reference observation of `xrefstm.Type` (`xref_variant`, S2.4 of PR #1121):
+    /opt/homebrew/bin/python3 -I crates/jpdf-cos/tests/engines/repeated_keys.py <scratch dir> \
+        --xref > crates/jpdf-cos/tests/engines/repeated_keys_xref.tsv
 """
 
 import json
@@ -56,6 +61,8 @@ KEYS = [
     ("page.Type", "/Page", "/Foo"),
     ("page.Type~pages", "/Page", "/Pages"),
     ("page.Kids", "[4 0 R]", "[]"),
+    # The stream at `startxref` is a cross-reference stream only with `/Type /XRef` (#575).
+    ("xrefstm.Type", "/XRef", "/Catalog"),
 ]
 
 # The repeat shapes: `-` no entry, `n` null; each letter is one entry, in file order.
@@ -118,6 +125,8 @@ def build(row, shape):
         offs[n] = len(data)
         data += b"%d 0 obj\n%s\nendobj\n" % (n, body)
     base = len(data)
+    if where == "xrefstm":
+        return xref_stream_file(data, offs, key, entries(shape, a, b))
     data += b"xref\n0 7\n0000000000 65535 f\r\n"
     for n in range(1, 7):
         data += b"%010d 00000 n\r\n" % offs[n]
@@ -139,6 +148,35 @@ def build(row, shape):
     data += b"trailer\n%s\n" % dict_text(update, key, vals)
     data += b"startxref\n%d\n%%%%EOF\n" % at
     return bytes(data)
+
+
+def xref_stream_file(data, offs, key, values):
+    """`data` (objects 1 to 6 and 9 at `offs`) closed by object 10, an unfiltered
+    cross-reference stream (§7.5.8: `/W [1 4 2]`, one record per object 0 to 10, object 10 at
+    the end of the file), whose `key` has `values`; `startxref` points at it."""
+    at = len(data)
+    rows = b""
+    for n in range(11):
+        if n in offs:
+            rows += b"\x01" + offs[n].to_bytes(4, "big") + b"\x00\x00"
+        elif n == 10:
+            rows += b"\x01" + at.to_bytes(4, "big") + b"\x00\x00"
+        else:
+            rows += b"\x00" + b"\x00\x00\x00\x00" + (b"\xff\xff" if n == 0 else b"\x00\x00")
+    items = [("Type", "/XRef"), ("Size", "11"), ("W", "[1 4 2]"), ("Root", "1 0 R"),
+             ("Length", str(len(rows)))]
+    data += b"10 0 obj\n%s\nstream\n" % dict_text(items, key, values)
+    data += rows + b"\nendstream\nendobj\n"
+    data += b"startxref\n%d\n%%%%EOF\n" % at
+    return bytes(data)
+
+
+def xref_variant(data):
+    """An `xrefstm` row's file with object 9's stream record made free at generation 7 (S2.4 of
+    PR #1121): a reader that uses the stream reads object 9 as free; one that rebuilds the table
+    from the objects finds `9 0 obj` in use. The record is the tenth of 7 bytes each."""
+    at = data.index(b"\nstream\n", data.index(b"10 0 obj\n")) + len(b"\nstream\n") + 9 * 7
+    return data[:at] + b"\x00\x00\x00\x00\x00\x00\x07" + data[at + 7:]
 
 
 def fnv1a64(data):
@@ -216,6 +254,26 @@ def pdfinfo(path):
     return ",".join(widths) or "x"
 
 
+def qpdf_xref(path):
+    """Object 9 in qpdf's cross-reference table: `used` (it rebuilt the table), `free` (it read
+    the stream, whose free records it doesn't list), `x` (no table)."""
+    rc, out, _ = run(["qpdf", "--show-xref", path])
+    lines = out.splitlines()
+    if rc not in (0, 3) or not any(line.startswith("1/0: ") for line in lines):
+        return "x"
+    return "used" if any(line.startswith("9/0: ") for line in lines) else "free"
+
+
+def mutool_xref(path):
+    """Object 9's record in mutool's table: `free7` (the stream's), `used`, or `x`."""
+    name = os.path.basename(path)
+    rc, out, _ = run([MUTOOL, "show", name, "xref"], cwd=os.path.dirname(path) or ".")
+    for line in out.splitlines() if rc == 0 else []:
+        if line.startswith("00009: "):
+            return {"0000000000 00007 f": "free7"}.get(line[7:].strip(), "used")
+    return "x"
+
+
 def readings(path):
     return [qpdf(path), mutool(path), pdfinfo(path)]
 
@@ -255,11 +313,26 @@ def version(cmd):
     return (out or err).splitlines()[0].strip()
 
 
+def xref_main(scratch):
+    """`--xref`: object 9 of `xref_variant` of the `xrefstm.Type` rows `a`, `b`, `ab`, `ba`."""
+    print("# " + "; ".join(version(c) for c in (["qpdf", "--version"], [MUTOOL, "-v"])))
+    print("shape\tfnv\tqpdf\tmutool")
+    for shape in ["a", "b", "ab", "ba"]:
+        data = xref_variant(build("xrefstm.Type", shape))
+        path = os.path.join(scratch, f"xref__{shape}.pdf")
+        with open(path, "wb") as f:
+            f.write(data)
+        print("\t".join([shape, fnv1a64(data), qpdf_xref(path), mutool_xref(path)]))
+
+
 def main():
     scratch = sys.argv[1]
     if MUTOOL is None:
         sys.exit("mutool not found on PATH")
     os.makedirs(scratch, exist_ok=True)
+    if sys.argv[2:] == ["--xref"]:
+        xref_main(scratch)
+        return
     tools = (["qpdf", "--version"], [MUTOOL, "-v"], ["pdfinfo", "-v"])
     print("# " + "; ".join(version(c) for c in tools))
     controls(scratch)

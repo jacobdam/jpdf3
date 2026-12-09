@@ -707,24 +707,24 @@ fn resolves_that_lex_nothing_answer_after_a_budget_error() {
     assert_eq!(doc.read_state().0, spent);
 }
 
-/// #559 item 1: ISO 32000-2 §7.3.7 leaves a later duplicate key undefined; `Dict::get` answers
-/// with the first one (so a kid `<< /Type /Page /Type /Pages >>` is a page).
+/// #559 item 1, P22 (#976): ISO 32000-2 §7.3.7 leaves a repeated key undefined; `Dict::get`
+/// answers with the last entry, as qpdf, mutool and pdfinfo do (specs/core/repeated-keys.md),
+/// so a kid `<< /Type /Page /Type /Pages >>` is a node. Before #976 it answered the first.
 #[test]
-fn dict_get_returns_the_first_duplicate_key() {
+fn dict_get_returns_the_last_duplicate_key() {
     let o = parse(b"<< /Type /Page /N 1 /Type /Pages /N 2 >>").expect("parses");
     let d = o.as_dict().expect("a dictionary");
-    assert_eq!(d.get(b"Type"), Some(&Object::Name(b"Page".to_vec())));
-    assert_eq!(d.get(b"N"), Some(&Object::Integer(1)));
+    assert_eq!(d.get(b"Type"), Some(&Object::Name(b"Pages".to_vec())));
+    assert_eq!(d.get(b"N"), Some(&Object::Integer(2)));
     assert_eq!(d.get(b"Missing"), None);
-    // A first value of null is still the first: with duplicates `get` doesn't skip it (#558 kept
-    // that; #739 may change what duplicates mean, and this pins today's answer).
+    // A last null is no entry, and a first null is overridden.
     let o = parse(b"<< /K null /K 1 >>").expect("parses");
-    assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), Some(&Object::Null));
-    let o = parse(b"<< /K 1 /K null >>").expect("parses");
     assert_eq!(
         o.as_dict().and_then(|d| d.get(b"K")),
         Some(&Object::Integer(1))
     );
+    let o = parse(b"<< /K 1 /K null >>").expect("parses");
+    assert_eq!(o.as_dict().and_then(|d| d.get(b"K")), None);
 }
 
 fn parse_with_room(src: &[u8], room: usize) -> Result<Object, SyntaxError> {

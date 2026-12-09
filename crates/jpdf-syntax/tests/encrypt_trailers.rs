@@ -14,15 +14,17 @@
 //!   `REFUSED_BEFORE_ENCRYPTION_IS_READ`, each with its issue;
 //! - three revisions, the newest `/Root` `1 0 R`: exactly the files all three engines open
 //!   unencrypted (#869 emptied the list of refusals these rows had);
+//! - a duplicate `/Encrypt` or `/Root` key is read as its last entry (P22, #976): every row with
+//!   one reads, in each engine and in jpdf, as the row with that entry alone, and the checks
+//!   below read each duplicate shape so (`last_entry`);
 //! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
 //!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
-//!   with `1 0 R`; any other newest `/Root` (absent, null, a duplicate key, another type) gets
-//!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null, since without
-//!   one `/Root` reference a lone null decides nothing (where the newest trailer has no `/Root`
-//!   reference at all, the reader then keeps no `/Root`: since ADR 0039 point 3 an older
-//!   trailer's is not read, so the open refuses such a file later, in jpdf-cos, with
-//!   `trailer /Root is not a reference`);
+//!   with `1 0 R`; any other newest `/Root` that is not a reference (absent, null, another type,
+//!   or a last entry that is not a reference) gets "opened" exactly when no trailer has an
+//!   `/Encrypt` value, since without a `/Root` reference a null decides nothing (the reader
+//!   then keeps no `/Root`: since ADR 0039 point 3 an older trailer's is not read, so the open
+//!   refuses such a file later, in jpdf-cos, with `trailer /Root is not a reference`);
 //! - the set of combinations and the counts of files opened are pinned, as a second check;
 //! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
 //!   opens it; otherwise the answer the newest trailer's `/Encrypt` shape gives (an encrypted
@@ -30,7 +32,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jpdf_syntax::{Dict, Limits, ObjRef, Object, Opened, SyntaxError, Tolerance, XrefDocument};
+use jpdf_syntax::{
+    Dict, Limits, ObjRef, Object, Opened, Recovery, SyntaxError, Tolerance, Tolerances,
+    XrefDocument,
+};
 
 const TABLE: &str = include_str!("engines/encrypt_trailers.tsv");
 
@@ -56,15 +61,80 @@ fn shape(name: &str) -> Option<&'static str> {
 }
 
 /// Files the three engines open unencrypted that the reader still refuses, until encryption is
-/// read (M1, PLAN §8): `<update shape>:<older shapes, comma-separated>`. An update without
-/// `/Encrypt` over an older one is not among them since the owner's ruling on #869, option 1.
+/// read (M1, PLAN §8): `<update shape>:<older shapes, comma-separated>`, over the one-entry
+/// shapes (`last_entry`). An update without `/Encrypt` over an older one is not among them since
+/// the owner's ruling on #869, option 1, nor, since #976, a duplicate `/Encrypt` key (P22: read
+/// as its last entry, as the engines read it).
 /// - An indirect `/Encrypt` is not resolved, so a reference to a missing object counts as
 ///   present (specs/cli/jpdf-cli.md, A null value is no entry).
-/// - A duplicate `/Encrypt` key: the first entry wins (#739); the engines keep the last.
 const REFUSED_BEFORE_ENCRYPTION_IS_READ: &str = "\
-    missing-ref:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
-    null-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref \
-    ref-null:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict,null-null,ref-null,null-ref";
+    missing-ref:absent,null,ref,missing-ref,bool,int,real,string,name,array,dict";
+
+/// The one-entry shape a duplicate key's shape reads as (P22, #976): its last entry, so
+/// `null-null` and `ref-null` (an `/Encrypt` or a `/Root` whose last entry is null) read as
+/// `null`, and `null-ref` as `ref`. Every other shape is its own.
+fn last_entry(name: &str) -> &str {
+    match name {
+        "null-null" | "ref-null" => "null",
+        "null-ref" => "ref",
+        other => other,
+    }
+}
+
+/// A row: the older, middle (`none` in two revisions) and newest `/Encrypt` shapes, and the
+/// newest `/Root` shape.
+type Row<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+/// The row whose shapes are `row`'s, each read as its last entry.
+fn one_entry(row: Row<'_>) -> Row<'_> {
+    (
+        last_entry(row.0),
+        last_entry(row.1),
+        last_entry(row.2),
+        last_entry(row.3),
+    )
+}
+
+/// An error without its offset, which moves with the length of the duplicate's text.
+fn error(e: &SyntaxError) -> String {
+    match e {
+        SyntaxError::Malformed { what, .. } => format!("Malformed({what})"),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A report without `RepeatedKey` (#1120), which says that a key repeats, not which entry was
+/// read: a repeat and its last entry alone differ only by it (`jpdf_reports_each_repeat_it_reads`
+/// in jpdf-cos pins it on the trailer `/Encrypt` rows).
+fn read_as(recovery: Recovery) -> Recovery {
+    let kinds: Vec<Tolerance> = recovery
+        .tolerances()
+        .iter()
+        .filter(|k| *k != Tolerance::RepeatedKey)
+        .collect();
+    Recovery::new(recovery.rebuild(), Tolerances::of(&kinds))
+}
+
+/// jpdf's whole reading of a file: `parse`'s answer and tolerance kinds but `RepeatedKey`, and
+/// `open`'s answer (an error without its offset).
+fn whole_reading(data: &[u8]) -> String {
+    let limits = Limits::default();
+    let parsed = match XrefDocument::parse(data, &limits) {
+        Ok(doc) => format!("parsed {:?}", read_as(doc.recovery())),
+        Err(e) => error(&e),
+    };
+    let opened = match XrefDocument::open(data, &limits) {
+        Ok(Opened::Plain(doc)) => format!("plain {:?}", read_as(doc.recovery())),
+        Ok(Opened::Encrypted(doc)) => format!(
+            "encrypted {:?} {:?} {:?}",
+            doc.encryption_ref(),
+            doc.encryption(),
+            doc.first_id()
+        ),
+        Err(e) => error(&e),
+    };
+    format!("{parsed} / {opened}")
+}
 
 fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
     REFUSED_BEFORE_ENCRYPTION_IS_READ
@@ -163,14 +233,13 @@ fn build(old: &str, mids: &[&str], new: &str, root: &str) -> Vec<u8> {
 /// #720: `open` reads a row as `parse` does: plain exactly when `parse` opens it. Where `parse`
 /// refuses it, the newest trailer's `/Encrypt` shape `new` decides the answer row by row (S1.7
 /// of PR #947): `ref` is object 9 and `dict` the direct `<< >>`, each with the row's `/ID`;
-/// another value is not a dictionary; a duplicate key is refused; and with no value there
-/// (`absent` or a `null`, which decide nothing without one `/Root` reference there, #869) the
-/// older trailer's is refused, or its duplicate key, checked first, when an older shape
-/// (`olds`) has one.
+/// another value is not a dictionary; and with no value there (`absent` or a `null`, which
+/// decide nothing without a `/Root` reference there, #869) the older trailer's is refused. The
+/// shapes are one-entry shapes (`last_entry`).
 fn open_agrees_with_parse(
     data: &[u8],
     parsed: &Result<(), SyntaxError>,
-    (olds, new): (&[&str], &str),
+    new: &str,
     at: &str,
 ) -> Result<&'static str, String> {
     let opened = XrefDocument::open(data, &Limits::default());
@@ -203,17 +272,13 @@ fn open_agrees_with_parse(
             assert_eq!(*what, "/Encrypt is not a dictionary", "{at}");
             "not a dictionary"
         }
-        (Err(SyntaxError::Unsupported("duplicate /Encrypt key")), Err(_)) => "duplicate",
         (Err(SyntaxError::Unsupported("/Encrypt only in an older trailer")), Err(_)) => "older",
         (Err(e), Err(_)) => return Err(format!("{at}: open {e:?}")),
     };
-    let duplicate = |s: &str| matches!(s, "null-null" | "ref-null" | "null-ref");
     let want = match new {
         "ref" => "object 9",
         "dict" => "direct",
-        "absent" | "null" if got == "duplicate" && olds.iter().any(|s| duplicate(s)) => "duplicate",
         "absent" | "null" => "older",
-        s if duplicate(s) => "duplicate",
         _ => "not a dictionary",
     };
     if got == want {
@@ -267,6 +332,8 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
     let mut keys = BTreeSet::new();
     // The reader's answer (opened or not) for every row, for the per-row checks after the loop.
     let mut answers = BTreeMap::new();
+    // Each row's engine readings and jpdf's whole reading, for the duplicate check.
+    let (mut engines_of, mut wholes) = (BTreeMap::new(), BTreeMap::new());
     let mut open_kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut opened, mut opened_without_root, mut opened_three) = (0, 0, 0);
     for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
@@ -286,16 +353,19 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         let data = build(old_text, &mids, new_text, root_text);
         let at = format!("{old} | {mid} | {new} | /Root {root_name}");
         assert_eq!(fnv1a64(&data), fnv, "{at}: not the script's file");
-        assert!(keys.insert((old, mid, new, root_name)), "{at}: twice");
+        let row = (old, mid, new, root_name);
+        assert!(keys.insert(row), "{at}: twice");
         let engines = [qpdf, mutool, pdfinfo];
+        engines_of.insert(row, engines);
+        wholes.insert(row, whole_reading(&data));
         let got = XrefDocument::parse(&data, &Limits::default()).map(|_| ());
+        answers.insert(row, got.is_ok());
+        // The model reads each duplicate as its last entry; `duplicates_read_as_their_last_entry`
+        // below checks that against the engines and jpdf row by row.
+        let (old, mid, new, root_name) = one_entry(row);
         *open_kinds
-            .entry(
-                open_agrees_with_parse(&data, &got, (&[old, mid], new), &at)
-                    .unwrap_or_else(|e| panic!("{e}")),
-            )
+            .entry(open_agrees_with_parse(&data, &got, new, &at).unwrap_or_else(|e| panic!("{e}")))
             .or_insert(0) += 1;
-        answers.insert((old, mid, new, root_name), got.is_ok());
         if let Ok(doc) = XrefDocument::parse(&data, &Limits::default()) {
             opened_reads_the_newest_revision(&doc, (old, mid, new), &at);
         }
@@ -331,22 +401,23 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             opened_without_root += 1;
         }
     }
-    // Every row whose newest /Root is not `1 0 R` (S5.3): `2 0 R` answers as the same row with
-    // `1 0 R`, which the checks above pin to the engines; any other /Root opens exactly when
-    // each trailer has no /Encrypt key or exactly one, whose value is null.
+    // Every row whose newest /Root is not a reference to the catalog (S5.3): `2 0 R` answers
+    // as the same row with `1 0 R`, which the checks above pin to the engines; any other /Root
+    // opens exactly when no trailer has an /Encrypt value (no key, or a null last entry).
     for (&(old, mid, new, root_name), &opened_row) in &answers {
         let at = format!("{old} | {mid} | {new} | /Root {root_name}");
-        let want = match root_name {
+        let want = match last_entry(root_name) {
             "ref" => continue,
             "ref2" => answers.get(&(old, mid, new, "ref")).copied(),
             _ => Some(
                 [old, mid, new]
                     .iter()
-                    .all(|s| matches!(*s, "none" | "absent" | "null")),
+                    .all(|s| matches!(last_entry(s), "none" | "absent" | "null")),
             ),
         };
         assert_eq!(Some(opened_row), want, "{at}");
     }
+    duplicates_read_as_their_last_entry(&engines_of, &wholes);
     // Every combination, once: 14 x 14 shapes x 13 /Root shapes in two revisions, and
     // 3 x 3 x 3 x 13 in three.
     let mut expected = BTreeSet::new();
@@ -375,34 +446,56 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         kinds,
         [
             ("direct", 182),
-            ("duplicate", 612),
             ("not a dictionary", 1274),
-            ("object 9", 299),
-            ("older", 308),
-            ("plain", 224)
+            ("object 9", 481),
+            ("older", 500),
+            ("plain", 462)
         ]
     );
     assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
-    // Opened, two revisions with the update's /Root `1 0 R`: an update's lone null over each
-    // older shape (14), and an update without /Encrypt over each older shape (14, #869). With
-    // `2 0 R`, the same 28. With each of the 11 other /Root shapes, an update without
-    // /Encrypt or with a lone null over an older trailer without it or with a lone null (4).
-    // Three revisions, with one /Root reference (2 shapes): a newest lone null or a newest
-    // trailer without /Encrypt over any 9 older pairs (18); with the 11 others, a newest one
-    // without /Encrypt or a lone null over older and middle ones without it or with a lone
-    // null (2 newest shapes times 4 pairs).
+    // Opened (#976: a duplicate reads as its last entry, `last_entry`), with "no value" an
+    // /Encrypt shape that is absent or whose last entry is null (4 shapes: `absent`, `null`,
+    // `null-null`, `ref-null`). Two revisions, the update's /Root `1 0 R` or `null 1 0 R`
+    // (2 shapes): an update with no value over each older shape (4 x 14 per /Root shape). With
+    // `2 0 R`, the same 56. With each of the 10 other /Root shapes, an update with no value over
+    // an older trailer with no value (4 x 4). Three revisions, the newest /Root one of the 2
+    // shapes: a newest `absent` or `null` over any 9 older pairs (18 per /Root shape); with
+    // `2 0 R`, the same 18; with the 10 others, a newest `absent` or `null` over older and
+    // middle ones `absent` or `null` (2 newest shapes times 4 pairs).
     assert_eq!(
         (opened, opened_without_root, opened_three),
-        (28, 28 + 11 * 4, 2 * 18 + 11 * 2 * 4)
+        (2 * 56, 56 + 10 * 16, 2 * 18 + 18 + 10 * 2 * 4)
     );
     // Each listed refusal is a file the engines open: a listed row that isn't would be a
     // refusal the list hides nothing for.
     for line in TABLE.lines().filter(|l| !l.starts_with('#')).skip(1) {
         let cols: Vec<&str> = line.split('\t').collect();
         if let [old, "none", new, "ref", _, q, m, p] = cols[..]
-            && refused_before_encryption_is_read(old, new)
+            && refused_before_encryption_is_read(last_entry(old), last_entry(new))
         {
             assert_eq!([q, m, p], ["u", "u", "u"], "{old} | {new}");
         }
     }
+}
+
+/// P22 (#976): every row with a duplicate `/Encrypt` or `/Root` key reads as the row holding its
+/// last entry alone (`one_entry`), in each engine and in jpdf (`parse`'s answer and kinds, and
+/// `open`'s answer): in two revisions, every row with one of the 3 duplicate `/Encrypt` shapes
+/// in either trailer or one of the 2 duplicate `/Root` shapes in the newest (all but the
+/// 11 x 11 x 11 rows without); in three, the rows with a duplicate `/Root` (3 x 3 x 3 x 2).
+fn duplicates_read_as_their_last_entry(
+    engines_of: &BTreeMap<Row<'_>, [&str; 3]>,
+    wholes: &BTreeMap<Row<'_>, String>,
+) {
+    let mut rows: usize = 0;
+    for (&row, engines) in engines_of {
+        let single = one_entry(row);
+        if single == row {
+            continue;
+        }
+        assert_eq!(engines_of.get(&single), Some(engines), "engines: {row:?}");
+        assert_eq!(wholes.get(&single), wholes.get(&row), "jpdf: {row:?}");
+        rows = rows.saturating_add(1);
+    }
+    assert_eq!(rows, 14 * 14 * 13 - 11 * 11 * 11 + 3 * 3 * 3 * 2);
 }

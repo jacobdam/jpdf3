@@ -129,7 +129,8 @@ majority, which also keeps the view of a readable cross-reference that serves th
    change from main, where it is refused today (#558 item 1). Amended 2026-12-05 (#861): ADR
    0022 point 5 now decides which trailer counts, the newest with an `/Encrypt` key (in the
    scan, the last in file order first), so a lone `/Encrypt null` there, when the newest
-   trailer has exactly one `/Root` key whose value is a reference, leaves older `/Encrypt` unread.
+   trailer has exactly one `/Root` key whose value is a reference (since #976, whose `/Root`
+   is a reference as `Dict::get` reads it, P22), leaves older `/Encrypt` unread.
    Amended 2026-12-07 (#869, option 1): the newest trailer decides, so no `/Encrypt` key there,
    with that `/Root`, leaves older `/Encrypt` unread too (ADR 0022 point 5).
 4. **The scan.** At most once per open: a repair of a repair never runs.
@@ -186,7 +187,11 @@ majority, which also keeps the view of a readable cross-reference that serves th
    (#577, point 2); a stream
    `/Length` recovered by searching for `endstream` (#571); any shape #555 admits for the
    catalog or the `/Pages` node. A kid that is the catalog or one of its own ancestors is
-   `Malformed` (#555).
+   `Malformed` (#555). A key repeated in a dictionary (§7.3.7 says keys are unique) is read
+   by its last entry, and as no entry when that entry is null, in every dictionary the
+   reader reads (#739, recorded here as it asks; decided by #976 from the engine tables of
+   specs/core/repeated-keys.md, under ADR 0033 and P22): qpdf, mutool and pdfinfo read every
+   measured repeat so. Its row is in specs/core/recovery.md, and its kind comes with #1120.
 
 ## The invariant
 For every input, `Document::open` returns an error or a document whose view is one of: the

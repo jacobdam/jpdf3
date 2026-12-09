@@ -34,8 +34,10 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    nothing and have no checkpoint: the `startxref` search before any lexing
    (`find_startxref`: a backward scan of at most the file's last 64 KiB, `STARTXREF_WINDOW`),
    and passes over a token the lexer already stepped over (`classify_regular` counting a
-   regular run's digits and reading its number). The loop over a section's trailer entries
-   (`fill_from`, which keeps `/Root` and `/Size`) checkpoints once per entry. With both spent
+   regular run's digits and reading its number), and `Dict::get`'s scan of a dictionary's
+   entries, which reads a parsed dictionary and allocates nothing (`fill_from`, which keeps a
+   trailer's `/Root` and `/Size`, reads them so since #976; before it, its own loop over the
+   entries checkpointed once per entry). With both spent
    at one check, the lexing budget's error (`bytes lexed per document`) is returned and the
    gauge is not read.
 4. **Charging sites** (all of the crate's non-test allocations):
@@ -139,8 +141,10 @@ the parser, whenever the meter refuses a charge or a checkpoint. No new variant,
     cross-reference stream probe. A path none of these fixtures reaches at a refused read passes
     (a new one, or an existing one not listed here).
   - A checkpoint left out of a loop whose other checks still run: the tests count reads per
-    loop for the lexer's loops (`every_input_loop_checkpoints`) and the trailer loop
-    (`the_trailer_loop_checkpoints_each_entry`); a new loop is a P8 reviewer check.
+    loop for the lexer's loops (`every_input_loop_checkpoints`); the trailer has no loop of its
+    own since #976 (`fill_from` reads its two keys as `Dict::get` does, and
+    `the_trailer_parts_charge_only_the_kept_keys` pins that ignored entries read no gauge); a
+    new loop is a P8 reviewer check.
   - A sort whose admission is dropped before the sort runs (spec item 4, "held for the sort"):
     the fake gauge counts nothing during the sort, so no test sees when the reservation ends
     until task 7's allocator counts the scratch. This is a P8 reviewer check.
@@ -180,8 +184,9 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
   holds the same bytes.
 - `every_push_path_propagates_a_refusal_at_its_growth`: the paths listed under Security, each
   parsed with each gauge read refused in turn, alone: the memory error, ending at that read.
-- `the_trailer_loop_checkpoints_each_entry`: 3 ignored entries read the gauge 3 times; a
-  refusal at the first or the third is the memory error.
+- `the_trailer_parts_charge_only_the_kept_keys` (`the_trailer_loop_checkpoints_each_entry`
+  before #976): 3 ignored entries read no gauge; a kept key's buffer reads it, each read
+  refused alone is the memory error ending there, and two kept keys read twice as many.
 - `a_retry_pays_the_per_document_budgets_again`: a resolve refused at its cache entry, then
   lifted, at `max_objects_per_document` 3 (the open's 2 objects, the refused resolve's 1: the
   retry is that limit's error) and 4 (the value, cached); the refused resolve leaves the lexing

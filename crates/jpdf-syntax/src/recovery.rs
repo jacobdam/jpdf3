@@ -34,20 +34,21 @@ pub enum Tolerance {
     /// A `startxref`, `/Prev` or entry offset at white space or a comment before the `xref`
     /// keyword or the object header it points to (§7.5.4, §7.5.5).
     OffsetBeforeToken,
-    /// The `/Root` or `/Size` the reader keeps is not the newest trailer's own first entry: its
-    /// first one is not usable and a later entry gives it, or, for `/Size` only, the newest has
-    /// none and an older trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer
-    /// only (ADR 0039 point 3).
+    /// The `/Size` the reader keeps is not the newest trailer's own: the newest has none usable
+    /// (its entry as `Dict::get` reads it, P22: absent, null or another type), and an older
+    /// trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer only (ADR 0039
+    /// point 3), so it never sets this.
     TrailerEntryFallback,
     /// No trailer of the chain has an integer `/Size` (§7.5.5, Table 15).
     SizeMissing,
     /// An in-use entry whose number is `/Size` or more (§7.5.5, Table 15; #558 item 3).
     SizeTooSmall,
-    /// The newest trailer holds a lone `/Encrypt null` and one `/Root` reference, which makes
+    /// The newest trailer's `/Encrypt` is null (alone, or the last entry of a repeated key,
+    /// P22) and its `/Root` is a reference, which makes
     /// the document unencrypted although an older trailer has an `/Encrypt` value (§7.3.7;
     /// #861, ADR 0022 point 5).
     EncryptNullOverOlder,
-    /// The newest trailer has no `/Encrypt` key and one `/Root` reference, which makes the
+    /// The newest trailer has no `/Encrypt` key and its `/Root` is a reference, which makes the
     /// document unencrypted although an older trailer has an `/Encrypt` value (§7.5.6; the
     /// owner's ruling on #869, ADR 0022 point 5).
     EncryptAbsentOverOlder,

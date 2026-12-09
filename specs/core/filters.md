@@ -15,9 +15,10 @@ root. A stream's raw bytes come from `XrefDocument::stream_data` (specs/core/str
 crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
 
 1. **The chain** (`jpdf_filters::chain(&Dict) -> Result<Chain, FilterError>`). Reads the stream
-   dictionary through `Dict::get`, with a null answer read as no entry (§7.3.7). So a repeated
-   key reads as the dictionary rebuilt from `Dict::get`'s answer (P22): `/F null /F /x` has no
-   `/F` (the first entry, a null, is the answer), as `/F null` has none:
+   dictionary through `Dict::get`, which reads a null as no entry (§7.3.7). So a repeated key
+   reads as the dictionary rebuilt from `Dict::get`'s answer (P22): its last entry, so
+   `/F /x /F null` has no `/F`, as `/F null` has none, and `/F null /F /x` has `/F /x` (#976;
+   before it, the first entry, which read the two the other way):
    - `/F` present (the data is in an external file, §7.3.8.2): `Unsupported`. jpdf never opens
      another file (CONSTITUTION 7).
    - `/Filter` absent or null: no filter. A name: one filter. An array: its names in order, the

@@ -4,7 +4,9 @@
 //! `tests/engines/encrypt_chains.tsv` (the `fnv` column ties each file to the script's). For
 //! each row, `parse` and `open` open the file exactly when qpdf, mutool and pdfinfo all read it
 //! unencrypted (`u u u`); then both documents report `EncryptAbsentOverOlder` (every such row
-//! has an older `/Encrypt` value) and show page 3 at the width every engine shows. Every other
+//! but `middle-ref-null` has an older `/Encrypt` value; its one `/Encrypt` key is read as its
+//! last entry, a null, so it has none: P22, #976) and show page 3 at the width every engine
+//! shows. Every other
 //! row is refused: `parse` as an encrypted document, `open` with the exact error the trailer
 //! reading gives.
 
@@ -163,12 +165,23 @@ fn chain_encrypt_reading_matches_the_engine_table() {
                 want.is_some() && qw == mw && mw == pw,
                 "{name}: engines disagree"
             );
+            // `middle-ref-null`'s one `/Encrypt` key, in the middle trailer, has a null last
+            // entry: no value there (P22, #976), so nothing older is left unread.
+            let absent_over_older = name != "middle-ref-null";
             let doc = parsed.unwrap_or_else(|e| panic!("{name}: {e:?}"));
-            assert_eq!(reading(&doc), (want, true, false), "{name}: parse");
+            assert_eq!(
+                reading(&doc),
+                (want, absent_over_older, false),
+                "{name}: parse"
+            );
             let Ok(Opened::Plain(doc)) = opened else {
                 panic!("{name}: open {opened:?}");
             };
-            assert_eq!(reading(&doc), (want, true, false), "{name}: open");
+            assert_eq!(
+                reading(&doc),
+                (want, absent_over_older, false),
+                "{name}: open"
+            );
         } else {
             assert_eq!(
                 parsed.map(|_| ()),
