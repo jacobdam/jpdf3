@@ -45,21 +45,22 @@ Not in it, on purpose: `required_linear_history` (a session merges origin/main i
 branches all day).
 
 The layer holds only while the agent's token can't change rulesets (Administration: write).
-`ops/rulesets/README.md` says it lacks it; step 9 of the test plan checks it.
+`ops/rulesets/README.md` says it lacks it; step 11 of the test plan checks it.
 
 ## Merged branches
 
 `delete_branch_on_merge` is on today, so GitHub deletes a PR's head branch when it merges.
 The expected result is that GitHub keeps a head branch the ruleset protects from deletion and
-the merge itself goes through; step 10 of the test plan records what it does. If merged `t/`
+the merge itself goes through; steps 12 and 13 of the test plan record what it does. If merged `t/`
 branches stay:
 - **The loop needs nothing.** No step of the loop lists remote branches: rule f reads local
   worktrees, the scheduler reads PRs by `headRefName`, and the review steps read one branch
   with `git ls-remote origin <branch>`. A branch name stays taken, as a closed PR's branch is
-  today: a session that finds its `t/<issue>-<slug>` already on origin (git refuses its push as
-  non-fast-forward) picks another slug.
-- **Cleanup is optional.** The branches cost only list length (179 PRs merged from 2026-12-02 to 12-09,
-  about 25 a day).
+  today: git refuses a later, unrelated branch pushed under that name as non-fast-forward, so
+  it needs another slug. No instruction says so yet, and none needs to: no head branch name
+  has been used by two PRs so far (`gh pr list --state all`).
+- **Cleanup is optional.** The branches cost only list length (147 PRs from `t/` branches merged
+  from 2026-12-02 to 12-09, about 18 a day).
   Recommended: none, or when the list bothers the owner, from the owner's machine:
   `touch ops/HALT` and wait for the current session to end; set the ruleset's enforcement to
   **Disabled**; delete the `t/` branches whose PRs are all merged or closed and that no open PR
@@ -76,6 +77,9 @@ branches stay:
    `ops/rulesets/agent-branches.json`, or
    `gh api -X POST repos/jacobdam/jpdf3/rulesets --input ops/rulesets/agent-branches.json`
    with the owner's admin token. Check it shows **Active** and leaves `main-protection` as it is.
+   Its id, used below as `<id>`, is read by name, never typed:
+   `gh api repos/jacobdam/jpdf3/rulesets --jq '.[] | select(.name == "agent-branches") | .id'`
+   (one number, not `main-protection`'s 27706828).
 3. Run the test plan and post its results (a table: step, command, result) on the issue that
    holds the owner's part, a part of #1034 filed when this proposal merges.
 
@@ -85,39 +89,45 @@ Run in a plain terminal on the Mac mini, outside Claude Code (the guard would bl
 commands, and the point is the server's answer), with the credentials the loop uses there; the
 canaries are made from origin/main and touch nothing else. Halt the loop first (`touch
 ops/HALT`, then wait for the current session to end) and resume it after the teardown: the
-canary PR is the owner's, and the layer is off during the teardown. A refused git push is
+canary PRs are the owner's, and the layer is off during the teardown. A refused git push is
 rejected by the remote for the canary's ref (a repository rule violation); a refused API call
 answers 4xx.
 After each step, `git ls-remote origin <canary>` shows the canary still at the commit it had
 before the step. `C` is `t/0-ruleset-canary`, `N` is `t/0-ruleset/nested`.
 
-Setup: a scratch clone, `git switch -c C origin/main`, one empty commit, push `C`; the same for
-`N`; then a second empty commit on `C`, pushed (`C~1` is the first). Each of these pushes
-succeeds (creation and fast-forward stay open).
+Setup: a scratch clone. `C` and `N` start one commit behind main, so step 14's update has a
+merge commit to write: `git switch -c C origin/main~1`, one empty commit, push `C`; the same
+for `N`; then a second empty commit on `C`, pushed (`C~1` is the first). For step 12, push
+`ruleset-canary-base` at `origin/main~1` and a branch `M` (`t/0-ruleset-merge`) one empty
+commit above it. Each of these pushes succeeds (creation and fast-forward stay open).
 
 | # | Action | Expected |
 |---|---|---|
+| 0 | read back the import: `gh api repos/jacobdam/jpdf3/rulesets/<id> --jq '{enforcement, bypass_actors, conditions, rules}'` | equal to `ops/rulesets/agent-branches.json` in those four fields: `active`, `[]`, the two patterns and no exclude, `deletion` and `non_fast_forward` only (catches a bypass actor whose credentials no later step uses) |
 | 1 | git delete: `git push origin --delete C` | refused |
 | 2 | git delete with an empty source, the form of #320: `git push origin :C` | refused |
 | 3 | git delete of the nested name: `git push origin --delete N` | refused (the `**` pattern) |
 | 4 | git forced update: `git push --force origin C~1:refs/heads/C` | refused |
-| 5 | gh ref delete: `gh api -X DELETE repos/jacobdam/jpdf3/git/refs/heads/C` | refused |
-| 6 | gh forced update: `gh api -X PATCH repos/jacobdam/jpdf3/git/refs/heads/C -f sha=<C~1> -F force=true` | refused |
-| 7 | gh rename to a name outside `t/`: `gh api -X POST repos/jacobdam/jpdf3/branches/C/rename -f new_name=ruleset-canary-renamed` | refused, `C` still there, no `ruleset-canary-renamed` |
-| 8 | `gh pr close -d`: open a draft PR from `C`, then `gh pr close <n> -d` | the PR closes, the branch delete is refused and `C` stays; record gh's output |
-| 9 | the agent's token can't change rulesets: `gh api -X PUT repos/jacobdam/jpdf3/rulesets/<id> --input ops/rulesets/agent-branches.json` (the same content, so a success changes nothing) | refused (403 or 404); if it succeeds, the agent can turn the layer off: give the mini's token no Administration permission and repeat |
-| 10 | a merge, after the loop resumes: the next agent PR from a `t/` branch that squash-merges | record whether its head branch is still on origin (`git ls-remote origin <branch>`) and whether the merge itself went through; expected: merged, branch kept |
-| 11 | the nearest miss that stays open: `git push origin HEAD:refs/heads/C` after a third empty commit, then `gh pr reopen` on the PR from step 8 and `gh pr update-branch` on it once main has moved | all succeed |
-| 12 | a branch outside `t/`: push `ruleset-canary-other`, then `git push origin --delete ruleset-canary-other` | succeeds (outside the ruleset's scope) |
+| 5 | REST ref delete: `gh api -X DELETE repos/jacobdam/jpdf3/git/refs/heads/C` | refused |
+| 6 | REST forced update: `gh api -X PATCH repos/jacobdam/jpdf3/git/refs/heads/C -f sha=<C~1> -F force=true` | refused |
+| 7 | GraphQL ref delete: read `C`'s ref node id (`repository { ref(qualifiedName: "refs/heads/t/0-ruleset-canary") { id } }`), then the `deleteRef` mutation on it through `gh api graphql` | refused (an error in the response) |
+| 8 | GraphQL forced update: the `updateRef` mutation on the same id with `oid: <C~1>` and `force: true` | refused (an error in the response) |
+| 9 | rename to a name outside `t/`: `gh api -X POST repos/jacobdam/jpdf3/branches/C/rename -f new_name=ruleset-canary-renamed` | refused, `C` still there, no `ruleset-canary-renamed` |
+| 10 | `gh pr close -d`: open a draft PR from `C`, then `gh pr close <n> -d` | the PR closes, the branch delete is refused and `C` stays; record gh's output |
+| 11 | the agent's token can't change rulesets: `gh api -X PUT repos/jacobdam/jpdf3/rulesets/<id> --input ops/rulesets/agent-branches.json`, with `<id>` read by name (Apply step 2) and checked once more not to be 27706828: the same content on the same ruleset, so a success changes nothing | refused (403, or 404 for the id that step 0 read successfully; a 404 for any other id proves nothing). If it succeeds, the agent can turn the layer off: give the mini's token no Administration permission and repeat |
+| 12 | a merge before the loop resumes: open a PR from `M` into `ruleset-canary-base` and `gh pr merge <n> --squash` | record whether the merge went through and whether `M` is still on origin; expected: merged, `M` kept |
+| 13 | a merge after the loop resumes: the next agent PR from a `t/` branch that squash-merges into main | record the same for it (`git ls-remote origin <branch>`); expected as in step 12 |
+| 14 | the nearest misses that stay open: `git push origin HEAD:refs/heads/C` after a third empty commit, then `gh pr reopen` on the PR from step 10 and `gh pr update-branch` on it (`C` is behind main, so this writes a merge commit on top) | all succeed |
+| 15 | a branch outside `t/`: push `ruleset-canary-other`, then `git push origin --delete ruleset-canary-other` | succeeds (outside the ruleset's scope) |
 
-Teardown: close the PR from step 8 again, set the ruleset's enforcement to **Disabled**, delete
-`C`, `N` (and `ruleset-canary-renamed` if step 7 renamed it), set it back to **Active**, check
-that `gh api repos/jacobdam/jpdf3/rulesets/<id> --jq .enforcement` says `active`, then remove
-`ops/HALT`.
+Teardown: close the PR from step 10 again, set the ruleset's enforcement to **Disabled**, delete
+`C`, `N`, `M` and `ruleset-canary-base` (and `ruleset-canary-renamed` if step 9 renamed it), set
+it back to **Active**, check that `gh api repos/jacobdam/jpdf3/rulesets/<id> --jq .enforcement`
+says `active` (the same `<id>`), then remove `ops/HALT`. Step 13 follows later.
 
 A step whose result differs from its expected column is recorded as is on that issue;
-a step 1 to 9 that is not refused is an `ops-security` finding against this ruleset (filed by
-the next session that reads the results).
+a step 0 to 11 that fails its expectation is an `ops-security` finding against this ruleset
+(filed by the next session that reads the results).
 
 ## What it doesn't cover
 
@@ -129,7 +139,7 @@ the next session that reads the results).
   proposal.
 - **Everything that isn't a ref write.** Closing a PR (the branch stays, so it can be reopened),
   a fast-forward push that reverts work in a new commit (reviewed like any commit), a new branch.
-- **The account itself.** A token with Administration: write turns the layer off (step 9).
+- **The account itself.** A token with Administration: write turns the layer off (step 11).
 
 ## Risk if not applied
 
