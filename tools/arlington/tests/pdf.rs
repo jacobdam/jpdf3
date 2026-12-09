@@ -86,7 +86,7 @@ fn check_xref(file: &[u8], objects: usize) -> Result<(), String> {
 
 #[cfg(test)]
 /// Whether `obj`, read back, is `cos`; references are followed through `doc`.
-fn same(doc: &XrefDocument<'_>, cos: &Cos, obj: &Object, at: &str) -> Result<(), String> {
+fn same(doc: &XrefDocument, cos: &Cos, obj: &Object, at: &str) -> Result<(), String> {
     let resolve = |obj: &Object| match obj {
         Object::Ref(r) => doc.resolve(*r).map_err(|e| format!("{at}: {e}")),
         other => Err(format!("{at}: {other:?} where a reference belongs")),
@@ -112,7 +112,10 @@ fn same(doc: &XrefDocument<'_>, cos: &Cos, obj: &Object, at: &str) -> Result<(),
             if want
                 .iter()
                 .any(|(k, v)| k == "Length" && *v == Cos::Number(dec(0, 0)))
-                && !doc.stream_data(s).is_empty()
+                && !doc
+                    .stream_data(s)
+                    .map_err(|e| format!("{at}: {e}"))?
+                    .is_empty()
             {
                 return Err(format!("{at}: stream data is not empty"));
             }

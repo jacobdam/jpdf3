@@ -69,18 +69,18 @@ fn one(trailer: &str) -> (Vec<u8>, Vec<usize>) {
     file(&OBJECTS, &[&format!("/Size 8 /Root 1 0 R {trailer}")])
 }
 
-fn open_with<'a>(data: &'a [u8], limits: &Limits) -> Result<EncryptedDocument<'a>, String> {
+fn open_with(data: &[u8], limits: &Limits) -> Result<EncryptedDocument, String> {
     match XrefDocument::open(data, limits) {
         Ok(Opened::Encrypted(doc)) => Ok(doc),
         other => Err(format!("{other:?}")),
     }
 }
 
-fn encrypted<'a>(data: &'a [u8]) -> EncryptedDocument<'a> {
+fn encrypted(data: &[u8]) -> EncryptedDocument {
     open_with(data, &Limits::default()).unwrap_or_else(|e| panic!("not encrypted: {e}"))
 }
 
-fn plain<'a>(data: &'a [u8]) -> XrefDocument<'a> {
+fn plain(data: &[u8]) -> XrefDocument {
     match XrefDocument::open(data, &Limits::default()) {
         Ok(Opened::Plain(doc)) => doc,
         other => panic!("not plain: {other:?}"),

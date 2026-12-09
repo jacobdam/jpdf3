@@ -16,7 +16,7 @@ type Outcome = Option<(Vec<(u32, u32, u16)>, (u32, u16), Tolerances)>;
 
 fn scan_with(data: &[u8], limits: &Limits) -> (Result<Outcome, SyntaxError>, usize) {
     let budget = LexBudget::new(data.len(), limits);
-    let out = scan(data, limits, &budget).map(|r| {
+    let out = scan(data.into(), limits, &budget).map(|r| {
         r.map(|r| {
             let entries = r
                 .entries

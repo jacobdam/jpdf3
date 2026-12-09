@@ -125,7 +125,7 @@ fn usual() -> Vec<u8> {
     file(&dict, &data, "null", &[(4, 1, 0), (5, 1, 1), (6, 1, 2)])
 }
 
-fn parse(data: &[u8]) -> XrefDocument<'_> {
+fn parse(data: &[u8]) -> XrefDocument {
     XrefDocument::parse(data, &Limits::default()).expect("opens")
 }
 
@@ -351,7 +351,7 @@ fn lengths_are_read_through_object_streams() {
     let Object::Stream(s) = &*doc.resolve(obj(2)).unwrap() else {
         panic!("a stream")
     };
-    assert_eq!(doc.stream_data(s), b"abc");
+    assert_eq!((&*doc.stream_data(s).expect("data")), b"abc");
     assert!(doc.recovery().is_intact());
     // A length that is not an integer is unusable, as an in-use one is: the body runs to the
     // first `endstream`.
@@ -360,7 +360,7 @@ fn lengths_are_read_through_object_streams() {
     let Object::Stream(s) = &*doc.resolve(obj(2)).unwrap() else {
         panic!("a stream")
     };
-    assert_eq!(doc.stream_data(s), b"abc");
+    assert_eq!((&*doc.stream_data(s).expect("data")), b"abc");
     let filtered = file(
         &format!("{dict} /Filter /FlateDecode"),
         &data,
@@ -661,7 +661,7 @@ fn an_unusable_compressed_length_notes_nothing() {
     let Object::Stream(s) = &*doc.resolve(obj(2)).unwrap() else {
         panic!("a stream")
     };
-    assert_eq!(doc.stream_data(s), b"abc");
+    assert_eq!((&*doc.stream_data(s).expect("data")), b"abc");
     assert_eq!(doc.recovery(), parse(&data).recovery());
     assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
 }

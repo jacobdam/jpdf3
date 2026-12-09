@@ -54,7 +54,7 @@ impl From<SyntaxError> for CosError {
 
 /// Number of pages in a document whose page tree is a single `/Pages` node with only
 /// `/Page` leaves: [`flat_page_tree`]'s count.
-pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize, CosError> {
+pub fn flat_page_count(doc: &XrefDocument, limits: &Limits) -> Result<usize, CosError> {
     flat_page_tree(doc, limits).map(|(pages, _)| pages)
 }
 
@@ -67,7 +67,7 @@ pub fn flat_page_count(doc: &XrefDocument<'_>, limits: &Limits) -> Result<usize,
 /// so is a kid's `/Kids` when the walk must know whether it is null. A reference to a free or
 /// missing object is null (§7.3.10).
 pub fn flat_page_tree(
-    doc: &XrefDocument<'_>,
+    doc: &XrefDocument,
     limits: &Limits,
 ) -> Result<(usize, Tolerances), CosError> {
     let mut tolerances = Tolerances::NONE;
@@ -176,7 +176,7 @@ type RootKids = (Vec<ObjRef>, Entry<bool>, Entry<Option<i64>>);
 /// The page tree root's `/Kids` as compact references. ISO 32000-2 §7.7.3.2, Table 30. A
 /// repeated `/Type`, `/Count` or `/Kids` key is noted in `tolerances`.
 fn root_kids(
-    doc: &XrefDocument<'_>,
+    doc: &XrefDocument,
     pages_ref: ObjRef,
     limits: &Limits,
     tolerances: &mut Tolerances,
@@ -279,7 +279,7 @@ impl<T> Entry<T> {
 
     /// The answer, resolving the reference one hop (§7.3.10): a resolved value that is itself
     /// a reference is answered as it is, not followed again.
-    fn read(self, doc: &XrefDocument<'_>, read: fn(Option<&Object>) -> T) -> Result<T, CosError> {
+    fn read(self, doc: &XrefDocument, read: fn(Option<&Object>) -> T) -> Result<T, CosError> {
         match self {
             Self::Value(t) => Ok(t),
             Self::Indirect(r) => Ok(read(Some(&*doc.resolve(r)?))),
@@ -293,7 +293,7 @@ impl<T> Entry<T> {
     /// (specs/core/recovery.md, Behavior item 4).
     fn read_for_report(
         self,
-        doc: &XrefDocument<'_>,
+        doc: &XrefDocument,
         read: fn(Option<&Object>) -> T,
         unread: T,
     ) -> Result<T, CosError> {

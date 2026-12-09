@@ -7,8 +7,10 @@ Journeys: J-RD-26 (its reader needs this store and later tasks; no journey step 
 Status: implemented (#1153, ADR 0045 task 1)
 
 Decided in ADR 0045 points 1, 2, 8 (the supply checks) and 9 (`NoProgress`); P30. This part adds
-the store, its errors and `SyntaxError::NeedData`. No reader reads through it yet: tasks 4 and 5
-(#1156, #1157) move the lexer, the parser, the chain read and `stream_data` onto it, task 10
+the store, its errors and `SyntaxError::NeedData`. Task 4 (#1156, specs/core/reader-input.md)
+moved the lexer, the parser and every byte-level read onto it and added `FileBytes::whole` and
+`FileBytes::from_vec` (every chunk held; `from_vec` takes the file's buffer without a copy, each
+chunk a view of it); task 5 (#1157) passes `NeedData` through the chain read, task 10
 (#1160) adds the resident cap, pins and eviction, and task 13 (#1163) the per-chunk digests and
 `SourceChanged`.
 
@@ -29,8 +31,9 @@ the store, its errors and `SyntaxError::NeedData`. No reader reads through it ye
       else `ChunkLength { expected, got }`;
    3. the chunk is not held: else `NoProgress` (a supply that adds no chunk, ADR 0045 point 9),
       whether or not the bytes match the held ones;
-   4. the copy of `bytes` is charged through `jpdf-mem` (a reservation of the chunk's length and
-      the map's node): a refused charge is `Memory`.
+   4. the copy of `bytes` is charged through `jpdf-mem` (a reservation of the chunk's length,
+      its `Arc` (a held chunk is an `Arc` of its buffer and its start, so that `from_vec`'s
+      chunks can share one buffer) and the map's node): a refused charge is `Memory`.
 
    A refusal leaves the store unchanged. `SupplyError` is its own type, not a `SyntaxError`
    variant: it is the host's mistake, never something a reader returns.

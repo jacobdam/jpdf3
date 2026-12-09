@@ -1,4 +1,5 @@
-//! Arbitrary bytes into `Document::open`, the path behind `jpdf-cli info`.
+//! Arbitrary bytes into `Document::open_vec`, the path behind `jpdf-cli info` (its store's
+//! chunks are views of the one buffer, `FileBytes::from_vec`).
 //! Spec: specs/tooling/fuzz.md. Seeds: `cargo xtask fuzz` writes them from jpdf-testgen.
 #![no_main]
 #![forbid(unsafe_code)]
@@ -14,5 +15,5 @@ static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc:
 
 fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
     // Any result is fine; a panic, abort, timeout or > 2 GiB RSS is the bug.
-    let _ = Document::open(data, &Limits::default());
+    let _ = Document::open_vec(data.to_vec(), &Limits::default());
 });

@@ -429,7 +429,7 @@ fn adjacent_objects_do_not_overlap() {
 fn objects_overlapping_by_one_byte_are_rejected() {
     let data = xref_file(b"%PDF-1.7\n", &[b"1 0 obj /A", b"2 0 obj<<>>"], &[0, 0]);
     let (first, second) = (9, 19);
-    let resolve = |doc: &XrefDocument<'_>, num| doc.resolve(r(num, 0)).map(|o| (*o).clone());
+    let resolve = |doc: &XrefDocument, num| doc.resolve(r(num, 0)).map(|o| (*o).clone());
     let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
     assert_eq!(resolve(&doc, 1), Ok(Object::Name(b"A2".to_vec())));
     assert_eq!(

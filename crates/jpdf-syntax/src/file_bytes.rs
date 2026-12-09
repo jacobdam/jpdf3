@@ -3,9 +3,9 @@
 //!
 //! The host declares the file's length once and supplies chunks of exactly [`CHUNK`] bytes (the
 //! last one shorter). A read of a range that holds a chunk not supplied yet returns
-//! [`SyntaxError::NeedData`] with the missing chunks of that range. No reader uses the store yet:
-//! ADR 0045 tasks 4 and 5 move the reader onto it, task 10 adds the resident cap, pins and
-//! eviction, and task 13 the per-chunk digests.
+//! [`SyntaxError::NeedData`] with the missing chunks of that range. The reader reads through it
+//! (task 4, specs/core/reader-input.md); task 5 passes `NeedData` on, task 10 adds the resident
+//! cap, pins and eviction, and task 13 the per-chunk digests.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -91,7 +91,26 @@ impl std::error::Error for SupplyError {}
 pub struct FileBytes {
     len: usize,
     count: usize,
-    chunks: BTreeMap<usize, Vec<u8>>,
+    chunks: BTreeMap<usize, Chunk>,
+}
+
+/// A held chunk's bytes: `buf[start..start + its length]`. A supplied chunk has a buffer of its
+/// own (`start` 0); the chunks of a file given whole ([`FileBytes::from_vec`]) share that one
+/// buffer, so it is not copied.
+struct Chunk {
+    buf: Arc<Vec<u8>>,
+    start: usize,
+}
+
+/// The chunk's start in its buffer and the buffer's length, not the bytes: the chunks of a
+/// `from_vec` store share one buffer, which would print once per chunk.
+impl fmt::Debug for Chunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Chunk")
+            .field("start", &self.start)
+            .field("buffer_len", &self.buf.len())
+            .finish()
+    }
 }
 
 impl FileBytes {
@@ -109,6 +128,41 @@ impl FileBytes {
             count: len.div_ceil(CHUNK),
             chunks: BTreeMap::new(),
         })
+    }
+
+    /// A store for `data` with every chunk supplied (ADR 0045 point 11: a file may be supplied
+    /// whole at open). Each chunk is copied once, charged through `jpdf-mem`; the caller may
+    /// drop `data` afterwards. A length over `limits.max_file_size` is `LimitExceeded("file
+    /// size")`, a refused charge `LimitExceeded("memory")`.
+    pub fn whole(data: &[u8], limits: &Limits) -> Result<Self, SyntaxError> {
+        let mut bytes = Self::new(u64::try_from(data.len()).unwrap_or(u64::MAX), limits)?;
+        for (index, chunk) in data.chunks(CHUNK).enumerate() {
+            // Each chunk has its own index and length and is supplied once, so only the charge
+            // can be refused.
+            bytes.supply(index, chunk).map_err(|_| mem::MEMORY)?;
+        }
+        Ok(bytes)
+    }
+
+    /// A store that takes `data`, the whole file, without copying it: every chunk is held, each
+    /// a view of `data` (ADR 0045 point 11). The charges are the shared buffer's `Arc` and one
+    /// map entry per chunk. A length over `limits.max_file_size` is `LimitExceeded("file
+    /// size")`, a refused charge `LimitExceeded("memory")`.
+    pub fn from_vec(data: Vec<u8>, limits: &Limits) -> Result<Self, SyntaxError> {
+        let mut bytes = Self::new(u64::try_from(data.len()).unwrap_or(u64::MAX), limits)?;
+        let buf = mem::arc(data)?;
+        for index in 0..bytes.count {
+            // An input loop that allocates (P8).
+            mem::checkpoint()?;
+            // index < count, so its span exists.
+            let start = bytes.chunk_span(index).map_or(0, |span| span.start);
+            let chunk = Chunk {
+                buf: Arc::clone(&buf),
+                start,
+            };
+            mem::btree_insert(&mut bytes.chunks, index, chunk)?;
+        }
+        Ok(bytes)
     }
 
     /// The declared length.
@@ -167,7 +221,11 @@ impl FileBytes {
         }
         let mut copy = mem::with_capacity(expected).map_err(|_| SupplyError::Memory)?;
         mem::extend_from_slice(&mut copy, bytes).map_err(|_| SupplyError::Memory)?;
-        mem::btree_insert(&mut self.chunks, index, copy).map_err(|_| SupplyError::Memory)?;
+        let chunk = Chunk {
+            buf: mem::arc(copy).map_err(|_| SupplyError::Memory)?,
+            start: 0,
+        };
+        mem::btree_insert(&mut self.chunks, index, chunk).map_err(|_| SupplyError::Memory)?;
         Ok(())
     }
 
@@ -218,7 +276,10 @@ impl FileBytes {
         };
         let from = range.start.max(span.start).saturating_sub(span.start);
         let to = range.end.min(span.end).saturating_sub(span.start);
-        chunk.get(from..to).unwrap_or(&[])
+        chunk
+            .buf
+            .get(chunk.start.saturating_add(from)..chunk.start.saturating_add(to))
+            .unwrap_or(&[])
     }
 }
 

@@ -17,6 +17,7 @@ mod encrypted;
 mod encrypted_tests;
 mod error;
 mod file_bytes;
+mod input;
 #[cfg(test)]
 mod job_tally_tests;
 mod lexer;

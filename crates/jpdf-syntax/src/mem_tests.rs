@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
 
 use crate::lexer::{LexBudget, Parser};
-use crate::{Limits, ObjRef, Object, Opened, SyntaxError, XrefDocument};
+use crate::{FileBytes, Limits, ObjRef, Object, Opened, SyntaxError, XrefDocument};
 
 const MEMORY: SyntaxError = SyntaxError::LimitExceeded("memory");
 
@@ -116,16 +116,33 @@ fn open_and_resolve(data: &[u8], n: u32) -> Result<Vec<Arc<Object>>, SyntaxError
     (1..=n).map(|i| doc.resolve(obj(i))).collect()
 }
 
+/// [`open_and_resolve`] at soft-cap room `room`, with the file's bytes put in their store
+/// first, at unlimited room: the store's chunks are the host's supply (ADR 0045 point 11), whose
+/// charge `file_bytes_tests` checks, so the room measured is the reader's own.
+fn open_and_resolve_in(
+    gauge: &Fake,
+    room: usize,
+    data: &[u8],
+    n: u32,
+) -> Result<Vec<Arc<Object>>, SyntaxError> {
+    gauge.set_room(usize::MAX);
+    let bytes = FileBytes::whole(data, &Limits::default())?;
+    gauge.set_room(room);
+    let doc = XrefDocument::parse_bytes(bytes, &Limits::default())?;
+    (1..=n).map(|i| doc.resolve(obj(i))).collect()
+}
+
 /// The smallest soft-cap room in which `data` opens and resolves objects 1 to `n`, found by
 /// bisection; every smaller room tried fails with the memory limit.
 fn least_room(gauge: &Fake, data: &[u8], n: u32) -> usize {
     let (mut lo, mut hi) = (0usize, 1usize << 24);
-    gauge.set_room(hi);
-    assert!(open_and_resolve(data, n).is_ok(), "fits in 16 MiB");
+    assert!(
+        open_and_resolve_in(gauge, hi, data, n).is_ok(),
+        "fits in 16 MiB"
+    );
     while lo < hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
-        gauge.set_room(mid);
-        match open_and_resolve(data, n) {
+        match open_and_resolve_in(gauge, mid, data, n) {
             Ok(_) => hi = mid,
             Err(e) => {
                 assert_eq!(e, MEMORY, "room {mid}");
@@ -139,11 +156,12 @@ fn least_room(gauge: &Fake, data: &[u8], n: u32) -> usize {
 /// At room `t` the file opens and resolves; at `t − 1` it fails with the memory limit.
 fn assert_boundary(gauge: &Fake, data: &[u8], n: u32, t: usize, what: &str) {
     assert_eq!(least_room(gauge, data, n), t, "{what}");
-    gauge.set_room(t);
-    assert!(open_and_resolve(data, n).is_ok(), "{what}: at the room");
-    gauge.set_room(t.saturating_sub(1));
+    assert!(
+        open_and_resolve_in(gauge, t, data, n).is_ok(),
+        "{what}: at the room"
+    );
     assert_eq!(
-        open_and_resolve(data, n).map(|_| ()),
+        open_and_resolve_in(gauge, t.saturating_sub(1), data, n).map(|_| ()),
         Err(MEMORY),
         "{what}: one byte less"
     );
@@ -415,11 +433,16 @@ fn charges_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
 fn every_allocation_site_is_a_charge() {
     let data = file(&[b"<< /A (b) >>"]);
     let (doc, n) = charges_of(|| XrefDocument::parse(&data, &Limits::default()).unwrap());
-    // 1 section offset (`visited`); 1 section token start (`starts`, #1141); 2 xref entries;
-    // the trailer `<< /Size 2 /Root 1 0 R >>`: 4 + 4 name bytes and 2 entries; 1 section span;
-    // 2 kept keys, each a sized copy and an extend; the kept trailer, sized and 2 pushes; the
-    // sort's scratch.
-    assert_eq!(n, 1 + 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1, "open");
+    // The store's one chunk (`FileBytes::whole`): sized, extended, its `Arc`, inserted; 1 section offset
+    // (`visited`); 1 section token start (`starts`, #1141); 2 xref entries; the trailer
+    // `<< /Size 2 /Root 1 0 R >>`: 4 + 4 name bytes and 2 entries; 1 section span; 2 kept
+    // keys, each a sized copy and an extend; the kept trailer, sized and 2 pushes; the sort's
+    // scratch.
+    assert_eq!(
+        n,
+        4 + 1 + 1 + 2 + (4 + 4 + 2) + 1 + 2 * 2 + (1 + 2) + 1,
+        "open"
+    );
     // Name `A`, string `b`, 1 entry; the object's span; its `Arc`; its cache entry.
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 6, "resolve");
     assert_eq!(charges_of(|| doc.resolve(obj(1)).unwrap()).1, 0, "cached");

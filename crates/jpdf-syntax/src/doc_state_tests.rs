@@ -81,7 +81,7 @@ pub(crate) struct Seen {
     pub(crate) loading_objstm: bool,
 }
 
-pub(crate) fn seen(doc: &XrefDocument<'_>) -> Seen {
+pub(crate) fn seen(doc: &XrefDocument) -> Seen {
     let s = doc.state();
     Seen {
         used: s.budget().used(),
@@ -96,12 +96,12 @@ pub(crate) fn seen(doc: &XrefDocument<'_>) -> Seen {
 }
 
 /// The offset table of object stream 1 of `doc`, read by resolving its object 4.
-fn table_of(doc: &XrefDocument<'_>) -> Arc<crate::objstm::Table> {
+fn table_of(doc: &XrefDocument) -> Arc<crate::objstm::Table> {
     doc.resolve(obj(4)).expect("resolves");
     doc.state().table(1).expect("cached")
 }
 
-fn parse(data: &[u8]) -> XrefDocument<'_> {
+fn parse(data: &[u8]) -> XrefDocument {
     XrefDocument::parse(data, &Limits::default()).expect("opens")
 }
 
@@ -117,7 +117,7 @@ fn a_restore_undoes_each_kind_of_write_and_the_rerun_charges_the_same() {
     let mut doc = parse(&data);
     doc.begin(OPEN).unwrap();
     let start = seen(&doc);
-    let run = |doc: &XrefDocument<'_>| {
+    let run = |doc: &XrefDocument| {
         let before = crate::mem::charges();
         let got: Vec<_> = (1..=4).map(|n| doc.resolve(obj(n))).collect();
         assert!(got[..3].iter().all(Result::is_ok), "{got:?}");
@@ -203,7 +203,7 @@ fn a_key_written_many_times_is_one_entry() {
     let data = crate::objstm_tests::file(&dict, &body, stream, &[(4, 1, 0), (5, 1, 1)]);
     let mut doc = parse(&data);
     doc.begin(OPEN).unwrap();
-    let table = |doc: &XrefDocument<'_>| doc.state().table(1);
+    let table = |doc: &XrefDocument| doc.state().table(1);
     // Object 2's `/Length` is compressed: its table is read, cached, then taken back.
     doc.resolve(obj(2)).unwrap();
     assert!(table(&doc).is_none());

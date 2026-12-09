@@ -128,7 +128,7 @@ fn usual(bodies: &[&[u8]], dict: &str) -> Vec<u8> {
     stream_file(bodies, dict, records)
 }
 
-fn parse(data: &[u8]) -> Result<XrefDocument<'_>, SyntaxError> {
+fn parse(data: &[u8]) -> Result<XrefDocument, SyntaxError> {
     XrefDocument::parse(data, &Limits::default())
 }
 
@@ -149,7 +149,7 @@ fn with_limits(data: &[u8], entries: usize, sections: usize) -> Result<(), Synta
     XrefDocument::parse(data, &l).map(|_| ())
 }
 
-fn value(doc: &XrefDocument<'_>, num: u32) -> Result<Object, SyntaxError> {
+fn value(doc: &XrefDocument, num: u32) -> Result<Object, SyntaxError> {
     doc.resolve(obj(num)).map(|v| (*v).clone())
 }
 
@@ -1015,8 +1015,17 @@ fn the_entries_read_notes_the_keys_it_reads_repeated() {
             panic!("{dict}: {parsed:?}");
         };
         let (mut entries, mut total) = (Vec::new(), 0);
-        read_entries(&raw, &d, 0, &limits, &budget, &mut entries, &mut total)
-            .unwrap_or_else(|e| panic!("{dict}: {e}"));
+        let data = crate::input::Input::from(&raw);
+        read_entries(
+            (data, 0..raw.len()),
+            &d,
+            0,
+            &limits,
+            &budget,
+            &mut entries,
+            &mut total,
+        )
+        .unwrap_or_else(|e| panic!("{dict}: {e}"));
         assert_eq!(entries.len(), 1, "{dict}");
         let want = if repeated {
             Tolerances::of(&[Tolerance::RepeatedKey])

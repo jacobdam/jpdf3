@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::{Gauge, SOFT_CAP_MARGIN};
-use jpdf_syntax::{Limits, ObjRef, SyntaxError, XrefDocument};
+use jpdf_syntax::{FileBytes, Limits, ObjRef, SyntaxError, XrefDocument};
 
 /// Soft cap `room`, `counted` bytes counted.
 struct Room {
@@ -44,8 +44,20 @@ fn file() -> Vec<u8> {
     data
 }
 
-fn open_and_resolve(data: &[u8]) -> Result<(), SyntaxError> {
-    let doc = XrefDocument::parse(data, &Limits::default())?;
+/// The file's store, made with no limit on the gauge (the bytes the store copies are the host's
+/// supply, ADR 0045 point 11), then the room and the count set: what follows measures the
+/// reader's own charges.
+fn store(data: &[u8], room: usize, counted: usize) -> Result<FileBytes, SyntaxError> {
+    GAUGE.room.store(usize::MAX, SeqCst);
+    GAUGE.counted.store(0, SeqCst);
+    let bytes = FileBytes::whole(data, &Limits::default());
+    GAUGE.room.store(room, SeqCst);
+    GAUGE.counted.store(counted, SeqCst);
+    bytes
+}
+
+fn open_and_resolve(data: &[u8], room: usize) -> Result<(), SyntaxError> {
+    let doc = XrefDocument::parse_bytes(store(data, room, 0)?, &Limits::default())?;
     doc.resolve(ObjRef {
         num: 1,
         generation: 0,
@@ -67,16 +79,14 @@ fn the_process_gauge_bounds_the_public_api() {
         (4095, Err(SyntaxError::LimitExceeded("memory"))),
         (usize::MAX, Ok(())),
     ] {
-        GAUGE.room.store(room, SeqCst);
-        assert_eq!(open_and_resolve(&data), want, "room {room}");
+        assert_eq!(open_and_resolve(&data, room), want, "room {room}");
     }
-    GAUGE.room.store(0, SeqCst);
+    let bytes = store(&data, 0, 0).expect("stored");
     assert_eq!(
-        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse_bytes(bytes, &Limits::default()).map(|_| ()),
         Err(SyntaxError::LimitExceeded("memory"))
     );
     let bad_offset = b"startxref\n-1\n%%EOF\n";
-    GAUGE.room.store(1000, SeqCst);
     for (counted, want) in [
         (
             1000,
@@ -87,9 +97,9 @@ fn the_process_gauge_bounds_the_public_api() {
         ),
         (1001, SyntaxError::LimitExceeded("memory")),
     ] {
-        GAUGE.counted.store(counted, SeqCst);
+        let bytes = store(bad_offset, 1000, counted).expect("stored");
         assert_eq!(
-            XrefDocument::parse(bad_offset, &Limits::default()).map(|_| ()),
+            XrefDocument::parse_bytes(bytes, &Limits::default()).map(|_| ()),
             Err(want),
             "counted {counted}"
         );
