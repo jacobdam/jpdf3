@@ -67,8 +67,7 @@ fn open_and_resolve(data: &[u8], room: usize) -> Result<(), SyntaxError> {
 
 /// The string's largest admission is its growth from 4096 to 8192 bytes (the unit test
 /// `a_decoded_token_needs_its_growth_exactly` derives it), so a soft cap of 4096 bytes passes
-/// and 4095 is the memory limit; with no room at all, the open itself fails, at the store's
-/// copy of the file. The checkpoints
+/// and 4095 is the memory limit; with no room at all, the open itself fails. The checkpoints
 /// reach the process gauge too (S2.5): `startxref -1` is lexed without allocating, so with
 /// the counted bytes exactly at `S` it is the bad offset, and one byte past `S` the memory limit.
 #[test]
@@ -82,9 +81,9 @@ fn the_process_gauge_bounds_the_public_api() {
     ] {
         assert_eq!(open_and_resolve(&data, room), want, "room {room}");
     }
-    GAUGE.room.store(0, SeqCst);
+    let bytes = store(&data, 0, 0).expect("stored");
     assert_eq!(
-        XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+        XrefDocument::parse_bytes(bytes, &Limits::default()).map(|_| ()),
         Err(SyntaxError::LimitExceeded("memory"))
     );
     let bad_offset = b"startxref\n-1\n%%EOF\n";

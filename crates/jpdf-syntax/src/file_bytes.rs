@@ -97,10 +97,20 @@ pub struct FileBytes {
 /// A held chunk's bytes: `buf[start..start + its length]`. A supplied chunk has a buffer of its
 /// own (`start` 0); the chunks of a file given whole ([`FileBytes::from_vec`]) share that one
 /// buffer, so it is not copied.
-#[derive(Debug)]
 struct Chunk {
     buf: Arc<Vec<u8>>,
     start: usize,
+}
+
+/// The chunk's start in its buffer and the buffer's length, not the bytes: the chunks of a
+/// `from_vec` store share one buffer, which would print once per chunk.
+impl fmt::Debug for Chunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Chunk")
+            .field("start", &self.start)
+            .field("buffer_len", &self.buf.len())
+            .finish()
+    }
 }
 
 impl FileBytes {

@@ -91,7 +91,9 @@ any chunk is held (`from_vec` and `whole` at the limit pass, one byte more is
   `startxref` window, a table record's 21 bytes, a stream's data from `stream_data`. Each is
   transient (dropped before the next token) except `stream_data`'s, which the caller holds. A
   regular run's copy is as long as the run, which the lexing budget bounds; with every chunk
-  supplied whole by `from_vec` the run is still copied when it crosses a 64 KiB boundary.
+  supplied whole by `from_vec` the run is still copied when it crosses a 64 KiB boundary, so a
+  hostile run of N bytes across a boundary costs N more bytes, charged (#1236 tracks reading a
+  long run without the copy).
   Measured: the limits harness at `--mib 64` against the committed baselines (Tests).
 
 ## Security
@@ -133,13 +135,17 @@ crates/jpdf-syntax/src/input_tests.rs:
 - `a_keyword_is_compared_whole`: 3, 4, 16 and 17 bytes.
 - `a_document_over_chunks_reads_alike_from_every_store`: objects, a 64 KiB stream and the table
   across boundaries, through `whole` and `from_vec`.
-- `from_vec_holds_every_chunk`: lengths 0, 1, `CHUNK`, `CHUNK + 1`, `3 CHUNK − 1`; the file
-  size limit at and one past.
+- `from_vec_holds_every_chunk`: lengths 0, 1, `CHUNK`, `CHUNK + 1`, `3 CHUNK − 1`, with
+  `from_vec`'s charges (its `Arc` and one map entry per chunk, no copy) against `whole`'s (4 per
+  chunk); the file size limit at and one past, for both.
+
+`engine_open` (fuzz/fuzz_targets/engine_open.rs, specs/tooling/fuzz.md) now opens through
+`Document::open_vec`, so the fuzzer reaches the shared-buffer store jpdf-cli uses.
 
 Changed assertions: `every_allocation_site_is_a_charge` (crates/jpdf-syntax/src/mem_tests.rs)
 counts 4 more charges for the store's one chunk; `least_room`/`assert_boundary` there and
-`the_process_gauge_bounds_the_public_api` (crates/jpdf-syntax/tests/global_meter.rs) build the
-store before setting the room, so they still measure the reader's own admissions (the store's
-are `file_bytes_tests`'); `stream_data`'s callers in tests unwrap its `Result`; `strip_eol`,
+`the_process_gauge_bounds_the_public_api` (crates/jpdf-syntax/tests/global_meter.rs, its
+room-0 case included) build the store before setting the room, so they still measure the
+reader's own admissions (the store's are `file_bytes_tests`'); `stream_data`'s callers in tests unwrap its `Result`; `strip_eol`,
 `header_start` and `read_entries` tests pass an `Input`. Every other test is unchanged.
 The limits harness at `--mib 64`: every case within its baseline (result in the PR).

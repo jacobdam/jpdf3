@@ -318,14 +318,22 @@ fn a_document_over_chunks_reads_alike_from_every_store() {
     assert_eq!(copied.retained_bytes(), moved.retained_bytes());
 }
 
-/// `from_vec` holds every chunk without copying: the store reads the vector's bytes, and its
-/// length checks are `new`'s.
+/// `from_vec` holds every chunk without copying (its charges hold no copy): the store reads
+/// the vector's bytes, and its length checks are `new`'s, as `whole`'s are.
 #[test]
 fn from_vec_holds_every_chunk() {
     let limits = Limits::default();
     for len in [0, 1, CHUNK, CHUNK + 1, 3 * CHUNK - 1] {
         let data: Vec<u8> = (0..len).map(|i| u8::try_from(i % 253).unwrap()).collect();
+        // No copy: the charges are the buffer's `Arc` and one map entry per chunk, where
+        // `whole` sizes, extends, wraps and inserts each chunk.
+        let before = crate::mem::charges();
         let bytes = FileBytes::from_vec(data.clone(), &limits).expect("store");
+        let count = bytes.chunk_count();
+        assert_eq!(crate::mem::charges() - before, 1 + count, "{len}");
+        let before = crate::mem::charges();
+        drop(FileBytes::whole(&data, &limits).expect("store"));
+        assert_eq!(crate::mem::charges() - before, 4 * count, "{len}");
         assert_eq!(bytes.len(), len);
         assert!((0..bytes.chunk_count()).all(|i| bytes.is_held(i)), "{len}");
         assert!(!bytes.is_held(bytes.chunk_count()));
@@ -340,6 +348,7 @@ fn from_vec_holds_every_chunk() {
         ..Limits::default()
     };
     assert!(FileBytes::from_vec(vec![0; 10], &small).is_ok());
+    assert!(FileBytes::whole(&[0; 10], &small).is_ok());
     assert_eq!(
         FileBytes::from_vec(vec![0; 11], &small).map(|_| ()),
         Err(SyntaxError::LimitExceeded("file size"))

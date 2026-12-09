@@ -52,8 +52,9 @@ impl From<SyntaxError> for EngineError {
             },
             SyntaxError::LimitExceeded(w) => Self::LimitExceeded(w),
             SyntaxError::Unsupported(w) => Self::Unsupported(w),
-            // No reader returns `NeedData` yet: `Document::open` reads a whole slice until ADR
-            // 0045 task 5 (#1157), and task 9 (#1159) replaces this arm with the supply loop,
+            // No reader returns `NeedData` yet: `Document::open` and `open_vec` read a store
+            // with every chunk held until ADR 0045 task 5 (#1157), and task 9 (#1159) replaces
+            // this arm with the supply loop,
             // which passes it to the caller (ADR 0045 point 11).
             SyntaxError::NeedData(_) => Self::Unsupported("reading a file in chunks"),
         }
