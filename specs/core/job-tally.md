@@ -10,7 +10,8 @@ Status: implemented (#1105, ADR 0046 task 1)
 Decided in ADR 0046 points 1, 2, 9 (b) and 10, and Enforcement 1; P31. This part makes the
 lexing budget's counters per job and names each `Limits` field's kind. The rest of the tally
 (events, records, admission, the overlap check per job: task 2, #1106; file reads and the
-resident cap: task 3, #1107; the decode budget as tally events and cancellation: task 4, #1108)
+resident cap: task 3, #1107; cancellation: task 4, #1108, specs/core/cancel.md; the decode
+budget in the tally: ADR 0049 task 1, #1024)
 comes later, so the cache, the spans and `retained` stay per document here.
 
 ## Behavior
@@ -68,8 +69,8 @@ comes later, so the cache, the spans and `retained` stay per document here.
    `max_decoded_bytes_per_document` is `max_decoded_bytes_per_job`; the errors are
    `LimitExceeded("bytes lexed per job")`, `LimitExceeded("objects per job")` and
    `LimitExceeded("decoded bytes per job")`. No product code holds a `DecodeBudget` today (only
-   `jpdf-filters`' own tests make one); task 4 puts the document's one counter in the tally
-   (P34).
+   `jpdf-filters`' own tests make one); ADR 0049 task 1 (#1024) puts the document's one counter
+   in the tally (P34; specs/core/cancel.md item 7).
 10. **`Send`.** A compile-time assertion in `crates/jpdf-engine/src/lib.rs` keeps
     `XrefDocument` and `jpdf_engine::Document` `Send` (ADR 0046 point 10). No API requires
     `Sync`.
@@ -157,6 +158,6 @@ One assignment per `begin`. No change to any read.
   which now sets the tally to zero (before this part `begin` changed nothing, so the parse's
   state was the commit point).
 - Not here: ADR 0046 Verification's one-job decode test (a `jpdf-cli` command over two Flate
-  pages): no engine call decodes a stream yet, so it lands with the decode budget (task 4,
-  #1108). The boundary "in a job whose charge comes only from records" needs records (task 2,
+  pages): no engine call decodes a stream yet, so it lands with the first decode on an engine
+  path (ADR 0049 task 1, #1024; specs/core/cancel.md item 7). The boundary "in a job whose charge comes only from records" needs records (task 2,
   #1106).

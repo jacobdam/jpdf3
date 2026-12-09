@@ -23,6 +23,7 @@ mod tests_lzw;
 
 use std::borrow::Cow;
 
+use jpdf_syntax::Cancel;
 use jpdf_traits::{Inflate, Limits};
 
 pub use chain::{ALL_FILTERS, Chain, Filter, MAX_FILTERS, Stage, chain};
@@ -33,17 +34,38 @@ pub use error::FilterError;
 /// small bombs, not a memory bound). One per job, kept across the job's [`decode`] calls.
 ///
 /// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
-#[derive(Debug, PartialEq, Eq)]
+///
+/// It also holds the job's cancel signal (ADR 0046 point 7; specs/core/cancel.md): every
+/// stage's budget checkpoint, where the stage reads its cap from the budget before it does any
+/// work, checks the signal first, and a set signal is `FilterError::Cancelled` with nothing
+/// charged for that stage.
+#[derive(Debug)]
 pub struct DecodeBudget {
     remaining: u64,
+    cancel: Cancel,
 }
 
 impl DecodeBudget {
-    /// A full budget for a job under `limits`.
+    /// A full budget for a job under `limits`, with no cancel signal.
     pub fn new(limits: &Limits) -> Self {
+        Self::with_cancel(limits, Cancel::never())
+    }
+
+    /// A full budget for a job under `limits` that checks `cancel` at every stage's checkpoint.
+    pub fn with_cancel(limits: &Limits, cancel: Cancel) -> Self {
         Self {
             remaining: limits.max_decoded_bytes_per_job,
+            cancel,
         }
+    }
+
+    /// A stage's budget checkpoint, before it reads its cap: `Cancelled` once the signal is
+    /// set.
+    fn checkpoint(&self) -> Result<(), FilterError> {
+        if self.cancel.is_set() {
+            return Err(FilterError::Cancelled);
+        }
+        Ok(())
     }
 
     /// Bytes the document's stages may still produce.
@@ -175,6 +197,7 @@ fn step(
     budget: &mut DecodeBudget,
     decoder: &mut impl Pass,
 ) -> Result<Vec<u8>, FilterError> {
+    budget.checkpoint()?;
     let cap = limits.decode_limits(budget.remaining).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
     if let Err(e) = decoder(input, &mut count) {
@@ -197,6 +220,7 @@ fn predicted(
     limits: &Limits,
     budget: &mut DecodeBudget,
 ) -> Result<Vec<u8>, FilterError> {
+    budget.checkpoint()?;
     let cap = limits.decode_limits(budget.remaining).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
     if let Err(e) = predictor.count(input, &mut count) {

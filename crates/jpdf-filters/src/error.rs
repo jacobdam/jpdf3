@@ -10,6 +10,10 @@ pub enum FilterError {
     LimitExceeded(&'static str),
     /// Valid PDF that this build does not decode yet.
     Unsupported(&'static str),
+    /// The job's cancel signal was set at a stage's budget checkpoint (ADR 0046 point 7;
+    /// specs/core/cancel.md). Not a result about the stream: the caller passes it on and cancels
+    /// the job.
+    Cancelled,
 }
 
 impl fmt::Display for FilterError {
@@ -20,6 +24,7 @@ impl fmt::Display for FilterError {
             }
             Self::LimitExceeded(which) => write!(f, "limit exceeded: {which}"),
             Self::Unsupported(what) => write!(f, "not implemented: {what}"),
+            Self::Cancelled => write!(f, "cancelled"),
         }
     }
 }

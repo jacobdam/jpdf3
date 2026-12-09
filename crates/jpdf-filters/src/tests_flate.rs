@@ -336,3 +336,63 @@ fn an_image_filter_after_flate_is_left_in_rest() -> Result<(), FilterError> {
     assert_eq!((&*out.data, out.rest), (&b"jpeg"[..], Chain::empty()));
     Ok(())
 }
+
+/// A signal set from its `at`-th check on (1 is the first); it counts every check.
+struct FiresAt {
+    at: usize,
+    checks: std::sync::atomic::AtomicUsize,
+}
+
+impl jpdf_syntax::CancelSignal for FiresAt {
+    fn is_set(&self) -> bool {
+        let n = self
+            .checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .saturating_add(1);
+        n >= self.at
+    }
+}
+
+/// The cancel signal at every stage's checkpoint (ADR 0046 point 7; specs/core/cancel.md): a
+/// chain of a counted stage (ASCIIHexDecode), FlateDecode and its predictor has three
+/// checkpoints, one before each stage reads its cap. A signal set at checkpoint k is
+/// `Cancelled` with the charges of the stages before k only, and the backend is called only
+/// when its checkpoint passed; a fourth check is never made.
+#[test]
+fn the_cancel_signal_is_checked_before_every_stage() -> Result<(), FilterError> {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering::SeqCst;
+    let d = dict(vec![
+        ("Filter", names("ASCIIHexDecode FlateDecode")),
+        (
+            "DecodeParms",
+            Object::Array(vec![
+                Object::Null,
+                Object::Dict(ints("Predictor=2 Columns=1")),
+            ]),
+        ),
+    ]);
+    let c = chain(&d)?;
+    let l = limits(100, 1000);
+    // Before stage k: nothing; "zlib" (4) from the hex stage; then 3 from FlateDecode.
+    for (k, left, calls) in [(1, 1000, 0), (2, 996, 0), (3, 993, 1), (4, 990, 1)] {
+        let signal = Arc::new(FiresAt {
+            at: k,
+            checks: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let cancel = jpdf_syntax::Cancel::new(Arc::clone(&signal) as Arc<_>);
+        let mut budget = DecodeBudget::with_cancel(&l, cancel);
+        let fake = Fake::complete(b"abc");
+        let out = crate::decode(&c, b"7a6c6962>", &l, &mut budget, &fake);
+        if k == 4 {
+            assert_eq!(out.map(|o| o.data.into_owned()), Ok(b"abc".to_vec()));
+        } else {
+            assert_eq!(out.err(), Some(FilterError::Cancelled), "k = {k}");
+        }
+        assert_eq!(budget.remaining(), left, "k = {k}");
+        assert_eq!(fake.calls().len(), calls, "k = {k}");
+        assert_eq!(signal.checks.load(SeqCst), k.min(3), "k = {k}");
+    }
+    assert_eq!(FilterError::Cancelled.to_string(), "cancelled");
+    Ok(())
+}
