@@ -123,7 +123,11 @@ Self-check before review:
 - **What these tests can't see.** Whether a read allocates exactly once (the capacity is
   reserved once and the fill stays in it; `mem_tests`-style gauge counts show a single-chunk read
   charges nothing, not that a copy charges once), and how long a read over 8,192 chunks takes
-  (the fuzz target of task 2, #1154, runs the store alone).
+  (the `syntax_file_bytes` fuzz target, task 2, runs the store alone and checks each answer
+  against a model of it, specs/tooling/fuzz.md). That target sees answers only, never charges,
+  holds at most 32 chunks (its operation cap) and a few MiB, so it reaches neither the memory
+  refusals nor a store that loses chunks past 32 held (task 10's eviction needs a resident set
+  in its model).
 
 ## Accessibility
 None (no UI).
