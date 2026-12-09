@@ -822,13 +822,26 @@ fn is_binding(t: &Tok) -> bool {
 /// [`wildcard`] of `inner`, or of any alternative of an or-pattern `inner` (`A | _`), which
 /// binds nothing the lint reads.
 fn or_wildcard(inner: &[Tok]) -> Option<String> {
+    nested_wildcard(inner, 0)
+}
+
+/// Parentheses, `@` and alternatives read below an `Err(…)`, at most (spec, Limits): each level
+/// scans its tokens once, so an arm is scanned at most this many times, and a deeper pattern
+/// is a catch-all to the lint (fail-closed).
+const MAX_PATTERN_DEPTH: usize = 8;
+
+fn nested_wildcard(inner: &[Tok], depth: usize) -> Option<String> {
+    if depth > MAX_PATTERN_DEPTH {
+        return Some(String::new());
+    }
+    let down = depth.saturating_add(1);
     if let [open, mid @ .., close] = inner
         && open.is("(")
         && close.is(")")
         && one_group(inner)
     {
         // `Err((A | _))`: the parentheses change nothing.
-        return or_wildcard(mid);
+        return nested_wildcard(mid, down);
     }
     let mut alts: Vec<&[Tok]> = Vec::new();
     let (mut depth, mut from) = (0usize, 0usize);
@@ -844,10 +857,15 @@ fn or_wildcard(inner: &[Tok]) -> Option<String> {
     }
     if alts.is_empty() {
         // `b @ (A | _)`, `b @ (_)`: the binding of a pattern that matches anything.
-        if let [b, at, rest @ ..] = inner
+        let bare = match inner {
+            [r, m, rest @ ..] if r.word("ref") && m.word("mut") => rest,
+            [w, rest @ ..] if w.word("ref") || w.word("mut") => rest,
+            _ => inner,
+        };
+        if let [b, at, rest @ ..] = bare
             && at.is("@")
             && is_binding(b)
-            && or_wildcard(rest).is_some()
+            && nested_wildcard(rest, down).is_some()
         {
             return Some(b.text.clone());
         }
@@ -856,7 +874,7 @@ fn or_wildcard(inner: &[Tok]) -> Option<String> {
     alts.push(inner.get(from..).unwrap_or(&[]));
     // Each alternative is read the same way, so `A | (_)` is a catch-all too.
     alts.iter()
-        .any(|a| or_wildcard(a).is_some())
+        .any(|a| nested_wildcard(a, down).is_some())
         .then(String::new)
 }
 

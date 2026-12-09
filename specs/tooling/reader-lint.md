@@ -130,7 +130,11 @@ Files: at most 4 MiB each (the largest source on main is under 200 KiB) and 512 
 on main), both checked before reading; the walk visits each file once (a second visit is an
 error), so it ends. Every scan moves forward over a token list built once per file, skipping
 bracket groups by their precomputed closing index, so a file is linted in time linear in its
-tokens times its `fn`s (for the function names) and its `match` arms.
+tokens times its `fn`s (for the function names) and its `match` arms. Below an `Err(…)`, the
+lint reads at most `MAX_PATTERN_DEPTH` = 8 levels of parentheses, `@` and alternatives, each
+level one scan of its tokens, so a pattern costs at most 9 scans and bounded stack; a deeper
+pattern is a `catch-all` site (fail-closed; `deep_patterns_are_bounded`, at the cap and one
+past it, and 20000 levels of each form; R4.1 of PR #1258).
 
 ## Security
 Inputs are the repository's own source files; it writes nothing and runs nothing. A file whose

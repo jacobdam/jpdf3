@@ -172,6 +172,10 @@ fn catch_all_err_arms() {
         "Err((SyntaxError::Limit(_)) | (_)) => Ok(None)",
         "Err(e @ (SyntaxError::Limit(_) | _)) => Ok(None)",
         "Err(e @ (_)) => Ok(None)",
+        // R4.2: `ref` and `mut` before `@`.
+        "Err(ref e @ (_)) => Ok(None)",
+        "Err(mut e @ (_)) => Ok(None)",
+        "Err(ref mut e @ _) => Ok(None)",
         // R2.3: parentheses change nothing.
         "Err((SyntaxError::Limit(_) | _)) => 0",
         "Err((_)) => 0",
@@ -566,6 +570,28 @@ fn file_size_and_count_caps() {
     assert!(lint_capped(&root, &ONE, size - 1, 2).is_err());
     assert!(lint_capped(&root, &ONE, size, 1).is_err());
     assert_eq!((MAX_FILE, MAX_FILES), (4 << 20, 512));
+}
+
+/// R4.1, R4.3: a pattern nested past `MAX_PATTERN_DEPTH` is a catch-all, and a deep one is
+/// read in bounded time and stack (20000 levels of each form).
+#[test]
+fn deep_patterns_are_bounded() {
+    let n = 20_000;
+    let forms = [
+        format!("{}_{}", "(".repeat(n), ")".repeat(n)),
+        format!("{}_", "e @ ".repeat(n)),
+        format!("{}_{}", "A | (".repeat(n), ")".repeat(n)),
+        format!("{}A{}", "(".repeat(n), ")".repeat(n)),
+    ];
+    for p in forms {
+        let started = std::time::Instant::now();
+        assert_eq!(rules(&arms(&format!("Err({p}) => Ok(None)"))), [CatchAll]);
+        assert!(started.elapsed().as_secs() < 5, "{}", &p[..20]);
+    }
+    // At the cap a specific pattern stays specific; one level deeper is a catch-all.
+    let at = |k: usize| format!("Err({}A{}) => 0", "(".repeat(k), ")".repeat(k));
+    assert_eq!(rules(&arms(&at(MAX_PATTERN_DEPTH))), []);
+    assert_eq!(rules(&arms(&at(MAX_PATTERN_DEPTH + 1))), [CatchAll]);
 }
 
 fn site(function: &str, rule: Rule) -> Site {
