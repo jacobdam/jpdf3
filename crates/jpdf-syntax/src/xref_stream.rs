@@ -1,8 +1,12 @@
 //! Cross-reference streams: their dictionary at a section offset and their entries. ISO 32000-2
 //! §7.5.8. Spec: specs/core/xref.md.
 
+use std::ops::Range;
+
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
+use crate::file_bytes::FileSlice;
+use crate::input::Input;
 use crate::lexer::{LexBudget, Parser, Token};
 use crate::mem;
 use crate::object::{Dict, Object};
@@ -25,7 +29,7 @@ pub(crate) const FILTERED: SyntaxError =
 pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, SyntaxError> {
     let found = (|| {
         match (p.lexer.next_token()?, p.lexer.next_token()?) {
-            (Some(Token::Integer(_)), Some(Token::Keyword(b"obj"))) => {}
+            (Some(Token::Integer(_)), Some(Token::Keyword(k))) if k.is(b"obj") => {}
             _ => return Ok(None),
         }
         Ok(match p.parse_object()? {
@@ -50,7 +54,6 @@ pub(crate) fn stream_dict(p: &mut Parser<'_, '_>) -> Result<Option<Dict>, Syntax
 /// appended to `entries` in file order. Returns the offset just past `endstream`.
 pub(crate) fn read_body_and_entries(
     p: &mut Parser<'_, '_>,
-    data: &[u8],
     offset: usize,
     dict: &Dict,
     limits: &Limits,
@@ -71,7 +74,7 @@ pub(crate) fn read_body_and_entries(
             Ok(stream::Length::Unusable)
         })
     };
-    let body = stream::read_body(&mut p.lexer, data, length)?;
+    let body = stream::read_body(&mut p.lexer, length)?;
     // Every byte lexed up to here was checked (the lexer checks before it answers); the data
     // itself is not lexed: it is read below at constant work per entry, and every record read
     // in the document, a failed `/XRefStm`'s included, counts against `max_xref_entries`.
@@ -87,19 +90,28 @@ pub(crate) fn read_body_and_entries(
         Some(Object::Array(filters)) if filters.is_empty() => {}
         Some(_) => return Err(FILTERED),
     }
-    let raw = data.get(body).unwrap_or_default();
-    read_entries(raw, dict, offset, limits, budget, entries, total_entries)?;
+    let data = p.lexer.input();
+    read_entries(
+        (data, body),
+        dict,
+        offset,
+        limits,
+        budget,
+        entries,
+        total_entries,
+    )?;
     Ok(end)
 }
 
-/// The entries of a cross-reference stream whose decoded data is `raw` (§7.5.8.2, §7.5.8.3),
-/// appended to `entries`. A type 1 offset at or past the end of the file stays in use, as in a
+/// The entries of a cross-reference stream whose decoded data is `raw`, the bytes `body` of
+/// `data` (§7.5.8.2, §7.5.8.3), appended to `entries`. Each record is read alone, so no read
+/// copies more than one record (ADR 0045 point 8). A type 1 offset at or past the end of the file stays in use, as in a
 /// table (past `u32`, kept as `u32::MAX`; specs/core/rebuild.md item 1). Each `/Index`
 /// subsection's count is added to `total_entries` against `max_xref_entries` once its records
 /// are found in the data, before they are read. A repeated `/W`, `/Index` or `/Size` key read
 /// here is noted in `budget`.
 pub(crate) fn read_entries(
-    raw: &[u8],
+    raw: (Input<'_>, Range<usize>),
     dict: &Dict,
     offset: usize,
     limits: &Limits,
@@ -124,7 +136,8 @@ pub(crate) fn read_entries(
         Some(Object::Array(a)) if a.len() % 2 == 0 => a,
         Some(_) => return Err(bad_index()),
     };
-    let mut cursor: usize = 0;
+    let (data, body) = raw;
+    let mut cursor = body.start;
     // An even length, checked above: no element is left over.
     for [start, count] in pairs.as_chunks::<2>().0 {
         let start = start
@@ -142,7 +155,7 @@ pub(crate) fn read_entries(
         count
             .checked_mul(record)
             .and_then(|n| cursor.checked_add(n))
-            .filter(|end| *end <= raw.len())
+            .filter(|end| *end <= body.end)
             .ok_or_else(|| malformed("cross-reference stream data too short", offset))?;
         *total_entries = total_entries
             .checked_add(count)
@@ -152,8 +165,8 @@ pub(crate) fn read_entries(
         for i in 0..count {
             let at = cursor;
             cursor = cursor.saturating_add(record);
-            let rec = raw.get(at..cursor).unwrap_or_default();
-            mem::push(entries, entry(num, rec, w, offset)?)?;
+            let rec = data.read(at..cursor)?.unwrap_or(FileSlice::Borrowed(&[]));
+            mem::push(entries, entry(num, &rec, w, offset)?)?;
             if i.saturating_add(1) < count {
                 num = num
                     .checked_add(1)
@@ -161,7 +174,7 @@ pub(crate) fn read_entries(
             }
         }
     }
-    if cursor != raw.len() {
+    if cursor != body.end {
         // Longer data than the entries take: qpdf warns and reads on; a tolerance needs its
         // engine table first (P14, #1025).
         return Err(malformed("cross-reference stream data too long", offset));

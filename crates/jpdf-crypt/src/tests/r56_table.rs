@@ -240,7 +240,7 @@ fn tie(data: &[u8]) -> String {
 /// `d` with each reference among its values replaced by the object it resolves to, as the
 /// open's caller passes it to `unlock` (ADR 0022 point 5; specs/core/security-handler.md item
 /// 1: the open resolves exactly the references the dictionary names).
-fn direct(doc: &EncryptedDocument<'_>, v: &Object) -> Object {
+fn direct(doc: &EncryptedDocument, v: &Object) -> Object {
     match v {
         Object::Ref(r) => doc.resolve(*r).map_or(Object::Null, |o| (*o).clone()),
         Object::Array(a) => Object::Array(a.iter().map(|o| direct(doc, o)).collect()),

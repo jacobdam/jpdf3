@@ -370,7 +370,7 @@ fn expect_word(
 fn info(inv: &Invocation) -> Result<(), Failure> {
     let limits = Limits::default();
     let bytes = read_limited(inv.file, limits.max_file_size)?;
-    let doc = Document::open(&bytes, &limits)?;
+    let doc = Document::open_vec(bytes, &limits)?;
     writeln!(io::stdout().lock(), "{{\"pages\": {}}}", doc.page_count())
         .map_err(|e| Failure::usage(format!("cannot write output: {e}")))
 }

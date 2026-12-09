@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use crate::error::SyntaxError;
+use crate::input::Input;
 use crate::lexer::{LexBudget, Lexer, ParseError, Resume};
 use crate::object::{Dict, Object};
 
@@ -52,10 +53,9 @@ pub(crate) fn length_of(
 ///    lexing budget, which bounds it. No `endstream` before the end of the file is `Malformed`.
 pub(crate) fn read_body(
     lexer: &mut Lexer<'_, '_>,
-    data: &[u8],
     length: impl FnOnce() -> Result<Length, SyntaxError>,
 ) -> Result<Range<usize>, SyntaxError> {
-    Ok(read_body_within(lexer, data, length, None)?)
+    Ok(read_body_within(lexer, length, None)?)
 }
 
 /// [`read_body`] with at most `gap` bytes of white space between the data a usable `/Length`
@@ -70,7 +70,6 @@ pub(crate) fn read_body(
 /// step 1 stepped over), or the data's first byte when no `endstream` follows it.
 pub(crate) fn read_body_within(
     lexer: &mut Lexer<'_, '_>,
-    data: &[u8],
     length: impl FnOnce() -> Result<Length, SyntaxError>,
     gap: Option<usize>,
 ) -> Result<Range<usize>, ParseError> {
@@ -88,7 +87,7 @@ pub(crate) fn read_body_within(
         && let Some(end) = usize::try_from(n)
             .ok()
             .and_then(|n| start.checked_add(n))
-            .filter(|end| *end <= data.len())
+            .filter(|end| *end <= lexer.input().len())
     {
         lexer.seek(end);
         match gap {
@@ -112,7 +111,7 @@ pub(crate) fn read_body_within(
             resume: Resume::stream_body(start),
         });
     };
-    Ok(start..strip_eol(data, start, keyword))
+    Ok(start..strip_eol(lexer.input(), start, keyword)?)
 }
 
 /// The rebuild scan's refusal of a stream after an earlier one had no `endstream`
@@ -130,18 +129,17 @@ pub(crate) fn refused(lexer: &Lexer<'_, '_>) -> ParseError {
 
 /// The end of data that runs from `start` to `keyword`, without one end-of-line marker before
 /// `keyword` (§7.3.8.1: the marker before `endstream` is not data).
-fn strip_eol(data: &[u8], start: usize, keyword: usize) -> usize {
-    let before = |n: usize| {
-        keyword
-            .checked_sub(n)
-            .filter(|at| *at >= start)
-            .and_then(|at| data.get(at..keyword).map(|b| (at, b)))
+fn strip_eol(data: Input<'_>, start: usize, keyword: usize) -> Result<usize, SyntaxError> {
+    // The at most 2 bytes of the data before `keyword`, which `Lexer::find` just read.
+    let from = keyword.saturating_sub(2).max(start).min(keyword);
+    let Some(before) = data.read(from..keyword)? else {
+        return Ok(keyword);
     };
-    match (before(2), before(1)) {
-        (Some((at, b"\r\n")), _) => at,
-        (_, Some((at, b"\n" | b"\r"))) => at,
+    Ok(match &*before {
+        b"\r\n" => from,
+        [.., b'\n' | b'\r'] => keyword.saturating_sub(1),
         _ => keyword,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -166,8 +164,8 @@ mod tests {
         for (data, start, want) in cases {
             let keyword = data.len() - ENDSTREAM.len();
             assert_eq!(
-                strip_eol(data, *start, keyword),
-                *want,
+                strip_eol(Input::from(*data), *start, keyword),
+                Ok(*want),
                 "{:?}",
                 String::from_utf8_lossy(data)
             );

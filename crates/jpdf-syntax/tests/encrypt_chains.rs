@@ -126,7 +126,7 @@ fn build(sections: &[(char, &str)]) -> Vec<u8> {
 }
 
 /// Page 3's `/MediaBox` width and the two `/Encrypt` kinds of a document.
-fn reading(doc: &XrefDocument<'_>) -> (Option<i64>, bool, bool) {
+fn reading(doc: &XrefDocument) -> (Option<i64>, bool, bool) {
     let page = doc.resolve(ObjRef {
         num: 3,
         generation: 0,

@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use crate::error::{SyntaxError, malformed};
+use crate::input::Input;
 use crate::lexer::{LexBudget, Parser, Token};
 use crate::object::{Object, Stream};
 use crate::xref::{CACHE_ENTRY_OVERHEAD, alloc_bytes};
@@ -39,7 +40,7 @@ impl Table {
     /// dictionary (`/Type /ObjStm`, no filter, `/N` and `/First`), then its `/N` pairs of
     /// integers. Every byte lexed is checked against the lexing budget before any answer.
     pub(crate) fn read(
-        data: &[u8],
+        data: Input<'_>,
         stream: &Stream,
         at: usize,
         limits: &Limits,
@@ -73,7 +74,7 @@ impl Table {
             .filter(|e| *e <= stream.data.end)
             .ok_or_else(|| malformed("invalid /First in object stream", at))?;
         let head = data
-            .get(..table_end)
+            .prefix(table_end)
             .ok_or_else(|| malformed("invalid /First in object stream", at))?;
         let mut p = Parser::new(head, stream.data.start, limits, budget);
         let read = read_pairs(&mut p, n, first, stream, at);
@@ -160,12 +161,12 @@ fn read_pairs(
 /// dictionary, §7.5.7, other bytes) is malformed. Every byte lexed is checked against the
 /// lexing budget before the answer.
 pub(crate) fn parse(
-    data: &[u8],
+    data: Input<'_>,
     slot: Range<usize>,
     limits: &Limits,
     budget: &LexBudget,
 ) -> Result<Object, SyntaxError> {
-    let Some(bytes) = data.get(..slot.end) else {
+    let Some(bytes) = data.prefix(slot.end) else {
         return Err(malformed("object stream offset past its data", slot.start));
     };
     let mut p = Parser::new(bytes, slot.start, limits, budget);

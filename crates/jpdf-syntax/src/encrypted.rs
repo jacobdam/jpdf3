@@ -35,8 +35,8 @@ pub trait Decryptor: fmt::Debug + Send {
 }
 
 /// An encrypted document before its handler is attached (ADR 0022 Enforcement 1).
-pub struct EncryptedDocument<'a> {
-    doc: XrefDocument<'a>,
+pub struct EncryptedDocument {
+    doc: XrefDocument,
     /// The encryption dictionary, as written (an `Object::Dict`).
     dict: Arc<Object>,
     /// Its reference when it is an indirect object.
@@ -48,7 +48,7 @@ pub struct EncryptedDocument<'a> {
 
 /// Names the reference and counts only: the document's bytes and objects are not printed, so
 /// `Debug` reads nothing `resolve` refuses (S1.1).
-impl fmt::Debug for EncryptedDocument<'_> {
+impl fmt::Debug for EncryptedDocument {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EncryptedDocument")
             .field("encryption_ref", &self.dict_ref)
@@ -65,10 +65,10 @@ static NO_DICT: Dict = Dict(Vec::new());
 /// The retained cost of one entry of the exempt set: a map entry, as a cache entry is counted.
 const EXEMPT_ENTRY_BYTES: u64 = 64;
 
-impl<'a> EncryptedDocument<'a> {
+impl EncryptedDocument {
     /// The typestate of `doc`, whose chain read selected `entry` in its newest trailer (ADR 0022
     /// point 5).
-    pub(crate) fn new(doc: XrefDocument<'a>, entry: EncryptEntry) -> Result<Self, SyntaxError> {
+    pub(crate) fn new(doc: XrefDocument, entry: EncryptEntry) -> Result<Self, SyntaxError> {
         let offset = entry.offset;
         let not_a_dict = || malformed("/Encrypt is not a dictionary", offset);
         let (dict, dict_ref) = match entry.value {
@@ -192,7 +192,7 @@ impl<'a> EncryptedDocument<'a> {
 
     /// The document, which from now on gives every object it parses to `decryptor` (ADR 0022
     /// point 7), the encryption dictionary and the objects referenced in it included.
-    pub fn attach(mut self, decryptor: Box<dyn Decryptor + 'a>) -> XrefDocument<'a> {
+    pub fn attach(mut self, decryptor: Box<dyn Decryptor>) -> XrefDocument {
         self.doc.set_decryptor(decryptor);
         self.doc
     }

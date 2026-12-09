@@ -8,6 +8,8 @@ use crate::Limits;
 use crate::doc_state::{DocState, Operation};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
+use crate::file_bytes::{FileBytes, FileSlice};
+use crate::input::Input;
 use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object, Stream};
@@ -142,11 +144,12 @@ enum Location {
     Null,
 }
 
-/// A file whose cross-reference information has been read.
+/// A file whose cross-reference information has been read. It owns the file's bytes, in a
+/// [`FileBytes`] store, and reads them only through it (ADR 0045 point 1).
 /// `Debug` prints the file's bytes and the objects read: it is for plain documents and tests.
 #[derive(Debug)]
-pub struct XrefDocument<'a> {
-    data: &'a [u8],
+pub struct XrefDocument {
+    bytes: FileBytes,
     limits: Limits,
     /// Sorted by object number, one entry per number (the newest).
     entries: Vec<Entry>,
@@ -160,7 +163,7 @@ pub struct XrefDocument<'a> {
     state: DocState,
     /// The handler an encrypted document was given ([`EncryptedDocument::attach`]): every
     /// object this document parses goes through it before it is cached (ADR 0022 point 7).
-    decryptor: Option<Box<dyn Decryptor + 'a>>,
+    decryptor: Option<Box<dyn Decryptor>>,
     /// Whether the chain read selected an `/Encrypt` value: a compressed object is then
     /// `Unsupported` ([`objstm::ENCRYPTED`]), handler or not.
     encrypted: bool,
@@ -169,9 +172,9 @@ pub struct XrefDocument<'a> {
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
 /// nothing but its encryption dictionary until a handler is attached (ADR 0022 Enforcement 1).
 #[derive(Debug)]
-pub enum Opened<'a> {
-    Plain(XrefDocument<'a>),
-    Encrypted(EncryptedDocument<'a>),
+pub enum Opened {
+    Plain(XrefDocument),
+    Encrypted(EncryptedDocument),
 }
 
 /// The `/Encrypt` entry the chain read selected (ADR 0022 point 5), with what
@@ -210,8 +213,8 @@ pub(crate) fn chain_only(
     let budget = LexBudget::new(data.len(), limits);
     let mode = if select { Mode::Select } else { Mode::Refuse };
     let mut cause = RebuildCause::NoStartxref;
-    let got =
-        XrefDocument::read_chain(data, limits, mode, &budget, &mut cause, &mut false).map(|_| ());
+    let got = XrefDocument::read_chain(data.into(), limits, mode, &budget, &mut cause, &mut false)
+        .map(|_| ());
     (got, cause)
 }
 
@@ -221,7 +224,14 @@ pub(crate) fn chain_only(
 pub(crate) fn chain_charges(data: &[u8], limits: &Limits) -> (usize, usize) {
     let budget = LexBudget::new(data.len(), limits);
     let mut cause = RebuildCause::NoStartxref;
-    let _ = XrefDocument::read_chain(data, limits, Mode::Refuse, &budget, &mut cause, &mut false);
+    let _ = XrefDocument::read_chain(
+        data.into(),
+        limits,
+        Mode::Refuse,
+        &budget,
+        &mut cause,
+        &mut false,
+    );
     (budget.used(), budget.objects())
 }
 
@@ -234,21 +244,34 @@ enum Mode {
     Select,
 }
 
-impl<'a> XrefDocument<'a> {
+impl XrefDocument {
     /// Reads `startxref`, then every cross-reference section reachable through `/Prev`; when that
     /// chain read is `Malformed`, rebuilds the view by one scan of the file instead
     /// (specs/core/rebuild.md). An encrypted document is `Unsupported("encrypted documents")`,
     /// as soon as the trailer that selects its `/Encrypt` has been read: [`XrefDocument::open`]
     /// is the reader that returns it.
-    pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
+    ///
+    /// The bytes are copied into a [`FileBytes`] store with every chunk supplied
+    /// ([`FileBytes::whole`]); [`XrefDocument::parse_bytes`] takes a store.
+    pub fn parse(data: &[u8], limits: &Limits) -> Result<Self, SyntaxError> {
+        Self::parse_bytes(FileBytes::whole(data, limits)?, limits)
+    }
+
+    /// [`XrefDocument::parse`] of the file `bytes` holds.
+    pub fn parse_bytes(bytes: FileBytes, limits: &Limits) -> Result<Self, SyntaxError> {
+        Self::read(bytes, limits, Mode::Refuse).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
     /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
     /// 5 (specs/core/security-handler.md, Encrypted open).
-    pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
-        match Self::read(data, limits, Mode::Select)? {
+    pub fn open(data: &[u8], limits: &Limits) -> Result<Opened, SyntaxError> {
+        Self::open_bytes(FileBytes::whole(data, limits)?, limits)
+    }
+
+    /// [`XrefDocument::open`] of the file `bytes` holds.
+    pub fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Opened, SyntaxError> {
+        match Self::read(bytes, limits, Mode::Select)? {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -259,13 +282,14 @@ impl<'a> XrefDocument<'a> {
     /// the selected `/Encrypt` entry; a rebuilt document never has one (the scan refuses
     /// `/Encrypt`, point 3).
     fn read(
-        data: &'a [u8],
+        bytes: FileBytes,
         limits: &Limits,
         mode: Mode,
     ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
-        if data.len() > limits.max_file_size {
+        if bytes.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
         }
+        let data = Input::from(&bytes);
         let budget = LexBudget::new(data.len(), limits);
         // The step of the chain read under way: the cause of a `Malformed` error from it.
         let mut cause = RebuildCause::NoStartxref;
@@ -280,12 +304,12 @@ impl<'a> XrefDocument<'a> {
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
-                return Self::rebuild(data, limits, budget, cause, e).map(|doc| (doc, None));
+                return Self::rebuild(bytes, limits, budget, cause, e).map(|doc| (doc, None));
             }
             Err(e) => return Err(e),
         };
         let doc = Self {
-            data,
+            bytes,
             limits: limits.clone(),
             entries: chain.entries,
             trailer: chain.trailer,
@@ -306,31 +330,31 @@ impl<'a> XrefDocument<'a> {
     /// are dropped too: only what the rebuilt view's resolves note counts, with the scan's own
     /// reading of its trailers' `/Encrypt`.
     fn rebuild(
-        data: &'a [u8],
+        bytes: FileBytes,
         limits: &Limits,
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
     ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(data, limits, budget, cause, None)?.ok_or(error)
+        Self::rebuilt_by_scan(bytes, limits, budget, cause, None)?.ok_or(error)
     }
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
     /// root. `op` is the operation in progress, which goes on in the new view with its state
     /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
     fn rebuilt_by_scan(
-        data: &'a [u8],
+        bytes: FileBytes,
         limits: &Limits,
         budget: LexBudget,
         cause: RebuildCause,
         op: Option<Operation>,
     ) -> Result<Option<Self>, SyntaxError> {
-        let Some(view) = scan::scan(data, limits, &budget)? else {
+        let Some(view) = scan::scan(Input::from(&bytes), limits, &budget)? else {
             return Ok(None);
         };
         budget.restore(Tolerances::NONE);
         Ok(Some(Self {
-            data,
+            bytes,
             limits: limits.clone(),
             entries: view.entries,
             trailer: view.trailer,
@@ -347,7 +371,7 @@ impl<'a> XrefDocument<'a> {
     /// from that step is (specs/core/rebuild.md item 1). It sets `selected_value` once it has
     /// selected an `/Encrypt` value (`Mode::Select`).
     fn read_chain(
-        data: &[u8],
+        data: Input<'_>,
         limits: &Limits,
         mode: Mode,
         budget: &LexBudget,
@@ -429,7 +453,7 @@ impl<'a> XrefDocument<'a> {
             // Where offset 0 reaches a section not read yet (a file without a header, or a
             // header and then the original table), `/Prev 0` is followed like any `/Prev`, and a
             // section there that fails to parse is `BadSection`.
-            let read_there = if prev_zero && starts_before_token(data, 0) {
+            let read_there = if prev_zero && starts_before_token(data, 0)? {
                 let start = Parser::new(data, 0, limits, budget).lexer.token_start()?;
                 !starts.contains_key(&start)
             } else {
@@ -666,7 +690,7 @@ impl<'a> XrefDocument<'a> {
     /// Makes every later parse go through `decryptor`. The cache is emptied, so an object
     /// resolved before (the encryption dictionary and what it references, read undecrypted)
     /// is parsed again and given to it too; the byte spans stay, since the objects are the same.
-    pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor + 'a>) {
+    pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor>) {
         self.state.clear_caches();
         self.decryptor = Some(decryptor);
     }
@@ -750,17 +774,17 @@ impl<'a> XrefDocument<'a> {
         }
         // `this` goes out of scope at the end of the block: every field not moved out (the
         // table, the trailer, the cache, the spans, the object streams) is dropped there.
-        let (data, limits, (budget, op)) = {
+        let (bytes, limits, (budget, op)) = {
             let this = self;
             let Self {
-                data,
+                bytes,
                 limits,
                 state,
                 ..
             } = this;
-            (data, limits, state.rebuilt())
+            (bytes, limits, state.rebuilt())
         };
-        Self::rebuilt_by_scan(data, &limits, budget, RebuildCause::UsedEntry, op)
+        Self::rebuilt_by_scan(bytes, &limits, budget, RebuildCause::UsedEntry, op)
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
@@ -829,10 +853,21 @@ impl<'a> XrefDocument<'a> {
     }
 
     /// The raw (still encoded) data of a stream this document returned: the bytes of the file
-    /// in `stream.data`. A stream from another document gives whatever bytes of this file lie
-    /// in that range (empty when it is out of bounds), never a panic.
-    pub fn stream_data(&self, stream: &Stream) -> &'a [u8] {
-        self.data.get(stream.data.clone()).unwrap_or_default()
+    /// in `stream.data`, borrowed from the chunk that holds them or copied, charged through
+    /// `jpdf-mem`, when they cross chunks (ADR 0045 Enforcement 1). A stream from another
+    /// document gives whatever bytes of this file lie in that range (empty when it is out of
+    /// bounds), never a panic. A chunk of the range that isn't held is `NeedData`; a refused
+    /// copy is `LimitExceeded("memory")`.
+    pub fn stream_data(&self, stream: &Stream) -> Result<FileSlice<'_>, SyntaxError> {
+        Ok(self
+            .input()
+            .read(stream.data.clone())?
+            .unwrap_or(FileSlice::Borrowed(&[])))
+    }
+
+    /// The file's bytes, as every reader of this document reads them.
+    fn input(&self) -> Input<'_> {
+        Input::from(&self.bytes)
     }
 
     /// Where `r`'s entry puts it: at its offset when it is in use with `r`'s generation, in an
@@ -875,20 +910,20 @@ impl<'a> XrefDocument<'a> {
     /// (that overlap, a header that doesn't match or fails to lex, an offset at or past the end
     /// of the file), the view keeps that it missed an entry
     /// ([`Self::missed_entry`]; specs/core/rebuild.md item 1); a limit is not a miss.
-    fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
+    fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'_, '_>, SyntaxError> {
         let header = self.check_no_overlap(offset, None).and_then(|()| {
-            let mut p = Parser::new(self.data, offset, &self.limits, self.state.budget());
+            let mut p = Parser::new(self.input(), offset, &self.limits, self.state.budget());
             let header = (
                 p.lexer.next_token()?,
                 p.lexer.next_token()?,
                 p.lexer.next_token()?,
             );
             match header {
-                (
-                    Some(Token::Integer(n)),
-                    Some(Token::Integer(g)),
-                    Some(Token::Keyword(b"obj")),
-                ) if n == i64::from(r.num) && g == i64::from(r.generation) => Ok(p),
+                (Some(Token::Integer(n)), Some(Token::Integer(g)), Some(Token::Keyword(k)))
+                    if k.is(b"obj") && n == i64::from(r.num) && g == i64::from(r.generation) =>
+                {
+                    Ok(p)
+                }
                 _ => Err(malformed("object header does not match xref", offset)),
             }
         });
@@ -900,7 +935,7 @@ impl<'a> XrefDocument<'a> {
             }
             Err(e) => return Err(e),
         };
-        if starts_before_token(self.data, offset) {
+        if starts_before_token(self.input(), offset)? {
             self.state.budget().note(Tolerance::OffsetBeforeToken);
         }
         Ok(p)
@@ -917,7 +952,7 @@ impl<'a> XrefDocument<'a> {
                 let length = || {
                     stream::length_of(&dict, self.state.budget(), |l| self.indirect_length(l, r))
                 };
-                let data = stream::read_body(&mut p.lexer, self.data, length)?;
+                let data = stream::read_body(&mut p.lexer, length)?;
                 Object::Stream(mem::boxed(Stream { dict, data })?)
             }
             value => value,
@@ -1048,7 +1083,7 @@ impl<'a> XrefDocument<'a> {
         let (table, added, span) = self.objstm_table(stream)?;
         let got = table.slot(index, r.num).and_then(|slot| {
             let value = mem::arc(objstm::parse(
-                self.data,
+                self.input(),
                 slot,
                 &self.limits,
                 self.state.budget(),
@@ -1098,7 +1133,7 @@ impl<'a> XrefDocument<'a> {
         let (body, end) = self.objstm_body(s, at)?;
         let span = Some((at, end));
         let table = mem::arc(objstm::Table::read(
-            self.data,
+            self.input(),
             &body,
             at,
             &self.limits,
@@ -1131,7 +1166,7 @@ impl<'a> XrefDocument<'a> {
         let was = self.state.replace_loading_objstm(true);
         let length =
             || stream::length_of(&dict, self.state.budget(), |l| self.indirect_length(l, s));
-        let data = stream::read_body(&mut p.lexer, self.data, length);
+        let data = stream::read_body(&mut p.lexer, length);
         self.state.replace_loading_objstm(was);
         let data = data?;
         let end = p.lexer.pos();
@@ -1363,28 +1398,25 @@ fn take_first_id(trailer: &mut Dict, seen: &mut Tolerances) -> Option<Vec<u8>> {
 
 /// Whether the byte at `offset` is white space or starts a comment: the token an offset points to
 /// comes later ([`Tolerance::OffsetBeforeToken`]).
-fn starts_before_token(data: &[u8], offset: usize) -> bool {
-    data.get(offset)
-        .is_some_and(|b| is_whitespace(*b) || *b == b'%')
+fn starts_before_token(data: Input<'_>, offset: usize) -> Result<bool, SyntaxError> {
+    Ok(data
+        .byte(offset)?
+        .is_some_and(|b| is_whitespace(b) || b == b'%'))
 }
 
 /// ISO 32000-2 §7.5.5: the file's last three lines are `startxref`, the offset and `%%EOF`.
 /// Whether the bytes from the keyword at `at` are laid out so: an end-of-line marker (or the
 /// start of the file) before the keyword, one between each line, the offset in decimal digits,
-/// and at most one after `%%EOF`. These bytes are in the window `find_startxref` searched.
-fn startxref_intact(data: &[u8], at: usize) -> bool {
+/// and at most one after `%%EOF`. `line_start`: whether the keyword starts the file or follows
+/// a CR or LF; `from_keyword`: the file's bytes from the keyword to its end, which are in the
+/// window `find_startxref` searched.
+fn startxref_intact(line_start: bool, from_keyword: &[u8]) -> bool {
     fn eol(b: &[u8]) -> Option<&[u8]> {
         b.strip_prefix(b"\r\n")
             .or_else(|| b.strip_prefix(b"\r"))
             .or_else(|| b.strip_prefix(b"\n"))
     }
-    let line_start = at
-        .checked_sub(1)
-        .is_none_or(|i| matches!(data.get(i), Some(b'\r' | b'\n')));
-    let rest = data
-        .get(at..)
-        .and_then(|b| b.strip_prefix(b"startxref"))
-        .and_then(eol);
+    let rest = from_keyword.strip_prefix(b"startxref").and_then(eol);
     let Some(rest) = rest else {
         return false;
     };
@@ -1400,7 +1432,7 @@ fn startxref_intact(data: &[u8], at: usize) -> bool {
 /// ISO 32000-2 §7.5.5: the last `startxref` keyword and the byte offset after it, and whether
 /// the last lines are laid out as §7.5.5 says ([`startxref_intact`]).
 fn find_startxref(
-    data: &[u8],
+    data: Input<'_>,
     limits: &Limits,
     budget: &LexBudget,
     cause: &mut RebuildCause,
@@ -1408,12 +1440,21 @@ fn find_startxref(
     *cause = RebuildCause::NoStartxref;
     const KEY: &[u8] = b"startxref";
     let from = data.len().saturating_sub(STARTXREF_WINDOW);
-    let tail = data.get(from..).unwrap_or_default();
-    let at = tail
-        .windows(KEY.len())
-        .rposition(|w| w == KEY)
-        .and_then(|i| i.checked_add(from))
-        .ok_or_else(|| malformed("startxref not found", data.len()))?;
+    let tail = data
+        .read(from..data.len())?
+        .unwrap_or(FileSlice::Borrowed(&[]));
+    let found = tail.windows(KEY.len()).rposition(|w| w == KEY);
+    let (Some(at), Some(from_keyword)) = (
+        found.and_then(|i| i.checked_add(from)),
+        found.and_then(|i| tail.get(i..)),
+    ) else {
+        return Err(malformed("startxref not found", data.len()));
+    };
+    let line_start = match at.checked_sub(1) {
+        None => true,
+        Some(i) => matches!(data.byte(i)?, Some(b'\r' | b'\n')),
+    };
+    let intact = startxref_intact(line_start, from_keyword);
     // ADR 0021 point 2: an offset that is not a number, or past the end, holds no section.
     *cause = RebuildCause::NoSectionAtOffset;
     let mut p = Parser::new(data, at.saturating_add(KEY.len()), limits, budget);
@@ -1422,7 +1463,7 @@ fn find_startxref(
         _ => None,
     };
     match offset {
-        Some(o) if o < data.len() => Ok((o, startxref_intact(data, at))),
+        Some(o) if o < data.len() => Ok((o, intact)),
         _ => Err(malformed("invalid startxref offset", at)),
     }
 }
@@ -1430,7 +1471,7 @@ fn find_startxref(
 /// The file and what bounds reading it, shared by every section read.
 #[derive(Clone, Copy)]
 struct Source<'d, 'b> {
-    data: &'d [u8],
+    data: Input<'d>,
     limits: &'b Limits,
     budget: &'b LexBudget,
 }
@@ -1539,11 +1580,11 @@ fn parse_section(
         other => other?,
     };
     match first {
-        Some(Token::Keyword(b"xref")) if want == Want::Section => {
+        Some(Token::Keyword(k)) if k.is(b"xref") && want == Want::Section => {
             *cause = RebuildCause::BadSection;
             // The keyword is the 4 bytes before the lexer's position.
             start = p.lexer.pos().saturating_sub(4);
-            if starts_before_token(data, offset) {
+            if starts_before_token(data, offset)? {
                 *seen = seen.with(Tolerance::OffsetBeforeToken);
             }
         }
@@ -1567,14 +1608,13 @@ fn parse_section(
             *cause = RebuildCause::BadSection;
             // `OffsetBeforeToken` has no engine table for stream sections yet (P14, #1027):
             // refused, as every stream section was before #575 (R1.3 of PR #1026).
-            if starts_before_token(data, offset) {
+            if starts_before_token(data, offset)? {
                 return Err(SyntaxError::Unsupported(
                     "cross-reference stream offset before its object",
                 ));
             }
             let end = xref_stream::read_body_and_entries(
                 &mut p,
-                data,
                 offset,
                 &dict,
                 limits,
@@ -1592,7 +1632,7 @@ fn parse_section(
     loop {
         let at = p.lexer.pos();
         let start = match p.lexer.next_token()? {
-            Some(Token::Keyword(b"trailer")) => break,
+            Some(Token::Keyword(k)) if k.is(b"trailer") => break,
             Some(Token::Integer(s)) => {
                 u32::try_from(s).map_err(|_| malformed("invalid subsection start", at))?
             }
@@ -1621,19 +1661,19 @@ fn parse_section(
             );
             let parsed = match entry {
                 (Some(Token::Integer(o)), Some(Token::Integer(g)), Some(Token::Keyword(k))) => {
-                    match (u32::try_from(o), u16::try_from(g), k) {
+                    match (u32::try_from(o), u16::try_from(g), k.bytes()) {
                         // An offset at or past the end of the file stays in use: a resolve of it
                         // finds no object, which starts the rebuild during the open and is
                         // `Malformed` after it (ADR 0021 points 2, 5 and 7; #999).
-                        (Ok(offset), Ok(generation), b"n") => {
+                        (Ok(offset), Ok(generation), Some(b"n")) => {
                             Some(Entry::in_use(num, offset, generation))
                         }
                         // An offset past `u32` is past the end of any accepted file: kept as
                         // `u32::MAX`, which is past it too.
-                        (Err(_), Ok(generation), b"n") if o > 0 => {
+                        (Err(_), Ok(generation), Some(b"n")) if o > 0 => {
                             Some(Entry::in_use(num, u32::MAX, generation))
                         }
-                        (_, Ok(_), b"f") => Some(Entry::free(num)),
+                        (_, Ok(_), Some(b"f")) => Some(Entry::free(num)),
                         _ => None,
                     }
                 }
@@ -1643,7 +1683,7 @@ fn parse_section(
                 return Err(malformed("invalid xref entry", at));
             };
             let end = p.lexer.pos();
-            if !entry_is_record(data, end, previous) {
+            if !entry_is_record(data, end, previous)? {
                 *seen = seen.with(Tolerance::XrefEntryLayout);
             }
             previous = Some(end);
@@ -1678,11 +1718,29 @@ fn parse_section(
 /// It reads the 18 bytes before `end` (the entry's tokens, when it is a record), the 2 after it
 /// and, for a first entry, the byte before those 18: constant work per entry, not charged to
 /// the lexing budget.
-fn entry_is_record(data: &[u8], end: usize, previous: Option<usize>) -> bool {
+fn entry_is_record(
+    data: Input<'_>,
+    end: usize,
+    previous: Option<usize>,
+) -> Result<bool, SyntaxError> {
     let Some(start) = end.checked_sub(18) else {
-        return false;
+        return Ok(false);
     };
-    let fields = data.get(start..end).is_some_and(|r| {
+    // One read of every byte looked at: from the byte before the record (a first entry) to
+    // the 2 after the keyword, cut at the end of the file.
+    let low = if previous.is_none() {
+        start.saturating_sub(1)
+    } else {
+        start
+    };
+    let high = end.saturating_add(2).min(data.len());
+    let Some(read) = data.read(low..high)? else {
+        return Ok(false);
+    };
+    let get = |range: std::ops::Range<usize>| {
+        read.get(range.start.checked_sub(low)?..range.end.checked_sub(low)?)
+    };
+    let fields = get(start..end).is_some_and(|r| {
         r.iter().enumerate().all(|(i, b)| match i {
             10 | 16 => *b == b' ',
             17 => true,
@@ -1690,16 +1748,17 @@ fn entry_is_record(data: &[u8], end: usize, previous: Option<usize>) -> bool {
         })
     });
     let eol = matches!(
-        data.get(end..end.saturating_add(2)),
+        get(end..end.saturating_add(2)),
         Some(b" \r" | b" \n" | b"\r\n")
     );
     let placed = match previous {
         Some(p) => p.checked_add(2) == Some(start),
         None => start
             .checked_sub(1)
-            .is_some_and(|i| matches!(data.get(i), Some(b'\r' | b'\n'))),
+            .and_then(|i| get(i..start))
+            .is_some_and(|b| matches!(b, b"\r" | b"\n")),
     };
-    fields && eol && placed
+    Ok(fields && eol && placed)
 }
 
 #[cfg(test)]
@@ -1713,7 +1772,7 @@ mod tests {
         // Each answer with the rebuild cause it leaves set (specs/core/rebuild.md item 1).
         let find = |data: &[u8]| {
             let mut cause = RebuildCause::UsedEntry;
-            (find_startxref(data, &l, &b, &mut cause), cause)
+            (find_startxref(data.into(), &l, &b, &mut cause), cause)
         };
         let past = find(b"startxref\n999\n%%EOF");
         assert!(past.0.is_err());
@@ -1769,7 +1828,7 @@ mod tests {
             let data = format!("xref\n{table}trailer\n<< >>\n");
             let budget = LexBudget::new(data.len(), &l);
             let src = Source {
-                data: data.as_bytes(),
+                data: data.as_bytes().into(),
                 limits: &l,
                 budget: &budget,
             };
@@ -1993,7 +2052,7 @@ mod tests {
     #[test]
     fn xref_document_is_send() {
         fn send<T: Send>() {}
-        send::<XrefDocument<'static>>();
+        send::<XrefDocument>();
     }
 
     /// A classic file whose objects are numbered from 1 in order; the trailer's /Root is 1 0 R.

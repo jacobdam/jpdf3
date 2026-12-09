@@ -45,7 +45,7 @@ fn read(data: &[u8], num: u32) -> Result<(Stream, Vec<u8>), SyntaxError> {
     let Some(stream) = value.as_stream() else {
         panic!("not a stream: {value:?}");
     };
-    Ok((stream.clone(), doc.stream_data(stream).to_vec()))
+    Ok((stream.clone(), doc.stream_data(stream)?.to_vec()))
 }
 
 fn len() -> usize {
@@ -205,7 +205,7 @@ fn an_indirect_length_is_used_when_it_is_an_integer() {
     let value = doc.resolve(obj(1)).expect("resolves");
     let stream = value.as_stream().expect("stream");
     // The search would have stopped at the `endstream` inside the data.
-    assert_eq!(doc.stream_data(stream), data);
+    assert_eq!((&*doc.stream_data(stream).expect("data")), data);
     let before = doc.read_state();
     let length = doc.resolve(obj(2)).expect("resolves");
     assert_eq!(*length, Object::Integer(i64::try_from(data.len()).unwrap()));
@@ -218,7 +218,12 @@ fn an_indirect_length_is_used_when_it_is_an_integer() {
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
     doc.resolve(obj(2)).expect("resolves");
     let value = doc.resolve(obj(1)).expect("resolves");
-    assert_eq!(doc.stream_data(value.as_stream().expect("stream")), data);
+    assert_eq!(
+        (&*doc
+            .stream_data(value.as_stream().expect("stream"))
+            .expect("data")),
+        data
+    );
 
     let unusable: [&[u8]; 6] = [
         b"<< /N 23 >>",
@@ -253,14 +258,24 @@ fn lengths_that_name_streams_do_not_recurse() {
         let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
         for num in order {
             let value = doc.resolve(obj(num)).expect("resolves");
-            assert_eq!(doc.stream_data(value.as_stream().expect("stream")), DATA);
+            assert_eq!(
+                (&*doc
+                    .stream_data(value.as_stream().expect("stream"))
+                    .expect("data")),
+                DATA
+            );
         }
     }
     // A length that names a stream is unusable even when that stream is already cached.
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
     doc.resolve(obj(2)).expect("resolves");
     let value = doc.resolve(obj(1)).expect("resolves");
-    assert_eq!(doc.stream_data(value.as_stream().expect("stream")), DATA);
+    assert_eq!(
+        (&*doc
+            .stream_data(value.as_stream().expect("stream"))
+            .expect("data")),
+        DATA
+    );
 }
 
 /// No `endstream` after an unusable length is `Malformed` at the data's start; so is a length
@@ -367,7 +382,10 @@ fn an_object_inside_stream_data_overlaps_the_stream() {
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
     let value = doc.resolve(obj(1)).expect("resolves");
     assert_eq!(
-        doc.stream_data(value.as_stream().expect("stream")).len(),
+        (&*doc
+            .stream_data(value.as_stream().expect("stream"))
+            .expect("data"))
+            .len(),
         25
     );
     assert_eq!(doc.resolve(obj(2)).map(|_| ()), overlap(two));
@@ -399,7 +417,9 @@ fn stream_reads_are_inside_the_lexing_budget() {
         let doc = XrefDocument::parse(f, &Limits::default()).expect("parses");
         let value = doc.resolve(obj(1)).expect("resolves");
         assert_eq!(
-            doc.stream_data(value.as_stream().expect("stream")),
+            (&*doc
+                .stream_data(value.as_stream().expect("stream"))
+                .expect("data")),
             big,
             "{name}"
         );
@@ -438,17 +458,21 @@ fn stream_data_out_of_range_is_empty() {
         dict: crate::Dict::default(),
         data,
     };
-    assert_eq!(doc.stream_data(&foreign(0..3)), b"%PD");
+    assert_eq!((&*doc.stream_data(&foreign(0..3)).expect("data")), b"%PD");
     assert!(
-        doc.stream_data(&foreign(f.len()..f.len().saturating_add(1)))
+        (&*doc
+            .stream_data(&foreign(f.len()..f.len().saturating_add(1)))
+            .expect("data"))
             .is_empty()
     );
     assert!(
-        doc.stream_data(&foreign(usize::MAX.saturating_sub(1)..usize::MAX))
+        (&*doc
+            .stream_data(&foreign(usize::MAX.saturating_sub(1)..usize::MAX))
+            .expect("data"))
             .is_empty()
     );
     let (high, low) = (5, 2);
-    assert!(doc.stream_data(&foreign(high..low)).is_empty());
+    assert!((&*doc.stream_data(&foreign(high..low)).expect("data")).is_empty());
 }
 
 /// Bytes one resolve of object 1 charges to the lexing budget.

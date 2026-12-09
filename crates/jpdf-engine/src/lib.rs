@@ -9,7 +9,7 @@
 use std::fmt;
 
 use jpdf_cos::CosError;
-use jpdf_syntax::{SyntaxError, XrefDocument};
+use jpdf_syntax::{FileBytes, SyntaxError, XrefDocument};
 
 pub use jpdf_syntax::{Limits, RebuildCause, Recovery, Tolerance, Tolerances};
 
@@ -88,13 +88,30 @@ impl Document {
     /// `limits` can only tighten the defaults: every field is clamped to
     /// [`Limits::default`] first, because the value may come from Swift or JS
     /// (CONSTITUTION 5). A depth of 10^7, for example, would overflow the parser's stack.
+    ///
+    /// The bytes are copied into the document's store (ADR 0045 point 11);
+    /// [`Document::open_vec`] takes them without a copy.
     pub fn open(bytes: &[u8], limits: &Limits) -> Result<Self, EngineError> {
         let limits = limits.clamped_to(&Limits::default());
-        let limits = &limits;
         if bytes.len() > limits.max_file_size {
             return Err(EngineError::LimitExceeded("file size"));
         }
-        let xref = XrefDocument::parse(bytes, limits)?;
+        Self::open_bytes(FileBytes::whole(bytes, &limits)?, &limits)
+    }
+
+    /// [`Document::open`] of a file read whole into `bytes`, which the document's store takes
+    /// without copying ([`FileBytes::from_vec`]).
+    pub fn open_vec(bytes: Vec<u8>, limits: &Limits) -> Result<Self, EngineError> {
+        let limits = limits.clamped_to(&Limits::default());
+        if bytes.len() > limits.max_file_size {
+            return Err(EngineError::LimitExceeded("file size"));
+        }
+        Self::open_bytes(FileBytes::from_vec(bytes, &limits)?, &limits)
+    }
+
+    /// The open of a file whose store holds every chunk, under limits already clamped.
+    fn open_bytes(bytes: FileBytes, limits: &Limits) -> Result<Self, EngineError> {
+        let xref = XrefDocument::parse_bytes(bytes, limits)?;
         let walk = jpdf_cos::flat_page_tree(&xref, limits);
         // ADR 0021 point 2's second trigger (specs/core/rebuild.md item 1): an entry the walk
         // used didn't hold its object. Once the walk has ended `Ok` or `Malformed` (a limit or

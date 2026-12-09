@@ -295,7 +295,7 @@ fn open_agrees_with_parse(
 /// reading exactly when an older trailer has an `/Encrypt` value it left unread:
 /// `EncryptAbsentOverOlder` for no key there, `EncryptNullOverOlder` for a lone null.
 fn opened_reads_the_newest_revision(
-    doc: &XrefDocument<'_>,
+    doc: &XrefDocument,
     (old, mid, new): (&str, &str, &str),
     at: &str,
 ) {

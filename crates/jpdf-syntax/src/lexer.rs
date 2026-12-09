@@ -2,6 +2,8 @@
 
 use crate::Limits;
 use crate::error::SyntaxError;
+use crate::file_bytes::FileSlice;
+use crate::input::Input;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
 use crate::recovery::Tolerance;
@@ -41,7 +43,7 @@ fn hex_value(b: u8) -> Option<u8> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Token<'a> {
+pub(crate) enum Token {
     Integer(i64),
     Real(f64),
     Name(Vec<u8>),
@@ -51,7 +53,43 @@ pub(crate) enum Token<'a> {
     DictStart,
     DictEnd,
     /// Any other run of regular characters (`obj`, `R`, `true`, `xref`, …).
-    Keyword(&'a [u8]),
+    Keyword(Word),
+}
+
+/// The longest keyword a [`Word`] keeps the bytes of. Every keyword a reader compares
+/// (`startxref`, `endstream`, …) is shorter.
+const WORD_BYTES: usize = 16;
+
+/// A keyword token: its length and, for a keyword of at most [`WORD_BYTES`] bytes, its bytes.
+/// It owns nothing and borrows nothing, so a token never ties the lexer to a chunk of the file
+/// (ADR 0045 task 4), and a long keyword costs no copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Word {
+    len: usize,
+    head: [u8; WORD_BYTES],
+}
+
+impl Word {
+    fn new(word: &[u8]) -> Self {
+        let mut head = [0; WORD_BYTES];
+        if let Some(to) = head.get_mut(..word.len()) {
+            to.copy_from_slice(word);
+        }
+        Self {
+            len: word.len(),
+            head,
+        }
+    }
+
+    /// Whether the keyword is exactly `kw`.
+    pub(crate) fn is(&self, kw: &[u8]) -> bool {
+        self.bytes() == Some(kw)
+    }
+
+    /// The keyword's bytes, or `None` for one longer than [`WORD_BYTES`].
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+        self.head.get(..self.len)
+    }
 }
 
 /// Where a scan's keyword search resumes after a value failed to parse (ADR 0040): a byte
@@ -193,7 +231,11 @@ impl From<ParseError> for SyntaxError {
 pub(crate) use crate::doc_state::LexBudget;
 
 pub(crate) struct Lexer<'a, 'b> {
-    data: &'a [u8],
+    input: Input<'a>,
+    /// The bytes of `input` from `run_start` that one borrow gave (a held chunk, or the whole
+    /// slice): reads within them need no lookup in the chunk store.
+    run: &'a [u8],
+    run_start: usize,
     pos: usize,
     budget: &'b LexBudget,
     /// Decoded string and name bytes still allowed in the current parse (memory bound).
@@ -207,13 +249,15 @@ pub(crate) struct Lexer<'a, 'b> {
 
 impl<'a, 'b> Lexer<'a, 'b> {
     pub(crate) fn new(
-        data: &'a [u8],
+        input: Input<'a>,
         pos: usize,
         budget: &'b LexBudget,
         string_room: usize,
     ) -> Self {
         Self {
-            data,
+            input,
+            run: &[],
+            run_start: 0,
             pos,
             budget,
             string_room,
@@ -263,12 +307,47 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.pos
     }
 
-    fn peek(&self) -> Option<u8> {
-        self.data.get(self.pos).copied()
+    /// The input this lexer reads.
+    pub(crate) fn input(&self) -> Input<'a> {
+        self.input
+    }
+
+    fn peek(&mut self) -> Result<Option<u8>, SyntaxError> {
+        self.byte_at(self.pos)
+    }
+
+    /// The byte at `at`: from the run held, or else from the input, whose run around `at`
+    /// replaces it. `Ok(None)` past the end; `NeedData` when its chunk isn't held.
+    fn byte_at(&mut self, at: usize) -> Result<Option<u8>, SyntaxError> {
+        if let Some(b) = at.checked_sub(self.run_start).and_then(|i| self.run.get(i)) {
+            return Ok(Some(*b));
+        }
+        let Some((start, run)) = self.input.held(at)? else {
+            return Ok(None);
+        };
+        self.run_start = start;
+        self.run = run;
+        Ok(at.checked_sub(start).and_then(|i| run.get(i)).copied())
+    }
+
+    /// The bytes from `start` to the position: borrowed from the run held when it covers them,
+    /// else read from the input (a charged copy across chunks).
+    fn taken(&self, start: usize) -> Result<FileSlice<'a>, SyntaxError> {
+        let within = start
+            .checked_sub(self.run_start)
+            .zip(self.pos.checked_sub(self.run_start))
+            .and_then(|(from, to)| self.run.get(from..to));
+        if let Some(run) = within {
+            return Ok(FileSlice::Borrowed(run));
+        }
+        Ok(self
+            .input
+            .read(start..self.pos)?
+            .unwrap_or(FileSlice::Borrowed(&[])))
     }
 
     /// Advances one byte. Callers only call this after `peek` returned `Some`, so `pos` stays
-    /// `<= data.len()`, which can never overflow.
+    /// `<= input.len()`, which can never overflow.
     fn bump(&mut self) {
         self.pos = self.pos.saturating_add(1);
         self.budget.charge_one();
@@ -294,12 +373,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     fn skip_run(&mut self) -> Result<(), SyntaxError> {
-        while let Some(b) = self.peek() {
+        while let Some(b) = self.peek()? {
             self.check()?;
             if is_whitespace(b) {
                 self.bump();
             } else if b == b'%' {
-                while let Some(c) = self.peek() {
+                while let Some(c) = self.peek()? {
                     if c == b'\r' || c == b'\n' {
                         break;
                     }
@@ -314,22 +393,22 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// Steps over a run of regular characters and returns it.
-    fn regular_run(&mut self) -> Result<&'a [u8], SyntaxError> {
+    fn regular_run(&mut self) -> Result<FileSlice<'a>, SyntaxError> {
         let start = self.pos;
-        while self.peek().is_some_and(is_regular) {
+        while self.peek()?.is_some_and(is_regular) {
             self.bump();
             self.check()?;
         }
-        Ok(self.data.get(start..self.pos).unwrap_or_default())
+        self.taken(start)
     }
 
     /// Steps over a run of regular characters if it is at most `max` bytes long. A longer run
     /// steps over `max` bytes and returns `None` if byte `max + 1` is also regular (the caller
     /// rewinds).
-    fn short_regular_run(&mut self, max: usize) -> Result<Option<&'a [u8]>, SyntaxError> {
+    fn short_regular_run(&mut self, max: usize) -> Result<Option<FileSlice<'a>>, SyntaxError> {
         let start = self.pos;
         let mut len: usize = 0;
-        while self.peek().is_some_and(is_regular) {
+        while self.peek()?.is_some_and(is_regular) {
             if len == max {
                 return Ok(None);
             }
@@ -337,13 +416,13 @@ impl<'a, 'b> Lexer<'a, 'b> {
             self.bump();
             self.check()?;
         }
-        Ok(self.data.get(start..self.pos))
+        self.taken(start).map(Some)
     }
 
     /// Moves to `pos` without charging the bytes in between: stream data is skipped, not lexed
     /// (specs/core/streams.md). Callers pass a position inside the data or its end.
     pub(crate) fn seek(&mut self, pos: usize) {
-        self.pos = pos.min(self.data.len());
+        self.pos = pos.min(self.input.len());
     }
 
     /// If the next token (after white space and comments) is exactly the keyword `kw`, steps
@@ -353,7 +432,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
     pub(crate) fn eat_keyword(&mut self, kw: &[u8]) -> Result<bool, SyntaxError> {
         let save = self.pos;
         self.skip_whitespace_and_comments()?;
-        if self.short_regular_run(kw.len())? == Some(kw) {
+        if self.short_regular_run(kw.len())?.as_deref() == Some(kw) {
             self.check()?;
             return Ok(true);
         }
@@ -370,19 +449,19 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// over the spaces only, for anything else (the engines split there: the caller refuses it).
     pub(crate) fn skip_stream_eol(&mut self) -> Result<bool, SyntaxError> {
         let mut spaces = false;
-        while self.peek() == Some(b' ') {
+        while self.peek()? == Some(b' ') {
             self.bump();
             self.check()?;
             spaces = true;
         }
         let next_outside_w = !matches!(
-            self.data.get(self.pos.saturating_add(1)),
+            self.byte_at(self.pos.saturating_add(1))?,
             Some(b'\t' | b'\n' | 0x0B | 0x0C | b'\r' | b' ')
         );
-        let found = match self.peek() {
+        let found = match self.peek()? {
             Some(b'\r') => {
                 self.bump();
-                if self.peek() == Some(b'\n') {
+                if self.peek()? == Some(b'\n') {
                     self.bump();
                 }
                 true
@@ -415,7 +494,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
 
     /// Steps over white space (Table 1), not comments: between stream data and `endstream`.
     pub(crate) fn skip_whitespace(&mut self) -> Result<(), SyntaxError> {
-        while self.peek().is_some_and(is_whitespace) {
+        while self.peek()?.is_some_and(is_whitespace) {
             self.bump();
             self.check()?;
         }
@@ -426,7 +505,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// check at a direct `/Length`'s end (`stream::read_body_within`).
     pub(crate) fn skip_whitespace_at_most(&mut self, max: usize) -> Result<(), SyntaxError> {
         let mut n: usize = 0;
-        while n < max && self.peek().is_some_and(is_whitespace) {
+        while n < max && self.peek()?.is_some_and(is_whitespace) {
             self.bump();
             n = n.saturating_add(1);
             self.check()?;
@@ -451,11 +530,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// starts with `endstream`), steps over them and returns true; otherwise charges nothing and
     /// returns false. Only the bytes of `lit` are looked at.
     pub(crate) fn eat_literal(&mut self, lit: &[u8]) -> Result<bool, SyntaxError> {
-        if !self
-            .data
-            .get(self.pos..)
-            .is_some_and(|rest| rest.starts_with(lit))
-        {
+        let there = match self.pos.checked_add(lit.len()) {
+            Some(end) => self.input.read(self.pos..end)?,
+            None => None,
+        };
+        if there.as_deref() != Some(lit) {
             return Ok(false);
         }
         self.budget.charge(lit.len());
@@ -474,26 +553,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
         if needle.is_empty() {
             return Ok(Some(self.pos));
         }
-        let rest = self.data.get(self.pos..).unwrap_or_default();
-        let room = self.budget.remaining();
-        let window = rest.get(..room).unwrap_or(rest);
-        if let Some(at) = window.windows(needle.len()).position(|w| w == needle) {
-            let scanned = at.saturating_add(needle.len());
-            let start = self.pos.saturating_add(at);
-            self.budget.charge(scanned);
-            self.pos = self.pos.saturating_add(scanned);
-            self.check()?;
-            return Ok(Some(start));
-        }
-        if window.len() < rest.len() {
-            // The budget ran out before the end of input: one byte past it is spent, so the
-            // check fails.
-            self.budget.charge(window.len().saturating_add(1));
-        } else {
-            self.budget.charge(window.len());
-        }
-        self.check()?;
-        Ok(None)
+        Ok(self.find_first_of(&[needle])?.map(|(at, _)| at))
     }
 
     /// Searches forward, as [`Lexer::find`] does, for the first place where one of `needles`
@@ -506,32 +566,64 @@ impl<'a, 'b> Lexer<'a, 'b> {
         &mut self,
         needles: &[&[u8]],
     ) -> Result<Option<(usize, usize)>, SyntaxError> {
-        let rest = self.data.get(self.pos..).unwrap_or_default();
-        let room = self.budget.remaining();
-        let window = rest.get(..room).unwrap_or(rest);
-        let found = (0..window.len()).find_map(|at| {
-            let tail = window.get(at..).unwrap_or_default();
-            needles
-                .iter()
-                .position(|n| !n.is_empty() && tail.starts_with(n))
-                .map(|which| (at, which))
-        });
-        if let Some((at, which)) = found {
+        let rest = self.input.len().saturating_sub(self.pos);
+        let window = rest.min(self.budget.remaining());
+        // `pos ≤ input.len()`, so the window's end is at most the input's length.
+        let end = self.pos.saturating_add(window);
+        let mut found = None;
+        let mut at = self.pos;
+        while found.is_none() && at < end {
+            found = self.needle_at(at, end, needles)?.map(|which| (at, which));
+            at = at.saturating_add(1);
+        }
+        if let Some((start, which)) = found {
             let len = needles.get(which).map_or(0, |n| n.len());
-            let scanned = at.saturating_add(len);
-            let start = self.pos.saturating_add(at);
+            let scanned = start.saturating_sub(self.pos).saturating_add(len);
             self.budget.charge(scanned);
             self.pos = self.pos.saturating_add(scanned);
             self.check()?;
             return Ok(Some((start, which)));
         }
-        if window.len() < rest.len() {
-            // As in `find`: the budget ran out before the end of input.
-            self.budget.charge(window.len().saturating_add(1));
+        if window < rest {
+            // The budget ran out before the end of input: one byte past it is spent, so the
+            // check fails.
+            self.budget.charge(window.saturating_add(1));
         } else {
-            self.budget.charge(window.len());
+            self.budget.charge(window);
         }
         self.check()?;
+        Ok(None)
+    }
+
+    /// The index of the first of `needles` (non-empty) that starts at `at` and ends by `end`.
+    /// Reads the bytes it compares only: the first byte, then a needle's rest only where its
+    /// first byte matches.
+    fn needle_at(
+        &mut self,
+        at: usize,
+        end: usize,
+        needles: &[&[u8]],
+    ) -> Result<Option<usize>, SyntaxError> {
+        let Some(first) = self.byte_at(at)? else {
+            return Ok(None);
+        };
+        for (which, needle) in needles.iter().enumerate() {
+            if needle.first() != Some(&first)
+                || at.checked_add(needle.len()).is_none_or(|e| e > end)
+            {
+                continue;
+            }
+            let mut same = true;
+            for (i, b) in needle.iter().enumerate().skip(1) {
+                if self.byte_at(at.saturating_add(i))? != Some(*b) {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(Some(which));
+            }
+        }
         Ok(None)
     }
 
@@ -559,7 +651,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
         self.skip_whitespace_and_comments()?;
         let at = self.pos;
         let generation = match self.short_regular_run(MAX_GENERATION_TOKEN)? {
-            Some(word) => match classify_regular(word, at) {
+            Some(word) => match classify_regular(&word, at) {
                 Ok(Token::Integer(g)) => Some(g),
                 _ => None,
             },
@@ -567,7 +659,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
         };
         if let Some(g) = generation {
             self.skip_whitespace_and_comments()?;
-            if self.short_regular_run(1)? == Some(b"R") {
+            if self.short_regular_run(1)?.as_deref() == Some(b"R") {
                 // `short_regular_run` checked the budget after the `R`, the last byte charged.
                 return Ok(Some(g));
             }
@@ -580,16 +672,16 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// Returns the next token, or `None` at end of input.
-    pub(crate) fn next_token(&mut self) -> Result<Option<Token<'a>>, ParseError> {
+    pub(crate) fn next_token(&mut self) -> Result<Option<Token>, ParseError> {
         Ok(self.next_located()?.map(|(tok, _)| tok))
     }
 
     /// `next_token`, with the offset of the token's first byte (after white space and comments).
-    fn next_located(&mut self) -> Result<Option<(Token<'a>, usize)>, ParseError> {
+    fn next_located(&mut self) -> Result<Option<(Token, usize)>, ParseError> {
         self.skip_whitespace_and_comments()?;
         self.check()?;
         let start = self.pos;
-        let Some(b) = self.peek() else {
+        let Some(b) = self.peek()? else {
             return Ok(None);
         };
         let tok = match self.token(b, start) {
@@ -610,7 +702,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
     }
 
     /// Lexes the token that starts with `b` at `start` (the caller has skipped whitespace).
-    fn token(&mut self, b: u8, start: usize) -> Result<Token<'a>, ParseError> {
+    fn token(&mut self, b: u8, start: usize) -> Result<Token, ParseError> {
         Ok(match b {
             b'[' => {
                 self.bump();
@@ -622,7 +714,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             }
             b'<' => {
                 self.bump();
-                if self.peek() == Some(b'<') {
+                if self.peek()? == Some(b'<') {
                     self.bump();
                     Token::DictStart
                 } else {
@@ -632,7 +724,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             }
             b'>' => {
                 self.bump();
-                if self.peek() == Some(b'>') {
+                if self.peek()? == Some(b'>') {
                     self.bump();
                     Token::DictEnd
                 } else {
@@ -660,7 +752,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             }
             _ => {
                 let word = self.regular_run()?;
-                classify_regular(word, start)?
+                classify_regular(&word, start)?
             }
         })
     }
@@ -668,15 +760,13 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// ISO 32000-2 §7.3.5: `#xx` escapes in names.
     fn name(&mut self) -> Result<Vec<u8>, SyntaxError> {
         let mut out = Vec::new();
-        while let Some(b) = self.peek().filter(|b| is_regular(*b)) {
+        while let Some(b) = self.peek()?.filter(|b| is_regular(*b)) {
             self.check_string(&out)?;
             self.bump();
             if b == b'#' {
-                let hi = self.peek().and_then(hex_value);
+                let hi = self.peek()?.and_then(hex_value);
                 let lo = self
-                    .data
-                    .get(self.pos.saturating_add(1))
-                    .copied()
+                    .byte_at(self.pos.saturating_add(1))?
                     .and_then(hex_value);
                 if let (Some(hi), Some(lo)) = (hi, lo) {
                     self.bump();
@@ -705,11 +795,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
         let mut high: Option<u8> = None;
         loop {
             let at = self.pos;
-            let Some(b) = self.peek() else {
+            let Some(b) = self.peek()? else {
                 return Err(fail(
                     "unterminated hexadecimal string",
                     start,
-                    Resume::end_of_input(self.data.len()),
+                    Resume::end_of_input(self.input.len()),
                 ));
             };
             self.check_string(&out)?;
@@ -745,11 +835,11 @@ impl<'a, 'b> Lexer<'a, 'b> {
         let mut out = Vec::new();
         let mut depth: usize = 1;
         loop {
-            let Some(b) = self.peek() else {
+            let Some(b) = self.peek()? else {
                 return Err(fail(
                     "unterminated literal string",
                     start,
-                    Resume::end_of_input(self.data.len()),
+                    Resume::end_of_input(self.input.len()),
                 ));
             };
             self.check_string(&out)?;
@@ -769,7 +859,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
                 b'\\' => self.escape(&mut out)?,
                 b'\r' => {
                     // An end-of-line marker inside a string reads as a single LF.
-                    if self.peek() == Some(b'\n') {
+                    if self.peek()? == Some(b'\n') {
                         self.bump();
                     }
                     mem::push(&mut out, b'\n')?;
@@ -782,7 +872,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
 
     /// ISO 32000-2 §7.3.4.2, Table 3: escape sequences in literal strings.
     fn escape(&mut self, out: &mut Vec<u8>) -> Result<(), SyntaxError> {
-        let Some(c) = self.peek() else {
+        let Some(c) = self.peek()? else {
             return Ok(());
         };
         self.bump();
@@ -795,7 +885,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             b'0'..=b'7' => {
                 let mut v = octal_value(c);
                 for _ in 0..2 {
-                    match self.peek() {
+                    match self.peek()? {
                         Some(d @ b'0'..=b'7') => {
                             self.bump();
                             // At most three octal digits: v ≤ 0o777, so this never saturates.
@@ -809,7 +899,7 @@ impl<'a, 'b> Lexer<'a, 'b> {
             }
             b'\r' => {
                 // Backslash + EOL: line continuation.
-                if self.peek() == Some(b'\n') {
+                if self.peek()? == Some(b'\n') {
                     self.bump();
                 }
                 Ok(())
@@ -828,7 +918,7 @@ const MAX_GENERATION_TOKEN: usize = 64;
 
 /// ISO 32000-2 §7.3.3: numbers; anything else is a keyword.
 /// A number out of range is rule 2 of ADR 0040: the search resumes after the whole run.
-fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError> {
+fn classify_regular(word: &[u8], offset: usize) -> Result<Token, ParseError> {
     let after = || Resume::after_token(offset.saturating_add(word.len()));
     let (negative, body) = match word.split_first() {
         Some((b'-', rest)) => (true, rest),
@@ -839,7 +929,7 @@ fn classify_regular(word: &[u8], offset: usize) -> Result<Token<'_>, ParseError>
     let digits = body.iter().filter(|b| b.is_ascii_digit()).count();
     let numeric = digits > 0 && dots <= 1 && digits.saturating_add(dots) == body.len();
     if !numeric {
-        return Ok(Token::Keyword(word));
+        return Ok(Token::Keyword(Word::new(word)));
     }
     if dots == 0 {
         // Accumulate with the token's sign so that `i64::MIN` is representable.
@@ -881,13 +971,13 @@ pub(crate) struct Parser<'a, 'b> {
 
 impl<'a, 'b> Parser<'a, 'b> {
     pub(crate) fn new(
-        data: &'a [u8],
+        input: impl Into<Input<'a>>,
         pos: usize,
         limits: &'b Limits,
         budget: &'b LexBudget,
     ) -> Self {
         Self {
-            lexer: Lexer::new(data, pos, budget, limits.max_string_bytes_per_parse),
+            lexer: Lexer::new(input.into(), pos, budget, limits.max_string_bytes_per_parse),
             limits,
             produced: 0,
         }
@@ -901,7 +991,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// Rule 5 of ADR 0040: the input ended inside a value.
     fn ended(&self, what: &'static str, at: usize) -> ParseError {
-        fail(what, at, Resume::end_of_input(self.lexer.data.len()))
+        fail(what, at, Resume::end_of_input(self.lexer.input.len()))
     }
 
     /// Rule 2 of ADR 0040: the grammar rejected the token just lexed, which isn't a keyword;
@@ -923,7 +1013,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn next_in_container(
         &mut self,
         what: &'static str,
-    ) -> Result<(Token<'a>, usize, usize), ParseError> {
+    ) -> Result<(Token, usize, usize), ParseError> {
         let at = self.lexer.pos();
         let (tok, start) = self
             .lexer
@@ -935,7 +1025,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// The object that starts with `tok`, lexed at `start` (after the white space from `at`).
     fn object_from(
         &mut self,
-        tok: Token<'a>,
+        tok: Token,
         at: usize,
         start: usize,
         depth: usize,
@@ -985,9 +1075,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 Object::Dict(Dict(entries))
             }
-            Token::Keyword(b"true") => Object::Bool(true),
-            Token::Keyword(b"false") => Object::Bool(false),
-            Token::Keyword(b"null") => Object::Null,
+            Token::Keyword(w) if w.is(b"true") => Object::Bool(true),
+            Token::Keyword(w) if w.is(b"false") => Object::Bool(false),
+            Token::Keyword(w) if w.is(b"null") => Object::Null,
             Token::Keyword(_) => {
                 return Err(fail("unexpected keyword", at, Resume::keyword(start)));
             }

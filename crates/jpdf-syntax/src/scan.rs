@@ -5,6 +5,7 @@
 
 use crate::Limits;
 use crate::error::{SyntaxError, malformed};
+use crate::input::Input;
 use crate::lexer::{LexBudget, ParseError, Parser, Resume, Token, is_regular, is_whitespace};
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
@@ -194,7 +195,7 @@ impl Cursor {
 /// `max_objects_per_document`. `None`: no `/Root` was found, so the file can't be repaired.
 /// A limit or unsupported error is final; a `Malformed` object or trailer is stepped over.
 pub(crate) fn scan(
-    data: &[u8],
+    data: Input<'_>,
     limits: &Limits,
     budget: &LexBudget,
 ) -> Result<Option<Rebuilt>, SyntaxError> {
@@ -270,7 +271,7 @@ pub(crate) fn scan(
 /// the last header of a number wins even when its object is broken, as qpdf 12.4.2, mutool
 /// 1.28.6 and pdfinfo 26.11.0 read it (they fail on such a file, and so does a resolve of it).
 fn definition(
-    data: &[u8],
+    data: Input<'_>,
     limits: &Limits,
     budget: &LexBudget,
     at: usize,
@@ -278,7 +279,7 @@ fn definition(
 ) -> Result<Option<(u32, u16, usize, Value)>, SyntaxError> {
     let keyword_end = at.saturating_add(OBJ.len());
     let mut charge = Parser::new(data, at, limits, budget);
-    let (start, looked) = header_start(data, at, cur.floor, charge.lexer.budget_left());
+    let (start, looked) = header_start(data, at, cur.floor, charge.lexer.budget_left())?;
     charge.lexer.charge_read(looked)?;
     let Some(start) = start else {
         return Ok(None);
@@ -292,8 +293,8 @@ fn definition(
         ))
     })();
     let (num, generation) = match header {
-        Ok((Some(Token::Integer(n)), Some(Token::Integer(g)), Some(Token::Keyword(b"obj"))))
-            if p.lexer.pos() == keyword_end =>
+        Ok((Some(Token::Integer(n)), Some(Token::Integer(g)), Some(Token::Keyword(k))))
+            if k.is(b"obj") && p.lexer.pos() == keyword_end =>
         {
             match (u32::try_from(n), u16::try_from(g)) {
                 (Ok(n), Ok(g)) => (n, g),
@@ -303,7 +304,7 @@ fn definition(
         Ok(_) | Err(ParseError::Malformed { .. }) => return Ok(None),
         Err(ParseError::Stop(e)) => return Err(e),
     };
-    match value(&mut p, data, cur) {
+    match value(&mut p, cur) {
         Ok(v) => {
             cur.parsed(p.lexer.pos(), p.lexer.reach());
             Ok(Some((num, generation, start, v)))
@@ -323,53 +324,84 @@ fn definition(
 /// Also returns how many bytes it looked at, which the caller charges. It looks at no more than
 /// `room` + 1 bytes, `room` being what the lexing budget has left: once it has, the caller's
 /// charge fails, so no byte is read past the budget (S2.2).
-fn header_start(data: &[u8], at: usize, floor: usize, room: usize) -> (Option<usize>, usize) {
-    let most = room.saturating_add(1);
-    let looked = std::cell::Cell::new(0_usize);
-    // Reads the byte before `i`, counting it; `None` once `most` bytes were read (the budget
-    // ran out) or before the file's start.
-    let read = |i: usize| -> Option<u8> {
-        if looked.get() >= most {
-            return None;
-        }
-        let b = data.get(i.checked_sub(1)?).copied()?;
-        looked.set(looked.get().saturating_add(1));
-        Some(b)
+fn header_start(
+    data: Input<'_>,
+    at: usize,
+    floor: usize,
+    room: usize,
+) -> Result<(Option<usize>, usize), SyntaxError> {
+    let mut back = LookBack {
+        data,
+        most: room.saturating_add(1),
+        looked: 0,
     };
-    // Steps back over at most `max` bytes for which `class` holds; `None` when there are none,
-    // or when the budget ran out.
-    let run = |i: &mut usize, max: usize, class: fn(u8) -> bool| -> Option<()> {
-        let mut n = 0;
+    let mut i = at;
+    let found = back.run(&mut i, floor, MAX_SPACE, is_whitespace)?
+        && back.run(&mut i, floor, MAX_DIGITS, |b| b.is_ascii_digit())?
+        && back.run(&mut i, floor, MAX_SPACE, is_whitespace)?
+        && back.run(&mut i, floor, MAX_DIGITS, |b| b.is_ascii_digit())?
+        // The byte before the number is read and counted too (S1.1); at the file's start
+        // there is none. A `/` before the number makes it part of a name (S1.4).
+        && (i == 0 || back.read(i)?.is_some_and(|b| !is_regular(b) && b != b'/'));
+    Ok((found.then_some(i), back.looked))
+}
+
+/// [`header_start`]'s reads, counted.
+struct LookBack<'d> {
+    data: Input<'d>,
+    /// The most bytes it reads: what the budget has left, plus one.
+    most: usize,
+    looked: usize,
+}
+
+impl LookBack<'_> {
+    /// The byte before `i`, counted; `None` once `most` bytes were read (the budget ran out) or
+    /// before the file's start.
+    fn read(&mut self, i: usize) -> Result<Option<u8>, SyntaxError> {
+        if self.looked >= self.most {
+            return Ok(None);
+        }
+        let Some(b) = i
+            .checked_sub(1)
+            .map(|at| self.data.byte(at))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        self.looked = self.looked.saturating_add(1);
+        Ok(Some(b))
+    }
+
+    /// Steps back from `i` over at most `max` bytes for which `class` holds, never before
+    /// `floor`: whether there was at least one, and the budget didn't run out.
+    fn run(
+        &mut self,
+        i: &mut usize,
+        floor: usize,
+        max: usize,
+        class: fn(u8) -> bool,
+    ) -> Result<bool, SyntaxError> {
+        let mut n: usize = 0;
         while n < max && *i > floor {
-            if !class(read(*i)?) {
+            let Some(b) = self.read(*i)? else {
+                return Ok(false);
+            };
+            if !class(b) {
                 break;
             }
             *i = i.saturating_sub(1);
             n = n.saturating_add(1);
         }
-        (n > 0).then_some(())
-    };
-    let mut i = at;
-    let found = (|| {
-        run(&mut i, MAX_SPACE, is_whitespace)?;
-        run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
-        run(&mut i, MAX_SPACE, is_whitespace)?;
-        run(&mut i, MAX_DIGITS, |b| b.is_ascii_digit())?;
-        // The byte before the number is read and counted too (S1.1); at the file's start
-        // there is none. A `/` before the number makes it part of a name (S1.4).
-        if i > 0 && read(i).is_none_or(|b| is_regular(b) || b == b'/') {
-            return None;
-        }
-        Some(i)
-    })();
-    (found, looked.get())
+        Ok(n > 0)
+    }
 }
 
 /// The value after a header, and a stream's body by #571's rule (specs/core/rebuild.md item 4):
 /// a direct `/Length` is trusted when `endstream` follows the data it spans after at most
 /// `MAX_GAP` bytes of white space; otherwise the data runs to the first `endstream`. A failed
 /// body reports rule 6 of ADR 0040's point (`stream::read_body_within`, `stream::refused`).
-fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value, ParseError> {
+fn value(p: &mut Parser<'_, '_>, cur: &mut Cursor) -> Result<Value, ParseError> {
     let Object::Dict(dict) = p.parse_object()? else {
         return Ok(Value::Other);
     };
@@ -396,7 +428,7 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
             _ => stream::Length::Unusable,
         })
     };
-    match stream::read_body_within(&mut p.lexer, data, length, Some(MAX_GAP)) {
+    match stream::read_body_within(&mut p.lexer, length, Some(MAX_GAP)) {
         Ok(_) => Ok(Value::Other),
         Err(e @ ParseError::Malformed { what, .. }) => {
             if what == stream::NO_ENDSTREAM {
@@ -412,14 +444,17 @@ fn value(p: &mut Parser<'_, '_>, data: &[u8], cur: &mut Cursor) -> Result<Value,
 /// if any, when it parsed as a dictionary. Its `/Encrypt` keys are recorded in the cursor
 /// (ADR 0021 point 3: until #568's design says which `/Encrypt` a rebuilt document uses).
 fn trailer(
-    data: &[u8],
+    data: Input<'_>,
     limits: &Limits,
     budget: &LexBudget,
     at: usize,
     keyword_end: usize,
     cur: &mut Cursor,
 ) -> Result<Option<Option<ObjRef>>, SyntaxError> {
-    let before = at.checked_sub(1).and_then(|b| data.get(b)).copied();
+    let before = match at.checked_sub(1) {
+        Some(b) => data.byte(b)?,
+        None => None,
+    };
     // The byte before the keyword is read, so it is charged (S1.1).
     Parser::new(data, at, limits, budget)
         .lexer
@@ -430,7 +465,7 @@ fn trailer(
     }
     let mut p = Parser::new(data, at, limits, budget);
     match p.lexer.next_token() {
-        Ok(Some(Token::Keyword(b"trailer"))) => {}
+        Ok(Some(Token::Keyword(k))) if k.is(b"trailer") => {}
         Ok(_) | Err(ParseError::Malformed { .. }) => return Ok(None),
         Err(ParseError::Stop(e)) => return Err(e),
     }
@@ -558,7 +593,7 @@ mod tests {
             };
             let budget = LexBudget::new(data.len(), &limits);
             (
-                scan(&data, &limits, &budget).map(|r| r.is_some()),
+                scan((&data).into(), &limits, &budget).map(|r| r.is_some()),
                 budget.used(),
             )
         };
@@ -589,16 +624,23 @@ mod tests {
         data.extend(b"obj");
         let at = data.len() - 3;
         for room in [0, 1, 10] {
-            assert_eq!(header_start(&data, at, 0, room), (None, room + 1), "{room}");
+            assert_eq!(
+                header_start((&data).into(), at, 0, room),
+                Ok((None, room + 1)),
+                "{room}"
+            );
         }
         // 100 000 spaces, the generation, a space and the number, 100 003 bytes, and the byte
         // each of the first three runs stops at is read again by the next: 100 006 reads, and
         // the file's start ends the number.
         let whole = (Some(0), 100_006);
-        assert_eq!(header_start(&data, at, 0, usize::MAX), whole);
-        assert_eq!(header_start(&data, at, 0, 100_006), whole);
-        assert_eq!(header_start(&data, at, 0, 100_005), whole);
-        assert_eq!(header_start(&data, at, 0, 100_004), (None, 100_005));
+        assert_eq!(header_start((&data).into(), at, 0, usize::MAX), Ok(whole));
+        assert_eq!(header_start((&data).into(), at, 0, 100_006), Ok(whole));
+        assert_eq!(header_start((&data).into(), at, 0, 100_005), Ok(whole));
+        assert_eq!(
+            header_start((&data).into(), at, 0, 100_004),
+            Ok((None, 100_005))
+        );
     }
 
     /// `MAX_DIGITS` (specs/core/rebuild.md item 2): a number or generation of 10 digits is
@@ -607,12 +649,12 @@ mod tests {
     fn the_look_back_reads_ten_digits() {
         let start = |header: &str| {
             let data = format!(" {header} obj");
-            header_start(data.as_bytes(), data.len() - 3, 0, usize::MAX).0
+            header_start(data.as_bytes().into(), data.len() - 3, 0, usize::MAX).map(|h| h.0)
         };
-        assert_eq!(start("4294967295 0"), Some(1));
-        assert_eq!(start("14294967295 0"), None);
-        assert_eq!(start("1 0000065535"), Some(1));
-        assert_eq!(start("1 00000065535"), None);
+        assert_eq!(start("4294967295 0"), Ok(Some(1)));
+        assert_eq!(start("14294967295 0"), Ok(None));
+        assert_eq!(start("1 0000065535"), Ok(Some(1)));
+        assert_eq!(start("1 00000065535"), Ok(None));
     }
 
     /// `MAX_GAP` (specs/core/rebuild.md item 4): a direct `/Length` followed by 4 bytes of
@@ -630,7 +672,7 @@ mod tests {
             );
             let limits = Limits::default();
             let budget = LexBudget::new(data.len(), &limits);
-            scan(data.as_bytes(), &limits, &budget)
+            scan(data.as_bytes().into(), &limits, &budget)
                 .map(|r| r.and_then(|r| r.trailer.get(b"Root").and_then(Object::as_ref)))
         };
         let num = |n| {

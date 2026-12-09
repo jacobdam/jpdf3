@@ -17,6 +17,7 @@ mod encrypted;
 mod encrypted_tests;
 mod error;
 mod file_bytes;
+mod input;
 mod lexer;
 mod mem;
 #[cfg(test)]
