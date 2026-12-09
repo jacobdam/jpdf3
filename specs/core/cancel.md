@@ -9,8 +9,8 @@ Status: implemented (#1108, ADR 0046 task 4)
 
 Decided in ADR 0046 point 7 and Requirements on future callers points 2 and 3; P31 ("no code
 reads a clock to decide a result, and each new input loop's checkpoint checks the cancel
-signal"). ADR 0046 task 4 also names the decode counter as tally events; that part is ADR 0049
-task 1's (#1024), item 7.
+signal"). ADR 0046 task 4 also names the decode counter as tally events; that part is its part 2,
+#1242, after ADR 0049 task 1 (#1024): item 7.
 
 ## Behavior
 1. **The signal.** `jpdf_syntax::CancelSignal` is what a host sets: a `Send + Sync` trait with
@@ -52,13 +52,13 @@ task 1's (#1024), item 7.
    nothing charged for that stage and the charges of the stages before it kept. A chain of
    `n` stages and predictor steps makes `n` checks; an empty chain, and the image filters that
    stop the pipeline, make none.
-7. **The decode counter in the tally is ADR 0049 task 1's.** `DecodeBudget` is still in
-   `jpdf-filters`, and no product code makes one: the first decode on an engine path is ADR
-   0049 task 1 (#1024), which moves the counter into `DocState` (ADR 0049 point 2). That
-   task lands after this one, so by ADR 0049 point 2's order rule it puts the counter in the
-   tally (zero at `begin`, so per job, and restored with it) and passes the reader's signal to
-   it, keeping item 6's checkpoint. ADR 0046 Verification's one-job decode test (a command over
-   two Flate pages) waits for that decode too.
+7. **The decode counter in the tally comes later.** `DecodeBudget` is still in `jpdf-filters`,
+   and no product code makes one: the first decode on an engine path is ADR 0049 task 1
+   (#1024), which moves the counter into jpdf-syntax's document state (ADR 0049 point 2).
+   After it, #1242 (part 2 of #1108) puts the counter in the tally (zero at `begin`, so per
+   job, and restored with it) and gives it the reader's signal, keeping item 6's checkpoint.
+   ADR 0046 Verification's one-job decode test (a command over two Flate pages) waits for an
+   engine path that decodes too.
 8. **`jpdf-engine`.** `EngineError::Cancelled` maps `SyntaxError::Cancelled` (and
    `CosError::Syntax(Cancelled)`). `Document::open_vec_with_cancel(bytes, limits, cancel)` is
    the open as one job that checks `cancel`: the chain read, both page tree walks and the
