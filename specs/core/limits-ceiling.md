@@ -17,7 +17,9 @@ and operations budget) and #107 (object resolve cache).
    exhaustively, so a new field doesn't compile until it is listed there; the tests'
    `all_fields` literal must list it too, and `clamping_works_per_field_one_past_the_ceiling`
    fails if it isn't clamped.
-2. **`Document::open(bytes, &Limits)` clamps first.** Its first statement replaces the
+2. **Every `Document` open clamps first** (`open` of a `FileBytes` store, `open_slice` of a
+   slice, `open_vec` of a buffer; specs/core/reader-input.md items 5 and 9). Each one's first
+   statement replaces the
    caller's limits with `limits.clamped_to(&Limits::default())`, and only the clamped value
    reaches the size check, the xref parser and the page tree. Front ends (CLI, Swift and JS
    bindings) can tighten limits but never loosen them. Before this, `max_nesting_depth =
@@ -89,8 +91,9 @@ give `LimitExceeded("nesting depth")` even with `max_nesting_depth = 10_000_000`
   (specs/core/memory-budget.md).
 
 ## Security
-- Trust boundary: the clamp sits in `Document::open`, today the only engine entry point, so a
-  hostile or buggy binding value cannot raise any limit through it (CONSTITUTION 4, 5).
+- Trust boundary: the clamp sits in each of `Document::open`, `open_slice` and `open_vec`,
+  today the only engine entry points (`crates/jpdf-engine/tests/open.rs`'s `each_open` runs the
+  clamp tests through all three), so a hostile or buggy binding value cannot raise any limit through it (CONSTITUTION 4, 5).
   `Document` keeps the clamped limits (`Document::limits()`), so later operations use them
   instead of taking a fresh `&Limits`. That bindings call only `jpdf-engine` is a convention
   (ADR 0008); `bindings/` doesn't exist yet, and a dependency check belongs with it.

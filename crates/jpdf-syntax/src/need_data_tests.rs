@@ -5,8 +5,8 @@
 //! after the supply gives the result and the counts of the run with every chunk held.
 
 use crate::doc_state::{LexBudget, Operation};
-use crate::input::Input;
 use crate::doc_state_tests::{Seen, obj, seen};
+use crate::input::Input;
 use crate::object::Object;
 use crate::objstm;
 use crate::recovery::Tolerance;

@@ -11,7 +11,9 @@ use std::fmt;
 use jpdf_cos::CosError;
 use jpdf_syntax::{SyntaxError, XrefDocument};
 
-pub use jpdf_syntax::{CHUNK, FileBytes, Limits, RebuildCause, Recovery, Tolerance, Tolerances};
+pub use jpdf_syntax::{
+    CHUNK, FileBytes, Limits, RebuildCause, Recovery, SupplyError, Tolerance, Tolerances,
+};
 
 /// Typed engine errors. Every failure on hostile input ends up here; nothing panics.
 #[derive(Debug, Clone, PartialEq, Eq)]

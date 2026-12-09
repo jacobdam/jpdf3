@@ -56,7 +56,7 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
      holds the data, a charged copy across chunks, empty for a range past the length (as
      before), `NeedData` for a missing chunk (ADR 0045 Enforcement 1).
 5. **`jpdf_engine::Document::open_vec(Vec<u8>)`** opens a file read whole without a copy;
-   `open(&[u8])` copies, as `XrefDocument::parse` does. `jpdf-cli info` reads the file as before
+   `open_slice(&[u8])` (named `open` until part 2, item 9) copies, as `XrefDocument::parse` does. `jpdf-cli info` reads the file as before
    (`read_limited`) and hands the buffer to `open_vec`, so its memory is the file once, as
    before.
 
@@ -96,8 +96,9 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
 9. **`jpdf_engine::Document::open(FileBytes, &Limits)`** opens the file a store holds, after
    the clamp and the file size check on the clamped limits (specs/core/limits-ceiling.md).
    `open_slice(&[u8])` copies (the old `open`), `open_vec(Vec<u8>)` takes a buffer without a
-   copy (jpdf-cli `info`, which supplies the file whole). `jpdf-engine` re-exports `FileBytes`
-   and `CHUNK`. A store missing a chunk the open reads is
+   copy (jpdf-cli `info`, which supplies the file whole). `jpdf-engine` re-exports `FileBytes`,
+   `CHUNK` and `SupplyError`. The clamp tests and the file size boundary run through all three
+   (`each_open` in crates/jpdf-engine/tests/open.rs, `file_size_limit_is_exact`). A store missing a chunk the open reads is
    `Unsupported("reading a file in chunks")` until task 9's supply loop passes `NeedData` to
    the caller; no engine operation is begun yet, so the open restores nothing (task 9 brackets
    it).
@@ -123,7 +124,7 @@ any chunk is held (`from_vec` and `whole` at the limit pass, one byte more is
 
 **Memory.** New allocations, each through `jpdf-mem`:
 - `whole`: one copy of the file, chunk by chunk (with its `Arc` and map entry per chunk). Only
-  `parse(&[u8])`, `open(&[u8])` and `Document::open(&[u8])` make it, for a caller that keeps its
+  `parse(&[u8])`, `open(&[u8])` and `Document::open_slice(&[u8])` make it, for a caller that keeps its
   own bytes; jpdf-cli uses `open_vec`.
 - `from_vec`: the buffer's `Arc` and one map entry per chunk, no copy of the bytes.
 - Cross-chunk reads: a token's regular run, a record, the 2 bytes before `endstream`, the

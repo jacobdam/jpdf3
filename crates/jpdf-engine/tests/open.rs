@@ -1,6 +1,6 @@
 //! `Document::open` on generated files. Spec: specs/cli/jpdf-cli.md.
 
-use jpdf_engine::{Document, EngineError, Limits, RebuildCause};
+use jpdf_engine::{Document, EngineError, FileBytes, Limits, RebuildCause};
 use jpdf_testgen::{Revision, minimal_pdf, page_tree, write_revision};
 
 /// Writes `objects` (numbered from `first_num`) followed by a classic xref table and trailer,
@@ -24,6 +24,20 @@ fn build<T: AsRef<[u8]>>(
         },
     );
     (out, xref_at)
+}
+
+/// Opens `bytes` through each entry point (`open_slice`, `open_vec`, and `open` of a store with
+/// every chunk), which must agree, and returns the page count and the limits the document keeps.
+/// The store is built under the default limits, so only `open` itself clamps `limits`.
+fn each_open(bytes: &[u8], limits: &Limits) -> Result<(usize, Limits), EngineError> {
+    let read = |d: Document| (d.page_count(), d.limits().clone());
+    let slice = Document::open_slice(bytes, limits).map(read);
+    let vec = Document::open_vec(bytes.to_vec(), limits).map(read);
+    let store = FileBytes::whole(bytes, &Limits::default()).expect("a store");
+    let open = Document::open(store, limits).map(read);
+    assert_eq!(vec, slice, "open_vec");
+    assert_eq!(open, slice, "open");
+    slice
 }
 
 fn open(bytes: &[u8]) -> Result<usize, EngineError> {
@@ -513,21 +527,21 @@ fn caller_limits_cannot_loosen_the_defaults() {
         ..Limits::default()
     };
     // The document keeps the clamped limits for later operations.
-    let doc = Document::open_slice(&minimal_pdf(1), &loose).map_err(|e| e.to_string());
-    assert_eq!(doc.map(|d| d.limits().clone()), Ok(Limits::default()));
+    let doc = each_open(&minimal_pdf(1), &loose).map_err(|e| e.to_string());
+    assert_eq!(doc.map(|(_, limits)| limits), Ok(Limits::default()));
     assert_eq!(
-        Document::open_slice(&nested_pdf(100_000), &loose).map(|d| d.page_count()),
+        each_open(&nested_pdf(100_000), &loose).map(|(pages, _)| pages),
         Err(EngineError::LimitExceeded("nesting depth"))
     );
     // Exact boundary with the loose limits: the catalog dictionary is level 1, so 255 arrays
     // reach the default depth of 256 and open; one more is refused.
     let default_depth = Limits::default().max_nesting_depth;
     assert_eq!(
-        Document::open_slice(&nested_pdf(default_depth - 1), &loose).map(|d| d.page_count()),
+        each_open(&nested_pdf(default_depth - 1), &loose).map(|(pages, _)| pages),
         Ok(0)
     );
     assert_eq!(
-        Document::open_slice(&nested_pdf(default_depth), &loose).map(|d| d.page_count()),
+        each_open(&nested_pdf(default_depth), &loose).map(|(pages, _)| pages),
         Err(EngineError::LimitExceeded("nesting depth"))
     );
 }
@@ -561,11 +575,11 @@ fn caller_xref_section_limit_is_clamped() {
     };
     let max = Limits::default().max_xref_sections;
     assert_eq!(
-        Document::open_slice(&prev_chain_pdf(max - 1), &loose).map(|d| d.page_count()),
+        each_open(&prev_chain_pdf(max - 1), &loose).map(|(pages, _)| pages),
         Ok(1)
     );
     assert_eq!(
-        Document::open_slice(&prev_chain_pdf(max), &loose).map(|d| d.page_count()),
+        each_open(&prev_chain_pdf(max), &loose).map(|(pages, _)| pages),
         Err(EngineError::LimitExceeded("cross-reference sections"))
     );
 }
@@ -578,14 +592,14 @@ fn caller_limits_can_tighten_the_defaults() {
         ..Limits::default()
     };
     assert_eq!(
-        Document::open_slice(&nested_pdf(10), &tight).map(|d| d.page_count()),
+        each_open(&nested_pdf(10), &tight).map(|(pages, _)| pages),
         Ok(0)
     );
     // The document keeps the tighter limits, not the defaults.
-    let kept = Document::open_slice(&nested_pdf(10), &tight).map(|d| d.limits().clone());
+    let kept = each_open(&nested_pdf(10), &tight).map(|(_, limits)| limits);
     assert_eq!(kept, Ok(tight.clone()));
     assert_eq!(
-        Document::open_slice(&nested_pdf(11), &tight).map(|d| d.page_count()),
+        each_open(&nested_pdf(11), &tight).map(|(pages, _)| pages),
         Err(EngineError::LimitExceeded("nesting depth"))
     );
 }

@@ -1,13 +1,15 @@
-//! Exact limit boundaries and error text of `Document::open` (#87, audit 0001). Spec:
+//! Exact limit boundaries and error text of `Document::open` and its slice and buffer forms (#87,
+//! audit 0001). Spec:
 //! specs/cli/jpdf-cli.md (the CLI prints these messages, ops/judge/CONTRACT.md §1).
 
 use jpdf_engine::{CHUNK, Document, EngineError, FileBytes, Limits};
 use jpdf_testgen::{classic_pdf, minimal_pdf};
 
-/// `max_file_size` at the file's exact length opens; one byte less refuses it. This pins the
-/// boundary of `Document::open` as a whole: the engine's own check and the one in
-/// `XrefDocument::parse` give the same error, so the one-past side can't tell which refused it,
-/// and the at-limit side shows that neither is stricter than `>`.
+/// `max_file_size` at the file's exact length opens; one byte less refuses it, through each entry
+/// point. `open_slice` and `open_vec` check it before their store is built and again in it
+/// (`FileBytes::whole`, `FileBytes::from_vec`), so their one-past side can't tell which check
+/// refused it and their at-limit side shows that none is stricter than `>`. `open` takes a store
+/// built under the default limits, so only its own check on the clamped limits decides there.
 #[test]
 fn file_size_limit_is_exact() {
     let pdf = minimal_pdf(1);
@@ -16,12 +18,17 @@ fn file_size_limit_is_exact() {
             max_file_size,
             ..Limits::default()
         };
-        Document::open_slice(&pdf, &limits).map(|d| d.page_count())
+        let slice = Document::open_slice(&pdf, &limits).map(|d| d.page_count());
+        let vec = Document::open_vec(pdf.clone(), &limits).map(|d| d.page_count());
+        let store = FileBytes::whole(&pdf, &Limits::default()).expect("a store");
+        let open = Document::open(store, &limits).map(|d| d.page_count());
+        [slice, vec, open]
     };
-    assert_eq!(at(pdf.len()), Ok(1));
+    assert_eq!(at(pdf.len()), [Ok(1), Ok(1), Ok(1)]);
+    let refused = Err(EngineError::LimitExceeded("file size"));
     assert_eq!(
         at(pdf.len().saturating_sub(1)),
-        Err(EngineError::LimitExceeded("file size"))
+        [refused.clone(), refused.clone(), refused]
     );
 }
 
@@ -85,7 +92,8 @@ fn open_error_text_names_the_offset() {
 
 /// A store missing a chunk the open reads (ADR 0045 task 5, #1157): the walk's resolve of page
 /// 4, in chunk 1, is `NeedData`, which the engine reports as not implemented until the supply
-/// loop of task 9 (#1159) passes it on, never as a malformed file or a rebuild. Objects 3 and 5
+/// loop of task 9 (#1159) passes it on. (That no miss is kept, so no rebuild starts, is
+/// `a_resolve_into_a_missing_chunk_is_need_data_and_the_rerun_matches` in jpdf-syntax.) Objects 3 and 5
 /// are strings that put page 4 in chunk 1 and the table in chunk 3, so the `startxref` window
 /// (the last 64 KiB) reads chunks 2 and 3 only. With every chunk held, `open` reads the file as
 /// `open_slice` does.
