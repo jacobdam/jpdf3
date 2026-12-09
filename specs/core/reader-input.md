@@ -64,8 +64,9 @@ ADR 0045 tasks 4 and 5 (#1156, #1157): the reader's move onto the chunk store
    tolerance, a miss or another reading. The arms that catch errors, read from the code of
    `jpdf-syntax`, `jpdf-cos` and `jpdf-engine` (each `Err(_)`, each `Err(e)` not returned as it
    is, each `.ok()`, `.is_err()`, `unwrap_or` and `map_err` on a `SyntaxError`):
-   - `read_xref_stm`'s catch-all (`Err(_)`, an unreadable `/XRefStm` stream read as
-     `XRefStmIgnored`): changed, `NeedData` is returned before it.
+   - `read_xref_stm`'s arms (an unreadable `/XRefStm` stream read as `XRefStmIgnored`):
+     changed, no catch-all: only `Malformed` and `Unsupported` are ignored, and `NeedData` is
+     returned as it is, with a limit and `Cancelled` (specs/core/cancel.md item 4).
    - `objstm::answer`, which checks the lexing budget before it answers an error: changed,
      `NeedData` is returned before the check. A token's first byte can be charged before the
      read of its next byte needs a missing chunk (`<` as a chunk's last byte), so the check could

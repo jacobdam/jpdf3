@@ -1553,8 +1553,8 @@ struct Source<'d, 'b> {
 /// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
-/// A limit, `NeedData` and `Cancelled` are returned as they are (ADR 0045 point 2): a stream
-/// whose chunks aren't held yet is not a stream that can't be read, so it is never
+/// A limit, `NeedData` and `Cancelled` are returned as they are. A stream whose chunks aren't
+/// held yet (`NeedData`, ADR 0045 point 2) is not a stream that can't be read, so it is never
 /// `XRefStmIgnored`.
 fn read_xref_stm(
     src: Source<'_, '_>,

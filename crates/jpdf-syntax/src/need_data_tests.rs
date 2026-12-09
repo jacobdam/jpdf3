@@ -256,7 +256,7 @@ fn a_chain_read_into_a_missing_chunk_is_need_data() {
 
 /// A hybrid file (§7.5.8.4) whose table is in chunk 2 and whose `/XRefStm` stream is in chunk 0:
 /// with chunk 0 missing, the chain read is `NeedData` for it, never a table read alone with
-/// `XRefStmIgnored` (`read_xref_stm`'s catch-all arm, ADR 0045 Enforcement 2). With chunk 0
+/// `XRefStmIgnored` (`read_xref_stm`'s arms, ADR 0045 Enforcement 2). With chunk 0
 /// supplied, object 4 is the stream's.
 #[test]
 fn a_hybrid_stream_in_a_missing_chunk_is_need_data_not_ignored() {
