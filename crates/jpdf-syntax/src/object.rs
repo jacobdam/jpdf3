@@ -65,8 +65,8 @@ impl Dict {
     }
 }
 
-/// What [`Dict::lookup`] answers. Crate-private, so no other crate reads whether a key repeats
-/// (P22): they report it through [`Dict::get_noting`].
+/// What [`Dict::lookup`] answers. Crate-private: another crate reports a repeat through
+/// [`Dict::get_noting`], which only adds the kind to a report; P22 forbids branching on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Lookup<'a> {
     /// The value [`Dict::get`] answers.
