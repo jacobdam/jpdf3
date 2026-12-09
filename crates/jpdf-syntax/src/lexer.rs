@@ -508,6 +508,14 @@ impl<'a, 'b> Lexer<'a, 'b> {
         Ok(found)
     }
 
+    /// Steps over white space and comments (§7.2.3, §7.2.4), each byte charged, and returns where
+    /// the next token starts: what a `/Prev 0` at a header reaches (`xref::read_chain`, #1141).
+    pub(crate) fn token_start(&mut self) -> Result<usize, SyntaxError> {
+        self.skip_whitespace_and_comments()?;
+        self.check()?;
+        Ok(self.pos)
+    }
+
     /// Steps over white space (Table 1), not comments: between stream data and `endstream`.
     pub(crate) fn skip_whitespace(&mut self) -> Result<(), SyntaxError> {
         while self.peek().is_some_and(is_whitespace) {

@@ -1301,7 +1301,8 @@ fn prev_zero_reads_as_no_prev() {
 /// the highest object number (0)" shows that it read the update's section alone); mutool 1.28.6
 /// repairs both ("cannot find version marker") and reads 2 pages; pdfinfo 26.11.0 reads 2 pages
 /// from both after "Invalid XRef entry 1" and a reconstruction. ADR 0021 point 2 follows it, as
-/// main did before #1141, so a section at offset 0 is never dropped (PR #584 R2.1).
+/// main did before #1141, so a section that offset 0 reaches and the chain has not read is
+/// never dropped (PR #584 R2.1; R1.1 of PR #1219).
 #[test]
 fn prev_zero_at_a_section_is_followed() {
     let head = "xref\n0 5\n";
@@ -1330,4 +1331,45 @@ fn prev_zero_at_a_section_is_followed() {
         open("prev-zero-bad-section-at-0", &broken),
         rebuilt(2, RebuildCause::BadSection)
     );
+    // The original table right after the header (or a binary comment line after it, or, with
+    // no header, a line break): offset 0 reaches it past white space and comments
+    // (`OffsetBeforeToken`), and it is not read yet, so it is followed (R1.1 of PR #1219), as
+    // on main. No engine follows it, on 2026-12-09: qpdf 12.4.2 fails on all three (its
+    // warning that `/Size` 5 "is not one plus the highest object number (0)" shows it read the
+    // update alone); mutool 1.28.6 repairs all three ("invalid offset for previous xref section",
+    // or "cannot find version marker") and reads 2 pages; pdfinfo 26.11.0 reads 2 pages after
+    // "Invalid XRef entry 1" and a reconstruction.
+    for (name, lead) in [
+        ("prev-zero-table-after-header", HEADER),
+        (
+            "prev-zero-table-after-binary-line",
+            "%PDF-1.7\n%\u{e2}\u{e3}\u{cf}\u{d3}\n",
+        ),
+        ("prev-zero-table-after-line-break", "\n"),
+    ] {
+        let objects = body(2);
+        let lead_len = lead.len();
+        let section_len = lead_len
+            .saturating_add(head.len())
+            .saturating_add(5 * 20)
+            .saturating_add(trailer.len());
+        let mut table = format!("{lead}{head}0000000000 65535 f\r\n");
+        for o in offsets(&objects, 4) {
+            let _ = write!(table, "{:010} 00000 n\r\n", o.saturating_add(section_len));
+        }
+        let base = table + trailer + &objects;
+        let update_at = base.len();
+        let file = base
+            + &format!(
+                "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 5 /Root 1 0 R /Prev 0 >>\nstartxref\n{update_at}\n%%EOF\n"
+            );
+        assert_eq!(
+            open(name, &file),
+            Ok((
+                2,
+                Recovery::with_tolerances(Tolerances::of(&[Tolerance::OffsetBeforeToken]))
+            )),
+            "{name}"
+        );
+    }
 }

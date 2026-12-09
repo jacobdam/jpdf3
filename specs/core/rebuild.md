@@ -44,16 +44,18 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
 
    **`/Prev 0`** (ADR 0021 point 2, row 6; #558 item 2; #1141). A `/Prev 0` where offset 0
    holds no section is read as no `/Prev`: the chain ends at the section that has it, with
-   `Tolerance::PrevZero` (specs/core/recovery.md). Offset 0 holds no section when its byte is
-   white space or `%` (the file header is a comment, §7.5.2, the usual case), with no read
-   there: the reading of an offset before its token (`OffsetBeforeToken`) is not applied to it,
-   since from the header it would reach the first section after it, which a file whose table
-   follows its header has already read. Otherwise offset 0 gets the test of the
-   `NoSectionAtOffset` row above (neither `xref` nor a cross-reference stream's dictionary
-   there); what that look-ahead's lexer noted (a name escape, a repeated `/Type`) is taken back,
+   `Tolerance::PrevZero` (specs/core/recovery.md). Offset 0 gets the test of the
+   `NoSectionAtOffset` row above, white space and comments before the token included
+   (`OffsetBeforeToken`): it holds no section when there is neither `xref` nor a
+   cross-reference stream's dictionary there (the file header, then an object: the usual case),
+   and none new when the token past the white space and comments at offset 0 (charged, one skip)
+   starts a section this chain already read (a file whose only table follows its header): that
+   section is the one with this `/Prev 0` or a newer one. What the look-ahead's lexer noted (a
+   name escape, a repeated `/Type`) is taken back,
    and the bytes lexed and the objects parsed stay charged. Such a `/Prev 0` counts as no
-   section against `max_xref_sections`. Where a section starts at offset 0 (a file without a
-   header), `/Prev 0` is followed like any `/Prev`, as before #1141: it counts as a section, a
+   section against `max_xref_sections`. Where offset 0 reaches a section not read yet (a file
+   without a header; a header, a binary comment line or a line break, then the original table, R1.1
+   of PR #1219), `/Prev 0` is followed like any `/Prev`, as before #1141: it counts as a section, a
    section there that fails to parse is `BadSection`, and the section at offset 0 naming itself
    (or `startxref 0` at a header, whose section is read at offset 0 by `OffsetBeforeToken`, then
    `/Prev 0`) is a `PrevLoop`. Another `/Prev` or `startxref` offset that holds no section is

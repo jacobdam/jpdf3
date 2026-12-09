@@ -443,21 +443,28 @@ impl<'a> XrefDocument<'a> {
             }
             // `/Prev 0` where offset 0 holds no section (the file header is there, the usual
             // case) is read as no `/Prev`: the chain ends at the section that has it (ADR 0021
-            // point 2, row 6, as qpdf and pdfinfo read it; mutool rebuilds). Offset 0 holds no
-            // section when its byte is white space or `%` (the header is a comment, §7.5.2):
-            // no section starts there, and the reading of an offset before its token
-            // (`OffsetBeforeToken`) is not applied to it, since it would reach the first section
-            // after the header, which a file whose table follows its header has already read.
-            // Otherwise offset 0 gets the test every `startxref` and `/Prev` offset gets (the
-            // `NoSectionAtOffset` cause): neither `xref` nor a cross-reference stream's
-            // dictionary there, and nothing was added to the entries, spans or the entry count.
-            // What that look-ahead's lexer noted there (a name escape, a repeated `/Type`) is
-            // taken back, since nothing there is read; the bytes lexed and the objects parsed
-            // stay charged. Where a section starts at offset 0 (a file without a header),
-            // `/Prev 0` is followed like any `/Prev`, and a section there that fails to parse is
-            // `BadSection`.
+            // point 2, row 6, as qpdf and pdfinfo read it; mutool rebuilds). Offset 0 gets the
+            // test every `startxref` and `/Prev` offset gets, white space and comments before
+            // the token included (`OffsetBeforeToken`, so a header followed by an older table
+            // reaches that table, as on main): it holds no section when there is neither `xref`
+            // nor a cross-reference stream's dictionary there (the `NoSectionAtOffset` cause),
+            // and nothing was added to the entries, spans or the entry count. It holds no new
+            // section either when the token past the white space and comments at offset 0 starts
+            // a section this chain already read (a file whose only table follows its header):
+            // that is the section with this `/Prev 0`, or a newer one, not an older one. What the
+            // look-ahead's lexer noted there (a name escape, a repeated `/Type`) is taken back,
+            // since nothing there is read; the bytes lexed and the objects parsed stay charged.
+            // Where offset 0 reaches a section not read yet (a file without a header, or a
+            // header and then the original table), `/Prev 0` is followed like any `/Prev`, and a
+            // section there that fails to parse is `BadSection`.
+            let read_there = if prev_zero && starts_before_token(data, 0) {
+                let start = Parser::new(data, 0, limits, budget).lexer.token_start()?;
+                !visited.contains_key(&start)
+            } else {
+                true
+            };
             let noted = budget.noted();
-            let read = if prev_zero && starts_before_token(data, 0) {
+            let read = if !read_there {
                 None
             } else {
                 match parse_section(
@@ -2795,7 +2802,8 @@ mod tests {
     /// `/Prev`, as before #1141. The update's `/Prev 0` reads the section at offset 0, whose
     /// entry gives object 1, and counts it against `max_xref_sections`; a section there that
     /// fails to parse is `BadSection`; and the section at offset 0 naming itself is a loop, as is
-    /// `startxref 0` at a header followed by `/Prev 0`.
+    /// `startxref 0` at a header followed by `/Prev 0`. A header followed by an older table not
+    /// read yet is followed too, past the header (`OffsetBeforeToken`, R1.1 of PR #1219).
     #[test]
     fn prev_zero_at_a_section_is_followed() {
         let l = Limits::default();
@@ -2840,7 +2848,31 @@ mod tests {
                 Err(malformed("/Prev loop in cross-reference chain", 0)),
                 RebuildCause::PrevLoop
             )
-        ); // `startxref 0` at a header: the section after it is read at offset 0
+        );
+        // A header, then the older table: offset 0 reaches it past the header
+        // (`OffsetBeforeToken`), and it is not read yet, so it is followed (R1.1 of PR #1219).
+        let mut after_header = b"%PDF-1.7\nxref\n0 2\n0000000000 65535 f\r\n".to_vec();
+        let obj_at = after_header.len().saturating_add(20).saturating_add(22);
+        after_header.extend(format!("{obj_at:010} 00000 n\r\ntrailer\n<< /Size 2 >>\n").as_bytes());
+        assert_eq!(after_header.len(), obj_at);
+        after_header.extend(b"1 0 obj\n(old)\nendobj\n");
+        let update = after_header.len();
+        after_header.extend(
+            format!(
+                "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 2 /Prev 0 >>\nstartxref\n{update}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let doc = XrefDocument::parse(&after_header, &l).expect("parses");
+        assert_eq!(
+            doc.recovery(),
+            Recovery::with_tolerances(Tolerances::of(&[Tolerance::OffsetBeforeToken]))
+        );
+        assert_eq!(
+            doc.resolve(obj(1)).map(|o| (*o).clone()),
+            Ok(Object::String(b"old".to_vec()))
+        );
+        // `startxref 0` at a header: the section after it is read at offset 0
         // (`OffsetBeforeToken`), so its `/Prev 0` names it again.
         let one = chain(&["/Size 1 /Prev 0"]);
         let at_header = String::from_utf8_lossy(&one).replace("startxref\n9\n", "startxref\n0\n");
