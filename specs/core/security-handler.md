@@ -38,23 +38,22 @@ reviewers check.
    before any lookup in it: past either, `Malformed` (`dictionary_entry_bounds`, at the bound
    and one past it for each, and past it with an entry a lookup would also refuse, so the
    bound's error comes first). The bound counts stored entries, a repeated key's included.
-   Every entry is read through `Dict::get` (ADR 0033 Decision point 1, P22): a key that
-   appears more than once is read by jpdf-syntax's one rule (its last entry, none when that is
-   null; specs/core/repeated-keys.md), and jpdf-crypt inspects no entries for repeats and
-   compares no values. So for any dictionary within the bound and any key, the outcome with
-   the key repeated is the outcome on the dictionary rebuilt from `Dict::get`'s answer (no
-   entry for `None`, one entry holding the value for `Some`): `repeats_read_as_the_rebuilt_dictionary`
-   checks it, with the work counts, for every key the handler reads and four it doesn't
-   (`Foo`, `/CF`'s `Other`, a `/CF` entry's `/AuthEvent`, and the dictionary `/Length` of
-   `/V` 4 and 5), in the encryption dictionary, `/CF` and the `/CF` entry a filter names, of
-   a revision 4 and a revision 5 dictionary, for `/Length` a `/V 2` one (`r3`) and, for `/O`,
-   `/U` and `/R`, a revision 6 one, with the user, the owner and no
-   password (item 7, the shapes). At the bound, a dictionary of 64 stored entries with one
-   repeat reads as its rebuilt dictionary, and one of 65 with one repeat is
-   `Malformed("dictionary with more than 64 entries")` whatever its rebuilt dictionary does,
-   in each of the three. The encryption dictionary defines 12 keys and real `/CF`
-   dictionaries a few, so no file is expected to reach the bound. Each key, in the order
-   read:
+   Every entry is read through `Dict::get` (ADR 0033 Decision point 1, P22): a key that appears
+   more than once is read by jpdf-syntax's one rule (its last entry, none when that is null;
+   specs/core/repeated-keys.md), and jpdf-crypt inspects no entries for repeats and compares no
+   values. So for any dictionary within the bound and any key, the outcome with the key
+   repeated is the outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for
+   `None`, one entry holding the value for `Some`): `repeats_read_as_the_rebuilt_dictionary`
+   checks it, with the work counts, for every key the handler reads and four it doesn't (`Foo`,
+   `/CF`'s `Other`, a `/CF` entry's `/AuthEvent`, and the dictionary `/Length` of `/V` 4 and
+   5), in the encryption dictionary, `/CF` and the `/CF` entry a filter names, of a revision 4
+   and a revision 5 dictionary, for `/Length` a `/V 2` one (`r3`) and, for `/O`, `/U` and `/R`,
+   a revision 6 one, with the user, the owner and no password (item 7, the shapes). At the
+   bound, a dictionary of 64 stored entries with one repeat reads as its rebuilt dictionary,
+   and one of 65 with one repeat is `Malformed("dictionary with more than 64 entries")`
+   whatever its rebuilt dictionary does, in each of the three. The encryption dictionary
+   defines 12 keys and real `/CF` dictionaries a few, so no file is expected to reach the
+   bound. Each key, in the order read:
 
    | Key | Accepted | Otherwise |
    |---|---|---|

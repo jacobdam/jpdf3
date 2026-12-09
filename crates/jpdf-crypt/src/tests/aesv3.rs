@@ -817,8 +817,8 @@ fn repeats_read_as_the_rebuilt_dictionary() {
 /// encryption dictionary, `/CF` and the `/CF` entry `/StdCF`, for revisions 4 and 5: 64 stored
 /// entries with one repeated key read as the 63-entry dictionary rebuilt from `Dict::get`'s
 /// answer, whichever entry is the good one, and 65 with one repeat are `Malformed` whatever
-/// the 64-entry rebuilt dictionary does (it opens when the good entry is the last). Columns: file, the repeated key's path, a good value
-/// and a value that fails.
+/// the 64-entry rebuilt dictionary does (it opens when the good entry is the last). Columns:
+/// file, the repeated key's path, a good value and a value that fails.
 #[test]
 fn the_entry_bound_counts_a_repeat() {
     let over = Err(CryptError::Malformed(
