@@ -8,7 +8,7 @@ CONSTITUTION 12), so the owner applies it with signed commits. Files in
 - `ci.diff`: `git apply` from the repository root (69 lines added, 8 removed). actionlint 1.x
   reports nothing on the result, as on main.
 - `prev_artifacts.py`: the new judge script, copied to `ops/judge/prev_artifacts.py`.
-- `test-prev-artifacts.py`: its test (157 cases), moved to `ops/protected-tests/` on apply.
+- `test-prev-artifacts.py`: its test (212 cases), moved to `ops/protected-tests/` on apply.
 
 It is ADR 0036 clause 1's instance for #1016, the input
 `ops/proposals/judge-cache-scope.md`'s table left out ("filed as #1016").
@@ -47,8 +47,13 @@ artifact are writable by every job of the run, and the repository is read-only t
 - Writing another check run's annotations through the API takes `checks: write`. No job of
   `ci.yml` has it (the workflow's default is `contents: read`; the jobs that widen it add
   `issues`, `actions`, `pages` and `id-token` scopes), and neither does `owner-commands.yml`
-  (`contents: write`, `pull-requests: write`, trusted code only). The test fails if any job of
-  `ci.yml` is given `checks: write`.
+  (`contents: write`, `pull-requests: write`, trusted code only). The test requires every
+  `permissions` line of `ci.yml`, and every line under it, in the plain block form
+  (`permissions:` or `permissions: {}`, then `<scope>: read|write|none`) with `checks` never
+  `write`, and fails on any other line naming `permissions` or `checks`. So a quoted value
+  (`checks: "write"`), a flow mapping (`permissions: {checks: write}`), a value on the next line,
+  a quoted key or `write-all` fails it too (a case each). YAML escapes inside a quoted key
+  (`"\x63hecks"`) are not read: reviewer vigilance.
 - A new job, `judge-artifacts`, runs after a successful verdict on main (`push`, `schedule`,
   `workflow_dispatch`), with `permissions: {}`, no checkout and no action. Its one step reads the
   verdict's job outputs (the `artifact-id` outputs of its `ratchet-baseline` and `gates-report`
@@ -74,9 +79,9 @@ outputs. Every case (ADR 0036 clause 2):
 |---|---|---|
 | no such run among the newest 30 | `none-ever` | `verdict.py` grades with no ratchet, as today |
 | the run's own `ci.yml`, read at its `head_sha`, defines no `judge-artifacts` job (it predates the apply) | `legacy` | the `legacy` step downloads by name, as today: `found`, else `missing` |
-| the job is defined, and the run has one `judge-artifacts` job that succeeded, with exactly one annotation titled `judge-artifacts`, level `notice`, message exactly `ratchet-baseline=<digits> gates-report=<digits or none>`, and each id is an unexpired artifact of that name in that run | `found` | `ratchet-baseline` downloaded by id into `baseline/`; on a nightly, `gates-report` by id into `prev-gates/` when recorded |
-| the job is defined and anything in the row above fails (no such job or two, not `success`, a check-run URL that isn't GitHub's, no record or two, a warning, any other message, an artifact that is gone, renamed, from another run or expired) | `missing` | `verdict.py` fails with `ratchet baseline missing although main has successful runs (judge alarm)`, as a failed by-name download does today |
-| the run list, the run's `ci.yml`, its jobs or its annotations can't be read | step fails | `JUDGE-INFRA-FAILURE`: rule b reruns it |
+| the job is defined, and the run's latest attempt has one `judge-artifacts` job that succeeded; the earliest attempt with a `judge-artifacts` job of the same `started_at` (where it ran: `rerun --failed` carries jobs it doesn't rerun into the new attempt as new check runs with the same start and no annotations) has exactly one such job, which succeeded, and its check run has exactly one annotation titled `judge-artifacts`, level `notice`, message exactly `ratchet-baseline=<digits> gates-report=<digits or none>`, and each id is an unexpired artifact of that name in that run | `found` | `ratchet-baseline` downloaded by id into `baseline/`; on a nightly, `gates-report` by id into `prev-gates/` when recorded |
+| the job is defined and anything in the row above fails (no such job or two, not `success`, no `started_at`, no attempt with that start or two such jobs in it, a check-run URL that isn't GitHub's, no record or two, a warning, any other message, an artifact that reads 404, is renamed, from another run or expired) | `missing` | `verdict.py` fails with `ratchet baseline missing although main has successful runs (judge alarm)`, as a failed by-name download does today |
+| the run list, the run's `ci.yml`, its jobs (of any attempt) or its annotations can't be read, the run's `run_attempt` isn't a number from 1 to 50, or an artifact read fails with any status but 404 (a 5xx, a rate limit) | step fails | `JUDGE-INFRA-FAILURE`: rule b reruns it |
 | the by-id download fails (the artifact was deleted after the check, a digest mismatch) | step fails | the verdict fails; a rerun after a newer main run picks that run |
 
 `legacy` exists only for the switch: the apply's own push run reads the run before it, which
@@ -147,8 +152,9 @@ In one signed commit, from the repository root, after checking nothing in
 1. Before the apply, on this PR's tree:
    `python3 -I ops/proposals/judge-prev-artifacts/test-prev-artifacts.py
    ops/proposals/judge-prev-artifacts/prev_artifacts.py <ci.yml with ci.diff applied>`:
-   `157/157 passed`. Against main's `ci.yml` it fails 10 of 145 (no recorder job, so its
-   twelve script cases don't run; by-name downloads), which is how the test tells the two apart. Run under Python 3.12 and 3.14 here.
+   `212/212 passed`. Against main's `ci.yml` it fails 22 of 200 (no recorder job, so its
+   twelve script cases don't run and the grant cases have no `permissions: {}` to replace;
+   by-name downloads), which is how the test tells the two apart. Run under Python 3.12 and 3.14 here.
 2. After the apply: `cargo xtask protected-tests` runs the entry on both platforms;
    `cargo nextest run -p xtask protected_tests` passes with the new count.
 3. The live script against the repository, before the apply (no run has the job yet):
@@ -163,20 +169,24 @@ In one signed commit, from the repository root, after checking nothing in
    successful main run is that nightly downloads it by id.
 
 What the test covers: `resolve()` against a fake API in every row of the table above (each
-missing branch beside its nearest valid input, each infra read failing), `main()` with a fake
-`gh` (the four output lines, the infra exit with its marker and no outputs, a bad `--repo`
-refused before any read), and the workflow: the recorder's script, cut from `ci.yml`, run on
-valid and invalid ids for both events, its output read back by the reader's pattern, and the
-wiring (no `checks: write` anywhere, `permissions: {}` and no `uses:` on the recorder, the
-verdict's outputs taken from the two uploads, both downloads by recorded id and run, by-name
-downloads only in the `legacy` step). Sixteen hand mutations of the script's checks (each
-filter, each count, each pattern anchor, the infra exit, the `--repo` check) each fail at least
+missing branch beside its nearest valid input, each infra read failing, reruns with the job
+carried into attempts 2 and 3 or rerun in attempt 2), `main()` with a fake `gh` (the four output
+lines, the infra exit with its marker and no outputs, gh's own `(HTTP 404)` on an artifact read
+as `missing`, a bad `--repo` refused before any read), and the workflow: the recorder's script,
+cut from `ci.yml`, run on valid and invalid ids for both events, its output read back by the
+reader's pattern, and the wiring (every permission in the plain form with no `checks: write`,
+each grant spelling above refused; `permissions: {}`, no `uses:`, `needs: verdict` only and no
+expression but the verdict's two outputs on the recorder; the verdict's outputs taken from the
+two uploads; both downloads by recorded id and run; by-name downloads only in the `legacy`
+step). Twenty-three hand mutations of the script's checks (each filter, each count, each pattern
+anchor, the attempt walk, the 404 test, the infra exit, the `--repo` check) each fail at least
 one case.
 
 ## Cost
 
-- One small job per main run (an `ubuntu-24.04` runner start and one Python line), and four or
-  five extra API reads in each verdict (run list as before, then `ci.yml` at a commit, the jobs,
+- One small job per main run (an `ubuntu-24.04` runner start and one Python line), and five or
+  six extra API reads in each verdict (run list as before, then `ci.yml` at a commit, the jobs,
+  the jobs of each attempt up to the one that ran the record job (one for a run never rerun),
   the annotations, one or two artifacts).
 - A main run whose `judge-artifacts` job fails is a failed run: main is red until the cause is
   fixed, which rule b sees as a real failure.

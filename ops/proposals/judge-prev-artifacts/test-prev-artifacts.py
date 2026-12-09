@@ -56,6 +56,8 @@ RUNS = f"repos/{R}/actions/workflows/ci.yml/runs?branch=main&status=success&per_
 CONTENTS = f"repos/{R}/contents/{WF}?ref={SHA}"
 JOBS = f"repos/{R}/actions/runs/{RID}/jobs?per_page=100"
 NOTES = f"repos/{R}/check-runs/555/annotations?per_page=100"
+ATT = f"repos/{R}/actions/runs/{RID}/attempts/"  # + "<n>/jobs?per_page=100"
+START = "2026-12-09T10:00:00Z"
 ART = f"repos/{R}/actions/artifacts/"
 WITH_JOB = "jobs:\n  verdict:\n    x: 1\n  judge-artifacts:\n    needs: verdict\n"
 WITHOUT_JOB = "jobs:\n  verdict:\n    x: 1\n  # judge-artifacts:\n    judge-artifacts:\n"
@@ -76,7 +78,8 @@ def b64(text: str) -> str:
 
 
 def run(**over: object) -> dict:
-    r = {"id": RID, "event": "push", "head_branch": "main", "conclusion": "success", "path": WF, "head_sha": SHA}
+    r = {"id": RID, "event": "push", "head_branch": "main", "conclusion": "success", "path": WF, "head_sha": SHA,
+         "run_attempt": 1}
     r.update(over)
     return r
 
@@ -89,15 +92,22 @@ def note(message: str, title: str = "judge-artifacts", level: str = "notice") ->
     return {"path": ".github", "title": title, "annotation_level": level, "message": message}
 
 
+def job(name: str, check_run: int, started: str = START, conclusion: object = "success") -> dict:
+    return {"name": name, "conclusion": conclusion, "started_at": started,
+            "check_run_url": f"https://api.github.com/repos/{R}/check-runs/{check_run}"}
+
+
+def att(n: int) -> str:
+    return f"{ATT}{n}/jobs?per_page=100"
+
+
 def world(record: str = "ratchet-baseline=7 gates-report=none") -> dict:
+    jobs = {"jobs": [job("judge-verdict (full)", 554, "2026-12-09T09:50:00Z"), job("judge-artifacts", 555)]}
     return {
         RUNS: {"workflow_runs": [run()]},
         CONTENTS: {"content": b64(WITH_JOB)},
-        JOBS: {"jobs": [
-            {"name": "judge-verdict (full)", "conclusion": "success",
-             "check_run_url": f"https://api.github.com/repos/{R}/check-runs/554"},
-            {"name": "judge-artifacts", "conclusion": "success",
-             "check_run_url": f"https://api.github.com/repos/{R}/check-runs/555"}]},
+        JOBS: jobs,
+        att(1): copy.deepcopy(jobs),
         NOTES: [note("Due to capacity constraints, jobs may queue.", title=""), note(record)],
         ART + "7": art("ratchet-baseline"),
         ART + "8": art("gates-report"),
@@ -174,6 +184,18 @@ for name, f in [
     ("ci.yml no content", lambda w: w.__setitem__(CONTENTS, {"type": "dir"})),
     ("ci.yml not UTF-8", lambda w: w.__setitem__(CONTENTS, {"content": base64.b64encode(b"\xff\xfe").decode()})),
     ("jobs read error", lambda w: w.__setitem__(JOBS, P.ApiError("HTTP 500"))),
+    ("attempt jobs read error", lambda w: w.__setitem__(att(1), P.ApiError("HTTP 500", 500))),
+    ("attempt jobs shape", lambda w: w.__setitem__(att(1), {"total_count": 2})),
+    ("run_attempt missing", lambda w: w[RUNS]["workflow_runs"][0].pop("run_attempt")),
+    ("run_attempt 0", lambda w: w[RUNS]["workflow_runs"][0].__setitem__("run_attempt", 0)),
+    ("run_attempt 51", lambda w: w[RUNS]["workflow_runs"][0].__setitem__("run_attempt", 51)),
+    ("run_attempt a string", lambda w: w[RUNS]["workflow_runs"][0].__setitem__("run_attempt", "1")),
+    ("run_attempt a bool", lambda w: w[RUNS]["workflow_runs"][0].__setitem__("run_attempt", True)),
+    ("baseline artifact 502", lambda w: w.__setitem__(ART + "7", P.ApiError("HTTP 502", 502))),
+    ("baseline artifact 403 (rate limit)", lambda w: w.__setitem__(ART + "7", P.ApiError("HTTP 403", 403))),
+    ("baseline artifact error with no status", lambda w: w.__setitem__(ART + "7", P.ApiError("not JSON"))),
+    ("gates artifact 500", lambda w: (w[NOTES].__setitem__(1, note("ratchet-baseline=7 gates-report=8")),
+                                      w.__setitem__(ART + "8", P.ApiError("HTTP 500", 500)))),
     ("jobs shape", lambda w: w.__setitem__(JOBS, {"total_count": 2})),
     ("annotations read error", lambda w: w.__setitem__(NOTES, P.ApiError("HTTP 500"))),
     ("annotations shape", lambda w: w.__setitem__(NOTES, {"message": "x"})),
@@ -190,9 +212,45 @@ expect("missing: no judge-artifacts job in the run", mut(lambda w: w[JOBS]["jobs
 expect("missing: two judge-artifacts jobs", mut(lambda w: w[JOBS]["jobs"].append(dict(w[JOBS]["jobs"][1]))), "missing")
 for concl in ["skipped", "failure", "cancelled", None]:
     expect(f"missing: job concluded {concl!r}", mut(lambda w, c=concl: w[JOBS]["jobs"][1].__setitem__("conclusion", c)), "missing")
+    expect(f"missing: the attempt's job concluded {concl!r}",
+           mut(lambda w, c=concl: w[att(1)]["jobs"][1].__setitem__("conclusion", c)), "missing")
+for st in [None, ""]:
+    expect(f"missing: job started_at {st!r}", mut(lambda w, v=st: w[JOBS]["jobs"][1].__setitem__("started_at", v)), "missing")
+    expect(f"missing: job and its attempt both started_at {st!r}", mut(lambda w, v=st: (
+        w[JOBS]["jobs"][1].__setitem__("started_at", v), w[att(1)]["jobs"][1].__setitem__("started_at", v))), "missing")
+
+# Reruns: `rerun --failed` carries the job into the new attempt as a new check run with the same start
+# and no annotations; the record is read from the earliest attempt that ran it.
+def rerun(w: dict, attempts: int, carried: bool) -> None:
+    w[RUNS]["workflow_runs"][0]["run_attempt"] = attempts
+    for n in range(2, attempts + 1):
+        cr = 555 + n - 1
+        w[att(n)] = {"jobs": [job("judge-artifacts", cr, START if carried else f"2026-12-09T1{n}:00:00Z")]}
+        w[f"repos/{R}/check-runs/{cr}/annotations?per_page=100"] = []
+    w[JOBS] = copy.deepcopy(w[att(attempts)])
+
+
+expect("found: carried into attempt 2 (record read from attempt 1)", mut(lambda w: rerun(w, 2, True)), "found", "7")
+expect("found: carried into attempt 3", mut(lambda w: rerun(w, 3, True)), "found", "7")
+expect("missing: rerun in attempt 2 left no record of its own", mut(lambda w: rerun(w, 2, False)), "missing")
+
+
+def rerun_recorded(w: dict) -> None:
+    rerun(w, 2, False)
+    w[f"repos/{R}/check-runs/556/annotations?per_page=100"] = [note("ratchet-baseline=7 gates-report=none")]
+    w[NOTES] = [note("ratchet-baseline=9 gates-report=none")]
+
+
+expect("found: a job that reran in attempt 2 is read there, not attempt 1", mut(rerun_recorded), "found", "7")
+expect("missing: no attempt has the job with that start", mut(lambda w: w[att(1)]["jobs"][1].__setitem__(
+    "started_at", "2026-12-09T09:59:59Z")), "missing")
+expect("missing: the attempt has two jobs with that start", mut(lambda w: w[att(1)]["jobs"].append(
+    job("judge-artifacts", 600))), "missing")
+expect("found: another job's start in the attempt is not this one", mut(lambda w: w[att(1)]["jobs"].insert(
+    0, job("judge-artifacts-x", 600))), "found", "7")
 for url in ["https://api.github.com/repos/o/r/check-runs/", "https://api.github.com/repos/o/r/check-runs/555/x",
             "https://evil.example/repos/o/r/check-runs/555", "https://api.github.com/repos/o/r/check-runs/\u0665\u0665\u0665", None]:
-    expect(f"missing: check run url {url!r}", mut(lambda w, u=url: w[JOBS]["jobs"][1].__setitem__("check_run_url", u)), "missing")
+    expect(f"missing: check run url {url!r}", mut(lambda w, u=url: w[att(1)]["jobs"][1].__setitem__("check_run_url", u)), "missing")
 
 # Missing: the annotation.
 expect("missing: no record notice", mut(lambda w: w[NOTES].pop()), "missing")
@@ -210,7 +268,7 @@ for msg in "ratchet-baseline=7 | ratchet-baseline=7 gates-report= | ratchet-base
 # Missing: each artifact (404, another name, another run, expired or unknown expiry).
 for which, aid, name, rec in [("baseline", "7", "ratchet-baseline", "ratchet-baseline=7 gates-report=8"),
                               ("gates", "8", "gates-report", "ratchet-baseline=7 gates-report=8")]:
-    for why, val in [("404", P.ApiError("HTTP 404")), ("another name", art("gates-report" if which == "baseline" else "ratchet-baseline")),
+    for why, val in [("404", P.ApiError("HTTP 404", 404)), ("another name", art("gates-report" if which == "baseline" else "ratchet-baseline")),
                      ("another run", art(name, run_id=99)), ("no run", {"name": name, "expired": False}),
                      ("expired", art(name, expired=True)), ("expiry unknown", art(name, expired=None)), ("not a dict", [1])]:
         expect(f"missing: {which} artifact {why}",
@@ -229,11 +287,11 @@ with tempfile.TemporaryDirectory() as tmp:
         #!{sys.executable} -I
         import json, os, sys
         if os.environ.get("FAKE_GH_FAIL"):
-            sys.stderr.write("HTTP 502: Bad Gateway\\n"); sys.exit(1)
+            sys.stderr.write("gh: Bad Gateway (HTTP 502)\\n"); sys.exit(1)
         a = json.load(open({str(t / 'answers.json')!r}))
         p = sys.argv[2]
         if sys.argv[1] != "api" or p not in a:
-            sys.stderr.write("HTTP 404: " + p + "\\n"); sys.exit(1)
+            sys.stderr.write("gh: Not Found (HTTP 404)\\n"); sys.exit(1)
         print(json.dumps(a[p]))
         """))
     gh.chmod(0o755)
@@ -252,6 +310,14 @@ with tempfile.TemporaryDirectory() as tmp:
     p = main_run("--repo", "jacobdam/jpdf3", "--out", str(out), extra={"FAKE_GH_FAIL": "1"})
     check("main: an infra failure exits 1 with the marker and writes nothing",
           p.returncode == 1 and P.INFRA_MARKER in p.stdout and not out.exists(), f"{p.returncode} {p.stdout} {p.stderr}")
+    answers2 = dict(answers)
+    answers2.pop(ART + "7")
+    (t / "answers.json").write_text(json.dumps({k.replace(R, "jacobdam/jpdf3"): v for k, v in answers2.items()}))
+    p = main_run("--repo", "jacobdam/jpdf3", "--out", str(out))
+    lines = out.read_text().splitlines() if out.exists() else []
+    check("main: a 404 from gh on the artifact is missing, not infra", p.returncode == 0 and lines[:1] == ["status=missing"]
+          and P.INFRA_MARKER not in p.stdout, f"{p.returncode} {lines} {p.stdout}")
+    out.unlink(missing_ok=True)
     for bad in ["jacobdam/jpdf3/x", "jacobdam", "-R/x", "a b/c", "o/r?x=1"]:
         p = main_run("--repo", bad, "--out", str(out))
         check(f"main: --repo {bad!r} refused before any read", p.returncode != 0 and not out.exists()
@@ -264,12 +330,57 @@ order = sorted(jobs.items(), key=lambda kv: kv[1])
 blocks = {name: ci[start:(order[i + 1][1] if i + 1 < len(order) else len(ci))] for i, (name, start) in enumerate(order)}
 rec = blocks.get("judge-artifacts", "")
 check("ci: a judge-artifacts job exists", bool(rec), f"jobs {sorted(jobs)}")
-check("ci: no job may write check runs or take every permission",
-      not re.search(r"^\s*(checks:\s*write|permissions:\s*write)", ci, re.M), "found a grant")
+SCOPES = "actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|security-events|statuses"
+
+
+def permission_problems(text: str) -> list[str]:
+    """Every non-comment line naming permissions or checks, and every line of a permissions block,
+    must be in the plain block form; checks never write. A quoted, flow or split spelling fails."""
+    bad, block = [], None
+    for i, raw in enumerate(text.splitlines(), 1):
+        line = re.sub(r"\s+#.*$", "", raw)
+        if re.match(r"\s*#", raw) or not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if block is not None and indent > block:
+            m = re.fullmatch(rf" +({SCOPES}): (read|write|none)", line)
+            if not m or (m.group(1) == "checks" and m.group(2) != "read"):
+                bad.append(f"{i}: {raw.strip()}")
+            continue
+        block = None
+        if re.search(r"permissions", line, re.I):
+            m = re.fullmatch(r"( *)permissions:( \{\})?", line)
+            if not m:
+                bad.append(f"{i}: {raw.strip()}")
+            elif not m.group(2):
+                block = len(m.group(1))
+        elif re.search(r"\bchecks\b", line, re.I):
+            bad.append(f"{i}: {raw.strip()}")
+    return bad
+
+
+check("ci: every permission is in the plain block form and none writes check runs", permission_problems(ci) == [],
+      f"{permission_problems(ci)}")
+for form in ["checks: write", 'checks: "write"', "checks: 'write'", "checks:\n        write", '"checks": write']:
+    t2 = ci.replace("    permissions: {}\n", f"    permissions:\n      {form}\n", 1)
+    check(f"ci: a recorder grant `{form!r}` is refused", t2 != ci and permission_problems(t2) != [], "")
+for form in ["permissions: {checks: write}", "permissions: write-all", "permissions: 'write-all'", '"permissions": {}']:
+    t2 = ci.replace("    permissions: {}\n", f"    {form}\n", 1)
+    check(f"ci: `{form}` is refused", t2 != ci and permission_problems(t2) != [], "")
+check("ci: an inline comment naming checks: write is not a grant",
+      permission_problems("    permissions:\n      contents: read  # no checks: write\n") == [], "")
 check("ci: judge-artifacts takes no token", re.search(r"^    permissions: \{\}[ \t]*$", rec, re.M) is not None, rec[:300])
 check("ci: judge-artifacts runs on a successful main verdict only",
       "if: needs.verdict.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'" in rec, "")
 check("ci: judge-artifacts runs no action and checks out nothing", "uses:" not in rec, "")
+check("ci: judge-artifacts needs only the verdict", re.findall(r"^    needs: (.*)$", rec, re.M) == ["verdict"],
+      f"{re.findall(r'^    needs: (.*)$', rec, re.M)}")
+check("ci: the recorder reads its ids from the verdict's outputs and nothing else",
+      re.findall(r"\$\{\{([^}]*)\}\}", rec.split("steps:", 1)[-1]) ==
+      [" needs.verdict.outputs.baseline_id ", " needs.verdict.outputs.gates_id "],
+      f"{re.findall(r'[$][{][{]([^}]*)[}][}]', rec.split('steps:', 1)[-1])}")
+check("ci: the recorder env names those two",
+      "BASELINE_ID: ${{ needs.verdict.outputs.baseline_id }}" in rec and "GATES_ID: ${{ needs.verdict.outputs.gates_id }}" in rec, "")
 ver = blocks.get("verdict", "")
 check("ci: verdict outputs the ids of its own uploads",
       "baseline_id: ${{ steps.publish.outputs.artifact-id }}" in ver and "gates_id: ${{ steps.gates.outputs.artifact-id }}" in ver, "")

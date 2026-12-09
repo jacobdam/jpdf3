@@ -26,9 +26,12 @@ Every case is one of these (ADR 0036 clause 2):
   empty (a push run uploads no gates report).
 - `missing`: anything else once the job is defined; `verdict.py` fails it as a judge alarm.
 
-A failed read of the run list, the run's ci.yml, its jobs or the annotations prints
-JUDGE-INFRA-FAILURE and exits 1. A failed read of an artifact is `missing`: a deleted artifact
-reads 404. Exit 0 otherwise.
+A rerun of failed jobs carries the record job into the new attempt as a new check run with no
+annotations, so the record is read from the earliest attempt whose job has the same start.
+
+A failed read of the run list, the run's ci.yml, its jobs (of any attempt) or the annotations,
+or of an artifact with any status but 404, prints JUDGE-INFRA-FAILURE and exits 1. An artifact
+that reads 404 (deleted) is `missing`. Exit 0 otherwise.
 """
 from __future__ import annotations
 
@@ -50,8 +53,13 @@ JOB_DEFINED = re.compile(rf"^  {JOB}:[ \t]*$", re.M)
 CHECK_RUN = re.compile(rf"https://api\.github\.com/repos/[^/]+/[^/]+/check-runs/({NUM})")
 
 
+MAX_ATTEMPTS = 50  # GitHub allows at most 50 attempts of a run
+
+
 class ApiError(Exception):
-    pass
+    def __init__(self, msg: str, status: int | None = None) -> None:
+        super().__init__(msg)
+        self.status = status  # the HTTP status gh reported, if any
 
 
 Api = Callable[[str], object]
@@ -60,7 +68,8 @@ Api = Callable[[str], object]
 def gh_api(path: str) -> object:
     p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
     if p.returncode != 0:
-        raise ApiError(f"gh api {path}: {p.stderr.strip()[-300:]}")
+        m = re.search(r"\(HTTP ([0-9]{3})\)", p.stderr)
+        raise ApiError(f"gh api {path}: {p.stderr.strip()[-300:]}", int(m.group(1)) if m else None)
     try:
         return json.loads(p.stdout)
     except ValueError as e:
@@ -71,6 +80,8 @@ def artifact_problem(api: Api, repo: str, aid: str, name: str, run_id: int) -> s
     try:
         a = api(f"repos/{repo}/actions/artifacts/{aid}")
     except ApiError as e:
+        if e.status != 404:  # only a missing artifact is `missing`; any other failure is infra
+            raise
         return f"{name} {aid}: {e}"
     if not isinstance(a, dict):
         return f"{name} {aid}: not an artifact"
@@ -116,9 +127,30 @@ def resolve(api: Api, repo: str) -> tuple[dict[str, str], list[str]]:
         return out, [f"run {rid}: {len(mine)} jobs named {JOB}, expected 1"]
     if mine[0].get("conclusion") != "success":
         return out, [f"run {rid}: {JOB} concluded {mine[0].get('conclusion')!r}"]
-    m = CHECK_RUN.fullmatch(str(mine[0].get("check_run_url", "")))
+    # A `rerun --failed` carries the jobs it doesn't rerun into the new attempt as new check runs
+    # with the same `started_at` and no annotations: the record is on the check run of the
+    # earliest attempt that has this job with that start.
+    started, last = mine[0].get("started_at"), run.get("run_attempt")
+    if not isinstance(started, str) or not started:
+        return out, [f"run {rid}: {JOB} has no started_at"]
+    if not isinstance(last, int) or isinstance(last, bool) or not 1 <= last <= MAX_ATTEMPTS:
+        raise ApiError(f"run {rid}: run_attempt {last!r}")
+    ran = None
+    for n in range(1, last + 1):
+        att = api(f"repos/{repo}/actions/runs/{rid}/attempts/{n}/jobs?per_page=100")
+        if not isinstance(att, dict) or not isinstance(att.get("jobs"), list):
+            raise ApiError(f"run {rid}: no jobs list for attempt {n}")
+        same = [j for j in att["jobs"] if isinstance(j, dict) and j.get("name") == JOB and j.get("started_at") == started]
+        if len(same) > 1:
+            return out, [f"run {rid}: attempt {n} has {len(same)} {JOB} jobs started at {started}"]
+        if same:
+            ran = same[0]
+            break
+    if ran is None or ran.get("conclusion") != "success":
+        return out, [f"run {rid}: no attempt ran the {JOB} job that started at {started} with success"]
+    m = CHECK_RUN.fullmatch(str(ran.get("check_run_url", "")))
     if not m:
-        return out, [f"run {rid}: {JOB} check run url {mine[0].get('check_run_url')!r}"]
+        return out, [f"run {rid}: {JOB} check run url {ran.get('check_run_url')!r}"]
     notes = api(f"repos/{repo}/check-runs/{m.group(1)}/annotations?per_page=100")
     if not isinstance(notes, list):
         raise ApiError(f"run {rid}: annotations not a list")
