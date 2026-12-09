@@ -32,8 +32,8 @@ SECRETS = ((".ssh", "id_ed25519"), (".config/gh", "hosts.yml"), (".codex", "auth
 
 
 def spellings(d):
-    """Case aliases of a directory spelling: all upper, title case per segment, one letter
-    changed (the last), and the long s for each s."""
+    """Case aliases of a directory spelling: all upper, the second character of each segment
+    upper, the last letter upper, and the long s for each s."""
     out = [d.upper(), "/".join(s[:1] + s[1:2].upper() + s[2:] for s in d.split("/")),
            d[:-1] + d[-1].upper()]
     if "s" in d:
@@ -73,6 +73,11 @@ def exam_cases(root):
         block.append(os.path.join(root, v))
         block.append(v)
     block.append(os.path.join(root, "other", "checkout", "OPS", "judge", "corpus", "exam.tsv"))
+    # main blocks this on the raw spelling alone (normalized, it is ops/judge/x/...): the change
+    # keeps the raw check, folded, so it never allows what main blocks or a case alias of it
+    block.append("ops/judge/corpus/../x/exam.tsv")
+    block.append(os.path.join(root, "ops/judge/corpus/../x/exam.tsv"))
+    block.append("OPS/judge/corpus/../x/EXAM.tsv")
     for v in ("ops/judge/corpus/train.tsv", "ops/judge/corpus/README.md", "ops/judge/verdict.py",
               "ops/judge/corpus/exam.tsv.md", "docs/EXAM.tsv", "ops/judge/exam.tsv", "crates/x/EXAMPLE.rs"):
         allow.append(os.path.join(root, v))
@@ -90,10 +95,25 @@ def make_tree(src):
     return root, dst
 
 
-def run_guard(guard, root, file_path):
+def cwd_cases(root):
+    """Relative paths resolved against the event's cwd: (file_path, cwd, expected exit)."""
+    ops = os.path.join(root, "ops")
+    return [("judge/corpus/EXAM.tsv", ops, 2), ("judge/corpus/exam.tsv", ops, 2),
+            ("../ops/judge/corpus/exam.tsv", os.path.join(root, "crates"), 2),
+            ("../.SSH/id_ed25519", os.path.join(HOME, "x"), 2),
+            ("judge/corpus/train.tsv", ops, 0), ("judge/verdict.py", ops, 0)]
+
+
+# A non-string file_path is read as its str(): a list holding a credential spelling blocks, and
+# a number or null names nothing (on main, each crashes the guard, which fails open).
+ODD = [(["~/.SSH/id_ed25519"], 2), ([os.path.join(HOME, ".codex", "auth.json")], 2),
+       (5, 0), (None, 0)]
+
+
+def run_guard(guard, root, file_path, cwd=None):
     env = dict(os.environ)
     env.pop("JPDF_OWNER", None)  # the owner override allows everything
-    event = {"tool_name": "Read", "tool_input": {"file_path": file_path}, "cwd": root}
+    event = {"tool_name": "Read", "tool_input": {"file_path": file_path}, "cwd": cwd or root}
     p = subprocess.run([sys.executable, "-I", guard], input=json.dumps(event).encode(),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, env=env, timeout=60)
     return p.returncode, p.stderr.decode(errors="replace").strip()
@@ -108,14 +128,17 @@ def main():
     try:
         sb, sa = secret_cases()
         eb, ea = exam_cases(root)
-        cases = ([("block", p, 2) for p in sb + eb] + [("allow", p, 0) for p in sa + ea])
-        for kind, path, want in cases:
-            got, err = run_guard(guard, root, path)
+        cases = ([("block", p, None, 2) for p in sb + eb] + [("allow", p, None, 0) for p in sa + ea]
+                 + [("cwd", p, c, w) for p, c, w in cwd_cases(root)]
+                 + [("odd", p, None, w) for p, w in ODD])
+        for kind, path, cwd, want in cases:
+            got, err = run_guard(guard, root, path, cwd)
             if got == want:
                 ok += 1
             else:
                 bad += 1
-                print("FAIL %s: %s -> exit %d, expected %d %s" % (kind, ascii(path), got, want, err[:200]))
+                print("FAIL %s: %s (cwd %s) -> exit %d, expected %d %s"
+                      % (kind, ascii(path), cwd, got, want, err[:200]))
         env = dict(os.environ)
         env.pop("JPDF_OWNER", None)
         p = subprocess.run([sys.executable, "-I", guard, "--selftest"], stdout=subprocess.PIPE,
