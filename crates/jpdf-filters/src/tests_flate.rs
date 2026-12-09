@@ -337,7 +337,7 @@ fn an_image_filter_after_flate_is_left_in_rest() -> Result<(), FilterError> {
     Ok(())
 }
 
-/// A signal set from its `at`-th check on (1 is the first); it counts every check.
+/// A signal set at its `at`-th check only (1 is the first); it counts every check.
 struct FiresAt {
     at: usize,
     checks: std::sync::atomic::AtomicUsize,
@@ -349,7 +349,7 @@ impl jpdf_syntax::CancelSignal for FiresAt {
             .checks
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             .saturating_add(1);
-        n >= self.at
+        n == self.at
     }
 }
 

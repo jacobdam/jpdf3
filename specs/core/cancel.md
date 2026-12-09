@@ -35,9 +35,13 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    and `open_bytes` check none. `XrefDocument::set_cancel(cancel)` gives every later
    checkpoint a new signal (the next job's); `Cancel::never()` removes it.
 4. **`Cancelled` passes through.** `SyntaxError::Cancelled` is not a result about the bytes.
-   Like `NeedData`, every reader passes it on unchanged: the reader's tolerance paths catch
-   only `Malformed` (the chain read's rebuild, the used-entry rebuild, the scan's resync, the
-   lexer's resume), so a cancel never starts a rebuild or a tolerance.
+   Like `NeedData`, every reader passes it on unchanged: the reader's tolerance and fallback
+   paths catch only `Malformed` (the chain read's rebuild, the used-entry rebuild, the scan's
+   resync, the lexer's resume, an unusable indirect `/Length`, a `/Root` or `/Type` read for the
+   report), and a hybrid file's `/XRefStm` read catches `Malformed` and `Unsupported` (the
+   `XRefStmIgnored` tolerance). So a cancel never starts a rebuild or a tolerance. Before this
+   part the `/XRefStm` read ignored every error but a limit; it now returns `NeedData` and
+   `Cancelled` as it returns a limit (ADR 0049 point 6 names the two kinds it ignores).
 5. **After `Cancelled`, the caller cancels the job** (ADR 0045 point 5): `XrefDocument::cancel`
    puts `DocState` back to the operation's last commit point (the tally included) and ends it.
    The same call again is a new job: `begin` of the operation (no longer in progress) sets the
@@ -86,7 +90,9 @@ No exit code changes: `jpdf-cli` never passes a signal.
 
 ## Limits
 - **No new limit, and none changes.** A cancel only ends a job early; every check a limit
-  makes is unchanged, and at a checkpoint the limit is checked before the signal (item 2).
+  makes is unchanged. At a jpdf-syntax checkpoint the limit is checked before the signal
+  (item 2); a decode stage checks the signal before it reads its cap (item 6), so a cancelled
+  stage does no work, even one whose budget is spent.
 - **How late a cancel is seen.** Between two lexing checkpoints the reader does at most one
   token's or one loop step's work; between two decode checkpoints one stage's work, which the
   per-stream cap bounds. A loop with no checkpoint sees a cancel only at the next one; P31's
@@ -110,9 +116,17 @@ Self-check before review:
   - The signal checked before the limit: `a_spent_budget_wins_over_the_signal` fails.
   - A cancel caught as `Malformed` and tolerated (a rebuild started on it): the broken-chain
     fixture's every k must be `Cancelled`, not a rebuilt reader.
-  - A signal dropped by a rebuild or reset by `begin`/`restore`: the used-entry engine
-    fixture and `begin_and_restore_keep_the_signal`.
-  - A decode stage that works before its checkpoint: the decode test asserts the backend is not called and nothing is charged at that stage.
+  - A signal dropped by a rebuild: both rebuild fixtures assert that the open makes checks
+    after the part before the rebuild (the chain read alone in jpdf-syntax; the chain read and
+    the first walk in jpdf-engine), so the scan and second walk check the signal (by hand:
+    setting `Cancel::never()` before `rebuilt_by_scan`'s scan fails both, R1.2 of PR #1243).
+  - A signal reset by `begin` or a restore: `begin_and_restore_keep_the_signal`.
+  - A reader that swallows `Cancelled` (a tolerance or fallback that catches it): every fake
+    signal is set at its k-th check only, so a swallowed cancel reads on and returns `Ok`. The
+    hybrid fixture reads an `/XRefStm` stream, whose read ignored every error but a limit
+    before R1.1 of PR #1243 (by hand: the old catch-all fails at k = 187).
+  - A decode stage that works before its checkpoint: the decode test asserts the backend is
+    not called and nothing is charged at that stage.
   - A loop with no checkpoint at all passes every test (ADR 0046, What broken implementations
     still pass): only reviewers (P31) and M4's latency journeys see it.
 - **Each rule, its refusal and its near miss:**
@@ -142,7 +156,8 @@ One relaxed atomic load per checkpoint when a signal is given; none without one.
 
 ## Tests
 - `crates/jpdf-syntax/src/cancel_tests.rs`: `never_and_a_flag`,
-  `the_open_stops_at_every_checkpoint` (a chain read and a rebuild's scan, every k),
+  `the_open_stops_at_every_checkpoint` (a chain read, a rebuild's scan with checks after the
+  chain read's, and a hybrid file's `/XRefStm` stream; every k),
   `a_job_cancelled_at_every_checkpoint_restores_its_begin` (every k of a four-object job:
   `Cancelled`, then `cancel` leaves the state as at `begin`, and the same job again gives the
   same values and state), `begin_and_restore_keep_the_signal`,
@@ -151,5 +166,6 @@ One relaxed atomic load per checkpoint when a signal is given; none without one.
   (ASCIIHexDecode, FlateDecode and its predictor: three checkpoints, the charges and backend
   calls before each).
 - `crates/jpdf-engine/tests/cancel.rs`: `the_open_stops_at_every_checkpoint_and_opens_again`
-  (a two-page file and its used-entry rebuild, every k, then the same open as a new job),
+  (a two-page file and its used-entry rebuild, with checks after the first walk's; every k,
+  then the same open as a new job),
   `a_flag_set_before_the_open`.

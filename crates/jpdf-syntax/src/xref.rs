@@ -219,6 +219,23 @@ pub(crate) fn chain_only(
     (got, cause)
 }
 
+/// The chain read alone, as `parse` reads it, with a budget that checks `cancel` (tests that
+/// count the checks the chain read makes before a rebuild starts).
+#[cfg(test)]
+pub(crate) fn chain_with_cancel(data: &[u8], limits: &Limits, cancel: Cancel) {
+    let mut budget = LexBudget::new(data.len(), limits);
+    budget.set_cancel(cancel);
+    let mut cause = RebuildCause::NoStartxref;
+    let _ = XrefDocument::read_chain(
+        data.into(),
+        limits,
+        Mode::Refuse,
+        &budget,
+        &mut cause,
+        &mut false,
+    );
+}
+
 /// The bytes and objects the chain read alone charged to a fresh budget before it answered,
 /// as `parse` reads it.
 #[cfg(test)]
@@ -1508,7 +1525,7 @@ struct Source<'d, 'b> {
 /// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
-/// A limit is returned as it is.
+/// A limit, `NeedData` and `Cancelled` are returned as they are.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
@@ -1541,8 +1558,14 @@ fn read_xref_stm(
     });
     let end = match read {
         Ok(end) => end,
-        Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
-        Err(_) => {
+        // Only a stream that can't be read is ignored: a limit, missing bytes and a cancel are
+        // returned as they are (ADR 0049 point 6; specs/core/cancel.md item 4).
+        Err(
+            e @ (SyntaxError::LimitExceeded(_) | SyntaxError::NeedData(_) | SyntaxError::Cancelled),
+        ) => {
+            return Err(e);
+        }
+        Err(SyntaxError::Malformed { .. } | SyntaxError::Unsupported(_)) => {
             entries.truncate(kept);
             src.budget.restore(noted);
             return Ok(false);

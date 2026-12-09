@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 use crate::doc_state::{LexBudget, Operation};
 use crate::doc_state_tests::{four, obj, seen};
-use crate::{Cancel, FileBytes, Limits, Object, SyntaxError, XrefDocument};
+use crate::{Cancel, FileBytes, Limits, Object, SyntaxError, Tolerance, XrefDocument};
 
 const PAGE: Operation = Operation::new(2);
 
-/// A signal set from its `at`-th check on (1 is the first); it counts every check.
+/// A signal set at its `at`-th check only (1 is the first), and clear at every other: a reader
+/// that swallowed a `Cancelled` would read on and return `Ok`. It counts every check.
 struct FiresAt {
     at: usize,
     checks: AtomicUsize,
@@ -21,7 +22,7 @@ struct FiresAt {
 impl crate::CancelSignal for FiresAt {
     fn is_set(&self) -> bool {
         let n = self.checks.fetch_add(1, SeqCst).saturating_add(1);
-        n >= self.at
+        n == self.at
     }
 }
 
@@ -68,13 +69,16 @@ fn never_and_a_flag() {
     assert_eq!(SyntaxError::Cancelled.to_string(), "cancelled");
 }
 
-/// The open of a reader is a job: a signal set at any of its checkpoints, for every k of a
-/// chain read and of a rebuild's scan, is `Cancelled`, and one more check than the open makes
-/// is never reached. The open with no signal gives the same reader as one whose signal never
-/// fires.
+/// The open of a reader is a job: a signal set at any of its checkpoints, for every k, is
+/// `Cancelled`, and one more check than the open makes is never reached. The files: a chain
+/// read; a rebuild's scan, which makes checks after the chain read's (so the rebuild keeps the
+/// signal); and a hybrid file whose `/XRefStm` stream is read (a cancel there is returned, not
+/// read as `XRefStmIgnored`). The open with no signal gives the same reader as one whose signal
+/// never fires.
 #[test]
 fn the_open_stops_at_every_checkpoint() {
-    for (data, rebuilt) in [(four(), false), (broken(), true)] {
+    let hybrid = crate::xref_stream_tests::hybrid("", "/XRefStm {at}", "ok");
+    for (data, rebuilt) in [(four(), false), (broken(), true), (hybrid, false)] {
         let (counter, cancel) = fires_at(usize::MAX);
         let doc = parse(&data, cancel).expect("opens");
         let checks = counter.checks.load(SeqCst);
@@ -82,6 +86,22 @@ fn the_open_stops_at_every_checkpoint() {
         let plain = XrefDocument::parse(&data, &Limits::default()).expect("opens");
         assert_eq!(seen(&doc), seen(&plain));
         assert_eq!(plain.recovery().rebuild().is_some(), rebuilt);
+        assert!(
+            !plain
+                .recovery()
+                .tolerances()
+                .contains(Tolerance::XRefStmIgnored),
+            "the hybrid's stream is read"
+        );
+        if rebuilt {
+            let (chain, cancel) = fires_at(usize::MAX);
+            crate::xref::chain_with_cancel(&data, &Limits::default(), cancel);
+            let before = chain.checks.load(SeqCst);
+            assert!(
+                before > 0 && before < checks,
+                "{before} of {checks} before the scan"
+            );
+        }
         for k in 1..=checks {
             let (_, cancel) = fires_at(k);
             assert_eq!(

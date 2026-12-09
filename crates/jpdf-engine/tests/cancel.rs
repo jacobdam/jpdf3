@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 use jpdf_engine::{Cancel, CancelSignal, Document, EngineError, Limits, RebuildCause};
+use jpdf_syntax::{FileBytes, XrefDocument};
 use jpdf_testgen::minimal_pdf;
 
-/// A signal set from its `at`-th check on (1 is the first); it counts every check.
+/// A signal set at its `at`-th check only (1 is the first), and clear at every other: an open
+/// that swallowed a `Cancelled` would read on and return a document. It counts every check.
 struct FiresAt {
     at: usize,
     checks: AtomicUsize,
@@ -17,7 +19,7 @@ struct FiresAt {
 impl CancelSignal for FiresAt {
     fn is_set(&self) -> bool {
         let n = self.checks.fetch_add(1, SeqCst).saturating_add(1);
-        n >= self.at
+        n == self.at
     }
 }
 
@@ -71,6 +73,22 @@ fn the_open_stops_at_every_checkpoint_and_opens_again() {
         assert_eq!(recovery, Ok(rebuild));
         let checks = counter.checks.load(SeqCst);
         assert!(checks > 10, "{checks} checkpoints");
+        if rebuild.is_some() {
+            // The chain read and the first walk alone, which misses: the rebuild's scan and
+            // second walk make checks after them, so they keep the open's signal.
+            let (first, cancel) = fires_at(usize::MAX);
+            let limits = Limits::default();
+            let bytes = FileBytes::whole(&pdf, &limits).expect("store");
+            let xref = XrefDocument::parse_bytes_with_cancel(bytes, &limits, cancel);
+            // The walk misses the moved entry (`Malformed`): the trigger of the rebuild.
+            let walked = xref.map(|x| jpdf_cos::flat_page_tree(&x, &limits).is_err());
+            assert_eq!(walked, Ok(true), "the first walk misses");
+            let before = first.checks.load(SeqCst);
+            assert!(
+                before > 0 && before < checks,
+                "{before} of {checks} before the rebuild"
+            );
+        }
         for k in 1..=checks {
             let (_, cancel) = fires_at(k);
             assert_eq!(open(&pdf, cancel), Err(EngineError::Cancelled), "k = {k}");
