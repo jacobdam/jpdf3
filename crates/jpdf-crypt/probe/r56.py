@@ -6,9 +6,10 @@ item 7): an implementation of ISO 32000-2 Algorithms 2.A, 2.B, 11, 12 and 13 on 
     python3 -I r56.py check            unlock every case of the tests with this code: who, key,
                                        the rounds of each Algorithm 2.B run, the /Perms block
 
-`check` reads the vector table and the cases from ../src/tests/aesv3.rs. The output of both,
-with the tool versions, is r56.txt next to this file. The probe mode that opens near-miss
-files with qpdf and mutool is #912's (ADR 0033 task 3).
+`check` reads the vector table and the cases from ../src/tests/aesv3.rs, and first checks that
+the table's forged rows are what `forge` prints. The output of both, with the tool versions,
+is r56.txt next to this file. The probe mode that opens near-miss files with qpdf and mutool is
+#912's (ADR 0033 task 3).
 """
 
 import hashlib
@@ -141,6 +142,11 @@ def check():
     """Exits non-zero when a case's who, rounds or key differs from the tests' table."""
     vs = vectors()
     failed = []
+    # The forged rows of the test file are forge's output, byte for byte.
+    for n, r, u, o, kw in FORGED:
+        if n not in vs or row(vs[n]) != row(make(n, r, u, o, **kw)):
+            print(n, "FORGED-ROW-DIFFERS")
+            failed.append(n + " forged row")
     for f in cases():
         pw = {"~": "", "X126": X127[1:]}.get(f[1], f[1].replace("X127", X127).replace("O127", O127))
         v = vs[f[0]]

@@ -305,6 +305,7 @@ fn the_perms_check() {
         r6 | P 4294963904 | user6 | fffff2c0 Mismatch
         r6pnom | - | user | fffffffc NoMarker
         r6pnom | P 0 | user | 00000000 NoMarker
+        r6pnom | P -1 | user | ffffffff NoMarker
         r6meta | - | user6m | fffffffc Match
         r6meta | EncryptMetadata true | user6m | fffffffc Match
         r6 | EncryptMetadata false | user6 | fffffffc Match
@@ -317,6 +318,56 @@ fn the_perms_check() {
         let (r, _) = run_on(&edited(f[0], edits), &[], Some(f[2]));
         let got = r.map(|(_, _, p, c)| format!("{p:08x} {c:?}"));
         assert_eq!(got, Ok(f[3].to_string()), "{line}");
+    }
+}
+
+/// The marker and the permission bytes, on `/Perms` blocks encrypted here with `r6`'s file key
+/// (AES-256, one block, a zero IV): bytes 0 to 3 (low-order first), 4 to 7 (not read), 8
+/// (`/EncryptMetadata`'s letter, not read), 9 to 11 (the marker), 12 to 15 (not read). Each
+/// marker that differs from `adb` in one byte is `NoMarker` with `r6`'s `/P` -4 applying
+/// whole, though the block's permissions (`c0f2ffff`, -3392) grant less; `adb` intersects them.
+/// Columns: the block (hex), the permissions (hex) and the check.
+#[test]
+fn the_perms_block() {
+    let cases = "c0f2ffffffffffff54616462a4b22b39:fffff2c0:Mismatch \
+        c0f2ffff000000004661646200000000:fffff2c0:Mismatch \
+        fcffffffffffffff54616462a4b22b39:fffffffc:Match \
+        c0f2ffffffffffff54786462a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54617862a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54616478a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54414442a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff54006462a4b22b39:fffffffc:NoMarker \
+        c0f2ffffffffffff616462a4b22b3900:fffffffc:NoMarker \
+        c0f2ffffffffffffff54616462a4b22b:fffffffc:NoMarker";
+    let (base, file_key) = vector("r6");
+    let limits = DecodeLimits {
+        max_output_bytes: 16,
+        max_image_pixels: 0,
+        max_image_dimension: 0,
+        max_image_components: 0,
+        max_working_bytes: 0,
+        max_ops: 0,
+    };
+    for row in cases.split_whitespace() {
+        let f: Vec<&str> = row.split(':').collect();
+        let enc = OwnCrypto.aes_cbc(
+            Direction::Encrypt,
+            &file_key,
+            &[0; 16],
+            &hex(f[0]),
+            Padding::None,
+            &limits,
+        );
+        let Ok(perms) = enc else { panic!("{row}") };
+        let mut d = base.clone();
+        for (k, v) in &mut d.0 {
+            if k.as_slice() == b"Perms" {
+                *v = Object::String(perms.clone());
+            }
+        }
+        let (r, _) = run_on(&d, &[], Some("user6"));
+        let got = r.map(|(_, _, p, c)| format!("{p:08x}:{c:?}"));
+        assert_eq!(got, Ok(format!("{}:{}", f[1], f[2])), "{row}");
     }
 }
 

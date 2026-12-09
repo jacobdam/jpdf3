@@ -512,12 +512,15 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
     check: `the_perms_check` has a `Match` (`r6`, `r6perm`, `r6pf`), a `Mismatch` where `/Perms`
     grants less than `/P` (`r6pmis`), where `/P` grants less (`r6` with `/P` -3392 or 0) and where
     each grants a bit the other doesn't (`r6pmis` with `/P` -3900), a `NoMarker` (`r6pnom`, its
-    marker `xdb`), and revision 5's `NotChecked` with `/P` 0, so a check that ignored the marker,
-    took `/Perms` or `/P` alone on a mismatch, or ran for revision 5 fails it; the equivalence test
-    compares the permissions and the check too, with revision 6 rows for `/P` and `/Perms`. Every
-    row of item 3's `/V 5` terms has a rejected value and its accepted neighbour in
-    `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is tested on each kind of AES
-    call (rounds, `/UE`, `/Perms`) and on SHA-2. The repeated-key reading has
+    marker `xdb`, with a `/P` that grants more than its block), and revision 5's `NotChecked` with
+    `/P` 0; `the_perms_block` encrypts chosen blocks with `r6`'s file key: a marker that differs
+    from `adb` in each of its three bytes, in case, or by a shift of one byte either way is
+    `NoMarker` with `/P` whole, though the block grants less. So a check that ignored the marker or
+    read part of it, intersected without it, took `/Perms` or `/P` alone on a mismatch, or ran for
+    revision 5 fails; the equivalence test compares the permissions and the check too, with revision
+    6 rows for `/P` and `/Perms`. Every row of item 3's `/V 5` terms has a rejected value and its
+    accepted neighbour in `aes_dictionary_edits` or `aes_scheme`. A backend's wrong length is tested
+    on each kind of AES call (rounds, `/UE`, `/Perms`) and on SHA-2. The repeated-key reading has
     `repeats_read_as_the_rebuilt_dictionary` (item 3): a rule of jpdf-crypt's own that differs from
     `Dict::get`'s answer on a shape it builds fails it. Not seen: a revision 5 or 6 file written by
     another producer than qpdf, a password that SASLprep changes (ADR 0022 task 2), a repeat shape
@@ -582,8 +585,9 @@ also counts SHA-2 runs and AES calls and checks each AES call's cap):
   counting wrapper records), which also asserts that no MD5 or RC4 call runs.
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
-- `the_perms_check`: item 6's `/Perms` check, 19 rows (file, edits, password, the
-  permissions and the check).
+- `the_perms_check`: item 6's `/Perms` check, 20 rows (file, edits, password, the
+  permissions and the check); `the_perms_block`: 10 `/Perms` blocks encrypted with `r6`'s file
+  key, the marker's near misses.
 - `aes_dictionary_edits` (64 rows, and the owner password refused on a 49-byte `/O` and `/U`),
   `lookups_are_bounded`, `aes_scheme`, `aes_id_and_order`, `aes_candidates`: item 3's `/V 5`
   terms, items 2 and 4. Each rejected row asserts that no hash or cipher call ran.
@@ -598,11 +602,11 @@ no published revision 5 or 6 vectors to check against, so the vectors are qpdf's
 implementations'.
 
 `crates/jpdf-crypt/probe/r56.py` is that independent implementation for revisions 5 and 6
-(Algorithms 2.A, 2.B and 11 to 13, on hashlib and the `openssl enc` command; written from
-ISO 32000-2, not from jpdf). It runs by hand, not in CI (it needs `openssl`): `python3 -I
-r56.py forge` prints the forged rows of `VECTORS`, which must equal the test file's, and
-`python3 -I r56.py check` unlocks each case of
+(Algorithms 2.A, 2.B and 11 to 13, on hashlib and the `openssl enc` command; written from ISO
+32000-2, not from jpdf). It runs by hand, not in CI (it needs `openssl`): `python3 -I r56.py
+forge` prints the forged rows of `VECTORS`, and `python3 -I r56.py check` first exits non-zero
+when the test file's forged rows differ from them, then unlocks each case of
 `aes_vectors_unlock_with_the_user_and_the_owner_password` read from the test file and exits
 non-zero when its who, key or rounds differ from the test's row; for revision 6 it prints the
-decrypted `/Perms` block, the source of `the_perms_check`'s `Match`, `Mismatch` and
-`NoMarker` rows. `probe/r56.txt` holds both outputs with the tool versions.
+decrypted `/Perms` block, the source of `the_perms_check`'s `Match`, `Mismatch` and `NoMarker`
+rows. `probe/r56.txt` holds both outputs with the tool versions.
