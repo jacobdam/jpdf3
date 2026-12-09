@@ -114,7 +114,9 @@ backend, the budget), once, for every stream decode.
    limits harness (specs/tooling/limits.md) the cases that order allows: (a) the most decoded
    bytes a cross-reference stream can produce within the limits, then `cache-history`'s pages;
    (b) a chain of cross-reference streams whose decodes together reach the per-document decode
-   budget, each within the per-stream cap. Both pass against their baselines on Linux (in
+   budget, each within the per-stream cap, which ends with exit 2 and the decoded-bytes limit's
+   kind (case (a) ends with exit 0, or exit 2 when its entries pass `max_xref_entries`; the
+   task's spec row fixes which). Both pass against their baselines on Linux (in
    `cargo xtask ci linux`) and on macOS (the worker runs `cargo xtask ci macos`'s limits step on
    the mini and posts its output on the PR, since CI runs it on pushes to main only). The
    history-then-decode order becomes reachable with filtered object streams, so task 4 adds
@@ -159,11 +161,11 @@ tightened `max_decoded_bytes_per_stream` stops a decode the default would allow.
 ## Enforcement
 1. **Types:** the seam trait and the required `Box<dyn StreamDecoder>` argument of
    `XrefDocument::parse` and `open` (point 3): no open exists without a decoder chosen. The
-   seam's call takes the limits and the counter from the document, and the decoder holds
-   neither, so a decoder can't use other limits or a counter of its own. Types can't stop
-   another crate from building a `DecodeBudget` (jpdf-filters' own tests build one, so its
-   constructor stays public), and they can't tell the engine's decoder from `NoDecoder`:
-   Verification's tests and P34's reviewer check cover both.
+   seam's call hands the decoder the document's limits and counter, and the decoder holds
+   neither. Types can't stop a decoder from using other limits or building a `DecodeBudget` of
+   its own (jpdf-filters' own tests build one, so its constructor stays public), and they can't
+   tell the engine's decoder from `NoDecoder`: Verification's tests (the counter drop, the
+   tightened cap, the two-stream limit) and P34's reviewer check cover them.
 2. **A gate:** the jpdf-cli dependency gate (tools/jpdf-cli/tests/dependency_gate.rs, not
    protected) with its new allowed set and registry rule (point 4), so a further crate, or
    another version of an allowed one, on the path still fails it, and the limits harness's new
@@ -181,21 +183,26 @@ tightened `max_decoded_bytes_per_stream` stops a decode the default would allow.
   fresh-counter mutant passes the first and fails this), the limits the fake receives equal to
   the document's, and `NoDecoder`'s message per kind (today's exit-3 texts).
 - Task 2's tests in jpdf-filters: each refused chain (each image filter, `Crypt` in a
-  cross-reference stream) fails before any charge (the counter unchanged), and an integration
+  cross-reference stream) fails before any charge (the counter unchanged); a decode lowers the
+  counter it is handed by exactly the decoded length, and a second decode through the same
+  decoder fails at what the first left (a decoder that builds its own counter fails both); and
+  an integration
   test (crates/jpdf-filters/tests/, with the jpdf-backends dev-dependency it already has) opens
   a FlateDecode + `/Predictor 12` cross-reference stream file through `XrefDocument::parse` with
   the jpdf-filters decoder, the file verified once with qpdf and mutool.
 - Task 3's engine and jpdf-cli tests open the same file through `Document::open` and
   `jpdf-cli info` (exit 0), and the same file with `max_decoded_bytes_per_stream` set one below
-  the stream's decoded length exits 2; the `NoDecoder` mutant and the "default limits" mutant of
-  the engine's decoder fail them.
+  the stream's decoded length exits 2; a chain of two Flate cross-reference streams, each under
+  the per-stream cap, opens with the decoded-bytes limit set to their total and exits 2 with
+  that limit's kind one byte below it; the `NoDecoder`, "default limits" and "fresh counter"
+  mutants of the engine's decoder fail them.
 - The harness cases (a) to (c) on Linux and macOS; ADR 0045's starved-source harness (#1164)
   covers point 2's restore once it lands, with a chain of two filtered sections as a fixture
   (its Requirements on future callers point 2 already asks decoders to read their bytes whole).
 - **What still passes:** a later decode written straight against `jpdf_filters::decode` with a
   counter borrowed from the document still charges the one counter but skips the seam's kind
-  rules; a decode that builds its own `DecodeBudget` passes every test that doesn't reach its
-  limit; only P34's reviewer check sees them. A backend that allocates outside `jpdf-mem`
+  rules, and a later decoder (not task 2's) that builds its own `DecodeBudget` passes every
+  test written before it; only P34's reviewer check sees them. A backend that allocates outside `jpdf-mem`
   without an `admit` is seen only by the harness, and only on the inputs it runs. #1008's buffer
   growth (the miniz adapter doubling up to the cap) is measured by case (a), not prevented.
 
