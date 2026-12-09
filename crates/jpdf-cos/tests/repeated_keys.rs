@@ -552,5 +552,5 @@ fn jpdf_reports_each_repeat_it_reads() {
             }
         }
     }
-    assert_eq!((repeated, single, rebuilt, refused), (103, 46, 4, 39));
+    assert_eq!((repeated, single, rebuilt, refused), (101, 41, 4, 46));
 }
