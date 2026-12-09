@@ -10,8 +10,9 @@ Each argument is the file under test: the live protected file, or a patched copy
 imports the three Python files from the paths given, each with the lib/common.py beside it;
 a copy with no lib/ beside it gets the first lib/common.py already on the path (an earlier
 file's, else the repo's ops/judge/lib). It never writes next to them and works in a temporary
-directory. The reference cases and the verdict's count cases need qpdf on PATH and are skipped,
-with a SKIP line, without it.
+directory. The reference cases and the verdict's cases with a real qpdf need qpdf on PATH and
+are skipped, with a SKIP line, without it; the verdict's count cases also run with its qpdf call
+stubbed, so they run on Linux CI too.
 Python 3.11+ (tomllib). Exit 0 when every case passed, 1 otherwise.
 """
 from __future__ import annotations
@@ -132,39 +133,66 @@ def test_verdict(verdict, ref_mod) -> None:
         except Exception as e:
             ok, why = None, repr(e)
         check(ok is False and why == "error", "other kinds: a non-ok status still fails before grading")
+        # the count cases without qpdf (run on Linux CI, #1133 R1.1): the verdict module's qpdf
+        # call is stubbed to print each input's count, so every output form and status is graded
+        stub_counts = {"unl-r6-0.pdf": (0, b"3\n"), "unl-r6-1.pdf": (0, b"1\n"),
+                       "unl-r6-3.pdf": (2, b""), "unl-r6-4.pdf": (0, b"three\n"), "unl-r6-5.pdf": (0, b"")}
+        calls: list = []
+
+        def fake_qpdf(cmd, timeout_s=120):
+            calls.append(cmd)
+            code, out = stub_counts.get(Path(cmd[-1]).name, (2, b""))
+            return subprocess.CompletedProcess(cmd, code, out, b"")
+
+        for name in stub_counts:
+            (probes / "inputs" / name).write_bytes(b"stub input")
+        real_run_tool = verdict.C.run_tool
+        verdict.C.run_tool = fake_qpdf
+        try:
+            check(grade("open", "ok", '{"pages": 3}'), "stub: exit 0 with the input's page count passes")
+            check(calls and calls[-1] == ["qpdf", "--password=pw", "--show-npages", str(probes / "inputs" / "unl-r6-0.pdf")],
+                  "stub: the count is read with exactly `qpdf --password=<plan password> --show-npages <input>`")
+            check(grade("open", "ok", '{"pages": 3}\n'), "stub: a trailing newline is fine")
+            check(grade("open", "ok", '{"pages": 1}', inp="unl-r6-1.pdf"), "stub: the count is read per input")
+            for out, why in (('{"pages": 2}', "one page short"), ('{"pages": 4}', "one page over"),
+                             ('{"pages": "3"}', "the count as a string"), ('{"pages": 3.0}', "the count as a float"),
+                             ('{"page": 3}', "a misspelled key"), ('[3]', "a JSON array"), ('pages: 3', "non-JSON output"),
+                             ('null', "null"), (None, "no stdout recorded")):
+                check(not grade("open", "ok", out), f"stub: {why} fails")
+            check(not grade("open", "ok", '{"pages": true}', inp="unl-r6-1.pdf"), "stub: true for a 1-page input fails")
+            for st in ("error", "unsupported", "crash", "timeout", "missing"):
+                check(not grade("open", st, '{"pages": 3}'), f"stub: status {st} fails")
+            # a count qpdf can't read is the judge's fault: the verdict stops, whatever the CLI did
+            for inp, what in (("unl-r6-3.pdf", "qpdf exits 2"), ("unl-r6-4.pdf", "qpdf prints no integer"),
+                              ("unl-r6-5.pdf", "qpdf prints nothing")):
+                for st in ("ok", "error"):
+                    got = outcome("open", st, '{"pages": 3}', inp=inp)
+                    check(got == 75, f"stub: {what} stops the verdict, exit 75, for CLI status {st} ({got})")
+            calls.clear()
+            check(grade("refuse", "error", inp="unl-r6-3.pdf") and not calls, "stub: a refuse probe runs no qpdf")
+        finally:
+            verdict.C.run_tool = real_run_tool
+        for name in stub_counts:
+            (probes / "inputs" / name).unlink()
         if not shutil.which("qpdf"):
-            print("  SKIP verdict count cases: qpdf is not on PATH")
+            print("  SKIP verdict cases with a real qpdf: qpdf is not on PATH")
         else:
             made = [encrypted_fixture(ref_mod, probes / "inputs" / name, n, "pw", "pw-owner")
                     for name, n in (("unl-r6-0.pdf", 3), ("unl-r6-1.pdf", 1))]
             check(all(made), "fixtures of 3 and 1 pages made with qpdf")
             # a decoy count file where unlock.json was: the verdict reads no count from the reference dir
             (refdir / "unlock.json").write_text(json.dumps({"unl-r6-0.pdf": {"pages": 5}, "unl-r6-1.pdf": {"pages": 5}}))
-            # each "open" case: the input's page count passes; every near miss fails
-            check(grade("open", "ok", '{"pages": 3}'), "open: exit 0 with the input's page count passes")
-            check(grade("open", "ok", '{"pages": 3}', pw="pw-owner"), "open: the owner password reads the same count")
-            check(grade("open", "ok", '{"pages": 3}\n'), "open: a trailing newline is fine")
-            check(grade("open", "ok", '{"pages": 1}', inp="unl-r6-1.pdf"), "open: the count is read per input")
-            check(not grade("open", "ok", '{"pages": 5}'), "open: the count in a reference-dir unlock.json fails")
-            check(not grade("open", "ok", '{"pages": 2}'), "open: one page short fails")
-            check(not grade("open", "ok", '{"pages": 4}'), "open: one page over fails")
-            check(not grade("open", "ok", '{"pages": "3"}'), "open: the count as a string fails")
-            check(not grade("open", "ok", '{"pages": 3.0}'), "open: the count as a float fails")
-            check(not grade("open", "ok", '{"pages": true}', inp="unl-r6-1.pdf"), "open: true for a 1-page input fails")
-            check(not grade("open", "ok", '{"page": 3}'), "open: a misspelled key fails")
-            check(not grade("open", "ok", '[3]'), "open: a JSON array fails")
-            check(not grade("open", "ok", 'pages: 3'), "open: non-JSON output fails")
-            check(not grade("open", "ok"), "open: no stdout recorded fails")
-            check(not grade("open", "ok", 'null'), "open: null fails")
-            for st in ("error", "unsupported", "crash", "timeout", "missing"):
-                check(not grade("open", st, '{"pages": 3}'), f"open: status {st} fails")
-            # a count qpdf can't read is the judge's fault: the verdict stops, whatever the CLI did
+            check(grade("open", "ok", '{"pages": 3}'), "qpdf: exit 0 with the input's page count passes")
+            check(grade("open", "ok", '{"pages": 3}', pw="pw-owner"), "qpdf: the owner password reads the same count")
+            check(grade("open", "ok", '{"pages": 1}', inp="unl-r6-1.pdf"), "qpdf: the count is read per input")
+            check(not grade("open", "ok", '{"pages": 5}'), "qpdf: the count in a reference-dir unlock.json fails")
+            check(not grade("open", "ok", '{"pages": 4}'), "qpdf: one page over fails")
             (probes / "inputs" / "unl-r6-2.pdf").write_bytes(b"not a PDF")
-            for st, why in (("ok", "a CLI that printed a count"), ("error", "a CLI that failed")):
+            for st in ("ok", "error"):
                 got = outcome("open", st, '{"pages": 3}', pw="jpdf-wrong")
-                check(got == 75, f"open: a plan password qpdf refuses stops the verdict, for {why} ({got})")
+                check(got == 75, f"qpdf: a plan password qpdf refuses stops the verdict, for CLI status {st} ({got})")
                 got = outcome("open", st, '{"pages": 3}', inp="unl-r6-2.pdf")
-                check(got == 75, f"open: an input qpdf can't open stops the verdict, for {why} ({got})")
+                check(got == 75, f"qpdf: an input qpdf can't open stops the verdict, for CLI status {st} ({got})")
     m = verdict.probe_metrics({"a": {"kind": "unlock", "ok": True, "why": ""}, "b": {"kind": "unlock", "ok": True, "why": ""},
                                "c": {"kind": "unlock", "ok": False, "why": "x"}})
     check(m.get("probe_unlock") == 0.6667, "probe_metrics reports probe_unlock as the pass ratio")

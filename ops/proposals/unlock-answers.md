@@ -9,7 +9,7 @@ and fails against the new files, so it goes in the same owner commit.
 
 Files:
 - [`unlock-answers/judge.diff`](unlock-answers/judge.diff): the four protected files (`git apply`
-  from the repository root; 74 lines added, 27 removed).
+  from the repository root; 84 lines added, 27 removed).
 - [`unlock-answers/test-unlock.py`](unlock-answers/test-unlock.py): the new copy of
   `ops/protected-tests/m1-decrypt-probe/test-unlock.py`.
 
@@ -50,15 +50,17 @@ same way. judge-cache-scope fixed integrity, not secrecy.
 3. **`ci.yml` `untrusted`: the probe plan arrives after the build.** The `download-artifact`
    step for the probe plan moves from before `fmt` to just before `Run jpdf-cli`. The PR's
    build scripts and tests then run before this run's inputs are on disk. This only raises the
-   bar (see Residual risk). A comment on the reference job's upload records the rule: nothing
-   in it is an answer a run draws.
+   bar: PR code holding the run's token can download `probe-plan` whenever it runs, and a
+   process it leaves behind can wait for `probes/` (see Residual risk). A comment on the
+   reference job's upload records the rule: nothing in it is an answer a run draws.
 4. **`selftest.py` (`--e2e`, run by the reference job on every full run):** `unlock_unit`
-   checks that after a real `reference.py` run the reference dir holds no unlock file and the
-   plan holds all 75 unlock probes. It also makes its own 7-page R6 fixture with
+   checks that after a real `reference.py` run the reference dir holds only `reference.json`,
+   `png/*` and `txt/*`, that `reference.json` holds only `tools` and `files`, and that the plan
+   holds all 75 unlock probes. It also makes its own 7-page R6 fixture with
    `unlock_fixture` and qpdf, so the expected count comes from the test, not from the code
    under test, and grades it through `verdict.check_unlock`:
    - 7 pages passes, with the user password and with the owner password;
-   - 8 pages, `true`, or exit 2 fails;
+   - 8 pages, `true`, `"7"`, `7.0`, non-JSON output, or exit 2 fails;
    - a refused wrong password passes; an accepted wrong password fails;
    - a missing input exits 75, for an `open` probe and for a `refuse` probe;
    - a count qpdf can't read (a plan password it refuses) exits 75.
@@ -103,26 +105,40 @@ code can't write (the reference job's upload by id), with the judge's own qpdf (
 | Case | Result | Test (CI-run: `selftest --e2e` in the reference job) |
 |---|---|---|
 | `open`, CLI exit 0 with qpdf's count | pass | `unlock unit: 7 pages with jpdf-user passes`, `... jpdf-owner passes` |
-| `open`, another count, `true`, a string, a float, null, no stdout, bad JSON | fail | `8 pages or true ... fails` (CI); every listed form in test-unlock.py (macOS) |
+| `open`, another count, `true`, a string, a float, null, no stdout, bad JSON | fail | `8 pages, true, "7" or 7.0 ... fails`, `non-JSON output ... fails`; every listed form in test-unlock.py's `stub:` cases (Linux CI too) |
 | `open`, CLI status not `ok` | fail with the status | `exit 2 with ... fails` |
 | `refuse`, CLI exit 2 | pass | `wrong password refused passes` |
 | `refuse`, any other status | fail | `wrong password accepted fails` |
 | input missing (`open` or `refuse`) | exit 75 | `a missing input is an infra failure`, `... for a refuse probe too` |
 | qpdf exit non-zero with the plan's password | exit 75 | `a count qpdf can't read is an infra failure` |
-| qpdf exit 0 but stdout not an ASCII integer | exit 75 | not reachable with a real qpdf; same branch as above (`want is None`) |
+| qpdf exit 0 but stdout not an ASCII integer | exit 75 | test-unlock.py `stub: qpdf prints no integer ...`, `stub: qpdf prints nothing ...` (a real qpdf doesn't do it) |
 | `unlock.json` left in the reference dir (a decoy) | ignored | test-unlock.py `the count in a reference-dir unlock.json fails` |
 
-On Linux CI (`cargo xtask protected-tests` in `project-linux`) there is no qpdf, so
-test-unlock.py skips its count cases with a SKIP line. The selftest cases above run with qpdf
-in the reference job on every full run, so each failing branch has a CI-run case (P24 clause 3).
+On Linux CI (`cargo xtask protected-tests` in `project-linux`) there is no qpdf. There
+test-unlock.py runs its verdict count cases with the verdict module's qpdf call stubbed (the
+`stub:` cases: every output form and status, the exact qpdf command, and the three ways qpdf
+can fail to give a count), and skips, with a SKIP line, only its cases with a real qpdf and its
+reference cases. Without qpdf the new copy runs 47 cases, main's copy 42. The selftest cases
+above run with qpdf in the reference job on every full run. So each failing branch has a
+CI-run case (P24 clause 3). Of the mutant `got = int(got)` in check_unlock, which would pass
+`"3"` and `3.0`, the stub cases fail 3 of 47 without qpdf.
 
 ## Tests run (session of 2026-12-09, macOS, qpdf 12.4.2, Python 3.12 venv with pillow 12.0.0, numpy and pyhanko 0.38.1)
 
-- `test-unlock.py` (new copy) against the patched files: **224/224 passed**. Against main's
-  files: 215/224. The 9 failures are exactly the changed behaviour: the missing-input stops,
-  the qpdf-read counts, and an empty reference dir.
+- `test-unlock.py` (new copy) against the patched files: **235/235 passed**; with qpdf off
+  PATH, 47/47 (the rest skip). Against main's files: 217/235. The 18 failures are exactly the
+  changed behaviour: the missing-input stops, the counts read with qpdf (stubbed and real), the
+  stops when qpdf gives no count, and an empty reference dir.
+- The protected-test runner, as P5 asks: `cargo xtask protected-tests --copy
+  ops/judge/verdict.py=<copy> --copy ops/judge/reference.py=<copy> --copy
+  .github/workflows/ci.yml=<copy> --test m1-decrypt-probe=ops/proposals/unlock-answers/test-unlock.py`
+  passes every macOS entry (exit 0; `m1-decrypt-probe` 235/235, `ci-records-fast-path` ok on
+  the patched ci.yml). Without `--test`, main's `m1-decrypt-probe` test fails on purpose against
+  the patched files: it exits 75 (`JUDGE-INFRA-FAILURE`, its input has no `unlock.json` count
+  any more), which is why step 2 of Apply replaces it in the same commit. No entry lists
+  `ops/judge/selftest.py`, so it takes no `--copy`.
 - `selftest.py`'s `e2e()` from the patched copy on the fetched smoke corpus (60-file sample):
-  **PASS, 0 failures**. The 14 new `unlock unit` checks passed. The good fake still scores
+  **PASS, 0 failures**. The 17 new `unlock_unit` checks passed. The good fake still scores
   `probe_unlock` 1.0, and the leaky fake (which accepts a wrong password) 0.6667.
   `unit()` is unchanged by this diff; it needs the repository root, so it was not run on the
   copy.
@@ -149,7 +165,10 @@ either order; `git apply` takes the shifted line numbers.
 - **The CLI under test can run any program.** `run_untrusted.py` runs `jpdf-cli` without a
   sandbox, and PR code earlier in the job can install qpdf. A CLI that shells out to qpdf, or
   a process a build script leaves running that watches for `probes/`, can still answer the
-  unlock probe without the product decrypting. Both are gaming in code a reviewer reads
+  unlock probe without the product decrypting. So can a build script that downloads
+  `probe-plan` with the run's token (the premise of #252) and runs qpdf on its inputs: the
+  passwords are in the plan. This proposal removes the ready-made answer table, not the
+  ability to compute it. All of these are gaming in code a reviewer reads
   (CONSTITUTION 14, 16). Closing them needs isolating the CLI run (no exec, no network, a clean
   job), which is a bigger change than this issue.
 - **The renders stay readable** to `untrusted`, as argued above.

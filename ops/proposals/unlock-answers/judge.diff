@@ -1,4 +1,4 @@
-diff -ru old/.github/workflows/ci.yml new/.github/workflows/ci.yml
+diff -ru -x __pycache__ old/.github/workflows/ci.yml new/.github/workflows/ci.yml
 --- old/.github/workflows/ci.yml
 +++ new/.github/workflows/ci.yml
 @@ -134,6 +134,8 @@
@@ -21,12 +21,13 @@ diff -ru old/.github/workflows/ci.yml new/.github/workflows/ci.yml
        - name: fmt
          working-directory: pr
          run: cargo fmt --all --check
-@@ -249,6 +247,13 @@
+@@ -249,6 +247,14 @@
            if cargo metadata --no-deps --format-version 1 | grep -q '"name":"jpdf-cli"'; then
              cargo build --release --locked -p jpdf-cli
            fi
 +      # #1133: the probe inputs land on disk only after the PR's build scripts and tests have
-+      # run (a process they leave behind still could read them; this raises the bar only).
++      # run. This raises the bar only: a process they leave behind, or PR code holding the
++      # run's token (#252), can still read the plan and its inputs.
 +      - name: Probe plan (the reference job's upload, by id)
 +        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
 +        with:
@@ -35,13 +36,7 @@ diff -ru old/.github/workflows/ci.yml new/.github/workflows/ci.yml
        - name: Run jpdf-cli on smoke corpus + probes
          run: |
            python3 judge/ops/judge/run_untrusted.py --bin pr/target/release/jpdf-cli \
-Only in new/ops/judge/__pycache__: policy.cpython-312.pyc
-Binary files old/ops/judge/__pycache__/reference.cpython-312.pyc and new/ops/judge/__pycache__/reference.cpython-312.pyc differ
-Binary files old/ops/judge/__pycache__/run_untrusted.cpython-312.pyc and new/ops/judge/__pycache__/run_untrusted.cpython-312.pyc differ
-Only in new/ops/judge/__pycache__: selftest.cpython-312.pyc
-Binary files old/ops/judge/__pycache__/verdict.cpython-312.pyc and new/ops/judge/__pycache__/verdict.cpython-312.pyc differ
-Binary files old/ops/judge/lib/__pycache__/common.cpython-312.pyc and new/ops/judge/lib/__pycache__/common.cpython-312.pyc differ
-diff -ru old/ops/judge/reference.py new/ops/judge/reference.py
+diff -ru -x __pycache__ old/ops/judge/reference.py new/ops/judge/reference.py
 --- old/ops/judge/reference.py
 +++ new/ops/judge/reference.py
 @@ -3,14 +3,15 @@
@@ -96,10 +91,10 @@ diff -ru old/ops/judge/reference.py new/ops/judge/reference.py
      return plan
  
  
-diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
+diff -ru -x __pycache__ old/ops/judge/selftest.py new/ops/judge/selftest.py
 --- old/ops/judge/selftest.py
 +++ new/ops/judge/selftest.py
-@@ -394,6 +394,43 @@
+@@ -394,6 +394,48 @@
      expect(run(base, commit("ops/judge/z.py", other)) != [], "protected change signed by another key fails")
  
  
@@ -108,7 +103,10 @@ diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
 +    untrusted job runs); verdict.py reads each count from the input with qpdf. Needs qpdf, so it
 +    runs with --e2e. The fixture's count is known here, not read back by the code under test."""
 +    import reference as R
-+    expect(not any("unlock" in f.name for f in ref.rglob("*")), "reference.py leaves no unlock file in OUT_DIR")
++    files = {f.relative_to(ref).as_posix() for f in ref.rglob("*") if f.is_file()}
++    expect(files and all(f == "reference.json" or f.startswith(("png/", "txt/")) for f in files),
++           "OUT_DIR holds only reference.json, png/* and txt/* (no unlock file)")
++    expect(set(C.load(ref / "reference.json", {})) == {"tools", "files"}, "reference.json holds only tools and files")
 +    plan = C.load(probes / "probe-plan.json", {"probes": []})["probes"]
 +    expect(sum(p["kind"] == "unlock" for p in plan) == 3 * R.PROBE_COUNTS["unlock"], "the plan holds every unlock probe")
 +    pdir = work / "unlock-unit"
@@ -129,8 +127,10 @@ diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
 +    out = lambda pages: {"status": "ok", "stdout": json.dumps({"pages": pages})}  # noqa: E731
 +    for pw in (R.USER_PW, R.OWNER_PW):
 +        expect(grade(pw, "open", out(7)) == (True, ""), f"unlock unit: 7 pages with {pw} passes")
-+        expect(grade(pw, "open", out(8))[0] is False and grade(pw, "open", out(True))[0] is False,
-+               f"unlock unit: 8 pages or true with {pw} fails")
++        expect(all(grade(pw, "open", out(v))[0] is False for v in (8, True, "7", 7.0)),
++               f"unlock unit: 8 pages, true, \"7\" or 7.0 with {pw} fails")
++        expect(grade(pw, "open", {"status": "ok", "stdout": "pages: 7"}) == (False, "bad output"),
++               f"unlock unit: non-JSON output with {pw} fails")
 +        expect(grade(pw, "open", {"status": "error"}) == (False, "error"), f"unlock unit: exit 2 with {pw} fails")
 +    expect(grade(R.WRONG_PW, "refuse", {"status": "error"}) == (True, ""), "unlock unit: wrong password refused passes")
 +    expect(grade(R.WRONG_PW, "refuse", out(7))[0] is False, "unlock unit: wrong password accepted fails")
@@ -143,7 +143,7 @@ diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
  def e2e(corpus: Path, manifest: Path, work: Path) -> None:
      print("e2e:")
      sample = work / "sample.tsv"
-@@ -402,6 +439,7 @@
+@@ -402,6 +444,7 @@
      ref, probes = work / "ref", work / "probes"
      subprocess.run([sys.executable, str(HERE / "reference.py"), str(sample), str(corpus), str(ref), "--probes", str(probes)],
                     check=True, stderr=subprocess.DEVNULL)
@@ -151,7 +151,7 @@ diff -ru old/ops/judge/selftest.py new/ops/judge/selftest.py
  
      def run_mode(mode: str) -> dict:
          wrapper = work / f"fake-{mode}"
-diff -ru old/ops/judge/verdict.py new/ops/judge/verdict.py
+diff -ru -x __pycache__ old/ops/judge/verdict.py new/ops/judge/verdict.py
 --- old/ops/judge/verdict.py
 +++ new/ops/judge/verdict.py
 @@ -14,7 +14,6 @@
