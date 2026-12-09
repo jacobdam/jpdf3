@@ -100,7 +100,7 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    `a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first`: the scan's fallback root names a
    compressed page tree): the open takes one whole view's answer, never objects of both. A walk,
    first or second, that ends at a limit or an unsupported feature is final (point 3; test
-   `the_walk_ends_before_the_rebuild`, `walk-ok-then-unsupported`, and a `max_objects_per_document`
+   `the_walk_ends_before_the_rebuild`, `walk-ok-then-unsupported`, and a `max_objects_per_job`
    one under what the rebuilt walk needs). A rebuilt view never keeps a miss, so the rebuild runs at
    most once, and nothing reads the view after `open` returns (point 5). An entry nothing reads is
    never checked, so a bad one changes nothing (ADR 0021 rows 4 and 10). `rebuild_used_entry`
@@ -300,7 +300,7 @@ No new `Limits` field (ADR 0021 point 4). The tests named here are in
   definition of a number already seen (test `the_scan_keeps_to_the_limits`: 4 headers at a limit
   of 4 answer, at 3 `LimitExceeded("cross-reference entries")`). The chain read's table is
   dropped before the scan's is built (one table alive at a time, item 6).
-- **Objects.** Every object the scan builds counts against `max_objects_per_document`, used or
+- **Objects.** Every object the scan builds counts against `max_objects_per_job`, used or
   not (test `the_scan_counts_every_object_it_builds`: an unused `[1 2 3]` adds 4, at the least
   limit that answers and one under). Each parse has its usual per-parse limits (nesting depth,
   objects in one parse, string bytes); a limit met by any object is final, as everywhere.

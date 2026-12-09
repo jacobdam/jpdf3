@@ -767,7 +767,7 @@ const NULL_KID: EngineError = EngineError::Malformed {
     offset: None,
 };
 
-const LEXED: EngineError = EngineError::LimitExceeded("bytes lexed per document");
+const LEXED: EngineError = EngineError::LimitExceeded("bytes lexed per job");
 
 /// The open of `file` with a lexing budget of `factor` bytes per byte of it, no slack.
 fn open_within(file: &[u8], factor: usize) -> Result<usize, EngineError> {

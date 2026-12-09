@@ -39,9 +39,11 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`,
      `RepeatedKey`). A resolve
      that fails takes back what it noted, so only reads that succeeded report (test
-     `a_failed_resolve_reports_no_tolerance`). The kinds noted by resolves are kept with the
-     lexing budget (`LexBudget`), which every parse of the document shares; the view (entries,
-     trailer) doesn't change.
+     `a_failed_resolve_reports_no_tolerance`). The kinds noted by resolves are kept in the job's
+     tally with the lexing budget (`LexBudget`), which every parse of the job shares; the view
+     (entries, trailer) doesn't change. A new job starts with no kind noted, so kinds noted
+     after `open` go with the later job's result (ADR 0046 point 6; specs/core/job-tally.md
+     item 7), while `Document::recovery` stays what the open's job noted.
    - `jpdf_cos::flat_page_tree(doc, limits)` returns the page count and the kinds its walk
      applied; `flat_page_count` returns the count alone, as before.
    - `jpdf_engine::Document::recovery()`: the syntax report taken after the page walk, with the
@@ -65,7 +67,7 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    header that doesn't match its entry, overlapping objects, a body that fails to parse) is read
    as a value that is not the expected one, so it sets the entry's kind and the open goes on,
    and a reference to a free or missing object is null, which sets it too. A limit met by one
-   of these resolves (the lexing budget, objects per document, the memory limit) fails the
+   of these resolves (the lexing budget, objects per job, the memory limit) fails the
    open, as a limit met by the walk does (ADR 0017: a refused charge is never ignored); that is
    the only way these reads change an open's result.
 
@@ -185,7 +187,7 @@ around each entry (the 18 before its keyword's end, the 2 after, and for a subse
 entry the byte before those 18), not charged either: constant work per entry, so at most
 21 × `max_xref_entries` bytes per document. The `/Size` check is one pass over the deduplicated
 entries (at most `max_xref_entries`), after the sort. Item 4's resolves go through
-`XrefDocument::resolve` and its limits (lexing budget, objects per document, retained bytes,
+`XrefDocument::resolve` and its limits (lexing budget, objects per job, retained bytes,
 `jpdf-mem`).
 
 ## Security

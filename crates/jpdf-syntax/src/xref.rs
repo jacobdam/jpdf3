@@ -715,7 +715,10 @@ impl<'a> XrefDocument<'a> {
     /// What this reader recovered from (ADR 0021 point 6; specs/core/recovery.md): the
     /// rebuild's cause when the scan's view replaced the file's cross-reference
     /// (specs/core/rebuild.md), the tolerances applied while the cross-reference was read, and
-    /// those the resolves so far applied (a resolve that fails adds none).
+    /// those the resolves of the job in progress applied, or of the last job when none is (a
+    /// resolve that fails adds none). A new job starts with none (ADR 0046 point 6): the
+    /// report of a whole `open` is read before the job ends, as `jpdf_engine::Document::open`
+    /// does.
     pub fn recovery(&self) -> Recovery {
         Recovery::new(
             self.rebuilt,
@@ -775,7 +778,7 @@ impl<'a> XrefDocument<'a> {
         self.state.table(stream).map(|t| t.retained_cost())
     }
 
-    /// Objects built so far, against `max_objects_per_document` (tests).
+    /// Objects built so far, against `max_objects_per_job` (tests).
     #[cfg(test)]
     pub(crate) fn objects_built(&self) -> usize {
         self.state.budget().objects()
@@ -2066,7 +2069,7 @@ mod tests {
         assert!(results[..4].iter().all(Result::is_ok), "{results:?}");
         assert_eq!(
             results[4],
-            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+            Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
         assert_eq!(doc.retained_bytes(), 0);
     }
@@ -2472,7 +2475,7 @@ mod tests {
             let name = String::from_utf8_lossy(body);
             assert_eq!(
                 with_slack(n - 1),
-                Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+                Err(SyntaxError::LimitExceeded("bytes lexed per job")),
                 "{name}"
             );
             assert_eq!(with_slack(n), Err(answer.clone()), "{name}");
@@ -2486,10 +2489,7 @@ mod tests {
         data.extend(b"\nstartxref\n0\n%%EOF");
         for (depth, limit) in [
             (0, "nesting depth"),
-            (
-                Limits::default().max_nesting_depth,
-                "bytes lexed per document",
-            ),
+            (Limits::default().max_nesting_depth, "bytes lexed per job"),
         ] {
             let l = Limits {
                 lex_budget_factor: 0,
@@ -2513,7 +2513,7 @@ mod tests {
             (
                 "AB",
                 Limits::default().max_string_bytes_per_parse,
-                "bytes lexed per document",
+                "bytes lexed per job",
             ),
         ] {
             let token = if name.starts_with('(') {
@@ -2544,7 +2544,7 @@ mod tests {
         };
         assert_eq!(
             XrefDocument::parse(&data, &l).map(|_| ()),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+            Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
     }
 

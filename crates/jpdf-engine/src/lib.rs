@@ -71,6 +71,14 @@ impl From<CosError> for EngineError {
     }
 }
 
+/// A document can move to the thread that runs it (ADR 0046 point 10; Enforcement 1): both the
+/// reader and the engine's document are `Send`. Neither needs `Sync`.
+const _: () = {
+    const fn assert_send<T: Send>() {}
+    assert_send::<XrefDocument<'static>>();
+    assert_send::<Document>();
+};
+
 /// An opened document.
 #[derive(Debug)]
 pub struct Document {
@@ -94,6 +102,12 @@ impl Document {
         if bytes.len() > limits.max_file_size {
             return Err(EngineError::LimitExceeded("file size"));
         }
+        // One job (ADR 0046 points 1 and 2; specs/core/job-tally.md item 4): the reader's tally
+        // is zero when `parse` builds it and no operation is begun on it, so the chain read, the
+        // walk and the used-entry rebuild with its second walk charge one tally against the
+        // per-job limits, and the open's total work keeps the bound one budget gave it. No
+        // operation is begun, so no write is logged (ADR 0045 task 9, #1159, brackets the open
+        // once task 10, #1160, counts the log in P8).
         let xref = XrefDocument::parse(bytes, limits)?;
         let walk = jpdf_cos::flat_page_tree(&xref, limits);
         // ADR 0021 point 2's second trigger (specs/core/rebuild.md item 1): an entry the walk

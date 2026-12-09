@@ -94,7 +94,7 @@ pub(crate) fn decode(filter: &str, input: &[u8]) -> Result<Vec<u8>, FilterError>
 pub(crate) fn limits(per_stream: usize, per_document: u64) -> Limits {
     Limits {
         max_decoded_bytes_per_stream: per_stream,
-        max_decoded_bytes_per_document: per_document,
+        max_decoded_bytes_per_job: per_document,
         ..Limits::default()
     }
 }
@@ -464,7 +464,7 @@ fn an_empty_chain_borrows_the_raw_bytes_and_charges_nothing() {
             ..
         })
     ));
-    assert_eq!(budget.remaining(), l.max_decoded_bytes_per_document);
+    assert_eq!(budget.remaining(), l.max_decoded_bytes_per_job);
 }
 
 #[test]
@@ -520,7 +520,7 @@ fn the_first_image_filter_stops_the_pipeline() -> Result<(), FilterError> {
     }
     assert_eq!(
         budget.remaining(),
-        l.max_decoded_bytes_per_document.saturating_sub(2)
+        l.max_decoded_bytes_per_job.saturating_sub(2)
     );
     Ok(())
 }
@@ -546,7 +546,7 @@ fn each_decoder_at_the_output_caps_and_one_past() {
         ("LZWDecode", crate::tests_lzw::ISO_EXAMPLE, 10),
     ];
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
-    let document = FilterError::LimitExceeded("decoded bytes per document");
+    let document = FilterError::LimitExceeded("decoded bytes per job");
     for (f, input, n) in cases {
         let below = n.saturating_sub(1);
         let n64 = u64::try_from(n).unwrap_or(u64::MAX);
@@ -620,12 +620,12 @@ fn the_document_budget_spans_stages_and_calls() -> Result<(), FilterError> {
     let c = chain(&d)?;
     assert_eq!(
         crate::decode(&c, b"0261626380>", &l, &mut budget, &NoFlate),
-        Err(FilterError::LimitExceeded("decoded bytes per document"))
+        Err(FilterError::LimitExceeded("decoded bytes per job"))
     );
     assert_eq!(budget.remaining(), 0);
     assert_eq!(
         crate::decode(&chain(&h)?, b"41>", &l, &mut budget, &NoFlate),
-        Err(FilterError::LimitExceeded("decoded bytes per document"))
+        Err(FilterError::LimitExceeded("decoded bytes per job"))
     );
     // An empty output still decodes with nothing left.
     assert_eq!(
@@ -656,7 +656,7 @@ fn a_malformed_stage_keeps_the_charges_before_it() -> Result<(), FilterError> {
 #[test]
 fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
     let stream = FilterError::LimitExceeded("decoded bytes per stream");
-    let document = FilterError::LimitExceeded("decoded bytes per document");
+    let document = FilterError::LimitExceeded("decoded bytes per job");
     // One repeat run of 128 bytes: the count is 0 when the run passes the cap.
     let run128 = b"\x81x\x80";
     let cases = [

@@ -173,7 +173,7 @@ the largest phase counted twice:
   (`default_raster_limits_fit_the_memory_budget`). `jpdf-render` renders larger views in tiles.
 - `max_retained_bytes_per_document` 256 MiB → 128 MiB (#146). Objects that don't fit the
   resolve cache are parsed again on every resolve. That costs time, and the re-parses are
-  charged to the document's lexing budget, so a file that resolves large uncached objects
+  charged to the job's lexing budget (per job since ADR 0046 task 1), so a file that resolves large uncached objects
   many times hits `LimitExceeded` from the lexing budget sooner than before (e.g. five objects
   with 30 MiB strings each: a pushed string ends with a 32 MiB capacity, which the cache
   charges, so all five fit the old cache but only three fit the new one).

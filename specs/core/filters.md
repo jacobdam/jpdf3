@@ -150,9 +150,11 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      The bits after a row's last sample are set to zero: qpdf 12.4.2 and mutool 1.28.6 both
      output them so (2026-12-07, checked by hand; the probe is not committed, and #997's
      committed script will cover it), and ISO 32000-2 gives them no value.
-5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_document` for one
-   document (`DecodeBudget::new(&limits)`, kept by the caller across calls; neither `Copy` nor
-   `Clone`, so a charge can't be lost on a copy).
+5. **`DecodeBudget`** holds what is left of `Limits::max_decoded_bytes_per_job` for one
+   job (ADR 0046 point 2; `DecodeBudget::new(&limits)`, kept by the caller across the job's
+   calls; neither `Copy` nor `Clone`, so a charge can't be lost on a copy). No product code
+   makes one yet; ADR 0046 task 4 (#1108) keeps the document's one counter in the job's tally
+   (P34). In this spec, "the document budget" and the Per document item name this counter.
 
 ### Consensus behavior (CONSTITUTION 17)
 Real files break these encodings (a missing EOD marker, a leading `<~`, a RunLength stream cut
@@ -190,7 +192,7 @@ None (read-only).
   stage's input; for a predictor, in the decoder's output; for FlateDecode, item 3's) breaks
   §7.3.8.2 or §7.4. `what` names the filter and the rule.
 - `LimitExceeded(which)`: `"filters per stream"`, `"decoded bytes per stream"`,
-  `"decoded bytes per document"` or `"memory"`.
+  `"decoded bytes per job"` or `"memory"`.
 - `Unsupported(what)`: `/F`, an indirect `/Filter` or `/DecodeParms`, an indirect entry of a
   `/DecodeParms` dictionary that is read (item 4), Crypt, and the `Inflate` backend's own
   `Unsupported` (item 3).
@@ -226,7 +228,7 @@ pipeline (not yet).
   always names the document limit.
 - **Per document:** every stage's output is charged to `DecodeBudget` before its buffer is
   allocated (FlateDecode's after the backend returns it, within the cap it was given), so
-  `max_decoded_bytes_per_document` bounds the bytes all of the document's stages produce, across
+  `max_decoded_bytes_per_job` bounds the bytes all of the job's stages produce, across
   calls and stages. It charges output only: input a stage reads without output (white space) costs
   nothing, so the input read across calls is bounded only by how often the caller decodes (each
   call reads at most `MAX_FILTERS` stage inputs twice, Time). A stage that fails after its count
@@ -268,7 +270,7 @@ pipeline (not yet).
     only a document of about 4000 such streams notices at the defaults (4 GiB). At worst, a
     stream of at least 130 056 bytes (128 MiB / 1032, rounded up) that fails at once is charged
     the whole per-stream cap, so 32 of them spend the default budget and every later decode of
-    the document fails. Either way it shows as a `LimitExceeded("decoded bytes per document")`
+    the document fails. Either way it shows as a `LimitExceeded("decoded bytes per job")`
     on later decodes, never a wrong output. Its zero-filled buffer space past the output is not
     charged, as for a stage that decodes.
   - A parameter error (item 4) or `Unsupported` stage before its decoder runs: no work, nothing

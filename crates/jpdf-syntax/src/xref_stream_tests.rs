@@ -822,7 +822,7 @@ fn the_stream_read_is_inside_the_lexing_budget() {
             // rebuild, which charges more.
             chain_only(&data, &l, false).0
         };
-        let spent = SyntaxError::LimitExceeded("bytes lexed per document");
+        let spent = SyntaxError::LimitExceeded("bytes lexed per job");
         assert_eq!(with_slack(n - 1), Err(spent), "{body}");
         assert_eq!(with_slack(n), answer, "{body}");
     }

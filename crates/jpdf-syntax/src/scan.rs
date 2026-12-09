@@ -191,7 +191,7 @@ impl Cursor {
 /// Scans `data` from its first byte (ADR 0021 point 4; specs/core/rebuild.md). Every byte it
 /// searches or lexes is charged to `budget`, which the chain read has already drawn from; every
 /// definition it records counts against `max_xref_entries`, every object it builds against
-/// `max_objects_per_document`. `None`: no `/Root` was found, so the file can't be repaired.
+/// `max_objects_per_job`. `None`: no `/Root` was found, so the file can't be repaired.
 /// A limit or unsupported error is final; a `Malformed` object or trailer is stepped over.
 pub(crate) fn scan(
     data: &[u8],
@@ -567,7 +567,7 @@ mod tests {
             assert_eq!(
                 run(data.len() + left),
                 (
-                    Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+                    Err(SyntaxError::LimitExceeded("bytes lexed per job")),
                     data.len() + left + 1
                 ),
                 "{left}"

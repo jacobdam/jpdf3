@@ -227,12 +227,12 @@ fn the_cases_are_the_spec_list() {
 
 /// cache-history and many-small stay under the object limits that would otherwise fire first:
 /// 2^20 objects per parse (an array's items plus the page dictionary's few objects) and
-/// 20 M objects per document (the sum over all pages).
+/// 20 M objects per job (the sum over all pages).
 #[test]
 fn the_small_object_classes_sit_under_the_object_limits() {
     let l = Limits::default();
     let per_parse = u64::try_from(l.max_objects_per_parse).unwrap();
-    let per_doc = u64::try_from(l.max_objects_per_document).unwrap();
+    let per_doc = u64::try_from(l.max_objects_per_job).unwrap();
     assert!(MAX_ITEMS + 16 < per_parse);
     let arrays: u64 = (0..ARRAY_PAGES).map(array_items).sum();
     assert_eq!(array_items(0), 1024);
@@ -903,7 +903,7 @@ fn re_resolve_parses_its_object_once_per_page() {
     assert!(slack <= MIB, "{slack}");
     assert_eq!(
         at(slack).map_err(|e| e.to_string()),
-        Err("limit exceeded: bytes lexed per document".into())
+        Err("limit exceeded: bytes lexed per job".into())
     );
     // In a file 1 MiB longer (4 MiB more budget, and `k` parses lex about `k` × 4 KiB more than
     // `budget`) it opens: every page, the object pages untyped.
@@ -951,7 +951,7 @@ fn re_resolve_sizes_sit_where_the_spec_says() {
     // Objects: each page dictionary and the object, far under the per-document limit even
     // counted once per resolve.
     let objects = 8 * (r.fillers + r.resolves) + r.resolves;
-    assert!(objects < u64::try_from(l.max_objects_per_document).unwrap() / 1000);
+    assert!(objects < u64::try_from(l.max_objects_per_job).unwrap() / 1000);
     // Size: at least the minimum at the smallest target, the target itself past it.
     for mib in [MIN_MIB, 319, 320, 321, DEFAULT_MIB, MAX_MIB] {
         let t = mib * MIB;

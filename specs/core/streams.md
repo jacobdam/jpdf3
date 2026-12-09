@@ -156,7 +156,7 @@ Not applicable.
   when `/Length` is unusable (item 7).
 - `Malformed("indirect objects overlap", …)`: as before, now with spans that cover stream data
   (item 8).
-- `LimitExceeded("bytes lexed per document")`: the search, the look-ahead or a length's parse
+- `LimitExceeded("bytes lexed per job")`: the search, the look-ahead or a length's parse
   ran out of the lexing budget (Limits, below).
 No new error variant. The CLI maps them as before (`Malformed` → exit 1, `LimitExceeded` → exit
 2; ops/judge/CONTRACT.md §1).
@@ -164,7 +164,7 @@ No new error variant. The CLI maps them as before (`Malformed` → exit 1, `Limi
 ## Limits
 No new `Limits` field (ADR 0021 point 4: the search is charged to the one lexing budget).
 - **Lexing budget** (`Limits::lex_budget`: `lex_budget_factor × file size + lex_budget_slack`,
-  per document). Charged: the look-ahead after a dictionary (item 2), the spaces and marker
+  per job, specs/core/job-tally.md). Charged: the look-ahead after a dictionary (item 2), the spaces and marker
   after `stream`, the white space and `endstream` after a usable length, every byte the search
   reads (up to and including the `endstream` it finds, or to the end of the file), and the
   length object's header and value. **Not charged:** data covered by a usable length, which is

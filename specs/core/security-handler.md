@@ -397,7 +397,7 @@ or a decrypted byte: the payloads are static texts.
 ## Limits
 The encrypted open (item 8) reads the chain under the limits `parse` reads it under. For an
 indirect dictionary it adds one resolve and one token (a direct one was parsed with the
-trailer, so it adds neither): the dictionary's object counts against `max_objects_per_document`
+trailer, so it adds neither): the dictionary's object counts against `max_objects_per_job`
 (`the_dictionarys_resolve_counts_against_the_documents_objects`, at the least that opens and
 one less), and the stream check's token against the lexing budget, whose limit it passes
 through (`the_stream_check_passes_the_lexing_limit_through`: the least slack that reads the

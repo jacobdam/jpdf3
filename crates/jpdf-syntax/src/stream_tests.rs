@@ -307,7 +307,7 @@ fn a_stream_without_endstream_is_malformed() {
         let under = XrefDocument::parse(&f, &limits(total.saturating_sub(1))).expect("parses");
         assert_eq!(
             under.resolve(obj(1)).map(|_| ()),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+            Err(SyntaxError::LimitExceeded("bytes lexed per job")),
             "{dict}"
         );
     }
@@ -394,7 +394,7 @@ fn stream_reads_are_inside_the_lexing_budget() {
         ("recovered", file(&[&with_data("/Length 4095")])),
         ("missing", file(&[&with_data("")])),
     ];
-    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+    let spent = Err(SyntaxError::LimitExceeded("bytes lexed per job"));
     for (name, f) in &files {
         let doc = XrefDocument::parse(f, &Limits::default()).expect("parses");
         let value = doc.resolve(obj(1)).expect("resolves");
