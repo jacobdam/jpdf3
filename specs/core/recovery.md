@@ -168,6 +168,16 @@ entries (at most `max_xref_entries`), after the sort. Item 4's resolves go throu
   no fixture sets.
 - A run where nothing was checked: `intact` must report nothing and every listed fixture must
   open as 2 pages, so a fixture that fails earlier than its tolerance fails the test.
+- `RepeatedKey` (#1120): `Dict::lookup` scans the entries once, as `Dict::get` did, and stops
+  at the key's second entry; it allocates nothing and does no arithmetic. `fill_from` counts
+  each trailer's `/Root` and `/Size` entries in `u8`s with `saturating_add`. No limit changes
+  and no read is added: each noting site reads the key it read before. Each site was checked
+  by hand-reverting it to `Dict::get`: every one of the 22 reverts fails a test (the
+  cross-reference stream's own `/Size` read only in
+  `the_entries_read_notes_the_keys_it_reads_repeated`, since the trailer read of the same key
+  notes a file's repeat first). What still passes: a reporting read added later that uses
+  `Dict::get` (reviewer vigilance, P11, P22), and a repeat whose key no fixture repeats
+  (`/ID` has its own test in jpdf-syntax, `the_id_is_the_encrypt_trailers_first_string`).
 
 ## Accessibility
 Not applicable (no UI).
