@@ -458,8 +458,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `tools/corpus`, the `wide` run of #583) reads its slow work through records kept outside the
   checkout, one per unit of work (an archive for the build), written only once the unit is
   done; every run plans from scratch and takes from an earlier run only what a record holds;
-  a record is used only after a check in that run ties it to the run's own plan, pins and the
-  kept bytes, and one that fails is redone, never trusted and never fatal; a run that stops for
+  a run skips a unit only for a record that passes the hostile-input read and matches its own
+  plan and pins, and publishes only after a check in that run ties every record to its plan,
+  pins and the kept bytes; a record that fails is redone, never trusted and never fatal; one
+  run per unit set at a time; a run that stops for
   its deadline or a failure writes nothing in the checkout and keeps its finished records; and
   what a run publishes is byte for byte what one uninterrupted run with the same code and
   inputs writes. An uninterrupted run takes the same path, not a second one.
@@ -467,8 +469,8 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
 - **Enforced by:** types (the publish step takes only checked units; ADR 0050 task 1); task 2's
   replay of the regress build against the committed manifest; the rest is reviewer vigilance.
 - **Reviewers check:** no write in the checkout (a manifest, pins, a directory) before every
-  unit has a record checked in that run; no record used unchecked, including one the same run
-  wrote; no field of an output taken from a record but what the record exists for (the blob
+  unit has a record checked in that run; no record used to publish unchecked, including one the
+  same run wrote; no field of an output taken from a record but what the record exists for (the blob
   ids); a deadline test with a unit started one second before it and none at it; a test that
   stops at each unit boundary and compares the resumed output with one run's.
 - **Paths:** `tools/corpus/`, `specs/tooling/corpus.md`, and the module of #583's run when it
