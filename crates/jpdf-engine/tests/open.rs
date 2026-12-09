@@ -210,17 +210,26 @@ fn null_values_in_update_trailers() {
         out
     };
     let update = |trailer: &str| update_of(&base, trailer);
-    // The older section is read: its /Root makes the update's /Pages count 2 pages.
-    assert_eq!(open(&update(&format!("/Prev {first_xref}"))), Ok(2));
+    // The older section is read: the catalog (object 1) is only there, and it makes the
+    // update's /Pages count 2 pages. The update names /Root itself: since ADR 0039 point 3 an
+    // older trailer's /Root is not read.
+    assert_eq!(
+        open(&update(&format!("/Root 1 0 R /Prev {first_xref}"))),
+        Ok(2)
+    );
     // A null `/Prev` before an integer reads as before #558 (not an integer): a bad section,
     // which since #1032 starts the rebuild. The scan's view is the whole file: the last
     // `2 0 obj` (2 kids) under the catalog of the base revision.
     assert_eq!(
-        open_cause(&update(&format!("/Prev null /Prev {first_xref}"))),
+        open_cause(&update(&format!(
+            "/Root 1 0 R /Prev null /Prev {first_xref}"
+        ))),
         Ok((2, Some(RebuildCause::BadSection)))
     );
     assert_eq!(
-        open(&update(&format!("/Prev {first_xref} /Prev null"))),
+        open(&update(&format!(
+            "/Root 1 0 R /Prev {first_xref} /Prev null"
+        ))),
         Ok(2)
     );
     // Near miss: /Prev null alone ends the chain, so the update has no /Root.
@@ -269,7 +278,9 @@ fn null_values_in_update_trailers() {
         enc
     );
     assert_eq!(
-        open(&update(&format!("/Encrypt 9 0 R /Prev {first_xref}"))),
+        open(&update(&format!(
+            "/Root 1 0 R /Encrypt 9 0 R /Prev {first_xref}"
+        ))),
         enc
     );
 }
@@ -750,10 +761,13 @@ fn out_of_range_xref_offset_starts_the_rebuild() {
     assert_eq!(open_cause(&bad), Ok((1, Some(RebuildCause::UsedEntry))));
 }
 
-/// #78: an incremental update whose trailer omits `/Root` (§7.5.6 says it should repeat it; real
-/// writers don't) takes it from the older trailer.
+/// ADR 0039 point 3 (which reverses #78's `/Root` item): an incremental update whose trailer has
+/// no `/Root` reference (absent, `null`, an integer, a direct dictionary) is refused with the
+/// error of a chain with no `/Root`, as qpdf and mutool find no `/Root` there; only `/Size` still
+/// comes from the older trailer. Before ADR 0039 this test was
+/// `update_trailer_without_root_uses_the_older_root` and these updates opened as 2 pages.
 #[test]
-fn update_trailer_without_root_uses_the_older_root() {
+fn update_trailer_without_root_is_refused() {
     let (mut file, first_xref) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let update = |file: &[u8], trailer: &str| {
         let mut out = file.to_vec();
@@ -772,20 +786,30 @@ fn update_trailer_without_root_uses_the_older_root() {
         );
         out
     };
-    assert_eq!(open(&update(&file, "/Size 5")), Ok(2));
-    assert_eq!(open(&update(&file, "")), Ok(2));
-    assert_eq!(open(&update(&file, "/Size 5 /Root 9")), Ok(2));
+    let refused = Err(EngineError::Malformed {
+        what: "trailer /Root is not a reference",
+        offset: None,
+    });
+    for trailer in [
+        "/Size 5",
+        "",
+        "/Size 5 /Root 9",
+        "/Size 5 /Root null",
+        "/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>",
+    ] {
+        assert_eq!(open(&update(&file, trailer)), refused, "{trailer}");
+    }
+    // The update's own /Root opens it; the /Size half of #78 stays: an update without /Size
+    // takes the older trailer's.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
+    assert_eq!(open(&update(&file, "/Root 1 0 R")), Ok(2));
     // Near miss: no trailer in the chain has a usable /Root.
     let (no_root, _) = build(b"%PDF-1.7\n", 1, &page_tree(1), "");
     let no_root = String::from_utf8_lossy(&no_root).replace("/Root 1 0 R", "/Root 1    ");
     file = no_root.into_bytes();
-    assert_eq!(
-        open(&update(&file, "/Size 5")),
-        Err(EngineError::Malformed {
-            what: "trailer /Root is not a reference",
-            offset: None,
-        })
-    );
+    assert_eq!(open(&update(&file, "/Size 5")), refused);
+    // Its update with its own /Root opens: the older trailer's /Root is not read at all.
+    assert_eq!(open(&update(&file, "/Size 5 /Root 1 0 R")), Ok(2));
 }
 
 /// #78: a page tree kid without a `/Type` name is a page unless it has `/Kids`; a wrong name is

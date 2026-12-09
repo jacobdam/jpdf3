@@ -79,6 +79,12 @@ fn file(shape: Shape<'_>) -> Vec<u8> {
 /// `base` with an update that writes object 4 again (the same page), with `trailer` and
 /// `/Prev` to `base`'s section (ISO 32000-2 §7.5.6).
 fn update(base: Vec<u8>, trailer: &str) -> Option<Vec<u8>> {
+    update_objects(base, 4, &[PAGE], trailer)
+}
+
+/// `base` with an update that writes `bodies` as objects `first`, `first + 1`, ..., in one
+/// subsection, with `trailer` and `/Prev` to `base`'s section.
+fn update_objects(base: Vec<u8>, first: usize, bodies: &[&str], trailer: &str) -> Option<Vec<u8>> {
     let at = base.windows(9).rposition(|w| w == b"startxref")?;
     let prev: usize = String::from_utf8_lossy(base.get(at.saturating_add(9)..)?)
         .split_whitespace()
@@ -86,13 +92,16 @@ fn update(base: Vec<u8>, trailer: &str) -> Option<Vec<u8>> {
         .parse()
         .ok()?;
     let mut out = base;
-    let obj = out.len();
-    out.extend(format!("4 0 obj\n{PAGE}\nendobj\n").as_bytes());
+    let mut records = String::new();
+    for (num, body) in (first..).zip(bodies) {
+        records.push_str(&record(out.len()));
+        out.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
     let xref_at = out.len();
+    let n = bodies.len();
     out.extend(
         format!(
-            "xref\n4 1\n{}trailer\n<< {trailer} /Prev {prev} >>\nstartxref\n{xref_at}\n%%EOF\n",
-            record(obj)
+            "xref\n{first} {n}\n{records}trailer\n<< {trailer} /Prev {prev} >>\nstartxref\n{xref_at}\n%%EOF\n"
         )
         .as_bytes(),
     );
@@ -295,16 +304,8 @@ fn cases() -> Option<Vec<Case>> {
             update(file(Shape::default()), "/Size 5 /Root 1 0 R")?,
             vec![],
         ),
-        (
-            "update-no-root",
-            update(file(Shape::default()), "/Size 5")?,
-            vec![TrailerEntryFallback],
-        ),
-        (
-            "update-root-integer",
-            update(file(Shape::default()), "/Size 5 /Root 7")?,
-            vec![TrailerEntryFallback],
-        ),
+        // `update-no-root` and `update-root-integer` are refused since ADR 0039 point 3
+        // (`root_comes_from_the_newest_trailer_only`).
         (
             "update-no-size",
             update(file(Shape::default()), "/Root 1 0 R")?,
@@ -519,6 +520,35 @@ fn cases() -> Option<Vec<Case>> {
             file(page_count("<< /Type /Pages /Kids [3 0 R 4 0 R] >>")),
             vec![PageCountMismatch],
         ),
+        // ADR 0039's neighbors of `count-wrong`, each kept by its Decision point 3.
+        (
+            "count-zero",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 0 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-negative",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count -1 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-wrong-low",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
+        (
+            "count-wrong-3",
+            file(page_count(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 >>",
+            )),
+            vec![PageCountMismatch],
+        ),
         (
             "count-real",
             file(page_count(
@@ -553,6 +583,64 @@ fn each_tolerance_sets_exactly_its_kind() {
         assert_eq!(doc.recovery().rebuild(), None, "{name}");
         assert_eq!(doc.recovery().is_intact(), kinds.is_empty(), "{name}");
     }
+}
+
+/// ADR 0039 point 3: `/Root` comes from the newest trailer only. An update trailer whose `/Root`
+/// is absent (`update-no-root`), not a reference (`update-root-integer`, `/Root null`) or a
+/// direct catalog dictionary (naming the older page tree, or a page tree of 3 pages the update
+/// adds) is refused with the error of a chain with no `/Root`, where before ADR 0039 the first
+/// three opened as 2 pages with `TrailerEntryFallback`. The near miss `update-with-root` (an
+/// update with its own `/Root`) opens, as in `cases()`.
+#[test]
+fn root_comes_from_the_newest_trailer_only() {
+    let refused = |name: &str, data: Option<Vec<u8>>| {
+        let err = Document::open(&data.expect("fixture"), &Limits::default()).map(|_| ());
+        assert_eq!(
+            err,
+            Err(jpdf_engine::EngineError::Malformed {
+                what: "trailer /Root is not a reference",
+                offset: None,
+            }),
+            "{name}"
+        );
+    };
+    refused("update-no-root", update(file(Shape::default()), "/Size 5"));
+    refused(
+        "update-root-integer",
+        update(file(Shape::default()), "/Size 5 /Root 7"),
+    );
+    refused(
+        "update-root-null",
+        update(file(Shape::default()), "/Size 5 /Root null"),
+    );
+    refused(
+        "update-root-dict",
+        update(
+            file(Shape::default()),
+            "/Size 5 /Root << /Type /Catalog /Pages 2 0 R >>",
+        ),
+    );
+    let three = "<< /Type /Pages /Kids [6 0 R 7 0 R 8 0 R] /Count 3 >>";
+    let page = "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 300 300] >>";
+    refused(
+        "update-root-dict-new-tree",
+        update_objects(
+            file(Shape::default()),
+            5,
+            &[three, page, page, page],
+            "/Size 9 /Root << /Type /Catalog /Pages 5 0 R >>",
+        ),
+    );
+    // Near miss: the same update with a catalog object of its own as /Root opens its 3 pages.
+    let data = update_objects(
+        file(Shape::default()),
+        5,
+        &[three, page, page, page, "<< /Type /Catalog /Pages 5 0 R >>"],
+        "/Size 10 /Root 9 0 R",
+    );
+    let doc = Document::open(&data.expect("fixture"), &Limits::default()).expect("opens");
+    assert_eq!(doc.page_count(), 3);
+    assert!(doc.recovery().is_intact());
 }
 
 /// `data` with object 5's header naming object 6, so its entry doesn't hold it.

@@ -1213,9 +1213,11 @@ impl Default for TrailerParts {
 }
 
 impl TrailerParts {
-    /// Takes from `trailer` each entry still missing. Sections are read newest first, so each
-    /// entry comes from the newest trailer that has a usable one: §7.5.6 says an update's
-    /// trailer should repeat the earlier entries, and real writers leave `/Root` out (#78).
+    /// Takes from `trailer` each entry still missing. Sections are read newest first. `/Root`
+    /// comes from the newest trailer only (ADR 0039 point 3: qpdf and mutool find no `/Root` in
+    /// an update trailer without one, so the older trailer's is not read). `/Size` comes from
+    /// the newest trailer that has a usable one: §7.5.6 says an update's trailer should repeat
+    /// the earlier entries, and every engine reads an older `/Size` (#78).
     /// Keys are unique in a well-formed dictionary (§7.3.7); with duplicates, the first usable
     /// `/Root` (a reference) and the first usable `/Size` (an integer) win, so at most 2 entries
     /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
@@ -1227,6 +1229,8 @@ impl TrailerParts {
             // An input loop that allocates (P8), though it copies at most two keys.
             mem::checkpoint()?;
             let (slot, skipped) = match (k.as_slice(), &v) {
+                // An older trailer's `/Root` is never read (ADR 0039 point 3).
+                (b"Root", _) if !self.newest => continue,
                 (b"Root", Object::Ref(_)) => (&mut self.root, skipped_root),
                 (b"Size", Object::Integer(_)) => (&mut self.size, skipped_size),
                 (b"Root", _) => {
@@ -2460,23 +2464,34 @@ mod tests {
         data
     }
 
-    /// #78: each of `/Root` and `/Size` comes from the newest trailer with a usable one, kept in
-    /// an exact two-entry buffer in that order.
+    /// #78's `/Size` item: `/Size` comes from the newest trailer with a usable one; `/Root` comes
+    /// from the newest trailer only (ADR 0039 point 3, which reverses #78's `/Root` item: before
+    /// it, an update without a `/Root` reference took the older one, and this test was
+    /// `update_trailer_takes_missing_entries_from_older_trailers`). Kept in an exact buffer,
+    /// `/Root` then `/Size`.
     #[test]
-    fn update_trailer_takes_missing_entries_from_older_trailers() {
+    fn update_trailer_takes_only_size_from_older_trailers() {
         let root = |n| (b"Root".to_vec(), Object::Ref(obj(n)));
         let size = |n| (b"Size".to_vec(), Object::Integer(n));
         let cases = [
-            // The audit's case: the update omits /Root.
-            ("/Size 2 /Root 1 0 R", "/Size 4", vec![root(1), size(4)]),
-            // It omits /Size; the newer /Root wins.
+            // The audit's case: the update omits /Root, and the older one is not read.
+            ("/Size 2 /Root 1 0 R", "/Size 4", vec![size(4)]),
+            // It omits /Size; the newer /Root wins and /Size comes from the older trailer.
             ("/Size 2 /Root 1 0 R", "/Root 5 0 R", vec![root(5), size(2)]),
-            // A newer /Root that isn't a reference and a /Size that isn't an integer count as
-            // missing.
+            // A newer /Root that isn't a reference (an integer, null, a direct dictionary) is no
+            // /Root; a newer /Size that isn't an integer counts as missing.
+            ("/Root 1 0 R /Size 2", "/Root 7 /Size (x)", vec![size(2)]),
+            ("/Root 1 0 R /Size 2", "/Root null", vec![size(2)]),
             (
                 "/Root 1 0 R /Size 2",
-                "/Root 7 /Size (x)",
-                vec![root(1), size(2)],
+                "/Root << /Pages 2 0 R >>",
+                vec![size(2)],
+            ),
+            // The newest trailer's first unusable /Root before a usable one: the usable one.
+            (
+                "/Root 1 0 R /Size 2",
+                "/Root 7 /Root 5 0 R",
+                vec![root(5), size(2)],
             ),
             // Nothing omitted: the newest of both, the old trailer ignored.
             (
