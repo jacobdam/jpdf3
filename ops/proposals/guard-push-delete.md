@@ -196,7 +196,10 @@ force-like word: `git branch -D t/12-push-x`, `rm -rf .claude/worktrees/push-x`,
 `git worktree remove --force .claude/worktrees/push-x`, `git fetch --prune` in a command naming a
 push, `git config --get remote.origin.pushurl`. Sessions split the call, rename a scratch path,
 write the message to a file, or use the Grep tool. Each is listed, not fixed by reading the shell
-(P26).
+(P26). The raw cap (clause 4 above) adds one more: a single plain tagged gh post longer than
+`PUSH_RAW_CAP` (100 000 characters, title and body included) whose text names a push blocks,
+though clause 1 doesn't read its body. GitHub refuses a comment body over 65 536 characters and
+ops/tick/review.md splits posts at 60 000, so no post a session can make reaches it.
 
 ## For the owner's apply PR (ADR 0041, Requirements on future callers)
 So the rule lands with the text sessions load (P17), the apply commit also changes two files that
@@ -208,7 +211,8 @@ are not protected.
 >   remote branch deletes, and any Bash call with a GitHub CLI write it can't parse (heredocs,
 >   chains). Write files with Write/Edit; run each CLI write as its own single command. A Bash
 >   call whose text names `push`, `send-pack`, `mirror` or `remote.` (in any case, also inside a
->   path, a branch name or quotes; a single plain tagged gh post's title and body don't count)
+>   path, a branch name or quotes; a single plain tagged gh post's title and body don't count,
+>   up to 100 000 characters for the whole command)
 >   may hold only letters, digits, spaces and `. _ / @ = + : -`, and no word starting with `+`,
 >   `:` or `=`, no `--` option that is a prefix of `delete`, `force…`, `mirror` or `prune`, and no
 >   `-` word holding `d` or `f` (ADR 0041). So push in a Bash call of its own, as plain words:
