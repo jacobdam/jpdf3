@@ -252,7 +252,8 @@ reviewers check.
        1023.0, 1024.9, 2147483647.0 and 2147483648.0 and agree on -2.0, -1.5, 0.0, .5, 16.0,
        32.0, 32.5, 47.9, 256.0 and 4294967296.0. Every name, string, array, dictionary and
        boolean probed opens in both, those holding 41 or 255 included (`/41`, `/255`, `(41)`,
-       `<ff>`, `[41]`, `[]`, `<< /Length 41 >>`, `false`), as do `null` and `6 0 R` (a
+       `<ff>`, `[41]`, `<< /Length 41 >>`), and the empty array and `false` too, as do `null`
+       and `6 0 R` (a
        reference to 32), and every opened row decrypts to the plain text. jpdf reads exactly
        those: the agreed integers, the ten agreed reals compared bit for bit, and any name,
        string, array, dictionary or boolean (`CryptFilterLength`, but for 32, 256 and `null`,

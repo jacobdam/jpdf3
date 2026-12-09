@@ -196,7 +196,7 @@ TAILS = (1024, 8 << 20, STRING_LIMIT - 1, STRING_LIMIT)
 BASES = {"r5": ("user5", "owner5", "-"), "r6": ("user6", "owner6", "-"), "r6empty": ("-", "owner6e")}
 # The /Length values past -1 to 1024 ("-": no /Length), as written in the crypt filter: the
 # integer extremes, reals (with the near misses of the integers the engines split on), and each
-# other type with values whose integer the engines split on.
+# other type, with values holding an integer the engines split on, an empty array and false.
 LENGTHS = ("- -2147483648 2147483647 2147483648 4294967295 4294967296 -9223372036854775808 "
            "9223372036854775807 32.0 256.0 16.0 32.5 .5 0.0 -1.5 -2.0 40.9 41.0 47.9 48.5 1023.0 1024.9 "
            "2147483647.0 2147483648.0 4294967296.0 /32 /Foo /41 /255 true false null (32) (41) <20> <ff> "
