@@ -74,9 +74,11 @@ pub fn store_from_fuzz_bytes(data: &[u8], chunk: usize, max_len: usize) -> Store
     let chunk64 = u64::try_from(chunk).unwrap_or(u64::MAX);
     let max64 = u64::try_from(max_len).unwrap_or(u64::MAX);
     let declared = match mode % 4 {
-        0 => u64::from(v0 % 8)
-            .saturating_mul(chunk64)
-            .saturating_add(u64::from(u16::from_be_bytes([v1, v2])) % chunk64),
+        0 => u64::from(v0 % 8).saturating_mul(chunk64).saturating_add(
+            u64::from(u16::from_be_bytes([v1, v2]))
+                .checked_rem(chunk64)
+                .unwrap_or(0),
+        ),
         1 => max64.saturating_sub(2).saturating_add(u64::from(v0 % 5)),
         2 => u64::from(v0)
             .saturating_mul(chunk64)
@@ -91,9 +93,9 @@ pub fn store_from_fuzz_bytes(data: &[u8], chunk: usize, max_len: usize) -> Store
             0 => v.saturating_mul(chunk),
             1 => len.saturating_sub(v.saturating_mul(chunk)),
             2 => v,
-            _ => usize::MAX - v,
+            _ => usize::MAX.saturating_sub(v),
         };
-        anchor.saturating_add_signed(isize::from(m % 64) - 32)
+        anchor.saturating_add_signed(isize::from(m % 64).saturating_sub(32))
     };
     let ops = data
         .get(STORE_HEADER_LEN..)
@@ -115,7 +117,7 @@ pub fn store_from_fuzz_bytes(data: &[u8], chunk: usize, max_len: usize) -> Store
             let index = match a % 4 {
                 0 => usize::from(b),
                 1 => count.saturating_add_signed(isize::from(i8::from_be_bytes([b]))),
-                2 => usize::MAX - usize::from(b),
+                2 => usize::MAX.saturating_sub(usize::from(b)),
                 _ => 1usize.checked_shl(u32::from(b % 64)).unwrap_or(0),
             };
             let exact = if index < count {
