@@ -17,6 +17,7 @@ mod metrics;
 mod next_session;
 mod nightly;
 mod protected_tests;
+mod reader_lint;
 mod specs;
 mod steps;
 mod tag;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
-     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] | check-instructions \
+     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] | check-instructions | reader-lint \
      | fuzz [--short] [--seconds N] [--target NAME] \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
@@ -288,6 +289,8 @@ fn main() -> ExitCode {
         }
         // specs/tooling/check-instructions.md (ADR 0028 Enforcement 2); also a `ci linux` step.
         (Some("check-instructions"), None) => instructions::run(Path::new(".")),
+        // specs/tooling/reader-lint.md (ADR 0045 Enforcement 2); also a `ci linux` step.
+        (Some("reader-lint"), None) => reader_lint::run(Path::new(".")),
         (Some("check-specs"), _) => {
             let known = match args.len() {
                 1 => true,
