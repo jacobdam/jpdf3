@@ -185,10 +185,13 @@ pub(crate) fn parse(
 
 /// `read`, once every byte `p` lexed for it is checked against the lexing budget (P11: every
 /// answer comes after that check). A refused memory charge is the answer as it is: the check
-/// would read the gauge once more after the refusal.
+/// would read the gauge once more after the refusal. So is `NeedData` (ADR 0045 point 2), which
+/// is no answer: a token's first byte can be charged before the read of the next one needs a
+/// missing chunk (`<` as a chunk's last byte), and the rerun lexes and checks those bytes again.
 fn answer<T>(p: &Parser<'_, '_>, read: Result<T, SyntaxError>) -> Result<T, SyntaxError> {
     match read {
         Err(e) if e == mem::MEMORY => Err(e),
+        Err(e @ SyntaxError::NeedData(_)) => Err(e),
         read => {
             p.lexer.check_budget()?;
             read

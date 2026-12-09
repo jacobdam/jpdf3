@@ -67,7 +67,7 @@ fn the_open_stops_at_every_checkpoint_and_opens_again() {
         let (counter, cancel) = fires_at(usize::MAX);
         let whole = open(&pdf, cancel);
         let plain =
-            Document::open(&pdf, &Limits::default()).map(|d| (d.page_count(), d.recovery()));
+            Document::open_slice(&pdf, &Limits::default()).map(|d| (d.page_count(), d.recovery()));
         assert_eq!(whole, plain);
         let recovery = whole.as_ref().map(|(_, r)| r.rebuild());
         assert_eq!(recovery, Ok(rebuild));

@@ -35,7 +35,7 @@ comes later, so the cache, the spans and `retained` stay per document here.
    `open`) starts at a zero tally, and its rebuild (the chain read's, and the used-entry one,
    which keeps the budget, specs/core/doc-state.md item 7) charges the same tally. Until a
    `begin`, everything read on the reader is that first job.
-5. **`Document::open` is one job** (ADR 0046 point 1; so is `open_vec`: both run
+5. **`Document::open` is one job** (ADR 0046 point 1; so are `open_slice` and `open_vec`: all run
    `open_bytes`). It reads with `XrefDocument::parse_bytes`, walks the page tree, rebuilds and
    walks again when the used-entry trigger fires
    (specs/core/rebuild.md item 1), and takes the report, beginning no operation, so by item 4

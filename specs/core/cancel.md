@@ -70,7 +70,7 @@ signal"). ADR 0046 task 4 also names the decode counter as tally events; that pa
    the open as one job that checks `cancel`: the chain read, both page tree walks and the
    used-entry scan (specs/core/job-tally.md item 5). The open begins no operation, so its
    cancel is dropping the reader it built: no document is returned, and opening the same
-   bytes again is a new job. `Document::open` and `open_vec` check no signal.
+   bytes again is a new job. `Document::open`, `open_slice` and `open_vec` check no signal.
 9. **`jpdf-cli`** opens with no signal (a host with no user to cancel its work runs each
    command as one job, ADR 0046 point 2), so it never sees `Cancelled`; its exit-code match
    maps it to 2 with the other errors.

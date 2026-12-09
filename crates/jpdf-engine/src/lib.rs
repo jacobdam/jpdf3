@@ -9,11 +9,13 @@
 use std::fmt;
 
 use jpdf_cos::CosError;
-use jpdf_syntax::{FileBytes, SyntaxError, XrefDocument};
+use jpdf_syntax::{SyntaxError, XrefDocument};
 
 pub use jpdf_syntax::{Cancel, CancelSignal};
 
-pub use jpdf_syntax::{Limits, RebuildCause, Recovery, Tolerance, Tolerances};
+pub use jpdf_syntax::{
+    CHUNK, FileBytes, Limits, RebuildCause, Recovery, SupplyError, Tolerance, Tolerances,
+};
 
 /// Typed engine errors. Every failure on hostile input ends up here; nothing panics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,10 +60,9 @@ impl From<SyntaxError> for EngineError {
             },
             SyntaxError::LimitExceeded(w) => Self::LimitExceeded(w),
             SyntaxError::Unsupported(w) => Self::Unsupported(w),
-            // No reader returns `NeedData` yet: `Document::open` and `open_vec` read a store
-            // with every chunk held until ADR 0045 task 5 (#1157), and task 9 (#1159) replaces
-            // this arm with the supply loop,
-            // which passes it to the caller (ADR 0045 point 11).
+            // A store missing a chunk the open reads (`Document::open`): task 9 (#1159)
+            // replaces this arm with the supply loop, which passes `NeedData` to the caller
+            // (ADR 0045 point 11).
             SyntaxError::NeedData(_) => Self::Unsupported("reading a file in chunks"),
             SyntaxError::Cancelled => Self::Cancelled,
         }
@@ -99,15 +100,28 @@ pub struct Document {
 }
 
 impl Document {
-    /// Opens a document from its bytes.
+    /// Opens the document whose file `bytes` holds (ADR 0045 point 11: the host supplies the
+    /// file's chunks; the engine never fetches).
     ///
     /// `limits` can only tighten the defaults: every field is clamped to
     /// [`Limits::default`] first, because the value may come from Swift or JS
-    /// (CONSTITUTION 5). A depth of 10^7, for example, would overflow the parser's stack.
+    /// (CONSTITUTION 5). A depth of 10^7, for example, would overflow the parser's stack. The
+    /// store's declared length is checked against the clamped `max_file_size` again.
     ///
-    /// The bytes are copied into the document's store (ADR 0045 point 11);
-    /// [`Document::open_vec`] takes them without a copy.
-    pub fn open(bytes: &[u8], limits: &Limits) -> Result<Self, EngineError> {
+    /// A chunk the open needs that `bytes` doesn't hold is
+    /// `Unsupported("reading a file in chunks")` until the supply loop (ADR 0045 task 9, #1159)
+    /// returns `NeedData` to the caller; the store goes with the failed open.
+    pub fn open(bytes: FileBytes, limits: &Limits) -> Result<Self, EngineError> {
+        let limits = limits.clamped_to(&Limits::default());
+        if bytes.len() > limits.max_file_size {
+            return Err(EngineError::LimitExceeded("file size"));
+        }
+        Self::open_bytes(bytes, &limits, Cancel::never())
+    }
+
+    /// [`Document::open`] of a file held in `bytes`, copied into the document's store
+    /// ([`FileBytes::whole`]); [`Document::open_vec`] takes them without a copy.
+    pub fn open_slice(bytes: &[u8], limits: &Limits) -> Result<Self, EngineError> {
         let limits = limits.clamped_to(&Limits::default());
         if bytes.len() > limits.max_file_size {
             return Err(EngineError::LimitExceeded("file size"));
@@ -146,7 +160,7 @@ impl Document {
         Self::open_bytes(FileBytes::from_vec(bytes, &limits)?, &limits, cancel)
     }
 
-    /// The open of a file whose store holds every chunk, under limits already clamped.
+    /// The open of the file `bytes` holds, under limits already clamped.
     fn open_bytes(bytes: FileBytes, limits: &Limits, cancel: Cancel) -> Result<Self, EngineError> {
         // One job (ADR 0046 points 1 and 2; specs/core/job-tally.md item 4): the reader's tally is
         // zero when `parse_bytes` builds it and no operation is begun on it, so the chain read, the

@@ -27,6 +27,8 @@ mod lexer;
 mod mem;
 #[cfg(test)]
 mod mem_tests;
+#[cfg(test)]
+mod need_data_tests;
 mod object;
 mod objstm;
 #[cfg(test)]
