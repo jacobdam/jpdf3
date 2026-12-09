@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::file_bytes::ChunkSet;
+
 /// Typed errors from the syntax layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyntaxError {
@@ -9,6 +11,10 @@ pub enum SyntaxError {
     LimitExceeded(&'static str),
     /// Valid PDF that this build does not handle yet.
     Unsupported(&'static str),
+    /// A read needs chunks of the file the host has not supplied yet: the missing chunks of the
+    /// range read (ADR 0045 point 2). Not `Malformed` and not a tolerance: every reader passes
+    /// it on unchanged, and the host supplies the chunks and reruns the operation.
+    NeedData(ChunkSet),
 }
 
 impl fmt::Display for SyntaxError {
@@ -17,6 +23,10 @@ impl fmt::Display for SyntaxError {
             Self::Malformed { what, offset } => write!(f, "malformed PDF: {what} at byte {offset}"),
             Self::LimitExceeded(which) => write!(f, "limit exceeded: {which}"),
             Self::Unsupported(what) => write!(f, "not implemented: {what}"),
+            Self::NeedData(chunks) => match chunks.as_slice().len() {
+                1 => write!(f, "file bytes needed: 1 chunk"),
+                n => write!(f, "file bytes needed: {n} chunks"),
+            },
         }
     }
 }

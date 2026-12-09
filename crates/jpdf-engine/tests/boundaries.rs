@@ -82,3 +82,18 @@ fn open_error_text_names_the_offset() {
         Err("malformed PDF: startxref not found at byte 0".to_string())
     );
 }
+
+/// No reader returns `NeedData` before ADR 0045 task 5 (#1157); until the supply loop of task 9
+/// (#1159) passes it on, the engine reports it as not implemented.
+#[test]
+fn need_data_is_not_implemented_until_the_supply_loop() {
+    let store = jpdf_syntax::FileBytes::new(1, &Limits::default()).expect("one byte");
+    let Err(e) = store.read(0..1) else {
+        panic!("chunk 0 is not held");
+    };
+    assert!(matches!(e, jpdf_syntax::SyntaxError::NeedData(_)), "{e:?}");
+    assert_eq!(
+        EngineError::from(e),
+        EngineError::Unsupported("reading a file in chunks")
+    );
+}
