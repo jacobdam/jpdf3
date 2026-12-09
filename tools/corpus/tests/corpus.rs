@@ -513,6 +513,12 @@ fn sources_are_pinned_https_on_allowed_hosts() {
         assert!(s.repo.starts_with("https://"), "{}", s.name);
         manifest::check_url(&s.url("x.pdf")).unwrap();
         assert!(s.raw_prefix.ends_with('/'), "{}", s.name);
+        for x in s.extra {
+            assert!(x.dir.ends_with('/') && !x.dir.starts_with('/'), "{x:?}");
+            assert!(x.ext.starts_with('.') && x.ext.len() > 1, "{x:?}");
+            assert!(!x.ext.eq_ignore_ascii_case(".pdf"), "{x:?}");
+            manifest::check_url(&s.url(&format!("{}1{}", x.dir, x.ext))).unwrap();
+        }
     }
     for s in sources::REGRESS_ARCHIVES {
         assert!(names.insert(s.name), "duplicate source name {}", s.name);

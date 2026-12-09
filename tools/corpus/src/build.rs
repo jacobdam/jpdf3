@@ -8,12 +8,12 @@ use jpdf_arlington::fetch::{ensure_pinned, git_out};
 
 use crate::Error;
 use crate::manifest::{Entry, Manifest};
-use crate::sources::{MAX_BUILD_FILE, Source};
+use crate::sources::{Extra, MAX_BUILD_FILE, Source};
 
 /// The ref that keeps a source's pinned commit alive in its cache repository.
 pub const PIN_REF: &str = "refs/jpdf/pinned";
 
-/// One `*.pdf` candidate from a tree listing.
+/// One candidate file (`*.pdf` or a source's extra) from a tree listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeFile {
     pub path: String,
@@ -21,15 +21,18 @@ pub struct TreeFile {
     pub size: u64,
 }
 
-/// Parses `git ls-tree -r -l -z` output and keeps regular-file `*.pdf` blobs (any case) of
-/// 1 byte to [`MAX_BUILD_FILE`]. Malformed entries are errors.
-pub fn select_pdfs(listing: &[u8]) -> Result<Vec<TreeFile>, String> {
+/// Parses `git ls-tree -r -l -z` output and keeps regular-file blobs of 1 byte to
+/// [`MAX_BUILD_FILE`] named `*.pdf` (any case) or taken by one of `extra` (item 3).
+/// Malformed entries are errors.
+pub fn select_files(listing: &[u8], extra: &[Extra]) -> Result<Vec<TreeFile>, String> {
     let mut out = Vec::new();
     for raw in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         let Ok(entry) = std::str::from_utf8(raw) else {
-            // Only a PDF candidate needs a UTF-8 path (it becomes a URL); others are skipped.
-            if raw.to_ascii_lowercase().ends_with(b".pdf") {
-                return Err("ls-tree entry for a .pdf is not UTF-8".to_string());
+            // Only a candidate needs a UTF-8 path (it becomes a URL); others are skipped.
+            let lower = raw.to_ascii_lowercase();
+            let ext = |e: &str| lower.ends_with(e.to_ascii_lowercase().as_bytes());
+            if ext(".pdf") || extra.iter().any(|x| ext(x.ext)) {
+                return Err("ls-tree entry for a candidate file is not UTF-8".to_string());
             }
             continue;
         };
@@ -40,7 +43,7 @@ pub fn select_pdfs(listing: &[u8]) -> Result<Vec<TreeFile>, String> {
         let [mode, kind, id, size] = fields[..] else {
             return Err(bad());
         };
-        if !path.to_ascii_lowercase().ends_with(".pdf") {
+        if !path.to_ascii_lowercase().ends_with(".pdf") && !extra.iter().any(|x| x.takes(path)) {
             continue;
         }
         if kind != "blob" || !(mode == "100644" || mode == "100755") {
@@ -94,7 +97,12 @@ impl Group {
     pub fn git(src: &Source, files: &[TreeFile]) -> Self {
         Self {
             head: format!("source {} {} {}", src.name, src.repo, src.commit),
-            tail: format!(" license: {}", src.license),
+            tail: src
+                .extra
+                .iter()
+                .map(|x| format!(" also={}*{}", x.dir, x.ext))
+                .chain([format!(" license: {}", src.license)])
+                .collect(),
             rows: files
                 .iter()
                 .map(|f| Row {
@@ -188,7 +196,7 @@ fn check_bytes(len: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Fetches (once) and verifies a source's pinned commit, then lists its PDFs.
+/// Fetches (once) and verifies a source's pinned commit, then lists its files (item 3).
 pub fn list_source(cache: &Path, src: &Source) -> Result<Vec<TreeFile>, Error> {
     let e = |m: String| Error::Build(format!("{}: {m}", src.name));
     let git = |dir: &Path, args: &[&str]| git_out(dir, args, None).map_err(|x| e(x.to_string()));
@@ -205,7 +213,7 @@ pub fn list_source(cache: &Path, src: &Source) -> Result<Vec<TreeFile>, Error> {
         ],
     )?;
     let listing = git(&repo, &["ls-tree", "-r", "-l", "-z", src.commit])?;
-    select_pdfs(&listing).map_err(e)
+    select_files(&listing, src.extra).map_err(e)
 }
 
 #[cfg(test)]
@@ -236,7 +244,7 @@ mod tests {
             &format!("100644 blob {C}       1\tnew\nline.pdf"),
             &format!("100644 blob {C}       9\tnotes.txt"),
         ]);
-        let got = select_pdfs(&l).unwrap();
+        let got = select_files(&l, &[]).unwrap();
         let names: Vec<_> = got.iter().map(|f| (f.path.as_str(), f.size)).collect();
         assert_eq!(
             names,
@@ -258,12 +266,88 @@ mod tests {
             format!("100644 blob {A} 5 x.pdf"),
             format!("100644 blob {} 5\tx.pdf", A.to_uppercase()),
         ] {
-            assert!(select_pdfs(&listing(&[&bad])).is_err(), "{bad:?}");
+            assert!(select_files(&listing(&[&bad]), &[]).is_err(), "{bad:?}");
         }
-        assert!(select_pdfs(b"100644 blob x 5\tna\xefme.pdf\0").is_err());
+        assert!(select_files(b"100644 blob x 5\tna\xefme.pdf\0", &[]).is_err());
         let ok = format!("100644 blob {A} 5\tok.pdf\0");
         let mixed = [b"100644 blob x 5\tna\xffme.txt\0".as_slice(), ok.as_bytes()].concat();
-        assert_eq!(select_pdfs(&mixed).unwrap().len(), 1);
+        assert_eq!(select_files(&mixed, &[]).unwrap().len(), 1);
+    }
+
+    const QPDF_EXTRA: Extra = Extra {
+        dir: "fuzz/qpdf_extra/",
+        ext: ".fuzz",
+    };
+
+    /// An extra takes files directly in its directory with its extension, under the same
+    /// mode and size rules as a `*.pdf`; each near miss is left out.
+    #[test]
+    fn extras_take_only_their_directory_and_extension() {
+        let taken = "fuzz/qpdf_extra/15316.fuzz fuzz/qpdf_extra/A.FUZZ fuzz/qpdf_extra/b.Fuzz";
+        let missed = "fuzz/qpdf_extra/.fuzz fuzz/qpdf_extra/sub/1.fuzz fuzz/other/1.fuzz \
+                      xfuzz/qpdf_extra/1.fuzz fuzz/QPDF_EXTRA/1.fuzz fuzz/qpdf_extra/1.fuzzy \
+                      fuzz/qpdf_extra/1.fuz fuzz/qpdf_extra/1.txt fuzz/qpdf_extra/1fuzz \
+                      fuzz/qpdf_extra fuzz/qpdf_extra/ qpdf_extra/1.fuzz \
+                      fuzz/qpdf_extra/éfuzz";
+        for p in taken.split(' ') {
+            assert!(QPDF_EXTRA.takes(p), "{p}");
+        }
+        for p in missed.split_whitespace() {
+            assert!(!QPDF_EXTRA.takes(p), "{p}");
+        }
+        let mut rows: Vec<String> = taken
+            .split(' ')
+            .chain(missed.split_whitespace())
+            .map(|p| format!("100644 blob {A}       5\t{p}"))
+            .collect();
+        rows.extend([
+            format!("120000 blob {B}      10\tfuzz/qpdf_extra/link.fuzz"),
+            format!("100644 blob {B}       0\tfuzz/qpdf_extra/empty.fuzz"),
+            format!("100644 blob {B} 16777217\tfuzz/qpdf_extra/huge.fuzz"),
+            format!("100755 blob {C} 16777216\tfuzz/qpdf_extra/max.fuzz"),
+            format!("100644 blob {C}       3\tfuzz/qpdf_extra/x.pdf"),
+        ]);
+        let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let l = listing(&refs);
+        let got = select_files(&l, &[QPDF_EXTRA]).unwrap();
+        let names: Vec<_> = got.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "fuzz/qpdf_extra/15316.fuzz",
+                "fuzz/qpdf_extra/A.FUZZ",
+                "fuzz/qpdf_extra/b.Fuzz",
+                "fuzz/qpdf_extra/max.fuzz",
+                "fuzz/qpdf_extra/x.pdf"
+            ]
+        );
+        // Without the extra, only the `*.pdf` is taken.
+        let got = select_files(&l, &[]).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, "fuzz/qpdf_extra/x.pdf");
+        // A non-UTF-8 entry with the extra's extension is an error only when the extra applies.
+        let raw = b"100644 blob x 5\tfuzz/qpdf_extra/\xff.FUZZ\0";
+        assert!(select_files(raw, &[QPDF_EXTRA]).is_err());
+        assert_eq!(select_files(raw, &[]).unwrap(), []);
+        // A malformed entry the extra takes is an error, as for a `*.pdf`.
+        let bad = "100644 blob abc 5\tfuzz/qpdf_extra/1.fuzz";
+        assert!(select_files(&listing(&[bad]), &[QPDF_EXTRA]).is_err());
+    }
+
+    /// A source's extras are named on its header line, before the license note.
+    #[test]
+    fn header_names_the_extras() {
+        let [_, _, qpdf, pdfbox, ..] = crate::sources::REGRESS;
+        assert_eq!(qpdf.extra, [QPDF_EXTRA]);
+        assert_eq!(
+            Group::git(&qpdf, &[]).tail,
+            " also=fuzz/qpdf_extra/*.fuzz license: Apache-2.0 repository"
+        );
+        assert_eq!(pdfbox.extra, []);
+        assert_eq!(
+            Group::git(&pdfbox, &[]).tail,
+            format!(" license: {}", pdfbox.license)
+        );
     }
 
     #[test]

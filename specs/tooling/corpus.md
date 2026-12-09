@@ -7,9 +7,9 @@ Status: implemented (regress tier from pinned git test suites; archive-member ro
 ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader, item 9, #652; the plan of the
 GovDocs1/SafeDocs sample and its pins, item 10, #1071; `build regress` reading the sampled
 members and writing their rows through checked outputs, ADR 0044 task 3, #1072; `build` and
-`fetch` of the `wide` shards, item 11, #1181); the nightly's part of the archive rows, the first
-committed shard and the OSS-Fuzz and CVE sources are planned (ADR 0023, issues #941, #1182 and
-#654; see Planned)
+`fetch` of the `wide` shards, item 11, #1181; qpdf's OSS-Fuzz seed inputs and the
+PayloadsAllThePDFs exploit samples, item 3, #654); the nightly's part of the archive rows and
+the first committed shard are planned (ADR 0023, issues #941 and #1182; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -66,9 +66,35 @@ committed shard and the OSS-Fuzz and CVE sources are planned (ADR 0023, issues #
    mozilla/pdf.js, veraPDF/veraPDF-corpus (includes the Isartor suite),
    qpdf/qpdf, apache/pdfbox, poppler/test (freedesktop GitLab), apache/tika,
    pdf-association/pdf20examples, py-pdf/sample-files, py-pdf/pypdf, pdfminer/pdfminer.six,
-   jsvine/pdfplumber. A blob already taken from an earlier source (or earlier path) is skipped
-   (dedupe by blob id). Symlinks, submodules and other modes are skipped. pdf.js `.link`
-   files (external URLs, not pinned) are not `*.pdf` and so are never taken.
+   jsvine/pdfplumber, luigigubello/PayloadsAllThePDFs. A blob already taken from an earlier
+   source (or earlier path) is skipped (dedupe by blob id). Symlinks, submodules and other
+   modes are skipped. pdf.js `.link` files (external URLs, not pinned) are not `*.pdf` and so
+   are never taken.
+   - **Extras** (`Source::extra`, #654): a source may also name directories whose files of
+     another extension it takes, under the same mode and size rules: a file directly in the
+     directory (not in a subdirectory), named a non-empty stem and the extension (ASCII
+     case-insensitive; the directory is matched exactly). The one extra is qpdf's
+     `fuzz/qpdf_extra/*.fuzz`: the inputs qpdf adds to its `qpdf_fuzzer` seed corpus for
+     OSS-Fuzz (its `fuzz/CMakeLists.txt`, `CORPUS_OTHER`, zipped into the seed corpus by
+     `seed_corpus_zips`), most named by the OSS-Fuzz issue they reproduce; 78 files at the
+     pinned commit, up to 1 MiB (one is empty, which the size rule skips), many not starting
+     with `%PDF`. The source's header
+     line names each extra as ` also=<dir>*<ext>` before ` license:`. A non-UTF-8 listing entry
+     ending in `.pdf` or an extra's extension is an error, as for a `*.pdf`.
+   - **OSS-Fuzz seed corpora and CVE samples** (PLAN §6.1, #654), what the sources hold and
+     what was left out, checked on 2026-12-09: the OSS-Fuzz seed inputs come from qpdf's extra
+     above, plus files already taken as `*.pdf`: pdfplumber's `tests/pdfs/from-oss-fuzz/`
+     (19 files) and pdf.js's `*-fuzzed.pdf` files. Known exploit samples come from
+     luigigubello/PayloadsAllThePDFs (Apache-2.0, pinned at its commit of 2024-10-04): 11
+     crafted PDFs that try to run JavaScript or reach a URL in a reader, among them the
+     CVE-2024-4367 pdf.js `FontMatrix` proof of concept (`payload8.pdf`, per its README) and a
+     Foxit proof of concept; jpdf never runs PDF JavaScript (CONSTITUTION 7), so they test that
+     those paths stay inert. Left out: OSS-Fuzz's own corpus backups (Google Cloud Storage
+     objects rewritten as fuzzing runs, so nothing to pin, on a host not in item 4), PDFium's
+     `testing/resources` (on `pdfium.googlesource.com`, not in item 4; adding it needs an ADR),
+     and qpdf's filter fuzzers' seeds (`fuzz/*_fuzzer_seed_corpus/`: stream bodies for one
+     filter, not documents). No other repository found collects CVE sample PDFs under a stated
+     license.
 4. **Allowed hosts:** the git hosts `raw.githubusercontent.com` and `gitlab.freedesktop.org`,
    and the archive host `digitalcorpora.s3.amazonaws.com` (ADR 0023 item 4;
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
@@ -363,8 +389,7 @@ above stay true until each part lands. The committed `regress.tsv` has the archi
 - `cargo xtask nightly` running a fixed part of the archive rows each night and the whole tier
   weekly (ADR 0023 item 9; #941);
 - the first committed shard manifest, `tools/corpus/manifests/wide/0001.tsv`, and its pins
-  (item 11; #1182);
-- OSS-Fuzz seed corpora and known CVE samples, if a pinned source exists (#654).
+  (item 11; #1182).
 
 ## Persistence
 No document persistence. The committed artifacts are `tools/corpus/manifests/regress.tsv`
@@ -581,7 +606,15 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   holds a body at the cap without growing;
 - URL encoding: spaces, `%`, non-ASCII, `#`, `?` against the judge's quoting;
 - tree listing: selection (case, mode, size bounds, dedupe order) on a crafted `ls-tree -z`
-  listing; malformed entries rejected;
+  listing; malformed entries rejected; an extra (`extras_take_only_their_directory_and_extension`)
+  takes `15316.fuzz`, `A.FUZZ` and `b.Fuzz` in its directory and none of an empty stem, a
+  subdirectory, another or upper-cased directory, a look-alike prefix, `.fuzzy`, `.fuz`,
+  `.txt`, a missing dot, the directory itself and a non-ASCII name, nor a link, an empty file or
+  one over 16 MiB (16 MiB is taken), and takes nothing without the extra; a non-UTF-8 entry with
+  its extension is an error with the extra and skipped without; the qpdf header line names it
+  and pdfbox's names none (`header_names_the_extras`); every source's extras have a relative
+  directory ending in `/` and an extension other than `.pdf`
+  (`sources_are_pinned_https_on_allowed_hosts`);
 - the committed `regress.tsv` parses, every row's URL belongs to exactly one pinned git source
   or sampled archive (an archive row is a `#zip=` row of a sampled archive, its member in its
   set's sample, and ends inside the archive's pinned length), more than 5 000 git rows and

@@ -15,6 +15,34 @@ pub struct Source {
     pub raw_prefix: &'static str,
     /// License note for the header line (the repository's license; files may differ).
     pub license: &'static str,
+    /// Files taken besides `*.pdf` (item 3): fuzz inputs a repository keeps under another
+    /// extension.
+    pub extra: &'static [Extra],
+}
+
+/// Regular files directly in `dir` whose name ends in `ext` (ASCII case-insensitive), taken
+/// besides a source's `*.pdf` files: qpdf's OSS-Fuzz seed inputs `fuzz/qpdf_extra/*.fuzz`
+/// (specs/tooling/corpus.md item 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extra {
+    /// Directory path relative to the repository root, ending in `/`.
+    pub dir: &'static str,
+    /// Name suffix, starting with `.`.
+    pub ext: &'static str,
+}
+
+impl Extra {
+    /// Whether `path` is a file directly in [`Extra::dir`] named `<stem><ext>` with a
+    /// non-empty stem.
+    pub fn takes(&self, path: &str) -> bool {
+        path.strip_prefix(self.dir).is_some_and(|name| {
+            !name.contains('/')
+                && name.len() > self.ext.len()
+                && name
+                    .get(name.len().saturating_sub(self.ext.len())..)
+                    .is_some_and(|e| e.eq_ignore_ascii_case(self.ext))
+        })
+    }
 }
 
 impl Source {
@@ -35,13 +63,14 @@ pub const ARCHIVE_HOSTS: [&str; 1] = ["digitalcorpora.s3.amazonaws.com"];
 pub const MAX_BUILD_FILE: u64 = 16 << 20;
 
 /// Regress-tier sources in priority order (dedupe keeps the first occurrence).
-pub const REGRESS: [Source; 11] = [
+pub const REGRESS: [Source; 12] = [
     Source {
         name: "pdfjs",
         repo: "https://github.com/mozilla/pdf.js.git",
         commit: "62466e5b8f75e14f288abdc10fc2deda94c86c26",
         raw_prefix: "https://raw.githubusercontent.com/mozilla/pdf.js/",
         license: "Apache-2.0 repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "verapdf",
@@ -49,6 +78,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "bb75f4f0073d9350dfd058c0162a367e6fadf25e",
         raw_prefix: "https://raw.githubusercontent.com/veraPDF/veraPDF-corpus/",
         license: "CC-BY-4.0 (README)",
+        extra: &[],
     },
     Source {
         name: "qpdf",
@@ -56,6 +86,10 @@ pub const REGRESS: [Source; 11] = [
         commit: "4eba95899886e851cc41d76886483b347612f2a8",
         raw_prefix: "https://raw.githubusercontent.com/qpdf/qpdf/",
         license: "Apache-2.0 repository",
+        extra: &[Extra {
+            dir: "fuzz/qpdf_extra/",
+            ext: ".fuzz",
+        }],
     },
     Source {
         name: "pdfbox",
@@ -63,6 +97,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "fdfeaa44e27340fbe57e0667c2ba7e01e069638c",
         raw_prefix: "https://raw.githubusercontent.com/apache/pdfbox/",
         license: "Apache-2.0 repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "poppler",
@@ -70,6 +105,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "0ef006dca68d2206387eca1d36ae06733812e387",
         raw_prefix: "https://gitlab.freedesktop.org/poppler/test/-/raw/",
         license: "GPL-2.0 COPYING in repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "tika",
@@ -77,6 +113,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "f1f785f533877ce7426f45b1460ed52e154bcaca",
         raw_prefix: "https://raw.githubusercontent.com/apache/tika/",
         license: "Apache-2.0 repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "pdf20examples",
@@ -84,6 +121,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "c20f2c17bfcc4baab7cfe62e70fae64caf14d5fa",
         raw_prefix: "https://raw.githubusercontent.com/pdf-association/pdf20examples/",
         license: "CC-BY-SA-4.0 (LICENSE.md)",
+        extra: &[],
     },
     Source {
         name: "samplefiles",
@@ -91,6 +129,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "80d67b91f3e28909756ca7807bbe8f43b599d12f",
         raw_prefix: "https://raw.githubusercontent.com/py-pdf/sample-files/",
         license: "CC-BY-SA-4.0 repository",
+        extra: &[],
     },
     Source {
         name: "pypdf",
@@ -98,6 +137,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "d0620116c87df3dcb97365ae3d631af2f8c8dfa9",
         raw_prefix: "https://raw.githubusercontent.com/py-pdf/pypdf/",
         license: "BSD-3-Clause repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "pdfminer",
@@ -105,6 +145,7 @@ pub const REGRESS: [Source; 11] = [
         commit: "a18de2a9c479b4c847538500017b449ddaec177e",
         raw_prefix: "https://raw.githubusercontent.com/pdfminer/pdfminer.six/",
         license: "MIT repository; test files carry their own terms",
+        extra: &[],
     },
     Source {
         name: "pdfplumber",
@@ -112,6 +153,15 @@ pub const REGRESS: [Source; 11] = [
         commit: "4c64b92d5caccd71c645e98e0fabb0c4dba7ff45",
         raw_prefix: "https://raw.githubusercontent.com/jsvine/pdfplumber/",
         license: "MIT repository; test files carry their own terms",
+        extra: &[],
+    },
+    Source {
+        name: "pdfpayloads",
+        repo: "https://github.com/luigigubello/PayloadsAllThePDFs.git",
+        commit: "62acf18e9c6ee9cbe535c56a826726838a671d3e",
+        raw_prefix: "https://raw.githubusercontent.com/luigigubello/PayloadsAllThePDFs/",
+        license: "Apache-2.0 repository",
+        extra: &[],
     },
 ];
 
