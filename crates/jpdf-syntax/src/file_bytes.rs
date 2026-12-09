@@ -1,0 +1,224 @@
+//! The file's bytes as a store of fixed-size chunks the host supplies (ADR 0045 points 1, 2, 8
+//! and 9, task 1; docs/PRINCIPLES.md P30; specs/core/file-bytes.md).
+//!
+//! The host declares the file's length once and supplies chunks of exactly [`CHUNK`] bytes (the
+//! last one shorter). A read of a range that holds a chunk not supplied yet returns
+//! [`SyntaxError::NeedData`] with the missing chunks of that range. No reader uses the store yet:
+//! ADR 0045 tasks 4 and 5 move the reader onto it, task 10 adds the resident cap, pins and
+//! eviction, and task 13 the per-chunk digests.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::ops::{Deref, Range};
+use std::sync::Arc;
+
+use jpdf_traits::Limits;
+
+use crate::error::SyntaxError;
+use crate::mem;
+
+/// The size of every chunk but the last (ADR 0045 point 1).
+pub const CHUNK: usize = 64 * 1024;
+
+/// The chunks a read needs and the store doesn't hold: at least one, in ascending order, each
+/// once (ADR 0045 points 2 and 9). Cloning it shares the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkSet(Arc<Vec<usize>>);
+
+impl ChunkSet {
+    /// The chunk indices, ascending.
+    pub fn as_slice(&self) -> &[usize] {
+        &self.0
+    }
+}
+
+/// Bytes a read returns: a borrow of the one chunk that holds the range, or a copy charged
+/// through `jpdf-mem` when the range crosses a chunk boundary (ADR 0045 point 8).
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileSlice<'a> {
+    /// The range lies in one chunk (or is empty).
+    Borrowed(&'a [u8]),
+    /// The range crosses at least one chunk boundary.
+    Copied(Vec<u8>),
+}
+
+impl Deref for FileSlice<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(b) => b,
+            Self::Copied(v) => v,
+        }
+    }
+}
+
+/// Why [`FileBytes::supply`] refused a chunk. A refused supply leaves the store unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SupplyError {
+    /// The index is at or past the chunk count, `ceil(declared length / CHUNK)`.
+    ChunkIndex { index: usize, count: usize },
+    /// The bytes are not exactly the chunk's length: `CHUNK`, or the remainder for the last one.
+    ChunkLength { expected: usize, got: usize },
+    /// The chunk is already held, so the supply adds nothing (ADR 0045 point 9).
+    NoProgress,
+    /// Charging the chunk's copy through `jpdf-mem` was refused.
+    Memory,
+}
+
+impl fmt::Display for SupplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ChunkIndex { index, count } => {
+                write!(f, "chunk {index} is past the file's {count} chunks")
+            }
+            Self::ChunkLength { expected, got } => {
+                write!(f, "chunk of {got} bytes where {expected} are expected")
+            }
+            Self::NoProgress => write!(f, "chunk already supplied"),
+            Self::Memory => write!(f, "limit exceeded: memory"),
+        }
+    }
+}
+
+impl std::error::Error for SupplyError {}
+
+/// The file's declared length and the chunks supplied so far (ADR 0045 point 1).
+///
+/// Reads take `&self` and [`supply`](Self::supply) takes `&mut self`, so no chunk can change
+/// while a read borrows it.
+#[derive(Debug)]
+pub struct FileBytes {
+    len: usize,
+    count: usize,
+    chunks: BTreeMap<usize, Vec<u8>>,
+}
+
+impl FileBytes {
+    /// An empty store for a file of `declared` bytes. A length over `limits.max_file_size`, or
+    /// one that doesn't fit `usize`, is `LimitExceeded("file size")` (ADR 0045 point 10). The
+    /// engine passes its clamped limits.
+    pub fn new(declared: u64, limits: &Limits) -> Result<Self, SyntaxError> {
+        let too_big = SyntaxError::LimitExceeded("file size");
+        let len = usize::try_from(declared).map_err(|_| too_big.clone())?;
+        if len > limits.max_file_size {
+            return Err(too_big);
+        }
+        Ok(Self {
+            len,
+            count: len.div_ceil(CHUNK),
+            chunks: BTreeMap::new(),
+        })
+    }
+
+    /// The declared length.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the declared length is 0.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The number of chunks, `ceil(declared length / CHUNK)`.
+    pub fn chunk_count(&self) -> usize {
+        self.count
+    }
+
+    /// Whether chunk `index` is held.
+    pub fn is_held(&self, index: usize) -> bool {
+        self.chunks.contains_key(&index)
+    }
+
+    /// The byte range of chunk `index`, or `None` at or past the chunk count. The index is
+    /// compared with the count before any offset is formed, so no `index × CHUNK` overflows.
+    pub fn chunk_span(&self, index: usize) -> Option<Range<usize>> {
+        if index >= self.count {
+            return None;
+        }
+        // index < count = ceil(len / CHUNK), so index × CHUNK < len and neither step overflows.
+        let start = index.checked_mul(CHUNK)?;
+        let end = start.checked_add(CHUNK)?.min(self.len);
+        Some(start..end)
+    }
+
+    /// Adds chunk `index`. Checks, in this order, that the index is below the chunk count, that
+    /// `bytes` is exactly the chunk's length and that the chunk is not held yet, then copies the
+    /// bytes, charged through `jpdf-mem` (ADR 0045 points 8 and 9). Any refusal leaves the store
+    /// unchanged.
+    pub fn supply(&mut self, index: usize, bytes: &[u8]) -> Result<(), SupplyError> {
+        let span = self.chunk_span(index).ok_or(SupplyError::ChunkIndex {
+            index,
+            count: self.count,
+        })?;
+        let expected = span.len();
+        if bytes.len() != expected {
+            return Err(SupplyError::ChunkLength {
+                expected,
+                got: bytes.len(),
+            });
+        }
+        if self.is_held(index) {
+            return Err(SupplyError::NoProgress);
+        }
+        let mut copy = mem::with_capacity(expected).map_err(|_| SupplyError::Memory)?;
+        mem::extend_from_slice(&mut copy, bytes).map_err(|_| SupplyError::Memory)?;
+        mem::btree_insert(&mut self.chunks, index, copy).map_err(|_| SupplyError::Memory)?;
+        Ok(())
+    }
+
+    /// The bytes of `range` (ADR 0045 point 2).
+    ///
+    /// - `Ok(None)` when the range is not within the declared length or its start is past its
+    ///   end, as `<[u8]>::get` answers; no chunk is asked for.
+    /// - `Err(NeedData(set))` when a chunk the range touches is not held: `set` is every such
+    ///   chunk of the range, and only those.
+    /// - Otherwise the bytes: borrowed when the range lies in one chunk (an empty range borrows
+    ///   nothing and needs no chunk), else copied into a buffer charged through `jpdf-mem`
+    ///   (`LimitExceeded("memory")` when refused).
+    pub fn read(&self, range: Range<usize>) -> Result<Option<FileSlice<'_>>, SyntaxError> {
+        if range.start > range.end || range.end > self.len {
+            return Ok(None);
+        }
+        if range.is_empty() {
+            return Ok(Some(FileSlice::Borrowed(&[])));
+        }
+        let first = range.start / CHUNK;
+        // range.end ≥ 1 here, since the range is non-empty.
+        let last = range.end.saturating_sub(1) / CHUNK;
+        let mut missing = Vec::new();
+        for index in first..=last {
+            if !self.is_held(index) {
+                mem::push(&mut missing, index)?;
+            }
+        }
+        if !missing.is_empty() {
+            return Err(SyntaxError::NeedData(ChunkSet(mem::arc(missing)?)));
+        }
+        if first == last {
+            return Ok(Some(FileSlice::Borrowed(self.part(first, &range))));
+        }
+        let mut copy = mem::with_capacity(range.len())?;
+        for index in first..=last {
+            // Within the capacity reserved above, so no further allocation.
+            mem::extend_from_slice(&mut copy, self.part(index, &range))?;
+        }
+        Ok(Some(FileSlice::Copied(copy)))
+    }
+
+    /// The part of held chunk `index` that lies in `range`; empty if the chunk is not held or
+    /// misses the range (neither happens on `read`'s path, which checked both).
+    fn part(&self, index: usize, range: &Range<usize>) -> &[u8] {
+        let (Some(chunk), Some(span)) = (self.chunks.get(&index), self.chunk_span(index)) else {
+            return &[];
+        };
+        let from = range.start.max(span.start).saturating_sub(span.start);
+        let to = range.end.min(span.end).saturating_sub(span.start);
+        chunk.get(from..to).unwrap_or(&[])
+    }
+}
+
+#[cfg(test)]
+#[path = "file_bytes_tests.rs"]
+mod tests;

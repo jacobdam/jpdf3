@@ -13,6 +13,7 @@ mod encrypted;
 #[cfg(test)]
 mod encrypted_tests;
 mod error;
+mod file_bytes;
 mod lexer;
 mod mem;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub use budget::{
 };
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
+pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};
 pub use jpdf_traits::Limits;
 pub use object::{Dict, ObjRef, Object, Stream};
 pub use recovery::{RebuildCause, Recovery, Tolerance, Tolerances};
