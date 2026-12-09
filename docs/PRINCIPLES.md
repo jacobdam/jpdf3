@@ -452,3 +452,26 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `crates/jpdf-engine/`, `crates/jpdf-content/`, `crates/jpdf-render/`, `crates/jpdf-font/`,
   `crates/jpdf-color/`, `crates/jpdf-text/`, `crates/jpdf-edit/`, `crates/jpdf-write/`,
   `crates/jpdf-traits/src/limits.rs`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
+
+## P34. Stream data is decoded through the document's one seam, one budget and the engine's backends
+- **Invariant:** every decode of a document's stream data runs `jpdf_filters::decode` through
+  the document's one `StreamDecoder` (a jpdf-syntax trait that jpdf-filters implements), built
+  by jpdf-engine over the backends it alone constructs from jpdf-backends, and charges the
+  document's one `DecodeBudget`, which lives in jpdf-syntax. A cross-reference or object stream
+  decodes its whole chain or fails with `Malformed` at its offset, a `LimitExceeded` of the
+  limit's own kind (the memory refusal included), or `Unsupported`; a failed decode keeps its
+  charges and caches nothing. Decryption runs before decoding, through the `Decryptor`.
+- **Decided in:** ADR 0049.
+- **Enforced by:** nothing yet. ADR 0049 task 1 adds the types (the trait, the required decoder
+  argument of `XrefDocument::parse` and `open`, `DecodeBudget`'s crate-private constructor),
+  task 2 the jpdf-cli dependency gate's new allowed set and the limits harness's decode cases,
+  task 3 the object-stream case; reviewer vigilance for what they don't see.
+- **Reviewers check:** no code outside jpdf-filters calls `jpdf_filters::decode` on a
+  document's stream data except through the seam; no code builds a second backend set or a
+  second budget for a document; no reader catches a `LimitExceeded` from a decode (only a
+  `Malformed` or `Unsupported` at an `/XRefStm` is ignored); the `StreamDecoder` never decrypts
+  and the `Decryptor` never decodes; a binding passes no backend or decoder; a backend that
+  allocates outside `jpdf-mem` runs inside an `admit` (P8); a new crate on the jpdf-cli path
+  comes with its own limits-harness case in the same PR.
+- **Paths:** `crates/jpdf-syntax/`, `crates/jpdf-filters/`, `crates/jpdf-engine/`,
+  `crates/jpdf-backends/`, `tools/jpdf-cli/`, `bindings/`, `specs/core/`.
