@@ -9,8 +9,9 @@
 pub const STORE_HEADER_LEN: usize = 9;
 /// Bytes per operation.
 pub const STORE_OP_LEN: usize = 5;
-/// Operations read per input; later bytes are ignored. With every supply at most a chunk, the
-/// bytes a case holds and compares stay a few MiB.
+/// Operations read per input; later bytes are ignored. Each supply's bytes are at most a chunk
+/// plus 256 and only accepted ones (one chunk each) are held, so a case holds and compares a
+/// few MiB at most.
 pub const MAX_STORE_OPS: usize = 32;
 
 /// One operation on the store.

@@ -15,9 +15,10 @@ cargo xtask fuzz --target engine_objects    # one target, 300 s
 - **Every new parser, filter, backend adapter and engine command handler adds a target** here
   (a `[[bin]]` in `Cargo.toml`) and its seeds in `xtask/src/fuzz.rs` (`seeds_for`). A unit test
   fails if a target has no seeds.
-- Targets call the code with `Limits::default()` and ignore the result: only a panic, abort
-  (an allocation past the 1024 MiB cap included), hang (> 10 s per input) or more than
-  2048 MB RSS is a finding.
+- Targets call the code with `Limits::default()` and ignore the result, or (`backend_crypto`,
+  `syntax_file_bytes`) assert it against a model, where a failed assertion is a panic: only a
+  panic, abort (an allocation past the 1024 MiB cap included), hang (> 10 s per input) or more
+  than 2048 MB RSS is a finding.
 - Each target starts with `#![forbid(unsafe_code)]`; the judge scans every `.rs` file.
 - Each target installs `jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP)` (1024 MiB) as its
   `#[global_allocator]` and, in `fuzz_target!`'s `init`, as `jpdf-mem`'s gauge (ADR 0017 §1);

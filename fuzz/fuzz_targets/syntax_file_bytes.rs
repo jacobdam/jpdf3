@@ -4,7 +4,8 @@
 //! the declared length and its chunk count, the set of chunks held and which of them were
 //! supplied with flipped bytes.
 //! - `new`: `LimitExceeded("file size")` exactly when the length is over `max_file_size` or
-//!   doesn't fit `usize`.
+//!   doesn't fit `usize` (the second half only on a host whose `usize` is narrower than 64 bits;
+//!   the fuzz hosts are 64-bit).
 //! - `supply`: the first refusal in the order index, length, held, else `Ok`; a refusal
 //!   changes nothing (a chunk supplied again keeps its first bytes).
 //! - `read`: `None` for a range out of the length or reversed, an empty borrow for an empty
