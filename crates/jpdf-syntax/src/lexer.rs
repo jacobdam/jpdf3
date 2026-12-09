@@ -1,12 +1,10 @@
 //! Tokenizer and object parser. ISO 32000-2 §7.2 (lexical conventions), §7.3 (objects).
 
-use std::cell::Cell;
-
 use crate::Limits;
 use crate::error::SyntaxError;
 use crate::mem;
 use crate::object::{Dict, ObjRef, Object};
-use crate::recovery::{Tolerance, Tolerances};
+use crate::recovery::Tolerance;
 
 /// ISO 32000-2 §7.2.3, Table 1: white-space characters.
 pub(crate) fn is_whitespace(b: u8) -> bool {
@@ -192,108 +190,7 @@ impl From<ParseError> for SyntaxError {
     }
 }
 
-/// Bytes lexed so far for one document, against `Limits::lex_budget`. Every byte the lexer
-/// steps over is charged, including look-ahead that is later re-read, so lexing fails while
-/// scanning rather than after. The exception is a whitespace-and-comment run the reference
-/// look-ahead rewound over: the lexer remembers the last two such runs and jumps over a run
-/// again without charging it a second time (`Lexer::skipped`). Objects and xref sections may
-/// overlap in hostile files (an object hidden inside another's string, a trailer whose `/Prev`
-/// points into its own string); without one budget per document, resolving them rescans the
-/// same bytes quadratically.
-///
-/// It also counts objects produced across all parses of the document: non-overlapping objects
-/// can still be cheap to write and expensive to build (`[]` is 2 bytes), so time is bounded by
-/// objects as well as bytes.
-#[derive(Debug)]
-pub(crate) struct LexBudget {
-    used: Cell<usize>,
-    max: usize,
-    objects: Cell<usize>,
-    max_objects: usize,
-    /// Tolerance kinds the lexer and the resolves applied (specs/core/recovery.md). Kept here
-    /// because every parse of the document shares the budget; it is a report, not part of the
-    /// document's view.
-    noted: Cell<Tolerances>,
-}
-
-impl LexBudget {
-    pub(crate) fn new(data_len: usize, limits: &Limits) -> Self {
-        Self {
-            used: Cell::new(0),
-            max: limits.lex_budget(data_len),
-            objects: Cell::new(0),
-            max_objects: limits.max_objects_per_document,
-            noted: Cell::new(Tolerances::NONE),
-        }
-    }
-
-    pub(crate) fn note(&self, kind: Tolerance) {
-        self.noted.set(self.noted.get().with(kind));
-    }
-
-    /// [`Dict::get`] for a read that reports: notes [`Tolerance::RepeatedKey`] when `key` has
-    /// more than one entry in `dict`, so a resolve that fails takes it back.
-    pub(crate) fn get<'d>(&self, dict: &'d Dict, key: &[u8]) -> Option<&'d Object> {
-        let found = dict.lookup(key);
-        if found.repeated {
-            self.note(Tolerance::RepeatedKey);
-        }
-        found.value
-    }
-
-    pub(crate) fn noted(&self) -> Tolerances {
-        self.noted.get()
-    }
-
-    /// Sets the noted kinds back to `kinds`: a resolve that fails takes back what it noted.
-    pub(crate) fn restore(&self, kinds: Tolerances) {
-        self.noted.set(kinds);
-    }
-
-    fn charge_object(&self) -> Result<(), SyntaxError> {
-        let n = self.objects.get().saturating_add(1);
-        self.objects.set(n);
-        if n > self.max_objects {
-            return Err(SyntaxError::LimitExceeded("objects per document"));
-        }
-        Ok(())
-    }
-
-    /// Bytes lexed so far (tests: proves whether an object was re-parsed).
-    #[cfg(test)]
-    pub(crate) fn used(&self) -> usize {
-        self.used.get()
-    }
-
-    /// Objects built so far (tests: the rebuild keeps the chain read's count).
-    #[cfg(test)]
-    pub(crate) fn objects(&self) -> usize {
-        self.objects.get()
-    }
-
-    fn charge_one(&self) {
-        self.charge(1);
-    }
-
-    fn charge(&self, n: usize) {
-        self.used.set(self.used.get().saturating_add(n));
-    }
-
-    /// Bytes that may still be charged before `check` fails.
-    fn remaining(&self) -> usize {
-        self.max.saturating_sub(self.used.get())
-    }
-
-    /// The lexing budget, then the memory checkpoint (P8): every loop over input bytes or
-    /// tokens runs this check, so it is also each input loop's `checkpoint()`. With both spent,
-    /// the lexing budget's error wins.
-    fn check(&self) -> Result<(), SyntaxError> {
-        if self.used.get() > self.max {
-            return Err(SyntaxError::LimitExceeded("bytes lexed per document"));
-        }
-        mem::checkpoint()
-    }
-}
+pub(crate) use crate::doc_state::LexBudget;
 
 pub(crate) struct Lexer<'a, 'b> {
     data: &'a [u8],
@@ -1426,7 +1323,7 @@ mod tests {
                 .parse_object()
                 .map_err(SyntaxError::from);
             assert_eq!(r, STRING_LIMIT, "{:?}", src.get(..6));
-            let used = budget.used.get();
+            let used = budget.used();
             assert!(used <= 16, "{:?}: lexed {used} bytes", src.get(..6));
         }
     }
@@ -1478,7 +1375,7 @@ mod tests {
                 .parse_object()
                 .map_err(SyntaxError::from);
             assert_eq!(r.is_ok(), lead != b'x', "{long:?}: {r:?}");
-            let used = budget.used.get();
+            let used = budget.used();
             // One pass over the input, plus the second `1`'s look-ahead into the long token (it
             // steps over `MAX` bytes and peeks at one more; the first `1`'s look-ahead reads the
             // second `1` as the generation and stops after 1 byte of the `R` candidate) and
@@ -1522,7 +1419,7 @@ mod tests {
                 .parse_object()
                 .map_err(SyntaxError::from);
             assert_eq!(r, Ok(want));
-            let used = budget.used.get();
+            let used = budget.used();
             // Only the 1-byte tokens between the runs are re-read.
             assert!(
                 used <= src.len().saturating_add(8),
@@ -1595,7 +1492,7 @@ mod tests {
             Err(SyntaxError::LimitExceeded("bytes lexed per document"))
         );
         // Charged per byte: the scan stopped right after the budget, not at the end.
-        assert!(budget.used.get() <= 12);
+        assert!(budget.used() <= 12);
     }
 
     #[test]
