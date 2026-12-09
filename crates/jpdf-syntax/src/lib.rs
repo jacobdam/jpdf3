@@ -9,6 +9,9 @@
 #[cfg(test)]
 mod boundary_tests;
 mod budget;
+mod doc_state;
+#[cfg(test)]
+mod doc_state_tests;
 mod encrypted;
 #[cfg(test)]
 mod encrypted_tests;
@@ -40,6 +43,7 @@ pub use budget::{
     MemoryBudget, PAGE_WALK_BYTES, PARSE_OBJECT_BYTES, PROCESS_BUDGET_BYTES, RESERVE_BYTES,
     SPAN_ENTRY_BYTES,
 };
+pub use doc_state::Operation;
 pub use encrypted::{Decryptor, EncryptedDocument, LOCKED};
 pub use error::SyntaxError;
 pub use file_bytes::{CHUNK, ChunkSet, FileBytes, FileSlice, SupplyError};

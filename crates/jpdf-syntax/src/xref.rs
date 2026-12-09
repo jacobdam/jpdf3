@@ -1,11 +1,11 @@
 //! Cross-reference tables, cross-reference streams and trailers. ISO 32000-2 §7.5.4–§7.5.6,
 //! §7.5.8 (the streams' entries are read in `xref_stream.rs`). Spec: specs/core/xref.md.
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Limits;
+use crate::doc_state::{DocState, Operation};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
 use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
@@ -156,37 +156,14 @@ pub struct XrefDocument<'a> {
     tolerances: Tolerances,
     /// Why the rebuild replaced the file's cross-reference, when it did (ADR 0021 point 2).
     rebuilt: Option<RebuildCause>,
-    budget: LexBudget,
-    /// Byte spans (start → end) of xref sections and indirect objects parsed so far. Objects in a well-formed
-    /// file never overlap (ISO 32000-2 §7.3.10, §7.5.3); hostile files overlap them so that
-    /// many references re-parse the same expensive bytes. Rejecting overlap keeps total object
-    /// parsing to about one pass over the file.
-    spans: RefCell<BTreeMap<usize, usize>>,
-    /// Objects parsed so far, so a shared object (a resource dictionary every page points to)
-    /// is parsed once instead of once per reference. Holds at most
-    /// `Limits::max_retained_bytes_per_document` by [`retained_cost`]; an object that doesn't
-    /// fit isn't cached and is re-parsed (and charged to the lexing budget) on every resolve.
-    cache: RefCell<BTreeMap<ObjRef, Arc<Object>>>,
-    /// Sum of [`retained_cost`] over `cache`.
-    retained: Cell<u64>,
+    /// Every value a read writes, behind its undo log (ADR 0045 point 4; specs/core/doc-state.md).
+    state: DocState,
     /// The handler an encrypted document was given ([`EncryptedDocument::attach`]): every
     /// object this document parses goes through it before it is cached (ADR 0022 point 7).
     decryptor: Option<Box<dyn Decryptor + 'a>>,
     /// Whether the chain read selected an `/Encrypt` value: a compressed object is then
     /// `Unsupported` ([`objstm::ENCRYPTED`]), handler or not.
     encrypted: bool,
-    /// The offset tables of the object streams read so far, by the stream's object number,
-    /// charged to `retained` as the cache is ([`objstm::Table::retained_cost`]); a table that
-    /// doesn't fit is read again on every compressed resolve.
-    objstms: RefCell<BTreeMap<u32, Arc<objstm::Table>>>,
-    /// Set while an object stream is read for its table ([`Self::objstm_body`]): its `/Length`
-    /// may not be in an object stream (§7.5.7), so reading one can't reach another object
-    /// stream.
-    loading_objstm: Cell<bool>,
-    /// Whether a read found an in-use entry not holding its object ([`Self::open_object`]): the
-    /// used-entry trigger of the rebuild (ADR 0021 point 2). Not part of the view: the entries
-    /// and the trailer never change.
-    missed: Cell<bool>,
 }
 
 /// What [`XrefDocument::open`] found: a document to read, or an encrypted one that reads
@@ -314,15 +291,9 @@ impl<'a> XrefDocument<'a> {
             trailer: chain.trailer,
             tolerances: chain.seen,
             rebuilt: None,
-            budget,
-            spans: RefCell::new(chain.spans),
-            cache: RefCell::new(BTreeMap::new()),
-            retained: Cell::new(0),
+            state: DocState::new(budget, chain.spans, None),
             decryptor: None,
             encrypted: chain.selected.is_some(),
-            objstms: RefCell::new(BTreeMap::new()),
-            loading_objstm: Cell::new(false),
-            missed: Cell::new(false),
         };
         Ok((doc, chain.selected))
     }
@@ -341,16 +312,18 @@ impl<'a> XrefDocument<'a> {
         cause: RebuildCause,
         error: SyntaxError,
     ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(data, limits, budget, cause)?.ok_or(error)
+        Self::rebuilt_by_scan(data, limits, budget, cause, None)?.ok_or(error)
     }
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
-    /// root.
+    /// root. `op` is the operation in progress, which goes on in the new view with its state
+    /// as a commit point (ADR 0045 point 6: the decision to rebuild is one).
     fn rebuilt_by_scan(
         data: &'a [u8],
         limits: &Limits,
         budget: LexBudget,
         cause: RebuildCause,
+        op: Option<Operation>,
     ) -> Result<Option<Self>, SyntaxError> {
         let Some(view) = scan::scan(data, limits, &budget)? else {
             return Ok(None);
@@ -363,15 +336,9 @@ impl<'a> XrefDocument<'a> {
             trailer: view.trailer,
             tolerances: view.tolerances,
             rebuilt: Some(cause),
-            budget,
-            spans: RefCell::new(BTreeMap::new()),
-            cache: RefCell::new(BTreeMap::new()),
-            retained: Cell::new(0),
+            state: DocState::new(budget, BTreeMap::new(), op),
             decryptor: None,
             encrypted: false,
-            objstms: RefCell::new(BTreeMap::new()),
-            loading_objstm: Cell::new(false),
-            missed: Cell::new(false),
         }))
     }
 
@@ -671,33 +638,71 @@ impl<'a> XrefDocument<'a> {
     /// `Limits::max_retained_bytes_per_document` (the encrypted open's dictionary, `/ID` and
     /// exempt set, ADR 0017 requirement 5): past it, `LimitExceeded("retained bytes")`.
     pub(crate) fn retain(&self, cost: u64) -> Result<(), SyntaxError> {
-        let total = self.retained.get().saturating_add(cost);
+        let total = self.state.retained().saturating_add(cost);
         if total > self.limits.max_retained_bytes_per_document {
             return Err(SyntaxError::LimitExceeded("retained bytes"));
         }
-        self.retained.set(total);
+        self.state.set_retained(total);
         Ok(())
     }
 
     /// Whether `r`, a parsed object, is cached (so its `Arc` is already charged).
     pub(crate) fn is_cached(&self, r: ObjRef) -> bool {
-        self.cache.borrow().contains_key(&r)
+        self.state.is_cached(r)
+    }
+
+    /// The document's state (tests, crates/jpdf-syntax/src/doc_state_tests.rs).
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &DocState {
+        &self.state
     }
 
     /// Bytes lexed so far, for the encrypted open's tests.
     #[cfg(test)]
     pub(crate) fn lexed(&self) -> usize {
-        self.budget.used()
+        self.state.budget().used()
     }
 
     /// Makes every later parse go through `decryptor`. The cache is emptied, so an object
     /// resolved before (the encryption dictionary and what it references, read undecrypted)
     /// is parsed again and given to it too; the byte spans stay, since the objects are the same.
     pub(crate) fn set_decryptor(&mut self, decryptor: Box<dyn Decryptor + 'a>) {
-        self.cache.get_mut().clear();
-        self.objstms.get_mut().clear();
-        self.retained.set(0);
+        self.state.clear_caches();
         self.decryptor = Some(decryptor);
+    }
+
+    /// Begins operation `op` (ADR 0045 point 3; specs/core/doc-state.md item 3): from now on
+    /// every write of a read is logged, and the state now is the operation's first commit
+    /// point. `op` again, while it is in progress, is its rerun and changes nothing; another
+    /// operation in progress is cancelled first ([`Self::cancel`]), and its refused restore, if
+    /// any, is returned once `op` has begun.
+    pub fn begin(&mut self, op: Operation) -> Result<(), SyntaxError> {
+        self.state.begin(op)
+    }
+
+    /// Ends the operation in progress, keeping every write it made (a run that returned
+    /// something other than `NeedData`). Without one, nothing happens.
+    pub fn end(&mut self) {
+        self.state.end();
+    }
+
+    /// Puts the document's state back to the last commit point of the operation in progress
+    /// and ends it (ADR 0045 point 5). Without one, nothing happens.
+    pub fn cancel(&mut self) -> Result<(), SyntaxError> {
+        self.state.cancel()
+    }
+
+    /// A commit point of the operation in progress (ADR 0045 point 6), for a resumable reader:
+    /// a later [`Self::restore`] goes back to the state now. Without one, nothing happens.
+    pub fn commit(&self) {
+        self.state.commit();
+    }
+
+    /// Puts the document's state back to the last commit point of the operation in progress,
+    /// which stays in progress (a run that ended in `NeedData`, ADR 0045 point 4). Without one,
+    /// nothing happens.
+    pub fn restore(&self) -> Result<(), SyntaxError> {
+        self.state.restore()
     }
 
     /// The trailer entries the engine uses (`/Root` as a reference, `/Size` as an integer):
@@ -712,7 +717,10 @@ impl<'a> XrefDocument<'a> {
     /// (specs/core/rebuild.md), the tolerances applied while the cross-reference was read, and
     /// those the resolves so far applied (a resolve that fails adds none).
     pub fn recovery(&self) -> Recovery {
-        Recovery::new(self.rebuilt, self.tolerances.union(self.budget.noted()))
+        Recovery::new(
+            self.rebuilt,
+            self.tolerances.union(self.state.budget().noted()),
+        )
     }
 
     /// Whether a read on the file's own cross-reference found an in-use entry that doesn't hold
@@ -721,7 +729,7 @@ impl<'a> XrefDocument<'a> {
     /// (specs/core/rebuild.md item 1). Always `false` on a rebuilt view, so the rebuild runs at
     /// most once.
     pub fn missed_entry(&self) -> bool {
-        self.rebuilt.is_none() && self.missed.get()
+        self.rebuilt.is_none() && self.state.missed()
     }
 
     /// The rebuild started by an entry the open used (ADR 0021 point 2's second trigger;
@@ -742,45 +750,42 @@ impl<'a> XrefDocument<'a> {
         }
         // `this` goes out of scope at the end of the block: every field not moved out (the
         // table, the trailer, the cache, the spans, the object streams) is dropped there.
-        let (data, limits, budget) = {
+        let (data, limits, (budget, op)) = {
             let this = self;
             let Self {
                 data,
                 limits,
-                budget,
+                state,
                 ..
             } = this;
-            (data, limits, budget)
+            (data, limits, state.rebuilt())
         };
-        Self::rebuilt_by_scan(data, &limits, budget, RebuildCause::UsedEntry)
+        Self::rebuilt_by_scan(data, &limits, budget, RebuildCause::UsedEntry, op)
     }
 
     /// Bytes the object cache holds, charged against `Limits::max_retained_bytes_per_document`.
     pub fn retained_bytes(&self) -> u64 {
-        self.retained.get()
+        self.state.retained()
     }
 
     /// The retained cost of the cached offset table of object stream `stream`, if it is cached
     /// (tests).
     #[cfg(test)]
     pub(crate) fn objstm_cost(&self, stream: u32) -> Option<u64> {
-        self.objstms
-            .borrow()
-            .get(&stream)
-            .map(|t| t.retained_cost())
+        self.state.table(stream).map(|t| t.retained_cost())
     }
 
     /// Objects built so far, against `max_objects_per_document` (tests).
     #[cfg(test)]
     pub(crate) fn objects_built(&self) -> usize {
-        self.budget.objects()
+        self.state.budget().objects()
     }
 
     /// Bytes charged to the lexing budget so far and object spans recorded (tests). A token read
     /// that charges no byte (such as a lexer error at the first byte) leaves both unchanged.
     #[cfg(test)]
     pub(crate) fn read_state(&self) -> (usize, usize) {
-        (self.budget.used(), self.spans.borrow().len())
+        (self.state.budget().used(), self.state.spans().len())
     }
 
     /// Resolves an indirect reference. ISO 32000-2 §7.3.10: a reference to a free or missing
@@ -789,25 +794,25 @@ impl<'a> XrefDocument<'a> {
     /// The value is shared: resolving the same reference again returns the cached object without
     /// re-parsing it, as long as it fit in the retained-bytes budget.
     pub fn resolve(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
-        if let Some(cached) = self.cache.borrow().get(&r) {
-            return Ok(Arc::clone(cached));
+        if let Some(cached) = self.state.cached(r) {
+            return Ok(cached);
         }
         let offset = match self.locate(r) {
             Location::At(offset) => offset,
             Location::Compressed { stream, index } => {
-                let noted = self.budget.noted();
+                let noted = self.state.budget().noted();
                 let got = self.compressed(r, stream, index, true);
                 if got.is_err() {
-                    self.budget.restore(noted);
+                    self.state.budget().restore(noted);
                 }
                 return got;
             }
             Location::Null => return mem::arc(Object::Null),
         };
-        let noted = self.budget.noted();
+        let noted = self.state.budget().noted();
         let parsed = self.parse_at(r, offset);
         if parsed.is_err() {
-            self.budget.restore(noted);
+            self.state.budget().restore(noted);
         }
         parsed
     }
@@ -817,9 +822,9 @@ impl<'a> XrefDocument<'a> {
     /// (an indirect `/Length`), is not kept as a missed entry, so a report read never starts
     /// the rebuild (specs/core/rebuild.md item 1). A miss recorded before it stays.
     pub fn resolve_for_report(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
-        let before = self.missed.get();
+        let before = self.state.missed();
         let got = self.resolve(r);
-        self.missed.set(before);
+        self.state.set_missed(before);
         got
     }
 
@@ -872,7 +877,7 @@ impl<'a> XrefDocument<'a> {
     /// ([`Self::missed_entry`]; specs/core/rebuild.md item 1); a limit is not a miss.
     fn open_object(&self, r: ObjRef, offset: usize) -> Result<Parser<'a, '_>, SyntaxError> {
         let header = self.check_no_overlap(offset, None).and_then(|()| {
-            let mut p = Parser::new(self.data, offset, &self.limits, &self.budget);
+            let mut p = Parser::new(self.data, offset, &self.limits, self.state.budget());
             let header = (
                 p.lexer.next_token()?,
                 p.lexer.next_token()?,
@@ -890,13 +895,13 @@ impl<'a> XrefDocument<'a> {
         let p = match header {
             Ok(p) => p,
             Err(e @ SyntaxError::Malformed { .. }) => {
-                self.missed.set(true);
+                self.state.set_missed(true);
                 return Err(e);
             }
             Err(e) => return Err(e),
         };
         if starts_before_token(self.data, offset) {
-            self.budget.note(Tolerance::OffsetBeforeToken);
+            self.state.budget().note(Tolerance::OffsetBeforeToken);
         }
         Ok(p)
     }
@@ -909,8 +914,9 @@ impl<'a> XrefDocument<'a> {
         let mut value = match p.parse_object()? {
             // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
             Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
-                let length =
-                    || stream::length_of(&dict, &self.budget, |l| self.indirect_length(l, r));
+                let length = || {
+                    stream::length_of(&dict, self.state.budget(), |l| self.indirect_length(l, r))
+                };
                 let data = stream::read_body(&mut p.lexer, self.data, length)?;
                 Object::Stream(mem::boxed(Stream { dict, data })?)
             }
@@ -938,10 +944,10 @@ impl<'a> XrefDocument<'a> {
         end: usize,
         value: &Arc<Object>,
     ) -> Result<(), SyntaxError> {
-        let added = mem::btree_insert(&mut self.spans.borrow_mut(), offset, end)?.is_none();
+        let added = self.state.insert_span(offset, end)?.is_none();
         if let Err(e) = self.remember(r, value) {
             if added {
-                self.spans.borrow_mut().remove(&offset);
+                self.state.take_back_span(offset);
             }
             return Err(e);
         }
@@ -965,13 +971,13 @@ impl<'a> XrefDocument<'a> {
         }
         // §7.5.7: an object stream's `/Length` is not in an object stream, whether a resolve
         // cached it or not.
-        if self.loading_objstm.get() && self.is_compressed(l) {
+        if self.state.loading_objstm() && self.is_compressed(l) {
             return Err(malformed(
                 "object stream /Length in an object stream",
                 self.offset_of(stream),
             ));
         }
-        if let Some(cached) = self.cache.borrow().get(&l) {
+        if let Some(cached) = self.state.cached(l) {
             return Ok(cached
                 .as_integer()
                 .map_or(stream::Length::Unusable, stream::Length::Value));
@@ -983,19 +989,19 @@ impl<'a> XrefDocument<'a> {
             // value that is not an integer is unusable, and what its read noted is taken back,
             // as for an in-use one.
             Location::Compressed { stream: s, index } => {
-                let noted = self.budget.noted();
+                let noted = self.state.budget().noted();
                 let value = self.compressed(l, s, index, false)?;
                 return Ok(match value.as_integer() {
                     Some(n) => stream::Length::Value(n),
                     None => {
-                        self.budget.restore(noted);
+                        self.state.budget().restore(noted);
                         stream::Length::Unusable
                     }
                 });
             }
             Location::Null => return unusable,
         };
-        let noted = self.budget.noted();
+        let noted = self.state.budget().noted();
         let read = self.open_object(l, offset).and_then(|mut p| {
             let mut value = p.parse_object()?;
             self.check_no_overlap(offset, Some(p.lexer.pos()))?;
@@ -1012,7 +1018,7 @@ impl<'a> XrefDocument<'a> {
         match length {
             Ok(stream::Length::Value(n)) => Ok(stream::Length::Value(n)),
             Ok(stream::Length::Unusable) | Err(SyntaxError::Malformed { .. }) => {
-                self.budget.restore(noted);
+                self.state.budget().restore(noted);
                 Ok(stream::Length::Unusable)
             }
             Err(e) => Err(e),
@@ -1041,17 +1047,20 @@ impl<'a> XrefDocument<'a> {
         let index = index.ok_or(objstm::WIDE)?;
         let (table, added, span) = self.objstm_table(stream)?;
         let got = table.slot(index, r.num).and_then(|slot| {
-            let value = mem::arc(objstm::parse(self.data, slot, &self.limits, &self.budget)?)?;
+            let value = mem::arc(objstm::parse(
+                self.data,
+                slot,
+                &self.limits,
+                self.state.budget(),
+            )?)?;
             if cache {
                 let recorded = match span {
-                    Some((at, end)) => {
-                        mem::btree_insert(&mut self.spans.borrow_mut(), at, end)?.is_none()
-                    }
+                    Some((at, end)) => self.state.insert_span(at, end)?.is_none(),
                     None => false,
                 };
                 if let Err(e) = self.remember(r, &value) {
                     if let (true, Some((at, _))) = (recorded, span) {
-                        self.spans.borrow_mut().remove(&at);
+                        self.state.take_back_span(at);
                     }
                     return Err(e);
                 }
@@ -1059,9 +1068,9 @@ impl<'a> XrefDocument<'a> {
             Ok(value)
         });
         if (got.is_err() || !cache) && added {
-            self.objstms.borrow_mut().remove(&stream);
-            self.retained
-                .set(self.retained.get().saturating_sub(table.retained_cost()));
+            self.state.take_back_table(stream);
+            self.state
+                .set_retained(self.state.retained().saturating_sub(table.retained_cost()));
         }
         got
     }
@@ -1071,8 +1080,8 @@ impl<'a> XrefDocument<'a> {
     /// generation is 0), read by [`Self::objstm_body`]; one at a type 2 entry is an object
     /// stream in an object stream, and a free or missing one is not there.
     fn objstm_table(&self, stream: u32) -> Result<TableRead, SyntaxError> {
-        if let Some(table) = self.objstms.borrow().get(&stream) {
-            return Ok((Arc::clone(table), false, None));
+        if let Some(table) = self.state.table(stream) {
+            return Ok((table, false, None));
         }
         let s = ObjRef {
             num: stream,
@@ -1093,14 +1102,14 @@ impl<'a> XrefDocument<'a> {
             &body,
             at,
             &self.limits,
-            &self.budget,
+            self.state.budget(),
         )?)?;
-        let total = self.retained.get().saturating_add(table.retained_cost());
+        let total = self.state.retained().saturating_add(table.retained_cost());
         if total > self.limits.max_retained_bytes_per_document {
             return Ok((table, false, span));
         }
-        mem::btree_insert(&mut self.objstms.borrow_mut(), stream, Arc::clone(&table))?;
-        self.retained.set(total);
+        self.state.cache_table(stream, &table)?;
+        self.state.set_retained(total);
         Ok((table, true, span))
     }
 
@@ -1119,10 +1128,11 @@ impl<'a> XrefDocument<'a> {
         if !p.lexer.eat_keyword(b"stream")? {
             return Err(not_stream());
         }
-        let was = self.loading_objstm.replace(true);
-        let length = || stream::length_of(&dict, &self.budget, |l| self.indirect_length(l, s));
+        let was = self.state.replace_loading_objstm(true);
+        let length =
+            || stream::length_of(&dict, self.state.budget(), |l| self.indirect_length(l, s));
         let data = stream::read_body(&mut p.lexer, self.data, length);
-        self.loading_objstm.set(was);
+        self.state.replace_loading_objstm(was);
         let data = data?;
         let end = p.lexer.pos();
         self.check_no_overlap(at, Some(end))?;
@@ -1142,10 +1152,10 @@ impl<'a> XrefDocument<'a> {
     /// the cache as it is (no eviction), so the object is re-parsed when resolved again. A
     /// refused charge for the cache entry is the memory limit, and nothing is cached.
     fn remember(&self, r: ObjRef, value: &Arc<Object>) -> Result<(), SyntaxError> {
-        let total = self.retained.get().saturating_add(retained_cost(value));
+        let total = self.state.retained().saturating_add(retained_cost(value));
         if total <= self.limits.max_retained_bytes_per_document {
-            mem::btree_insert(&mut self.cache.borrow_mut(), r, Arc::clone(value))?;
-            self.retained.set(total);
+            self.state.cache_object(r, value)?;
+            self.state.set_retained(total);
         }
         Ok(())
     }
@@ -1153,7 +1163,7 @@ impl<'a> XrefDocument<'a> {
     /// Fails if an object starting at `start` (and ending at `end`, once known) overlaps an
     /// object parsed earlier. Re-reading the same object (same start) is allowed.
     fn check_no_overlap(&self, start: usize, end: Option<usize>) -> Result<(), SyntaxError> {
-        if overlaps(&self.spans.borrow(), start, end) {
+        if overlaps(&self.state.spans(), start, end) {
             return Err(malformed("indirect objects overlap", start));
         }
         Ok(())
@@ -2036,12 +2046,16 @@ mod tests {
         let data = file(&[big]);
         let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
         let first = doc.resolve(obj(1)).expect("first resolve");
-        let used = doc.budget.used();
+        let used = doc.state.budget().used();
         for _ in 0..10 {
             let again = doc.resolve(obj(1)).expect("cached resolve");
             assert!(Arc::ptr_eq(&first, &again));
         }
-        assert_eq!(doc.budget.used(), used, "a cached resolve lexes nothing");
+        assert_eq!(
+            doc.state.budget().used(),
+            used,
+            "a cached resolve lexes nothing"
+        );
         assert_eq!(doc.retained_bytes(), retained_cost(&first));
 
         // Control: with no room to cache, the same resolves re-parse the object and run out
@@ -2069,19 +2083,22 @@ mod tests {
         };
         let at = XrefDocument::parse(&data, &with_retained(cost)).expect("parses");
         let a = at.resolve(obj(1)).expect("resolves");
-        let used = at.budget.used();
+        let used = at.state.budget().used();
         let b = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &b));
-        assert_eq!(at.budget.used(), used);
+        assert_eq!(at.state.budget().used(), used);
         assert_eq!(at.retained_bytes(), cost);
 
         let past = XrefDocument::parse(&data, &with_retained(cost - 1)).expect("parses");
         let a = past.resolve(obj(1)).expect("resolves");
-        let used = past.budget.used();
+        let used = past.state.budget().used();
         let b = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &b));
         assert_eq!(a, b);
-        assert!(past.budget.used() > used, "an uncached resolve re-parses");
+        assert!(
+            past.state.budget().used() > used,
+            "an uncached resolve re-parses"
+        );
         assert_eq!(past.retained_bytes(), 0);
     }
 
@@ -2099,13 +2116,13 @@ mod tests {
             retained_cost(&doc.resolve(obj(1)).expect("resolves"))
         };
         let at = XrefDocument::parse(&data, &limits).expect("parses");
-        at.retained.set(cap - cost);
+        at.state.set_retained(cap - cost);
         let a = at.resolve(obj(1)).expect("resolves");
         assert!(Arc::ptr_eq(&a, &at.resolve(obj(1)).expect("resolves")));
         assert_eq!(at.retained_bytes(), cap);
 
         let past = XrefDocument::parse(&data, &limits).expect("parses");
-        past.retained.set(cap - cost + 1);
+        past.state.set_retained(cap - cost + 1);
         let a = past.resolve(obj(1)).expect("resolves");
         assert!(!Arc::ptr_eq(&a, &past.resolve(obj(1)).expect("resolves")));
         assert_eq!(past.retained_bytes(), cap - cost + 1);
@@ -2131,19 +2148,19 @@ mod tests {
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), both);
-        assert_eq!(doc.cache.borrow().len(), 2);
+        assert_eq!(doc.state.cache_len(), 2);
 
         let doc = XrefDocument::parse(&data, &with_retained(both - 1)).expect("parses");
         doc.resolve(obj(1)).expect("resolves");
         doc.resolve(obj(2)).expect("resolves");
         assert_eq!(doc.retained_bytes(), costs[0]);
-        assert_eq!(doc.cache.borrow().len(), 1);
+        assert_eq!(doc.state.cache_len(), 1);
         // Object 3 (`null`) is smaller than object 2, so it still fits after 2 was refused.
         let three = costs[0] + costs[2];
         assert!(three < both - 1);
         doc.resolve(obj(3)).expect("resolves");
         assert_eq!(doc.retained_bytes(), three);
-        assert_eq!(doc.cache.borrow().len(), 2);
+        assert_eq!(doc.state.cache_len(), 2);
     }
 
     /// Free, missing and generation-mismatched references are null and not cached; a cached
@@ -2166,7 +2183,7 @@ mod tests {
             assert_eq!(doc.resolve(r).as_deref(), Ok(&Object::Null), "{r:?}");
         }
         assert_eq!(doc.retained_bytes(), cached);
-        assert_eq!(doc.cache.borrow().len(), 1);
+        assert_eq!(doc.state.cache_len(), 1);
         assert!(Arc::ptr_eq(&one, &doc.resolve(obj(1)).expect("cached")));
 
         // An object whose header doesn't match its xref entry fails every time; nothing is
@@ -2221,8 +2238,8 @@ mod tests {
             );
         }
         assert_eq!(doc.retained_bytes(), cached);
-        assert_eq!(doc.cache.borrow().len(), 1);
-        assert!(!doc.cache.borrow().contains_key(&obj(1)));
+        assert_eq!(doc.state.cache_len(), 1);
+        assert!(!doc.state.is_cached(obj(1)));
     }
 
     /// glibc chunk sizes: 8-byte header, 16-byte rounding, 32-byte minimum; no allocation is
@@ -3156,7 +3173,7 @@ mod tests {
         data.extend(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
         let doc = XrefDocument::parse(&data, &Limits::default()).expect("rebuilds");
         assert_eq!(doc.recovery().rebuild(), Some(RebuildCause::NoStartxref));
-        doc.missed.set(true);
+        doc.state.set_missed(true);
         assert!(!doc.missed_entry());
         let same = doc.rebuild_used_entry().expect("as it is").expect("a view");
         assert_eq!(same.recovery().rebuild(), Some(RebuildCause::NoStartxref));
