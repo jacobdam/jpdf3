@@ -14,9 +14,9 @@ pub struct Limits {
     /// Objects (scalars and containers) produced while parsing one top-level object;
     /// bounds memory for huge arrays/dictionaries.
     pub max_objects_per_parse: usize,
-    /// Objects produced across all parses of one document (time bound: cheap-to-write objects
-    /// such as `[]` are expensive to build).
-    pub max_objects_per_document: usize,
+    /// Objects produced across all parses of one job (ADR 0046 point 2; time bound:
+    /// cheap-to-write objects such as `[]` are expensive to build). Each job starts at zero.
+    pub max_objects_per_job: usize,
     /// Decoded string and name bytes produced while parsing one top-level object (memory bound).
     pub max_string_bytes_per_parse: usize,
     /// Total cross-reference entries across all sections.
@@ -25,19 +25,19 @@ pub struct Limits {
     pub max_xref_sections: usize,
     /// Pages in one document.
     pub max_pages: usize,
-    /// Bytes the lexer may scan per document, as a multiple of the file size (plus
-    /// `lex_budget_slack`). Legitimate files lex each byte about once.
+    /// Bytes the lexer may scan per job (ADR 0046 point 2), as a multiple of the file size
+    /// (plus `lex_budget_slack`). Legitimate files lex each byte about once.
     pub lex_budget_factor: usize,
     /// Fixed allowance added to the lexing budget (covers tiny files).
     pub lex_budget_slack: usize,
     /// Bytes one backend call may produce: one decoded stream, image or cipher output
     /// (zip-bomb guard).
     pub max_decoded_bytes_per_stream: usize,
-    /// Bytes all decoding of one document may produce over its lifetime. `u64` because this
+    /// Bytes all decoding of one job may produce (ADR 0046 point 2). `u64` because this
     /// exceeds `usize` on wasm32. The engine charges every backend call against it. This is a
     /// time bound (many small bombs), not a memory bound: see
     /// `max_retained_bytes_per_document`.
-    pub max_decoded_bytes_per_document: u64,
+    pub max_decoded_bytes_per_job: u64,
     /// Bytes one document may keep alive between calls: cached decoded streams, font programs
     /// held by cached faces, cached parsed objects. Every cache the engine adds charges what
     /// it holds here and evicts (or recomputes) instead of exceeding it.
@@ -79,7 +79,112 @@ pub struct Limits {
     pub max_raster_working_bytes: u64,
 }
 
+/// What a `Limits` field bounds, and so when its count starts again (ADR 0046 point 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitKind {
+    /// State the document holds for its whole life; never reset.
+    PerDocument,
+    /// Work of one job (one engine call the host makes); each job starts at zero.
+    PerJob,
+    /// One parse, stream, decode call, image, font or raster call: as before ADR 0046.
+    PerCall,
+}
+
+/// One `Limits` field's name and kind, for [`Limits::kinds`].
+fn kind<T>(_field: &T, name: &'static str, kind: LimitKind) -> (&'static str, LimitKind) {
+    (name, kind)
+}
+
 impl Limits {
+    /// Every field's name and kind, in declaration order (ADR 0046 Enforcement 1). The
+    /// destructuring is exhaustive and every binding is used, so a new field fails to compile,
+    /// or to pass the unused-variable lint, until it is listed here with a kind.
+    pub fn kinds(&self) -> [(&'static str, LimitKind); 27] {
+        use LimitKind::{PerCall, PerDocument, PerJob};
+        let Limits {
+            max_file_size,
+            max_nesting_depth,
+            max_objects_per_parse,
+            max_objects_per_job,
+            max_string_bytes_per_parse,
+            max_xref_entries,
+            max_xref_sections,
+            max_pages,
+            lex_budget_factor,
+            lex_budget_slack,
+            max_decoded_bytes_per_stream,
+            max_decoded_bytes_per_job,
+            max_retained_bytes_per_document,
+            max_image_pixels,
+            max_image_dimension,
+            max_decode_working_bytes,
+            max_decode_ops,
+            max_image_components,
+            max_font_program_bytes,
+            max_font_glyphs,
+            max_outline_points,
+            max_outline_ops,
+            max_canvas_pixels,
+            max_path_segments,
+            max_clip_depth,
+            max_layer_depth,
+            max_raster_working_bytes,
+        } = self;
+        [
+            kind(max_file_size, "max_file_size", PerDocument),
+            kind(max_nesting_depth, "max_nesting_depth", PerCall),
+            kind(max_objects_per_parse, "max_objects_per_parse", PerCall),
+            kind(max_objects_per_job, "max_objects_per_job", PerJob),
+            kind(
+                max_string_bytes_per_parse,
+                "max_string_bytes_per_parse",
+                PerCall,
+            ),
+            kind(max_xref_entries, "max_xref_entries", PerDocument),
+            kind(max_xref_sections, "max_xref_sections", PerDocument),
+            kind(max_pages, "max_pages", PerDocument),
+            kind(lex_budget_factor, "lex_budget_factor", PerJob),
+            kind(lex_budget_slack, "lex_budget_slack", PerJob),
+            kind(
+                max_decoded_bytes_per_stream,
+                "max_decoded_bytes_per_stream",
+                PerCall,
+            ),
+            kind(
+                max_decoded_bytes_per_job,
+                "max_decoded_bytes_per_job",
+                PerJob,
+            ),
+            kind(
+                max_retained_bytes_per_document,
+                "max_retained_bytes_per_document",
+                PerDocument,
+            ),
+            kind(max_image_pixels, "max_image_pixels", PerCall),
+            kind(max_image_dimension, "max_image_dimension", PerCall),
+            kind(
+                max_decode_working_bytes,
+                "max_decode_working_bytes",
+                PerCall,
+            ),
+            kind(max_decode_ops, "max_decode_ops", PerCall),
+            kind(max_image_components, "max_image_components", PerCall),
+            kind(max_font_program_bytes, "max_font_program_bytes", PerCall),
+            kind(max_font_glyphs, "max_font_glyphs", PerCall),
+            kind(max_outline_points, "max_outline_points", PerCall),
+            kind(max_outline_ops, "max_outline_ops", PerCall),
+            kind(max_canvas_pixels, "max_canvas_pixels", PerCall),
+            kind(max_path_segments, "max_path_segments", PerCall),
+            kind(max_clip_depth, "max_clip_depth", PerCall),
+            kind(max_layer_depth, "max_layer_depth", PerCall),
+            kind(
+                max_raster_working_bytes,
+                "max_raster_working_bytes",
+                PerCall,
+            ),
+        ]
+    }
+
     /// These limits with every field lowered to at most `ceiling`'s. A caller can tighten the
     /// limits but never loosen them past the ceiling: `Document::open` clamps whatever a
     /// front end passes (Swift, JS, CLI) to [`Limits::default`] (CONSTITUTION 4 and 5). Every
@@ -92,7 +197,7 @@ impl Limits {
             max_file_size,
             max_nesting_depth,
             max_objects_per_parse,
-            max_objects_per_document,
+            max_objects_per_job,
             max_string_bytes_per_parse,
             max_xref_entries,
             max_xref_sections,
@@ -100,7 +205,7 @@ impl Limits {
             lex_budget_factor,
             lex_budget_slack,
             max_decoded_bytes_per_stream,
-            max_decoded_bytes_per_document,
+            max_decoded_bytes_per_job,
             max_retained_bytes_per_document,
             max_image_pixels,
             max_image_dimension,
@@ -121,8 +226,7 @@ impl Limits {
             max_file_size: (*max_file_size).min(ceiling.max_file_size),
             max_nesting_depth: (*max_nesting_depth).min(ceiling.max_nesting_depth),
             max_objects_per_parse: (*max_objects_per_parse).min(ceiling.max_objects_per_parse),
-            max_objects_per_document: (*max_objects_per_document)
-                .min(ceiling.max_objects_per_document),
+            max_objects_per_job: (*max_objects_per_job).min(ceiling.max_objects_per_job),
             max_string_bytes_per_parse: (*max_string_bytes_per_parse)
                 .min(ceiling.max_string_bytes_per_parse),
             max_xref_entries: (*max_xref_entries).min(ceiling.max_xref_entries),
@@ -132,8 +236,8 @@ impl Limits {
             lex_budget_slack: (*lex_budget_slack).min(ceiling.lex_budget_slack),
             max_decoded_bytes_per_stream: (*max_decoded_bytes_per_stream)
                 .min(ceiling.max_decoded_bytes_per_stream),
-            max_decoded_bytes_per_document: (*max_decoded_bytes_per_document)
-                .min(ceiling.max_decoded_bytes_per_document),
+            max_decoded_bytes_per_job: (*max_decoded_bytes_per_job)
+                .min(ceiling.max_decoded_bytes_per_job),
             max_retained_bytes_per_document: (*max_retained_bytes_per_document)
                 .min(ceiling.max_retained_bytes_per_document),
             max_image_pixels: (*max_image_pixels).min(ceiling.max_image_pixels),
@@ -162,11 +266,11 @@ impl Limits {
             .saturating_add(self.lex_budget_slack)
     }
 
-    /// The limits for one backend call, given how many decoded bytes the document may still
-    /// produce. The output cap is the smaller of the per-stream limit and the remaining
-    /// document budget.
-    pub fn decode_limits(&self, remaining_document_bytes: u64) -> DecodeLimits {
-        let remaining = usize::try_from(remaining_document_bytes).unwrap_or(usize::MAX);
+    /// The limits for one backend call, given how many decoded bytes the job may still
+    /// produce. The output cap is the smaller of the per-stream limit and the remaining job
+    /// budget.
+    pub fn decode_limits(&self, remaining_job_bytes: u64) -> DecodeLimits {
+        let remaining = usize::try_from(remaining_job_bytes).unwrap_or(usize::MAX);
         DecodeLimits {
             max_output_bytes: self.max_decoded_bytes_per_stream.min(remaining),
             max_image_pixels: self.max_image_pixels,
@@ -209,7 +313,7 @@ impl Default for Limits {
             max_file_size: 512 * 1024 * 1024,
             max_nesting_depth: 256,
             max_objects_per_parse: 1 << 20,
-            max_objects_per_document: 20_000_000,
+            max_objects_per_job: 20_000_000,
             max_string_bytes_per_parse: 32 * 1024 * 1024,
             max_xref_entries: 1 << 21,
             max_xref_sections: 1024,
@@ -217,7 +321,7 @@ impl Default for Limits {
             lex_budget_factor: 4,
             lex_budget_slack: 1024 * 1024,
             max_decoded_bytes_per_stream: 128 * 1024 * 1024,
-            max_decoded_bytes_per_document: 4 * 1024 * 1024 * 1024,
+            max_decoded_bytes_per_job: 4 * 1024 * 1024 * 1024,
             max_retained_bytes_per_document: 128 * 1024 * 1024,
             max_image_pixels: 100_000_000,
             max_image_dimension: 1 << 20,
@@ -931,7 +1035,7 @@ mod tests {
             max_file_size: n,
             max_nesting_depth: n,
             max_objects_per_parse: n,
-            max_objects_per_document: n,
+            max_objects_per_job: n,
             max_string_bytes_per_parse: n,
             max_xref_entries: n,
             max_xref_sections: n,
@@ -939,7 +1043,7 @@ mod tests {
             lex_budget_factor: n,
             lex_budget_slack: n,
             max_decoded_bytes_per_stream: n,
-            max_decoded_bytes_per_document: w,
+            max_decoded_bytes_per_job: w,
             max_retained_bytes_per_document: w,
             max_image_pixels: w,
             max_image_dimension: u32::from(v),
@@ -965,7 +1069,7 @@ mod tests {
             max_file_size: usize::MAX,
             max_nesting_depth: usize::MAX,
             max_objects_per_parse: usize::MAX,
-            max_objects_per_document: usize::MAX,
+            max_objects_per_job: usize::MAX,
             max_string_bytes_per_parse: usize::MAX,
             max_xref_entries: usize::MAX,
             max_xref_sections: usize::MAX,
@@ -973,7 +1077,7 @@ mod tests {
             lex_budget_factor: usize::MAX,
             lex_budget_slack: usize::MAX,
             max_decoded_bytes_per_stream: usize::MAX,
-            max_decoded_bytes_per_document: u64::MAX,
+            max_decoded_bytes_per_job: u64::MAX,
             max_retained_bytes_per_document: u64::MAX,
             max_image_pixels: u64::MAX,
             max_image_dimension: u32::MAX,
@@ -993,6 +1097,40 @@ mod tests {
         assert_eq!(loose.clamped_to(&ceiling), ceiling);
         // At the ceiling stays at the ceiling.
         assert_eq!(ceiling.clamped_to(&ceiling), ceiling);
+    }
+
+    /// ADR 0046 point 2: the per-job fields are the lexing budget's two, the object count and
+    /// the decoded bytes; the per-document ones are the state the document holds; every other
+    /// field is per call. The names are the fields' own, each once, in declaration order.
+    #[test]
+    fn every_field_has_its_kind() {
+        let kinds = Limits::default().kinds();
+        let of = |k: LimitKind| -> String {
+            let names: Vec<&str> = kinds
+                .iter()
+                .filter(|(_, x)| *x == k)
+                .map(|(n, _)| *n)
+                .collect();
+            names.join(" ")
+        };
+        assert_eq!(
+            of(LimitKind::PerJob),
+            "max_objects_per_job lex_budget_factor lex_budget_slack max_decoded_bytes_per_job"
+        );
+        assert_eq!(
+            of(LimitKind::PerDocument),
+            "max_file_size max_xref_entries max_xref_sections max_pages \
+             max_retained_bytes_per_document"
+        );
+        assert_eq!(of(LimitKind::PerCall).split(' ').count(), 18);
+        // Each name is a field's, as `Debug` prints them, in order and once.
+        let debug = format!("{:?}", Limits::default());
+        let mut at = 0;
+        for (name, _) in kinds {
+            let found = debug[at..].find(&format!(" {name}: "));
+            assert!(found.is_some(), "{name} out of order or missing");
+            at = at.saturating_add(found.unwrap_or(0)).saturating_add(1);
+        }
     }
 
     #[test]
@@ -1020,7 +1158,7 @@ mod tests {
             max_file_size: 1,
             max_nesting_depth: 2,
             max_objects_per_parse: 3,
-            max_objects_per_document: 4,
+            max_objects_per_job: 4,
             max_string_bytes_per_parse: 5,
             max_xref_entries: 6,
             max_xref_sections: 7,
@@ -1028,7 +1166,7 @@ mod tests {
             lex_budget_factor: 9,
             lex_budget_slack: 10,
             max_decoded_bytes_per_stream: 11,
-            max_decoded_bytes_per_document: 12,
+            max_decoded_bytes_per_job: 12,
             max_retained_bytes_per_document: 13,
             max_image_pixels: 14,
             max_image_dimension: 15,

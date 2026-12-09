@@ -256,7 +256,8 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
 - `max_objects_per_parse` 1 048 576 (2^20) objects produced while parsing one indirect object
   (memory bound for huge arrays/dictionaries; lowered from 2 000 000 by #109 because a parsed
   object can hold up to 272 bytes of allocator chunks, specs/core/memory-budget.md);
-- `max_objects_per_document` 20 000 000 objects across all parses (time bound: `[]` is 2 bytes
+- `max_objects_per_job` 20 000 000 objects across all parses of the command's one job
+  (ADR 0046 point 2: each command is one job, specs/core/job-tally.md; time bound: `[]` is 2 bytes
   but costs an allocation). This is the effective ceiling for very large documents: 1 M
   pages with > 20 objects per page dictionary exit 2 even though `max_pages` allows them.
   Scaling it with the page count is a follow-up;
@@ -280,7 +281,7 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   well-formed files never overlap (§7.3.10, §7.5.3); hostile files overlap them so that many
   references re-parse the same expensive bytes (e.g. 600 kids sharing one 2 M-entry body: 30 s
   before this check). Total object parsing is therefore about one pass over the file;
-- lexing budget: at most `4 × file size + 1 MiB` bytes lexed per document
+- lexing budget: at most `4 × file size + 1 MiB` bytes lexed per job
   (`lex_budget_factor`, `lex_budget_slack`), charged per byte inside the lexer (including
   reference look-ahead that is re-read), so it fails mid-scan. The limit is exact: the lexer
   checks the budget before each token and again before it returns one (and before the

@@ -561,7 +561,7 @@ fn the_predictor_step_is_charged_and_capped() {
     let plain = b"\x00abc\x01def";
     let enc = encode(plain, true, true).bytes;
     let p = || Some(ints("Predictor=10 Columns=3"));
-    let doc = FilterError::LimitExceeded("decoded bytes per document");
+    let doc = FilterError::LimitExceeded("decoded bytes per job");
     let at = lzw_with(&enc, p(), &limits(1 << 20, 14)).map(|(d, left)| (d.len(), left));
     assert_eq!(at, Ok((6, 0)));
     assert_eq!(lzw_with(&enc, p(), &limits(1 << 20, 13)), Err(doc.clone()));

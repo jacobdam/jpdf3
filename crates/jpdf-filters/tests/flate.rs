@@ -27,7 +27,7 @@ fn dict(filters: &str, parms: Option<Dict>) -> Dict {
 fn limits(per_stream: usize, per_document: u64) -> Limits {
     Limits {
         max_decoded_bytes_per_stream: per_stream,
-        max_decoded_bytes_per_document: per_document,
+        max_decoded_bytes_per_job: per_document,
         ..Limits::default()
     }
 }
@@ -93,14 +93,14 @@ fn the_output_caps_hold_at_the_exact_length_and_refuse_one_below() {
         (limits(1 << 20, 3000), Ok(data.clone())),
         (
             limits(1 << 20, 2999),
-            Err(FilterError::LimitExceeded("decoded bytes per document")),
+            Err(FilterError::LimitExceeded("decoded bytes per job")),
         ),
     ] {
         let (out, left) = run(&d, &stream, &l);
         // A refusal at the cap is charged the cap (#1009): 2999, the limit that set it.
         let charged = if want.is_ok() { 3000 } else { 2999 };
         assert_eq!(out, want, "{l:?}");
-        assert_eq!(left, l.max_decoded_bytes_per_document - charged, "{l:?}");
+        assert_eq!(left, l.max_decoded_bytes_per_job - charged, "{l:?}");
     }
 }
 

@@ -241,14 +241,26 @@ impl<'a> XrefDocument<'a> {
     /// as soon as the trailer that selects its `/Encrypt` has been read: [`XrefDocument::open`]
     /// is the reader that returns it.
     pub fn parse(data: &'a [u8], limits: &Limits) -> Result<Self, SyntaxError> {
-        Self::read(data, limits, Mode::Refuse).map(|(doc, _)| doc)
+        Self::read(data, limits, Mode::Refuse, None).map(|(doc, _)| doc)
+    }
+
+    /// [`Self::parse`] as the first work of job `op` (ADR 0046 point 1; specs/core/job-tally.md):
+    /// the document is returned with `op` in progress, its tally holding what the read charged
+    /// and noted from zero, so the caller's later reads in the job (the page tree walk, the
+    /// used-entry rebuild) charge the same tally until it calls [`Self::end`].
+    pub fn parse_as_job(
+        data: &'a [u8],
+        limits: &Limits,
+        op: Operation,
+    ) -> Result<Self, SyntaxError> {
+        Self::read(data, limits, Mode::Refuse, Some(op)).map(|(doc, _)| doc)
     }
 
     /// Reads the file as [`XrefDocument::parse`] does, but returns an encrypted document as
     /// [`Opened::Encrypted`]: its `/Encrypt` and first `/ID` element selected by ADR 0022 point
     /// 5 (specs/core/security-handler.md, Encrypted open).
     pub fn open(data: &'a [u8], limits: &Limits) -> Result<Opened<'a>, SyntaxError> {
-        match Self::read(data, limits, Mode::Select)? {
+        match Self::read(data, limits, Mode::Select, None)? {
             (doc, None) => Ok(Opened::Plain(doc)),
             (doc, Some(entry)) => EncryptedDocument::new(doc, entry).map(Opened::Encrypted),
         }
@@ -257,11 +269,13 @@ impl<'a> XrefDocument<'a> {
     /// The read of `parse` and `open`: the chain read, or the rebuild when the chain read is
     /// `Malformed` (ADR 0021 point 2; specs/core/rebuild.md item 1). With `Mode::Select`, also
     /// the selected `/Encrypt` entry; a rebuilt document never has one (the scan refuses
-    /// `/Encrypt`, point 3).
+    /// `/Encrypt`, point 3). `op`: the job the read is the first work of, in progress in the
+    /// document returned, whose commit point is that document's state.
     fn read(
         data: &'a [u8],
         limits: &Limits,
         mode: Mode,
+        op: Option<Operation>,
     ) -> Result<(Self, Option<EncryptEntry>), SyntaxError> {
         if data.len() > limits.max_file_size {
             return Err(SyntaxError::LimitExceeded("file size"));
@@ -280,7 +294,7 @@ impl<'a> XrefDocument<'a> {
             }
             // A limit or unsupported error is final (ADR 0021 point 3).
             Err(e @ SyntaxError::Malformed { .. }) => {
-                return Self::rebuild(data, limits, budget, cause, e).map(|doc| (doc, None));
+                return Self::rebuild(data, limits, budget, cause, e, op).map(|doc| (doc, None));
             }
             Err(e) => return Err(e),
         };
@@ -291,7 +305,7 @@ impl<'a> XrefDocument<'a> {
             trailer: chain.trailer,
             tolerances: chain.seen,
             rebuilt: None,
-            state: DocState::new(budget, chain.spans, None),
+            state: DocState::new(budget, chain.spans, op),
             decryptor: None,
             encrypted: chain.selected.is_some(),
         };
@@ -311,8 +325,9 @@ impl<'a> XrefDocument<'a> {
         budget: LexBudget,
         cause: RebuildCause,
         error: SyntaxError,
+        op: Option<Operation>,
     ) -> Result<Self, SyntaxError> {
-        Self::rebuilt_by_scan(data, limits, budget, cause, None)?.ok_or(error)
+        Self::rebuilt_by_scan(data, limits, budget, cause, op)?.ok_or(error)
     }
 
     /// The scan's view with `cause` set ([`Self::rebuild`]), or `None` when the scan finds no
@@ -715,7 +730,10 @@ impl<'a> XrefDocument<'a> {
     /// What this reader recovered from (ADR 0021 point 6; specs/core/recovery.md): the
     /// rebuild's cause when the scan's view replaced the file's cross-reference
     /// (specs/core/rebuild.md), the tolerances applied while the cross-reference was read, and
-    /// those the resolves so far applied (a resolve that fails adds none).
+    /// those the resolves of the job in progress applied, or of the last job when none is (a
+    /// resolve that fails adds none). A new job starts with none (ADR 0046 point 6): the
+    /// report of a whole `open` is read before the job ends, as `jpdf_engine::Document::open`
+    /// does.
     pub fn recovery(&self) -> Recovery {
         Recovery::new(
             self.rebuilt,
@@ -775,7 +793,7 @@ impl<'a> XrefDocument<'a> {
         self.state.table(stream).map(|t| t.retained_cost())
     }
 
-    /// Objects built so far, against `max_objects_per_document` (tests).
+    /// Objects built so far, against `max_objects_per_job` (tests).
     #[cfg(test)]
     pub(crate) fn objects_built(&self) -> usize {
         self.state.budget().objects()
@@ -2066,7 +2084,7 @@ mod tests {
         assert!(results[..4].iter().all(Result::is_ok), "{results:?}");
         assert_eq!(
             results[4],
-            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+            Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
         assert_eq!(doc.retained_bytes(), 0);
     }
@@ -2472,7 +2490,7 @@ mod tests {
             let name = String::from_utf8_lossy(body);
             assert_eq!(
                 with_slack(n - 1),
-                Err(SyntaxError::LimitExceeded("bytes lexed per document")),
+                Err(SyntaxError::LimitExceeded("bytes lexed per job")),
                 "{name}"
             );
             assert_eq!(with_slack(n), Err(answer.clone()), "{name}");
@@ -2486,10 +2504,7 @@ mod tests {
         data.extend(b"\nstartxref\n0\n%%EOF");
         for (depth, limit) in [
             (0, "nesting depth"),
-            (
-                Limits::default().max_nesting_depth,
-                "bytes lexed per document",
-            ),
+            (Limits::default().max_nesting_depth, "bytes lexed per job"),
         ] {
             let l = Limits {
                 lex_budget_factor: 0,
@@ -2513,7 +2528,7 @@ mod tests {
             (
                 "AB",
                 Limits::default().max_string_bytes_per_parse,
-                "bytes lexed per document",
+                "bytes lexed per job",
             ),
         ] {
             let token = if name.starts_with('(') {
@@ -2544,7 +2559,7 @@ mod tests {
         };
         assert_eq!(
             XrefDocument::parse(&data, &l).map(|_| ()),
-            Err(SyntaxError::LimitExceeded("bytes lexed per document"))
+            Err(SyntaxError::LimitExceeded("bytes lexed per job"))
         );
     }
 

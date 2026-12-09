@@ -16,46 +16,68 @@ use crate::object::{Dict, ObjRef, Object};
 use crate::objstm::Table;
 use crate::recovery::{Tolerance, Tolerances};
 
-/// Bytes lexed so far for one document, against `Limits::lex_budget`. Every byte the lexer
+/// Bytes lexed so far in one job (ADR 0046 point 2), against `Limits::lex_budget`. Every byte the lexer
 /// steps over is charged, including look-ahead that is later re-read, so lexing fails while
 /// scanning rather than after. The exception is a whitespace-and-comment run the reference
 /// look-ahead rewound over: the lexer remembers the last two such runs and jumps over a run
 /// again without charging it a second time (`Lexer::skipped`). Objects and xref sections may
 /// overlap in hostile files (an object hidden inside another's string, a trailer whose `/Prev`
-/// points into its own string); without one budget per document, resolving them rescans the
-/// same bytes quadratically.
+/// points into its own string); without a budget, resolving them rescans the same bytes
+/// quadratically. The overlap check bounds the re-parsing, and each job's own budget bounds the
+/// job.
 ///
-/// It also counts objects produced across all parses of the document: non-overlapping objects
+/// It also counts objects produced across all parses of the job: non-overlapping objects
 /// can still be cheap to write and expensive to build (`[]` is 2 bytes), so time is bounded by
 /// objects as well as bytes.
 ///
-/// Its counters are `DocState` counters (ADR 0045 point 4): a restore puts them back to their
-/// values at the commit point ([`DocState::restore`]).
+/// Its counters are the job's tally ([`Tally`]), and `DocState` counters (ADR 0045 point 4): a
+/// restore puts them back to their values at the commit point ([`DocState::restore`]), and
+/// [`DocState::begin`] sets them to zero.
 #[derive(Debug)]
 pub(crate) struct LexBudget {
-    used: Cell<usize>,
+    tally: Tally,
     max: usize,
-    objects: Cell<usize>,
     max_objects: usize,
+}
+
+/// The per-job counters and tolerance kinds of the job in progress (ADR 0046 points 3 and 9
+/// (b); specs/core/job-tally.md). Zero when the budget is built, at the start of the read that
+/// opens the document (the first job's start, [`crate::XrefDocument::parse_as_job`]), and at
+/// every later [`DocState::begin`] of another job; commit points don't reset it. Outside any job (no operation begun since the last `end`) it keeps counting
+/// from where the last job left it, as the per-document budget did.
+#[derive(Debug)]
+struct Tally {
+    /// Bytes lexed, against `Limits::lex_budget`.
+    used: Cell<usize>,
+    /// Objects built, against `Limits::max_objects_per_job`.
+    objects: Cell<usize>,
     /// Tolerance kinds the lexer and the resolves applied (specs/core/recovery.md). Kept here
-    /// because every parse of the document shares the budget; it is a report, not part of the
+    /// because every parse of the job shares the budget; it is a report, not part of the
     /// document's view.
     noted: Cell<Tolerances>,
+}
+
+impl Tally {
+    const fn zero() -> Self {
+        Self {
+            used: Cell::new(0),
+            objects: Cell::new(0),
+            noted: Cell::new(Tolerances::NONE),
+        }
+    }
 }
 
 impl LexBudget {
     pub(crate) fn new(data_len: usize, limits: &Limits) -> Self {
         Self {
-            used: Cell::new(0),
+            tally: Tally::zero(),
             max: limits.lex_budget(data_len),
-            objects: Cell::new(0),
-            max_objects: limits.max_objects_per_document,
-            noted: Cell::new(Tolerances::NONE),
+            max_objects: limits.max_objects_per_job,
         }
     }
 
     pub(crate) fn note(&self, kind: Tolerance) {
-        self.noted.set(self.noted.get().with(kind));
+        self.tally.noted.set(self.tally.noted.get().with(kind));
     }
 
     /// [`Dict::get`] for a read that reports: notes [`Tolerance::RepeatedKey`] when `key` has
@@ -69,19 +91,19 @@ impl LexBudget {
     }
 
     pub(crate) fn noted(&self) -> Tolerances {
-        self.noted.get()
+        self.tally.noted.get()
     }
 
     /// Sets the noted kinds back to `kinds`: a resolve that fails takes back what it noted.
     pub(crate) fn restore(&self, kinds: Tolerances) {
-        self.noted.set(kinds);
+        self.tally.noted.set(kinds);
     }
 
     pub(crate) fn charge_object(&self) -> Result<(), SyntaxError> {
-        let n = self.objects.get().saturating_add(1);
-        self.objects.set(n);
+        let n = self.tally.objects.get().saturating_add(1);
+        self.tally.objects.set(n);
         if n > self.max_objects {
-            return Err(SyntaxError::LimitExceeded("objects per document"));
+            return Err(SyntaxError::LimitExceeded("objects per job"));
         }
         Ok(())
     }
@@ -89,13 +111,13 @@ impl LexBudget {
     /// Bytes lexed so far (tests: proves whether an object was re-parsed).
     #[cfg(test)]
     pub(crate) fn used(&self) -> usize {
-        self.used.get()
+        self.tally.used.get()
     }
 
     /// Objects built so far (tests: the rebuild keeps the chain read's count).
     #[cfg(test)]
     pub(crate) fn objects(&self) -> usize {
-        self.objects.get()
+        self.tally.objects.get()
     }
 
     pub(crate) fn charge_one(&self) {
@@ -103,20 +125,20 @@ impl LexBudget {
     }
 
     pub(crate) fn charge(&self, n: usize) {
-        self.used.set(self.used.get().saturating_add(n));
+        self.tally.used.set(self.tally.used.get().saturating_add(n));
     }
 
     /// Bytes that may still be charged before `check` fails.
     pub(crate) fn remaining(&self) -> usize {
-        self.max.saturating_sub(self.used.get())
+        self.max.saturating_sub(self.tally.used.get())
     }
 
     /// The lexing budget, then the memory checkpoint (P8): every loop over input bytes or
     /// tokens runs this check, so it is also each input loop's `checkpoint()`. With both spent,
     /// the lexing budget's error wins.
     pub(crate) fn check(&self) -> Result<(), SyntaxError> {
-        if self.used.get() > self.max {
-            return Err(SyntaxError::LimitExceeded("bytes lexed per document"));
+        if self.tally.used.get() > self.max {
+            return Err(SyntaxError::LimitExceeded("bytes lexed per job"));
         }
         mem::checkpoint()
     }
@@ -290,9 +312,9 @@ impl DocState {
 
     fn counters(&self) -> Counters {
         Counters {
-            used: self.budget.used.get(),
-            objects: self.budget.objects.get(),
-            noted: self.budget.noted.get(),
+            used: self.budget.tally.used.get(),
+            objects: self.budget.tally.objects.get(),
+            noted: self.budget.tally.noted.get(),
             retained: self.retained.get(),
             missed: self.missed.get(),
             loading_objstm: self.loading_objstm.get(),
@@ -300,22 +322,24 @@ impl DocState {
     }
 
     fn set_counters(&self, c: Counters) {
-        self.budget.used.set(c.used);
-        self.budget.objects.set(c.objects);
-        self.budget.noted.set(c.noted);
+        self.budget.tally.used.set(c.used);
+        self.budget.tally.objects.set(c.objects);
+        self.budget.tally.noted.set(c.noted);
         self.retained.set(c.retained);
         self.missed.set(c.missed);
         self.loading_objstm.set(c.loading_objstm);
     }
 
-    /// Begins operation `op` (ADR 0045 point 3). The same operation again is its rerun: nothing
-    /// changes. Another operation in progress is cancelled first ([`Self::cancel`]). The state
+    /// Begins operation `op` (ADR 0045 point 3), a job (ADR 0046 point 1). The same operation
+    /// again is its rerun: nothing changes. Another operation in progress is cancelled first
+    /// ([`Self::cancel`]). Then the tally is set to zero (ADR 0046 point 9 (b)), and the state
     /// now is the new operation's first commit point.
     pub(crate) fn begin(&mut self, op: Operation) -> Result<(), SyntaxError> {
         if self.op == Some(op) {
             return Ok(());
         }
         let cancelled = self.cancel();
+        self.budget.tally = Tally::zero();
         self.op = Some(op);
         self.commit();
         cancelled

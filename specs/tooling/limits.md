@@ -68,7 +68,7 @@ Status: implemented
    `re-resolve` is built to #165's measured profile whatever `--mib` is (ADR 0017 §4): at least
    64 resolves, where #165's growth of about 34 MB per resolve would pass the 2 GiB − 64 MiB
    ceiling. Two engine limits shape it. 64 parses of #165's 2^20-slot object would make 67 M
-   objects, past the 20 M objects per document, so the object is a string (one object a
+   objects, past the 20 M objects per job, so the object is a string (one object a
    parse). 64 parses of a 32 MiB string and the fillers would lex about 2184 MiB, past the
    lexing budget (4 × file + 1 MiB) of the largest file `jpdf-cli` reads (2049 MiB for
    512 MiB), so the string is half that and its buffer still grows to 32 MiB (`jpdf-mem` grows

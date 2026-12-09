@@ -28,9 +28,9 @@ use jpdf_traits::{Inflate, Limits};
 pub use chain::{ALL_FILTERS, Chain, Filter, MAX_FILTERS, Stage, chain};
 pub use error::FilterError;
 
-/// What is left of one document's decode budget, `Limits::max_decoded_bytes_per_document`:
-/// every stage's output is charged here before it is allocated (a time bound across many small
-/// bombs, not a memory bound). One per document, kept across [`decode`] calls.
+/// What is left of one job's decode budget, `Limits::max_decoded_bytes_per_job` (ADR 0046
+/// point 2): every stage's output is charged here before it is allocated (a time bound across many
+/// small bombs, not a memory bound). One per job, kept across the job's [`decode`] calls.
 ///
 /// Neither `Copy` nor `Clone`: a copy charged in place of the original would lose the charge.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,10 +39,10 @@ pub struct DecodeBudget {
 }
 
 impl DecodeBudget {
-    /// A full budget for a document opened with `limits`.
+    /// A full budget for a job under `limits`.
     pub fn new(limits: &Limits) -> Self {
         Self {
-            remaining: limits.max_decoded_bytes_per_document,
+            remaining: limits.max_decoded_bytes_per_job,
         }
     }
 
@@ -87,7 +87,7 @@ pub struct Decoded<'s, 'd> {
 /// Each stage but FlateDecode first counts its output, stopping at its cap: the smaller of
 /// `max_decoded_bytes_per_stream` and what `budget` has left (`Limits::decode_limits`). Over
 /// it the call fails with `LimitExceeded("decoded bytes per stream")` or
-/// `LimitExceeded("decoded bytes per document")`, whichever set the cap. Then the count is
+/// `LimitExceeded("decoded bytes per job")`, whichever set the cap. Then the count is
 /// charged to `budget` and a buffer of exactly that length is allocated (through `jpdf-mem`,
 /// `LimitExceeded("memory")` when refused) and filled. The stage's input buffer is dropped once
 /// the output is written, so at most two buffers, each within the per-stream cap, are alive at
@@ -249,6 +249,6 @@ fn over_cap_error(limits: &Limits, budget: &DecodeBudget) -> FilterError {
     if per_stream <= budget.remaining {
         FilterError::LimitExceeded("decoded bytes per stream")
     } else {
-        FilterError::LimitExceeded("decoded bytes per document")
+        FilterError::LimitExceeded("decoded bytes per job")
     }
 }

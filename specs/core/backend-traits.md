@@ -51,7 +51,7 @@ defaults:
 | Field | Default | Why |
 |---|---|---|
 | `max_decoded_bytes_per_stream` | 128 MiB | One backend call's output; fits a 32-bit `usize` (wasm32). Lowered from 256 MiB by #146 (specs/core/memory-budget.md) |
-| `max_decoded_bytes_per_document` | 4 GiB (`u64`) | Lifetime total charged by the engine; time bound against many small bombs |
+| `max_decoded_bytes_per_job` | 4 GiB (`u64`) | Per-job total charged by the engine (ADR 0046 point 2; `max_decoded_bytes_per_document` before #1105); time bound against many small bombs |
 | `max_retained_bytes_per_document` | 128 MiB (`u64`; 256 MiB before #146) | What one document keeps alive between calls (cached decoded streams, font programs held by cached faces, cached objects). Charged by the object resolve cache (specs/core/resolve-cache.md); every other cache added must charge it too, through one shared counter (#138), and evict or recompute instead of exceeding it (#79, specs/core/limits-ceiling.md) |
 | `max_image_pixels` | 100,000,000 | Header check before any allocation; binds first for 1-byte pixels, while the 128 MiB output cap binds first at 2 or more bytes per pixel (256 MiB before #146: 1–2 byte pixels) |
 | `max_image_dimension` | 2^20 | Long strips stay legal; the pixel limit does the real bounding |
@@ -138,8 +138,11 @@ clamps caller limits to the defaults, so front ends can only tighten them
 **Traits in part 2 (font programs).** Selecting a glyph for a PDF string (encodings,
 `Differences`, CMaps, the §9.6.5.4 `cmap` rules) stays in `jpdf-fonts`, so swapping a backend
 can't change which glyph a page shows. Backends only answer questions about the program.
-- `FontEngine`, `Type1Parser` and `FontFace` are `Send + Sync`: faces are long-lived, cached
-  per document and shared across rendering threads. The face cache (not written yet) must
+- `FontEngine`, `Type1Parser` and `FontFace` are `Send + Sync`: faces are long-lived and
+  cached per document. Under ADR 0046 point 10 a document's caches are per replica: each worker
+  holds its own document (a replica), and no engine state is shared between replicas, so the
+  face cache is per replica too and needs no lock; the backends' `Sync` bound stays, as the
+  traits had it. The face cache (not written yet) must
   charge each cached face and the program bytes it borrows to `max_retained_bytes_per_document`.
 - `FontEngine::load(data, FontProgram, &FontLimits) -> Box<dyn FontFace + 'a>`.
   `FontProgram::Sfnt` is `FontFile2` or OpenType `FontFile3` (`glyf`, `CFF ` or `CFF2`
@@ -663,7 +666,7 @@ Not applicable (no UI).
 
 ## Platforms
 Identical on macOS (native) and the web (wasm32). Defaults fit a 32-bit `usize`.
-`max_decoded_bytes_per_document` is a `u64` for that reason. Suites rely on
+`max_decoded_bytes_per_job` is a `u64` for that reason. Suites rely on
 `catch_unwind`, so they run natively (`cargo nextest`), not under wasm `panic=abort`.
 
 ## Performance

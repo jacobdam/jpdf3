@@ -32,8 +32,14 @@ and operations budget) and #107 (object resolve cache).
    for every cache the engine adds: charge the bytes it holds, and evict or recompute instead
    of going over. The first cache to charge it is the object resolve cache
    (specs/core/resolve-cache.md, #107).
-   - `max_decoded_bytes_per_document` (4 GiB) stays. It is a lifetime total (time bound against
-     many small bombs), not a memory bound; its doc comment now says so and points here.
+   - `max_decoded_bytes_per_job` (4 GiB; `max_decoded_bytes_per_document` before ADR 0046
+     task 1, #1105) stays. It is a per-job total (time bound against many small bombs), not a
+     memory bound; its doc comment says so and points here.
+   - **Kinds** (ADR 0046 point 2; specs/core/job-tally.md item 8): every field is per document
+     (never reset: `max_file_size`, `max_xref_entries`, `max_xref_sections`, `max_pages`,
+     `max_retained_bytes_per_document`), per job (each job starts at zero: the lexing
+     budget's two fields, `max_objects_per_job`, `max_decoded_bytes_per_job`) or per call,
+     listed by `Limits::kinds()`. The clamp is the same for every kind.
    - Budgeted terms: the full process budget, with every uncharged term and a 256 MiB
      reserve, is specs/core/memory-budget.md (`jpdf_syntax::MemoryBudget`, #109). #109 lowered
      `max_xref_entries` to 2^22, `max_objects_per_parse` to 2^20, `max_raster_working_bytes`

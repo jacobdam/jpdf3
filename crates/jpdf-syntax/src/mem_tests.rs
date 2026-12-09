@@ -381,7 +381,7 @@ fn a_refusal_at_any_check_is_the_memory_limit() {
 fn the_lexing_budget_is_checked_before_memory() {
     let gauge = fake();
     for (slack, want, reads) in [
-        (0, SyntaxError::LimitExceeded("bytes lexed per document"), 1),
+        (0, SyntaxError::LimitExceeded("bytes lexed per job"), 1),
         (1, MEMORY, 2),
     ] {
         let limits = Limits {
@@ -627,7 +627,7 @@ fn the_trailer_parts_charge_only_the_kept_keys() {
     }
 }
 
-/// A resolve refused at its cache entry spent its object on `max_objects_per_document`, so the
+/// A resolve refused at its cache entry spent its object on `max_objects_per_job`, so the
 /// retry pays again (S1.1, R2.3, S2.1): the open produces 2 objects (the trailer and its
 /// `/Size`), the refused resolve 1, the retry 1 more. At a limit of 3 the retry is that limit's
 /// error; at 4 it returns the value and caches it.
@@ -639,11 +639,11 @@ fn a_retry_pays_the_per_document_budgets_again() {
     data.extend(b"xref\n0 2\n0000000000 65535 f\r\n0000000009 00000 n\r\n");
     data.extend(format!("trailer\n<< /Size 2 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     for (max, want) in [
-        (3, Err(SyntaxError::LimitExceeded("objects per document"))),
+        (3, Err(SyntaxError::LimitExceeded("objects per job"))),
         (4, Ok(Object::Bool(true))),
     ] {
         let limits = Limits {
-            max_objects_per_document: max,
+            max_objects_per_job: max,
             ..Limits::default()
         };
         gauge.set_room(usize::MAX);
@@ -688,10 +688,7 @@ fn a_retry_needs_the_refused_bytes_in_the_lexing_budget() {
     data.extend(format!("trailer\n<< /Size 2 >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     for (slack, want) in [
         (97, Ok(Object::Bool(true))),
-        (
-            96,
-            Err(SyntaxError::LimitExceeded("bytes lexed per document")),
-        ),
+        (96, Err(SyntaxError::LimitExceeded("bytes lexed per job"))),
     ] {
         let limits = Limits {
             lex_budget_factor: 0,
