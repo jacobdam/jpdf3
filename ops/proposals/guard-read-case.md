@@ -68,8 +68,8 @@ OS sandbox is the fix (ops/proposals/sandbox-reads.md, which names links among w
 sandbox stops; #1194). This proposal keeps the guard's spelling rules consistent until then.
 
 **Not covered: a relative `file_path`.** As on main, it is not joined to the event's `cwd`, so
-`judge/corpus/<manifest>` read with `cwd` `ops/` passes, and so does `../.SSH/<key>` from a home
-subdirectory (Claude Code's Read tool asks for an absolute path). Joining it reads `cwd`, which
+`judge/corpus/<manifest>` read with `cwd` `ops/` passes (Claude Code's Read tool asks for an
+absolute path). Joining it reads `cwd`, which
 crashes on a non-string `cwd` today (review round 2 of PR #1251), so it goes with #1252, which
 makes the guard validate the event first.
 
