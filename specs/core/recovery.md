@@ -65,11 +65,17 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
 ### The tolerances
 Engines: qpdf 12.4.2 (`qpdf --show-pages`, counting `page` lines, and `qpdf --check` for
 warnings), mutool 1.28.6 (`mutool pages`, counting `<page` lines), pdfinfo 26.11.0
-(`pdfinfo -l 100 -box`, counting `MediaBox` lines), run on 2026-12-06 on the fixtures of
+(`pdfinfo -l 100 -box`, counting `MediaBox` lines), run on 2026-12-06 (and on 2026-12-07 for
+ADR 0039's probe: the `/Count` and trailer `/Root` cells, with `mutool info` and pdfinfo's
+`Pages:` line too) on the fixtures of
 `crates/jpdf-engine/tests/recovery.rs` (written out by the test's `cases()`; the script is not
 committed). Each fixture is a 2-page file (catalog 1, root 2, pages 3 and 4); "2" means the
-engine walks 2 pages, "warns" that it prints a warning or repairs. jpdf opens every fixture as
-2 pages. Every row but seven was on main before ADR 0025 merged (2026-12-05), so it is listed
+engine shows 2 pages, each without a failure for that page, "none" that it shows no page,
+"2 of 5" that it reports 5 and shows 2, and "warns" that it prints a warning or repairs. An
+engine's own count is not what it shows: mutool prints one `<page pagenum="0">` element when it
+fails, which shows no page, and pdfinfo's `Pages:` line is the root's `/Count`, whatever the
+kids. jpdf opens every fixture of `cases()` as 2 pages; the inputs listed as refused are
+`root_comes_from_the_newest_trailer_only`'s. Every row but seven was on main before ADR 0025 merged (2026-12-05), so it is listed
 without an enumeration (ADR 0025 Requirements on future callers 1); a change to its pattern
 adds its table. The two stream rows exempt by name in that requirement (PR #756's items 5 and
 7, landed by #796) are listed the same way, with the fixtures of specs/core/streams.md's
@@ -89,7 +95,7 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `StartxrefLayout` (syntax) | §7.5.5: the last lines are `startxref`, the offset and `%%EOF`. Set unless the keyword starts a line (or the file), and one end-of-line marker (CR, LF or CRLF) separates it from the decimal offset and the offset from `%%EOF`, after which at most one end-of-line marker ends the file. `startxref` is searched in the last 64 KiB and its offset read as a token. | `startxref-junk-after`, `-blank-lines`, `-no-eof`, `-one-line`, `-mid-line` → 2, 2, 2 | `startxref-crlf`, `startxref-no-final-eol` |
 | `XrefEntryLayout` (syntax) | §7.5.4: each entry is a 20-byte record (10-digit offset, space, 5-digit generation, space, `n` or `f`, a 2-byte end-of-line `SP CR`, `SP LF` or `CR LF`), the first right after the subsection line's end-of-line marker and each next one right after the previous record. Set for any entry that isn't; entries are read as three tokens. | `entry-bare-lf`, `entry-bare-cr`, `entry-last-bare-lf` (only the last entry) → 2, 2 (mutool repairs), 2; `entry-padded-field` → 2 (qpdf warns), 2, 2; `entry-blank-line` → 2 (qpdf warns), 2 (mutool repairs), 2 | `entry-sp-lf`, `entry-sp-cr` |
 | `OffsetBeforeToken` (syntax) | A `startxref`, `/Prev` or in-use entry offset at white space or a `%` before the `xref` keyword or the `N G obj` header it leads to (a stream section's header excepted: refused until #1027 measures it, specs/core/xref.md), which the reader skips as it skips white space between tokens. | `startxref-offset-at-eol` → 2 (qpdf warns "extraneous whitespace seen before xref"), 2, 2; `object-offset-at-eol` → 2, 2, 2 | `intact` |
-| `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: the newest has none, or its first one is not usable, and a later entry of that trailer or an older trailer gives it (§7.5.6; #78). | `update-no-root`, `update-root-integer` → 0 (qpdf: "unable to find /Root dictionary"), 1 (mutool errors), 2; `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first` |
+| `TrailerEntryFallback` (syntax) | The `/Root` (a reference) or `/Size` (an integer) kept is not the newest trailer's first entry for that key: its first one is not usable and a later entry of that trailer gives it, or, for `/Size` only, the newest has none and an older trailer gives it (§7.5.6; #78). `/Root` comes from the newest trailer only (ADR 0039 point 3): an update trailer whose `/Root` is absent, not a reference or a direct dictionary is refused with `trailer /Root is not a reference` (`root_comes_from_the_newest_trailer_only`). | `update-no-size` → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `duplicate-root-unusable-first` → 2, 2, 2 | `update-with-root`, `duplicate-root-usable-first`; refused since ADR 0039: `update-no-root`, `update-root-integer`, `/Root null` → none (qpdf: "unable to find /Root dictionary", exit 2), none (mutool: "non-page object in page tree", then "cannot find page tree"), 2; a direct catalog dictionary naming the older page tree → 2, 2, 2, or a page tree of 3 pages the update adds → 3, 3, 2 (the older tree) |
 | `SizeMissing` (syntax) | No trailer of the chain has an integer `/Size` (Table 15: required); nothing reads `/Size`. | `no-size`, `size-not-integer` → 2 (qpdf reconstructs), 2 (mutool repairs), 2 | `intact` |
 | `SizeTooSmall` (syntax) | An in-use or compressed (type 2, #575) entry of the view whose number is the kept `/Size` or more (Table 15: one more than the highest number); the entry is read as listed (#558 item 3). | `size-top-entry` (`/Size 4`) → 2 (qpdf warns), 2 (mutool warns), 2; `size-below` (`/Size 3`) → 2 (qpdf warns), 2 (mutool repairs), 2 | `size-above` (`/Size 9`), `intact` (`/Size 5`) |
 | `EncryptNullOverOlder` (syntax) | The newest trailer holds a lone `/Encrypt null` and has one `/Root` reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
@@ -102,7 +108,7 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `CatalogType` (cos) | The catalog's `/Type` is not the name `Catalog` (§7.7.2); it decides nothing. | `catalog-untyped`, `catalog-typed-foo` → 2 (qpdf warns), 2, 2 | `catalog-type-indirect` (`/Type 5 0 R`, object 5 `/Catalog`) |
 | `PageTreeRootType` (cos) | The root's `/Type` is not the name `Pages` (§7.7.3.2); it is read as a node because it has `/Kids` (PR #734). | `root-untyped`, `root-typed-page` → 2, 2 (mutool warns), 2 | `root-type-indirect` |
 | `UntypedPage` (cos) | A kid without a name as `/Type` (absent, null or another type) and without a non-null `/Kids` is read as a page (§7.7.3.3; #78). | `kid-untyped`, `kid-type-null` → 2, 2 (mutool warns), 2 | `intact` |
-| `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). | `count-wrong` (`/Count 5`) → 2, an error ("Invalid number of pages"), 2; `count-missing` and `count-indirect-free` (a reference to a free object) → 2, 1 (error), 0; `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
+| `PageCountMismatch` (cos) | The root's `/Count` (resolved one hop) is not an integer equal to the number of kids; the kids found win (§7.7.3.2). Kept on every fixture by ADR 0039 point 3: qpdf shows the same 2 pages. | `count-wrong` (`/Count 5`), `count-wrong-3` (`/Count 3`) → 2, 2 of 5 (3) ("Document claims to have 5 pages, but only has 2", then fails at page 3), 2 of 5 (3) (`Pages: 5`, fails on each later page); `count-missing` and `count-indirect-free` (a reference to a free object) → 2, none ("too many kids in page tree", then "cannot find page 0"), none ("Page count in top-level pages object is wrong type (null)"); `count-zero` (`/Count 0`) → 2, none (as `count-missing`), none ("Invalid page count 0"); `count-negative` (`/Count -1`) → 2, none ("Invalid number of pages"), none ("Invalid page count -1"); `count-wrong-low` (`/Count 1`) → 2, 1 ("too many kids in page tree"), 1 (`Pages: 1`); `count-real` (`2.0`) → 2, 2, 2 | `count-indirect` (`/Count 5 0 R`, object 5 `2`) |
 | none yet, #1006 (filters) | §7.4.4.1 and RFC 1950: a zlib stream ends with the Adler-32 of its data. A FlateDecode stream whose Adler-32 is wrong decodes to its bytes (`jpdf_traits::Inflate` lets a backend ignore the checksum; the miniz adapter does). Not on the open path yet. | none yet (#1006) | the same stream with its Adler-32 (`damaged_streams` in `crates/jpdf-filters/tests/flate.rs` has both) |
 | `PermissionsOutOfRange` (crypt) | `/P` outside the signed 32-bit range is read by its low 32 bits (§7.6.4.2; the table and probe in specs/core/security-handler.md item 7). Not on the open's path until #581. | `permissions_are_the_low_32_bits` rows marked `t` | its rows without `t` (`-4`, `2147483647`) |
 
@@ -110,9 +116,16 @@ Two fixtures set two kinds or none on purpose: `two-kinds` sets `StartxrefLayout
 `CatalogType` together, and `intact` (the generator's own shape, `jpdf_testgen`'s layout) sets
 none.
 
-The rows where fewer than two engines read the fixture as jpdf does (`update-no-root`,
-`update-root-integer`, `count-missing`, `count-indirect-free`, and `count-wrong` for mutool) are
-older decisions (#78, PR #734) kept as they are; #932 asks whether to keep them.
+A row listed without an enumeration (ADR 0025 Requirements on future callers 1) keeps an input
+of its pattern while qpdf, or a majority of the engines on its row, read it as jpdf does, the
+reading picks one object per reference, and jpdf shows every page an engine on its row shows;
+any other input is read strictly (ADR 0039 point 1, P14). By that rule `PageCountMismatch` keeps
+all its fixtures, where mutool and pdfinfo show fewer pages or none and qpdf shows jpdf's 2, and
+`TrailerEntryFallback` lost its older-trailer `/Root` (ADR 0039 point 3): qpdf and mutool find
+no `/Root` in `update-no-root`, and read a direct dictionary `/Root` as the catalog where jpdf
+read the older trailer's. A session that questions such a row reruns its engines on its
+fixtures and near misses and records the commands and versions here (ADR 0039 Requirements on
+future callers 1).
 
 A repeated key is read by P22's rule (`Dict::get`'s first entry, and `fill_from`'s first usable
 entry for `/Root` and `/Size`), not by a tolerance here: the engines keep the last entry, so

@@ -110,12 +110,13 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
 `/Type` and `/Count` as references, above) take over a limit: that file exits 2 with
 `limit exceeded: …`, as for any limit (specs/core/recovery.md, Behavior item 4).
 - **Update trailers that omit entries.** §7.5.6 says an update's trailer should repeat the
-  previous trailer's entries, and real writers often leave `/Root` or `/Size` out. While
-  walking `/Prev`, the engine keeps, for each of `/Root` (a reference) and `/Size` (an
-  integer), the value from the newest trailer that has a usable one, so `<< /Size 4 /Prev N >>`
-  takes `/Root` from the older trailer. A trailer whose `/Root` is not a reference counts as
-  having none. If no trailer in the chain has one, the error is
-  `trailer /Root is not a reference` as before.
+  previous trailer's entries. While walking `/Prev`, the engine keeps the `/Size` (an integer)
+  of the newest trailer that has a usable one, so `<< /Root 1 0 R /Prev N >>` takes `/Size`
+  from the older trailer, as qpdf, mutool and pdfinfo open it. `/Root` (a reference) comes from
+  the newest trailer only (ADR 0039 point 3, which removed the older-trailer `/Root` #78 added):
+  an update trailer whose `/Root` is absent, `null`, another non-reference value or a direct
+  dictionary exits 2 with `trailer /Root is not a reference`, as qpdf and mutool find no `/Root`
+  there (pdfinfo opens it).
 - **Page leaves without `/Type`.** A kid whose `/Type` is missing or not a name is inferred
   from its shape: with a non-null `/Kids` entry it is an intermediate node (so exit 3, `nested
   page trees`), without one (or with `/Kids null`, which §7.3.7 makes the same as no entry) a page. A kid whose `/Type` is a name other than `/Page` or `/Pages`
@@ -142,8 +143,8 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   duplicate key reads as it did before (`/Kids null /Kids [3 0 R]` is still `page tree /Kids
   is not an array`, and `/Encrypt null /Encrypt null` still `encrypted documents`). qpdf, mutool and pdfinfo keep the last value instead (#739).
   Every reader of an entry's value goes through `Dict::get` except `TrailerParts::fill_from`,
-  which keeps the first reference `/Root` and the first integer `/Size` of each trailer (a
-  null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`; the `/Encrypt` check also
+  which keeps the first reference `/Root` of the newest trailer (ADR 0039 point 3) and the
+  first integer `/Size` of each trailer (a null is neither), so `/Root (x) /Root 1 0 R` still takes `1 0 R`; the `/Encrypt` check also
   looks for the key itself, to tell a trailer without it from one whose value is a lone null. In a file with one
   trailer, `/Encrypt null` is an unencrypted document and `/Prev null` ends the `/Prev`
   chain, as qpdf, mutool and pdfinfo read them (each opens both files as 1 page,
@@ -318,7 +319,7 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
 
 Memory: the CLI reserves exactly the file size before reading (no doubling); xref entries are
 packed into a sorted `Vec` of 12-byte records (newest entry per object number); the stored
-trailer keeps one usable `/Root` and one usable `/Size`, each from the newest trailer in the `/Prev` chain that has one (#78; at most 2 entries, since #109); the
+trailer keeps one usable `/Root`, from the newest trailer only (ADR 0039 point 3), and one usable `/Size`, from the newest trailer in the `/Prev` chain that has one (#78; at most 2 entries, since #109); the
 page-tree walk keeps at most one uncached parsed object alive. Since #107 the resolve cache
 (specs/core/resolve-cache.md) keeps every resolved object that fits
 `max_retained_bytes_per_document`, so the catalog, `/Pages` and the kid dictionaries can stay
@@ -397,9 +398,12 @@ Self-check (#77):
   copied (a counting global allocator is banned by CONSTITUTION 3); review covers it, and the
   adversarial memory harness (#25) is the long-term check. The 4 GiB sparse-file case is
   covered by the ordering test above instead of an RSS measurement.
-- Lenient reads (#78). What broken implementation still passes? Taking `/Root` from the
-  oldest trailer instead of the newest fails `update_trailer_takes_missing_entries_from_older_trailers`
-  (four of its five cases); `<=` instead of `<` at the end-of-file offset fails both offset tests
+- Lenient reads (#78). What broken implementation still passes? Taking `/Root` from an
+  older trailer (the reading #78 added and ADR 0039 point 3 removed) fails
+  `update_trailer_takes_only_size_from_older_trailers` (its first, third, fourth and fifth
+  cases),
+  `update_trailer_without_root_is_refused` and `root_comes_from_the_newest_trailer_only`;
+  taking `/Size` from the oldest trailer instead of the newest fails the first of them; `<=` instead of `<` at the end-of-file offset fails both offset tests
   (offset `len`); treating any `/Type` name, or any `N G obj` without the dictionary check, as
   a stream fails the startxref tests; inferring every untyped kid as a page fails the kid test's
   untyped `/Kids` cases (each checked by a hand mutant before review). Still passing: an
@@ -492,7 +496,8 @@ Self-check (#77):
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
   or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
   newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value other than a
-  lone null, taking `/Root` from the first reference it finds (#78). The counts are pinned as a
+  lone null (it keeps no `/Root` then: an older trailer's is not read, ADR 0039 point 3, so
+  `info` exits 2 on it). The counts are pinned as a
   second check (28 and 72 in two revisions, 124 in three). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
   catalog `/Pages`).

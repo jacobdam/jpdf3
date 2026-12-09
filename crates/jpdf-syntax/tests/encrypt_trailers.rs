@@ -18,9 +18,10 @@
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
 //!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
 //!   with `1 0 R`; any other newest `/Root` (absent, null, a duplicate key, another type) gets
-//!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null (taking `/Root`
-//!   from the first reference it finds, #78), since without one `/Root` reference a lone null
-//!   decides nothing;
+//!   "opened" exactly when no trailer has an `/Encrypt` value but a lone null, since without
+//!   one `/Root` reference a lone null decides nothing (the reader then keeps no `/Root`: since
+//!   ADR 0039 point 3 an older trailer's is not read, so the open refuses such a file later,
+//!   in jpdf-cos, with `trailer /Root is not a reference`);
 //! - the set of combinations and the counts of files opened are pinned, as a second check;
 //! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
 //!   opens it; otherwise the answer the newest trailer's `/Encrypt` shape gives (an encrypted

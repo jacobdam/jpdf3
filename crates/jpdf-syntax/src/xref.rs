@@ -511,8 +511,8 @@ impl<'a> XrefDocument<'a> {
             // newest older trailer with an `/Encrypt` key is read as before #869: a lone null
             // there is no entry, a value there is refused (below). A duplicate `/Root` key in
             // the newest trailer, whatever its values, is not that `/Root` (a refusal on the
-            // safe side); separately, the trailer lookup (`fill_from`) keeps the first `/Root`
-            // entry whose value is a reference, newest trailer first.
+            // safe side); separately, the trailer lookup (`fill_from`) keeps the newest
+            // trailer's first `/Root` entry whose value is a reference (ADR 0039 point 3).
             let root_ok =
                 *newest_root_is_one_ref.get_or_insert_with(|| one_root_ref(&section_trailer));
             // `open` reads on past a selected value: older trailers' `/Encrypt` are then not
