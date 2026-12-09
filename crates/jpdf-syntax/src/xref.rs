@@ -458,7 +458,7 @@ impl<'a> XrefDocument<'a> {
             // qpdf and mutool read it (specs/core/xref.md, Hybrid files). A stream's own
             // `/XRefStm` means nothing and is not read.
             if section.table {
-                let read = match section_trailer.get(b"XRefStm") {
+                let read = match section_trailer.get_noting(b"XRefStm", &mut seen) {
                     None => true,
                     Some(Object::Integer(at)) => match usize::try_from(*at) {
                         // An offset an earlier table named was tried then: a stream read has its
@@ -558,7 +558,7 @@ impl<'a> XrefDocument<'a> {
                     });
                 }
             } else if let Some(kind) = encrypt_decided
-                && section_trailer.get(b"Encrypt").is_some()
+                && section_trailer.get_noting(b"Encrypt", &mut seen).is_some()
             {
                 // The newest trailer's reading left this older value unread.
                 seen = seen.with(kind);
@@ -569,13 +569,13 @@ impl<'a> XrefDocument<'a> {
                 selected = Some(EncryptEntry {
                     value,
                     offset,
-                    id: take_first_id(&mut section_trailer),
+                    id: take_first_id(&mut section_trailer, &mut seen),
                 });
             }
             // Match by reference: cloning first would deep-copy a hostile /Prev (a huge array)
             // only to reject it. A bad `/Prev` is a section that fails to parse.
             *cause = RebuildCause::BadSection;
-            let prev = match section_trailer.get(b"Prev") {
+            let prev = match section_trailer.get_noting(b"Prev", &mut seen) {
                 None => None,
                 Some(Object::Integer(p)) => Some(
                     usize::try_from(*p).map_err(|_| malformed("negative /Prev offset", offset))?,
@@ -591,6 +591,9 @@ impl<'a> XrefDocument<'a> {
         }
         if trailer.fallback {
             seen = seen.with(Tolerance::TrailerEntryFallback);
+        }
+        if trailer.repeated {
+            seen = seen.with(Tolerance::RepeatedKey);
         }
         let size = trailer.size.as_ref().and_then(|(_, v)| v.as_integer());
         if size.is_none() {
@@ -860,7 +863,8 @@ impl<'a> XrefDocument<'a> {
         let mut value = match p.parse_object()? {
             // ISO 32000-2 §7.3.8.1: a dictionary followed by `stream` is a stream object.
             Object::Dict(dict) if p.lexer.eat_keyword(b"stream")? => {
-                let length = || stream::length_of(&dict, |l| self.indirect_length(l, r));
+                let length =
+                    || stream::length_of(&dict, &self.budget, |l| self.indirect_length(l, r));
                 let data = stream::read_body(&mut p.lexer, self.data, length)?;
                 Object::Stream(mem::boxed(Stream { dict, data })?)
             }
@@ -1070,7 +1074,7 @@ impl<'a> XrefDocument<'a> {
             return Err(not_stream());
         }
         let was = self.loading_objstm.replace(true);
-        let length = || stream::length_of(&dict, |l| self.indirect_length(l, s));
+        let length = || stream::length_of(&dict, &self.budget, |l| self.indirect_length(l, s));
         let data = stream::read_body(&mut p.lexer, self.data, length);
         self.loading_objstm.set(was);
         let data = data?;
@@ -1200,6 +1204,9 @@ pub(crate) struct TrailerParts {
     /// Whether a kept entry is not the newest trailer's first entry for its key
     /// ([`Tolerance::TrailerEntryFallback`]).
     fallback: bool,
+    /// Whether a trailer read for a missing entry had more than one entry for that key
+    /// ([`Tolerance::RepeatedKey`]).
+    repeated: bool,
 }
 
 impl Default for TrailerParts {
@@ -1209,6 +1216,7 @@ impl Default for TrailerParts {
             size: None,
             newest: true,
             fallback: false,
+            repeated: false,
         }
     }
 }
@@ -1222,13 +1230,24 @@ impl TrailerParts {
     /// Keys are unique in a well-formed dictionary (§7.3.7); with duplicates, the first usable
     /// `/Root` (a reference) and the first usable `/Size` (an integer) win, so at most 2 entries
     /// are kept, each key in an exact buffer (specs/core/memory-budget.md): a charged copy of
-    /// its bytes, and the parsed key is dropped.
+    /// its bytes, and the parsed key is dropped. A trailer is read for a key while that entry is
+    /// missing (for `/Root`, the newest trailer only): then two or more entries for it there set
+    /// `repeated`, whatever their values.
     pub(crate) fn fill_from(&mut self, trailer: Dict) -> Result<(), SyntaxError> {
         // Whether this trailer had an unusable `/Root` or `/Size` before a usable one.
         let (mut skipped_root, mut skipped_size) = (false, false);
+        // Whether this trailer is read for `/Root` (the newest only, ADR 0039 point 3) and
+        // `/Size`, and how many entries each has.
+        let (root_read, size_read) = (self.newest && self.root.is_none(), self.size.is_none());
+        let (mut roots, mut sizes) = (0u8, 0u8);
         for (k, v) in trailer.0 {
             // An input loop that allocates (P8), though it copies at most two keys.
             mem::checkpoint()?;
+            match k.as_slice() {
+                b"Root" => roots = roots.saturating_add(1),
+                b"Size" => sizes = sizes.saturating_add(1),
+                _ => {}
+            }
             let (slot, skipped) = match (k.as_slice(), &v) {
                 // An older trailer's `/Root` is never read (ADR 0039 point 3).
                 (b"Root", _) if !self.newest => continue,
@@ -1252,6 +1271,9 @@ impl TrailerParts {
                 mem::extend_from_slice(&mut exact, &k)?;
                 *slot = Some((exact, v));
             }
+        }
+        if (root_read && roots > 1) || (size_read && sizes > 1) {
+            self.repeated = true;
         }
         Ok(())
     }
@@ -1278,9 +1300,10 @@ fn take_value(trailer: &mut Dict, key: &[u8]) -> Object {
 }
 
 /// Moves out the first element of the trailer's `/ID` (§14.4) when `Dict::get` reads an array
-/// whose first element is a string; anything else is no `/ID` (ADR 0022 point 5).
-fn take_first_id(trailer: &mut Dict) -> Option<Vec<u8>> {
-    match trailer.get(b"ID") {
+/// whose first element is a string; anything else is no `/ID` (ADR 0022 point 5). A repeated
+/// `/ID` key is noted in `seen`.
+fn take_first_id(trailer: &mut Dict, seen: &mut Tolerances) -> Option<Vec<u8>> {
+    match trailer.get_noting(b"ID", seen) {
         Some(Object::Array(items)) if matches!(items.first(), Some(Object::String(_))) => {}
         _ => return None,
     }

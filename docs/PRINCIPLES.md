@@ -351,17 +351,19 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   repeated keys or refuses, compares or picks among a repeated key's values: for any key it
   reads, in a dictionary within its entry bound, its outcome with the key repeated equals
   its outcome on the dictionary rebuilt from `Dict::get`'s answer (no entry for `None`, one
-  entry holding the value for `Some`). The rule's reading is measured by its own P14 table,
-  with a near miss for each caller (#739); a tolerance's own table doesn't repeat the "key
-  twice" value.
+  entry holding the value for `Some`), except the recovery report's `RepeatedKey`, which
+  jpdf-syntax's lookup (`Dict::lookup`) sets for a repeat (#1120, specs/core/recovery.md).
+  The rule's reading is measured by its own P14 table, with a near miss for each caller
+  (#739); a tolerance's own table doesn't repeat the "key twice" value.
 - **Decided in:** ADR 0033.
 - **Enforced by:** nothing yet; ADR 0033 task 1 adds jpdf-crypt's equivalence test
   (measurement) and #739 the rule's table. That no other crate scans for repeated keys is
   reviewer vigilance.
 - **Reviewers check:** no code outside jpdf-syntax iterates a dictionary's entries to find,
   count, compare or choose among repeated keys (counting all entries for a size bound is
-  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` (directly or
-  through a helper that calls it); a security handler value accepted outside ADR 0033
+  not that); a lookup in a crate outside jpdf-syntax goes through `Dict::get` or
+  `Dict::get_noting` (directly or through a helper that calls one), never reading whether a
+  key repeats; a security handler value accepted outside ADR 0033
   Decision point 4's strict set is a row of its committed engine table.
 - **Paths:** `crates/`, `specs/core/security-handler.md`, `specs/core/recovery.md`.
 

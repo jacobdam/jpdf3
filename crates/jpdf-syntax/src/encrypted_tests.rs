@@ -294,12 +294,13 @@ fn the_id_is_the_encrypt_trailers_first_string() {
         );
         assert_eq!(opened(&data), refused, "{id}");
     }
-    for (id, want) in [
-        ("[<01>]", &[1u8][..]),
-        ("[<01> 5]", &[1]),
-        ("[<> <01>]", &[]),
-        ("[<01>] /ID null", &[1]),
-        ("[(ab) (cd)]", b"ab"),
+    // The repeated `/ID` is read by its first entry and reported (#1120).
+    for (id, want, repeated) in [
+        ("[<01>]", &[1u8][..], false),
+        ("[<01> 5]", &[1], false),
+        ("[<> <01>]", &[], false),
+        ("[<01>] /ID null", &[1], true),
+        ("[(ab) (cd)]", b"ab", false),
     ] {
         let (data, _) = file(
             &OBJECTS,
@@ -310,7 +311,12 @@ fn the_id_is_the_encrypt_trailers_first_string() {
         );
         let doc = encrypted(&data);
         assert_eq!(doc.first_id(), want, "{id}");
-        assert_eq!(doc.recovery(), Recovery::default(), "{id}");
+        let kinds = if repeated {
+            Tolerances::of(&[Tolerance::RepeatedKey])
+        } else {
+            Tolerances::NONE
+        };
+        assert_eq!(doc.recovery(), Recovery::with_tolerances(kinds), "{id}");
     }
 }
 
@@ -344,11 +350,12 @@ fn encrypt_comes_from_the_newest_trailer() {
             Some(absent),
         ),
         // Older values the newest trailer's reading doesn't read: a duplicate key, a value
-        // that is not a dictionary, a reference to a missing object.
+        // that is not a dictionary, a reference to a missing object. The key is still looked
+        // up for the report, so its repeat is reported too (#1120).
         (
             vec!["/Encrypt 4 0 R /Encrypt null", ""],
             "/Root 1 0 R",
-            Some(absent),
+            Some(absent.with(Tolerance::RepeatedKey)),
         ),
         (vec!["/Encrypt (x)", ""], "/Root 1 0 R", Some(absent)),
         (vec!["/Encrypt 99 0 R", ""], "/Root 1 0 R", Some(absent)),
