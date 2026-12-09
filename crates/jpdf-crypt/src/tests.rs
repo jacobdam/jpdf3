@@ -17,6 +17,7 @@ use crate::standard::pad;
 use crate::{CryptError, CryptFilter, MAX_ID_BYTES, MAX_PASSWORD_INPUT_BYTES, Unlock, unlock};
 
 mod aesv3;
+mod r56_table;
 
 /// One qpdf-made file per row: name, `/V`, `/R`, `/Length`, `/CFM` of its `/StdCF` filter
 /// (`-` for none), `/EncryptMetadata`, `/O`, `/U` (`_` stands for the 16 bytes qpdf pads

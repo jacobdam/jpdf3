@@ -79,11 +79,24 @@ pub enum Tolerance {
     /// An encryption dictionary's `/P` outside the signed 32-bit range, read by its low 32 bits
     /// (§7.6.4.2, Table 21; specs/core/security-handler.md item 7).
     PermissionsOutOfRange,
+    /// A revision 5 or 6 `/O` or `/U` longer than 48 bytes, read by its leading 48 (§7.6.4.4,
+    /// Table 21; ADR 0022 point 11, ADR 0033 Decision point 5).
+    PasswordFieldLong,
+    /// A revision 5 or 6 `/O` of 32 bytes: no owner password unlocks it, the user password
+    /// does (§7.6.4.4, Table 21; ADR 0033 Decision point 5).
+    OwnerFieldShort,
+    /// A revision 5 or 6 `/Perms` that is not 16 bytes long (§7.6.4.4, Table 21): one of 17
+    /// to 33 bytes read by its leading 16, a shorter one not checked (ADR 0033 Decision
+    /// point 5).
+    PermsLength,
+    /// An `/AESV3` crypt filter `/Length` other than 32 or 256, read as no `/Length`: the file
+    /// key of `/V 5` is 32 bytes whatever it says (§7.6.5, Table 25; ADR 0033 Decision point 5).
+    CryptFilterLength,
 }
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -101,6 +114,10 @@ impl Tolerance {
         Self::UntypedPage,
         Self::PageCountMismatch,
         Self::PermissionsOutOfRange,
+        Self::PasswordFieldLong,
+        Self::OwnerFieldShort,
+        Self::PermsLength,
+        Self::CryptFilterLength,
     ];
 
     const fn bit(self) -> u32 {
@@ -122,6 +139,10 @@ impl Tolerance {
             Self::PermissionsOutOfRange => 14,
             Self::EncryptAbsentOverOlder => 15,
             Self::PrevZero => 16,
+            Self::PasswordFieldLong => 17,
+            Self::OwnerFieldShort => 18,
+            Self::PermsLength => 19,
+            Self::CryptFilterLength => 20,
         }
     }
 }

@@ -40,9 +40,12 @@ pub struct Scheme {
     /// The tolerance kinds reading the dictionary applied (specs/core/recovery.md).
     pub tolerances: Tolerances,
     /// `/O` and `/U`: 32 bytes for revisions 2 to 4, whose last 16 are zero here; the
-    /// leading 48 bytes for revisions 5 and 6.
+    /// leading 48 bytes for revisions 5 and 6 (a 32-byte revision 5 or 6 `/O` is all zero
+    /// here, and `owner_short` set).
     pub(crate) owner: [u8; 48],
     pub(crate) user: [u8; 48],
+    /// A revision 5 or 6 `/O` of 32 bytes (`OwnerFieldShort`): no owner password is checked.
+    pub(crate) owner_short: bool,
     /// `/OE`, `/UE` and `/Perms` of revisions 5 and 6.
     pub(crate) aes: Option<AesFields>,
 }
@@ -52,7 +55,9 @@ pub struct Scheme {
 pub(crate) struct AesFields {
     pub(crate) owner_key: [u8; 32],
     pub(crate) user_key: [u8; 32],
-    pub(crate) perms: [u8; 16],
+    /// The leading 16 bytes of a `/Perms` of 16 to 33 bytes; `None` for a shorter one, which
+    /// is not checked (`PermsLength`).
+    pub(crate) perms: Option<[u8; 16]>,
 }
 
 impl Scheme {
@@ -121,7 +126,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
     // Any integer, read by its low 32 bits (two's complement): -4, 4294967292 and 8589934588
     // are the same flags, as qpdf 12.4.2 and mutool 1.28.6 both read them (P14; the probe is
     // in specs/core/security-handler.md item 7).
-    let (permissions, tolerances) = match int(encrypt, b"P")? {
+    let (permissions, mut tolerances) = match int(encrypt, b"P")? {
         None => return Err(CryptError::Malformed("/P missing")),
         Some(p) => (
             u32::try_from(p & 0xFFFF_FFFF).map_err(|_| CryptError::Malformed("/P"))?,
@@ -132,22 +137,57 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
             },
         ),
     };
-    let (owner, user) = if revision >= 5 {
-        (
-            field::<48>(encrypt, b"O", "/O missing", "/O not 48 bytes")?,
-            field::<48>(encrypt, b"U", "/U missing", "/U not 48 bytes")?,
-        )
+    let (owner, user, owner_short) = if revision >= 5 {
+        // ADR 0033 Decision point 5: `/U` of 48 bytes or more, `/O` of 32 or of 48 or more,
+        // each up to the string limit, as both engines read them (the table's rows).
+        let o = aes_string(encrypt, b"O", "/O missing", "/O is not a string")?;
+        let u = aes_string(encrypt, b"U", "/U missing", "/U is not a string")?;
+        let (owner, owner_short) = match o.len() {
+            32 => ([0; 48], true),
+            48..=MAX_AES_FIELD_BYTES => (leading(o), false),
+            _ => return Err(CryptError::Malformed("/O not 32 bytes or 48 or more")),
+        };
+        let user = match u.len() {
+            48..=MAX_AES_FIELD_BYTES => leading(u),
+            _ => return Err(CryptError::Malformed("/U not 48 bytes or more")),
+        };
+        if o.len() > 48 || u.len() > 48 {
+            tolerances = tolerances.with(Tolerance::PasswordFieldLong);
+        }
+        if owner_short {
+            tolerances = tolerances.with(Tolerance::OwnerFieldShort);
+        }
+        (owner, user, owner_short)
     } else {
         (
             widen(field::<32>(encrypt, b"O", "/O missing", "/O not 32 bytes")?),
             widen(field::<32>(encrypt, b"U", "/U missing", "/U not 32 bytes")?),
+            false,
         )
     };
     let aes = if revision >= 5 {
+        let owner_key = field(encrypt, b"OE", "/OE missing", "/OE not 32 bytes")?;
+        let user_key = field(encrypt, b"UE", "/UE missing", "/UE not 32 bytes")?;
+        // ADR 0033 Decision point 5: any length from 0 to 33 bytes, as both engines read it;
+        // qpdf checks the leading 16 bytes and warns on a shorter one.
+        let perms = aes_string(
+            encrypt,
+            b"Perms",
+            "/Perms missing",
+            "/Perms is not a string",
+        )?;
+        if perms.len() != 16 {
+            tolerances = tolerances.with(Tolerance::PermsLength);
+        }
+        let perms = match perms.len() {
+            0..16 => None,
+            16..=MAX_PERMS_BYTES => Some(leading(perms)),
+            _ => return Err(CryptError::Malformed("/Perms longer than 33 bytes")),
+        };
         Some(AesFields {
-            owner_key: field(encrypt, b"OE", "/OE missing", "/OE not 32 bytes")?,
-            user_key: field(encrypt, b"UE", "/UE missing", "/UE not 32 bytes")?,
-            perms: field(encrypt, b"Perms", "/Perms missing", "/Perms not 16 bytes")?,
+            owner_key,
+            user_key,
+            perms,
         })
     } else {
         None
@@ -158,11 +198,11 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
             Some(Object::Bool(b)) => *b,
             Some(v) => return Err(not_a(v, "/EncryptMetadata is not a boolean")),
         };
-        let streams = filter(encrypt, b"StmF", version)?;
-        let strings = filter(encrypt, b"StrF", version)?;
+        let streams = filter(encrypt, b"StmF", version, &mut tolerances)?;
+        let strings = filter(encrypt, b"StrF", version, &mut tolerances)?;
         let eff = match get(encrypt, b"EFF") {
             None => streams,
-            Some(_) => filter(encrypt, b"EFF", version)?,
+            Some(_) => filter(encrypt, b"EFF", version, &mut tolerances)?,
         };
         (em, strings, streams, eff)
     } else {
@@ -179,6 +219,7 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         embedded_files,
         owner,
         user,
+        owner_short,
         tolerances,
         aes,
     })
@@ -188,6 +229,25 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
 /// (12 keys are defined for the first, a few for the others). Checked before any lookup, so
 /// the lookups are bounded work whatever the caller built.
 pub const MAX_DICT_ENTRIES: usize = 64;
+
+/// The longest revision 5 or 6 `/O` or `/U` read: the parser's default string limit
+/// (`Limits::default().max_string_bytes_per_parse`, 32 MiB), the engine table's longest rows
+/// (ADR 0033 Decision point 5). Longer is `Malformed`.
+pub const MAX_AES_FIELD_BYTES: usize = 32 << 20;
+
+/// The longest `/Perms` read: the engine table's longest row (ADR 0033 Decision point 5).
+const MAX_PERMS_BYTES: usize = 33;
+
+/// The `/AESV3` crypt filter `/Length` integers past -1 to 1024 that both engines read alike
+/// (the engine table's rows; 2147483647 splits them).
+const AESV3_LENGTH_EXTREMES: [i64; 6] = [
+    i64::MIN,
+    -2_147_483_648,
+    2_147_483_648,
+    4_294_967_295,
+    4_294_967_296,
+    i64::MAX,
+];
 
 /// The longest crypt filter name looked up in `/CF` (the 127-byte name limit of ISO 32000-2
 /// Annex C).
@@ -252,6 +312,41 @@ fn field<const N: usize>(
     }
 }
 
+/// A string entry of any length, read by the caller.
+fn aes_string<'a>(
+    d: &'a Dict,
+    key: &'static [u8],
+    missing: &'static str,
+    wrong: &'static str,
+) -> Result<&'a [u8], CryptError> {
+    match get(d, key) {
+        None => Err(CryptError::Malformed(missing)),
+        Some(Object::String(s)) => Ok(s.as_slice()),
+        Some(v) => Err(not_a(v, wrong)),
+    }
+}
+
+/// The leading `N` bytes of `s`, zero-filled if it is shorter (callers check its length).
+fn leading<const N: usize>(s: &[u8]) -> [u8; N] {
+    let mut out = [0u8; N];
+    for (o, b) in out.iter_mut().zip(s) {
+        *o = *b;
+    }
+    out
+}
+
+/// Whether both engines read an `/AESV3` crypt filter with this integer `/Length` as they read
+/// one with 32 (ADR 0033 Decision point 5; the engine table): -1 to 40, the multiples of 8 from
+/// 48 to 1024 (the others split them), and `AESV3_LENGTH_EXTREMES`. Any other integer is not
+/// in the table.
+fn aesv3_length_agreed(n: i64) -> bool {
+    match n {
+        -1..=40 => true,
+        41..=1024 => n % 8 == 0,
+        _ => AESV3_LENGTH_EXTREMES.contains(&n),
+    }
+}
+
 /// A 32-byte `/O` or `/U` in the 48-byte field, its last 16 bytes zero.
 fn widen(v: [u8; 32]) -> [u8; 48] {
     let mut out = [0u8; 48];
@@ -264,8 +359,15 @@ fn widen(v: [u8; 32]) -> [u8; 48] {
 /// `/StmF`, `/StrF` or `/EFF` of a `/V` 4 or 5 dictionary: `/Identity` (the default), or the
 /// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
 /// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
-/// standard handler's unit, §7.6.5 Table 25) or 256 (bits, the same table) if present.
-fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, CryptError> {
+/// standard handler's unit, §7.6.5 Table 25) or 256 (bits, the same table) if present, or
+/// one the engine table marks agreed (`aesv3_length_agreed`, or a direct value of another
+/// type), which adds `CryptFilterLength` to `tolerances`.
+fn filter(
+    d: &Dict,
+    key: &'static [u8],
+    version: u8,
+    tolerances: &mut Tolerances,
+) -> Result<CryptFilter, CryptError> {
     let name = match get(d, key) {
         None => return Ok(CryptFilter::Identity),
         Some(Object::Name(n)) => n.as_slice(),
@@ -305,23 +407,38 @@ fn filter(d: &Dict, key: &'static [u8], version: u8) -> Result<CryptFilter, Cryp
         },
         Some(v) => return Err(not_a(v, "/CFM is not a name")),
     };
-    // `/AESV3`: read strictly (ADR 0033 Decision point 4) as the two values ISO 32000-2
-    // Table 25 gives: 32, since "the standard security handler expresses the Length entry in
-    // bytes (e.g., 32 means a length of 256 bits)", and 256, since "when CFM is AESV3, the
-    // Length key shall have a value of 256" (specs/core/security-handler.md item 7). Any other
-    // integer, 16 included, waits for #912's engine table.
-    let (lengths, wrong): (&[i64], _) = if version == 5 {
-        (&[32, 256], "crypt filter /Length other than 32 or 256")
-    } else {
-        (&[16], "crypt filter /Length other than 16 bytes")
-    };
-    if filter != CryptFilter::Identity {
-        match get(entry, b"Length") {
-            None => {}
-            Some(Object::Integer(n)) if lengths.contains(n) => {}
-            Some(Object::Integer(_)) => return Err(CryptError::Unsupported(wrong)),
-            Some(v) => return Err(not_a(v, "crypt filter /Length is not an integer")),
+    // `/AESV3`: the two values ISO 32000-2 Table 25 gives, 32, since "the standard security
+    // handler expresses the Length entry in bytes (e.g., 32 means a length of 256 bits)", and
+    // 256, since "when CFM is AESV3, the Length key shall have a value of 256", and the values
+    // the engine table marks agreed (ADR 0033 Decision point 5, specs/core/security-handler.md
+    // item 7): the file key is 32 bytes whatever `/Length` says, and both engines decrypt the
+    // table's stream alike at each of them. A reference stays `Unsupported` (the caller
+    // resolves them), and an integer the table doesn't hold or splits on is `Unsupported`.
+    let tolerated = match (filter, get(entry, b"Length")) {
+        (CryptFilter::Identity, _) | (_, None) => false,
+        (CryptFilter::AesV3, Some(Object::Integer(32 | 256))) => false,
+        (CryptFilter::AesV3, Some(Object::Integer(n))) if aesv3_length_agreed(*n) => true,
+        (CryptFilter::AesV3, Some(Object::Integer(_))) => {
+            return Err(CryptError::Unsupported(
+                "crypt filter /Length not in the engine table",
+            ));
         }
+        (CryptFilter::AesV3, Some(Object::Ref(_))) => {
+            return Err(CryptError::Unsupported(
+                "indirect value in the encryption dictionary",
+            ));
+        }
+        (CryptFilter::AesV3, Some(_)) => true,
+        (_, Some(Object::Integer(16))) => false,
+        (_, Some(Object::Integer(_))) => {
+            return Err(CryptError::Unsupported(
+                "crypt filter /Length other than 16 bytes",
+            ));
+        }
+        (_, Some(v)) => return Err(not_a(v, "crypt filter /Length is not an integer")),
+    };
+    if tolerated {
+        *tolerances = tolerances.with(Tolerance::CryptFilterLength);
     }
     Ok(filter)
 }

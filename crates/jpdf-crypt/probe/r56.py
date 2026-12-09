@@ -6,10 +6,17 @@ item 7): an implementation of ISO 32000-2 Algorithms 2.A, 2.B, 11, 12 and 13 on 
     python3 -I r56.py check            unlock every case of the tests with this code: who, key,
                                        the rounds of each Algorithm 2.B run, the /Perms block
 
+    python3 -I r56.py probe <dir>      the engine table of ADR 0033 Decision point 5 (P14): write
+                                       one near-miss file per row into <dir> (an empty scratch
+                                       directory outside the git tree) and open it with qpdf
+                                       and mutool
+
 `check` reads the vector table and the cases from ../src/tests/aesv3.rs, and first checks that
 the table's forged rows are what `forge` prints. The output of both, with the tool versions,
-is r56.txt next to this file. The probe mode that opens near-miss files with qpdf and mutool is
-#912's (ADR 0033 task 3).
+is r56.txt next to this file. The output of `probe` is ../tests/engines/r56_tolerances.tsv, read
+by ../src/tests/r56_table.rs, which builds the same files (the `sha256` column ties them):
+    python3 -I crates/jpdf-crypt/probe/r56.py probe <scratch dir> \\
+        > crates/jpdf-crypt/tests/engines/r56_tolerances.tsv
 """
 
 import hashlib
@@ -178,6 +185,191 @@ def check():
         sys.exit("differs: " + "; ".join(failed))
 
 
+# The probe (ADR 0033 Decision point 5). Each row is one file: a base vector of the tests' table
+# with one entry of its encryption dictionary changed, read with each password of its base.
+
+# Limits::default().max_string_bytes_per_parse (jpdf-syntax, #146).
+STRING_LIMIT = 32 << 20
+# The long tails: ADR 0025 point 2's eight-fold repeat and more, then the parser's string limit.
+TAILS = (1024, 8 << 20, STRING_LIMIT - 1, STRING_LIMIT)
+# The base vectors and their passwords ("-": none). r6empty's user password is the empty one,
+# so "-" is its user.
+BASES = {"r5": ("user5", "owner5", "-"), "r6": ("user6", "owner6", "-"), "r6empty": ("-", "owner6e")}
+# The /Length values past -1 to 1024 ("-": no /Length), as written in the crypt filter.
+LENGTHS = ("- -2147483648 2147483647 2147483648 4294967295 4294967296 -9223372036854775808 "
+           "9223372036854775807 32.0 256.0 16.0 32.5 .5 /32 /Foo true null (32) <20> [32] <<>> 6@0@R")
+PLAIN = b"0 0 m 103 100 l S\n"
+IV = bytes(range(16))
+
+
+def rows():
+    """(base, key, variant): a length `n` (the base's leading n bytes, then 0 bytes), a tail
+    `n.00` or `n.ff`, `-` (no entry), or a /Length value (`@` for a space)."""
+    for base in ("r5", "r6"):
+        for key in ("O", "U"):
+            yield from ((base, key, str(n)) for n in range(67))
+            yield from ((base, key, "%d.%s" % (n, f)) for n in TAILS for f in ("00", "ff"))
+        for key in ("OE", "UE", "Perms"):
+            yield from ((base, key, str(n)) for n in range(34))
+            yield base, key, "-"
+    yield from (("r6empty", "Length", str(n)) for n in range(-1, 1025))
+    yield from (("r6empty", "Length", t) for t in LENGTHS.split())
+
+
+def lit(b):
+    """A literal string: `\\`, the parentheses, CR and LF escaped, any other byte as itself."""
+    esc = {0x5C: b"\\\\", 0x28: b"\\(", 0x29: b"\\)", 0x0D: b"\\r", 0x0A: b"\\n"}
+    return b"(" + b"".join(esc.get(c, bytes([c])) for c in b) + b")"
+
+
+def value(v, key, variant):
+    base = v[key]
+    n, _, fill = variant.partition(".")
+    n = int(n)
+    return base[:n] + bytes.fromhex(fill or "00") * max(0, n - len(base))
+
+
+def build(vs, base, key, variant):
+    """The row's file."""
+    v = vs[base]
+    length = "32"
+    enc = [(b"Filter", b"/Standard"), (b"V", b"5"), (b"R", b"%d" % v["R"]), (b"Length", b"256"),
+           (b"P", b"%d" % v["P"])]
+    for k in ("O", "U", "OE", "UE", "Perms"):
+        if k != key:
+            enc.append((k.encode(), lit(v[k])))
+        elif variant != "-":
+            enc.append((k.encode(), lit(value(v, k, variant))))
+    if key == "Length":
+        length = variant.replace("@", " ")
+    cf = b"/CFM /AESV3 /AuthEvent /DocOpen" + (b"" if length == "-" else b" /Length " + length.encode())
+    enc += [(b"EncryptMetadata", b"true" if v["EM"] else b"false"), (b"CF", b"<< /StdCF << " + cf + b" >> >>"),
+            (b"StmF", b"/StdCF"), (b"StrF", b"/StdCF")]
+    pad = 16 - len(PLAIN) % 16
+    data = IV + aes("-aes-256-cbc", v["key"], IV, PLAIN + bytes([pad]) * pad)
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            b"<< " + b" ".join(b"/" + k + b" " + x for k, x in enc) + b" >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 103 100] /Contents 5 0 R >>",
+            b"<< /Length %d >>\nstream\n" % len(data) + data + b"\nendstream", b"32"]
+    out, offs = b"%PDF-1.7\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    x = len(out)
+    out += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offs)
+    out += (b"trailer\n<< /Size 7 /Root 1 0 R /Encrypt 3 0 R /ID [<000102030405060708090a0b0c0d0e0f> "
+            b"<000102030405060708090a0b0c0d0e0f>] >>\nstartxref\n%d\n%%%%EOF\n" % x)
+    return out
+
+
+def tie(data):
+    """The first 16 hex digits of the file's SHA-256, which the test computes too."""
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def run(args):
+    p = subprocess.run(args, capture_output=True)
+    if p.returncode < 0:
+        sys.exit("killed by a signal: %r" % args)
+    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+
+
+# Each engine's refusals, by exit status and exact diagnostic (the file's path as <file>): `e`
+# for a refused password, `x` for a refused dictionary. Any other exit status, diagnostic or
+# extra error line stops the probe (S4.9 of PR #888). qpdf refuses a password on stdout, with
+# exit status 0.
+QPDF_REFUSALS = {
+    (2, "qpdf: <file>: invalid password"): "e",
+    (2, "qpdf: <file> (encryption dictionary, offset <n>): some V=5 encryption dictionary "
+        "parameters are missing or the wrong type"): "x",
+}
+MUTOOL_REFUSALS = {
+    (1, "argument error: cannot authenticate password: <file>"): "e",
+    (1, "format error: encryption dictionary missing user password"): "x",
+    (1, "format error: encryption dictionary missing owner password"): "x",
+    (1, "format error: encryption dictionary missing owner encryption key"): "x",
+    (1, "format error: encryption dictionary missing user encryption key"): "x",
+    (1, "format error: invalid key length: <n>"): "x",
+}
+
+
+def stop(engine, path, code, err):
+    sys.exit("%s exit %d on %s, output %r: not a known reading" % (engine, code, path, err))
+
+
+def qpdf(path, pw, text):
+    """`U` or `O` (the password qpdf says was supplied), `:` and the file key's first 8 hex
+    digits, `,t` when the content stream decrypts to PLAIN (`,t!` otherwise) and `,w` with
+    warnings; or a refusal of QPDF_REFUSALS."""
+    pa = [] if pw == "-" else ["--password=" + pw]
+    code, out, err = run(["qpdf", "--show-encryption-key", "--show-encryption"] + pa + [path])
+    lines = [re.sub(r"offset \d+\)", "offset <n>)", l.replace(path, "<file>")) for l in err.splitlines()]
+    out = out.decode()
+    if code not in (0, 3):
+        if len(lines) == 1 and (code, lines[0]) in QPDF_REFUSALS:
+            return QPDF_REFUSALS[(code, lines[0])]
+        stop("qpdf", path, code, out + err)
+    if code == 0 and not lines and out.startswith("Incorrect password supplied\n"):
+        return "e"
+    k = re.findall(r"^Encryption key = ([0-9a-f]{64})$", out, re.M)
+    who = re.findall(r"^Supplied password is (user|owner) password$", out, re.M)
+    warned = code == 3 and lines[-1:] == ["qpdf: operation succeeded with warnings"]
+    if len(k) != 1 or len(who) != 1 or (code == 3) != warned or (code == 0 and lines):
+        stop("qpdf", path, code, out + err)
+    cell = ("O" if who[0] == "owner" else "U") + ":" + k[0][:8]
+    if text:
+        code2, s, _ = run(["qpdf", "--show-object=5", "--filtered-stream-data"] + pa + [path])
+        if code2 not in (0, 3):
+            stop("qpdf", path, code2, s)
+        cell += ",t" if s == PLAIN else ",t!"
+    return cell + (",w" if warned else "")
+
+
+def mutool(path, pw, text):
+    """`o` (`mutool info` opens it), `,t` or `,t!` as for qpdf (`mutool show -b`) and `,w`
+    with warnings; or a refusal of MUTOOL_REFUSALS."""
+    pa = [] if pw == "-" else ["-p", pw]
+    code, _, err = run(["mutool", "info"] + pa + [path])
+    lines = [re.sub(r"length: -?\d+$", "length: <n>", l.replace(path, "<file>")) for l in err.splitlines()]
+    errors = [l for l in lines if "error" in l]
+    if code != 0:
+        if len(errors) == 1 and (code, errors[0]) in MUTOOL_REFUSALS:
+            return MUTOOL_REFUSALS[(code, errors[0])]
+        stop("mutool", path, code, err)
+    if errors or any(not l.startswith("warning: ") for l in lines):
+        stop("mutool", path, code, err)
+    warned = bool(lines)
+    cell = "o"
+    if text:
+        code2, s, err2 = run(["mutool", "show", "-b"] + pa + [path, "5"])
+        if code2 != 0 or any("error" in l for l in err2.splitlines()):
+            stop("mutool", path, code2, err2)
+        cell += ",t" if s == PLAIN else ",t!"
+        warned = warned or bool(err2.strip())
+    return cell + (",w" if warned else "")
+
+
+def probe(d):
+    if os.listdir(d):
+        sys.exit(d + " is not empty")
+    vs = vectors()
+    q = run(["qpdf", "--version"])[1].decode().splitlines()[0]
+    m = run(["mutool", "-v"])[2].splitlines()[0]
+    print("# %s; %s; base vectors from src/tests/aesv3.rs" % (q, m))
+    print("base\tkey\tvariant\tpassword\tsha256\tqpdf\tmutool")
+    for i, (base, key, variant) in enumerate(rows()):
+        data = build(vs, base, key, variant)
+        path = os.path.join(d, "%d.pdf" % i)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        h = tie(data)
+        text = key == "Length"
+        for pw in BASES[base]:
+            cells = (qpdf(path, pw, text), mutool(path, pw, text))
+            print("\t".join((base, key, variant, pw, h) + cells), flush=True)
+        os.remove(path)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "forge":
@@ -185,5 +377,7 @@ if __name__ == "__main__":
             print(row(make(n, r, u, o, **kw)))
     elif cmd == "check":
         check()
+    elif cmd == "probe" and len(sys.argv) == 3:
+        probe(sys.argv[2])
     else:
         sys.exit(__doc__)
