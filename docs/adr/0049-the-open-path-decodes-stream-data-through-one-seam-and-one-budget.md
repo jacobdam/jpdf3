@@ -202,8 +202,9 @@ tightened `max_decoded_bytes_per_stream` stops a decode the default would allow.
 - **What still passes:** a later decode written straight against `jpdf_filters::decode` with a
   counter borrowed from the document still charges the one counter but skips the seam's kind
   rules, and a later decoder (not task 2's) that builds its own `DecodeBudget` passes every
-  test written before it; only P34's reviewer check sees them. A backend that allocates outside `jpdf-mem`
-  without an `admit` is seen only by the harness, and only on the inputs it runs. #1008's buffer
+  test written before it; only P34's reviewer check sees them. A backend that allocates
+  outside `jpdf-mem` without an `admit` is seen only by the harness, and only on the inputs it
+  runs. #1008's buffer
   growth (the miniz adapter doubling up to the cap) is measured by case (a), not prevented.
 
 ## Issues in the group
