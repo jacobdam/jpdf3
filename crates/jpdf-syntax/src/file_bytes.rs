@@ -3,9 +3,9 @@
 //!
 //! The host declares the file's length once and supplies chunks of exactly [`CHUNK`] bytes (the
 //! last one shorter). A read of a range that holds a chunk not supplied yet returns
-//! [`SyntaxError::NeedData`] with the missing chunks of that range. No reader uses the store yet:
-//! ADR 0045 tasks 4 and 5 move the reader onto it, task 10 adds the resident cap, pins and
-//! eviction, and task 13 the per-chunk digests.
+//! [`SyntaxError::NeedData`] with the missing chunks of that range. The reader reads through it
+//! (task 4, specs/core/reader-input.md); task 5 passes `NeedData` on, task 10 adds the resident
+//! cap, pins and eviction, and task 13 the per-chunk digests.
 
 use std::collections::BTreeMap;
 use std::fmt;

@@ -382,9 +382,8 @@ fn an_object_inside_stream_data_overlaps_the_stream() {
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
     let value = doc.resolve(obj(1)).expect("resolves");
     assert_eq!(
-        (&*doc
-            .stream_data(value.as_stream().expect("stream"))
-            .expect("data"))
+        doc.stream_data(value.as_stream().expect("stream"))
+            .expect("data")
             .len(),
         25
     );
@@ -460,19 +459,21 @@ fn stream_data_out_of_range_is_empty() {
     };
     assert_eq!((&*doc.stream_data(&foreign(0..3)).expect("data")), b"%PD");
     assert!(
-        (&*doc
-            .stream_data(&foreign(f.len()..f.len().saturating_add(1)))
-            .expect("data"))
+        doc.stream_data(&foreign(f.len()..f.len().saturating_add(1)))
+            .expect("data")
             .is_empty()
     );
     assert!(
-        (&*doc
-            .stream_data(&foreign(usize::MAX.saturating_sub(1)..usize::MAX))
-            .expect("data"))
+        doc.stream_data(&foreign(usize::MAX.saturating_sub(1)..usize::MAX))
+            .expect("data")
             .is_empty()
     );
     let (high, low) = (5, 2);
-    assert!((&*doc.stream_data(&foreign(high..low)).expect("data")).is_empty());
+    assert!(
+        doc.stream_data(&foreign(high..low))
+            .expect("data")
+            .is_empty()
+    );
 }
 
 /// Bytes one resolve of object 1 charges to the lexing budget.
