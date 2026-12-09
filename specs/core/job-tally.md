@@ -111,7 +111,7 @@ Self-check before review:
   `saturating_add` is unchanged. The tests' `- 1`s are on charges measured above 0.
 - **What broken implementation still passes?** A `begin` that resets only some counters:
   `begin_sets_the_tally_to_zero_and_keeps_the_rest` checks all three, and that the spans, the
-  cache, `retained` and the flag stay. A reset at the rerun, at `commit` or at `end`:
+  cache, `retained` and both flags stay. A reset at the rerun, at `commit` or at `end`:
   `only_another_job_resets_the_tally`. An `open` whose walk runs in a job of its own (the
   read's charges dropped): both `jpdf-engine` `job.rs` tests fail (run by hand: 2 of 2
   failed). A field with the wrong kind:
