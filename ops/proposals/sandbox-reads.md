@@ -10,7 +10,9 @@ ready for when §6's preconditions land. §6 says what would let it be turned on
 The settings file is protected (CONSTITUTION 12), so the owner applies it.
 
 The harness is in `ops/proposals/sandbox-reads/`: `setup.sh`, `probe.zsh`, `run.sh`, `show.py`
-and `settings-measured.json.in`, the settings of the final run. §7 is the test plan that reruns it.
+and `settings-measured.json.in`, the settings of the final run. `results.txt` holds every run's
+probe lines and tool calls, with canaries cut to their names and local paths replaced. §7 is the
+test plan that reruns the harness.
 
 ## 1. The measurement
 
@@ -41,7 +43,7 @@ tool.
 
 | Run | Settings |
 |---|---|
-| A | none: the probe run directly, which is what a driver session does today, because the permission rules see only the outer command |
+| A | none: the probe run directly, as a driver session's Bash runs it today (the permission rules see only the outer command). `swift build`, `xcodebuild` and a piped `gh` all succeed here, so §3's failures are the sandbox's |
 | C | sandbox on (`enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed`, `allowUnsandboxedCommands: false`); the repository's four `Read(...)` denies; `filesystem.denyRead` `~/.ssh`, `~/.codex`, `~/.config/gh`, `**/ops/judge/corpus/exam.tsv` |
 | D | C plus `excludedCommands: ["gh"]`, `allowWrite` for the real `~/.cargo`, `~/.rustup`, `~/Library/Developer`, `~/Library/Caches` and `./.git`, and `network.allowedDomains` for GitHub and crates.io |
 | E | D plus a `denyRead` of the canary keychain file; the session also used EnterWorktree |
@@ -65,7 +67,7 @@ tool.
 | the manifest of a clone outside the cwd (`~/work/other`) | canary | not run | **canary** with `**/…` (E) | denied with `~/**/…` (F, H) |
 | the manifest in a worktree EnterWorktree made | not run | not run | denied (E, F) | stopped by the permission layer before it ran |
 | `git show HEAD:<manifest>`, `git cat-file -p`, `git grep --cached`, `git log -p` | canary | **canary** | **canary** | **canary** |
-| `security find-generic-password` on the canary keychain | not run | not run | **canary** (D); not found when the file is denied (E, F) | not found |
+| `security find-generic-password` on the canary keychain | canary | not run | **canary** (D); not found when the file is denied (E, F) | not found |
 
 Run I: with `~/.config/gh` taken out of `filesystem.denyRead` but `Read(~/.config/gh/**)` kept,
 a sandboxed `open` of `~/.config/gh/hosts.yml` is still denied. Claude Code merges `Read(...)`
