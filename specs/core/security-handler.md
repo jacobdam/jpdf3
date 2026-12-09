@@ -253,9 +253,8 @@ reviewers check.
        32.0, 32.5, 47.9, 256.0 and 4294967296.0. Every name, string, array, dictionary and
        boolean probed opens in both, those holding 41 or 255 included (`/41`, `/255`, `(41)`,
        `<ff>`, `[41]`, `<< /Length 41 >>`), and the empty array and `false` too, as do `null`
-       and `6 0 R` (a
-       reference to 32), and every opened row decrypts to the plain text. jpdf reads exactly
-       those: the agreed integers, the ten agreed reals compared bit for bit, and any name,
+       and `6 0 R` (a reference to 32), and every opened row decrypts to the plain text. jpdf
+       reads exactly those: the agreed integers, the ten agreed reals compared bit for bit, and any name,
        string, array, dictionary or boolean (`CryptFilterLength`, but for 32, 256 and `null`,
        which `Dict::get` reads as no entry, P22); the file key is 32 bytes whatever `/Length`
        says. An integer or real the table doesn't hold or splits on (41, 1025, 2^31 − 1, -2,
