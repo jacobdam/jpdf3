@@ -847,7 +847,8 @@ fn a_failed_fuzz_target_files_each_named_artifact_or_itself() {
     assert!(
         found[0].detail.contains(
             "- Reproduce: `cargo +nightly-2026-11-20 fuzz run --debug-assertions engine_open \
-             fuzz/artifacts/engine_open/crash-0a1b -- -rss_limit_mb=2048 -timeout=10`\n"
+             fuzz/artifacts/engine_open/crash-0a1b -- -rss_limit_mb=2048 -timeout=10` (the \
+             pass's command; an input only the replay failed"
         ),
         "{}",
         found[0].detail

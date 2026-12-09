@@ -336,8 +336,8 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     (recorded `crash` with no exit, signal or time: `jpdf-cli` couldn't be started) is a tool
     failure (item 10), not a crash of `jpdf-cli`: it is left out of the `regress:` finding, so a
     file whose only bad runs never started is not filed (#639). A run `ok` the night before and
-    `not_run` now (the time budget, item 7) or `missing` is not a regression. A fuzz target or artifact
-    name goes into a signature only when it is 1 to 100 bytes of ASCII lowercase letters,
+    `not_run` now (the time budget, item 7) or `missing` is not a regression. A fuzz target or
+    artifact name goes into a signature only when it is 1 to 100 bytes of ASCII lowercase letters,
     digits, `_` and `-` (libFuzzer names its artifacts `crash-<hex>`, `oom-<hex>`,
     `timeout-<hex>`): a target whose name is outside that set is never filed, and an artifact
     whose name is outside it (or whose path is not `fuzz/<target>/<name>`) is counted in the
@@ -379,19 +379,21 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
     regress file, the blob, its manifest URL in backticks (left out with "URL not shown" when it
     is empty or holds a byte outside printable ASCII or a backtick) and each `crash` or
     `timeout` run's op, status, exit, signal and time; for a regression, the blob, URL, op and
-    both statuses; for a fuzz finding, the target, the seconds per target and either the
-    artifact's path under `DIR` (also left in `fuzz/artifacts/<target>/`) and
-    `cargo +nightly-2026-11-20 fuzz run --debug-assertions <target>
-    fuzz/artifacts/<target>/<artifact> -- -rss_limit_mb=2048 -timeout=10` (the pass's own
-    command and per-input limits, `fuzz::fuzz_repro_args`, with no time budget: libFuzzer runs
-    the one file and exits), or the counts of artifacts copied and not named and `cargo xtask
-    fuzz --target <target> --seconds <S>`; either fuzz detail also says that a CI run uploads
-    only the JSON reports (`nightly/*.json`), so there the input is lost with the runner and the
-    crash must be found again (#639; keeping it would take a change to the protected
-    `ci.yml`); for the bench, its file count, exit, signal and time and `cargo xtask nightly
-    --fuzz-seconds 0` with the night's `--bench-minutes` (default 20), which stages the same
-    sample and runs the bench under the memory wrapper and that limit, as `cargo xtask bench`
-    alone does not.
+    both statuses; for a fuzz finding, the target, the seconds per target and either the artifact's
+    path under `DIR` (also left in `fuzz/artifacts/<target>/`) and `cargo +nightly-2026-11-20 fuzz
+    run --debug-assertions <target> fuzz/artifacts/<target>/<artifact> -- -rss_limit_mb=2048
+    -timeout=10` (the pass's own command and per-input limits, `fuzz::fuzz_repro_args`, with no time
+    budget: libFuzzer runs the one file and exits; the finding can't tell a pass artifact from one
+    the replay saved, and an input only the replay failed, with no sanitizer and under the memory
+    limit, can run clean with it, so the line says so and points to item 13's replay command), or
+    the counts of artifacts copied and not named and `cargo xtask fuzz --target <target> --seconds
+    <S>`; either fuzz detail also says that a CI run uploads only the JSON reports
+    (`nightly/*.json`), so there the input is lost with the runner and the crash must be found again
+    (#639; keeping it would take a change to the protected `ci.yml`); for the bench, its file count,
+    exit, signal and time and `cargo xtask nightly --fuzz-seconds 0` with the night's
+    `--bench-minutes` (default 20), which, after the limits cases and the regress runs (up to
+    `--max-minutes`), stages the same sample and runs the bench under that limit and, where the
+    memory limit applies (Linux, item 6), the memory wrapper, as `cargo xtask bench` alone does not.
     No artifact bytes, fuzz log or tool error text goes into an issue either. **No `jpdf-cli` output (stderr) and no corpus bytes go into an issue**
     (CONSTITUTION 1, 13): to see the message, run the file again. The CI run id comes from
     `GITHUB_RUN_ID` when it is 1 to 20 digits, else it is left out. `gh` runs with

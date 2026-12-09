@@ -214,7 +214,9 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
                     "- Fuzz target `{}`, {seconds} s (specs/tooling/nightly.md item 13): \
                      artifact `{prefix}{n}` in the nightly's output directory, also left \
                      in `fuzz/artifacts/{}/` on the machine that ran it; {NOT_KEPT}\n\
-                     - Reproduce: `cargo {}`\n",
+                     - Reproduce: `cargo {}` (the pass's command; an input only the replay \
+                     failed, with no sanitizer and under the memory limit, can run clean here \
+                     and needs the replay's command, specs/tooling/nightly.md item 13)\n",
                     t.name,
                     t.name,
                     crate::fuzz::fuzz_repro_args(
@@ -253,9 +255,11 @@ pub fn extra_findings(bench: Option<&BenchResult>, fuzz: Option<&FuzzResult>) ->
                 "- Bench on {} regress files (specs/tooling/nightly.md item 12): `timeout` at \
                  the `--bench-minutes` limit, exit {}, signal {}, {} ms\n\
                  - Reproduce: `cargo xtask nightly --fuzz-seconds 0` with the night's \
-                 `--bench-minutes` (default {}): it stages the same sample in \
-                 `DIR/bench-corpus/` and runs the bench under the memory wrapper and that \
-                 limit, which `cargo xtask bench` alone does not\n",
+                 `--bench-minutes` (default {}): after the limits cases and the regress \
+                 runs (up to `--max-minutes`) it stages the same sample in \
+                 `DIR/bench-corpus/` and runs the bench under that limit and, where the \
+                 memory limit applies (Linux), the memory wrapper, which `cargo xtask bench` \
+                 alone does not\n",
                 b.files,
                 num(b.exit),
                 num(b.signal),
