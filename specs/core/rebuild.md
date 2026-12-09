@@ -50,7 +50,7 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    cross-reference stream's dictionary there (the file header, then an object: the usual case),
    and none new when the token past the white space and comments at offset 0 (charged, one skip)
    starts a section this chain already read (a file whose only table follows its header; compared
-   by where each section's `xref` token starts, not by the offset that reached it, so a
+   by where each section's first token starts (its `xref` keyword, or a stream section's object number), not by the offset that reached it, so a
    `startxref` or `/Prev` at the white space before it counts, R2.1 of PR #1219): that
    section is the one with this `/Prev 0` or a newer one. What the look-ahead's lexer noted (a
    name escape, a repeated `/Type`) is taken back,

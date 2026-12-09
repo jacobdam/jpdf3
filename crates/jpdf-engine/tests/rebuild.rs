@@ -1380,8 +1380,9 @@ fn prev_zero_at_a_section_is_followed() {
 /// header starts that table, read already, so `/Prev 0` ends the chain (`PrevZero`), and the
 /// offset before the token is `OffsetBeforeToken`. On 2026-12-09 (`JPDF_REBUILD_DUMP`): qpdf
 /// 12.4.2 reads both as 2 pages, warning only "extraneous whitespace seen before xref" (and the
-/// pages' missing `/Resources`); mutool 1.28.6 reads 2 pages after "invalid offset for previous
-/// xref section" and a repair; pdfinfo 26.11.0 reads 2 pages with no message.
+/// warnings it prints for the intact file, the pages' missing `/MediaBox` and `/Resources`);
+/// mutool 1.28.6 reads 2 pages after "invalid offset for previous xref section" and a repair;
+/// pdfinfo 26.11.0 reads 2 pages with no message.
 #[test]
 fn prev_zero_back_to_a_table_reached_before_its_token() {
     let head = "xref\n0 5\n";
