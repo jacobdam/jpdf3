@@ -37,6 +37,9 @@ loop in `check_text_rules`. By ADR 0041 clause:
    `inert_view`, removed outright (a new `placeholder` argument, `"''"` by default, so
    `inert_view` is unchanged), and only when the result with `''` placeholders is exactly
    `inert_view`'s text and is one plain gh post (`_SINGLE_GH_POST`). Nothing is collapsed.
+   With more than `PUSH_MAX_TEXTS` (4) titles and bodies nothing is removed and the view is the
+   whole command (each removal is a pass over the command; a post has at most a title and a
+   body), which only over-reads.
    `check_push` removes each backslash-newline, then every character but ASCII letters, digits,
    ASCII whitespace, `.` and `-`, lowercases the rest, and fires when it holds `push`,
    `send-pack`, `mirror` or `remote.` (`PUSH_TRIGGERS`).
@@ -53,7 +56,8 @@ loop in `check_text_rules`. By ADR 0041 clause:
 4. **Over-read only, bounded, fail-closed.** Every separator, quote and escape is outside the
    plain set, and clause 1's removal only joins text, so a blocked command stays blocked with
    text before or after it, a word requoted or a character escaped (ADR 0038 clause 1). The rule
-   is a fixed number of passes over the text, each linear, with no file-system call. A command
+   is a bounded number of passes over the text (at most two per removed text, and at most four
+   texts), each linear, with no file-system call. A command
    it fires on whose view is longer than `PUSH_CAP` (4096 characters) blocks: the pushes sessions
    run are under 100, and a gh post's title and body don't count. `check_bash` turns any
    exception inside the rule into a block (the rest of the guard still fails open, as today).
@@ -63,14 +67,15 @@ which the old rule had to read through) was allowed and is now blocked, by claus
 longer reads quotes. Every other existing case keeps its expectation.
 
 ## Self-test cases (ADR 0041 Enforcement 2)
-`push_cases()` adds 182 cases to `--selftest`, 165 blocked and 17 allowed, and the self-test
-adds 12 checks of the view, the cap, the timing and the exception path: 312 + 194 = 506.
+`push_cases()` adds 186 cases to `--selftest`, 168 blocked and 18 allowed, and the self-test
+adds 15 checks of the view, the cap, the timing and the exception path: 312 + 201 = 513.
 
 - **Each closed list, one case per entry:** a trigger case per entry, each the command's only
   trigger (`git send-pack origin :t/12-x`, `git clone --mirror u d`,
   `git config remote.origin.url 'u'`); a long option per entry, plus the prefixes `--dele`,
   `--f`, `--pru`, `--mirr`, a `=value` and `--FORCE`; `-d`, `-f`, `-ud`, `-uf`, `-uF`, `-D`;
-  `+t/12-x`, `:t/12-x`, a bare `:`, `=git`; `alias.`; 40 and 64 zeros before `:t/12-x`;
+  `+t/12-x`, `:t/12-x`, a bare `:`, `=git`; `alias.` at the start of a word and inside one
+  (`--config-env=alias.p=E`); 40 and 64 zeros before `:t/12-x`, and 40 inside a word;
   `.push` and `.mirror` after `remote.`, also as `remote.origin.pushurl` and through
   `GIT_CONFIG_KEY_0`.
 - **Each character outside the plain set:** the 24 printable ones (one space-split string), the
@@ -78,7 +83,8 @@ adds 12 checks of the view, the cap, the timing and the exception path: 312 + 19
   U+2028), each in `git push -u origin t/12<char>x`.
 - **Clause 1's cleaning and both lowercasings:** `git pu''sh origin :t/12-x`, `git pu` +
   backslash-newline + `sh origin :t/12-x`, `GIT PUSH origin :t/12-x` (none holds a trigger
-  entry literally), `git -c REMOTE.origin.MIRROR=true push origin`.
+  entry literally), `git -c REMOTE.origin.MIRROR=true push origin`; and a plain push with a
+  backslash-newline before its branch, which clause 1 removes but clause 2 still reads.
 - **No anchor:** `../g push origin :t/12-x`, `git --attr-source x push origin :t/12-x`.
 - **PR #1020's measurement and every finding of its ledger** (R1.1 to R5.3), each as the round
   reproduced it: all 59 are blocked, so none goes on the residual list. So are three of PR
@@ -94,13 +100,17 @@ adds 12 checks of the view, the cap, the timing and the exception path: 312 + 19
   plain tagged posts whose title or body names a forced push, a `remote.<name>.push` key or a
   quoted title, one with `--head t/12-push-x` (the removed text is removed, not left as `''`,
   which clause 2 would block); and three commands with no trigger entry
-  (`git fetch --prune origin 'x'`, `git branch -D t/12-x`, `ls ops/proposals/guard-pu*`).
+  (`git fetch --prune origin 'x'`, `git branch -D t/12-x`, `ls ops/proposals/guard-pu*`), and
+  `echo` with a word of `PUSH_CAP` characters (the cap covers only commands the rule fires on).
 - **Checks:** `push_view` removes a single post's body, keeps the whole command when a newline
-  and `ls` follow, and keeps it when it holds a NUL; a plain push of exactly `PUSH_CAP`
+  and `ls` follow, keeps it when it holds a NUL, and keeps it when the post has five texts; a
+  plain push of exactly `PUSH_CAP`
   characters passes and one character more blocks; a 300 kB command with `push` at its end
   blocks; four timing units under 2 s each (a plain command at the cap, the same failing
   clause 2 at its last character, `push ` repeated to the cap, and 400 kB of
-  `p`-backslash-newline-`u` ending in `sh`); `check_bash` blocks when `push_word` raises.
+  `p`-backslash-newline-`u` ending in `sh`); `check_bash` blocks a gh post with 48 000 bodies
+  and a push after it, within 2 s (PR #1225 R1.2's input); `check_bash` blocks when `push_word`
+  raises.
 
 ADR 0038 task 1's variant generator is not on main (PR #1187 is a draft), so the requoted and
 wrapped forms are pinned only by the cases above.
@@ -109,15 +119,17 @@ wrapped forms are pinned only by the cases above.
 `diff_run.py` builds random commands of 1 to 9 words joined by spaces or separators (`;`,
 `&&`, `|`, `&`, a newline, a backslash-newline, a tab), from 52 words both rules read: `git` in
 six spellings and `push` in five, `git push` as one word in three forms and with `--force`, every
-old flag, `+x`, `:x`, quotes, brackets, `$(x)`, backticks, braces, `-C d`; one in ten is wrapped as the body
-of a single tagged gh post. On four seeds of 200 000 commands each, it found no command that only
+old flag, `+x`, `:x`, quotes, brackets, `$(x)`, backticks, braces, `-C d`; one in ten is wrapped
+as the body of a single tagged gh post. On four seeds of 200 000 commands each (rerun on seed 1
+after round 1's fixes, the same counts), it found no command that only
 the old check blocks except that post body (2139, 2172, 2182 and 2163), which ADR 0041
 Verification expects: the old check read the whole command, and the new rule doesn't read a
 single post's body (clause 1). About 19 800 per seed both block, and about 91 500 only the new
 rule.
 
 ## Hand mutants (ADR 0041 Verification)
-`mutants.py` writes 97 mutants of the patched guard and runs the self-test on each; 96 fail it.
+`mutants.py` writes 102 mutants of the patched guard and runs the self-test on each; 101 fail
+it.
 They are: each of the 60 characters above admitted to the plain set; each trigger entry
 dropped (4); each long-option entry dropped (6); whitespace collapsed before clause 2; the trigger
 tested on the raw text; backslash-newlines kept; the trigger or the words not lowercased (2);
@@ -126,7 +138,9 @@ options; the `+`, `:` or `=` start test dropped (3); `d` or `f` dropped from the
 test (2); exact long names instead of prefixes; `alias.` dropped; the zeros dropped, or 41 of
 them; `.push` or `.mirror` dropped (2); the cap off by one either way, or dropped (3); no post
 removal; the `''` placeholder left in the view; the post removed when only one of its two
-conditions holds; the exception path failing open; `check_push` not called. The survivor drops
+conditions holds; the exception path failing open; `check_push` not called; no bound on the
+number of removed texts; clause 2 run over the text with backslash-newlines removed; `alias.` or
+the zeros tested only at a word's start (2); the cap tested before the trigger. The survivor drops
 `force` from `PUSH_LONG` and is equivalent: every prefix of `force` is a prefix of
 `force-with-lease`, so no input tells them apart. The entry stays, as ADR 0041 lists it.
 
@@ -137,8 +151,12 @@ The guard is a first layer; CONSTITUTION and ops/TICK.md forbid all of these.
    a variable (`x=pu; git ${x}sh origin :t/a`), two substitutions
    (`git $(echo pu)$(echo sh) origin :t/a`), an escape sequence in ANSI-C quoting (an escaped
    `p` in hex, then `ush`), a range that adds letters (`git pu{s..s}h origin :t/a`), a glob
-   (`git-pu?h origin :t/a`). The cleaned text holds no entry, so the rule never fires; each of
-   these passes the patched copy.
+   (`git-pu?h origin :t/a`), a git alias whose value comes from a variable set in an earlier
+   call (`--config-env=alias.p=E` with no trigger entry in the command), and git's own command
+   autocorrection, which builds `push` from a misspelled subcommand
+   (`git -c help.autocorrect=immediate psuh origin` with a delete option, reproduced by PR #1225
+   R1.1; also through `help.autocorrect` in a config file). The cleaned text holds no entry, so the
+   rule never fires; each of these passes the patched copy.
 2. **A shell alias or function**, or **a git alias in a config file** (one set in the command,
    `alias.`, is blocked).
 3. **A script or an interpreter's code run from a file** (`sh target/scratch/p.sh`,
@@ -201,7 +219,7 @@ are not protected.
 The owner's signed commit applies `guard-push-delete/guard.diff` to `.claude/hooks/guard.py`
 and the two texts above, then:
 
-1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 506/506 passed` on main
+1. `python3 -I .claude/hooks/guard.py --selftest` prints `guard selftest: 513/513 passed` on main
    0022839 (312 before).
 2. `cargo xtask protected-tests` passes; its `guard-reactions` entry runs the self-test, and
    `rust-lexer-strip-guard` tests the guard's Rust lexer, which the change doesn't touch.
@@ -209,12 +227,13 @@ and the two texts above, then:
    delete and mirror pushes are not allowed" before git runs, and
    `git push origin t/none-x 2>&1` with "may hold only plain words".
 4. Optional, from the proposal's directory set up as `mutants.py` says: `python3 -I mutants.py`
-   reports 96 of 97 killed, and `python3 -I diff_run.py 1 200000` reports 0 "only old otherwise".
+   reports 101 of 102 killed, and `python3 -I diff_run.py 1 200000` reports 0 "only old
+   otherwise".
 
 How it was checked before proposing: a copy of main's guard with the diff applied (written with
 Python, as the session guard blocks `git apply`, `patch` and `cp` of it), in a `git init` tree
 under `target/scratch/` with `ops/judge/protected.txt` committed; main's unpatched copy in a
-second tree gives 312/312. The patched copy gives 506/506 under `/usr/bin/python3` (3.9.6) and
+second tree gives 312/312. The patched copy gives 513/513 under `/usr/bin/python3` (3.9.6) and
 python3.14. `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the patched copy>`
 passes all 17 entries. The guard diff is `diff -u` of main's file and the patched copy.
 
@@ -223,9 +242,10 @@ passes all 17 entries. The guard diff is `diff -u` of main's file and the patche
   rejects an untagged post, and the push rule removes only a tagged single post's title and
   body, the texts `inert_view` already removes.
 - **Protected paths (CONSTITUTION 12):** unchanged; this PR edits only `ops/proposals/`.
-- **Crash or hang:** the rule is a constant number of linear passes (`str.replace`, a
-  generator over the characters, `in` over four entries, `str.split`, and per word `str.find`
-  and `startswith`); above the cap it stops after the trigger pass. An exception blocks.
+- **Crash or hang:** the rule is a bounded number of linear passes (the post removal for at
+  most four texts, `str.replace`, a generator over the characters, `in` over four entries,
+  `str.split`, and per word `str.find` and `startswith`); above the cap it stops after the
+  trigger pass. An exception blocks.
 - **What broken guard still passes the self-test:** one that misses a spelling no case names
   (the equivalent `force` entry above), one that misses everything on the residual list, and a
   plain-set character the shell expands in a way no case shows (ADR 0041, What still passes).

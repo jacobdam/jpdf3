@@ -23,7 +23,7 @@
              raise Block("pushing to main is not allowed; open a PR")
      if re.search(r"\bgh\s+pr\s+merge\b[^;&|]*--admin", c):
          raise Block("admin merges are not allowed")
-@@ -669,8 +667,70 @@
+@@ -669,8 +667,72 @@
                  raise Block("write issues/PRs/comments with `gh issue|pr ... --body \"%s ...\"`, not gh api" % TAG)
      if re.search(r"\bcargo\s+vet\s+(certify|trust|add-exemption|regenerate|prune|import|record-violation)", c):
          raise Block("agents never record cargo vet audits, trust or exemptions (CONSTITUTION 9)")
@@ -37,13 +37,15 @@
 +PUSH_LONG = ("delete", "force", "force-with-lease", "force-if-includes", "mirror", "prune")  # clause 3
 +PUSH_ZEROS = "0" * 40  # the all-zero object id, an empty source (clause 3)
 +PUSH_CAP = 4096  # clause 4: characters of the text clause 2 reads, on a command the rule fires on
-+
-+
++PUSH_MAX_TEXTS = 4  # clause 4: each text costs a pass over the command, so more are not removed
+ 
+ 
 +def push_view(cmd, texts):
 +    """Clause 1's text: the raw command with only the title and body of a single plain tagged gh
-+    post removed (the occurrences strip_inert_text replaces for inert_view), nothing collapsed."""
-+    if "\x00" in cmd:
-+        return cmd  # the marker below would be ambiguous; clause 2 blocks a NUL anyway
++    post removed (the occurrences strip_inert_text replaces for inert_view), nothing collapsed.
++    With more than PUSH_MAX_TEXTS texts nothing is removed, so the time stays linear."""
++    if "\x00" in cmd or len(texts) > PUSH_MAX_TEXTS:
++        return cmd  # a NUL would make the marker ambiguous; clause 2 blocks it anyway
 +    marked = strip_inert_text(cmd, texts, "\x00")
 +    if marked.replace("\x00", "''") == strip_inert_text(cmd, texts) and _SINGLE_GH_POST.fullmatch(
 +            marked.replace("\x00", "''")):
@@ -70,7 +72,7 @@
 +        return "a remote's push refspec or mirror key"
 +    return None
 +
- 
++
 +def check_push(view):
 +    joined = view.replace("\\\n", "")
 +    clean = "".join(ch for ch in joined if ch in PUSH_KEEP).lower()
@@ -89,12 +91,12 @@
 +        if why:
 +            raise Block("force, delete and mirror pushes are not allowed (ADR 0041): %s in a command "
 +                        "naming a push" % why)
- 
++
 +
  def check_bash(cmd, cwd):
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
-@@ -680,6 +740,12 @@
+@@ -680,6 +742,12 @@
      for view in (c, flat_view(cmd)):
          check_text_rules(view, cmd)
      post_text = check_gh_posts(cmd)
@@ -107,7 +109,7 @@
      inert_c = inert_view(cmd, post_text)
      # The cmux socket has no password (owner's choice; risk accepted in #130). This block is a
      # plain text match, not a barrier: quoting tricks (c''mux, c\mux) dodge it. Sessions are kept
-@@ -812,10 +878,10 @@
+@@ -812,10 +880,10 @@
      return texts
  
  
@@ -120,7 +122,7 @@
      for t in texts:
          if not t:
              continue
-@@ -824,7 +890,7 @@
+@@ -824,7 +892,7 @@
              forms.append('"%s"' % t)
          for q in forms:
              if q in cmd:
@@ -129,7 +131,7 @@
                  break
      return cmd
  
-@@ -915,6 +981,95 @@
+@@ -915,6 +983,101 @@
  
  
  # ---------------------------------------------------------------- self-test
@@ -166,6 +168,10 @@
 +        # clause 1's cleaning and both lowercasings (no trigger entry literally in the first three)
 +        "git pu''sh origin :t/12-x", "git pu\\\nsh origin :t/12-x", "GIT PUSH origin :t/12-x",
 +        "git -c REMOTE.origin.MIRROR=true push origin",
++        # a backslash-newline is read by clause 1 only: clause 2 still sees the backslash
++        "git push -u origin \\\nt/12-x",
++        # alias. and the zeros inside a word, not at its start
++        "git --config-env=alias.p=E p origin t/12-push-x", "git push origin t/12-%s:t/12-x" % z40,
 +        # no git anchor and no subcommand position
 +        "../g push origin :t/12-x", "git --attr-source x push origin :t/12-x",
 +        # PR #1020's measurement and the commands its rounds reproduced (R1.1 to R5.3)
@@ -218,6 +224,8 @@
 +        "gh issue create --title 'x' --body=\"%s remote.origin.push\"" % TAG,
 +        # no trigger entry: the rule doesn't fire
 +        "git fetch --prune origin 'x'", "git branch -D t/12-x", "ls ops/proposals/guard-pu*",
++        # the cap covers only commands the rule fires on
++        "echo " + "x" * PUSH_CAP,
 +    ]
 +    return [(c, True) for c in blocked] + [(c, False) for c in allowed]
 +
@@ -225,7 +233,7 @@
  def selftest():
      root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
      R = lambda p: os.path.join(root, p)  # noqa: E731
-@@ -1141,7 +1296,7 @@
+@@ -1141,7 +1304,7 @@
          ("Bash", {"command": "curl https://api.github\\.com/x"}, True),
          ("Bash", {"command": "echo a'gh repo delete x'"}, True),  # the raw view still runs
          ("Bash", {"command": "\"gh\" pr list --repo jacobdam/jpdf3"}, False),
@@ -234,7 +242,7 @@
          ("Bash", {"command": "gh issue comment 5 --body '%s \"gh\" is quoted'" % TAG}, False),
          # #182: Grep and Glob get the credential check, and Grep the sealed-corpus one.
          ("Grep", {"pattern": "x", "path": os.path.join(HOME, ".ssh")}, True),
-@@ -1191,6 +1346,7 @@
+@@ -1191,6 +1354,7 @@
          ("Grep", {"pattern": "x", "path": ["a"]}, False),
          ("Glob", {"pattern": ["*"]}, False),
      ]
@@ -242,7 +250,7 @@
      failures = 0
      for tool, ti, should in cases:
          try:
-@@ -1273,6 +1429,33 @@
+@@ -1273,6 +1437,39 @@
          if got != want:
              failures += 1
              print("FAIL: inert_view(%r) -> %r, expected %r" % (cmd, got, want))
@@ -254,6 +262,7 @@
 +        (push_view(post, [TAG + " git push -f"]), "gh pr comment 5 --body "),
 +        (push_view(post + "\nls", [TAG + " git push -f"]), post + "\nls"),
 +        (push_view("\x00" + post, [TAG + " git push -f"]), "\x00" + post),
++        (push_view(post, ["a"] * PUSH_MAX_TEXTS + [TAG + " git push -f"]), post),
 +        (len(at_cap), PUSH_CAP),
 +    ]
 +    for cmd, should in ((at_cap, False), (at_cap + "x", True), ("ls " + "x" * 300000 + " push", True)):
@@ -262,6 +271,11 @@
 +        t0 = time.monotonic()
 +        blocks(check_push, cmd)
 +        push_checks.append((time.monotonic() - t0 < 2.0, True))
++    # many gh texts (PR #1225 R1.2): the removal stays linear and the push after them blocks
++    many = "gh pr comment 5" + "".join(" -b '%s %d'" % (TAG, i) for i in range(48000)) + "; git push origin :t/a"
++    t0 = time.monotonic()
++    push_checks.append((blocks(check_bash, many, root), True))
++    push_checks.append((time.monotonic() - t0 < 2.0, True))
 +    saved_word = push_word
 +    try:
 +        globals()["push_word"] = lambda w: 1 // 0

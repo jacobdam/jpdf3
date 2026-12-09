@@ -51,13 +51,20 @@ M += [
     ("cap >=", 'if len(view) > PUSH_CAP:', 'if len(view) >= PUSH_CAP:'),
     ("cap +1", 'if len(view) > PUSH_CAP:', 'if len(view) > PUSH_CAP + 1:'),
     ("no cap", 'if len(view) > PUSH_CAP:', 'if False:'),
-    ("no post removal", '    if "\\x00" in cmd:\n        return cmd', '    if True:\n        return cmd'),
+    ("no post removal", '    if "\\x00" in cmd or len(texts) > PUSH_MAX_TEXTS:', '    if True:'),
     ("placeholder kept", 'return marked.replace("\\x00", "")', 'return marked.replace("\\x00", "\'\'")'),
     ("post removal not single", 'if marked.replace("\\x00", "\'\'") == strip_inert_text(cmd, texts) and',
      'if marked.replace("\\x00", "\'\'") == strip_inert_text(cmd, texts) or'),
     ("fail open", '    except Exception:  # ADR 0041 clause 4: the push rule fails closed\n        raise Block',
      '    except Exception:  # ADR 0041 clause 4: the push rule fails closed\n        return\n        raise Block'),
     ("no check_push call", '        check_push(push_view(cmd, post_text))', '        pass'),
+    # PR #1225 round 1 (R1.2 to R1.5)
+    ("no text bound", ' or len(texts) > PUSH_MAX_TEXTS:', ':'),
+    ("clause 2 over joined", '    for ch in view:', '    for ch in joined:'),
+    ("alias at start only", 'if "alias." in w:', 'if w.startswith("alias."):'),
+    ("zeros at start only", 'if PUSH_ZEROS in w:', 'if w.startswith(PUSH_ZEROS):'),
+    ("cap before trigger", '    if not any(t in clean for t in PUSH_TRIGGERS):\n        return\n    if len(view) > PUSH_CAP:',
+     '    if len(view) > PUSH_CAP:\n        raise Block("cap")\n    if not any(t in clean for t in PUSH_TRIGGERS):\n        return\n    if len(view) > PUSH_CAP:'),
 ]
 
 survived = []
