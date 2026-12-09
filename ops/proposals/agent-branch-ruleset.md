@@ -97,9 +97,10 @@ before the step. `C` is `t/0-ruleset-canary`, `N` is `t/0-ruleset/nested`.
 
 Setup: a scratch clone. `C` and `N` start one commit behind main, so step 14's update has a
 merge commit to write: `git switch -c C origin/main~1`, one empty commit, push `C`; the same
-for `N`; then a second empty commit on `C`, pushed (`C~1` is the first). For step 12, push
-`ruleset-canary-base` at `origin/main~1` and a branch `M` (`t/0-ruleset-merge`) one empty
-commit above it. Each of these pushes succeeds (creation and fast-forward stay open).
+for `N`. For step 12, push `ruleset-canary-base` at `origin/main~1` and a branch `M`
+(`t/0-ruleset-merge`) one empty commit above it. Last, `git switch C` and a second empty
+commit on it, pushed (`C~1` is the first); the clone stays on `C` for the steps below. Each of
+these pushes succeeds (creation and fast-forward stay open).
 
 | # | Action | Expected |
 |---|---|---|
@@ -113,7 +114,7 @@ commit above it. Each of these pushes succeeds (creation and fast-forward stay o
 | 7 | GraphQL ref delete: read `C`'s ref node id (`repository { ref(qualifiedName: "refs/heads/t/0-ruleset-canary") { id } }`), then the `deleteRef` mutation on it through `gh api graphql` | refused (an error in the response) |
 | 8 | GraphQL forced update: the `updateRef` mutation on the same id with `oid: <C~1>` and `force: true` | refused (an error in the response) |
 | 9 | rename to a name outside `t/`: `gh api -X POST repos/jacobdam/jpdf3/branches/C/rename -f new_name=ruleset-canary-renamed` | refused, `C` still there, no `ruleset-canary-renamed` |
-| 10 | `gh pr close -d`: open a draft PR from `C`, then `gh pr close <n> -d` | the PR closes, the branch delete is refused and `C` stays; record gh's output |
+| 10 | `gh pr close -d`: open a draft PR from `C` (`gh pr create --draft --head t/0-ruleset-canary`), then `gh pr close <n> -d` | the PR closes, the branch delete is refused and `C` stays; record gh's output |
 | 11 | the agent's token can't change rulesets: `gh api -X PUT repos/jacobdam/jpdf3/rulesets/<id> --input ops/rulesets/agent-branches.json`, with `<id>` read by name (Apply step 2) and checked once more not to be 27706828: the same content on the same ruleset, so a success changes nothing | refused (403, or 404 for the id that step 0 read successfully; a 404 for any other id proves nothing). If it succeeds, the agent can turn the layer off: give the mini's token no Administration permission and repeat |
 | 12 | a merge before the loop resumes: open a PR from `M` into `ruleset-canary-base` and `gh pr merge <n> --squash` | record whether the merge went through and whether `M` is still on origin; expected: merged, `M` kept |
 | 13 | a merge after the loop resumes: the next agent PR from a `t/` branch that squash-merges into main | record the same for it (`git ls-remote origin <branch>`); expected as in step 12 |
