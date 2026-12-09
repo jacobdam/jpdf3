@@ -38,6 +38,7 @@ fn lexer_skips_comments_strings_and_literals() {
         "const C: char = '{'; const D: char = '\\''; const E: char = '\\u{7b}';",
         "const B: u8 = b'{'; fn f<'a>(x: &'a u8) -> &'a u8 { x }",
         "fn r#match() { let r#match = 1; }",
+        r#"const S: &str = r"\"; const T: &str = "match r { Err(_) => 0 }";"#,
     ];
     for src in quiet {
         let got = lint_file(SYNTAX, src, true).unwrap_or_else(|e| panic!("{e}: {src}"));
@@ -159,6 +160,8 @@ fn catch_all_err_arms() {
         "Err(e) if c => Err(e)",
         "Err(SyntaxError::Malformed { .. }) => 0",
         "Err(MEMORY) => 0",
+        "Err(true) => 0",
+        "Err(self) => 0",
         "Err(Kind::A) => 0",
         "Ok(_) => 0",
     ];
@@ -260,6 +263,7 @@ fn unreadable_matches() {
     let bad = [
         "fn f() { match if c { a } else { b } { _ => 1 } }",
         "fn f() { match 'a: { 1 } { _ => 1 } }",
+        "fn f() { match 'a: { Some(v) => v } { _ => 1 } }",
         "fn f() { match { x } { _ => 1 } }",
         "fn f() { match loop { break 1 } { _ => 1 } }",
         "fn f() { match async { 1 } { _ => 1 } }",
@@ -453,7 +457,12 @@ fn module_walk_errors() {
         ),
         (
             "in a block",
-            &[("k/src/lib.rs", "mod m { mod a; }"), ("k/src/m/a.rs", "")],
+            // `k/src/a.rs` too, so only the block makes it an error.
+            &[
+                ("k/src/lib.rs", "mod m { mod a; }"),
+                ("k/src/m/a.rs", ""),
+                ("k/src/a.rs", ""),
+            ],
         ),
         (
             "parent path",

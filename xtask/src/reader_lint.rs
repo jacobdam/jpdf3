@@ -1,9 +1,9 @@
-//! `cargo xtask reader-lint` (specs/tooling/reader-lint.md; ADR 0045 Enforcement 2, docs/PRINCIPLES.md
-//! P30), also a step of `cargo xtask ci linux`: in the non-test code of `jpdf-syntax`,
-//! `jpdf-cos` and `jpdf-engine`, an arm that names `NeedData` and does anything but return it
-//! unchanged, a catch-all error arm with no earlier arm that returns `NeedData` unchanged, and
-//! (in `jpdf-syntax` and `jpdf-cos`) a `Cell` or `RefCell` outside `DocState`'s and
-//! `FileBytes`'s modules. Read-only.
+//! `cargo xtask reader-lint` (specs/tooling/reader-lint.md; ADR 0045 Enforcement 2,
+//! docs/PRINCIPLES.md P30), also a step of `cargo xtask ci linux`: in the non-test code of
+//! `jpdf-syntax`, `jpdf-cos` and `jpdf-engine`, an arm that names `NeedData` and does anything
+//! but return it unchanged, a catch-all error arm with no earlier arm that returns `NeedData`
+//! unchanged, and (in `jpdf-syntax` and `jpdf-cos`) a `Cell` or `RefCell` outside `DocState`'s
+//! and `FileBytes`'s modules. Read-only.
 
 mod lex;
 #[cfg(test)]
@@ -14,38 +14,36 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lex::{Kind, Tok, closes, lex, opens, pairs};
+use lex::{Kind, Tok, Toks, lex};
 
-/// The crates the lint reads, and whether the `Cell` rule applies to each (spec item 2).
+/// The crates the lint reads, and whether the `cell` rule applies (spec items 1 and 5).
 pub const SCOPE: [(&str, bool); 3] = [
     ("crates/jpdf-syntax", true),
     ("crates/jpdf-cos", true),
     ("crates/jpdf-engine", false),
 ];
 
-/// The modules that may hold a `Cell` or `RefCell`: `DocState`'s, and `FileBytes`'s pins and
-/// recency (ADR 0045 point 8, Enforcement 2). ADR 0046 task 2 adds the value cache's module.
+/// The modules that may hold a `Cell` or `RefCell` (spec item 5).
 pub const CELL_MODULES: [&str; 2] = [
     "crates/jpdf-syntax/src/doc_state.rs",
     "crates/jpdf-syntax/src/file_bytes.rs",
 ];
 
-/// Source files larger than this are an error (the largest on main is under 200 KiB).
+/// Larger source files are an error (the largest on main is under 200 KiB).
 const MAX_FILE: u64 = 4 << 20;
-/// Files read per crate, at most: a module tree that names more is an error.
+/// Files read per crate, at most.
 const MAX_FILES: usize = 512;
 
 /// What a site breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// An arm (of a `match`, `if let` or `while let`) that names `NeedData` and does anything
-    /// but return it unchanged.
+    /// Spec item 2.
     NeedDataArm,
-    /// A catch-all error arm in a `match` with no earlier arm that returns `NeedData` unchanged.
+    /// Spec item 4.
     CatchAll,
-    /// A `Cell` or `RefCell` outside [`CELL_MODULES`].
+    /// Spec item 5.
     Cell,
-    /// Code the lint can't read the way it reads arms; never allowed.
+    /// Code the lint can't read as it reads arms (spec, Errors); never allowed.
     Unreadable,
 }
 
@@ -75,11 +73,11 @@ pub struct Site {
 pub enum Why {
     /// Allowed, for this reason (spec item 6).
     Reason(&'static str),
-    /// A known finding the open issue `#N` removes; printed on every run (spec item 7).
+    /// A known finding the open issue `#N` removes, printed on every run (spec item 7).
     Open(u32),
 }
 
-/// An allow-list entry: exactly `count` sites of `rule` in `function` of `file`.
+/// An entry: exactly `count` sites of `rule` in `function` of `file`.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub file: &'static str,
@@ -89,80 +87,61 @@ pub struct Entry {
     pub why: Why,
 }
 
+const fn entry(file: &'static str, function: &'static str, rule: Rule, why: Why) -> Entry {
+    Entry {
+        file,
+        function,
+        rule,
+        count: 1,
+        why,
+    }
+}
+
+const XREF: &str = "crates/jpdf-syntax/src/xref.rs";
+const TRY_FROM: Why = Why::Reason("a `try_from`, whose error is `TryFromIntError`");
+
 /// The allow list and the known findings (spec items 6 and 7).
 pub const ENTRIES: [Entry; 8] = [
-    Entry {
-        file: "crates/jpdf-syntax/src/xref.rs",
-        function: "compressed",
-        rule: Rule::CatchAll,
-        count: 1,
-        why: Why::Reason("`u16::try_from`: its error is `TryFromIntError`, not a `SyntaxError`"),
-    },
-    Entry {
-        file: "crates/jpdf-syntax/src/xref.rs",
-        function: "read_chain",
-        rule: Rule::CatchAll,
-        count: 1,
-        why: Why::Reason("`usize::try_from` of `/XRefStm`: its error is `TryFromIntError`"),
-    },
-    Entry {
-        file: "crates/jpdf-syntax/src/xref.rs",
-        function: "parse_section",
-        rule: Rule::CatchAll,
-        count: 1,
-        why: Why::Reason("`u32::try_from` of an entry's offset: its error is `TryFromIntError`"),
-    },
-    Entry {
-        file: "crates/jpdf-syntax/src/lexer.rs",
-        function: "reference_tail",
-        rule: Rule::CatchAll,
-        count: 1,
-        why: Why::Reason(
-            "`classify_regular` reads a word already lexed, from memory: it reads no byte of the \
-             file, so it can't return `NeedData`",
-        ),
-    },
-    Entry {
-        file: "crates/jpdf-engine/src/lib.rs",
-        function: "open_bytes",
-        rule: Rule::CatchAll,
-        count: 1,
-        why: Why::Reason(
-            "`walk => (first, walk)` keeps the walk's `Result` whole; the `walk?` after the \
-             `match` returns its error unchanged",
-        ),
-    },
-    Entry {
-        file: "crates/jpdf-syntax/src/xref.rs",
-        function: "stopped",
-        rule: Rule::NeedDataArm,
-        count: 1,
-        why: Why::Reason(
-            "the restore of ADR 0045 point 4: it puts `DocState` back and returns the `NeedData` \
-             unchanged after the `if let`",
-        ),
-    },
-    Entry {
-        file: "crates/jpdf-syntax/src/error.rs",
-        function: "fmt",
-        rule: Rule::NeedDataArm,
-        count: 1,
-        why: Why::Reason("`Display` of the error itself: it writes the message, handles nothing"),
-    },
-    Entry {
-        file: "crates/jpdf-engine/src/lib.rs",
-        function: "from",
-        rule: Rule::NeedDataArm,
-        count: 1,
-        why: Why::Open(1159),
-    },
+    entry(XREF, "compressed", Rule::CatchAll, TRY_FROM),
+    entry(XREF, "read_chain", Rule::CatchAll, TRY_FROM),
+    entry(XREF, "parse_section", Rule::CatchAll, TRY_FROM),
+    entry(
+        "crates/jpdf-syntax/src/lexer.rs",
+        "reference_tail",
+        Rule::CatchAll,
+        Why::Reason("`classify_regular` reads a lexed word from memory, no byte of the file"),
+    ),
+    entry(
+        "crates/jpdf-engine/src/lib.rs",
+        "open_bytes",
+        Rule::CatchAll,
+        Why::Reason("`walk => (first, walk)` keeps the `Result` whole for the `walk?` after it"),
+    ),
+    entry(
+        XREF,
+        "stopped",
+        Rule::NeedDataArm,
+        Why::Reason("ADR 0045 point 4's restore; it returns the `NeedData` unchanged after it"),
+    ),
+    entry(
+        "crates/jpdf-syntax/src/error.rs",
+        "fmt",
+        Rule::NeedDataArm,
+        Why::Reason("`Display` of the error itself: it writes the message, handles nothing"),
+    ),
+    entry(
+        "crates/jpdf-engine/src/lib.rs",
+        "from",
+        Rule::NeedDataArm,
+        Why::Open(1159),
+    ),
 ];
 
 /// What one run read and found.
 #[derive(Debug, Default)]
 pub struct Report {
     pub files: usize,
-    /// `match` expressions read (arms checked).
+    /// `match` expressions read.
     pub matches: usize,
     pub sites: Vec<Site>,
 }
@@ -174,7 +153,7 @@ pub struct Verdict {
     pub known: Vec<String>,
 }
 
-/// Runs the lint in `repo` and prints its findings; exit 0 or 1.
+/// Runs the lint in `repo` and prints its findings (spec item 8); exit 0 or 1.
 pub fn run(repo: &Path) -> ExitCode {
     let report = match lint(repo, &SCOPE) {
         Ok(r) => r,
@@ -191,10 +170,8 @@ pub fn run(repo: &Path) -> ExitCode {
         eprintln!("reader-lint: {p}");
     }
     if v.problems.is_empty() {
-        eprintln!(
-            "reader-lint: ok ({} files, {} matches)",
-            report.files, report.matches
-        );
+        let (f, m) = (report.files, report.matches);
+        eprintln!("reader-lint: ok ({f} files, {m} matches)");
         ExitCode::SUCCESS
     } else {
         eprintln!("reader-lint: {} problem(s)", v.problems.len());
@@ -202,7 +179,7 @@ pub fn run(repo: &Path) -> ExitCode {
     }
 }
 
-/// Holds each site against `entries` (spec items 5 to 7).
+/// Holds each site against `entries` (spec items 6 and 7).
 pub fn judge(report: &Report, entries: &[Entry]) -> Verdict {
     let mut v = Verdict::default();
     if report.matches == 0 {
@@ -214,46 +191,32 @@ pub fn judge(report: &Report, entries: &[Entry]) -> Verdict {
         let hits: Vec<&Site> = report
             .sites
             .iter()
-            .filter(|s| {
-                s.rule != Rule::Unreadable
-                    && s.rule == e.rule
-                    && s.file == e.file
-                    && s.function == e.function
-            })
+            .filter(|s| s.rule != Rule::Unreadable)
+            .filter(|s| s.rule == e.rule && s.file == e.file && s.function == e.function)
             .collect();
-        let key = format!("{} {} {}", e.file, e.function, e.rule.name());
         if hits.len() != e.count {
+            let (f, n, r) = (e.file, e.function, e.rule.name());
+            let (want, got) = (e.count, hits.len());
             v.problems.push(format!(
-                "entry `{key}` expects {} site(s), found {}",
-                e.count,
-                hits.len()
+                "entry `{f} {n} {r}` expects {want} site(s), found {got}"
             ));
             continue;
         }
         for s in hits {
-            covered.insert(s.clone());
+            covered.insert(s);
             if let Why::Open(n) = e.why {
                 v.known.push(format!("{} (open issue #{n})", show(s)));
             }
         }
     }
-    for s in &report.sites {
-        if !covered.contains(s) {
-            v.problems.push(show(s));
-        }
-    }
+    let open = report.sites.iter().filter(|s| !covered.contains(s));
+    v.problems.extend(open.map(show));
     v
 }
 
 fn show(s: &Site) -> String {
-    format!(
-        "{}:{}: {}: {}: {}",
-        s.file,
-        s.line,
-        s.function,
-        s.rule.name(),
-        s.what
-    )
+    let (f, l, n, r) = (&s.file, s.line, &s.function, s.rule.name());
+    format!("{f}:{l}: {n}: {r}: {}", s.what)
 }
 
 /// Reads each crate of `scope` under `repo` from its `src/lib.rs`, following its non-test
@@ -264,23 +227,20 @@ pub fn lint(repo: &Path, scope: &[(&str, bool)]) -> Result<Report, String> {
         let mut todo = vec![PathBuf::from(format!("{krate}/src/lib.rs"))];
         let mut seen = BTreeSet::new();
         while let Some(rel) = todo.pop() {
+            let name = rel.to_string_lossy().into_owned();
             if !seen.insert(rel.clone()) {
-                return Err(format!(
-                    "{}: named by two `mod` declarations",
-                    rel.display()
-                ));
+                return Err(format!("{name}: named by two `mod` declarations"));
             }
             if seen.len() > MAX_FILES {
                 return Err(format!("{krate}: more than {MAX_FILES} files"));
             }
-            let name = rel.to_string_lossy().into_owned();
             let src = read(&repo.join(&rel)).map_err(|e| format!("{name}: {e}"))?;
             let file = lint_file(&name, &src, *cell_rule).map_err(|e| format!("{name}: {e}"))?;
-            report.files += 1;
-            report.matches += file.matches;
+            report.files = report.files.saturating_add(1);
+            report.matches = report.matches.saturating_add(file.matches);
             report.sites.extend(file.sites);
             for m in file.mods {
-                todo.push(resolve(repo, &rel, &m)?);
+                todo.push(resolve(repo, &rel, &m).map_err(|e| format!("{name}: {e}"))?);
             }
         }
     }
@@ -306,16 +266,13 @@ pub struct ModDecl {
     pub path: Option<String>,
 }
 
-/// The file a `mod` declaration of `from` (repo-relative) names: `#[path]` relative to
-/// `from`'s directory, else `NAME.rs` or `NAME/mod.rs` in its module directory.
+/// The file a `mod` of `from` names: its `#[path]` relative to `from`'s directory, else
+/// `NAME.rs` or `NAME/mod.rs` in `from`'s module directory.
 fn resolve(repo: &Path, from: &Path, m: &ModDecl) -> Result<PathBuf, String> {
     let parent = from.parent().unwrap_or(Path::new(""));
     if let Some(p) = &m.path {
         if p.contains("..") || p.starts_with('/') {
-            return Err(format!(
-                "{}: `#[path = \"{p}\"]` leaves the crate",
-                from.display()
-            ));
+            return Err(format!("`#[path = \"{p}\"]` leaves the crate"));
         }
         return Ok(parent.join(p));
     }
@@ -330,17 +287,8 @@ fn resolve(repo: &Path, from: &Path, m: &ModDecl) -> Result<PathBuf, String> {
     match (repo.join(&flat).exists(), repo.join(&nested).exists()) {
         (true, false) => Ok(flat),
         (false, true) => Ok(nested),
-        (true, true) => Err(format!(
-            "{}: both {} and {}",
-            from.display(),
-            flat.display(),
-            nested.display()
-        )),
-        (false, false) => Err(format!(
-            "{}: `mod {}` names no file",
-            from.display(),
-            m.name
-        )),
+        (true, true) => Err(format!("`mod {}` names two files", m.name)),
+        (false, false) => Err(format!("`mod {}` names no file", m.name)),
     }
 }
 
@@ -354,29 +302,26 @@ pub struct FileLint {
 
 /// Lints one file's source; `file` is its repo-relative name.
 pub fn lint_file(file: &str, src: &str, cell_rule: bool) -> Result<FileLint, String> {
-    let all = lex(src)?;
-    let toks = without_tests(&all)?;
-    let close = pairs(&toks)?;
+    let toks = Toks::new(without_tests(&lex(src)?))?;
     let cx = Cx {
         file,
-        toks: &toks,
-        close: &close,
-        fns: functions(&toks, &close),
+        fns: functions(&toks),
+        t: &toks,
     };
     let mut out = FileLint {
-        mods: mods(&toks, &close)?,
+        mods: mods(&toks)?,
         ..FileLint::default()
     };
     for i in 0..toks.len() {
-        let t = &toks[i];
+        let t = toks.t(i);
         if t.word("match") {
-            out.matches += 1;
+            out.matches = out.matches.saturating_add(1);
             cx.check_match(i, &mut out.sites);
-        } else if t.word("if") || t.word("while") {
+        } else if (t.word("if") || t.word("while")) && toks.t(i.saturating_add(1)).word("let") {
             cx.check_let(i, &mut out.sites);
-        } else if t.word("include") && toks.get(i + 1).is_some_and(|n| n.is("!")) {
-            out.sites
-                .push(cx.site(i, Rule::Unreadable, "an `include!` the lint doesn't follow"));
+        } else if t.word("include") && toks.t(i.saturating_add(1)).is("!") {
+            let what = "an `include!` the lint doesn't follow";
+            out.sites.push(cx.site(i, Rule::Unreadable, what));
         } else if cell_rule
             && (t.word("Cell") || t.word("RefCell"))
             && !CELL_MODULES.contains(&file)
@@ -391,78 +336,64 @@ pub fn lint_file(file: &str, src: &str, cell_rule: bool) -> Result<FileLint, Str
     Ok(out)
 }
 
-/// `toks` without each `#[cfg(test)]` item (spec item 1): the attribute, the attributes after
-/// it, and the item up to its first `;` or `,`, the end of its first `{}` group, or the end of
-/// the group it is in, whichever comes first. An item cut short is linted on (more, never
-/// less); `cfg(test)` written any other way is not test code.
-fn without_tests(toks: &[Tok]) -> Result<Vec<Tok>, String> {
-    let close = pairs(toks)?;
+/// The tokens without each `#[cfg(test)]` item (spec item 1): the attribute, the attributes
+/// after it, and the item up to its first `;` or `,`, the end of its first `{}` group, or the
+/// end of the group it is in, whichever comes first.
+fn without_tests(toks: &Toks) -> Vec<Tok> {
+    let test = ["#", "[", "cfg", "(", "test", ")", "]"];
     let mut out = Vec::with_capacity(toks.len());
     let mut i = 0;
     while i < toks.len() {
-        if !cfg_test(toks, i) {
-            out.push(toks[i].clone());
-            i += 1;
+        let at = |k: usize| toks.t(i.saturating_add(k));
+        let cfg_test = test
+            .iter()
+            .enumerate()
+            .all(|(k, w)| at(k).text == *w && at(k).kind != Kind::Str);
+        if !cfg_test {
+            out.push(toks.t(i).clone());
+            i = i.saturating_add(1);
             continue;
         }
         let mut j = i;
-        while toks.get(j).is_some_and(|t| t.is("#")) && toks.get(j + 1).is_some_and(|t| t.is("[")) {
-            j = close[j + 1] + 1;
+        while toks.t(j).is("#") && toks.t(j.saturating_add(1)).is("[") {
+            j = toks.skip(j.saturating_add(1));
         }
-        i = item_end(toks, &close, j);
+        i = item_end(toks, j);
     }
-    Ok(out)
-}
-
-/// Whether `#[cfg(test)]` starts at `i`.
-fn cfg_test(toks: &[Tok], i: usize) -> bool {
-    let want = ["#", "[", "cfg", "(", "test", ")", "]"];
-    want.iter().enumerate().all(|(k, w)| {
-        toks.get(i + k)
-            .is_some_and(|t| t.text == *w && t.kind != Kind::Str)
-    })
+    out
 }
 
 /// Where the item starting at `j` ends (exclusive), as [`without_tests`] says.
-fn item_end(toks: &[Tok], close: &[usize], j: usize) -> usize {
-    let mut k = j;
-    while let Some(t) = toks.get(k) {
+fn item_end(toks: &Toks, mut k: usize) -> usize {
+    while k < toks.len() {
+        let t = toks.t(k);
         if t.is("{") {
-            return close[k] + 1;
-        }
-        if opens(t) {
-            k = close[k] + 1;
-            continue;
-        }
-        if closes(t) {
+            return toks.skip(k);
+        } else if t.closes() {
             return k;
+        } else if t.is(";") || t.is(",") {
+            return k.saturating_add(1);
         }
-        if t.is(";") || t.is(",") {
-            return k + 1;
-        }
-        k += 1;
+        k = toks.skip(k);
     }
     k
 }
 
 /// Each `fn NAME` with a body: the body's opening and closing indexes, and the name.
-fn functions(toks: &[Tok], close: &[usize]) -> Vec<(usize, usize, String)> {
+fn functions(toks: &Toks) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     for i in 0..toks.len() {
-        let named = toks[i].word("fn") && toks.get(i + 1).is_some_and(|t| t.kind == Kind::Ident);
-        if !named {
+        let name = toks.t(i.saturating_add(1));
+        if !toks.t(i).word("fn") || name.kind != Kind::Ident {
             continue;
         }
-        let mut k = i + 2;
-        while let Some(t) = toks.get(k) {
-            if t.is("{") {
-                out.push((k, close[k], toks[i + 1].text.clone()));
+        let mut k = i.saturating_add(2);
+        while k < toks.len() && !toks.t(k).is(";") && !toks.t(k).closes() {
+            if toks.t(k).is("{") {
+                out.push((k, toks.pair(k), name.text.clone()));
                 break;
             }
-            if t.is(";") || closes(t) {
-                break;
-            }
-            k = if opens(t) { close[k] + 1 } else { k + 1 };
+            k = toks.skip(k);
         }
     }
     out
@@ -470,25 +401,18 @@ fn functions(toks: &[Tok], close: &[usize]) -> Vec<(usize, usize, String)> {
 
 /// The non-test `mod NAME;` declarations of a file, each with its `#[path]`. One inside a
 /// block (an inline module's) is an error: the lint reads only a file's own level.
-fn mods(toks: &[Tok], close: &[usize]) -> Result<Vec<ModDecl>, String> {
-    let mut open_of = vec![usize::MAX; toks.len()];
-    for (o, c) in close.iter().enumerate() {
-        if *c != usize::MAX {
-            open_of[*c] = o;
-        }
-    }
+fn mods(toks: &Toks) -> Result<Vec<ModDecl>, String> {
     let mut out = Vec::new();
     let mut depth = 0usize;
-    for (i, t) in toks.iter().enumerate() {
-        if opens(t) {
-            depth += 1;
-        } else if closes(t) {
+    for i in 0..toks.len() {
+        let t = toks.t(i);
+        if t.opens() {
+            depth = depth.saturating_add(1);
+        } else if t.closes() {
             depth = depth.saturating_sub(1);
         }
-        let decl = t.word("mod")
-            && toks.get(i + 1).is_some_and(|n| n.kind == Kind::Ident)
-            && toks.get(i + 2).is_some_and(|s| s.is(";"));
-        if !decl {
+        let name = toks.t(i.saturating_add(1));
+        if !t.word("mod") || name.kind != Kind::Ident || !toks.t(i.saturating_add(2)).is(";") {
             continue;
         }
         if depth > 0 {
@@ -498,37 +422,38 @@ fn mods(toks: &[Tok], close: &[usize]) -> Result<Vec<ModDecl>, String> {
             ));
         }
         out.push(ModDecl {
-            name: toks[i + 1].text.clone(),
-            path: path_attr(toks, &open_of, i),
+            name: name.text.clone(),
+            path: path_attr(toks, i),
         });
     }
     Ok(out)
 }
 
 /// The `#[path = "…"]` among the attributes before the `mod` at `i` (past its visibility).
-fn path_attr(toks: &[Tok], open_of: &[usize], i: usize) -> Option<String> {
+fn path_attr(toks: &Toks, i: usize) -> Option<String> {
+    let before = |j: usize| toks.t(j.wrapping_sub(1));
     let mut j = i;
-    if j > 0 && toks[j - 1].is(")") && open_of[j - 1] > 0 && toks[open_of[j - 1] - 1].word("pub") {
-        j = open_of[j - 1] - 1;
-    } else if j > 0 && toks[j - 1].word("pub") {
-        j -= 1;
+    if before(j).is(")") && before(toks.pair(j.wrapping_sub(1))).word("pub") {
+        j = toks.pair(j.wrapping_sub(1)).wrapping_sub(1);
+    } else if before(j).word("pub") {
+        j = j.wrapping_sub(1);
     }
     let mut found = None;
-    while j > 1 && toks[j - 1].is("]") {
-        let o = open_of[j - 1];
-        if o == usize::MAX || o == 0 || !toks[o - 1].is("#") {
-            break;
+    while before(j).is("]") && before(toks.pair(j.wrapping_sub(1))).is("#") {
+        let open = toks.pair(j.wrapping_sub(1));
+        if let [p, eq, s] = toks.s(open.saturating_add(1), j.wrapping_sub(1))
+            && p.word("path")
+            && eq.is("=")
+            && s.kind == Kind::Str
+        {
+            found = Some(s.text.clone());
         }
-        let a = &toks[o + 1..j - 1];
-        if a.len() == 3 && a[0].word("path") && a[1].is("=") && a[2].kind == Kind::Str {
-            found = Some(a[2].text.clone());
-        }
-        j = o - 1;
+        j = open.wrapping_sub(1);
     }
     found
 }
 
-/// One arm: its pattern, guard and body, as index ranges.
+/// One arm: its pattern and body as index ranges, and whether it has a guard.
 #[derive(Debug)]
 struct Arm {
     pat: (usize, usize),
@@ -536,7 +461,7 @@ struct Arm {
     body: (usize, usize),
 }
 
-/// How an unchanged return may be written (spec item 3).
+/// How an unchanged return may be written (spec items 3 and 4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ret {
     /// `Err(b)` or `Err(b.into())`: `b` is the error inside an `Err` pattern.
@@ -547,369 +472,310 @@ enum Ret {
     Whole,
 }
 
-/// A file's filtered tokens and what is known about them.
+/// A file's tokens and its functions.
 struct Cx<'a> {
     file: &'a str,
-    toks: &'a [Tok],
-    close: &'a [usize],
+    t: &'a Toks,
     fns: Vec<(usize, usize, String)>,
 }
 
 impl Cx<'_> {
     fn site(&self, i: usize, rule: Rule, what: &str) -> Site {
-        let function = self
-            .fns
-            .iter()
-            .filter(|(o, c, _)| *o < i && i < *c)
+        let inner = self.fns.iter().filter(|(o, c, _)| *o < i && i < *c);
+        let function = inner
             .max_by_key(|(o, _, _)| *o)
-            .map_or("-", |(_, _, n)| n.as_str());
+            .map_or("-", |f| f.2.as_str());
         Site {
             file: self.file.to_owned(),
-            line: self.toks[i].line,
+            line: self.t.t(i).line,
             function: function.to_owned(),
             rule,
             what: what.to_owned(),
         }
     }
 
-    /// The first `{` at this level from `k` up to `end`, skipping `(…)` and `[…]` groups.
+    /// The first `{` at this level from `k` before `end`, skipping `(…)` and `[…]` groups.
     fn brace(&self, mut k: usize, end: usize) -> Option<usize> {
         while k < end {
-            let t = &self.toks[k];
+            let t = self.t.t(k);
             if t.is("{") {
                 return Some(k);
-            }
-            if closes(t) || t.is(";") {
+            } else if t.closes() || t.is(";") {
                 return None;
             }
-            k = if opens(t) { self.close[k] + 1 } else { k + 1 };
+            k = self.t.skip(k);
         }
         None
     }
 
-    fn names(&self, (a, b): (usize, usize), w: &str) -> bool {
-        self.toks[a..b].iter().any(|t| t.word(w))
+    fn texts(&self, (a, b): (usize, usize)) -> Vec<&str> {
+        self.t.s(a, b).iter().map(|x| x.text.as_str()).collect()
+    }
+
+    fn names_need_data(&self, (a, b): (usize, usize)) -> bool {
+        self.t.s(a, b).iter().any(|x| x.word("NeedData"))
     }
 
     fn check_match(&self, i: usize, sites: &mut Vec<Site>) {
-        let n = self.toks.len();
-        let Some(open) = self.brace(i + 1, n) else {
-            sites.push(self.site(i, Rule::Unreadable, "a `match` with no arms block"));
-            return;
+        let after = i.saturating_add(1);
+        let Some(open) = self.brace(after, self.t.len()) else {
+            return sites.push(self.site(i, Rule::Unreadable, "a `match` with no arms block"));
         };
         let blocky = [
             "if", "match", "loop", "while", "for", "async", "const", "else",
         ];
-        let mut k = i + 1;
-        let mut odd = open == i + 1;
+        let mut odd = open == after;
+        let mut k = after;
         while k < open {
-            let t = &self.toks[k];
+            let t = self.t.t(k);
             odd |= t.kind == Kind::Life || blocky.iter().any(|w| t.word(w));
-            k = if opens(t) { self.close[k] + 1 } else { k + 1 };
+            k = self.t.skip(k);
         }
         if odd {
             let what = "a `match` whose scrutinee the lint can't delimit";
-            sites.push(self.site(i, Rule::Unreadable, what));
-            return;
+            return sites.push(self.site(i, Rule::Unreadable, what));
         }
-        let arms = match self.arms(open, self.close[open]) {
+        let arms = match self.arms(open, self.t.pair(open)) {
             Ok(a) => a,
-            Err(e) => {
-                sites.push(self.site(i, Rule::Unreadable, &e));
-                return;
-            }
+            Err(e) => return sites.push(self.site(i, Rule::Unreadable, e)),
         };
-        let result = arms.iter().any(|a| {
-            let t = &self.toks[a.pat.0];
-            t.word("Ok") || t.word("Err")
-        });
+        let starts = |a: &Arm, w: &[&str]| w.iter().any(|w| self.t.t(a.pat.0).word(w));
+        let result = arms.iter().any(|a| starts(a, &["Ok", "Err"]));
         let error = arms.iter().any(|a| {
-            let t = &self.toks[a.pat.0..a.pat.1];
-            t.len() > 1 && (t[0].word("SyntaxError") || t[0].word("CosError")) && t[1].is("::")
+            starts(a, &["SyntaxError", "CosError"]) && self.t.t(a.pat.0.saturating_add(1)).is("::")
         });
         let mut handled = false;
         for a in &arms {
-            if self.names(a.pat, "NeedData") {
+            if self.names_need_data(a.pat) {
                 let ok = self
                     .binding(a.pat)
-                    .is_some_and(|(b, ret)| self.unchanged(a.body, &b, ret));
+                    .is_some_and(|(b, ret)| self.unchanged(a.body, b, ret));
                 if ok {
                     handled |= !a.guard;
                 } else {
                     let what = "an arm naming `NeedData` that doesn't return it unchanged";
                     sites.push(self.site(a.pat.0, Rule::NeedDataArm, what));
                 }
-                continue;
-            }
-            if handled {
-                continue;
-            }
-            if let Some(what) = self.catch_all(a, result, error) {
+            } else if !handled && let Some(what) = self.catch_all(a, result, error) {
                 sites.push(self.site(a.pat.0, Rule::CatchAll, &what));
             }
         }
     }
 
-    /// Why arm `a` is a catch-all error arm that doesn't return the error unchanged, if it is.
+    /// Why arm `a` is a catch-all error arm that doesn't return the error unchanged, if it is
+    /// (spec item 4).
     fn catch_all(&self, a: &Arm, result: bool, error: bool) -> Option<String> {
         let (p0, p1) = a.pat;
-        let pat = &self.toks[p0..p1];
         for k in p0..p1 {
-            let is_err =
-                self.toks[k].word("Err") && self.toks.get(k + 1).is_some_and(|t| t.is("("));
-            if !is_err {
+            let paren = k.saturating_add(1);
+            if !self.t.t(k).word("Err") || !self.t.t(paren).is("(") {
                 continue;
             }
-            let c = self.close[k + 1];
-            let Some(b) = wildcard(&self.toks[k + 2..c]) else {
+            let c = self.t.pair(paren);
+            let Some(b) = wildcard(self.t.s(paren.saturating_add(1), c)) else {
                 continue;
             };
-            let top = k == p0 && c + 1 == p1;
+            let top = k == p0 && c.saturating_add(1) == p1;
             if top && !b.is_empty() && self.unchanged(a.body, &b, Ret::Err) {
                 return None;
             }
+            let x = self.texts((paren.saturating_add(1), c)).join(" ");
             return Some(format!(
-                "a catch-all `Err({})` arm with no earlier arm returning `NeedData` unchanged",
-                self.toks[k + 2..c]
-                    .iter()
-                    .map(|t| t.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                "a catch-all `Err({x})` arm with no earlier arm returning `NeedData` unchanged"
             ));
         }
-        if !(result || error) {
-            return None;
-        }
-        let b = wildcard(pat)?;
+        let b = wildcard(self.t.s(p0, p1)).filter(|_| result || error)?;
         let ret = if result { Ret::Whole } else { Ret::Error };
         if !b.is_empty() && self.unchanged(a.body, &b, ret) {
             return None;
         }
+        let what = if result { "`Result`" } else { "error" };
+        let x = self.texts(a.pat).join(" ");
         Some(format!(
-            "a catch-all `{}` arm over a {} with no earlier arm returning `NeedData` unchanged",
-            pat.iter()
-                .map(|t| t.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" "),
-            if result {
-                "`Result`"
-            } else {
-                "`SyntaxError` or `CosError`"
-            }
+            "a catch-all `{x}` arm over a {what} with no earlier arm returning `NeedData` unchanged"
         ))
     }
 
     /// The arms of the block `open..close`.
-    fn arms(&self, open: usize, close: usize) -> Result<Vec<Arm>, String> {
-        let t = self.toks;
+    fn arms(&self, open: usize, close: usize) -> Result<Vec<Arm>, &'static str> {
+        let t = self.t;
         let mut out = Vec::new();
-        let mut pos = open + 1;
+        let mut pos = open.saturating_add(1);
         loop {
-            while pos < close && t[pos].is("#") && t.get(pos + 1).is_some_and(|x| x.is("[")) {
-                pos = self.close[pos + 1] + 1;
+            while t.t(pos).is("#") && t.t(pos.saturating_add(1)).is("[") {
+                pos = t.skip(pos.saturating_add(1));
             }
             if pos >= close {
                 return Ok(out);
             }
-            let mut k = pos;
-            let mut guard = None;
-            while k < close && !t[k].is("=>") {
-                if guard.is_none() && t[k].word("if") {
+            let (mut k, mut guard) = (pos, None);
+            while k < close && !t.t(k).is("=>") {
+                if guard.is_none() && t.t(k).word("if") {
                     guard = Some(k);
                 }
-                k = if opens(&t[k]) {
-                    self.close[k] + 1
-                } else {
-                    k + 1
-                };
+                k = t.skip(k);
             }
             let pat_end = guard.unwrap_or(k);
             if k >= close || pat_end == pos {
-                return Err("a `match` arm the lint can't read".to_owned());
+                return Err("a `match` arm the lint can't read");
             }
-            let s = k + 1;
+            let s = k.saturating_add(1);
             let e = self.body_end(s, close)?;
-            out.push(Arm {
-                pat: (pos, pat_end),
-                guard: guard.is_some(),
-                body: (s, e),
-            });
-            pos = if e < close && t[e].is(",") { e + 1 } else { e };
+            let (pat, guard, body) = ((pos, pat_end), guard.is_some(), (s, e));
+            out.push(Arm { pat, guard, body });
+            pos = if t.t(e).is(",") {
+                e.saturating_add(1)
+            } else {
+                e
+            };
         }
     }
 
     /// Where the arm body starting at `s` ends (exclusive, before its `,`).
-    fn body_end(&self, s: usize, close: usize) -> Result<usize, String> {
-        let t = self.toks;
-        let bad = || Err("a `match` arm body the lint can't read".to_owned());
-        if s >= close {
-            return bad();
-        }
-        let block_end = if t[s].is("{") {
-            Some(self.close[s] + 1)
-        } else if t[s].word("if") {
+    fn body_end(&self, s: usize, close: usize) -> Result<usize, &'static str> {
+        let t = self.t;
+        let bad = "a `match` arm body the lint can't read";
+        let first = t.t(s);
+        let block_end = if s >= close {
+            return Err(bad);
+        } else if first.is("{") {
+            Some(t.skip(s))
+        } else if first.word("if") {
             let mut k = s;
             loop {
-                let Some(o) = self.brace(k + 1, close) else {
-                    return bad();
-                };
-                k = self.close[o] + 1;
-                if k < close && t[k].word("else") {
-                    if t.get(k + 1).is_some_and(|x| x.word("if")) {
-                        k += 1;
-                        continue;
-                    }
-                    if t.get(k + 1).is_some_and(|x| x.is("{")) {
-                        k = self.close[k + 1] + 1;
-                    } else {
-                        return bad();
-                    }
+                k = t.skip(self.brace(k.saturating_add(1), close).ok_or(bad)?);
+                if !t.t(k).word("else") {
+                    break Some(k);
                 }
-                break Some(k);
+                k = k.saturating_add(1);
+                if t.t(k).is("{") {
+                    break Some(t.skip(k));
+                } else if !t.t(k).word("if") {
+                    return Err(bad);
+                }
             }
         } else if ["match", "loop", "while", "for"]
             .iter()
-            .any(|w| t[s].word(w))
+            .any(|w| first.word(w))
         {
-            match self.brace(s + 1, close) {
-                Some(o) => Some(self.close[o] + 1),
-                None => return bad(),
-            }
+            Some(t.skip(self.brace(s.saturating_add(1), close).ok_or(bad)?))
         } else {
             None
         };
         if let Some(e) = block_end {
-            if e < close && (t[e].is(".") || t[e].is("?")) {
-                return bad();
-            }
-            return Ok(e);
+            return if e < close && (t.t(e).is(".") || t.t(e).is("?")) {
+                Err(bad)
+            } else {
+                Ok(e)
+            };
         }
         let mut k = s;
-        while k < close && !t[k].is(",") {
-            k = if opens(&t[k]) {
-                self.close[k] + 1
-            } else {
-                k + 1
-            };
+        while k < close && !t.t(k).is(",") {
+            k = t.skip(k);
         }
         Ok(k)
     }
 
     /// The binding of the whole error in a pattern naming `NeedData`: `b @ …` (the error) or
-    /// `Err(b @ …)` spanning the pattern.
-    fn binding(&self, (a, b): (usize, usize)) -> Option<(String, Ret)> {
-        let t = &self.toks[a..b];
-        if t.len() > 2 && is_binding(&t[0]) && t[1].is("@") {
-            return Some((t[0].text.clone(), Ret::Error));
+    /// `Err(b @ …)` spanning the pattern (spec item 3).
+    fn binding(&self, (a, b): (usize, usize)) -> Option<(&str, Ret)> {
+        match self.t.s(a, b) {
+            [x, at, _, ..] if is_binding(x) && at.is("@") => Some((&x.text, Ret::Error)),
+            [e, p, x, at, _, ..]
+                if e.word("Err")
+                    && p.is("(")
+                    && self.t.pair(a.saturating_add(1)).saturating_add(1) == b
+                    && is_binding(x)
+                    && at.is("@") =>
+            {
+                Some((&x.text, Ret::Err))
+            }
+            _ => None,
         }
-        let spans = t.len() > 4 && t[0].word("Err") && t[1].is("(") && self.close[a + 1] + 1 == b;
-        if spans && is_binding(&t[2]) && t[3].is("@") {
-            return Some((t[2].text.clone(), Ret::Err));
-        }
-        None
     }
 
-    /// Whether the body `a..b` returns `name` unchanged, as `ret` allows (spec item 3).
+    /// Whether the body `a..b` returns `name` unchanged, as `ret` allows (spec items 3, 4).
     fn unchanged(&self, (mut a, mut b): (usize, usize), name: &str, ret: Ret) -> bool {
-        let t = self.toks;
-        if b > a && t[a].is("{") && self.close[a] + 1 == b {
-            a += 1;
-            b -= 1;
+        if self.t.t(a).is("{") && self.t.pair(a).saturating_add(1) == b {
+            (a, b) = (a.saturating_add(1), b.saturating_sub(1));
         }
-        let returned = a < b && t[a].word("return");
-        if returned {
-            a += 1;
-            if b > a && t[b - 1].is(";") {
-                b -= 1;
+        if self.t.t(a).word("return") {
+            a = a.saturating_add(1);
+            if b > a && self.t.t(b.saturating_sub(1)).is(";") {
+                b = b.saturating_sub(1);
             }
         }
-        let got: Vec<&str> = t[a..b].iter().map(|x| x.text.as_str()).collect();
-        let err = [
-            vec!["Err", "(", name, ")"],
-            vec!["Err", "(", name, ".", "into", "(", ")", ")"],
-        ];
-        let bare = [vec![name], vec![name, ".", "into", "(", ")"]];
-        match ret {
-            Ret::Err => err.contains(&got),
-            Ret::Error => err.contains(&got) || bare.contains(&got),
-            Ret::Whole => [
-                vec![name],
-                vec![name, "?"],
-                vec!["Some", "(", name, "?", ")"],
-                vec!["Ok", "(", name, "?", ")"],
-            ]
-            .contains(&got),
-        }
+        let got = self.texts((a, b)).join(" ");
+        let forms: &[String] = &match ret {
+            Ret::Err => vec![
+                format!("Err ( {name} )"),
+                format!("Err ( {name} . into ( ) )"),
+            ],
+            Ret::Error => vec![
+                format!("Err ( {name} )"),
+                format!("Err ( {name} . into ( ) )"),
+                name.to_owned(),
+                format!("{name} . into ( )"),
+            ],
+            Ret::Whole => vec![
+                name.to_owned(),
+                format!("{name} ?"),
+                format!("Some ( {name} ? )"),
+                format!("Ok ( {name} ? )"),
+            ],
+        };
+        forms.contains(&got)
     }
 
-    /// Rule 1 for `if let` and `while let` (and each `let` of a chain): a pattern naming
-    /// `NeedData` needs a binding whose block returns it unchanged.
+    /// Item 2 for `if let` and `while let` at `i` (and each `let` of a chain).
     fn check_let(&self, i: usize, sites: &mut Vec<Site>) {
-        if !self.toks.get(i + 1).is_some_and(|t| t.word("let")) {
-            return;
-        }
-        let Some(open) = self.brace(i + 1, self.toks.len()) else {
-            sites.push(self.site(i, Rule::Unreadable, "an `if let` with no block"));
-            return;
+        let Some(open) = self.brace(i.saturating_add(1), self.t.len()) else {
+            return sites.push(self.site(i, Rule::Unreadable, "an `if let` with no block"));
         };
-        let mut k = i + 1;
+        let mut k = i.saturating_add(1);
         while k < open {
-            if !self.toks[k].word("let") {
-                k = if opens(&self.toks[k]) {
-                    self.close[k] + 1
-                } else {
-                    k + 1
-                };
+            if !self.t.t(k).word("let") {
+                k = self.t.skip(k);
                 continue;
             }
-            let mut e = k + 1;
-            while e < open && !self.toks[e].is("=") {
-                e = if opens(&self.toks[e]) {
-                    self.close[e] + 1
-                } else {
-                    e + 1
-                };
+            let mut e = k.saturating_add(1);
+            while e < open && !self.t.t(e).is("=") {
+                e = self.t.skip(e);
             }
             if e >= open {
-                sites.push(self.site(k, Rule::Unreadable, "a `let` pattern with no `=`"));
-                return;
+                return sites.push(self.site(k, Rule::Unreadable, "a `let` with no `=`"));
             }
-            let pat = (k + 1, e);
-            if self.names(pat, "NeedData") {
-                let body = (open, self.close[open] + 1);
-                let ok = self
-                    .binding(pat)
-                    .is_some_and(|(b, ret)| self.unchanged(body, &b, ret));
-                if !ok {
-                    let what = "an `if let` naming `NeedData` that doesn't return it unchanged";
-                    sites.push(self.site(k, Rule::NeedDataArm, what));
-                }
+            let pat = (k.saturating_add(1), e);
+            let body = (open, self.t.pair(open).saturating_add(1));
+            let ok = |(b, ret)| self.unchanged(body, b, ret);
+            if self.names_need_data(pat) && !self.binding(pat).is_some_and(ok) {
+                let what = "an `if let` naming `NeedData` that doesn't return it unchanged";
+                sites.push(self.site(k, Rule::NeedDataArm, what));
             }
-            k = e + 1;
+            k = e.saturating_add(1);
         }
     }
 }
 
-/// Whether `t` is a binding name: a lowercase or `_`-led identifier other than `_` itself
-/// and the pattern keywords.
+/// Whether `t` is a binding name: a lowercase or `_`-led identifier other than `_` itself and
+/// the pattern keywords.
 fn is_binding(t: &Tok) -> bool {
-    t.kind == Kind::Ident
-        && t.text != "_"
-        && !matches!(t.text.as_str(), "mut" | "ref" | "true" | "false" | "self")
-        && t.text.starts_with(|c: char| c.is_lowercase() || c == '_')
+    let keyword = matches!(
+        t.text.as_str(),
+        "_" | "mut" | "ref" | "true" | "false" | "self"
+    );
+    t.kind == Kind::Ident && !keyword && t.text.starts_with(|c: char| c.is_lowercase() || c == '_')
 }
 
 /// When `inner` matches anything (`_`, `..`, `b`, `mut b`, `ref b`, `ref mut b`, `b @ _`):
 /// the binding's name, or an empty string when there is none.
 fn wildcard(inner: &[Tok]) -> Option<String> {
     let words: Vec<&str> = inner.iter().map(|t| t.text.as_str()).collect();
-    match words.as_slice() {
-        ["_"] | [".."] => Some(String::new()),
-        [_] | ["mut", _] | ["ref", _] | ["ref", "mut", _] => {
-            let last = inner.last()?;
-            is_binding(last).then(|| last.text.clone())
-        }
-        [_, "@", "_"] if is_binding(&inner[0]) => Some(inner[0].text.clone()),
-        _ => None,
-    }
+    let bound = match (words.as_slice(), inner) {
+        (["_"] | [".."], _) => return Some(String::new()),
+        ([_] | ["mut", _] | ["ref", _] | ["ref", "mut", _], [.., b]) => b,
+        ([_, "@", "_"], [b, ..]) => b,
+        _ => return None,
+    };
+    is_binding(bound).then(|| bound.text.clone())
 }
