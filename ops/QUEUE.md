@@ -108,8 +108,8 @@ Then the other product issues, lowest number first:
   ruleset for the agent branches (ADR 0041 task 2), and, readied in this run, #1100 the guard's
   Read rules folded for case (on top of #1168's diff once that merges), #1133 audit 0010's
   judge reference upload (AS.2), #1168 protected-path aliases (ADR 0047 task 1), #1169 the
-  guard write rules (ADR 0047 task 2, after #1168). #987 (`blocked`, `owner-todo`) and #988
-  are in flight.
+  guard write rules (ADR 0047 task 2, after #1168). #987 (`blocked`, `owner-todo`) is in
+  flight; #988 closed with PR #1191 (merged 2026-12-09 01:39 UTC).
 - `ops-tier:1`, workable: #328, #482, #539, #640, #663, #689, #753, #754, #809, #810, #816,
   #890, #906, #909, #916, #922, #972, and, readied in this run, #1173 and #1174 (ADR 0048
   tasks 1 and 2).
@@ -118,8 +118,8 @@ Then the other product issues, lowest number first:
 
 ## Waiting (labelled `ready`, a dependency still open)
 - Byte-range input (ADR 0045): #1153 → #1154 (fuzz target); #1153 and #1155 → #1156 (reader
-  1/2) → #1157 (reader 2/2) → #1158 (lint) and #1159 (supply loop) → #1160 (resident cap) →
-  #1161 (rebuild scan), #1162 (page tree walk), #1163 (digests); #1161 and #1162 → #1164
+  1/2) → #1157 (reader 2/2) → #1158 (lint) and #1159 (supply loop); #1159 → #1160 (resident
+  cap) → #1161 (rebuild scan), #1162 (page tree walk), #1163 (digests); #1161 and #1162 → #1164
   (starved-source harness) → #1165 (its fuzz target).
 - The document's lifetime (ADR 0046): #1155 → #1105 → #1106 and #1108; #1106 and #1160 →
   #1107; #1107, #1108 and #1164 → #1109.
@@ -137,8 +137,8 @@ Then the other product issues, lowest number first:
 
 ## In flight
 - PR #1187 (Closes #987; draft, `blocked`, `owner-todo` on #987).
-- PR #1191 (Closes #988; auto-merge on).
-- PR #959 (the owner's apply of guard-dequote, Closes #853).
+- PR #959 (the owner's own branch for guard-dequote; its issue #853 closed on 2026-12-08 by
+  PR #1150, which applied the proposal).
 
 ## Not workable now
 - #1051 (M1, `exit-path`, `human`): the first apps. By the owner's option 1 (its comment of
@@ -146,8 +146,9 @@ Then the other product issues, lowest number first:
   0046 merged (PR #1069, closing #1050), so the split is due: a session working #1051 (rule a
   or the owner's pick) files the tasks, each naming ADR 0045's and ADR 0046's tasks on its
   `Depends on:` line. About 15 to 25 tasks.
-- #1024 (`exit-path`): waits for design #1093, which turns it into tasks.
-- #1182 (`exit-path`): waits for design #1192.
+- #1024 (`exit-path`): waits for design #1093 (on its `Depends on:` line since this run),
+  which turns it into tasks.
+- #1182 (`exit-path`): waits for design #1192 (on its `Depends on:` line since this run).
 - #739 (M1): umbrella of #974 to #976 and #1120; #976's PR closes it.
 - #653 (`exit-path`): parent of #1181 and #1182; #1182's PR closes it.
 - #20 Arlington umbrella: closes after #769 and #770 (#591 and #592 closed).
@@ -157,11 +158,11 @@ Then the other product issues, lowest number first:
 - #508 Milestone close (owner-endorsed, `Ops`): umbrella of #527.
 - #700 to #703, #705, #1089 and #1190 (`stall`, `Ops`, `ops-tier:1`): retro diagnoses, no
   fix scope.
-- `owner-todo`: #853 (`Ops`), #987 (in flight).
+- `owner-todo`: #987 (in flight).
 - `Ops` issues step 10 never picks: `ops-tier:3` (#195, #248, #397, #648, #693, #719, #775,
   #783, #834, #938, #990, #1019, and #1148 since this run), `ops-sev:medium` (#223, #400,
-  #633, #634, #780, #815, #854, #858, #873, #930, #1018) and `ops-sev:low` (#779, #973,
-  #1119).
+  #633, #634, #780, #815, #854, #858, #873, #930, #1018, #1096, #1101) and `ops-sev:low`
+  (#779, #973, #1102, #1104, #1119).
 - #725, #839, #176 and #247: deferred (below).
 
 ## Folds and orders (step 2c)
@@ -225,7 +226,8 @@ byte-range input), which were outside every milestone. Every deliverable of M1's
 an issue or a design: the syntax deliverables are in the product queue above, byte-range input
 and the document's lifetime are ADR 0045's and ADR 0046's tasks, the open-path decode is design
 #1093, the `wide` run waits on design #1192, and the first apps (#1051) split now that ADR 0046
-is accepted. What put the mix below budget: 6 of the newest 20 work records are outside the
-milestone: owner-routed design and process work (#1067, #1118, #1127, #1152) and process `Ops`
-issues (#963, #988); the main-red records name no issue. Not a short product queue: this run
-leaves 47 workable product issues, 5 on the exit path.
+is accepted. What put the mix below budget: 5 of the newest 20 work records that this run
+identified are outside the milestone: owner-routed design and process work (#1067 for #1066,
+no milestone; #1118 and #1152, process) and process `Ops` issues (#963, #988). The scheduler
+counts 7; this run did not identify the other 2. Not a short product queue: this run leaves 47
+workable product issues, 5 on the exit path.
