@@ -50,6 +50,7 @@ impl fmt::Display for EngineError {
             Self::Unsupported(what) => write!(f, "not implemented: {what}"),
             Self::Cancelled => write!(f, "cancelled"),
             Self::NeedData(chunks) => match chunks.as_slice() {
+                [only] => write!(f, "needs 1 more chunk of the file, chunk {only}"),
                 [first, ..] => write!(
                     f,
                     "needs {} more chunks of the file, from chunk {first}",
@@ -132,6 +133,9 @@ impl ReadLog {
         let refused = |_| EngineError::LimitExceeded("memory");
         if self.seen.is_empty() {
             self.seen = jpdf_mem::try_filled(0u64, count.div_ceil(64)).map_err(refused)?;
+            // One slot per chunk, reserved once: each chunk is pushed at most once, so the pushes
+            // below never grow it.
+            self.order = jpdf_mem::try_with_capacity(count).map_err(refused)?;
         }
         for &index in chunks.as_slice() {
             let (word, bit) = (index / 64, 1u64 << (index % 64));

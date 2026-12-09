@@ -3,6 +3,8 @@
 //! specs/core/supply-loop.md.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::SeqCst;
 
 use jpdf_engine::{
     CHUNK, Cancel, CancelSignal, Document, EngineError, FileBytes, Limits, Opening, RebuildCause,
@@ -365,7 +367,52 @@ fn a_cancelled_opening_is_cancelled() {
     assert_eq!(opening.run().map(|_| ()), Err(EngineError::Cancelled));
 }
 
-/// The message of `NeedData` names how many chunks and the first.
+/// A signal set by the test between two runs.
+struct Switch(AtomicBool);
+
+impl CancelSignal for Switch {
+    fn is_set(&self) -> bool {
+        self.0.load(SeqCst)
+    }
+}
+
+/// A signal set after a run ended in `NeedData` ends the rerun with `Cancelled`, though the
+/// chunks it named were supplied; unset, the same rerun goes on to the next `NeedData`.
+#[test]
+fn a_signal_set_between_runs_cancels_the_rerun() {
+    let file = spread();
+    for set in [false, true] {
+        let len = u64::try_from(file.len()).expect("small");
+        let store = FileBytes::new(len, &Limits::default()).expect("within the limit");
+        let switch = Arc::new(Switch(AtomicBool::new(false)));
+        let cancel = Cancel::new(Arc::clone(&switch) as Arc<dyn CancelSignal>);
+        let opening = Opening::with_cancel(store, &Limits::default(), cancel).expect("made");
+        let Ok(Step::NeedData {
+            opening: mut next,
+            chunks,
+        }) = opening.run()
+        else {
+            panic!("the empty store needs the window");
+        };
+        for &i in chunks.as_slice() {
+            let span = next.chunk_span(i).expect("a chunk");
+            next.supply(i, file.get(span).expect("within"))
+                .expect("new");
+        }
+        switch.0.store(set, SeqCst);
+        let got = next.run();
+        if set {
+            assert_eq!(got.map(|_| ()), Err(EngineError::Cancelled));
+        } else {
+            let Ok(Step::NeedData { chunks, .. }) = got else {
+                panic!("the walk needs chunk 0");
+            };
+            assert_eq!(chunks.as_slice(), [0]);
+        }
+    }
+}
+
+/// The message of `NeedData` names how many chunks and the first, or the one.
 #[test]
 fn need_data_display_text() {
     let file = spread();
@@ -376,4 +423,12 @@ fn need_data_display_text() {
         err.to_string(),
         "needs 2 more chunks of the file, from chunk 2"
     );
+    let mut store = FileBytes::new(len, &Limits::default()).expect("within the limit");
+    for (i, chunk) in file.chunks(CHUNK).enumerate() {
+        if i != 1 {
+            store.supply(i, chunk).expect("a new chunk");
+        }
+    }
+    let err = Document::open(store, &Limits::default()).expect_err("chunk 1 missing");
+    assert_eq!(err.to_string(), "needs 1 more chunk of the file, chunk 1");
 }

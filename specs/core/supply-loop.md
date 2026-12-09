@@ -64,7 +64,8 @@ until it merges, `jpdf-cli info` supplies the file whole (`Document::open_vec`),
    and `open_vec_with_cancel` build stores with every chunk and never return it. The
    `From<SyntaxError>` conversion maps `SyntaxError::NeedData` to it (it was
    `Unsupported("reading a file in chunks")`). Its text: `needs N more chunks of the file, from
-   chunk F`. jpdf-cli maps it to exit 2 (it can't happen there: it supplies the file whole).
+   chunk F`, or for one chunk `needs 1 more chunk of the file, chunk F`. jpdf-cli maps it to
+   exit 2 (it can't happen there: it supplies the file whole).
 6. **No other engine operation exists yet.** A `Document` keeps no reader after `open`, so no
    engine call runs on an opened document and `begin`, `end` and `cancel` (specs/core/
    doc-state.md) bracket nothing in this part. **Requirement on the first such call** (a page's
@@ -96,10 +97,11 @@ read log is `LimitExceeded("memory")`.
   chunk count until ADR 0045 task 11 makes the scan resume. No production host answers by
   chunks in this part (jpdf-cli supplies the file whole); part 2 (#1260) bounds jpdf-cli's
   reruns by reading ahead and measures the limits harness's times.
-- **Memory.** The read log is two buffers, each charged through `jpdf-mem`
-  (`jpdf_mem::try_filled`, `try_push`): a bit set of `ceil(chunk count / 64)` words, made at the
-  first `NeedData`, and the order, at most one index per chunk, so at most `8 × chunk count`
-  bytes each, 64 KiB at the 512 MiB `max_file_size` (8192 chunks). Between runs the opening
+- **Memory.** The read log is two buffers, each charged through `jpdf-mem` and both made at the
+  first `NeedData`: a bit set of `ceil(chunk count / 64)` words (`jpdf_mem::try_filled`), and the
+  order, reserved once at exactly the chunk count (`try_with_capacity`), so the `try_push` of each
+  chunk, at most once per chunk, never grows it. So at most `8 × chunk count` bytes each, 64 KiB
+  at the 512 MiB `max_file_size` (8192 chunks). Between runs the opening
   holds the store and the log only; the reader of the failed run is dropped before `run`
   returns. The store's chunks are charged by `FileBytes::supply`.
 - Every existing limit keeps its value and check; the declared length's check at the clamped
@@ -156,7 +158,9 @@ chunk 0, the page in chunk 1, the table in chunk 3, the `startxref` window over 
   `NoProgress`; the run opens; `chunk_span` at 0 and past the count.
 - `the_declared_length_is_checked_at_the_limit` (Limits).
 - `a_cancelled_opening_is_cancelled`: a set signal is `Cancelled`.
-- `need_data_display_text`.
+- `a_signal_set_between_runs_cancels_the_rerun`: set after the first `NeedData` and its supply,
+  the rerun is `Cancelled`; left unset, the rerun names chunk 0.
+- `need_data_display_text`: two chunks and one.
 
 crates/jpdf-syntax/src/need_data_tests.rs:
 - `a_failed_read_gives_the_store_back`: `parse_keeping` with the window's chunk missing, under a
