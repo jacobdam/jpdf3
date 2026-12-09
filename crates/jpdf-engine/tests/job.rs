@@ -47,16 +47,16 @@ fn read_and_walk_each_fit(bytes: &[u8], l: &Limits) -> bool {
 /// still fit: the walk is charged on the read's tally, not on one of its own.
 fn open_is_one_job(set: fn(&mut Limits, usize), kind: &'static str) {
     let file = minimal_pdf(2);
-    let opens = |l: &Limits| Document::open(&file, l).is_ok();
+    let opens = |l: &Limits| Document::open_slice(&file, l).is_ok();
     let at = least(set, opens);
     assert_eq!(
-        Document::open(&file, &with(set, at)).map(|d| d.page_count()),
+        Document::open_slice(&file, &with(set, at)).map(|d| d.page_count()),
         Ok(2)
     );
     assert!(at > 0);
     let below = with(set, at.saturating_sub(1));
     assert_eq!(
-        Document::open(&file, &below).map(|d| d.page_count()),
+        Document::open_slice(&file, &below).map(|d| d.page_count()),
         Err(EngineError::LimitExceeded(kind))
     );
     assert!(

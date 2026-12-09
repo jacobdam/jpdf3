@@ -15,5 +15,5 @@ static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc:
 
 fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
     let file = jpdf_testgen::from_fuzz_chunks(data);
-    let _ = Document::open(&file, &Limits::default());
+    let _ = Document::open_slice(&file, &Limits::default());
 });

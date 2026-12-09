@@ -31,7 +31,7 @@ const REPORT: &str = "jpdf-cli: memory: peak 5 bytes, cap 1610612736 bytes, VmPe
 /// with a report line. The cap can't be lowered in-process, so `cap` is ignored.
 fn engine_exec(f: &Path, _cap: Option<u64>) -> Option<Outcome> {
     let bytes = std::fs::read(f).unwrap();
-    Some(match Document::open(&bytes, &Limits::default()) {
+    Some(match Document::open_slice(&bytes, &Limits::default()) {
         Ok(_) => outcome(Status::Ok, Some(0), REPORT),
         Err(e) => outcome(Status::Error, Some(2), &format!("jpdf-cli: {e}\n{REPORT}")),
     })
@@ -109,7 +109,7 @@ fn the_valid_classes_have_their_page_counts() {
         let c = CASES.iter().find(|c| c.id == case).unwrap();
         let mut v = Vec::new();
         (c.generate)(&mut Out::new(&mut v), target).unwrap();
-        Document::open(&v, &Limits::default()).map(|d| d.page_count())
+        Document::open_slice(&v, &Limits::default()).map(|d| d.page_count())
     };
     assert_eq!(pages("long-comment", 4 * MIB), Ok(1));
     assert_eq!(pages("dense-kids", 4 * MIB), Ok(32_768));
@@ -134,7 +134,8 @@ fn the_rebuild_classes_take_their_trigger() {
         v
     };
     let open = |v: &[u8]| {
-        Document::open(v, &Limits::default()).map(|d| (d.page_count(), d.recovery().rebuild()))
+        Document::open_slice(v, &Limits::default())
+            .map(|d| (d.page_count(), d.recovery().rebuild()))
     };
     let t = 4 * MIB;
     // Exactly the limit's headers, and no startxref, open rebuilt; one more is refused.
@@ -898,7 +899,7 @@ fn re_resolve_parses_its_object_once_per_page() {
         ..Limits::default()
     };
     // Under `budget`: refused for the bytes it lexed, so the object was parsed `k` times.
-    let at = |slack| Document::open(&file, &limits(slack)).map(|d| d.page_count());
+    let at = |slack| Document::open_slice(&file, &limits(slack)).map(|d| d.page_count());
     let slack = budget - 4 * want;
     assert!(slack <= MIB, "{slack}");
     assert_eq!(
@@ -909,7 +910,7 @@ fn re_resolve_parses_its_object_once_per_page() {
     // `budget`) it opens: every page, the object pages untyped.
     let pages = usize::try_from(small.fillers + k).unwrap();
     let longer = generate(want + (want - first) + MIB);
-    let doc = Document::open(&longer, &limits(slack)).unwrap();
+    let doc = Document::open_slice(&longer, &limits(slack)).unwrap();
     assert_eq!(doc.page_count(), pages);
     let kinds: Vec<_> = doc.recovery().tolerances().iter().collect();
     assert_eq!(kinds, [jpdf_engine::Tolerance::UntypedPage]);
@@ -920,7 +921,7 @@ fn re_resolve_parses_its_object_once_per_page() {
         ..limits(slack)
     };
     assert_eq!(
-        Document::open(&file, &roomy).map(|d| d.page_count()),
+        Document::open_slice(&file, &roomy).map(|d| d.page_count()),
         Ok(pages)
     );
 }

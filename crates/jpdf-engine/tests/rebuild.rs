@@ -65,7 +65,7 @@ fn open_bytes(name: &str, bytes: &[u8], limits: &Limits) -> Result<(usize, Recov
         let path = std::path::Path::new(&dir).join(format!("{name}.pdf"));
         std::fs::write(path, bytes).ok();
     }
-    Document::open(bytes, limits).map(|d| (d.page_count(), d.recovery()))
+    Document::open_slice(bytes, limits).map(|d| (d.page_count(), d.recovery()))
 }
 
 /// The chain read's error for `text` with no `startxref` (`open_as` appends [`EOF`]).

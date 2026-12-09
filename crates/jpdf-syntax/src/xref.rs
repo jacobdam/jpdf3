@@ -8,7 +8,7 @@ use crate::Limits;
 use crate::doc_state::{DocState, Operation};
 use crate::encrypted::{Decryptor, EncryptedDocument};
 use crate::error::{SyntaxError, malformed};
-use crate::file_bytes::{FileBytes, FileSlice};
+use crate::file_bytes::{FileBytes, FileSlice, SupplyError};
 use crate::input::Input;
 use crate::lexer::{LexBudget, ParseError, Parser, Token, is_whitespace};
 use crate::mem;
@@ -820,7 +820,16 @@ impl XrefDocument {
     ///
     /// The value is shared: resolving the same reference again returns the cached object without
     /// re-parsing it, as long as it fit in the retained-bytes budget.
+    ///
+    /// A chunk it needs that the store doesn't hold is `NeedData`, after which the document's
+    /// state is back at the last commit point of the operation in progress (ADR 0045 point 4;
+    /// without one, nothing is put back).
     pub fn resolve(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
+        self.stopped(self.resolve_run(r))
+    }
+
+    /// [`Self::resolve`] without the restore after `NeedData`.
+    fn resolve_run(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
         if let Some(cached) = self.state.cached(r) {
             return Ok(cached);
         }
@@ -850,9 +859,29 @@ impl XrefDocument {
     /// the rebuild (specs/core/rebuild.md item 1). A miss recorded before it stays.
     pub fn resolve_for_report(&self, r: ObjRef) -> Result<Arc<Object>, SyntaxError> {
         let before = self.state.missed();
-        let got = self.resolve(r);
+        let got = self.resolve_run(r);
         self.state.set_missed(before);
+        // After the flag, so a run ending in `NeedData` leaves the flag as the commit point had it.
+        self.stopped(got)
+    }
+
+    /// `got`, with the document's state put back to the operation's last commit point when it is
+    /// `NeedData` (ADR 0045 point 4): the run that returns it ends there, and its rerun repeats
+    /// the work since that point and charges it once. Every public read returns through this, so
+    /// no `NeedData` leaves the reader with a write of its run kept. A restore whose charge is
+    /// refused (specs/core/doc-state.md item 5) is the answer instead.
+    fn stopped<T>(&self, got: Result<T, SyntaxError>) -> Result<T, SyntaxError> {
+        if let Err(SyntaxError::NeedData(_)) = &got {
+            self.state.restore()?;
+        }
         got
+    }
+
+    /// Supplies chunk `index` of the file (ADR 0045 point 8; [`FileBytes::supply`], whose checks
+    /// and errors it has), so that the run of the operation in progress can be rerun after
+    /// `NeedData`. It changes no other state of the document.
+    pub fn supply(&mut self, index: usize, bytes: &[u8]) -> Result<(), SupplyError> {
+        self.bytes.supply(index, bytes)
     }
 
     /// The raw (still encoded) data of a stream this document returned: the bytes of the file
@@ -861,11 +890,10 @@ impl XrefDocument {
     /// document gives whatever bytes of this file lie in that range (empty when it is out of
     /// bounds), never a panic. A chunk of the range that isn't held is `NeedData`; a refused
     /// copy is `LimitExceeded("memory")`.
+    /// After `NeedData` the state is put back as [`Self::resolve`] puts it.
     pub fn stream_data(&self, stream: &Stream) -> Result<FileSlice<'_>, SyntaxError> {
-        Ok(self
-            .input()
-            .read(stream.data.clone())?
-            .unwrap_or(FileSlice::Borrowed(&[])))
+        let got = self.input().read(stream.data.clone());
+        Ok(self.stopped(got)?.unwrap_or(FileSlice::Borrowed(&[])))
     }
 
     /// The file's bytes, as every reader of this document reads them.
@@ -1486,7 +1514,8 @@ struct Source<'d, 'b> {
 /// `spans` and the lexer's noted tolerances as they were and is `false`: the table is read
 /// alone ([`Tolerance::XRefStmIgnored`]). The records it counted stay in `total_entries`, so
 /// `max_xref_entries` bounds every record read, a failed stream's included (R2.1 of PR #1026).
-/// A limit is returned as it is.
+/// A limit is returned as it is, and so is `NeedData` (ADR 0045 point 2): a stream whose chunks
+/// aren't held yet is not a stream that can't be read, so it is never `XRefStmIgnored`.
 fn read_xref_stm(
     src: Source<'_, '_>,
     at: usize,
@@ -1520,6 +1549,7 @@ fn read_xref_stm(
     let end = match read {
         Ok(end) => end,
         Err(SyntaxError::LimitExceeded(w)) => return Err(SyntaxError::LimitExceeded(w)),
+        Err(e @ SyntaxError::NeedData(_)) => return Err(e),
         Err(_) => {
             entries.truncate(kept);
             src.budget.restore(noted);

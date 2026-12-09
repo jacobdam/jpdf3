@@ -900,8 +900,8 @@ fn cases() -> Option<Vec<Case>> {
 #[test]
 fn each_tolerance_sets_exactly_its_kind() {
     for (name, data, kinds) in cases().expect("fixtures") {
-        let doc =
-            Document::open(&data, &Limits::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let doc = Document::open_slice(&data, &Limits::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(doc.page_count(), 2, "{name}");
         assert_eq!(
             doc.recovery(),
@@ -922,7 +922,7 @@ fn each_tolerance_sets_exactly_its_kind() {
 #[test]
 fn root_comes_from_the_newest_trailer_only() {
     let refused = |name: &str, data: Option<Vec<u8>>| {
-        let err = Document::open(&data.expect("fixture"), &Limits::default()).map(|_| ());
+        let err = Document::open_slice(&data.expect("fixture"), &Limits::default()).map(|_| ());
         assert_eq!(
             err,
             Err(jpdf_engine::EngineError::Malformed {
@@ -976,7 +976,7 @@ fn root_comes_from_the_newest_trailer_only() {
         &[three, page, page, page, "<< /Type /Catalog /Pages 5 0 R >>"],
         "/Size 10 /Root 9 0 R",
     );
-    let doc = Document::open(&data.expect("fixture"), &Limits::default()).expect("opens");
+    let doc = Document::open_slice(&data.expect("fixture"), &Limits::default()).expect("opens");
     assert_eq!(doc.page_count(), 3);
     assert!(doc.recovery().is_intact());
 }
@@ -1003,7 +1003,7 @@ fn the_report_reads_never_fail_the_open() {
         (CATALOG, count_ref),
     ] {
         let data = break_object_5(file(with(vec![catalog, root, PAGE, "7", "/Catalog"])));
-        let err = Document::open(&data.expect("fixture"), &Limits::default()).map(|_| ());
+        let err = Document::open_slice(&data.expect("fixture"), &Limits::default()).map(|_| ());
         assert!(
             matches!(err, Err(jpdf_engine::EngineError::Malformed { what, .. })
                 if what == "page tree kid is not a dictionary"),
@@ -1017,7 +1017,7 @@ fn the_report_reads_never_fail_the_open() {
         (CATALOG, count_ref, PageCountMismatch),
     ] {
         let data = break_object_5(file(with(vec![catalog, root, PAGE, PAGE, "/Catalog"])));
-        let doc = Document::open(&data.expect("fixture"), &Limits::default())
+        let doc = Document::open_slice(&data.expect("fixture"), &Limits::default())
             .unwrap_or_else(|e| panic!("{catalog} {root}: {e}"));
         assert_eq!(doc.page_count(), 2);
         assert_eq!(
@@ -1045,7 +1045,7 @@ fn a_limit_in_a_report_read_fails_the_open() {
             max_objects_per_job: n,
             ..Limits::default()
         };
-        Document::open(&data, &limits).map(|d| d.recovery())
+        Document::open_slice(&data, &limits).map(|d| d.recovery())
     };
     let n = (1..1000).find(|n| open(*n).is_ok()).expect("opens");
     assert_eq!(open(n), Ok(Recovery::with_tolerances(Tolerances::NONE)));
@@ -1060,7 +1060,7 @@ fn a_limit_in_a_report_read_fails_the_open() {
         max_objects_per_job: n - 1,
         ..Limits::default()
     };
-    assert!(Document::open(&direct, &limits).is_ok());
+    assert!(Document::open_slice(&direct, &limits).is_ok());
 }
 
 /// Every kind the open can set has a fixture that sets it, so a kind no reader sets fails

@@ -7,7 +7,7 @@ use jpdf_testgen::{
 };
 
 fn open(bytes: &[u8]) -> Result<usize, EngineError> {
-    Document::open(bytes, &Limits::default()).map(|d| d.page_count())
+    Document::open_slice(bytes, &Limits::default()).map(|d| d.page_count())
 }
 
 /// The engine does not walk nested page trees yet (`jpdf_cos::flat_page_count`). The nested

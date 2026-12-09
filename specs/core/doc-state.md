@@ -7,7 +7,8 @@ Status: implemented (#1155, ADR 0045 task 3)
 
 Decided in ADR 0045 points 3 to 6; P30. This part moves every value a read of an `XrefDocument`
 writes into one value, `DocState`, and adds the operation methods and the undo log. Nothing
-calls the operation methods yet, so no read changes: task 5 (#1157) restores on `NeedData`,
+calls the operation methods yet, so no read changes: task 5 (#1157) restores on `NeedData`
+(specs/core/reader-input.md item 7),
 task 9 (#1159) brackets each engine operation, tasks 11 and 12 (#1161, #1162) add the
 resumable readers' commit points, and task 10 (#1160) adds the log to P8's derivation.
 
@@ -52,8 +53,9 @@ resumable readers' commit points, and task 10 (#1160) adds the log to P8's deriv
 7. **The rebuild.** The used-entry rebuild (`rebuild_used_entry`) keeps the budget, as before,
    and the operation in progress; the rebuilt view's state is that operation's commit point
    (ADR 0045 point 6: the decision to rebuild is one). The open's own rebuild (the chain read
-   `Malformed`) runs before any `XrefDocument` exists, so it has no operation; task 5 gives the
-   open one.
+   `Malformed`) runs before any `XrefDocument` exists, so it has no operation; task 9 (#1159)
+   gives the open one (`jpdf_engine::Document::open` keeps the open one job with no operation,
+   specs/core/job-tally.md item 4).
 8. **The tally** (ADR 0046 point 9 (b), task 1; specs/core/job-tally.md): `begin` of another
    operation sets the lexing budget's counters and kinds to zero before its commit point;
    nothing else of this spec changes.
