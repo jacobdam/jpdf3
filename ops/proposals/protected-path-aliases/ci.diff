@@ -1,0 +1,36 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -51,10 +51,16 @@
+         with:
+           path: pr
+           persist-credentials: false
+-          fetch-depth: 2
+-      # The diff is the merge commit against its first parent: exactly what merging adds to the
+-      # base branch. Only PRs into the default branch qualify: a PR on another base (stacked on
+-      # an unjudged branch) takes the full run, since retargeting it later starts no new run.
++          fetch-depth: 0
++      # Two diffs, both records only: the merge commit against its first parent (exactly what
++      # merging adds to the base branch) and the PR head against its one merge base with the
++      # base branch (what the PR's own commits change). The full run's signature check reads that
++      # second diff (policy.py check_protected_signatures, base...head), so a PR that repeats a
++      # protected change main already has, which adds nothing to main, is a full run and needs
++      # signed commits, as the full check asks (#817, audit 0008 CX.1). The full history is
++      # fetched to find the merge base; no merge base, or several (criss-cross merges), is a
++      # full run. Only PRs into the default branch qualify: a PR on another base (stacked on an
++      # unjudged branch) takes the full run, since retargeting it later starts no new run.
+       - name: Records only?
+         id: classify
+         env:
+@@ -70,7 +76,11 @@
+               p2=$(git -C pr rev-parse --verify --quiet "$GITHUB_SHA^2") &&
+               ! git -C pr rev-parse --verify --quiet "$GITHUB_SHA^3" >/dev/null &&
+               [ "$p2" = "$HEAD_SHA" ] &&
+-              out=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") || out=false
++              mb=$(git -C pr merge-base --all "$p1" "$p2") &&
++              [ -n "$mb" ] && [ "${mb#*[!0-9a-f]}" = "$mb" ] &&
++              merged=$(python3 -I judge/ops/judge/records_only.py --repo pr "$p1" "$GITHUB_SHA") &&
++              own=$(python3 -I judge/ops/judge/records_only.py --repo pr "$mb" "$p2") &&
++              [ "$merged" = true ] && [ "$own" = true ] && out=true || out=false
+           fi
+           [ "$out" = true ] || out=false
+           echo "records_only: $out"
