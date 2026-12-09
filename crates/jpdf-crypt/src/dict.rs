@@ -52,7 +52,6 @@ pub struct Scheme {
 pub(crate) struct AesFields {
     pub(crate) owner_key: [u8; 32],
     pub(crate) user_key: [u8; 32],
-    /// Read by Algorithm 13 (#911); this part only checks its length.
     pub(crate) perms: [u8; 16],
 }
 
