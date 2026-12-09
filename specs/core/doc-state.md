@@ -104,7 +104,7 @@ Self-check before review:
   | no operation | — | a restore after `end`, and with none begun, changes nothing |
   | begin, same operation | — | its logged writes stay logged and are restored later |
   | begin, another operation | the first operation's writes | the second's commit point is the cancelled state |
-| begin's commit point | writes after `begin` | counter and map writes before `begin` with no operation, and between `end` and the next `begin` |
+  | begin's commit point | writes after `begin` | counter and map writes before `begin` with no operation, and between `end` and the next `begin` |
   | first write per key | the commit-point value, after two writes | one entry for insert, take back, insert |
   | log charge refused | — (write refused, state unchanged) | the map's charge refused after the entry: unchanged, and restore leaves it so |
   | clear ends the operation | — | writes after the clear are not logged |
