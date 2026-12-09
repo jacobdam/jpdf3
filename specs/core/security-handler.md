@@ -586,7 +586,7 @@ also counts SHA-2 runs and AES calls and checks each AES call's cap):
 - `the_stop_test`, `the_loop_cap`, `hostile_u_and_o_fail_after_the_bounded_work`: item 5's
   stop test and the work bound.
 - `the_perms_check`: item 6's `/Perms` check, 20 rows (file, edits, password, the
-  permissions and the check); `the_perms_block`: 10 `/Perms` blocks encrypted with `r6`'s file
+  permissions and the check); `the_perms_block`: 12 `/Perms` blocks encrypted with `r6`'s file
   key, the marker's near misses.
 - `aes_dictionary_edits` (64 rows, and the owner password refused on a 49-byte `/O` and `/U`),
   `lookups_are_bounded`, `aes_scheme`, `aes_id_and_order`, `aes_candidates`: item 3's `/V 5`
@@ -604,9 +604,10 @@ implementations'.
 `crates/jpdf-crypt/probe/r56.py` is that independent implementation for revisions 5 and 6
 (Algorithms 2.A, 2.B and 11 to 13, on hashlib and the `openssl enc` command; written from ISO
 32000-2, not from jpdf). It runs by hand, not in CI (it needs `openssl`): `python3 -I r56.py
-forge` prints the forged rows of `VECTORS`, and `python3 -I r56.py check` first exits non-zero
-when the test file's forged rows differ from them, then unlocks each case of
+forge` prints the forged rows of `VECTORS`, and `python3 -I r56.py check` compares the test
+file's forged rows with them, then unlocks each case of
 `aes_vectors_unlock_with_the_user_and_the_owner_password` read from the test file and exits
-non-zero when its who, key or rounds differ from the test's row; for revision 6 it prints the
-decrypted `/Perms` block, the source of `the_perms_check`'s `Match`, `Mismatch` and `NoMarker`
-rows. `probe/r56.txt` holds both outputs with the tool versions.
+non-zero, after every case, when a forged row or a case's who, key or rounds differ from the
+test file; for revision 6 it prints the decrypted `/Perms` block, the source of
+`the_perms_check`'s `Match`, `Mismatch` and `NoMarker` rows. `probe/r56.txt` holds both
+outputs with the tool versions.

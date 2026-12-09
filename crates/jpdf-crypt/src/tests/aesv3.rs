@@ -323,15 +323,19 @@ fn the_perms_check() {
 
 /// The marker and the permission bytes, on `/Perms` blocks encrypted here with `r6`'s file key
 /// (AES-256, one block, a zero IV): bytes 0 to 3 (low-order first), 4 to 7 (not read), 8
-/// (`/EncryptMetadata`'s letter, not read), 9 to 11 (the marker), 12 to 15 (not read). Each
-/// marker that differs from `adb` in one byte is `NoMarker` with `r6`'s `/P` -4 applying
-/// whole, though the block's permissions (`c0f2ffff`, -3392) grant less; `adb` intersects them.
-/// Columns: the block (hex), the permissions (hex) and the check.
+/// (`/EncryptMetadata`'s letter, not read), 9 to 11 (the marker), 12 to 15 (not read). With
+/// `adb`, the block's permissions meet `r6`'s `/P` -4: -3392 (`c0f2ffff`, also with bytes 4 to 8
+/// and 12 to 15 changed) and two blocks whose bytes 2 and 3 are not `ffff` give their
+/// intersection, -4 itself `Match`. A marker that differs from `adb` in one byte, in case, by a
+/// NUL, or by a shift of one byte either way is `NoMarker`, `/P` applying whole though the
+/// block grants less. Columns: the block (hex), the permissions (hex) and the check.
 #[test]
 fn the_perms_block() {
     let cases = "c0f2ffffffffffff54616462a4b22b39:fffff2c0:Mismatch \
         c0f2ffff000000004661646200000000:fffff2c0:Mismatch \
         fcffffffffffffff54616462a4b22b39:fffffffc:Match \
+        fcff0000ffffffff54616462a4b22b39:0000fffc:Mismatch \
+        fcff3412ffffffff54616462a4b22b39:1234fffc:Mismatch \
         c0f2ffffffffffff54786462a4b22b39:fffffffc:NoMarker \
         c0f2ffffffffffff54617862a4b22b39:fffffffc:NoMarker \
         c0f2ffffffffffff54616478a4b22b39:fffffffc:NoMarker \
