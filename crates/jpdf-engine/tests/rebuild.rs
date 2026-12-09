@@ -1176,3 +1176,158 @@ fn a_rebuilt_walk_that_fails_after_an_ok_walk_answers_the_first() {
         })
     );
 }
+
+/// ADR 0021 point 3 and row 11 (#1141): a subsection count is a claim, not a size. The intact
+/// file's table with its count changed: a count past its entries (one more, one past the
+/// default `max_xref_entries`, and 99 999 999) fails at the first missing entry, a
+/// `BadSection` that starts the rebuild, which opens all 2 pages; never `LimitExceeded`, also
+/// under a limit of 5 entries, though the count is far past it. A count short of its entries
+/// reads the next entry as a subsection header and fails there, `BadSection` too, as before
+/// #1141. A table that really holds more entries than the limit is refused: the intact file's
+/// 5 entries open at a limit of 5 and fail at 4. qpdf 12.4.2 (`qpdf --show-npages`), mutool
+/// 1.28.6 (`mutool info`) and pdfinfo 26.11.0 read every damaged file as 2 pages, on 2026-12-09
+/// (`JPDF_REBUILD_DUMP`): qpdf warns "file is damaged" ("invalid xref entry (obj=5)", or "xref
+/// syntax invalid" for `count-one-less`) and reconstructs; mutool says "expected trailer
+/// marker" and repairs; pdfinfo prints a syntax error for `count-99999999` only.
+#[test]
+fn a_subsection_count_past_its_entries_is_damage() {
+    let objects = HEADER.to_owned() + &body(2);
+    let table_at = objects.len();
+    let good = objects.clone() + &xref(&offsets(&objects, 4), "/Size 5 /Root 1 0 R", table_at);
+    let entries = |max_xref_entries| Limits {
+        max_xref_entries,
+        ..Limits::default()
+    };
+    for (name, count) in [
+        ("count-one-more", "6"),
+        ("count-past-limit", "2097153"),
+        ("count-99999999", "99999999"),
+        ("count-one-less", "4"),
+    ] {
+        let claims = good.replacen("xref\n0 5\n", &format!("xref\n0 {count}\n"), 1);
+        assert_eq!(
+            open(name, &claims),
+            rebuilt(2, RebuildCause::BadSection),
+            "{name}"
+        );
+        assert_eq!(
+            open_as(name, &claims, &entries(5)),
+            rebuilt(2, RebuildCause::BadSection),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        open_as("intact", &good, &entries(5)),
+        Ok((2, Recovery::default()))
+    );
+    assert_eq!(
+        open_as("intact", &good, &entries(4)),
+        Err(EngineError::LimitExceeded("cross-reference entries"))
+    );
+}
+
+/// `objects` (catalog 1, page tree 2, pages 3 and 4) with one cross-reference stream section,
+/// object 5, whose dictionary also holds `extra` (ISO 32000-2 §7.5.8).
+fn stream_section(objects: &str, extra: &str) -> Vec<u8> {
+    let at = objects.len();
+    let mut records = vec![0u8, 0, 0, 0, 0, 255];
+    for o in offsets(objects, 4).into_iter().chain([at]) {
+        records.push(1);
+        records.extend(u32::try_from(o).unwrap_or(u32::MAX).to_be_bytes());
+        records.push(0);
+    }
+    let mut out = objects.as_bytes().to_vec();
+    out.extend(
+        format!(
+            "5 0 obj\n<< /Type /XRef /Size 6 /W [1 4 1] /Root 1 0 R {extra} /Length {} >>\nstream\n",
+            records.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(records);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// ADR 0021 point 2 and row 6 (#1141, #558 item 2): `/Prev 0` where offset 0 holds no section
+/// is read as no `/Prev` (`PrevZero`): a one-section file with a table (`prev-zero`) or a
+/// cross-reference stream (`prev-zero-stream`), the older section of an update
+/// (`prev-zero-update`), and a file without a header whose first object is at offset 0
+/// (`prev-zero-object-at-0`). On 2026-12-09 (`JPDF_REBUILD_DUMP`): qpdf 12.4.2
+/// (`qpdf --show-npages`) reads the first three as 2 pages, and `qpdf --check` prints only the
+/// warnings it prints for the intact file (the pages' missing `/MediaBox` and `/Resources`);
+/// mutool 1.28.6 (`mutool info`) reads all four as 2 pages, after "invalid offset for previous
+/// xref section" (or, without a header, "cannot find version marker") and a repair; pdfinfo
+/// 26.11.0 reads all four as 2 pages with no message. qpdf fails on `prev-zero-object-at-0`
+/// ("can't find PDF header", then "unable to find /Root dictionary"), as it does on the same
+/// file without `/Prev 0`. Before #1141 each was rebuilt (`NoSectionAtOffset`), with the same
+/// pages.
+#[test]
+fn prev_zero_reads_as_no_prev() {
+    let prev_zero = Ok((
+        2,
+        Recovery::with_tolerances(Tolerances::of(&[Tolerance::PrevZero])),
+    ));
+    let objects = HEADER.to_owned() + &body(2);
+    let table_at = objects.len();
+    let at = offsets(&objects, 4);
+    let one = objects.clone() + &xref(&at, "/Size 5 /Root 1 0 R /Prev 0", table_at);
+    assert_eq!(open("prev-zero", &one), prev_zero);
+    let stream = stream_section(&objects, "/Prev 0");
+    assert_eq!(
+        open_bytes("prev-zero-stream", &stream, &Limits::default()),
+        prev_zero
+    );
+    let update_at = one.len();
+    let update = one.clone()
+        + &format!(
+            "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 5 /Root 1 0 R /Prev {table_at} >>\nstartxref\n{update_at}\n%%EOF\n"
+        );
+    assert_eq!(open("prev-zero-update", &update), prev_zero);
+    let bare = body(2);
+    let bare_at = bare.len();
+    let first = bare.clone() + &xref(&offsets(&bare, 4), "/Size 5 /Root 1 0 R /Prev 0", bare_at);
+    assert_eq!(open("prev-zero-object-at-0", &first), prev_zero);
+}
+
+/// The near misses of `prev_zero_reads_as_no_prev` (ADR 0021 point 2, #1141): in a file
+/// without a header whose first section is at offset 0, `/Prev 0` is followed like any
+/// `/Prev`, as before #1141. That section lists the catalog, the page tree and the pages,
+/// and an update over it with only the free entry has `/Prev 0` (`prev-zero-section-at-0`):
+/// the document opens intact. With that section's first entry broken
+/// (`prev-zero-bad-section-at-0`), the section fails to parse, `BadSection`, and the rebuild
+/// opens it. No engine follows this `/Prev 0`, on 2026-12-09 (`JPDF_REBUILD_DUMP`): qpdf
+/// 12.4.2 fails on both ("can't find PDF header"; its warning that `/Size` 5 "is not one plus
+/// the highest object number (0)" shows that it read the update's section alone); mutool 1.28.6
+/// repairs both ("cannot find version marker") and reads 2 pages; pdfinfo 26.11.0 reads 2 pages
+/// from both after "Invalid XRef entry 1" and a reconstruction. ADR 0021 point 2 follows it, as
+/// main did before #1141, so a section at offset 0 is never dropped (PR #584 R2.1).
+#[test]
+fn prev_zero_at_a_section_is_followed() {
+    let head = "xref\n0 5\n";
+    let trailer = "trailer\n<< /Size 5 /Root 1 0 R >>\n";
+    let objects = body(2);
+    let section_len = head
+        .len()
+        .saturating_add(5 * 20)
+        .saturating_add(trailer.len());
+    let mut table = format!("{head}0000000000 65535 f\r\n");
+    for o in offsets(&objects, 4) {
+        let _ = write!(table, "{:010} 00000 n\r\n", o.saturating_add(section_len));
+    }
+    let base = table + trailer + &objects;
+    let update_at = base.len();
+    let file = base
+        + &format!(
+            "xref\n0 1\n0000000000 65535 f\r\ntrailer\n<< /Size 5 /Root 1 0 R /Prev 0 >>\nstartxref\n{update_at}\n%%EOF\n"
+        );
+    assert_eq!(
+        open("prev-zero-section-at-0", &file),
+        Ok((2, Recovery::default()))
+    );
+    let broken = file.replacen("65535 f", "65535 x", 1);
+    assert_eq!(
+        open("prev-zero-bad-section-at-0", &broken),
+        rebuilt(2, RebuildCause::BadSection)
+    );
+}

@@ -44,7 +44,7 @@ Status: implemented
    | `nested-strings` | min(T/256, 600 000) page objects, each opening a literal string that holds the next object's header (open.rs `objects_nested_in_strings_are_rejected_as_overlapping`). The first kid's string is all later headers and closes, 600 000 × 45 bytes ≈ 26 MiB, under the 32 MiB string limit. The second kid's entry overlaps the first kid, a missed entry that starts the rebuild (#999; specs/core/rebuild.md item 1), whose view has no definition of it. | exit 2, `malformed PDF: page tree kid is not a dictionary` |
    | `shared-body` | min(T/1024, 100 000) kid headers on one comment line, all sharing one body with a string of min(T/2, 32 MiB − 4096) bytes (open.rs `overlapping_objects_sharing_one_body_are_rejected`); the overlap starts the rebuild, as in `nested-strings` | exit 2, `malformed PDF: page tree kid is not a dictionary` |
    | `stacked-prev` | 1000 xref sections (under the 1024-section limit), each trailer's `/Prev` pointing at the next section hidden inside its own string; min(T/2, 30 MiB) filler bytes in the innermost string (open.rs `overlapping_prev_sections_are_rejected`) | exit 2, `malformed PDF: cross-reference sections overlap` |
-   | `xref-entries` | one xref subsection of about T/20 entries (26 M at 500 MiB, 3.3 M at 64 MiB), all over the 2^21-entry limit | exit 2, `limit exceeded: cross-reference entries` |
+   | `xref-entries` | one xref subsection of about T/20 entries (26 M at 500 MiB, 3.3 M at 64 MiB), all over the 2^21-entry limit; refused at the entry past it, entries counting as read (#1141) | exit 2, `limit exceeded: cross-reference entries` |
    | `max-per-object` | max(1, ⌊T/P⌋) page pairs, P being one pair's two payloads (about 37.4 MiB): one page holding a string of 32 MiB − 4096 bytes, one holding a dictionary of 2^19 − 1024 entries (just under 2^20 objects in one parse); 13 pairs (486 MiB) at 500 MiB | exit 0 |
    | `dense-kids` | min(T/128, 1 000 000) distinct, non-overlapping pages (the page limit at 500 MiB), each padded with a string to about T/pages bytes | exit 0 |
    | `long-comment` | a one-page file whose catalog dictionary holds one comment line of about T bytes before `/Pages` | exit 0 |
@@ -160,7 +160,14 @@ Status: implemented
    26.5.1), where the other cases' counted peaks matched #517's to the byte. The four `rebuild-`
    cases' entries were measured for #588 the same way (Linux in a `rust:1.100.0` container on
    the Mac mini, macOS on the Mac mini, macOS 26.5.1); at 500 their Linux `VmPeak`s were 552 to
-   565 MB and their footprints at most 1053 MB (`rebuild-strings` and `rebuild-used`), under the ceiling. The counted peak
+   565 MB and their footprints at most 1053 MB (`rebuild-strings` and `rebuild-used`), under the ceiling.
+   `xref-entries`' four entries were measured again for #1141 the same way (Linux in the
+   `rust:1.100.0` container, macOS on the Mac mini), each less the bytes every unchanged case of
+   the same run read over its entry (12 on Linux; 2 at 64 and 4 at 500 on macOS: the work-file
+   path): since #1141 a table's entries count against `max_xref_entries` as they are read (ADR
+   0021 point 3), so the case reads 2^21 entries into the table before the next one is refused,
+   where it was refused at its subsection count, and its counted peak grew by the table, about
+   25.2 MB (to about the `rebuild-entries-over` peak, which holds the same 2^21 entries). The counted peak
    of this single-threaded run is the same on every run of one build with one work-file path
    (the Linux reruns measured matched to the byte), and three runs of each footprint at 64
    differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is

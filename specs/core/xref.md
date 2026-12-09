@@ -187,11 +187,14 @@ prints its pages, and so does one whose catalog, page tree and page are in an un
 object stream. A `Malformed` chain read is a rebuild cause once #577 lands (ADR 0021 point 2).
 
 ## Limits
-- `max_xref_entries`: every subsection of every section, tables and streams, counted before its
-  records are read (a stream's once they are found in its data). Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
+- `max_xref_entries`: every entry of every section, tables and streams: a stream's subsection
+  counted once its records are found in its data, before they are read, and a table's entries
+  one at a time as each is read (#1141, specs/core/rebuild.md item 1), so in both a count
+  stands only for entries the file holds. Tests: `the_entry_limit_counts_streams_and_tables` (7 opens, 6 fails, over a
   stream on a table; a count of 2^21 − 2 with no data behind it is short data, charged nothing) and
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (4 opens, 3 fails).
-- `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read. Tests:
+- `max_xref_sections`: `/Prev` sections plus distinct `/XRefStm` streams read (a `/Prev 0`
+  read as no `/Prev` is no section, #1141). Tests:
   `a_hybrid_stream_that_is_filtered_or_over_a_limit` (2 opens, 1 fails),
   `a_stream_named_twice_is_read_once` (3 opens, 2 fails), `an_ignored_xrefstm_counts_nothing`
   (an ignored `/XRefStm` opens at 1; a failed stream's records stay counted: 6 opens, 5 fails;

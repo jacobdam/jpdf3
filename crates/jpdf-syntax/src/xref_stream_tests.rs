@@ -428,8 +428,8 @@ fn unmeasured_stream_readings_are_unsupported() {
 }
 
 /// `max_xref_entries` counts every `/Index` subsection and every section of a chain, tables
-/// and streams alike: at the limit the file opens, one past it fails before the records are
-/// read.
+/// and streams alike: at the limit the file opens, one past it fails (a stream's subsection
+/// before its records are read, a table's entry once it is read, #1141).
 #[test]
 fn the_entry_limit_counts_streams_and_tables() {
     // A stream section of 5 entries over a table section of 2 (`/Prev`).

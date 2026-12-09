@@ -6,8 +6,8 @@ ISO 32000-2 clauses: §7.2.4 (comments), §7.3.10 (indirect objects), §7.3.8 (s
 (cross-reference stream dictionary)
 Journeys: none (no UI; ADR 0021 Requirements on future callers 5)
 Status: implemented: the scan (items 2 to 5; #1031, ADR 0040 task 2), the chain read's trigger
-(item 1) and the view (item 6; #1032, ADR 0040 task 3), the used-entry trigger (item 1, #999).
-Entries counted as read and `/Prev 0` are #1141
+(item 1) and the view (item 6; #1032, ADR 0040 task 3), the used-entry trigger (item 1, #999),
+and entries counted as read and `/Prev 0` (item 1, #1141).
 
 Decided in ADR 0021 (points 2 to 5) and ADR 0040 (where the scan resumes after a failed value);
 P11 is the principle reviewers check. The report it sets is specs/core/recovery.md.
@@ -25,9 +25,42 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    | no `startxref` in the last 64 KiB | `NoStartxref` |
    | the `startxref` offset is not a number (or fails to lex), or is past the end | `NoSectionAtOffset` |
    | a `startxref` or `/Prev` offset that holds neither the `xref` keyword nor `N G obj` with a dictionary that parses and has `/Type /XRef` (a token that fails to lex, another keyword, an object whose dictionary fails to parse or has another type: `expected 'xref'`) | `NoSectionAtOffset` |
-   | a section that fails to parse once it is one (after `xref`, or after a cross-reference stream's dictionary parsed): a table's subsections, entries or trailer; a stream dictionary's values (`/W`, `/Index`, `/Size`), its data or records; a `/Prev` that is not a non-negative integer | `BadSection` |
+   | a section that fails to parse once it is one (after `xref`, or after a cross-reference stream's dictionary parsed): a table's subsections, entries or trailer (a subsection count larger than the entries that follow it fails at the first missing one, row 11); a stream dictionary's values (`/W`, `/Index`, `/Size`), its data or records; a `/Prev` that is not a non-negative integer | `BadSection` |
    | a `/Prev` that comes back to a section read | `PrevLoop` |
    | two sections that overlap | `SectionsOverlap` |
+
+   **A subsection count is a claim** (ADR 0021 point 3, row 11; #1141). A table counts each
+   entry against `max_xref_entries` once it has read and checked the entry, before keeping it,
+   so a count alone never hits the limit: a count larger than the entries that follow fails at
+   the first missing one (`invalid xref entry`, `BadSection`), whatever the count (one more,
+   one past the default limit, 99 999 999), and the rebuild opens the file. A table that really
+   holds more entries than the limit is `LimitExceeded` at the first entry past it, as before
+   (final, point 3). Nothing is reserved from the count. A cross-reference stream's `/Index`
+   count is charged once its records are found in its data, before they are read
+   (specs/core/xref.md item 6): both readings charge only entries the file holds, and a count
+   with too few behind it is `BadSection` in both (`invalid xref entry`, `cross-reference stream
+   data too short`); they differ only in that a stream's subsection past the limit is refused
+   before its records are read.
+
+   **`/Prev 0`** (ADR 0021 point 2, row 6; #558 item 2; #1141). A `/Prev 0` where offset 0
+   holds no section is read as no `/Prev`: the chain ends at the section that has it, with
+   `Tolerance::PrevZero` (specs/core/recovery.md). Offset 0 holds no section when its byte is
+   white space or `%` (the file header is a comment, §7.5.2, the usual case), with no read
+   there: the reading of an offset before its token (`OffsetBeforeToken`) is not applied to it,
+   since from the header it would reach the first section after it, which a file whose table
+   follows its header has already read. Otherwise offset 0 gets the test of the
+   `NoSectionAtOffset` row above (neither `xref` nor a cross-reference stream's dictionary
+   there); what that look-ahead's lexer noted (a name escape, a repeated `/Type`) is taken back,
+   and the bytes lexed and the objects parsed stay charged. Such a `/Prev 0` counts as no
+   section against `max_xref_sections`. Where a section starts at offset 0 (a file without a
+   header), `/Prev 0` is followed like any `/Prev`, as before #1141: it counts as a section, a
+   section there that fails to parse is `BadSection`, and the section at offset 0 naming itself
+   (or `startxref 0` at a header, whose section is read at offset 0 by `OffsetBeforeToken`, then
+   `/Prev 0`) is a `PrevLoop`. Another `/Prev` or `startxref` offset that holds no section is
+   still `NoSectionAtOffset`. A `/Prev 0` older than a selected `/Encrypt` value
+   (`XrefDocument::open`) is read the same way, so that document now opens as encrypted where
+   its `Malformed` older section was refused (`Unsupported("encrypted documents")`); `parse`
+   refuses it at its `/Encrypt`, as before.
 
    A hybrid file's `/XRefStm` that can't be read is no error (`XRefStmIgnored`), so it starts
    nothing. A `LimitExceeded` or `Unsupported` error (encrypted documents, a filtered
@@ -368,7 +401,19 @@ task 2 (`cargo xtask limits`, #588) and the `wide` run (#583).
   first walk, the rebuilt view's error). The
   engines differ on
   the used-entry fixtures, each test's comment says where: qpdf keeps the objects it read
-  before it rebuilds, a merge point 2 rules out.
+  before it rebuilds, a merge point 2 rules out. #1141: `a_subsection_count_past_its_entries_is_damage`
+  (row 11: a count one more than its entries, one past the default limit, 99 999 999, and one
+  less, each rebuilt also under a limit of 5 entries; the intact file at a limit of 5 and 4);
+  `prev_zero_reads_as_no_prev` (row 6: a table, a stream, an update's older section, a file
+  without a header whose first object is at offset 0) and `prev_zero_at_a_section_is_followed`
+  (its near misses: a section at offset 0, read, and broken, `BadSection`).
+- `crates/jpdf-syntax/src/xref.rs` (#1141): `huge_subsection_count_is_damage_not_a_limit` and
+  `default_entry_limit_is_exact` (the count at the default limit, seeded: the entry that reaches
+  it kept, the next refused after it is read, in one subsection or the next; a count alone at a
+  full counter is `Malformed`); `prev_zero_at_no_section_is_no_prev` (the header, an update, an
+  object at offset 0 with a name escape and a repeated `/Type` taken back, `max_xref_sections`,
+  `/Prev 1`, an encrypted trailer) and `prev_zero_at_a_section_is_followed` (the section read
+  and counted against `max_xref_sections`, broken, and naming itself).
 - `crates/jpdf-syntax/src/scan_tests.rs` `the_used_entry_rebuild_keeps_what_was_spent` and
   `the_used_entry_rebuild_runs_once_and_only_after_a_miss` (no miss, a report read's miss
   before and after a used one); `xref::tests::a_rebuilt_view_is_never_rebuilt` (a rebuilt view
