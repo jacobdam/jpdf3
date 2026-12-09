@@ -166,7 +166,12 @@ fn catch_all_err_arms() {
         "Ok(_) | Err(_) => 0",
         // R1.6: an or-pattern under `Err` with a wildcard alternative.
         "Err(SyntaxError::Limit | _) => 0",
-        "Err(SyntaxError::Limit(_) | ref e) => 0",
+        "Err(e @ SyntaxError::Limit(_) | e) => Ok(None)",
+        // R3.1: parentheses around one alternative, or after `@`.
+        "Err(SyntaxError::Limit(_) | (_)) => Ok(None)",
+        "Err((SyntaxError::Limit(_)) | (_)) => Ok(None)",
+        "Err(e @ (SyntaxError::Limit(_) | _)) => Ok(None)",
+        "Err(e @ (_)) => Ok(None)",
         // R2.3: parentheses change nothing.
         "Err((SyntaxError::Limit(_) | _)) => 0",
         "Err((_)) => 0",
@@ -190,6 +195,7 @@ fn catch_all_err_arms() {
         "Err(Kind::A) => 0",
         "Ok(_) => 0",
         "Err(SyntaxError::Limit(_) | SyntaxError::Malformed { .. }) => 0",
+        "Err(e @ (SyntaxError::Limit(_) | SyntaxError::Malformed { .. })) => 0",
     ];
     for a in good {
         assert_eq!(rules(&arms(a)), [], "{a}");

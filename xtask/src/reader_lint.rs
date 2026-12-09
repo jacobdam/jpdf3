@@ -782,7 +782,7 @@ impl Cx<'_> {
         self.lets((i.saturating_add(1), open), body, sites);
     }
 
-    /// Item 2 for each `let` of the condition `cond` (an `if`'s, a `while`'s or a match
+    /// Item 2 for each `let` of the condition `from..open` (an `if`'s, a `while`'s or a match
     /// guard's) whose code runs `body`.
     fn lets(&self, (from, open): (usize, usize), body: (usize, usize), sites: &mut Vec<Site>) {
         let mut k = from;
@@ -843,10 +843,21 @@ fn or_wildcard(inner: &[Tok]) -> Option<String> {
         }
     }
     if alts.is_empty() {
+        // `b @ (A | _)`, `b @ (_)`: the binding of a pattern that matches anything.
+        if let [b, at, rest @ ..] = inner
+            && at.is("@")
+            && is_binding(b)
+            && or_wildcard(rest).is_some()
+        {
+            return Some(b.text.clone());
+        }
         return wildcard(inner);
     }
     alts.push(inner.get(from..).unwrap_or(&[]));
-    alts.iter().any(|a| wildcard(a).is_some()).then(String::new)
+    // Each alternative is read the same way, so `A | (_)` is a catch-all too.
+    alts.iter()
+        .any(|a| or_wildcard(a).is_some())
+        .then(String::new)
 }
 
 /// Whether `toks` is one bracket group: its first bracket closes at its last token.
