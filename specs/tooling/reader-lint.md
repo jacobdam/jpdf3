@@ -29,10 +29,13 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
    lint.
    The tokenizer drops comments (nested block comments included) and reads string literals
    (`"…"`, `b"…"`, `c"…"`, raw `r#"…"#`, `br…`, `cr…`), character and byte literals and
-   lifetimes, so text in them is never code; raw identifiers keep their `r#` (`r#match` is not a
-   `match`).
-2. **Rule `need-data-arm`.** An arm of a `match`, or the pattern of an `if let` or `while let`
-   (each `let` of a chain), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
+   lifetimes, so text in them is never code. A raw identifier `r#X` is the name `X` (`r#Cell` is
+   `Cell`, `r#Err` is `Err`), except for a keyword the lint reads (`match`, `if`, `let`, `fn`,
+   `mod` and the others of `KEYWORDS` in `lex.rs`), which keeps its `r#`: `r#match` is not a
+   `match` (R1.3 of PR #1258).
+2. **Rule `need-data-arm`.** An arm of a `match`, or the pattern of each `let` in the condition
+   of an `if` or `while` (`if let`, `else if let`, `while let`, and every `let` of a chain,
+   `if x && let …` included; a match guard's condition ends at its `=>`), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
    and `Self::NeedData` alike) and does anything but return it unchanged (item 3). ADR 0045 names
    one exception, the engine's supply loop (task 9, #1159), which goes on the allow list by file
    and function when it lands.
@@ -45,6 +48,7 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
 4. **Rule `catch-all`.** In a `match`, an arm before which no arm without a guard returns
    `NeedData` unchanged, whose pattern holds anywhere (in a tuple, an or-pattern, under `Some`)
    `Err(X)` with `X` one of `_`, `..`, a binding (`e`, `mut e`, `ref e`, `ref mut e`) or `e @ _`,
+   or an or-pattern with one such alternative (`Err(SyntaxError::Limit(_) | _)`),
    unless that `Err(e)` spans the whole pattern and the body returns `e` unchanged (`Err(e)` or
    `Err(e.into())`, as item 3). A guard doesn't make an arm specific: `Err(_) if c` is a site.
    It also reads two catch-alls the ADR's examples imply:
@@ -101,8 +105,9 @@ Not applicable.
 
 ## Errors
 Exit 1, with one line `reader-lint: <reason>`, before any site is judged, when a crate's
-`src/lib.rs` or a file a `mod` names is missing, is not a regular file (a symlink included) or is
-larger than 4 MiB; when a `mod` names both `NAME.rs` and `NAME/mod.rs`, or one file twice; when a
+`src/lib.rs` or a file a `mod` names is missing, is not a regular file, has a symlink on its path
+below the repository root (a symlinked file or directory: its real path must be the path the
+walk built) or is larger than 4 MiB; when a `mod` names both `NAME.rs` and `NAME/mod.rs`, or one file twice; when a
 `#[path]` holds `..` or starts with `/`; when a `mod NAME;` sits inside a block (an inline
 module's, whose directory the lint doesn't compute); when a crate names more than 512 files; and
 when a file doesn't tokenize (an unterminated string, raw string, character literal or block
@@ -111,7 +116,8 @@ nothing was checked`).
 **Unreadable sites** (rule `unreadable`, never allowed, so each fails the run): a `match` whose
 scrutinee holds, outside brackets, `if`, `match`, `loop`, `while`, `for`, `async`, `const`,
 `else` or a label, or is empty (`match { x } {`); a `match` with no arms block; an arm with no
-`=>`, an empty pattern or no body; a block-bodied arm followed by `.` or `?`; an `if`-bodied arm
+`=>`, an empty pattern or no body; a block-bodied arm followed by `.` or `?`; a labeled arm body
+that is not a block, `loop`, `while` or `for` (`'a: x`); an `if`-bodied arm
 whose `else` is not followed by `if` or a block; an `if let` with no block or a `let` with no `=`;
 and `include!`, whose file the lint doesn't read. Rewriting the code (a `let` before the
 `match`) clears them.
@@ -124,8 +130,9 @@ bracket groups by their precomputed closing index, so a file is linted in time l
 tokens times its `fn`s (for the function names) and its `match` arms.
 
 ## Security
-Inputs are the repository's own source files; it writes nothing and runs nothing. A symlinked
-module file is refused, so the walk stays in the checkout.
+Inputs are the repository's own source files; it writes nothing and runs nothing. A file whose
+real path differs from the path the walk built (a symlinked file or directory on the way) is
+refused, so the walk stays in the checkout.
 Self-check:
 - Arithmetic: indexes only, each bounded by the token list's length (`get` where a bound isn't
   already checked).
@@ -133,7 +140,10 @@ Self-check:
   should-accept case in `xtask/src/reader_lint/tests.rs` (Tests). The lint itself cannot see a
   combinator that drops `NeedData` (`.ok()`, `.unwrap_or(…)`, `if let Ok(…) = … else`), a
   `matches!` predicate followed by a swallow, a write that skips the undo log, or a `Cell` under
-  another name (`OnceCell`, an atomic): those are P30's reviewer vigilance and the starved-source
+  another name (`OnceCell`, an atomic), a catch-all outside a `match` (`if let Err(_) = r {
+  return Ok(None); }`), a `let … else` with any pattern (item 2 reads `match` arms and the
+  `let`s of `if` and `while` conditions only), or an arm body that starts with the keyword for
+  unchecked code (the crates forbid it, CONSTITUTION 3, so the lint doesn't read it): those are P30's reviewer vigilance and the starved-source
   harness's (ADR 0045 Enforcement 3 and 4). Its `catch-all` rule over a `Result` or an error
   reads only a `match` whose arms name `Ok`, `Err`, `SyntaxError::` or `CosError::` at a
   pattern's start.
@@ -172,7 +182,10 @@ on the Mac mini), after the xtask build.
   any `fn`, a `fn` pointer type) and item 5 in a syntax file, an engine file and each
   `CELL_MODULES` file.
 - `the_module_walk_reads_non_test_modules`, `module_walk_errors`: item 1's walk (`#[path]`,
-  `pub(crate) mod`, `mod.rs`, nested files, unreached test and orphan files) and each walk error.
+  `pub(crate) mod`, `mod.rs`, nested files, unreached test and orphan files, a `#[doc]` that is
+  not a `#[path]`) and each walk error, a symlinked file and a symlinked directory included.
+- `file_size_and_count_caps`: both caps at their boundary and one past it (through
+  `lint_capped`, with small caps), and the committed values 4 MiB and 512.
 - `judge_entries`, `unreadable_sites_are_never_allowed`: items 6 and 7.
 - `the_repository_passes`: the three crates on main pass with `ENTRIES`, each entry used.
 

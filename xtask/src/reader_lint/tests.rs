@@ -83,6 +83,7 @@ fn need_data_arms() {
         "Err(e @ SyntaxError::NeedData(_)) => Err(wrap(e))",
         "e @ SyntaxError::NeedData(_) => Malformed",
         "NeedData(c) => Err(NeedData(c))",
+        "Err(SyntaxError::r#NeedData(_)) => Ok(None)",
     ];
     for a in bad {
         assert_eq!(rules(&arms(a)), [NeedDataArm], "{a}");
@@ -113,6 +114,12 @@ fn need_data_in_if_let_and_while_let() {
         "fn f() { while let Err(SyntaxError::NeedData(_)) = r() { supply(); } }",
         "fn f() { if let Some(x) = a && let Err(SyntaxError::NeedData(_)) = b { } }",
         "fn f() { if x { } else if let Err(SyntaxError::NeedData(_)) = b { } }",
+        // A guard's condition ends at its `=>`: the body's `let` is read once.
+        "fn f() { match r { Ok(v) if v => if let Err(SyntaxError::NeedData(_)) = x { }, Ok(_) => 0 } }",
+        // R1.1: a chain whose first condition is not a `let`.
+        "fn f() { if x && let Err(SyntaxError::NeedData(_)) = r { return Ok(None); } }",
+        "fn f() { while x && let Err(SyntaxError::NeedData(_)) = r { break; } }",
+        "fn f() { if y { } else if x && let Err(e @ SyntaxError::NeedData(_)) = r { log(e); } }",
     ];
     for src in bad {
         assert_eq!(rules(src), [NeedDataArm], "{src}");
@@ -122,6 +129,10 @@ fn need_data_in_if_let_and_while_let() {
         "fn f() { if let e @ SyntaxError::NeedData(_) = got { return Err(e) } }",
         "fn f() { if let Err(SyntaxError::Malformed { .. }) = got { restore(); } }",
         "fn f() { if let Some(x) = a && let Err(e @ SyntaxError::NeedData(_)) = b { Err(e) } }",
+        "fn f() { if x && let Err(e @ SyntaxError::NeedData(_)) = r { return Err(e); } }",
+        // A guard's condition ends at its `=>`, with or without a block after it.
+        "fn f() { match r { Ok(v) if v => 1, Ok(_) => { 2 } } }",
+        "fn f() { match r { Ok(v) if v => 1 } }",
         // Not a pattern: the lint reads arms, not predicates (Behavior item 3).
         "fn f() { if matches!(e, SyntaxError::NeedData(_)) { } }",
     ];
@@ -147,6 +158,11 @@ fn catch_all_err_arms() {
         "(Err(_), Ok(g)) => g",
         "Some(Err(e)) => Err(e)",
         "Ok(_) | Err(_) => 0",
+        // R1.6: an or-pattern under `Err` with a wildcard alternative.
+        "Err(SyntaxError::Limit | _) => 0",
+        "Err(SyntaxError::Limit(_) | e) => Err(e)",
+        // R1.3: `r#Err` names `Err`.
+        "r#Err(_) => 0",
     ];
     for a in bad {
         assert_eq!(rules(&arms(a)), [CatchAll], "{a}");
@@ -164,6 +180,7 @@ fn catch_all_err_arms() {
         "Err(self) => 0",
         "Err(Kind::A) => 0",
         "Ok(_) => 0",
+        "Err(SyntaxError::Limit(_) | SyntaxError::Malformed { .. }) => 0",
     ];
     for a in good {
         assert_eq!(rules(&arms(a)), [], "{a}");
@@ -239,6 +256,14 @@ fn arm_bodies_without_commas() {
         "Ok(v) => while v { } Err(_) => 0",
         "Ok(v) => for x in v { } Err(_) => 0",
         "Ok(v) => { v }, Err(_) => 0",
+        // R1.2: labeled, `async` and `const` blocks.
+        "Ok(v) => 'outer: loop { break 'outer v; } Err(_) => 0",
+        "Ok(v) => 'l: { v } Err(_) => 0",
+        "Ok(v) => 'l: while v { } Err(_) => 0",
+        "Ok(v) => async move { v } Err(_) => 0",
+        "Ok(v) => async { v } Err(_) => 0",
+        "Ok(v) => const { 1 } Err(_) => 0",
+        "Ok(v) => async move |x| { x }, Err(_) => 0",
         "Ok(v) => f(v, w), Err(_) => 0",
     ];
     for a in cases {
@@ -274,6 +299,7 @@ fn unreadable_matches() {
         "fn f() { match r { => 1 } }",
         "fn f() { match r { Ok(v) => } }",
         "fn f() { match r { Ok(v) => if v { 1 } else 2 } }",
+        "fn f() { match r { Ok(v) => 'a: v, _ => 0 } }",
         "fn f() { match r; }",
         "fn f() { include!(\"x.rs\"); }",
         "fn f() { if let Some(x) { } }",
@@ -369,6 +395,7 @@ fn cell_rule() {
         "struct S { c: Cell<u8> }",
         "struct S { c: RefCell<u8> }",
         "struct S { c: std::cell::Cell<u8> }",
+        "struct S { c: std::cell::r#Cell<u8> }",
         "type C = Cell<u8>; struct S { c: C }",
         "fn f() { let c = Cell::new(0); }",
     ];
@@ -498,10 +525,32 @@ fn module_walk_errors() {
     write(&root, "elsewhere.rs", "");
     symlink(root.join("elsewhere.rs"), root.join("k/src/a.rs")).unwrap();
     assert!(lint(&root, &ONE).is_err());
+    // A symlinked directory on the way out of the checkout is refused too (R1.5).
+    let root = scratch("symdir");
+    let outside = scratch("symdir-outside");
+    write(&root, "k/src/lib.rs", "mod a;");
+    write(&outside, "mod.rs", BAD);
+    symlink(&outside, root.join("k/src/a")).unwrap();
+    assert!(lint(&root, &ONE).is_err());
     // A file that doesn't lex fails the run, not only its sites.
     let root = scratch("lex");
     write(&root, "k/src/lib.rs", "const S: &str = \"open;");
     assert!(lint(&root, &ONE).is_err());
+}
+
+/// The caps at their boundary: a file of `max_file` bytes and a crate of `max_files` files
+/// pass; one byte or one file more is an error (R1.4).
+#[test]
+fn file_size_and_count_caps() {
+    let root = scratch("caps");
+    let lib = "mod a;\nfn f() { match r { _ => 1 } }\n";
+    write(&root, "k/src/lib.rs", lib);
+    write(&root, "k/src/a.rs", "");
+    let size = u64::try_from(lib.len()).unwrap();
+    assert!(lint_capped(&root, &ONE, size, 2).is_ok());
+    assert!(lint_capped(&root, &ONE, size - 1, 2).is_err());
+    assert!(lint_capped(&root, &ONE, size, 1).is_err());
+    assert_eq!((MAX_FILE, MAX_FILES), (4 << 20, 512));
 }
 
 fn site(function: &str, rule: Rule) -> Site {

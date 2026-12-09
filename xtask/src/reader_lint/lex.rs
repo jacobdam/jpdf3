@@ -60,6 +60,12 @@ const MULTI: [&str; 11] = [
     "..=", "...", "=>", "::", "..", "==", "!=", "<=", ">=", "->", "&&",
 ];
 
+/// The keywords the lint compares a word to. A raw identifier of one keeps its `r#`.
+const KEYWORDS: [&str; 20] = [
+    "match", "if", "while", "let", "fn", "mod", "return", "loop", "for", "else", "async", "const",
+    "move", "mut", "ref", "true", "false", "self", "pub", "in",
+];
+
 /// A file's tokens with each bracket's partner. Every access is bounds-checked: past the end
 /// is [`EOF`].
 #[derive(Debug)]
@@ -342,8 +348,16 @@ fn word(c: &Chars, i: usize, line: &mut usize) -> Result<(usize, Kind, String), 
         let (end, text) = raw(c, j, line)?;
         Ok((end, Kind::Str, text))
     } else if w == "r" && one == Some('#') && starts_ident(two) {
+        // `r#X` names `X`; only a keyword the lint reads keeps its `r#`, so `r#match` is no
+        // `match` while `r#Cell` is `Cell`.
         let end = c.ident_end(j.saturating_add(1));
-        Ok((end, Kind::Ident, c.text(i, end)))
+        let name = c.text(j.saturating_add(1), end);
+        let text = if KEYWORDS.contains(&name.as_str()) {
+            c.text(i, end)
+        } else {
+            name
+        };
+        Ok((end, Kind::Ident, text))
     } else {
         Ok((j, Kind::Ident, w))
     }

@@ -222,6 +222,17 @@ fn show(s: &Site) -> String {
 /// Reads each crate of `scope` under `repo` from its `src/lib.rs`, following its non-test
 /// `mod` declarations (spec item 1).
 pub fn lint(repo: &Path, scope: &[(&str, bool)]) -> Result<Report, String> {
+    lint_capped(repo, scope, MAX_FILE, MAX_FILES)
+}
+
+/// [`lint`] with the file-size and file-count caps given (the tests use small ones).
+fn lint_capped(
+    repo: &Path,
+    scope: &[(&str, bool)],
+    max_file: u64,
+    max_files: usize,
+) -> Result<Report, String> {
+    let root = fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     let mut report = Report::default();
     for (krate, cell_rule) in scope {
         let mut todo = vec![PathBuf::from(format!("{krate}/src/lib.rs"))];
@@ -231,10 +242,10 @@ pub fn lint(repo: &Path, scope: &[(&str, bool)]) -> Result<Report, String> {
             if !seen.insert(rel.clone()) {
                 return Err(format!("{name}: named by two `mod` declarations"));
             }
-            if seen.len() > MAX_FILES {
-                return Err(format!("{krate}: more than {MAX_FILES} files"));
+            if seen.len() > max_files {
+                return Err(format!("{krate}: more than {max_files} files"));
             }
-            let src = read(&repo.join(&rel)).map_err(|e| format!("{name}: {e}"))?;
+            let src = read(&root, &rel, max_file).map_err(|e| format!("{name}: {e}"))?;
             let file = lint_file(&name, &src, *cell_rule).map_err(|e| format!("{name}: {e}"))?;
             report.files = report.files.saturating_add(1);
             report.matches = report.matches.saturating_add(file.matches);
@@ -248,13 +259,17 @@ pub fn lint(repo: &Path, scope: &[(&str, bool)]) -> Result<Report, String> {
     Ok(report)
 }
 
-fn read(p: &Path) -> Result<String, String> {
-    let meta = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("not a regular file".to_owned());
+/// The file `rel` under `root` (canonical): a regular file, not a symlink, whose real path
+/// stays under `root` (no symlinked directory on the way), of at most `max_file` bytes.
+fn read(root: &Path, rel: &Path, max_file: u64) -> Result<String, String> {
+    let p = root.join(rel);
+    let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+    let real = fs::canonicalize(&p).map_err(|e| e.to_string())?;
+    if !meta.is_file() || real != p {
+        return Err("not a regular file under the repository (a symlink on its path)".to_owned());
     }
-    if meta.len() > MAX_FILE {
-        return Err(format!("larger than {MAX_FILE} bytes"));
+    if meta.len() > max_file {
+        return Err(format!("larger than {max_file} bytes"));
     }
     fs::read_to_string(p).map_err(|e| e.to_string())
 }
@@ -317,7 +332,7 @@ pub fn lint_file(file: &str, src: &str, cell_rule: bool) -> Result<FileLint, Str
         if t.word("match") {
             out.matches = out.matches.saturating_add(1);
             cx.check_match(i, &mut out.sites);
-        } else if (t.word("if") || t.word("while")) && toks.t(i.saturating_add(1)).word("let") {
+        } else if t.word("if") || t.word("while") {
             cx.check_let(i, &mut out.sites);
         } else if t.word("include") && toks.t(i.saturating_add(1)).is("!") {
             let what = "an `include!` the lint doesn't follow";
@@ -572,7 +587,7 @@ impl Cx<'_> {
                 continue;
             }
             let c = self.t.pair(paren);
-            let Some(b) = wildcard(self.t.s(paren.saturating_add(1), c)) else {
+            let Some(b) = or_wildcard(self.t.s(paren.saturating_add(1), c)) else {
                 continue;
             };
             let top = k == p0 && c.saturating_add(1) == p1;
@@ -635,7 +650,23 @@ impl Cx<'_> {
     fn body_end(&self, s: usize, close: usize) -> Result<usize, &'static str> {
         let t = self.t;
         let bad = "a `match` arm body the lint can't read";
+        // A label (`'a: loop`, `'a: {`) or an `async` / `const` block is block-like too.
+        let mut s = s;
+        let labeled = t.t(s).kind == Kind::Life && t.t(s.saturating_add(1)).is(":");
+        if labeled {
+            s = s.saturating_add(2);
+        }
+        let mut k = s;
+        while ["async", "move", "const"].iter().any(|w| t.t(k).word(w)) {
+            k = k.saturating_add(1);
+        }
+        if k > s && t.t(k).is("{") {
+            s = k;
+        }
         let first = t.t(s);
+        if labeled && !first.is("{") && !["loop", "while", "for"].iter().any(|w| first.word(w)) {
+            return Err(bad);
+        }
         let block_end = if s >= close {
             return Err(bad);
         } else if first.is("{") {
@@ -727,11 +758,22 @@ impl Cx<'_> {
         forms.contains(&got)
     }
 
-    /// Item 2 for `if let` and `while let` at `i` (and each `let` of a chain).
+    /// Item 2 for each `let` of the condition of the `if` or `while` at `i`: the condition
+    /// ends at its block, or at the `=>` of a match guard.
     fn check_let(&self, i: usize, sites: &mut Vec<Site>) {
-        let Some(open) = self.brace(i.saturating_add(1), self.t.len()) else {
-            return sites.push(self.site(i, Rule::Unreadable, "an `if let` with no block"));
+        let Some(mut open) = self.brace(i.saturating_add(1), self.t.len()) else {
+            if self.t.t(i.saturating_add(1)).word("let") {
+                sites.push(self.site(i, Rule::Unreadable, "an `if let` with no block"));
+            }
+            return;
         };
+        let mut k = i.saturating_add(1);
+        while k < open {
+            if self.t.t(k).is("=>") {
+                open = k;
+            }
+            k = self.t.skip(k);
+        }
         let mut k = i.saturating_add(1);
         while k < open {
             if !self.t.t(k).word("let") {
@@ -765,6 +807,28 @@ fn is_binding(t: &Tok) -> bool {
         "_" | "mut" | "ref" | "true" | "false" | "self"
     );
     t.kind == Kind::Ident && !keyword && t.text.starts_with(|c: char| c.is_lowercase() || c == '_')
+}
+
+/// [`wildcard`] of `inner`, or of any alternative of an or-pattern `inner` (`A | _`), which
+/// binds nothing the lint reads.
+fn or_wildcard(inner: &[Tok]) -> Option<String> {
+    let mut alts: Vec<&[Tok]> = Vec::new();
+    let (mut depth, mut from) = (0usize, 0usize);
+    for (k, t) in inner.iter().enumerate() {
+        if t.opens() {
+            depth = depth.saturating_add(1);
+        } else if t.closes() {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && t.is("|") {
+            alts.push(inner.get(from..k).unwrap_or(&[]));
+            from = k.saturating_add(1);
+        }
+    }
+    if alts.is_empty() {
+        return wildcard(inner);
+    }
+    alts.push(inner.get(from..).unwrap_or(&[]));
+    alts.iter().any(|a| wildcard(a).is_some()).then(String::new)
 }
 
 /// When `inner` matches anything (`_`, `..`, `b`, `mut b`, `ref b`, `ref mut b`, `b @ _`):
