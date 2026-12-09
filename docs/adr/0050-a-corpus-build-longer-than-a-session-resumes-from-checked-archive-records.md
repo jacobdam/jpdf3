@@ -59,20 +59,23 @@ runs and what proves that the output equals one uninterrupted run**.
    specs/tooling/corpus.md item 7 apply), under a `build/<tier>/` directory, one file per sampled
    archive. It holds the archive's URL and pin (length and end blob, ADR 0023 item 5) and, for
    each planned member in directory order, its name, its local header offset (the central
-   directory's, which the plan has) and the git blob id of its decoded bytes. It is written only
+   directory's, which the plan has), the data offset its local header gave when its bytes were
+   read, and the git blob id of those decoded bytes. It is written only
    after every planned member of that archive has been read, decoded, CRC-checked and kept
    (point 3), staged under a new name (`create_new`, a name with the run's process id that no run
    reads) and renamed into place, never written through a link.
    **A record is hostile input.** It is opened as `fetch` opens a cached file (no link followed,
    a regular file only, a non-blocking open whose handle is checked again; specs/tooling/corpus.md
-   item 6), read with a cap of 32 MiB (65 535 entries, the zip reader's limit, of at most 318
-   bytes each: a 255-byte name, a 20-digit offset, a 40-digit blob id and three separators,
+   item 6), read with a cap of 32 MiB (65 535 entries, the zip reader's limit, of at most 339
+   bytes each: a 255-byte name, two 20-digit offsets, a 40-digit blob id and four separators,
    fit under it with the header line), and parsed strictly; a blob id must be 40 lowercase hex
    digits before it names a path. A record refused by any of these is not used (point 6).
    **One run per tier at a time.** A run holds an exclusive lock on a file in `build/<tier>/`
    (`File::try_lock`, which the OS drops when the process dies) and refuses to start when
-   another run holds it (a usage error); holding it, it removes the staged names a killed run
-   left there.
+   another run holds it (a usage error); the lock file is opened under the same rules as a
+   record (no link followed, a regular file only, a non-blocking open whose handle is checked
+   again), and anything else at its name is a usage error, before any request. Holding it, the
+   run removes the staged names a killed run left there.
 3. **The build keeps what it read.** Each archive member's decoded bytes are written to
    `<cache>/<tier>/<blob>.pdf` exactly as `fetch` writes a file (a `.part` file created new,
    checked for size and blob id, then renamed; specs/tooling/corpus.md item 6). So the files a
@@ -102,14 +105,18 @@ runs and what proves that the output equals one uninterrupted run**.
    blob id.
    - **To skip an archive** (not read it in this run), a record must pass point 2's read, its URL
      and pin must equal this run's plan for that archive, and its members (names and local header
-     offsets, in order) must equal this run's planned members for it. A run that doesn't publish
+     offsets, in order) must equal this run's planned members for it (the data offsets are
+     checked at publish). A run that doesn't publish
      checks no more than that.
    - **To publish**, a run checks every record again, those it wrote itself included: each
      member's kept file `<cache>/<tier>/<blob>.pdf` must pass `fetch`'s verification (a regular
      file of the member's size with that blob id) and its CRC-32 must equal the pinned central
      directory's for that member; and the run reads every planned member's local header again
-     (one ranged read each, about 62 000 for a shard, through ADR 0023 item 5's checks), so
-     each row's data offset is its own computation, not a record's.
+     (one ranged read each, about 62 000 for a shard, through ADR 0023 item 5's checks) and
+     computes each member's data offset from it, which must equal the record's: the record's
+     offset is where the bytes its blob id and CRC-32 were checked on came from, so a local
+     header the host changed between runs fails the record. Each row's data offset is then the
+     publishing run's own computation, and also the offset the kept bytes were read at.
    A record that fails any of these is deleted and its archive read again, under the same
    deadline; it is never an error and never trusted. The number of records not used is printed.
 7. **The pins.** Records are bound to pins: with the committed pins file a record must match
@@ -119,8 +126,11 @@ runs and what proves that the output equals one uninterrupted run**.
 8. **Equality.** By points 1, 6 and 7, the manifest and pins a run publishes are byte for byte
    what one uninterrupted run with the same code, pins and host bytes writes: everything but the
    blob ids is the publishing run's own computation (the data offsets included, from the local
-   headers it reads again), and each blob id is checked against kept bytes whose CRC-32 the
-   pinned directory fixes, the same check a one-pass build makes on the bytes it reads.
+   headers it reads again, each equal to the offset its kept bytes were read at), and each blob
+   id is checked against kept bytes whose CRC-32 the pinned directory fixes, the same check a
+   one-pass build makes on the bytes it reads at that offset. A local header the host changed
+   between runs sends its archive back to be read, so the result is a one-pass build's on the
+   host's current bytes (rows, or the CRC-32 failure such a build would report).
 9. **ADR 0023 is amended:** item 5's build still hashes each member once, now possibly across
    several runs of point 4, and reads each local header once more when it publishes; item 7's
    shard is built by as many runs as its deadline needs; item 8's "to download at each run"
@@ -168,13 +178,15 @@ injected:
   member more, one less, one header offset changed), a kept file is missing, has another size
   or another blob id, or holds other bytes of the same size whose blob id the record carries
   (so only the CRC-32 check catches it); and a local header whose extra field changed on the
-  host between runs gives the publishing run's own data offset;
+  host between runs (same central directory, so the same pin) makes the publishing run read
+  that archive again rather than publish the new offset with the old bytes;
 - (d) a member that fails after its attempts in the third archive: exit 1, the first two
   archives' records stay, and the rerun reads only the third;
 - (e) `--repin` with the host changing one archive between runs reads only that archive again,
   and the written pins are the second run's;
-- (f) a second run on the same tier while the first holds the lock is refused, and a staged
-  record name left by a killed run is removed and never read.
+- (f) a second run on the same tier while the first holds the lock is refused; a symbolic
+  link, a FIFO or a directory at the lock file's name is a usage error without a hang; and a
+  staged record name left by a killed run is removed and never read.
 Task 2 measures it on the real host (Enforcement 3).
 
 What still passes: a record and a kept file both replaced by someone who can write the cache,
@@ -200,7 +212,7 @@ more against the kept files (specs/tooling/corpus.md item 6).
 | # | Task (one issue, one PR, ≤ 1500 added lines, at most one new trait family, tool or crate) | Depends on |
 |---|---|---|
 | 1 | **Resumable archive build** in `tools/corpus` (points 1 to 7): the records, the kept files, the deadline flag and its exit status, the record read (point 2's hostile-input rules) and the lock, the publish check with its local header pass, the checked-archive type, and `make_dirs` moved to the publish step; tests (a) to (f); specs/tooling/corpus.md items 5, 7, 10 and 11, Errors, Limits (disk: about 60 GB kept per shard) and Tests. Estimate: about 450 lines of code, so about 900 with tests, plus about 120 of spec. | #1192 |
-| 2 | **Replay the regress build** on the Mac mini, against the committed pins (no `--repin`, so a host change fails the plan instead of showing as a diff): `build regress` stopped by its deadline at least twice and run until it publishes; `git diff` of `regress.tsv` against main must be empty (else a `bug` issue with the diff, and #1182 waits for its fix), and the archives each run read (printed by the run) must add up to the 200 sampled archives, each read once, so a build that ignores its records fails the replay; record the runs, their times, the publishing run's header pass and kept-file check times in specs/tooling/corpus.md Performance. About 90 minutes of network, under 50 added lines. | task 1 |
+| 2 | **Replay the regress build** on the Mac mini, against the committed pins (no `--repin`, so a host change fails the plan instead of showing as a diff): `build regress` stopped by its deadline at least twice and run until it publishes; `git diff` of `regress.tsv` against main must be empty (else a `bug` issue with the diff, and #1182 waits for its fix), and the archives each run read (printed by the run) must add up to the 200 sampled archives, each read once except an archive read again after its run printed it among the records not used (point 6), so a build that ignores its records fails the replay; record the runs, their times, the publishing run's header pass and kept-file check times in specs/tooling/corpus.md Performance. About 90 minutes of network, under 50 added lines. | task 1 |
 
 ## What reviewers check against
 P35, added to docs/PRINCIPLES.md by this ADR, in particular its Reviewers check line: "no write
