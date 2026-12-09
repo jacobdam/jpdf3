@@ -55,7 +55,8 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
      an arm whose pattern is `_` or a binding, unless the body returns the binding unchanged as
      item 3 allows for `b @ …`.
 
-   `Err(MEMORY)` and `Err(Kind::A)` (a constant or a path) are specific, not catch-alls.
+   `Err(MEMORY)`, `Err(Kind::A)` (a constant or a path), `Err(true)` and `Err(self)` are
+   specific, not catch-alls. An arm whose pattern names `NeedData` is judged by item 2 only.
 5. **Rule `cell`.** In `jpdf-syntax` and `jpdf-cos` only, every `Cell` or `RefCell` identifier
    (a field's type, a type alias, a local, a path such as `std::cell::Cell::get`) outside
    `CELL_MODULES`: `crates/jpdf-syntax/src/doc_state.rs` (`DocState`) and
@@ -148,7 +149,8 @@ Not applicable (a command-line check).
 Any host with the Rust toolchain; it is plain Rust with no external tool. `ci linux` runs it.
 
 ## Performance
-Under a second on the three crates (20 files, about 120 `match` expressions).
+About 0.1 s of CPU on the three crates (20 files, 116 `match` expressions on main, measured
+on the Mac mini), after the xtask build.
 
 ## Tests
 `xtask/src/reader_lint/tests.rs`:

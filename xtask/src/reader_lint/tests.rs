@@ -417,19 +417,20 @@ fn the_module_walk_reads_non_test_modules() {
         &root,
         "k/src/lib.rs",
         "mod a;\n#[cfg(test)]\nmod a_tests;\n#[path = \"x/y.rs\"]\nmod b;\npub(crate) mod c;\n\
-         pub mod d { fn g() {} }\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod t;",
+         pub mod d { fn g() {} }\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod t;\n#[doc = \"missing.rs\"]\nmod z;",
     );
     write(&root, "k/src/a.rs", &format!("mod inner;\n{BAD}"));
     write(&root, "k/src/a/inner.rs", BAD);
     write(&root, "k/src/x/y.rs", BAD);
     write(&root, "k/src/c/mod.rs", &format!("mod e;\n{BAD}"));
     write(&root, "k/src/c/e.rs", BAD);
+    write(&root, "k/src/z.rs", BAD);
     // Not reached: test modules and a file no `mod` names.
     write(&root, "k/src/a_tests.rs", BAD);
     write(&root, "k/src/t.rs", BAD);
     write(&root, "k/src/orphan.rs", BAD);
     let r = lint(&root, &ONE).unwrap();
-    assert_eq!(r.files, 6);
+    assert_eq!(r.files, 7);
     let files: Vec<&str> = r.sites.iter().map(|s| s.file.as_str()).collect();
     let want = [
         "k/src/a.rs",
@@ -437,9 +438,10 @@ fn the_module_walk_reads_non_test_modules() {
         "k/src/c/e.rs",
         "k/src/c/mod.rs",
         "k/src/x/y.rs",
+        "k/src/z.rs",
     ];
     assert_eq!(files, want);
-    assert_eq!(r.matches, 5);
+    assert_eq!(r.matches, 6);
 }
 
 #[test]
