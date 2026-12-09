@@ -96,12 +96,11 @@ def make_tree(src):
 
 
 def cwd_cases(root):
-    """Relative paths resolved against the event's cwd: (file_path, cwd, expected exit)."""
-    ops = os.path.join(root, "ops")
-    return [("judge/corpus/EXAM.tsv", ops, 2), ("judge/corpus/exam.tsv", ops, 2),
-            ("../ops/judge/corpus/exam.tsv", os.path.join(root, "crates"), 2),
-            ("../.SSH/id_ed25519", os.path.join(HOME, "x"), 2),
-            ("judge/corpus/train.tsv", ops, 0), ("judge/verdict.py", ops, 0)]
+    """The Read branch never reads the event's cwd, as on main: a non-string cwd neither crashes
+    it nor turns a block into a pass. (file_path, cwd, expected exit)."""
+    return [("~/.ssh/id_ed25519", 5, 2), ("~/.SSH/id_ed25519", ["x"], 2),
+            (os.path.join(root, "ops/judge/corpus/exam.tsv"), 5, 2),
+            ("ops/judge/corpus/EXAM.tsv", ["x"], 2), (os.path.join(root, "ops/judge/verdict.py"), 5, 0)]
 
 
 # A non-string file_path is read as its str(): a list holding a credential spelling blocks, and

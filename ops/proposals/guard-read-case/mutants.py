@@ -22,8 +22,8 @@ MUTANTS = [
      'if p.endswith("exam.tsv") and "ops/judge/corpus" in fp:'),
     ("if any(s in p + \"/\" for s in SECRET_READ):", "if any(s in full + \"/\" for s in SECRET_READ):"),
     ('fp = str(ti.get("file_path") or "")', 'fp = ti.get("file_path", "")'),
-    ("os.path.normpath(os.path.join(cwd, os.path.expanduser(fp)))",
-     "os.path.normpath(os.path.expanduser(fp))"),
+    ("full = os.path.normpath(os.path.expanduser(fp))",
+     "full = os.path.normpath(os.path.join(cwd, os.path.expanduser(fp)))"),
 ]
 dst = os.path.join(os.path.dirname(copy), "mutant", ".claude", "hooks")
 os.makedirs(dst, exist_ok=True)

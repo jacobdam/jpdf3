@@ -26,10 +26,8 @@ alias of the sealed exam manifest names the manifest. Run on main's guard with a
 
 The manifest test also reads only the raw spelling, so `ops/judge//corpus/<manifest>` (a doubled
 slash) and `ops/x/../judge/corpus/<manifest>` pass on main too, whatever their case: neither raw
-string contains `ops/judge/corpus`. A relative `file_path` is never joined to the event's `cwd`,
-so `judge/corpus/<manifest>` read from `ops/` passes, and so does `../.SSH/<key>` from a home
-subdirectory. And a `file_path` that isn't a string (a list, a number, null) crashes the branch
-at `.endswith`, which fails open (exit 1).
+string contains `ops/judge/corpus`. And a `file_path` that isn't a string (a list, a number,
+null) crashes the branch at `.endswith`, which fails open (exit 1).
 
 The Grep and Glob rules (`check_search`, applied with guard-dequote) already compare
 lower-cased real paths (`_canon`); PR #1099 (re-proposed as #1168, ADR 0047 task 1) folds the
@@ -38,7 +36,7 @@ case of the protected-path write rules. Neither touches the Read branch.
 ## The change
 ```python
 fp = str(ti.get("file_path") or "")
-full = os.path.normpath(os.path.join(cwd, os.path.expanduser(fp)))
+full = os.path.normpath(os.path.expanduser(fp))
 for p in (fp.casefold(), full.casefold()):
     if p.endswith("exam.tsv") and "ops/judge/corpus" in p:
         raise Block("the exam corpus is sealed (CONSTITUTION 13)")
@@ -47,18 +45,14 @@ for p in (fp.casefold(), full.casefold()):
 ```
 
 - Both rules run on both spellings: the raw one, which main's manifest test reads, and the
-  normalized one, which main's credential test reads, now joined to the event's `cwd` (as
-  `check_search` joins its root), each folded with `str.casefold`. The checks are substring and
-  suffix tests: joining leaves an absolute path as it is and keeps a relative one's normalized
-  text as the tail of the joined path (a leading `..` resolves away, the components after it
-  stay), and `SECRET_READ` and the two literals are already lower case, which casefold leaves
-  unchanged. So every check main makes still matches, folded, and the change blocks a superset
-  of what main blocks.
+  normalized one, which main's credential test reads, each folded with `str.casefold`. Every
+  check main makes is still made on the same string, folded (`SECRET_READ` and the two literals
+  are already lower case, which casefold leaves unchanged), so the change blocks a superset of
+  what main blocks. Like main's, the branch never reads the event's `cwd`.
 - `casefold` rather than `lower`: it also maps the long s (U+017F) to `s`, so `~/.ſsh/` is
   blocked. Whether APFS treats U+017F as `s` is not measured; on a volume that doesn't, the rule
   only blocks a path that names nothing secret.
-- Checking the normalized spelling for the manifest closes the doubled-slash and `..` forms,
-  and the join closes the `cwd`-relative ones.
+- Checking the normalized spelling for the manifest closes the doubled-slash and `..` forms.
 - `str(... or "")` makes a missing or non-string `file_path` a string, so the branch no longer
   crashes on it (Claude Code's Read tool sends a string; this only removes the fail-open): a
   list holding a credential spelling blocks, since its `str()` holds the spelling; a number or
@@ -73,6 +67,12 @@ through a path with no `.ssh` in it. The guard compares spellings and can't see 
 OS sandbox is the fix (ops/proposals/sandbox-reads.md, which names links among what only the
 sandbox stops; #1194). This proposal keeps the guard's spelling rules consistent until then.
 
+**Not covered: a relative `file_path`.** As on main, it is not joined to the event's `cwd`, so
+`judge/corpus/<manifest>` read with `cwd` `ops/` passes, and so does `../.SSH/<key>` from a home
+subdirectory (Claude Code's Read tool asks for an absolute path). Joining it reads `cwd`, which
+crashes on a non-string `cwd` today (review round 2 of PR #1251), so it goes with #1252, which
+makes the guard validate the event first.
+
 **Overlap with #1168** (the guard.diff of PR #1099, re-proposed): it changes the write rules
 (`is_protected_rel`, `is_home_claude`, `check_write_path`) and adds Write cases to the self-test
 after the `~/.claude/projects` cases; this diff changes only the Read branch and adds Read cases
@@ -86,15 +86,17 @@ applies with `git apply` (line offsets only); the steps below check that.
   path under `$HOME` and behind an `x/..` segment, plus each directory itself; the manifest in
   13 spellings (each segment upper case alone, mixed cases, a doubled slash, `./`, `..`),
   absolute and relative, and under another checkout's root; the raw-only form main blocks
-  (`ops/judge/corpus/../x/<manifest name>`) and a case alias of it; relative paths against
-  another `cwd` (four blocked, two allowed); and four non-string `file_path` values.
+  (`ops/judge/corpus/../x/<manifest name>`) and a case alias of it; five events with a
+  non-string `cwd` (four blocked, one allowed: the branch doesn't read it); and four non-string
+  `file_path` values.
 - **Over-blocking.** Near misses stay allowed: `~/.sshx/`, `~/.SSH-notes/`, the parent of each
   credential directory, `ops/judge/exam.tsv`, a sibling corpus file, the corpus README, a
   `.md` file named after the manifest, `docs/EXAM.tsv`, `crates/x/EXAMPLE.rs`, `verdict.py`.
 - **Crash.** A guard crash fails open (exit 1); the test counts any exit other than the
   expected 0 or 2 as a failure, and the change removes the crash of a non-string `file_path`.
-  A `tool_input` that isn't an object, or a non-string `cwd`, still crashes `check` for every
-  tool, on main and with the diff; that is outside the Read branch and filed separately (#1252).
+  A `tool_input` that isn't an object crashes `check` for every tool, and a non-string `cwd`
+  the branches that join it (Write and Grep, for two), on main and with the diff; the Read
+  branch doesn't read `cwd`. That is outside the Read branch and filed separately (#1252).
 - **What a broken guard still passes:** a link (above). The guard never opens the path a Read
   event names, so no case reads a credential or the corpus.
 - **Limits:** none added; casefold is linear in the path's length.
@@ -104,15 +106,15 @@ applies with `git apply` (line offsets only); the steps below check that.
 tree (a `.git` directory and `.claude/hooks/guard.py`, under `$SCRATCH` or the system temp
 directory), runs it exactly as the PreToolUse hook does (`python3 -I guard.py`, a Read event as
 JSON on stdin, `JPDF_OWNER` removed from the environment) and checks the exit code of each case,
-then runs the copy's `--selftest` in that tree: 72 block cases, 16 allow cases, 6 relative
-paths against another `cwd`, 4 non-string `file_path` values, the self-test.
+then runs the copy's `--selftest` in that tree: 72 block cases, 16 allow cases, 5 events with
+a non-string `cwd`, 4 non-string `file_path` values, the self-test.
 
 Results on 2026-12-09 (macOS, `/usr/bin/python3` 3.9.6):
 
 | Guard | Result |
 |---|---|
-| main's `.claude/hooks/guard.py` (17e734b) | 33 passed, 66 failed: every block case that changes a letter's case, uses the long s, doubles a slash or uses `..` before `judge` fails, and so do three of the four blocked `cwd` cases and all four non-string cases (exit 1, a crash); the exact spellings, the raw-only form, every allow case, the `cwd` case whose raw text names `ops/judge/corpus`, and the self-test pass |
-| the copy with `guard.diff` applied | 99 passed, 0 failed; its `--selftest` 321/321 |
+| main's `.claude/hooks/guard.py` (17e734b) | 33 passed, 65 failed: every block case that changes a letter's case, uses the long s, doubles a slash or uses `..` before `judge` fails, and so do the two case-alias `cwd` cases and all four non-string `file_path` cases (exit 1, a crash); the exact spellings, the raw-only form, every allow case, the other three `cwd` cases and the self-test pass |
+| the copy with `guard.diff` applied | 98 passed, 0 failed; its `--selftest` 321/321 |
 
 `cargo xtask protected-tests --copy .claude/hooks/guard.py=<the copy>` on the same Mac: every
 entry passes (`rust-lexer-strip-guard` 112 table checks, `guard-reactions` 165 passed).
@@ -121,7 +123,8 @@ Hand mutants of the copy (`mutants.py`, 10 replacements): no fold, folding only 
 spelling, folding only the normalized spelling, checking only the raw spelling, checking only
 the normalized spelling, `lower` for `casefold` (killed by the long s), the manifest test on the
 raw unfolded path, the credential test on the normalized unfolded path, main's
-`ti.get("file_path", "")` for the `str()` line, and no `cwd` join. All 10 are killed. The raw
+`ti.get("file_path", "")` for the `str()` line, and joining `cwd` (round 2's R2.1). All 10 are
+killed. The raw
 spelling's check is kept only so the change never allows what main blocks: the paths it alone
 catches (`ops/judge/corpus/../x/<manifest name>`, which main blocks, and its case alias) name,
 lexically, `ops/judge/x/…`, no manifest; the test pins both.
