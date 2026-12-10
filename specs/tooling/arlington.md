@@ -715,7 +715,8 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   swap reads it (`a_fifo_swapped_in_before_the_open_is_refused`, where `OPEN_FLAGS` is set);
   a FIFO in place of a dirty unit's cached dep-info file makes the next `cargo check` time
   out with a 5 s limit, the error names the killed process group, and no process naming the
-  fixture is left (`a_cargo_run_that_hangs_is_killed_with_its_group`); the member control passes nested members (`bindings/native/demo`) and names each
+  fixture is left (`a_cargo_run_that_hangs_is_killed_with_its_group`, which also pins the
+  real limit at 600 s); the member control passes nested members (`bindings/native/demo`) and names each
   `crates/*` or `bindings/*` manifest directory that isn't one. The cells
   (`each_cell_compiles_only_its_own_read`, ADR 0024 Verification): `Cell::all()` has 12
   cells, an exhaustive match with no wildcard arm maps each to its own read, and the 12 read

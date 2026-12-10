@@ -1174,6 +1174,8 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
     assert!(Command::new("mkfifo").arg(d).status().unwrap().success());
     std::fs::write(ws.join("shipped/src/lib.rs"), "pub const A: u8 = 2;\n").unwrap();
 
+    // The real limit, which only a hang reaches: 600 s.
+    assert_eq!(CARGO_TIMEOUT, Duration::from_secs(600));
     let started = Instant::now();
     let timeout = Duration::from_secs(5);
     let r = check_cells(&ws, &shipped, &target, false, &[cell], timeout);
