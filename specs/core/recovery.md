@@ -70,8 +70,9 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    for (specs/core/streams.md item 7). A search's `endstream` sets no `EndstreamGlued`, whatever
    follows it: the search's own kind covers that reading. An `/XRefStm` stream read and then
    ignored takes its kinds back with the rest of its read
-   (`an_ignored_xrefstm_takes_back_its_stream_kinds`). The rebuild scan's stream reads note
-   them too, and they are dropped with the chain's view (specs/core/rebuild.md item 6).
+   (`an_ignored_xrefstm_takes_back_its_stream_kinds`). The rebuild scan's stream reads may note
+   `StreamDataStart` and `StreamLengthRecovered`, which are dropped with the chain's view
+   (specs/core/rebuild.md item 6); the scan makes no `EndstreamGlued` check.
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
    reads a kid's `/Type`. They are read after the kids have been walked, so a malformed tree

@@ -849,28 +849,59 @@ fn a_failed_stream_resolve_notes_no_stream_kind() {
     assert_eq!(doc.recovery(), Recovery::default());
 }
 
-/// PR #1320 S1.1: the rebuild scan's check at a usable length's end (`gap`) reads at most
-/// `gap` + 9 bytes and makes no glued check: with 4 spaces and `endstreamx`, it charges the
-/// marker, the 4 spaces and `endstream` (14 bytes) and notes no `EndstreamGlued`; with no gap,
-/// the same body notes it, for the same charge.
+/// PR #1320 S1.1, R2.1, S2.1: the rebuild scan's check at a usable length's end (`gap`) reads
+/// at most `gap` + 9 bytes and makes no glued check. The read itself is pinned: `endstream`
+/// ends chunk 0 and the byte after it, `x`, starts chunk 1, which the store doesn't hold. With
+/// gap 4 the body reads without asking for chunk 1 (the marker, 4 spaces and `endstream`
+/// charged, 14 bytes, no `EndstreamGlued`); with no gap the same body is `NeedData` for chunk 1,
+/// and with every chunk held it notes `EndstreamGlued` for the same charge.
 #[test]
 fn the_scans_length_check_makes_no_glued_check() {
-    use crate::Tolerance;
     use crate::lexer::{LexBudget, Parser};
     use crate::stream::{Length, read_body_within};
+    use crate::{CHUNK, FileBytes, Tolerance};
     let limits = Limits::default();
-    let data = b"\nabc    endstreamx";
-    for (gap, glued) in [(Some(4), false), (None, true)] {
+    let body = b"\nabc    endstream";
+    let start = CHUNK.saturating_sub(body.len());
+    let mut data = vec![b'z'; start];
+    data.extend(body);
+    data.extend(b"x more");
+    let store = |held: &[usize]| {
+        let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        let mut s = FileBytes::new(len, &limits).expect("within the limit");
+        for (i, chunk) in data.chunks(CHUNK).enumerate() {
+            if held.contains(&i) {
+                s.supply(i, chunk).expect("a new chunk");
+            }
+        }
+        s
+    };
+    let range = start.saturating_add(1)..start.saturating_add(4);
+    for (gap, held, glued) in [
+        (Some(4), &[0][..], Some(false)),
+        (None, &[0][..], None),
+        (None, &[0, 1][..], Some(true)),
+    ] {
+        let bytes = store(held);
         let budget = LexBudget::new(data.len(), &limits);
-        let mut p = Parser::new(&data[..], 0, &limits, &budget);
-        let got = read_body_within(&mut p.lexer, || Ok(Length::Value(3)), gap);
-        assert!(matches!(got, Ok(ref r) if *r == (1..4)), "{gap:?}: {got:?}");
-        assert_eq!(budget.used(), 14, "{gap:?}");
-        assert_eq!(
-            budget.noted().contains(Tolerance::EndstreamGlued),
-            glued,
-            "{gap:?}"
-        );
+        let mut p = Parser::new(crate::input::Input::from(&bytes), start, &limits, &budget);
+        let got =
+            read_body_within(&mut p.lexer, || Ok(Length::Value(3)), gap).map_err(SyntaxError::from);
+        match glued {
+            Some(glued) => {
+                assert_eq!(got, Ok(range.clone()), "{gap:?} {held:?}");
+                assert_eq!(budget.used(), 14, "{gap:?} {held:?}");
+                assert_eq!(
+                    budget.noted().contains(Tolerance::EndstreamGlued),
+                    glued,
+                    "{gap:?} {held:?}"
+                );
+            }
+            None => assert!(
+                matches!(&got, Err(SyntaxError::NeedData(set)) if set.as_slice() == [1]),
+                "{gap:?} {held:?}: {got:?}"
+            ),
+        }
     }
 }
 
