@@ -409,11 +409,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   was at its operation's last commit point; every `NeedData` names at least one chunk not held when it
   was returned; no code outside `FileBytes` reads the file's bytes.
 - **Decided in:** ADR 0045.
-- **Enforced by:** nothing yet. ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
+- **Enforced by:** ADR 0045 tasks 3 to 5 add the types (`XrefDocument` owns
   `FileBytes`; its mutable state is `DocState`, written only through logged methods), task 6
-  the starved-source harness (measurement), task 7 the `cargo xtask` lint on `NeedData` arms,
-  catch-all error arms and `Cell`/`RefCell` fields outside `DocState` and `FileBytes`; reviewer vigilance for
-  what they don't see.
+  the starved-source harness (measurement), and task 7 (#1158) the lint `cargo xtask
+  reader-lint` in `cargo xtask ci linux` on `NeedData` arms, catch-all error arms and
+  `Cell`/`RefCell` outside `DocState`'s and `FileBytes`'s modules, with its allow list
+  (specs/tooling/reader-lint.md); reviewer vigilance for what they don't see.
 - **Reviewers check:** no reader holds or builds a `&[u8]` or `Vec<u8>` of the whole file; no
   code catches `NeedData` outside the engine's supply loop, by an arm or by a combinator; every
   write a reader makes that outlives a run goes through a `DocState` method that logs it, and
