@@ -1,5 +1,6 @@
 //! specs/tooling/arlington.md item 10, third check (#225): what the compiler reads for the
-//! shipped packages, not what their text says. `cargo check` writes a dep-info file per unit
+//! shipped packages (the shipped set of [`shipped_set`], as the graph check in `model.rs`
+//! classifies it), not what their text says. `cargo check` writes a dep-info file per unit
 //! listing every source file rustc read (modules, `#[path]` modules, `include_str!`,
 //! `include_bytes!`, however the path was built); each must lie inside that unit's own package
 //! directory, so no shipped compilation reads `tools/arlington/data` (or any other package's
@@ -11,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use jpdf_testgen::json::{self, Value};
+
+mod shipped_set;
+use shipped_set::{SHIPPED_TOOLS, is_shipped};
 
 /// Largest dep-info file read; the real ones are a few KiB.
 const MAX_DEPINFO_BYTES: u64 = 16 * 1024 * 1024;
@@ -352,7 +356,8 @@ fn parse_depinfo(text: &str) -> Result<BTreeSet<String>, String> {
 }
 
 #[cfg(test)]
-/// The workspace packages under `crates/` and `bindings/`, from `cargo metadata --no-deps`.
+/// The workspace members in the shipped set ([`is_shipped`] of their directory relative to
+/// `root`), from `cargo metadata --no-deps`.
 fn shipped_packages(root: &Path) -> Vec<(String, PathBuf)> {
     let out = Command::new(env!("CARGO"))
         .args([
@@ -368,7 +373,6 @@ fn shipped_packages(root: &Path) -> Vec<(String, PathBuf)> {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let meta = json::parse(&String::from_utf8(out.stdout).unwrap()).unwrap();
-    let shipped = [root.join("crates"), root.join("bindings")];
     let mut found = Vec::new();
     for p in meta.get("packages").and_then(Value::as_array).unwrap() {
         let name = p.get("name").and_then(Value::as_str).unwrap();
@@ -378,7 +382,8 @@ fn shipped_packages(root: &Path) -> Vec<(String, PathBuf)> {
             .unwrap()
             .canonicalize()
             .unwrap();
-        if shipped.iter().any(|s| dir.starts_with(s)) {
+        let rel = dir.strip_prefix(root).ok().and_then(Path::to_str);
+        if rel.is_some_and(is_shipped) {
             found.push((name.to_owned(), dir));
         }
     }
@@ -422,10 +427,13 @@ fn the_member_control_allows_nested_bindings() {
 fn shipped_compilations_read_only_their_own_package() {
     let root = repo_root().canonicalize().unwrap();
     let pkgs = shipped_packages(&root);
-    // Positive control: every directory under crates/ or bindings/ with a manifest is a
-    // shipped package.
+    // Positive controls: every directory under crates/ or bindings/ with a manifest, and
+    // every shipped tool, is a shipped package.
     let seen: Vec<PathBuf> = pkgs.iter().map(|(_, d)| d.clone()).collect();
     assert_eq!(non_members(&root, &seen), Vec::<PathBuf>::new());
+    for tool in SHIPPED_TOOLS {
+        assert!(seen.contains(&root.join(tool)), "{tool} is not checked");
+    }
     let names: Vec<String> = pkgs.iter().map(|(n, _)| n.clone()).collect();
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads");
     let reads = shipped_reads(&root, &names, &target, true).unwrap();
@@ -468,8 +476,7 @@ fn fixture(ws: &Path, lib: &str) {
     .unwrap();
     std::fs::write(
         ws.join("shipped/Cargo.toml"),
-        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-         [features]\nf = []\non = []\ndefault = [\"on\"]\n",
+        "[package]\nname = \"shipped\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     )
     .unwrap();
     std::fs::write(ws.join("outside.txt"), "data").unwrap();

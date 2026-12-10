@@ -4,6 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod shipped_set;
+use shipped_set::{SHIPPED_TOOLS, is_shipped};
+
 use jpdf_arlington::model::{
     Gate, Indirect, KeyName, Model, Required, Since, TypeAlt, ValueType, Version,
 };
@@ -996,15 +999,6 @@ fn cli_checks_the_vendored_copy_by_default() {
     assert!(!cache.exists());
 }
 
-/// The tools that ship to users, so are product like `crates/` and `bindings/` (CONSTITUTION
-/// 8; the judge's `SHIPPED_TOOLS` in `ops/judge/policy.py`, which this list must follow).
-const SHIPPED_TOOLS: [&str; 1] = ["tools/jpdf-cli"];
-
-/// The workspace directories of tooling (CONSTITUTION 8, the judge's `TOOLING_DIRS` in
-/// `ops/judge/policy.py`): a member under one of them is tooling unless it is a
-/// [`SHIPPED_TOOLS`] directory. Every other member is product, `apps/` included (#951).
-const TOOLING_DIRS: [&str; 2] = ["tools", "xtask"];
-
 /// The path of the package a `cargo tree --prefix none` line names, relative to `root` (`""`
 /// for `root` itself), or `None` when the line names no package under `root` (a registry
 /// package, or a path under a sibling such as `/rx` for `/r`).
@@ -1026,27 +1020,24 @@ fn workspace_members(listing: &str, root: &Path) -> std::collections::BTreeSet<S
         .collect()
 }
 
-/// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package
-/// in the shipped set: a workspace member (one of `members`, paths relative to `root`) that
-/// is under a [`SHIPPED_TOOLS`] directory or not under a [`TOOLING_DIRS`] one, as the judge
-/// classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2` is
-/// not `tools/jpdf-cli`). Any other package is not classified: a registry package, or a path
-/// package outside the workspace (a shipped member that reaches Arlington through it is printed
-/// on its own line).
+/// The lines of `cargo tree -i jpdf-arlington` output (`--prefix none`) that name a package in the
+/// shipped set ([`is_shipped`]): a workspace member (one of `members`, paths relative to `root`)
+/// that is under a [`SHIPPED_TOOLS`] directory or not under a `shipped_set::TOOLING_DIRS` one, as
+/// the judge classifies members. A directory matches only itself or one below it (`tools/jpdf-cli2`
+/// is not `tools/jpdf-cli`). Any other package is not classified: a registry package, or a path
+/// package outside the workspace (a shipped member that reaches Arlington through it is printed on
+/// its own line).
 fn shipped_dependents<'a>(
     tree: &'a str,
     root: &Path,
     members: &std::collections::BTreeSet<String>,
 ) -> Vec<&'a str> {
     let root = root.display().to_string();
-    let under = |rel: &str, d: &str| rel == d || rel.starts_with(&format!("{d}/"));
     tree.lines()
         .filter(|line| {
-            let Some(rel) = rel_path(line, &root).filter(|rel| members.contains(*rel)) else {
-                return false;
-            };
-            SHIPPED_TOOLS.iter().any(|d| under(rel, d))
-                || !TOOLING_DIRS.iter().any(|d| under(rel, d))
+            rel_path(line, &root)
+                .filter(|rel| members.contains(*rel))
+                .is_some_and(is_shipped)
         })
         .collect()
 }
@@ -1055,7 +1046,8 @@ fn shipped_dependents<'a>(
 /// 1. Through the resolved dependency graph (`cargo tree`, normal and build edges, so
 ///    transitive paths and any manifest syntax count): no package in the shipped set
 ///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
-///    [`TOOLING_DIRS`]) depends on `jpdf-arlington`. Dev-dependencies are allowed.
+///    `shipped_set::TOOLING_DIRS`) depends on `jpdf-arlington`. Dev-dependencies are
+///    allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
 ///
 /// The third check, on what the shipped compilations read, is in `tests/shipped_reads.rs`.

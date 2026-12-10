@@ -197,9 +197,11 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       must be a regular file, and a
       file over 64 MiB is a finding, read no further than one byte past the cap.
     - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
-      --locked --message-format=json` of every workspace package under `crates/` or
-      `bindings/` at any depth (from `cargo metadata --no-deps`; a positive control requires
-      every `crates/*` and `bindings/*` directory with a `Cargo.toml` among them), into its
+      --locked --message-format=json` of every workspace member in the shipped set (from
+      `cargo metadata --no-deps`, classified as the graph check above classifies it, by the
+      same lists in `tools/arlington/tests/shipped_set/`; positive controls require every
+      `crates/*` and `bindings/*` directory with a `Cargo.toml`, and each `SHIPPED_TOOLS`
+      directory, among them), into its
       own target directory under `CARGO_TARGET_TMPDIR`, in 12 configuration cells (the
       test's `Cell` type, ADR 0024): each of the dev and the release profile, with each of
       `--all-features`, the default features and `--no-default-features`, and each of two
@@ -231,8 +233,9 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     (only whole files are compared, and a copy in a unit's own directory is an allowed
     input), and a whole copy in a directory the word and blob scan doesn't walk (its bullet
     above lists what it walks; `crates/<name>/tests`, say) that only lib and bin targets of a
-    package whose directory holds it read (an allowed input; the same copy read by any other
-    unit, or by a build script or proc-macro, is a compiled finding);
+    package whose directory holds it read (an allowed input; in the builds the compiled check
+    runs, the same copy read by any other unit, or by a build script or proc-macro, is a
+    compiled finding);
     code that none of the checked builds compiles (another target than the host, another
     feature combination such as one a package's dependents outside the shipped set would
     enable, another profile setting, `cfg(test)`; `cargo check` compiles the lib and bin
@@ -681,8 +684,9 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   NotFound OS error. On the real tree, `apps/web/src/main.tsx` and
   `apps/macos/JPDF/StartView.swift` must be scanned.
 - `tools/arlington/tests/shipped_reads.rs` (item 10, compiled): the real shipped packages
-  read only their own files; on a fixture workspace, the package's own data through a
-  `concat!` path is clean and listed by one lib unit per cell (12), while each of
+  (`tools/jpdf-cli` among them) read only their own files; on a fixture workspace, the
+  package's own data through a `concat!` path is clean and listed by one lib unit per cell
+  (12), while each of
   `include_str!(concat!(…))`, `include_bytes!`, `#[doc = include_str!(…)]` and an
   `env!("CARGO_MANIFEST_DIR")` path to a file outside the package, a `#[path]`
   module outside it, a symlink inside it to a file outside it, a bin target's read and an
