@@ -223,6 +223,34 @@ fn objstm_head() -> String {
     format!("3 0 4 {} ", PAGE.len().saturating_add(1))
 }
 
+/// `data` with the `nth` (from 0) occurrence of `from` replaced by `to`, of the same length, so
+/// no offset moves: in [`stream_file`], occurrence 0 of a stream's bytes is the object stream's
+/// and 1 the cross-reference stream's.
+fn swap(data: Vec<u8>, from: &str, to: &str, nth: usize) -> Option<Vec<u8>> {
+    if from.len() != to.len() {
+        return None;
+    }
+    let at = data
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, w)| *w == from.as_bytes())
+        .nth(nth)?
+        .0;
+    Some(
+        [
+            data.get(..at)?,
+            to.as_bytes(),
+            data.get(at.checked_add(from.len())?..)?,
+        ]
+        .concat(),
+    )
+}
+
+/// The object stream's own `/Length` in [`stream_file`], as written there.
+fn objstm_length() -> String {
+    OBJSTM_LENGTH.clone()
+}
+
 /// A fixture: its name (as in specs/core/recovery.md), the file, the kinds it sets.
 type Case = (&'static str, Vec<u8>, Vec<Tolerance>);
 
@@ -722,6 +750,73 @@ fn cases() -> Option<Vec<Case>> {
             vec![],
         ),
         ("stream-intact", stream_file("", "", None), vec![]),
+        // The stream readings (#980; specs/core/streams.md items 4, 5 and 7), on the object
+        // stream (0) and the cross-reference stream (1).
+        (
+            "stream-start-cr",
+            swap(stream_file("", "", None), ">>\nstream\n", ">>\nstream\r", 0)?,
+            vec![StreamDataStart],
+        ),
+        (
+            "stream-start-space-lf",
+            swap(stream_file("", "", None), ">>\nstream\n", ">>stream \n", 0)?,
+            vec![StreamDataStart],
+        ),
+        (
+            "stream-start-xref-cr",
+            swap(stream_file("", "", None), ">>\nstream\n", ">>\nstream\r", 1)?,
+            vec![StreamDataStart],
+        ),
+        (
+            "stream-start-crlf",
+            swap(stream_file("", "", None), ">>\nstream\n", ">>stream\r\n", 0)?,
+            vec![],
+        ),
+        (
+            "stream-endstream-glued",
+            swap(
+                stream_file("", "", None),
+                "endstream\nendobj",
+                "endstreamxendobj",
+                0,
+            )?,
+            vec![EndstreamGlued],
+        ),
+        (
+            "stream-endstream-glued-xref",
+            swap(
+                stream_file("", "", None),
+                "endstream\nendobj",
+                "endstreamendobj\n",
+                1,
+            )?,
+            vec![EndstreamGlued],
+        ),
+        (
+            "stream-endstream-delimiter",
+            swap(
+                stream_file("", "", None),
+                "endstream\nendobj",
+                "endstream%endobj",
+                0,
+            )?,
+            vec![],
+        ),
+        (
+            "stream-length-missing",
+            swap(
+                stream_file("", "", None),
+                &objstm_length(),
+                &" ".repeat(objstm_length().len()),
+                0,
+            )?,
+            vec![StreamLengthRecovered],
+        ),
+        (
+            "stream-length-long-xref",
+            swap(stream_file("", "", None), "/Length 49", "/Length 59", 0)?,
+            vec![StreamLengthRecovered],
+        ),
         (
             "repeat-xref-type",
             stream_file("", "/Type /XRef", None),

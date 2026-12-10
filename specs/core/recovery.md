@@ -9,7 +9,7 @@ repaired document to the first save flow)
 Status: implemented (#587, ADR 0021 task 1); the rebuild started by the chain read
 (#1032) and the one started by a used entry (#999) are implemented (specs/core/rebuild.md).
 #999 removed `OffsetPastEnd` (ADR 0021 point 7); `RepeatedKey` is #1120 (part 4 of #739);
-`PrevZero` is #1141
+`PrevZero` is #1141; the three stream kinds are #980
 
 Decided in ADR 0021 (points 1, 6 and 7); P11 is the principle reviewers check, P14 and ADR 0025
 the evidence a new or changed tolerance needs, P22 the reading of a repeated key.
@@ -31,13 +31,14 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    of ADR 0021 point 2; set when the scan's view replaced the file's cross-reference, and
    then the kinds the chain read and the scan's lexer noted are dropped with the chain's view,
    specs/core/rebuild.md item 6) and a `Tolerances` set: one bit per kind of
-   the exhaustive enum `Tolerance` (17 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
-   #999, is `RepeatedKey`'s; bit 16, `PrevZero`'s, made the set a `u32`, #1141), so the report
-   is bounded and
+   the exhaustive enum `Tolerance` (25 kinds, `Tolerance::ALL`; bit 3, `OffsetPastEnd`'s until
+   #999, is `RepeatedKey`'s; bit 16, `PrevZero`'s, made the set a `u32`, #1141; bits 22 to 24
+   are the stream kinds, #980), so the report is bounded and
    logs no object. `Recovery::is_intact()` is true when there is neither.
    - `XrefDocument::recovery()`: the kinds the cross-reference read applied, joined with those
      the lexer and the resolves so far applied (`NameEscape`, `OffsetBeforeToken`,
-     `RepeatedKey`). A resolve
+     `RepeatedKey`, and the stream kinds, which a cross-reference stream's read in the chain
+     notes too). A resolve
      that fails takes back what it noted, so only reads that succeeded report (test
      `a_failed_resolve_reports_no_tolerance`). The kinds noted by resolves are kept in the job's
      tally with the lexing budget (`LexBudget`), which every parse of the job shares; the view
@@ -58,8 +59,15 @@ the evidence a new or changed tolerance needs, P22 the reading of a repeated key
    number, `/XRefStm null`) sets nothing. The exception is `RepeatedKey`: it is set for a
    repeated key a reporting read reads, whatever the entries' values, two equal ones included,
    since telling whether a repeat changed the reading would compare its values, which ADR 0033
-   rules out (P22). The three stream rows (#796) have no kind yet, so
-   they set nothing until #980 adds theirs.
+   rules out (P22). The three stream kinds (#980) are noted where `stream::read_body` reads a
+   body: by a resolve (a stream, an object stream's body) and by the chain read of a
+   cross-reference stream. `StreamDataStart` is set for every start it accepts other than CR LF
+   or LF right after `stream`; `EndstreamGlued` for a regular byte (§7.2.3) right after the
+   `endstream` a usable `/Length` reaches (white space, a delimiter or the end of the file there
+   ends the keyword and sets nothing); `StreamLengthRecovered` whenever the data was searched
+   for (specs/core/streams.md item 7). A search's `endstream` sets no `EndstreamGlued`, whatever
+   follows it: the search's own kind covers that reading. The rebuild scan's stream reads note
+   them too, and they are dropped with the chain's view (specs/core/rebuild.md item 6).
 4. **The walk reads three more entries** to report them: the catalog's `/Type`, and the page
    tree root's `/Type` and `/Count`, each resolved one hop when it is a reference, as the walk
    reads a kid's `/Type`. They are read after the kids have been walked, so a malformed tree
@@ -119,9 +127,9 @@ Consensus behavior); nothing on the open path decodes streams yet.
 | `EncryptNullOverOlder` (syntax) | The newest trailer's `/Encrypt` is null (alone, or as the last entry of a repeated key, P22) and its `/Root` is a reference, which makes the document unencrypted (#861, ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value, which §7.3.7's reading would have refused. | `encrypt-null-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-null-alone` |
 | `EncryptAbsentOverOlder` (syntax) | §7.5.6: an update trailer repeats the previous trailer's entries. The newest trailer has no `/Encrypt` key and its `/Root` is a reference, which makes the document unencrypted (the owner's ruling on #869, option 1; ADR 0022 point 5); set when an older trailer of the chain has an `/Encrypt` value: refused before #869, or plain with `EncryptNullOverOlder` when a middle trailer's lone null decided (it was the newest older trailer with an `/Encrypt` key). | `encrypt-absent-over-older` → 2, 2, 2 (and `crates/jpdf-syntax/tests/engines/encrypt_trailers.tsv`) | `encrypt-absent-over-older-null` (the older trailer's lone null) |
 | `XRefStmIgnored` (syntax) | A table's trailer has a non-null `/XRefStm` that isn't the offset of a readable unfiltered cross-reference stream (§7.5.8.4): an offset that holds none, is negative, past the end, inside a section read or at white space before a stream (#1027), a value that isn't an integer, a malformed stream, an indirect `/Length` (#1027), or a filtered one until #1024; the table is read alone, as before #575 (specs/core/xref.md, Hybrid files). A stream's own `/XRefStm` is not read and sets nothing. | `xrefstm` (an offset that holds no stream) → 2 (qpdf reconstructs), 2 (mutool repairs), 2; `xrefstm-repeat-value-last` (`/XRefStm null /XRefStm 3`, P22) → 2 (qpdf reconstructs), 2 (mutool repairs), 2; the cases of `a_hybrid_files_stream_comes_after_its_table` | `xrefstm-null`, `xrefstm-repeat-null-last` (`/XRefStm 3 /XRefStm null`) → 2 (qpdf warns of the duplicate), 2, 2; a readable stream (H1 of specs/core/xref.md) |
-| none yet, #980 (syntax) | The stream data start (specs/core/streams.md item 4, ADR 0025 point 5): §7.3.8.1 puts CRLF or LF after `stream`; the data also starts after `SP*` then CR LF, LF, CR, a single HT or FF whose next byte is not in W (HT, LF, VT, FF, CR, SP), or, after at least one SP, a single VT whose next byte is not in W. | `crates/jpdf-syntax/tests/engines/stream_start.tsv` (31,398 inputs): every accepted input starts where qpdf and mutool both start it | its split rows (a tab then a space, a NUL alone), refused as `Malformed` |
-| none yet, #980 (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with bytes glued after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23 | `endstream` followed by white space |
-| none yet, #980 (syntax) | A `/Length` missing, not an integer, unusable, negative, past the end of the file, or not followed by `endstream`: the data runs to the first `endstream`, minus one end-of-line marker before it (specs/core/streams.md item 7; ADR 0021 point 7). | its rows in specs/core/streams.md's table → both engines recover | a usable `/Length` followed by `endstream` |
+| `StreamDataStart` (syntax) | The stream data start (specs/core/streams.md item 4, ADR 0025 point 5): §7.3.8.1 puts CRLF or LF after `stream`; the data also starts after `SP*` then CR LF, LF, CR, a single HT or FF whose next byte is not in W (HT, LF, VT, FF, CR, SP), or, after at least one SP, a single VT whose next byte is not in W. Set for every accepted start but CR LF or LF right after `stream`. | `crates/jpdf-syntax/tests/engines/stream_start.tsv` (31,398 inputs): every accepted input starts where qpdf and mutool both start it, and reports the kind exactly when its start is not CR LF or LF right after `stream` (`the_data_starts_where_both_engines_start_it`); `cases()`' `stream-start-cr`, `stream-start-space-lf` (object stream), `stream-start-xref-cr` (cross-reference stream) are shapes of that table, not run through the engines | `stream-intact` (LF), `stream-start-crlf`; the table's 3,677 rows that start with LF or CR LF; its split rows (a tab then a space, a NUL alone), refused as `Malformed` |
+| `EndstreamGlued` (syntax) | A usable `/Length` whose data is followed, after white space, by the bytes `endstream` with a regular byte (§7.2.3) right after them (`endstreamendobj`); the data is the length's (specs/core/streams.md item 5; ADR 0025 point 3's exception). | its row in specs/core/streams.md's table → qpdf reads past the keyword (33 bytes), mutool the 23; `cases()`' `stream-endstream-glued` (`endstreamxendobj`, object stream) and `-glued-xref` (`endstreamendobj`, cross-reference stream), not run through the engines | `stream-intact` (white space after `endstream`); `stream-endstream-delimiter` (`endstream%`: a delimiter ends the keyword, §7.2.3; not run through the engines) |
+| `StreamLengthRecovered` (syntax) | A `/Length` missing, not an integer, unusable, negative, past the end of the file, or not followed by `endstream`: the data runs to the first `endstream`, minus one end-of-line marker before it (specs/core/streams.md item 7; ADR 0021 point 7). | its rows in specs/core/streams.md's table → both engines recover; `cases()`' `stream-length-missing` (object stream) and `stream-length-long-xref` (`/Length 59` over 49 bytes, cross-reference stream), not run through the engines | `stream-intact` (a usable `/Length` followed by `endstream`) |
 | `NameEscape` (syntax) | §7.3.5: `#` introduces two hexadecimal digits, and a name holds no 0 byte. A `#` not followed by two hexadecimal digits is kept as `#`; `#00` is read as a 0 byte. Set by the lexer, in any object or trailer read. | `name-stray-hash` (`/X#`), `name-one-hex-digit` (`/X#4`), `name-hash-non-hex` (`/X#zz`), `name-hash-00`, `name-in-trailer` → 2 (qpdf warns), 2, 2 (pdfinfo prints syntax errors for `/X#4`) | `name-escape` (`/X#23`), `name-hash-01` |
 | `RepeatedKey` (syntax) | §7.3.7: a dictionary's keys are unique. A key with two or more entries, whatever their values, in a dictionary a reporting read reads it from; it is read by P22's rule (`Dict::lookup` answers what `Dict::get` answers, the last entry since #976, and whether the key repeats, comparing stored keys with the looked-up name only). Noted by: the chain read's trailer reads (`/Root` in the newest trailer, the only one read for it since ADR 0039 point 3; `/Size` in each trailer read while that entry is still missing, `/Prev`, `/XRefStm` in a table's trailer, each trailer's `/Encrypt` up to a selected value (the newest's included, and an older one's once the newest has decided), the `/ID` beside the selected `/Encrypt` in `XrefDocument::open`); a cross-reference stream's `/Type`, `/Length`, `/Filter`, `/W`, `/Index` and, without `/Index`, `/Size`; in a resolve (taken back when it fails), a stream's `/Length` and an object stream's `/Type`, `/Filter`, `/N`, `/First` and `/Length`; the walk's catalog `/Pages` and `/Type`, root `/Type`, `/Kids` and `/Count`, each kid's `/Type`, and the `/Kids` of a kid whose `/Type` is not a name. Not noted: the rebuild scan's reads (its view replaces the chain's, specs/core/rebuild.md item 6), and jpdf-crypt's `Scheme::tolerances` and jpdf-filters' chain, which note it once they report on the open path (#581). | `repeat-trailer-size`, `duplicate-root-usable-last`, `repeat-update-root`, `repeat-update-prev`, `repeat-older-size-read` (with `TrailerEntryFallback`), `repeat-older-encrypt` (with `EncryptAbsentOverOlder`), `repeat-xrefstm`, `repeat-xref-type`, `-size`, `-w`, `-index`, `-filter`, `-length`, `repeat-objstm-type`, `-n`, `-first`, `-filter`, `-length`, `repeat-catalog-pages`, `-pages-null-first` (newly read since #976), `-type`, `repeat-root-type`, `-kids`, `-kids-null-first` (likewise), `-count`, `repeat-kid-type`, `-kids` (with `UntypedPage`) → not run through the engines (the kind changes no reading). specs/core/repeated-keys.md's table (`crates/jpdf-cos/tests/engines/repeated_keys.tsv`) measures how they read a repeat for the trailer's `/Root`, `/Size` and `/Encrypt`, an update's `/Root` and `/Prev`, the catalog's `/Pages` and `/Type`, the root's `/Kids`, `/Count` and `/Type` and a kid's `/Type` and `/Kids`: each engine reads each repeat as its last entry alone, as jpdf does (below). `/XRefStm`, `/ID`, an older trailer's `/Size` and `/Encrypt` and the cross-reference and object stream keys are unmeasured | `repeat-older-root-size-unread` (an older trailer's repeats, not read), `repeat-unread-keys` (`/Lang`, `/X`, `/Parent`, `/Info`), `repeat-xref-unread`, `repeat-xref-index-once`, `repeat-objstm-unread`, `repeat-kid-kids-typed` (a typed kid's `/Kids`, not read), `stream-intact`, `hybrid-intact` |
 | `PrevZero` (syntax) | §7.5.5: `/Prev` is the offset of the previous section. A `/Prev 0` (in a table's trailer or a cross-reference stream's dictionary) where offset 0 holds no section is read as no `/Prev`: the chain ends at the section that has it (ADR 0021 point 2, row 6, with qpdf and poppler against mutool's repair; #558 item 2). Offset 0 holds no section when neither `xref` nor a cross-reference stream's dictionary is there, past any white space and comments, or when the token there starts a section the chain already read (specs/core/rebuild.md item 1). | `prev-zero`, `prev-zero-stream` (`cases()`) → 2 (no warning about it), 2 (mutool: "invalid offset for previous xref section", repairs), 2; rebuild.rs `prev-zero`, `prev-zero-stream`, `prev-zero-update` → the same; `prev-zero-object-at-0` (no header, object 1 at offset 0) → none (qpdf: "can't find PDF header", then "unable to find /Root dictionary", as for that file without `/Prev 0`), 2 (mutool repairs), 2 | a section at offset 0 not read yet that `/Prev 0` reaches is followed: in a file without a header (`prev-zero-section-at-0`, opens intact), or past a header, a binary comment line or a line break (`prev-zero-table-after-header`, `-binary-line`, `-line-break`, `OffsetBeforeToken`; same engine readings) and one there that fails to parse is `BadSection` (`prev-zero-bad-section-at-0`, rebuilt): no engine follows it (qpdf fails, no header; mutool repairs, 2; pdfinfo reconstructs, 2); `/Prev 0` back to a section read at offset 0 is `PrevLoop` |
@@ -181,8 +189,10 @@ None new. The three entries item 4 adds to the walk fail the open only with a li
 resolve meets (`limit exceeded: …`, exit 2).
 
 ## Limits
-No new `Limits` field. The report is a 16-bit set plus one enum value: constant size, no
-allocation. The layout checks read bytes the reader already read: `startxref_intact` the
+No new `Limits` field. The report is a 32-bit set plus one enum value: constant size, no
+allocation. `EndstreamGlued`'s check looks at the one byte after `endstream`, not charged (as
+item 4 of specs/core/streams.md looks at the byte after a tab); like any read it can ask for
+that byte's chunk (`NeedData`). The layout checks read bytes the reader already read: `startxref_intact` the
 bytes from the keyword to the end, inside the 64 KiB window `find_startxref` searches (that
 search is not charged to the lexing budget, as before); `entry_is_record` at most 21 bytes
 around each entry (the 18 before its keyword's end, the 2 after, and for a subsection's first
@@ -219,6 +229,10 @@ entries (at most `max_xref_entries`), after the sort. Item 4's resolves go throu
   notes a file's repeat first). What still passes: a reporting read added later that uses
   `Dict::get` (reviewer vigilance, P11, P22), and a repeat whose key no fixture repeats
   (`/ID` has its own test in jpdf-syntax, `the_id_is_the_encrypt_trailers_first_string`).
+- The stream kinds (#980): each noting site was checked by hand-reverting it (the start's note,
+  the glued note, the recovered note, a lone CR or spaces read as the marker, a glued check
+  that takes any byte): each revert fails a test. What still passes: a stream reading added
+  later outside `stream::read_body` (reviewer vigilance, P11).
 
 ## Accessibility
 Not applicable (no UI).
@@ -239,6 +253,11 @@ escape; no measurable change.
   `startxref_must_point_inside_the_file` (the layout answer).
 - `crates/jpdf-syntax/src/recovery.rs`: `every_kind_has_its_own_bit`.
 - `crates/jpdf-crypt/src/tests.rs`: `permissions_are_the_low_32_bits` (the `t` column).
+- The stream kinds (#980): `crates/jpdf-syntax/src/stream_tests.rs`
+  `each_stream_reading_notes_its_kind`, `a_failed_stream_resolve_notes_no_stream_kind`,
+  `only_crlf_or_lf_right_after_stream_is_the_marker`, `only_a_regular_byte_glues_to_endstream`;
+  `crates/jpdf-syntax/tests/stream_start.rs` `the_data_starts_where_both_engines_start_it` (the start's kind on every row); the
+  `stream-*` fixtures of `cases()`.
 - `RepeatedKey` (#1120): `crates/jpdf-cos/tests/repeated_keys.rs`
   `jpdf_reports_each_repeat_it_reads`; `crates/jpdf-syntax/src/stream_tests.rs`
   `a_repeated_length_is_reported_by_a_resolve_that_succeeds`;

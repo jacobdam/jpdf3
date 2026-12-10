@@ -17,10 +17,15 @@
 //!   framing exception applies to the start).
 //!
 //! The row counts and the agreed counts are pinned too, so a truncated table fails.
+//!
+//! #980: an accepted input reports `Tolerance::StreamDataStart` exactly when its data does not
+//! start right after a CR LF or LF that directly follows `stream` (specs/core/recovery.md): the
+//! kind is checked on every accepted row, against the table's start offset and the bytes before
+//! it, and the rows without it are counted.
 
 use std::sync::Arc;
 
-use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, XrefDocument};
+use jpdf_syntax::{Limits, ObjRef, Object, SyntaxError, Tolerance, XrefDocument};
 
 const TABLE: &str = include_str!("engines/stream_start.tsv");
 
@@ -56,14 +61,19 @@ fn file(lead: usize, seq: &[u8], term: u8) -> (Vec<u8>, usize) {
     (out, end)
 }
 
-/// Where the reader starts the data (`None`: the object is not a stream).
-fn read(data: &[u8]) -> Result<Option<usize>, SyntaxError> {
+/// Where the reader starts the data (`None`: the object is not a stream), and whether the
+/// resolve reported `Tolerance::StreamDataStart`.
+fn read(data: &[u8]) -> Result<(Option<usize>, bool), SyntaxError> {
     let doc = XrefDocument::parse(data, &Limits::default())?;
     let object: Arc<Object> = doc.resolve(ObjRef {
         num: 3,
         generation: 0,
     })?;
-    Ok(object.as_stream().map(|stream| stream.data.start))
+    let noted = doc
+        .recovery()
+        .tolerances()
+        .contains(Tolerance::StreamDataStart);
+    Ok((object.as_stream().map(|stream| stream.data.start), noted))
 }
 
 /// Rows whose first byte after `stream` is regular (VT is: it is not Table 1 white space). In
@@ -71,6 +81,13 @@ fn read(data: &[u8]) -> Result<Option<usize>, SyntaxError> {
 /// (2,048): 2,288. In the sequences without leading spaces, the 400 that start with VT, with
 /// each of the 3 terminators, and the empty one before `a`: 1,201.
 const KEYWORD_ROWS: usize = 2_288 + 1_201;
+
+/// Agreed rows whose data starts right after CR LF or LF after `stream`, so that report no kind:
+/// every row with no leading spaces that starts with LF or CR LF. In the sweep, the prefixes LF
+/// (256), LF and one more byte (7 × 256) and CR LF (256), and the values LF after the empty
+/// prefix and after CR (2): 2,306. In the sequences, the 400 that start with LF and the 57 that
+/// start with CR LF, each with 3 terminators: 1,371.
+const MARKER_ROWS: usize = 2_306 + 1_371;
 
 #[test]
 fn the_data_starts_where_both_engines_start_it() {
@@ -82,6 +99,7 @@ fn the_data_starts_where_both_engines_start_it() {
     );
     assert_eq!(lines.next(), Some("kind\tlead\tseq\tterm\tqpdf\tmutool"));
     let (mut rows, mut sweep, mut keyword, mut agreed, mut agreed_plain) = (0, 0, 0, 0, 0);
+    let mut marker = 0;
     for line in lines {
         let cols: Vec<&str> = line.split('\t').collect();
         let [kind, lead, seq, term, qpdf, mutool] = cols[..] else {
@@ -96,7 +114,9 @@ fn the_data_starts_where_both_engines_start_it() {
             panic!("terminator: {line}");
         };
         let (data, end) = file(lead, &seq, *term);
-        let got = read(&data).map(|start| start.map(|s| s.wrapping_sub(end)));
+        let read = read(&data);
+        let noted = matches!(read, Ok((_, true)));
+        let got = read.map(|(start, _)| start.map(|s| s.wrapping_sub(end)));
         rows += 1;
         sweep += usize::from(kind == "sweep");
         let both = qpdf == mutool && qpdf != "x";
@@ -105,6 +125,7 @@ fn the_data_starts_where_both_engines_start_it() {
             keyword += 1;
             assert!(!both, "engines agree after a regular byte: {line}");
             assert!(matches!(got, Ok(None)), "read {got:?}: {line}");
+            assert!(!noted, "no stream, no kind: {line}");
         } else if both {
             agreed += 1;
             if kind == "seq" && lead == 0 && *term == b'a' {
@@ -112,6 +133,10 @@ fn the_data_starts_where_both_engines_start_it() {
             }
             let want: usize = qpdf.parse().expect("offset");
             assert_eq!(got, Ok(Some(want)), "agreed: {line}");
+            let before = data.get(end..end.saturating_add(want));
+            let strict = matches!(before, Some(b"\n" | b"\r\n"));
+            marker += usize::from(strict);
+            assert_eq!(noted, !strict, "the start's kind: {line}");
         } else {
             assert!(
                 matches!(
@@ -130,4 +155,5 @@ fn the_data_starts_where_both_engines_start_it() {
     assert_eq!((rows, sweep), (31_398, 14_592));
     assert_eq!(keyword, KEYWORD_ROWS);
     assert_eq!((agreed, agreed_plain), (13_062, 1_084));
+    assert_eq!(marker, MARKER_ROWS);
 }

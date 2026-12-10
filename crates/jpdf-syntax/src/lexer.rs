@@ -25,6 +25,18 @@ pub(crate) fn is_regular(b: u8) -> bool {
     !is_whitespace(b) && !is_delimiter(b)
 }
 
+/// What [`Lexer::skip_stream_eol`] found after the `stream` keyword (specs/core/streams.md
+/// item 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamEol {
+    /// CR LF or LF right after the keyword (§7.3.8.1).
+    Marker,
+    /// Another start the reader accepts where the reference engines agree (ADR 0025 point 5).
+    Tolerated,
+    /// No start the reader accepts.
+    Missing,
+}
+
 /// Value of an ASCII octal digit; callers match `b'0'..=b'7'` first.
 fn octal_value(b: u8) -> u16 {
     char::from(b)
@@ -445,9 +457,12 @@ impl<'a, 'b> Lexer<'a, 'b> {
     /// Read leniently exactly where the reference engines agree (ADR 0025 point 5;
     /// specs/core/streams.md item 4): the data starts after `SP*` followed by one of CR LF, LF,
     /// CR, a single HT or FF whose next byte is not in W, or, after at least one SP, a single VT
-    /// whose next byte is not in W (W: HT, LF, VT, FF, CR, SP). Returns false, having stepped
-    /// over the spaces only, for anything else (the engines split there: the caller refuses it).
-    pub(crate) fn skip_stream_eol(&mut self) -> Result<bool, SyntaxError> {
+    /// whose next byte is not in W (W: HT, LF, VT, FF, CR, SP). Returns [`StreamEol::Marker`]
+    /// for CR LF or LF with no space before it, the start §7.3.8.1 gives,
+    /// [`StreamEol::Tolerated`] for any other start it steps over (a tolerance,
+    /// `Tolerance::StreamDataStart`), and [`StreamEol::Missing`], having stepped over the spaces
+    /// only, for anything else (the engines split there: the caller refuses it).
+    pub(crate) fn skip_stream_eol(&mut self) -> Result<StreamEol, SyntaxError> {
         let mut spaces = false;
         while self.peek()? == Some(b' ') {
             self.bump();
@@ -458,30 +473,46 @@ impl<'a, 'b> Lexer<'a, 'b> {
             self.byte_at(self.pos.saturating_add(1))?,
             Some(b'\t' | b'\n' | 0x0B | 0x0C | b'\r' | b' ')
         );
+        let lenient = |strict: bool| {
+            if strict && !spaces {
+                StreamEol::Marker
+            } else {
+                StreamEol::Tolerated
+            }
+        };
         let found = match self.peek()? {
             Some(b'\r') => {
                 self.bump();
-                if self.peek()? == Some(b'\n') {
+                let crlf = self.peek()? == Some(b'\n');
+                if crlf {
                     self.bump();
                 }
-                true
+                lenient(crlf)
             }
             Some(b'\n') => {
                 self.bump();
-                true
+                lenient(true)
             }
             Some(b'\t' | 0x0C) if next_outside_w => {
                 self.bump();
-                true
+                lenient(false)
             }
             Some(0x0B) if spaces && next_outside_w => {
                 self.bump();
-                true
+                lenient(false)
             }
-            _ => false,
+            _ => StreamEol::Missing,
         };
         self.check()?;
         Ok(found)
+    }
+
+    /// Whether the byte at the position is a regular character (§7.2.3), so that a keyword just
+    /// read runs on into it (`endstreamendobj`). Looked at, not charged (as
+    /// [`Self::skip_stream_eol`]'s look at the byte after a tab): it only feeds the recovery
+    /// report. False at the end of the input.
+    pub(crate) fn at_regular(&mut self) -> Result<bool, SyntaxError> {
+        Ok(self.peek()?.is_some_and(is_regular))
     }
 
     /// Steps over white space and comments (§7.2.3, §7.2.4), each byte charged, and returns where

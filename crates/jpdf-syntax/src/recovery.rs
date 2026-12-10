@@ -66,6 +66,18 @@ pub enum Tolerance {
     /// read as no `/Prev`, so the chain ends at the section that has it (§7.5.5: `/Prev` is the
     /// offset of the previous section; ADR 0021 point 2, row 6; #558 item 2).
     PrevZero,
+    /// A stream's data that doesn't start right after CR LF or LF after `stream` (§7.3.8.1): it
+    /// starts after spaces, a lone CR, or a tab, form feed or (after a space) vertical tab
+    /// where the reference engines agree (ADR 0025 point 5; specs/core/streams.md item 4).
+    StreamDataStart,
+    /// A usable `/Length` whose data is followed, after white space, by `endstream` with a
+    /// regular byte right after it (`endstreamendobj`, one token by §7.2.3), read as
+    /// `endstream` (ADR 0025 point 3's exception; specs/core/streams.md item 5).
+    EndstreamGlued,
+    /// A stream whose `/Length` is missing, unusable or not followed by `endstream`, whose data
+    /// runs to the first `endstream` instead (§7.3.8.2; ADR 0021 point 7; specs/core/streams.md
+    /// item 7).
+    StreamLengthRecovered,
     // jpdf-cos
     /// The catalog's `/Type` is not the name `Catalog` (§7.7.2).
     CatalogType,
@@ -101,7 +113,7 @@ pub enum Tolerance {
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -114,6 +126,9 @@ impl Tolerance {
         Self::NameEscape,
         Self::RepeatedKey,
         Self::PrevZero,
+        Self::StreamDataStart,
+        Self::EndstreamGlued,
+        Self::StreamLengthRecovered,
         Self::CatalogType,
         Self::PageTreeRootType,
         Self::UntypedPage,
@@ -150,6 +165,9 @@ impl Tolerance {
             Self::PermsLength => 19,
             Self::CryptFilterLength => 20,
             Self::UserFieldShort => 21,
+            Self::StreamDataStart => 22,
+            Self::EndstreamGlued => 23,
+            Self::StreamLengthRecovered => 24,
         }
     }
 }

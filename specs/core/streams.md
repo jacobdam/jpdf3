@@ -39,13 +39,15 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    (the reading rule under the table). A regular byte right after `stream`, VT included,
    continues the keyword (`streamBT` is one token, §7.2.3), so that object is no stream
    (item 2). This start is a tolerance (P14) with its engine table: item 4's row in
-   specs/core/recovery.md.
+   specs/core/recovery.md. Every accepted start but CR LF or LF right after `stream` reports
+   `Tolerance::StreamDataStart` (#980).
 5. **Data end, with a usable `/Length`.** `/Length` is used when it is an integer `n >= 0`
    (directly, or the value of the indirect object it references, item 6), the data
    `start..start + n` ends inside the file, and the bytes after it are any white space (Table 1)
    and then the bytes `endstream`, whatever follows them (`endstreamendobj` is accepted; no
-   byte after them is read). The data is then exactly `start..start + n`, even when it holds
-   the bytes `endstream`.
+   byte after them is read for the data). The data is then exactly `start..start + n`, even
+   when it holds the bytes `endstream`. A regular byte right after them (§7.2.3: the keyword
+   runs on) reports `Tolerance::EndstreamGlued` (#980); that one byte is looked at, not charged.
 6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked,
    overlap checked) **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own
@@ -69,6 +71,7 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    is not data). Only one marker is removed: `data\n\nendstream` keeps one LF. No `endstream`
    between the data's start and the end of the file is `Malformed("stream without endstream")`
    at the data's start. The dictionary is kept as written (its `/Length` is not corrected).
+   A body read this way reports `Tolerance::StreamLengthRecovered` (#980).
 8. **The object's span** runs from its header to just after `endstream` (an `endobj` is not
    required, as before). The data is inside the span, so an object listed at an offset inside a
    stream's data overlaps the stream (`Malformed("indirect objects overlap")`) in either resolve
@@ -140,8 +143,9 @@ Rerun the script when an engine version changes and diff the table.
 point 7) and item 5's `endstream` with bytes glued after it (`endstreamendobj`: a token ends at
 a delimiter or white space, §7.2.3; mutool reads it so, qpdf doesn't; ADR 0025 point 3's
 framing exception) are exempt by name (ADR 0025 Requirements on future callers 1) and keep the
-fixtures of the table above. Each has its row in specs/core/recovery.md; none sets a
-`Tolerance` kind yet (#980 adds them).
+fixtures of the table above. Each has its row and its kind in specs/core/recovery.md (#980:
+`StreamDataStart`, `EndstreamGlued`, `StreamLengthRecovered`), noted by the read and taken
+back when the resolve fails.
 
 ## Persistence
 Nothing is written. Writing streams (M6) writes `/Length` as the data's real length, directly,
@@ -258,7 +262,10 @@ skipped). A recovered one costs one pass over its data. Measured by the budget t
 `a_missing_marker_is_found_before_the_length_is_read`,
 `spaces_after_the_stream_keyword_are_charged`, `a_failed_stream_leaves_its_length_object_unread`,
 `a_tab_then_nul_starts_the_data_at_the_nul`, `a_vertical_tab_needs_a_space_before_it` (the VT
-guard on the lexer: through `resolve` a VT right after `stream` continues the keyword).
+guard on the lexer: through `resolve` a VT right after `stream` continues the keyword), and the
+kinds (#980): `only_crlf_or_lf_right_after_stream_is_the_marker`,
+`each_stream_reading_notes_its_kind`, `a_failed_stream_resolve_notes_no_stream_kind`,
+`only_a_regular_byte_glues_to_endstream`.
 `crates/jpdf-syntax/tests/stream_start.rs`: `the_data_starts_where_both_engines_start_it`
 (the engine table). `crates/jpdf-syntax/src/encrypted_tests.rs`:
 `the_handler_sees_a_streams_indirect_length`. `crates/jpdf-syntax/src/mem_tests.rs`:
