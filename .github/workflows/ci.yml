@@ -419,7 +419,8 @@ jobs:
     permissions:
       contents: read
       actions: write   # read baselines; delete the exam results artifact after grading
-      issues: read     # count open sev:* issues for the ADR 0009 gates (nightly)
+      issues: read     # count open sev:* issues for the ADR 0009 gates (nightly); read /allow-test-drop comments
+      pull-requests: read  # find the PRs merged since the baseline (test_drop.py)
     steps:
       - name: All upstream jobs must have succeeded (skipped/cancelled = fail; macOS only nightly)
         env:
@@ -472,15 +473,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ids=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success \
-                 --limit 30 --json databaseId,event -q '.[] | select(.event=="push" or .event=="schedule") | .databaseId')
+                 --limit 30 --json databaseId,event,headSha -q '.[] | select(.event=="push" or .event=="schedule") | "\(.databaseId) \(.headSha)"')
           if [ -z "$ids" ]; then echo "status=none-ever" >> "$GITHUB_OUTPUT"; exit 0; fi
-          latest=$(echo "$ids" | head -1)
+          read -r latest sha <<<"$(echo "$ids" | head -1)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if gh run download "$latest" -R "$GITHUB_REPOSITORY" -n ratchet-baseline -D baseline; then
             echo "status=found" >> "$GITHUB_OUTPUT"
           else
             echo "status=missing" >> "$GITHUB_OUTPUT"
           fi
           gh run download "$latest" -R "$GITHUB_REPOSITORY" -n gates-report -D prev-gates || true
+      # The owner's /allow-test-drop N (test_drop.py): on this PR, and on every PR merged into main
+      # since the baseline's commit. Errors count as no approval; the ratchet then applies in full.
+      - name: Owner-approved test-count drops
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          mkdir -p test-drop
+          python3 judge/ops/judge/test_drop.py --repo "$GITHUB_REPOSITORY" --owner jacobdam \
+            --head "$JUDGE_REF" --baseline-sha "$BASE_SHA" ${PR:+--pr "$PR"} --out test-drop/test-drop.json \
+            || echo '{"allowed": 0, "sources": [], "errors": ["test_drop.py failed"]}' > test-drop/test-drop.json
       - name: Verdict (smoke)
         id: verdict
         run: |
@@ -489,7 +503,7 @@ jobs:
             --baseline-status "${{ steps.base.outputs.status }}" --baseline baseline/baseline.json \
             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
-            --junit results/smoke/junit.xml --out report
+            --junit results/smoke/junit.xml --test-drop test-drop/test-drop.json --out report
       - if: always()
         run: cat report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Download exam results (nightly)
