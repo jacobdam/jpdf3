@@ -87,8 +87,12 @@ the first main run after applying shows it.
 3. `python3 ops/protected-tests/ci-records-fast-path/test-records-only.py ops/judge/records_only.py
    .github/workflows/ci.yml`: `212 checks, 0 failed` (checked on the patched copy).
 4. `cargo xtask protected-tests` on the Mac mini: `m1-decrypt-probe` prints
-   `test-unlock: 235/235 passed` and no SKIP line (the patched script printed that when run
-   directly; the patched manifest wasn't run through the runner in the session that wrote this).
+   `test-unlock: 235/235 passed` and no SKIP line, and every entry is `ok`. Checked before
+   applying: `cargo xtask protected-tests --copy .github/workflows/ci.yml=<patched copy> --test
+   m1-decrypt-probe=<patched test-unlock.py>` on the Mac mini exits 0 with every entry `ok` and
+   that line; no entry fails on purpose. The runner takes no copy of the manifest, so the
+   `"qpdf"` tool line itself runs only once applied (with qpdf missing, the runner's
+   `missing tool: qpdf` failure, specs/tooling/protected-tests.md step 4).
 5. Commit signed, push, and check the PR's `project-linux` log: `test-unlock: 235/235 passed`, no
    SKIP. `project-macos` shows the same on the first main run after the merge.
 
