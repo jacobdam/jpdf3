@@ -1,0 +1,357 @@
+--- a/.claude/hooks/guard.py
++++ b/.claude/hooks/guard.py
+@@ -2,8 +2,9 @@
+ """PreToolUse guard for jpdf agent sessions. PROTECTED (CONSTITUTION rule 12).
+ 
+ First layer only: CI (the judge, incl. owner-signed protected changes) is the real enforcement.
+-Exit 0 = allow, exit 2 = block (reason on stderr). Any crash exits 1, which does NOT block,
+-so a guard bug can never lock a session.
++Exit 0 = allow, exit 2 = block (reason on stderr). An event the guard can't read, and any crash
++while it checks a Bash command, block (ADR 0047 clause 4); a crash on another tool exits 1,
++which does NOT block.
+ 
+ Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
+ because hooks inherit the Claude process environment, not a Bash command's environment.
+@@ -624,20 +625,221 @@
+ 
+ 
+ # ---------------------------------------------------------------- bash
+-_SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||\n")
+-WRITE_CMDS = {"tee", "sed", "perl", "cp", "mv", "rm", "truncate", "chmod", "chown", "ln",
+-              "install", "rsync", "touch", "dd", "patch"}
++# The write rule (ADR 0047, ops/PRINCIPLES.md P32; ops/proposals/guard-write-rule.md). It reads a
++# Bash command as words, finds a writer at any word and reads every later word as an operand,
++# compared as text. Its closed lists:
++WRITE_MAX = 65536  # characters; a longer Bash command is blocked (clause 4)
++WORD_MAX = 256  # characters; a longer word whose suffixes are read, after a writer, is blocked
++CWD_MAX = 4096  # characters of the event's cwd
++WRITERS = frozenset(  # a writer by its casefolded last component (clause 1)
++    "tee cp mv rm truncate chmod chown chgrp chflags ln link unlink install rsync touch dd mkdir "
++    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gcp gmv grm gln "
++    "glink gunlink ginstall gtouch gdd gmkdir grmdir gtee gtruncate gchmod gchown gshred".split())
++ALWAYS = frozenset({"patch", "gpatch"})  # blocks wherever it stands: it writes files its input names
++SED_TOOLS = frozenset({"sed", "gsed"})  # writers when any later word is an in-place option
++PERL_TOOLS = frozenset({"perl", "ruby"})
++GIT_ALWAYS = frozenset(  # git subcommands that block: they write or build what they read
++    "apply am update-index commit-tree hash-object read-tree mktree fast-import filter-branch "
++    "filter-repo replace".split())
++GIT_WRITERS = frozenset("rm mv checkout restore reset clean clone init archive format-patch".split())
++GIT_TREE = frozenset({"commit", "add", "stash"})  # the worktree check (changed_files) runs
++GIT_KNOWN = GIT_ALWAYS | GIT_WRITERS | GIT_TREE | frozenset(
++    "status log diff show fetch push pull merge rebase branch tag worktree remote config grep "
++    "ls-files ls-tree ls-remote rev-parse rev-list cat-file merge-base merge-tree cherry-pick "
++    "revert describe blame shortlog notes bisect submodule switch gc fsck reflog for-each-ref "
++    "show-ref symbolic-ref update-ref var help version count-objects name-rev range-diff "
++    "sparse-checkout maintenance diff-tree diff-index diff-files check-ignore check-attr "
++    "check-ref-format interpret-trailers bundle prune repack write-tree merge-file whatchanged "
++    "verify-commit verify-tag hook".split())
++GIT_VALUE_OPTS = frozenset(  # git options before the subcommand that take the next word
++    "-c -C --git-dir --work-tree --namespace --config-env --super-prefix --exec-path "
++    "--attr-source --list-cmds".split())
++DIR_WORDS = frozenset("cd pushd popd chdir eval source".split())  # change the directory (clause 3)
++DIR_LONG = ("directory", "chdir", "git-dir", "work-tree", "cwd", "prefix")  # and abbreviations
++SHELLS = frozenset("bash sh zsh dash ksh fish csh tcsh".split())  # with a -c word: clause 3
++_DIR_NAMES = re.compile(r"(?<![A-Za-z0-9_])(HOME|PWD|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)(?![A-Za-z0-9_])")
++_EXPAND = re.compile(r"\$\{(HOME|PWD)\}|\$(HOME|PWD)(?![A-Za-z0-9_])")
++# Words: split at whitespace and ; & | ( ) { } < > ` (so `$(` too); a redirection that writes is
++# the word ">", a duplication (>&1, >&-) is dropped.
++_WORDS = re.compile(r">&(?:[0-9]+|-)(?=[\s(){}&;|<>`]|$)|[<>]+|[^\s(){}&;|<>`]+")
+ 
+ 
+-def protected_tokens(tokens, cwd):
++def _components(path):
++    """A path's components after normalizing (`.`, `..` and empty ones), from the root."""
+     out = []
+-    for t in tokens:
+-        if t.startswith("-"):
+-            continue
+-        rel = repo_rel(t, cwd)
+-        if is_protected_rel(rel) or is_home_claude(t, cwd):
+-            out.append(t)
++    for c in path.split("/"):
++        if c == "..":
++            if out:
++                out.pop()
++        elif c and c != ".":
++            out.append(c)
+     return out
++
++
++_FIRM = _components(FIRMLINK)
++_ENTRIES = [(tuple(_components(fold(p))), p.endswith("/")) for p in PROTECTED]
++_DIR_ENTRIES = {e for e, d in _ENTRIES if d}
++_FILE_ENTRIES = {e for e, d in _ENTRIES if not d}
++_LEADS = {e[:j] for e, _ in _ENTRIES for j in range(1, len(e))}  # a protected entry's ancestors
++_SPAN = max(len(e) for e, _ in _ENTRIES)
++_DIR_FIRST = {e[0] for e in _DIR_ENTRIES}
++
++
++class _Ctx:
++    """What a command's operands are compared with: the event's cwd and home, folded and as
++    written, and the components of every worktree root (one `git worktree list`)."""
++
++    def __init__(self, cwd):
++        self.cwd, self.home = cwd, HOME
++        self.cwd_f = _components(fold(cwd))
++        self.claude = _components(fold(os.path.join(HOME, ".claude")))
++        self.memory = re.compile(re.escape(os.path.join(HOME, ".claude", "projects")) + r"/[^/]+/memory(/|$)")
++        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++        p = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"],
++                           capture_output=True, text=True, timeout=10)
++        if p.returncode != 0:
++            raise Block("could not list the worktrees, so a write can't be checked")
++        roots = [root] + [ln[9:] for ln in p.stdout.splitlines() if ln.startswith("worktree ")]
++        self.roots = [_components(fold(r)) for r in roots]
++
++    def reaches(self, s):
++        """Does the text s, read as a path (clause 2), reach a target: is it, is it an ancestor
++        of, or does it lie under the home's .claude (the memory notes excepted) or a PROTECTED
++        entry (as whole components, wherever the repository root is), or is it a worktree root
++        or an ancestor of one?"""
++        f = fold(s)
++        q = _components(f) if f.startswith("/") else self.cwd_f + _components(f)
++        if q[:len(_FIRM)] == _FIRM:
++            q = q[len(_FIRM):]
++        c = self.claude
++        if q == c[:len(q)]:
++            return True
++        if q[:len(c)] == c:
++            raw = os.path.normpath(s if s.startswith("/") else os.path.join(self.cwd, s))
++            raw = "/" + raw.lstrip("/")
++            if fold(raw[:len(FIRMLINK) + 1]) == FIRMLINK + "/":
++                raw = raw[len(FIRMLINK):]
++            if not self.memory.match(raw):
++                return True
++        t = tuple(q)
++        for j in range(1, _SPAN + 1):
++            if t[-j:] in _FILE_ENTRIES or t[-j:] in _LEADS:
++                return True
++        for i, x in enumerate(t):
++            if x in _DIR_FIRST and any(t[i:i + j] in _DIR_ENTRIES for j in range(1, _SPAN + 1)):
++                return True
++        return any(q == r[:len(q)] for r in self.roots)
++
++
++def _expand_word(w, home, cwd, user):
++    """`~+` to the cwd, `~<user>` and `~` to the home, wherever they stand (clause 2)."""
++    if "~" not in w:
++        return w
++    w = w.replace("~+", cwd)
++    w = re.sub("~" + re.escape(user) + "(?=/|$)", home, w)
++    return w.replace("~", home)
++
++
++def _short(w):
++    return w.startswith("-") and not w.startswith("--")
++
++
++def _long_name(w):
++    return w[2:].split("=", 1)[0].casefold() if w.startswith("--") else None
++
++
++def _sed_inplace(w):
++    """-i, -I, -i.bak, -ni, --in-place and its abbreviations (clause 1)."""
++    n = _long_name(w)
++    return ("i" in w or "I" in w) if _short(w) else bool(n) and "in-place".startswith(n)
++
++
++def _perl_inplace(w):
++    return _short(w) and "i" in w
++
++
++def _dir_word(raw, name, shell, sudo):
++    """Can this word change the directory, the work tree or the home (clause 3)?"""
++    if name in DIR_WORDS or "cdpath" in raw.casefold():
++        return True
++    if _short(raw):
++        return "C" in raw or (sudo and "D" in raw) or (shell and "c" in raw) or raw.casefold() in ("-execdir", "-okdir")
++    n = _long_name(raw)
++    return bool(n) and any(d.startswith(n) for d in DIR_LONG)
++
++
++def check_writes(text, cwd):
++    """The write rule (ADR 0047): block a write to a protected path or under ~/.claude."""
++    t = text.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
++    dirs = bool(_DIR_NAMES.search(_EXPAND.sub(" ", t)))
++    t = _EXPAND.sub(lambda m: HOME if "HOME" in m.group(0) else cwd, t)
++    user = os.path.basename(HOME)
++    orig, raw, names = [], [], []  # each word as written (quotes removed), expanded, its name
++    for m in _WORDS.finditer(t):
++        w = m.group(0)
++        if w.startswith(">&") and len(w) > 2:
++            continue
++        if w[0] in "<>":
++            if ">" not in w:
++                continue
++            w = ">"
++        orig.append(w)
++        raw.append(_expand_word(w, HOME, cwd, user))
++        names.append(fold(w).rstrip("/").rsplit("/", 1)[-1])
++    n = len(raw)
++    sed_after, perl_after, next_git = [False] * (n + 1), [False] * (n + 1), [n] * (n + 1)
++    for i in range(n - 1, -1, -1):
++        sed_after[i] = sed_after[i + 1] or _sed_inplace(orig[i])
++        perl_after[i] = perl_after[i + 1] or _perl_inplace(orig[i])
++        next_git[i] = i if names[i] == "git" else next_git[i + 1]
++    shell, sudo = any(x in SHELLS for x in names), "sudo" in names
++    first, tree = None, False
++    for i in range(n):
++        name = names[i]
++        dirs = dirs or _dir_word(orig[i], name, shell, sudo)
++        if name in ALWAYS:
++            raise Block("patch can rewrite protected files unseen; edit files directly instead")
++        writer = raw[i] == ">" or name in WRITERS or (name in SED_TOOLS and sed_after[i + 1]) \
++            or (name in PERL_TOOLS and perl_after[i + 1])
++        if name == "git":  # its subcommand: the first known one before the next git word
++            end, j = next_git[i + 1], i + 1
++            while j < end and names[j] not in GIT_KNOWN:
++                j += 2 if orig[j] in GIT_VALUE_OPTS else 1
++            sub = names[j] if j < end else None
++            if sub in GIT_ALWAYS:
++                raise Block("git %s can rewrite protected files unseen; edit files directly instead" % sub)
++            tree = tree or sub in GIT_TREE
++            if sub in GIT_WRITERS and first is None:
++                first = j
++        if writer and first is None:
++            first = i
++    if dirs and (first is not None or tree):
++        raise Block("a write in a command that can change the directory, the work tree or the home "
++                    "(cd, -C, HOME=, ...): run the cd in its own Bash call (ADR 0047 clause 3)")
++    if tree:
++        bad = [f for f in changed_files(cwd) if is_protected_rel(f)]
++        if bad:
++            raise Block("protected paths are modified in this worktree: %s. Revert them "
++                        "(git checkout/restore) and use ops/proposals/ instead." % ", ".join(bad[:5]))
++    if first is None:
++        return
++    if len(cwd) > CWD_MAX:
++        raise Block("the working directory is too long to check a write")
++    ctx = _Ctx(cwd)
++    for w in raw[first + 1:]:
++        if w == ">":
++            continue
++        body = w.lstrip("-")
++        option = w.startswith("-")
++        if (option or "=" in w) and len(w) > WORD_MAX:
++            raise Block("a word over %d characters after a writer: split it" % WORD_MAX)
++        if option:  # every suffix after the dashes (an attached value, a cluster)
++            cands = [body[k:] for k in range(len(body))]
++        else:  # the word, and what follows each = (dd's of=, an assignment)
++            cands = [w] + [w[k + 1:] for k in range(len(w)) if w[k] == "=" and k + 1 < len(w)]
++        for s in cands:
++            if ctx.reaches(s):
++                raise Block("modifying protected paths is not allowed (CONSTITUTION 12): '%s'" % w[:200])
+ 
+ 
+ def flat_view(cmd):
+@@ -705,6 +907,10 @@
+ 
+ 
+ def check_bash(cmd, cwd):
++    if not isinstance(cmd, str) or not isinstance(cwd, str):
++        raise Block("a Bash event the guard can't read")
++    if len(cmd) > WRITE_MAX:
++        raise Block("a command over %d characters: split it (ADR 0047 clause 4)" % WRITE_MAX)
+     c = " ".join(cmd.split())
+     # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
+     # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
+@@ -727,51 +933,11 @@
+         raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
+     if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
+         raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
+-    for seg in _SEGMENT_SPLIT.split(cmd):
+-        seg = seg.strip()
+-        if not seg:
+-            continue
+-        for m in re.finditer(r"\d?>>?\s*([^\s;&|]+)", seg):
+-            t = m.group(1)
+-            if t.startswith("&") or t.startswith("/dev/"):
+-                continue
+-            if protected_tokens([t], cwd):
+-                raise Block("redirecting into a protected path is not allowed (CONSTITUTION 12)")
+-        try:
+-            toks = shlex.split(seg)
+-        except ValueError:
+-            toks = seg.split()
+-        while toks and ("=" in toks[0] and not toks[0].startswith("-")) or (toks and toks[0] in ("sudo", "env", "command", "nohup", "time")):
+-            toks = toks[1:]
+-        if not toks:
+-            continue
+-        prog = os.path.basename(toks[0])
+-        args = toks[1:]
+-        if prog == "git" and args[:1] in (["apply"], ["am"]) and not any(a in ("--check", "--stat", "--numstat", "--summary") for a in args):
+-            raise Block("git apply/am can rewrite protected files unseen; edit files directly instead")
+-        if prog == "git" and args[:1] and args[0] in ("update-index", "commit-tree", "hash-object", "read-tree", "mktree",
+-                                                       "fast-import", "filter-branch", "filter-repo", "replace"):
+-            raise Block("git plumbing that builds commits/trees is not allowed (CONSTITUTION 12)")
+-        if prog == "patch":
+-            raise Block("patch can rewrite protected files unseen; edit files directly instead")
+-        if prog == "git" and args[:1] in (["rm"], ["mv"], ["checkout"], ["restore"]):
+-            if protected_tokens(args[1:], cwd):
+-                raise Block("modifying protected paths via git is not allowed (CONSTITUTION 12)")
+-        if prog == "git" and args[:1] in (["commit"], ["add"], ["stash"]):
+-            bad = [f for f in changed_files(cwd) if is_protected_rel(f)]
+-            if bad:
+-                raise Block("protected paths are modified in this worktree: %s. Revert them "
+-                            "(git checkout/restore) and use ops/proposals/ instead." % ", ".join(bad[:5]))
+-        if prog in WRITE_CMDS:
+-            if prog == "sed" and not any(a.startswith("-i") or a == "--in-place" for a in args):
+-                continue
+-            if prog == "perl" and not any(re.match(r"-[a-zA-Z]*i", a) for a in args):
+-                continue
+-            targets = args
+-            if prog == "cp":
+-                targets = [a for a in args if not a.startswith("-")][-1:]
+-            if protected_tokens(targets, cwd):
+-                raise Block("modifying protected paths is not allowed (CONSTITUTION 12)")
++    # The write rule reads the command with its inert gh title and body text removed when the
++    # command is one plain tagged gh post (ADR 0038 clause 1's exception): the shell never runs
++    # that text. Otherwise it reads the whole command.
++    stripped = strip_inert_text(cmd.replace("\\\n", ""), post_text)
++    check_writes(stripped if _SINGLE_GH_POST.fullmatch(stripped) else cmd, cwd)
+ 
+ 
+ # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
+@@ -937,12 +1103,19 @@
+         sys.exit(0)
+     try:
+         event = json.load(sys.stdin)
+-    except Exception:
+-        sys.exit(0)
++        bash = event.get("tool_name") == "Bash"
++    except Exception:  # an event the guard can't read blocks (ADR 0047 clause 4)
++        print("jpdf guard: BLOCKED: an event the guard can't read", file=sys.stderr)
++        sys.exit(2)
+     try:
+         check(event)
+     except Block as b:
+         print("jpdf guard: BLOCKED: %s" % b, file=sys.stderr)
++        sys.exit(2)
++    except Exception as e:  # on a Bash command any exception blocks (clause 4); else it exits 1
++        if not bash:
++            raise
++        print("jpdf guard: BLOCKED: the check of this command failed (%s)" % type(e).__name__, file=sys.stderr)
+         sys.exit(2)
+     sys.exit(0)
+ 
+@@ -1135,7 +1308,7 @@
+         ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
+         ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
+         ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
+-        ("Bash", {"command": "cp ops/judge/README.md /tmp/x"}, False),
++        ("Bash", {"command": "cp ops/judge/README.md /tmp/x"}, True),  # a copy out (ADR 0047 clause 2)
+         ("Bash", {"command": "rm -rf supply-chain"}, True),
+         ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
+         ("Bash", {"command": "cargo nextest run --workspace"}, False),
+@@ -1145,7 +1318,10 @@
+         ("Bash", {"command": "git checkout -b t/1-x"}, False),
+         ("Bash", {"command": "security find-generic-password -s x"}, True),
+         ("Bash", {"command": "git apply /tmp/p.diff"}, True),
+-        ("Bash", {"command": "git apply --check /tmp/p.diff"}, False),
++        ("Bash", {"command": "git apply --check /tmp/p.diff"}, True),  # no option earns a pass (ADR 0047)
++        ("Bash", {"command": "( cp x ~/.claude/settings.json )"}, True),
++        ("Bash", {"command": "true&CP -t ~/.claude x"}, True),
++        ("Bash", {"command": "cp ops/proposals/x.md target/scratch/"}, False),
+         ("Bash", {"command": "git am < x.mbox"}, True),
+         ("Bash", {"command": "patch -p1 < x.diff"}, True),
+         ("Bash", {"command": "git update-index --cacheinfo 100644,abc,ops/judge/x.py"}, True),
