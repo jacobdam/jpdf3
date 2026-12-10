@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Tests the idle back-off of a driver.sh (#539, ops/proposals/driver-idle-backoff.md), a few seconds:
+# Tests the idle back-off of a driver.sh (#539, proposal driver-idle-backoff), a few seconds:
 # session_pick against pick logs, owner_active against a fake `gh` (real jq), idle_sleep and the
 # main loop with sleep, the session and the checks stubbed. Nothing sleeps, nothing reaches GitHub.
-#   ops/proposals/driver-idle-backoff/test.sh <driver.sh>
-#   (or cargo xtask protected-tests --copy ops/driver/driver.sh=<driver.sh> --test driver-idle-backoff=<this file>)
+#   test.sh <driver.sh>   (or cargo xtask protected-tests)
 # Works in target/scratch/driver-idle-test (git-ignored) under the current directory.
 set -u
 [[ $# -eq 1 && -f "$1" ]] || { echo "usage: $0 <path to driver.sh>" >&2; exit 2; }
@@ -25,6 +24,16 @@ check() {  # check <name> <got> <want>
 }
 T=2026-12-10T12:00:00Z; B=2026-12-10T11:59:59Z; A=2026-12-10T12:00:01Z
 tab=$'\t'
+unset JPDF_PAUSE JPDF_IDLE_PAUSE_MIN JPDF_IDLE_PAUSE_MAX JPDF_IDLE_POLL
+
+# 0. The settings: defaults, and a value that is not a positive whole number falls back.
+settings() { ( eval "$funcs"; echo "$PAUSE $IDLE_PAUSE_MIN $IDLE_PAUSE_MAX $IDLE_POLL" ); }
+check "settings: defaults"            "$(settings)" "120 300 1800 120"
+check "settings: overrides"           "$(JPDF_IDLE_PAUSE_MIN=1 JPDF_IDLE_PAUSE_MAX=999999 JPDF_IDLE_POLL=7 settings)" "120 1 999999 7"
+check "settings: zero, empty, a word" "$(JPDF_IDLE_PAUSE_MIN=0 JPDF_IDLE_PAUSE_MAX='' JPDF_IDLE_POLL=1x settings)" "120 300 1800 120"
+check "settings: a zero step"          "$(JPDF_IDLE_POLL=0 JPDF_IDLE_PAUSE_MAX=0 settings)" "120 300 1800 120"
+check "settings: negative, 7 digits"  "$(JPDF_IDLE_PAUSE_MIN=-5 JPDF_IDLE_PAUSE_MAX=1000000 JPDF_IDLE_POLL='a[\$(x)]' settings)" "120 300 1800 120"
+
 
 # 1. session_pick <log text> against start time T.
 pick_of() {
@@ -50,6 +59,9 @@ check "pick: a line with no tabs"            "$(pick_of "$A 0 idle"$'\n')" ""
 big="$(printf "$B${tab}0${tab}%0500d${tab}${tab}\n" $(seq 200))"  # over 64 KiB before the pick
 long="$(printf '%02000d' 0)"  # a 2 KiB field 4
 check "pick: a long pick line"               "$(pick_of "$A${tab}0${tab}idle${tab}#$long${tab}"$'\n')" idle
+L="$A${tab}0${tab}idle${tab}${tab}"$'\n'; F=$(( 65536 - ${#L} ))  # L then filler: L starts F + ${#L} bytes from the end
+check "pick: a line starting 65 536 bytes from the end" "$(pick_of "$L$(printf '%*s' $((F - 1)) '')"$'\n')" idle
+check "pick: a line starting 65 537 bytes from the end" "$(pick_of "$L$(printf '%*s' $F '')"$'\n')" ""
 check "pick: read from the log's tail"       "$(pick_of "$big"$'\n'"$A${tab}0${tab}idle${tab}${tab}"$'\n')" idle
 
 # 2. owner_active against a fake gh: $W/gh/<n> is the output of the n-th call (in the driver's
@@ -96,7 +108,7 @@ check "owner: the three API paths"              "$(tr '\n' '|' < "$W/gh/args")" 
 # 3. idle_sleep <total> with sleep stubbed; owner_active answers yes from its $ACTIVE_AT-th call
 # (0: never); STEP: IDLE_POLL; HALT_AT: the sleep call after which ops/HALT appears.
 naps() {
-  ( eval "$funcs"; IDLE_POLL=${STEP:-120}; rm -f ops/HALT; n=0; k=0; out=""
+  ( eval "$funcs"; [[ -n "${STEP:-}" ]] && IDLE_POLL=$STEP; rm -f ops/HALT; n=0; k=0; out=""
     sleep() { k=$((k + 1)); out+="s$1 "; [[ "$k" == "${HALT_AT:-0}" ]] && touch ops/HALT; }
     owner_active() { n=$((n + 1)); out+="a$1 "; [[ "$n" == "${ACTIVE_AT:-0}" ]]; }
     log() { :; }
@@ -116,13 +128,13 @@ check "wait: zero"                          "$(naps 0)" ""
 # the last session, whose halt check prints each wait: "idle:<s>" (idle_sleep) or "sleep:<s>".
 loop_run() {
   ( eval "$funcs"; S=("$@"); i=0; out=""; rm -f ops/state/picks.tsv
-    MODE=loop PAUSE=120 IDLE_PAUSE_MIN=300 IDLE_PAUSE_MAX=1800
+    MODE=loop
     halted() { (( i >= ${#S[@]} )) && { printf '%s' "${out% }"; return 0; }; return 1; }
-    disk_ok() { :; }; sync_main() { :; }; slow_mode() { return 1; }; log() { :; }; notify() { :; }
+    disk_ok() { :; }; sync_main() { :; }; slow_mode() { [[ -n "${SLOW:-}" ]]; }; log() { :; }; notify() { :; }
     sleep() { out+="sleep:$1 "; }
     date() { printf '2026-12-10T12:00:%02dZ\n' $((2 * i)); }
     at() { printf '2026-12-10T12:00:%02d' $((2 * i - 1)); }
-    idle_sleep() { out+="idle:$1 "; }
+    idle_sleep() { out+="idle:$1 "; [[ -n "$2" && "$2" == "$started" ]] || out+="since:[$2] "; }
     run_session() {
       local p=${S[$i]%:*} r=${S[$i]##*:}; i=$((i + 1))
       case "$p" in
@@ -149,6 +161,8 @@ check "loop: an exit 2 pick is the normal pause" "$(loop_run E2:0 idle:0)" "slee
 check "loop: an idle line from before the session" "$(loop_run old:0 old:0)" "sleep:120 sleep:120"
 check "loop: an idle line from the start second" "$(loop_run idle:0 same:0)" "idle:300 sleep:120"
 check "loop: a pick that only starts with idle" "$(loop_run idle:0 idlex:0 idle:0)" "idle:300 sleep:120 idle:300"
+check "loop: the settings decide the waits" "$(JPDF_IDLE_PAUSE_MIN=60 JPDF_IDLE_PAUSE_MAX=200 loop_run idle:0 idle:0 idle:0 planner:0 idle:0)" "idle:60 idle:120 idle:200 sleep:120 idle:60"
+check "loop: slow mode comes first"   "$(SLOW=1 loop_run idle:0 idle:0)" "sleep:86400 sleep:86400"
 check "loop: a usage limit keeps the idle wait" "$(loop_run idle:0 idle:42 idle:0)" "idle:300 sleep:1800 idle:600"
 
 echo "$fails failed"

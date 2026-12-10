@@ -1,18 +1,22 @@
 diff --git a/ops/driver/driver.sh b/ops/driver/driver.sh
-index 9f94bba3..3b708616 100755
+index 9f94bba3..b818de8c 100755
 --- a/ops/driver/driver.sh
 +++ b/ops/driver/driver.sh
-@@ -9,6 +9,9 @@ REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+@@ -9,6 +9,13 @@ REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
  OWNER="jacobdam"
  GH_REPO="jacobdam/jpdf3"
  PAUSE="${JPDF_PAUSE:-120}"              # seconds between sessions
 +IDLE_PAUSE_MIN="${JPDF_IDLE_PAUSE_MIN:-300}"  # first wait after an idle pick, doubled per idle pick
 +IDLE_PAUSE_MAX="${JPDF_IDLE_PAUSE_MAX:-1800}" # cap of that wait
 +IDLE_POLL="${JPDF_IDLE_POLL:-120}"            # seconds between checks for owner text while it waits
++# Each a positive whole number, else its default (a 0 step would never end a wait).
++[[ "$IDLE_PAUSE_MIN" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MIN=300
++[[ "$IDLE_PAUSE_MAX" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MAX=1800
++[[ "$IDLE_POLL" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_POLL=120
  SESSION_MAX="${JPDF_SESSION_MAX:-10800}" # hard cap per session (3 h)
  SETTLE_GRACE="${JPDF_SETTLE_GRACE:-120}" # idle seconds allowed after a session's final result
  POLL="${JPDF_POLL:-10}"                  # seconds between checks of a running session
-@@ -317,15 +320,67 @@ run_session() {
+@@ -317,15 +324,67 @@ run_session() {
    return "$rc"
  }
  
@@ -80,7 +84,7 @@ index 9f94bba3..3b708616 100755
    if (( rc == 42 )); then
      log "usage limit: sleeping ${limit_wait}s"; notify "usage limit: sleeping $((limit_wait/60)) min"; sleep "$limit_wait"
      limit_wait=$(( limit_wait * 2 > 7200 ? 7200 : limit_wait * 2 )); continue
-@@ -338,5 +393,9 @@ while true; do
+@@ -338,5 +397,9 @@ while true; do
      backoff=$(( backoff * 2 > 3600 ? 3600 : backoff * 2 )); continue
    fi
    backoff=300

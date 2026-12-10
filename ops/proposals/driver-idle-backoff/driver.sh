@@ -12,6 +12,10 @@ PAUSE="${JPDF_PAUSE:-120}"              # seconds between sessions
 IDLE_PAUSE_MIN="${JPDF_IDLE_PAUSE_MIN:-300}"  # first wait after an idle pick, doubled per idle pick
 IDLE_PAUSE_MAX="${JPDF_IDLE_PAUSE_MAX:-1800}" # cap of that wait
 IDLE_POLL="${JPDF_IDLE_POLL:-120}"            # seconds between checks for owner text while it waits
+# Each a positive whole number, else its default (a 0 step would never end a wait).
+[[ "$IDLE_PAUSE_MIN" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MIN=300
+[[ "$IDLE_PAUSE_MAX" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_PAUSE_MAX=1800
+[[ "$IDLE_POLL" =~ ^[1-9][0-9]{0,5}$ ]] || IDLE_POLL=120
 SESSION_MAX="${JPDF_SESSION_MAX:-10800}" # hard cap per session (3 h)
 SETTLE_GRACE="${JPDF_SETTLE_GRACE:-120}" # idle seconds allowed after a session's final result
 POLL="${JPDF_POLL:-10}"                  # seconds between checks of a running session

@@ -8,7 +8,7 @@ Files:
 - `ops/proposals/driver-idle-backoff/driver.diff`: the change.
 - `ops/proposals/driver-idle-backoff/driver.sh`: the whole proposed driver (today's with the diff
   applied), for the protected-test runner's `--copy`.
-- `ops/proposals/driver-idle-backoff/test.sh`: the new test (55 cases, a few seconds); the apply
+- `ops/proposals/driver-idle-backoff/test.sh`: the new test (64 cases, a few seconds); the apply
   steps move it to `ops/protected-tests/`.
 
 ## Problem
@@ -37,6 +37,9 @@ After `run_session`, the driver reads the session's own pick from the pick log a
 - `idle_wait` starts at `IDLE_PAUSE_MIN` (300 s), doubles after each idle wait up to
   `IDLE_PAUSE_MAX` (1800 s): 300, 600, 1200, 1800, 1800, …, and goes back to 300 after any
   session whose pick is not `idle` (no pick line, an exit 2 line and a failed session included).
+- The three settings (`JPDF_IDLE_PAUSE_MIN`, `JPDF_IDLE_PAUSE_MAX`, `JPDF_IDLE_POLL`) must each be a
+  whole number from 1 to 999999; anything else (0, empty, a word, negative) is its default, so a
+  0 step can't make the wait spin.
 - `idle_sleep <wait> <started>` sleeps in steps of `IDLE_POLL` (120 s). After each step it
   returns early when `ops/HALT` exists (the loop's halt check then exits) or when
   `owner_active <started>` finds owner text since the session started.
@@ -104,13 +107,17 @@ session's start and its pick, which the scheduler already saw, ends one wait ear
 ## Tests
 
 `bash ops/proposals/driver-idle-backoff/test.sh <driver.sh>` from the repo root (bash and jq;
-run on macOS only so far, like the other driver entries). It loads the driver's functions the way `driver-portable-df` does and runs, with
-nothing sleeping and nothing reaching GitHub:
+run on macOS only so far, like the other driver entries). It loads the driver's functions the
+way `driver-portable-df` does, with every `JPDF_*` setting unset, and runs, with nothing
+sleeping and nothing reaching GitHub:
 
-1. `session_pick` on 18 pick logs: idle one second after the start (idle), in the start second and
+0. The settings in 5 cases: the defaults (120, 300, 1800, 120), overrides, and 0, empty, a word,
+   negative, 7 digits and an arithmetic expression, each falling back to the default.
+1. `session_pick` on 20 pick logs: idle one second after the start (idle), in the start second and
    one second before (none), a later pick, an earlier idle, a `noop` outcome line, newer exit 1
    and exit 2 lines, an exit 2 line saying `idle`, no log, an empty log, a cut last line, `idle `
-   with a space, three malformed lines, a 2 KiB pick line, and a pick after more than 64 KiB.
+   with a space, three malformed lines, a 2 KiB pick line, a pick line starting exactly 65 536 bytes from the
+   end (read) and one byte further (not read), and a pick after more than 64 KiB.
 2. `owner_active` against a fake `gh` (with the real jq) in 21 cases: at `since` and one second
    before, tagged (also after whitespace), the tag later in the body (counts), another user,
    inline review comments, issues opened at `since` or before (updated after), a null body, failing
@@ -118,19 +125,21 @@ nothing sleeping and nothing reaching GitHub:
    the three API paths it calls.
 3. `idle_sleep` in 6 cases: the 120 s steps, owner text at the second check, `ops/HALT`, a step
    longer than the wait, zero.
-4. The main loop in 10 scenarios with `run_session`, `sleep`, `idle_sleep`, `date` and the checks
-   stubbed (a scripted clock): doubling to the cap, reset by a work pick, a failed idle session
+4. The main loop in 12 scenarios with `run_session`, `sleep`, `idle_sleep`, `date` and the checks
+   stubbed (a scripted clock; every `idle_sleep` call must get the session's `started` as its
+   second argument, else the scenario fails): doubling to the driver's own cap, other settings
+   (60 doubling to 200, and back to 60), reset by a work pick, a failed idle session
    (back-off, wait unchanged), a failed work session (reset), no pick line, an exit 2 pick, an old
-   idle line, an idle line from the start second, a pick that only starts with `idle`, a usage
-   limit.
+   idle line, an idle line from the start second, a pick that only starts with `idle`, slow mode
+   before an idle pick (24 h), a usage limit.
 
 Results on this PR's head (macOS 26):
 
 | Run | Result |
 |---|---|
-| `test.sh ops/proposals/driver-idle-backoff/driver.sh` | 55 ok, 0 failed |
+| `test.sh ops/proposals/driver-idle-backoff/driver.sh` | 64 ok, 0 failed |
 | `test.sh ops/driver/driver.sh` (today's driver) | `FAIL: not found … session_pick()`, exit 1 |
-| 16 hand mutants of the proposed driver: `>` to `>=`; no reset; no cap; no doubling; no tag test; no login test; no HALT check; field 3 of exit 1 and 2 lines; no line-kind test; no type test; no step clamp; `created_at` to `updated_at`; no time-format test; `idle*` in the loop; a 600-byte tail; the wait checking from now, not the start | each fails at least one case |
+| 27 hand mutants of the proposed driver: `>` to `>=`; no reset; no cap; no doubling; no tag test; no login test; no HALT check; field 3 of exit 1 and 2 lines; no line-kind test; no type test; no step clamp; `created_at` to `updated_at`; no time-format test; `idle*` in the loop; a 600-byte tail; the wait checking from now, not the start; the loop passing an empty `since`, or the time now; a 7200 s default cap; `idle_wait=300` at the start or on reset; no slow-mode precedence; no tail, `tail -c 3000`, `tail -c 65537`; no step check; a step check accepting 0 | each fails at least one case |
 | `cargo xtask protected-tests --copy ops/driver/driver.sh=ops/proposals/driver-idle-backoff/driver.sh` | see the PR description |
 
 ## Apply
@@ -148,8 +157,8 @@ In one signed commit:
    platforms = ["macos"]
    tools = ["bash", "jq"]
    ```
-3. Delete `ops/proposals/driver-idle-backoff/driver.sh` and `driver.diff`, and set this file's
-   Status line to applied.
+3. Delete `ops/proposals/driver-idle-backoff/driver.sh` (keep `driver.diff` as the record, P5),
+   and set this file's Status line to applied.
 4. Run `cargo xtask protected-tests` (every `driver.sh` entry passes), restart the driver, and
    check `ops/logs/driver.log` for `idle pick: waiting up to 300s` after the next idle session.
 
