@@ -129,10 +129,8 @@ pub fn blob_ids(tsv: &Path) -> HashSet<[u8; 20]> {
 /// scanned tree), and any directory or file that can't be read. Every root except
 /// `bindings/` must exist, and so must `tools` above the shipped tools.
 ///
-/// Not seen: an edited or embedded copy of a TSV (only whole-file blob ids are compared),
-/// and a path to the data built outside the word match (`include_str!(concat!(…))` naming
-/// `tools/` from a shipped crate); the dependency graph check doesn't see those either. The
-/// second is what `tests/shipped_reads.rs` checks, from the compiler's dep-info (#225).
+/// What the scans and the other checks don't see is item 10's "Not seen" list, each case
+/// pinned by the coverage fixture in `tests/shipped_reads.rs` (ADR 0024 invariant 2).
 pub fn shipped_hits(
     root: &Path,
     ids: &HashSet<[u8; 20]>,

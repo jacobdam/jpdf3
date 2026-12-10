@@ -192,8 +192,10 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
     - no scanned file contains "arlington" in any case or has the git blob id of a vendored
       TSV (a renamed copy); the scan follows no symlink and reports every symlink or other
       non-regular entry it meets, and every directory or file it can't read. Files are opened
-      non-blocking (where `OPEN_FLAGS` is set, specs/tooling/fsio.md; the scan assumes a stable
-      checkout: a file swapped for a symlink after the walk is followed), the opened handle
+      non-blocking (where `OPEN_FLAGS` is set, specs/tooling/fsio.md; the scans assume a stable
+      checkout: a file swapped for a symlink after the walk is followed, and no fixture
+      builds that case, since the swap must land between the walk and the open inside
+      one call of the scan, which gives a test no point to place it), the opened handle
       must be a regular file, and a
       file over 64 MiB is a finding, read no further than one byte past the cap.
     - compiled (#225, `tools/arlington/tests/shipped_reads.rs`): `cargo check --offline
@@ -241,20 +243,51 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
-    comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
-    (only whole files are compared, and a copy in a unit's own directory is an allowed
-    input), and a whole copy in a directory the word and blob scan doesn't walk (its bullet
-    above lists what it walks; `crates/<name>/tests`, say) that only lib and bin targets of a
-    package whose directory holds it read (an allowed input; in the builds the compiled check
-    runs, the same copy read by any other unit, or by a build script or proc-macro, is a
-    compiled finding);
-    code that none of the checked builds compiles (another target than the host, another
-    feature combination such as one a package's dependents outside the shipped set would
-    enable, another profile setting, `cfg(test)`; `cargo check` compiles the lib and bin
-    targets for the host); a hard link (it has no
-    target to resolve); and what the linker reads (`check` doesn't link). The first
-    registry dependency with a build script or proc-macro fails the check until it is
-    extended for it. Changing the rule itself needs the owner.
+    comments. Not seen (ADR 0024 invariant 2): the cases below, each naming the checks that
+    don't see it. All of them are in one fixture tree of `shipped_reads.rs` (`coverage_tree`:
+    shipped `crates/a` and `crates/b`, and outside the shipped set `tools/arlington`, package
+    `jpdf-arlington` with the fixture's vendored TSV, and `tools/helper`, which `a` depends
+    on), on which `coverage_not_seen_cases_give_no_finding` runs all four checks and gets no
+    finding. Each named `coverage_seen_*` test changes one case and gets exactly the findings
+    it names, so it is the case's nearest seen neighbour:
+    - an edited copy of a TSV, and one embedded in a longer file, in a shipped crate's
+      directory and read by that crate (all four: only whole files are compared, and a read
+      inside the reading unit's own package is allowed); the whole copy at the same path is a
+      blob-id finding (`coverage_seen_edited_copy_whole`, `coverage_seen_embedded_copy_whole`);
+    - a whole copy in a directory the scans don't walk, read only by the package whose
+      directory holds it, when that package is not `jpdf-arlington` (all four): the copy in
+      `crates/a/tests`, the top-level `tests` of a `crates/*` directory itself, read by `a`,
+      and the copy in `tools/helper/data`, read by `helper`. Seen: the copy one level deeper,
+      in `crates/a/sub/tests`, which the scans walk (blob-id scan,
+      `coverage_seen_nested_tests_copy`); the copy in `crates/a/tests` read by `b` too
+      (compiled check, `coverage_seen_own_tests_copy_read_by_another`); and `helper`
+      depending on `jpdf-arlington` (graph check, which names `a`,
+      `coverage_seen_helper_depends_on_arlington`);
+    - code that none of the checked builds compiles, reading the vendored TSV by a path the
+      word scan doesn't match (the word split across `concat!` arguments) (all four): a read
+      under `cfg(target_os = "redox")`, another target than the host (seen under
+      `not(target_os = "redox")`, `coverage_seen_host_target`); under `cfg(all(feature =
+      "f2", not(feature = "f1")))`, a feature combination none of the three modes turns on,
+      with `f1` a default feature (seen under `feature = "f2"`, which `--all-features` turns
+      on, `coverage_seen_feature_in_a_mode`); in `helper` under its feature `extra`, which no
+      shipped package enables (seen once `a` enables it,
+      `coverage_seen_helper_feature_enabled`); under `cfg(panic = "abort")`, another profile
+      setting (seen under `panic = "unwind"`, `coverage_seen_panic_unwind`); under
+      `cfg(test)` (seen under `not(test)`, `coverage_seen_not_test`); and in an example,
+      a target other than lib and bin (seen as `src/bin/e.rs`, `coverage_seen_example_as_bin`);
+    - a hard link inside a shipped crate's directory to a file of another package, read by
+      that crate (all four: the compiled check has no link target to resolve, and the scans
+      read the link's content like any file's, here neither the word nor a TSV); a symlink in
+      its place is a scan finding and a compiled one (`coverage_seen_symlink_for_hard_link`);
+    - what the linker reads (compiled check): no fixture builds it, since `cargo check`
+      doesn't link.
+
+    A build script or proc-macro anywhere in the graph is a compiled finding whatever it
+    reads (`coverage_seen_helper_build_script`: `helper` with a build script gives its two
+    findings, while the not-seen tree's `helper` without one gives none). The check doesn't
+    look at where a package comes from, so the first registry dependency with either fails
+    the check until it is extended for it (the fixtures use path packages only: they run
+    offline). Changing the rule itself needs the owner.
 
 11. **Typed value columns** (`values.rs`, #61). `values::interpret(&KeyDef)` reads a row's
     `DefaultValue`, `PossibleValues` and `SpecialCase` into typed form for the object generator
@@ -730,6 +763,20 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   joint reads: only a joint build has both `j/a` and `j/l`) and `z` (the standalone reads:
   every build with `a` in it turns on `z/zf`), each cell run alone reports exactly its own
   read, and the whole check reports all 12.
+- `tools/arlington/tests/shipped_reads.rs` (item 10, coverage text, ADR 0024 invariant 2):
+  the graph check and the scans run from `tools/arlington/tests/not_shipped/`, the module
+  `model.rs` shares, on a fixture root; on `coverage_tree`, which holds every "Not seen"
+  case of item 10 at once, the four checks find nothing, while `a`'s lib reads each copy and
+  the hard link and `helper`'s lib its own copy
+  (`coverage_not_seen_cases_give_no_finding`); each of the 13 `coverage_seen_*` tests changes
+  one case and gets exactly its findings, prefixed with the check that made them: a blob-id
+  finding for the edited and the embedded copy made whole and for the `tests` copy moved
+  to `crates/a/sub/tests`, a compiled one for `b` reading `a`'s `tests` copy, for the TSV read under
+  `not(target_os = "redox")`, `feature = "f2"`, `panic = "unwind"` and `not(test)`, for
+  `helper`'s `extra` turned on and for the example moved to `src/bin/`, a graph one naming
+  `a` once `helper` depends on `jpdf-arlington`, a scan and a compiled one for a symlink in
+  place of the hard link, and two compiled ones for a build script in `helper`
+  (`seen_findings`, an exhaustive match with no wildcard arm).
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is
