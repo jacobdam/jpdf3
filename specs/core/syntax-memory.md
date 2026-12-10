@@ -75,9 +75,10 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    resolve recorded since (past that span's start, before its end), it fails as an overlap
    before any parsing. Otherwise it is re-parsed, so the retry can fail with a per-document
    limit the refused attempt helped spend, or after parsing as an overlap when its bytes run
-   past the start of a later span recorded since, and it is cached only when it fits what is
-   left of the retained budget (specs/core/resolve-cache.md). A refused open returns no
-   document.
+   past the start of a later span recorded by then (since the refused attempt, or before it
+   when that attempt was refused before its own post-parse overlap check), and it is cached
+   only when it fits what is left of the retained budget
+   (specs/core/resolve-cache.md). A refused open returns no document.
 6. **The per-call limits stay** (ADR 0017 §2): `max_string_bytes_per_parse`,
    `max_objects_per_parse`, the lexing budget, the retained budget charged by `alloc_bytes`,
    and every other `Limits` field are checked as before; the memory charge is an extra check.
@@ -202,6 +203,10 @@ most 2 of 4 bytes) in place of `shrink_to_fit`.
 - `a_refused_resolve_records_no_span`: object 2's entry points inside object 1's string (so
   object 2 overlaps object 1 once object 1 is read, the control); refused at each read of
   object 1's resolve, alone, and lifted, object 2 still resolves to `true`.
+- `a_retry_overlaps_a_span_recorded_before_its_refused_attempt` (item 5, #765): the same
+  file; object 2 is resolved first, then object 1 is refused at its first gauge read (the
+  memory error, after that one read); lifted, the retry of object 1 is the overlap at object
+  1's offset, as the control with nothing refused is on its first try.
 - `every_allocation_site_is_a_charge`: the charge count of an open (22, listed term by term),
   a resolve (6), a cached resolve (0), a free, a missing and an other-generation object (1
   each), and of one parse per decoded-byte path (literal, escapes, CR LF, nested parentheses,

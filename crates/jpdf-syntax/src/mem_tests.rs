@@ -539,6 +539,48 @@ fn a_refused_resolve_records_no_span() {
     assert!(refused > 10, "{refused} reads refused");
 }
 
+/// A retry can fail after parsing against a span recorded before its refused attempt
+/// (specs/core/syntax-memory.md item 5; #765): object 2 is resolved first, then object 1's
+/// resolve is refused at its first read, before its post-parse overlap check. With the refusal
+/// lifted, the retry of object 1 lexes past object 2's start and fails as an overlap; the
+/// control, with nothing refused, fails the same way on its first try.
+#[test]
+fn a_retry_overlaps_a_span_recorded_before_its_refused_attempt() {
+    let gauge = fake();
+    let mut data = b"%PDF-1.7\n".to_vec();
+    let one = data.len();
+    data.extend(b"1 0 obj\n(");
+    let two = data.len();
+    data.extend(b"2 0 obj true)\nendobj\n");
+    let xref_at = data.len();
+    data.extend(b"xref\n0 3\n0000000000 65535 f\r\n");
+    data.extend(format!("{one:010} 00000 n\r\n{two:010} 00000 n\r\n").as_bytes());
+    data.extend(
+        format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes(),
+    );
+    let overlap = |got: Result<Arc<Object>, SyntaxError>| match got {
+        Err(SyntaxError::Malformed { what, offset }) => {
+            assert_eq!((what, offset), ("indirect objects overlap", one));
+        }
+        other => panic!("expected the overlap, got {other:?}"),
+    };
+    gauge.set_room(usize::MAX);
+    let control = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    assert_eq!(control.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
+    overlap(control.resolve(obj(1)));
+    let doc = XrefDocument::parse(&data, &Limits::default()).unwrap();
+    assert_eq!(doc.resolve(obj(2)).as_deref(), Ok(&Object::Bool(true)));
+    gauge.refuse_only(0);
+    assert_eq!(
+        doc.resolve(obj(1)),
+        Err(MEMORY),
+        "object 1 refused at its first read"
+    );
+    assert_eq!(gauge.reads(), 1, "the refused attempt stops at that read");
+    gauge.set_room(usize::MAX);
+    overlap(doc.resolve(obj(1)));
+}
+
 /// Each push path of the parser, placed at the push that grows its buffer (the 9th decoded
 /// byte, from a capacity of 8; the 5th item or entry, from 4), with each gauge read refused in
 /// turn, alone: the parse fails with the memory limit and reads the gauge no more. So no path
