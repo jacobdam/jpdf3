@@ -714,8 +714,14 @@ fn the_lists_accept_what_the_collecting_check_did() {
         let parts: Result<Vec<u8>, _> = t.split(',').map(str::parse::<u8>).collect();
         matches!(parts, Ok(p) if p.len() == 3)
     };
-    let rects = "1,2,3,4 0,0,0,0 -1.5,2e3,3,4 1,2,3 1,2,3,4,5 1,2,3,4, ,1,2,3,4 1,,3,4 inf,2,3,4 1,NaN,3,4 1,2,-inf,4 1,2,3,x 1,2,3,1e999 1;2;3;4 , ,,,";
-    let colors = "0,0,0 255,255,255 1,2 1,2,3,4 1,2,3, 256,0,0 0,256,0 0,0,256 -1,0,0 x,0,0 0,0,x  ,0,0 1,,3 ,, 1.0,2,3";
+    let rects = concat!(
+        "1,2,3,4 0,0,0,0 -1.5,2e3,3,4 1,2,3 1,2,3,4,5 1,2,3,4, ,1,2,3,4 1,,3,4 inf,2,3,4 ",
+        "1,NaN,3,4 1,2,-inf,4 1,2,3,x 1,2,3,1e999 1;2;3;4 , ,,,"
+    );
+    let colors = concat!(
+        "0,0,0 255,255,255 1,2 1,2,3,4 1,2,3, 256,0,0 0,256,0 0,0,256 -1,0,0 x,0,0 0,0,x  ",
+        ",0,0 1,,3 ,, 1.0,2,3"
+    );
     let mut checked = 0;
     for (flag, texts, before) in [
         ("rect", rects, &rect_before as &dyn Fn(&str) -> bool),

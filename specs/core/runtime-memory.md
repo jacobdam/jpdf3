@@ -76,24 +76,23 @@ With no gauge installed (every binary until ADR 0017 task 7) every check passes 
    - The size limit comes before a growth: a chunk that would take the buffer past `max` is
      `limit exceeded: file size` before its growth is charged, so a source one byte over the
      limit is the size error even when the meter would refuse that growth.
-   - **The failure messages** (#802, part 2 of #514). `Failure`'s text is a
-     `Cow<'static, str>`: a fixed text (the usage line, `limit exceeded: file size`, the
-     memory failure itself) is borrowed, so the memory failure needs no allocation. Every text
-     built from values (an argument, a path, a flag name, an OS error or engine error text, a
-     variable name; the 23 `format!` and `to_string` calls of `main.rs` and `mem.rs` outside
-     their tests) goes
-     through `mem::text`: a first pass counts its bytes with a `fmt::Write` that allocates
-     nothing, one `with_capacity` charges exactly that many bytes, and a second pass appends
-     each piece through `extend_from_slice`, so a second pass that came out longer grows the
-     buffer through the meter too. A refused charge, and any other formatting error (only a
-     refused charge can cause one: Windows' flag name below), is the memory failure, exit 2,
-     whatever the exit code of the failure being built (so `not implemented: <command>`,
-     exit 3, becomes the memory failure, exit 2).
+   - **The failure messages** (#802, part 2 of #514). `Failure`'s text is a `Cow<'static, str>`:
+     a fixed text (the usage line, `limit exceeded: file size`, the memory failure itself) is
+     borrowed, so the memory failure needs no allocation. Every text built from values (an
+     argument, a path, a flag name, an OS error or engine error text, a variable name; the 23
+     `format!` and `to_string` calls of `main.rs` and `mem.rs` outside their tests) goes through
+     `mem::text`: a first pass counts its bytes with a `fmt::Write` that keeps nothing (a
+     `Display` that allocates on its own, an OS error text, still does, below), one
+     `with_capacity` charges exactly that many bytes, and a second pass appends each piece
+     through `extend_from_slice`, so a second pass that came out longer grows the buffer through
+     the meter too. A refused charge, and any other formatting error (none of the `Display`
+     impls used fails), is the memory failure, exit 2, whatever the exit code of the failure
+     being built (so `not implemented: <command>`, exit 3, becomes the memory failure, exit 2).
    - A flag name (`--name=…`, P12) is written by `FlagShown`'s `Display` straight into the
      message: `{:?}` of the name before the first `=`, with its closing quote held back
-     (`OpenQuote`) and `=…"` written in its place, so no copy of the name is made on Unix. On
-     Windows the UTF-16 units before the `=` are collected through `mem::collect` and rebuilt
-     by std as an `OsString` (std's copy, as for each argument). Elsewhere (neither Unix nor
+     (`OpenQuote`) and `=…"` written in its place, so no copy of the name is made. On Windows
+     the UTF-16 units before the `=` are decoded one by one (`write_wide`, tested on Unix
+     against `{:?}` of the text and std's `\u{d800}` form). Elsewhere (neither Unix nor
      Windows) the bytes are written as `{:?}` of their lossy UTF-8 reading would show them,
      character by character, with no lossy copy (`write_lossy`, tested on Unix against
      `{:?}` of `String::from_utf8_lossy`).
@@ -192,8 +191,9 @@ The literals assume 64-bit layouts, which each test asserts first (`ObjRef` 8 by
   hold at most `max + max(2 × max, 8)` bytes: 3 × `max` for any `max` of 4 or more, such as
   `max_file_size` (specs/core/memory-budget.md's known gap). The growth passes the meter.
 - **What these tests can't see:** the bytes really handed out (no allocator counts them until
-  task 7) and std's own copies (each argument `args_os` copies, Windows' `OsString` of a flag
-  name, the hash table's real size against `jpdf-mem`'s estimate, stdout's line buffer).
+  task 7) and std's own copies (each argument `args_os` copies, the text an OS error's `Display`
+  builds in each pass of `mem::text`, the hash table's real size against `jpdf-mem`'s
+  estimate, stdout's line buffer).
   ADR 0017 task 8's measurement covers them.
 
 ## Accessibility
@@ -235,7 +235,7 @@ chunk once more (from its stack buffer into the file buffer).
   nothing to stderr in 4 gauge reads; a refusal at each of them, or at a missing file's
   message, writes nothing to stdout, exactly `jpdf-cli: limit exceeded: memory` to stderr, and
   is exit 2), `the_lists_accept_what_the_collecting_check_did` (34 texts); in `main.rs`,
-  `tests::write_lossy_is_debug_of_the_lossy_text`.
+  `tests::write_lossy_is_debug_of_the_lossy_text`, `tests::write_wide_is_debug_of_the_text`.
 - The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
   with this change it lists 1024, the same 1002 plus the 22 above (none removed). Run alone
   (`cargo nextest list -p jpdf-traits`, so no other package's dev-dependency enables the

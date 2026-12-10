@@ -302,18 +302,14 @@ fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
 }
 
 /// Writes `{:?}` of the part of an argument before its first `=` to `out`, or `None` without
-/// one: the UTF-16 units before it, collected through the meter and rebuilt as an `OsString`
-/// (std's copy, as for each argument), so an unpaired surrogate keeps its escape. Only the
-/// units before the `=` are collected, so the value is not copied; a refused charge is a
-/// formatting error, which `mem::text` reports as the memory failure.
+/// one: [`write_wide`] over the UTF-16 units before it, so an unpaired surrogate keeps its
+/// escape. Nothing is collected or copied, so the name needs no charge of its own and the
+/// value is never read past the `=`.
 #[cfg(windows)]
 fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::ffi::OsStrExt;
     let end = arg.encode_wide().position(|unit| unit == u16::from(b'='))?;
-    let Ok(name) = mem::collect(arg.encode_wide().take(end)) else {
-        return Some(Err(fmt::Error));
-    };
-    Some(write!(out, "{:?}", OsString::from_wide(&name)))
+    Some(write_wide(arg.encode_wide().take(end), out))
 }
 
 /// Writes `{:?}` of the part of an argument before its first `=` to `out`, or `None` without
@@ -325,19 +321,40 @@ fn write_name(arg: &OsStr, out: &mut impl fmt::Write) -> Option<fmt::Result> {
     Some(write_lossy(name, out))
 }
 
+/// One character as a `str`'s `{:?}` shows it: `char::escape_debug`, but `'` unescaped.
+#[cfg(any(not(unix), test))]
+fn write_debug_char(c: char, out: &mut impl fmt::Write) -> fmt::Result {
+    if c == '\'' {
+        out.write_char(c)
+    } else {
+        write!(out, "{}", c.escape_debug())
+    }
+}
+
+/// Writes what `{:?}` of a Windows `OsString` of these UTF-16 units shows, without building
+/// it: each character as [`write_debug_char`] writes it, and an unpaired surrogate as
+/// `\u{d800}` (lowercase hex), as std's `{:?}` writes one.
+#[cfg(any(windows, test))]
+fn write_wide(units: impl Iterator<Item = u16>, out: &mut impl fmt::Write) -> fmt::Result {
+    out.write_char('"')?;
+    for c in char::decode_utf16(units) {
+        match c {
+            Ok(c) => write_debug_char(c, out)?,
+            Err(e) => write!(out, "\\u{{{:x}}}", e.unpaired_surrogate())?,
+        }
+    }
+    out.write_char('"')
+}
+
 /// Writes what `{:?}` of `String::from_utf8_lossy(bytes)` shows (each sequence that is not
-/// UTF-8 as one U+FFFD) without making the lossy copy: character by character, with `{:?}`'s
-/// escapes (`char::escape_debug`, but `'` unescaped, as a `str`'s `{:?}` leaves it).
+/// UTF-8 as one U+FFFD) without making the lossy copy: each character as
+/// [`write_debug_char`] writes it.
 #[cfg(any(not(any(unix, windows)), test))]
 fn write_lossy(bytes: &[u8], out: &mut impl fmt::Write) -> fmt::Result {
     out.write_char('"')?;
     for chunk in bytes.utf8_chunks() {
         for c in chunk.valid().chars() {
-            if c == '\'' {
-                out.write_char(c)?;
-            } else {
-                write!(out, "{}", c.escape_debug())?;
-            }
+            write_debug_char(c, out)?;
         }
         if !chunk.invalid().is_empty() {
             out.write_char('\u{FFFD}')?;
@@ -641,6 +658,41 @@ mod tests {
                 format!("{:?}", String::from_utf8_lossy(bytes)),
                 "{bytes:?}"
             );
+        }
+    }
+
+    /// `write_wide` (the flag name on Windows) shows what `{:?}` of the text shows for valid
+    /// UTF-16, the same cases as `write_lossy`'s, and an unpaired surrogate (high or low, alone,
+    /// first, last, or between characters) as the `\u{d800}` form std writes, which
+    /// `tests/cli.rs` pins on Windows (`"--bad\u{d800}=…"`).
+    #[test]
+    fn write_wide_is_debug_of_the_text() {
+        let wide = |units: &[u16]| {
+            let mut got = String::new();
+            write_wide(units.iter().copied(), &mut got).unwrap();
+            got
+        };
+        for text in [
+            "",
+            "--name",
+            "it's \"x\" \\ y",
+            "a\nb\tc\0",
+            "\u{301}a\u{301}",
+            "\u{202e}\u{85}é✓😀",
+        ] {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            assert_eq!(wide(&units), format!("{text:?}"), "{text:?}");
+        }
+        let b = u16::from(b'b');
+        let cases: [(&[u16], &str); 5] = [
+            (&[0xd800], r#""\u{d800}""#),
+            (&[0xdc00, b], r#""\u{dc00}b""#),
+            (&[b, 0xdbff], r#""b\u{dbff}""#),
+            (&[b, 0xd800, b], r#""b\u{d800}b""#),
+            (&[0xd83d, 0xde00, 0xde00], "\"😀\\u{de00}\""),
+        ];
+        for (units, want) in cases {
+            assert_eq!(wide(units), want, "{units:x?}");
         }
     }
 

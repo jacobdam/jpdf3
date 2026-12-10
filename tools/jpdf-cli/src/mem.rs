@@ -243,11 +243,12 @@ pub(crate) fn collect<T, I: IntoIterator<Item = T>>(iter: I) -> Result<Vec<T>, F
 }
 
 /// A message's text, formatted through the meter (specs/core/runtime-memory.md item 4): a first
-/// pass counts its bytes (allocating nothing), one charge reserves exactly that many, and the
+/// pass counts its bytes (keeping nothing; an OS error's `Display` builds its own text in each
+/// pass, std's copy), one charge reserves exactly that many, and the
 /// second pass writes the text into that buffer through `extend_from_slice`, so a second pass
 /// that came out longer would grow the buffer through the meter too, never past it. A refused
-/// charge is the memory failure, as is any other formatting error: the only `Display` here that
-/// fails is a refused charge (Windows' flag name, `write_name`).
+/// charge is the memory failure, as is any other formatting error (none of the `Display` impls
+/// used fails).
 pub(crate) fn text(args: fmt::Arguments<'_>) -> Result<String, Failure> {
     let mut count = Count(0);
     fmt::write(&mut count, args).map_err(|_| refused(MemError::Overflow))?;
