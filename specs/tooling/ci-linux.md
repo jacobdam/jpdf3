@@ -6,7 +6,7 @@ Journeys: none (it runs the journeys' web E2E tests; ops/judge/CONTRACT.md §2)
 Status: implemented
 
 ## Behavior
-`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs nine checks, each one even
+`cargo xtask ci linux --out DIR` (ops/judge/CONTRACT.md §2) runs ten checks, each one even
 when an earlier one failed, so one run shows every problem. Since #369 the order is decided by
 one driver, `ci_linux::drive` in `xtask/src/ci_linux.rs`, which records each check's result as
 a `steps::Outcome` under its name; the exit code is `steps::exit_code` of that log
@@ -77,7 +77,7 @@ own results (specs/tooling/dashboard.md, Errors): a missing snapshot or a missin
 ## Limits
 No new limit. Each check keeps its own (specs/tooling/dashboard.md: the 1 MiB snapshot copy,
 boundary-tested in `xtask/src/ci_linux.rs`, where the copy lives, #433). The driver runs a
-fixed nine steps, no loop (the protected-tests runner loops over the manifest's entries,
+fixed ten steps, no loop (the protected-tests runner loops over the manifest's entries,
 within its own limits, specs/tooling/protected-tests.md).
 
 ## Security
@@ -88,14 +88,14 @@ protected path (CONSTITUTION 12; the runner opens no target for writing). Self-c
 - Arithmetic: none in the driver.
 - What broken implementation still passes? A driver that skips a step after a failure, or
   swaps two steps, fails the recording-fake tests (the full order with every step `Ok`, and
-  with each step failing alone, nine runs). A limits adapter that maps a failed case to `Ok`
+  with each step failing alone, ten runs). A limits adapter that maps a failed case to `Ok`
   or a tool failure to a finding fails `limits_outcomes`; one that runs another `--mib` than
   64 is reviewer vigilance (`LIMITS_MIB` is pinned, the call is not). A protected-tests adapter that runs the host's
   entries instead of the Linux ones fails its adapter test on a macOS host (checked by a hand
   mutant); on a Linux host the two are the same run. One that maps a runner failure to `Ok`
   fails the same test's second half and the exit-code mapping test. A dashboard adapter that copies into `DIR` instead
   of `DIR/site/`, or maps an error to `Ok`, fails the adapter test. A `main` that bypasses the
-  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `fuzz`, `arlington`, `mem-lint` or `limits` that maps a
+  driver, or a real adapter for `web`, `check-specs`, `check-instructions`, `reader-lint`, `fuzz`, `arlington`, `mem-lint` or `limits` that maps a
   failure to `Ok`, still passes: the real wiring is reviewer vigilance (P4, "Enforced by").
 - Filters, gates, parsers, rules: the one rule is "every step runs, in this order"; it has the
   should-run cases above (each failing step alone, with every other step `Ok`). A run where
@@ -117,7 +117,7 @@ written and removed one at a time).
 
 ## Tests
 `xtask/src/ci_linux.rs` unit tests: the order with every step `Ok` (exit 0); each step failing
-alone, the other eight `Ok`: all nine still run in order, exit 1; `limits_outcomes` (every case
+alone, the other nine `Ok`: all ten still run in order, exit 1; `limits_outcomes` (every case
 passed `Ok`, a failed case `Finding`, a tool failure `Failed`); the dashboard step's mapping
 (copied, no page, no snapshot, an error); and the real dashboard adapter against a scratch
 `DIR`, copying into `DIR/site/dashboard/data.json` and failing on a snapshot that is a

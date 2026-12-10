@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! nine checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! ten checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -237,7 +237,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const STEPS: [&str; 9] = [
+    const STEPS: [&str; 10] = [
         "web",
         "dashboard",
         "check-specs",
