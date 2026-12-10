@@ -260,6 +260,37 @@ fn a_fifo_in_the_cache_is_replaced_not_read() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A directory at `<blob>.pdf` fails verification, so the file is downloaded and verified,
+/// but the rename over the directory fails: the row is `<url>: rename: <OS error>`, the
+/// directory and its contents stay, and no `.part` file is left (specs/tooling/corpus.md).
+#[test]
+fn a_directory_in_the_cache_fails_the_rename() {
+    let d = scratch("cache-dir");
+    let curl = fake_curl(&d);
+    let bytes = b"%PDF-1.7 dir";
+    std::fs::write(d.join("serve/f.pdf"), bytes).unwrap();
+    let entries = vec![entry("f.pdf", bytes)];
+    let out = d.join("out");
+    let dst = out.join(format!("{}.pdf", entries[0].blob));
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(dst.join("kept"), b"kept").unwrap();
+    let r = fetch(&entries, &out, &opts(curl));
+    assert_eq!((r.cached, r.downloaded), (0, 0), "{r:?}");
+    assert!(r.integrity.is_empty(), "{r:?}");
+    assert_eq!(r.failed.len(), 1, "{r:?}");
+    let prefix = format!("{}: rename: ", entries[0].url);
+    assert!(r.failed[0].starts_with(&prefix), "{r:?}");
+    assert!(r.failed[0].len() > prefix.len(), "no OS error: {r:?}");
+    assert!(std::fs::symlink_metadata(&dst).unwrap().is_dir());
+    assert_eq!(std::fs::read(dst.join("kept")).unwrap(), b"kept");
+    let names: Vec<_> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [dst.file_name().unwrap()], "a .part file was left");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// `Tier::load` refuses a FIFO or a directory at the manifest from the opened handle, and a
 /// FIFO with no writer doesn't block the open (specs/tooling/fsio.md, ADR 0044). The root is
 /// canonical: the read refuses a checkout reached through a link.

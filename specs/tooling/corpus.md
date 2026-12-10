@@ -686,7 +686,9 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   and curl exit 63 (integrity, no retry, nothing left behind), argv has `--max-redirs 0` and
   no `--output`, an endless body cut at exactly `size + 1` bytes (the message carries the
   count; integrity, within 30 s, nothing left),
-  a FIFO at a cached name replaced without blocking, download failures and the
+  a FIFO at a cached name replaced without blocking, a directory at a cached name (the
+  verified download's rename fails: `<url>: rename: <OS error>`, the directory and its
+  contents kept, no `.part` file left), download failures and the
   `max(1, N/100)` threshold, a missing curl, three concurrent fetches of one tier;
 - `select` (sort, then `--limit`) and `Report::exit_code` (0, 1 before 75, 75);
 - cache rules: inside the repository (also via `..`, nothing created), inside another git

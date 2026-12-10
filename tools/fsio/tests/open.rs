@@ -31,9 +31,14 @@ const LINUX_KNOWN: bool = cfg!(all(
     )
 ));
 
-/// The flags are known on the targets CI and the owner's machine run.
+/// The flags are known on the targets CI and the owner's machine run, and `OPEN_FLAGS_KNOWN`
+/// (which the other packages' FIFO tests read) holds on exactly those targets.
 #[test]
 fn flags_are_known_on_ci_targets() {
+    assert_eq!(
+        jpdf_fsio::OPEN_FLAGS_KNOWN,
+        cfg!(target_os = "macos") || LINUX_KNOWN
+    );
     if cfg!(target_os = "macos") {
         assert_eq!(jpdf_fsio::OPEN_FLAGS, Some(0x0004));
     } else if LINUX_KNOWN {
@@ -83,6 +88,13 @@ fn open_never_blocks_on_a_fifo() {
             .unwrap()
             .success()
     );
+    // The FIFO's device and inode, taken before the open: an opener that replaced the path
+    // with another FIFO would report that one's.
+    let made = {
+        use std::os::unix::fs::MetadataExt as _;
+        let m = fs::symlink_metadata(&fifo).unwrap();
+        (m.dev(), m.ino())
+    };
     let (tx, rx) = mpsc::channel();
     let path = fifo.clone();
     std::thread::spawn(move || {
@@ -91,9 +103,8 @@ fn open_never_blocks_on_a_fifo() {
         let kind = jpdf_fsio::open_nonblocking(&path).and_then(|mut f| {
             use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
             let m = f.metadata()?;
-            // The very FIFO the test made: same device and inode as the path.
-            let made = fs::symlink_metadata(&path)?;
-            let same = (m.dev(), m.ino()) == (made.dev(), made.ino());
+            // The very FIFO the test made: its device and inode from before the open.
+            let same = (m.dev(), m.ino()) == made;
             let write_failed = f.write(b"x").is_err();
             Ok((m.file_type().is_fifo() && same, write_failed))
         });

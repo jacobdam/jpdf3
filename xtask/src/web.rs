@@ -496,7 +496,10 @@ mod tests {
         assert!(fs::create_dir_all(&dir).is_ok());
         let mut refused = vec![dir];
         // Only where the open is non-blocking (jpdf_fsio::OPEN_FLAGS); a plain open of a FIFO
-        // blocks by design on the other targets.
+        // blocks by design on the other targets. Where the flags are known, a `None` fails.
+        if jpdf_fsio::OPEN_FLAGS.is_none() && jpdf_fsio::OPEN_FLAGS_KNOWN {
+            panic!("OPEN_FLAGS is None on a target whose flags are known");
+        }
         if jpdf_fsio::OPEN_FLAGS.is_some() {
             let fifo = base.join("fifo.tsv");
             let made = std::process::Command::new("mkfifo").arg(&fifo).status();

@@ -1,6 +1,7 @@
 //! specs/tooling/fsio.md "Tests", repository inputs (ADR 0044 Verification): every tree is a
 //! scratch tree of harmless stand-ins. Unix only; on a unix target without a no-link open
-//! (`NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`) the tests that read return at once, and the
+//! (`NO_LINK_FLAGS` or `OPEN_FLAGS` is `None`) the tests that read return at once (on macOS
+//! and Linux x86_64 and aarch64 they fail instead), and the
 //! portable `unsupported_targets_refuse` in `src/repo.rs` checks the refusal there.
 #![forbid(unsafe_code)]
 #![cfg(unix)]
@@ -50,8 +51,22 @@ fn is_link(r: &Result<Vec<u8>, ReadError>) -> bool {
 }
 
 /// Whether this target has the no-link open; the tests that read return early where it hasn't.
+/// On the targets whose values are known (`no_link_flags_are_known_on_ci_targets`) a missing
+/// one fails the calling test instead, so a filtered run of one test can't skip there.
+#[cfg(test)]
 fn supported() -> bool {
-    jpdf_fsio::NO_LINK_FLAGS.is_some() && jpdf_fsio::OPEN_FLAGS.is_some()
+    let known = cfg!(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ));
+    let has = jpdf_fsio::NO_LINK_FLAGS.is_some() && jpdf_fsio::OPEN_FLAGS.is_some();
+    if !has && known {
+        panic!("the no-link open is missing on a target whose values are known");
+    }
+    has
 }
 
 /// A directory on the path with search but no read permission (mode 0311) doesn't stop the
