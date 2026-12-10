@@ -237,7 +237,7 @@ chunk once more (from its stack buffer into the file buffer).
   is exit 2), `the_lists_accept_what_the_collecting_check_did` (34 texts); in `main.rs`,
   `tests::write_lossy_is_debug_of_the_lossy_text`, `tests::write_wide_is_debug_of_the_text`.
 - The conformance move: `cargo nextest list --workspace` on main (f81f164) lists 1002 tests;
-  with this change it lists 1024, the same 1002 plus the 22 above (none removed). Run alone
+  with #801 it lists 1024, the same 1002 plus #801's 22 tests above (none removed). Run alone
   (`cargo nextest list -p jpdf-traits`, so no other package's dev-dependency enables the
   feature), jpdf-traits lists 166 tests on main and 173 here: the same 166, its 127
   conformance tests among them, plus its 7 new ones.

@@ -341,7 +341,7 @@ fn every_message_needs_its_length_exactly() {
         Ok(_) => panic!("{missing:?} exists"),
     };
     let usage = crate::USAGE;
-    let mut cases = vec![
+    let cases = vec![
         built(
             "unknown command",
             || parse_failure("nope a.pdf"),
@@ -521,29 +521,7 @@ fn every_message_needs_its_length_exactly() {
             "memory gauge already installed",
         ),
     ];
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        let parse_bytes = |args: [&[u8]; 3]| {
-            let args = args.map(|a| OsString::from_vec(a.to_vec()));
-            match crate::parse_args(&args) {
-                Err(f) => f,
-                Ok(inv) => panic!("parsed: {inv:?}"),
-            }
-        };
-        cases.push(built(
-            "flag not UTF-8",
-            move || parse_bytes([b"info", b"a.pdf", b"--b\xffd=v\xff"]),
-            2,
-            "flag \"--b\\xFFd=…\" is not valid UTF-8",
-        ));
-        cases.push(built(
-            "value not UTF-8",
-            move || parse_bytes([b"text", b"--page", b"\xff"]),
-            2,
-            "--page: not valid UTF-8",
-        ));
-    }
+    let cases: Vec<Built> = cases.into_iter().chain(unix_cases()).collect();
     assert_eq!(cases.len(), if cfg!(unix) { 26 } else { 24 });
     for case in &cases {
         let name = case.name;
@@ -735,4 +713,38 @@ fn the_lists_accept_what_the_collecting_check_did() {
     }
     assert_eq!(checked, 34);
     assert!(rect_before("1,2,3,4") && color_before("0,0,0"));
+}
+
+/// The message cases of `every_message_needs_its_length_exactly` that need an argument that is
+/// not UTF-8 (Unix bytes).
+#[cfg(unix)]
+fn unix_cases() -> Vec<Built> {
+    use std::os::unix::ffi::OsStringExt;
+    let parse_bytes = |args: [&[u8]; 3]| {
+        let args = args.map(|a| OsString::from_vec(a.to_vec()));
+        match crate::parse_args(&args) {
+            Err(f) => f,
+            Ok(inv) => panic!("parsed: {inv:?}"),
+        }
+    };
+    vec![
+        built(
+            "flag not UTF-8",
+            move || parse_bytes([b"info", b"a.pdf", b"--b\xffd=v\xff"]),
+            2,
+            "flag \"--b\\xFFd=…\" is not valid UTF-8",
+        ),
+        built(
+            "value not UTF-8",
+            move || parse_bytes([b"text", b"--page", b"\xff"]),
+            2,
+            "--page: not valid UTF-8",
+        ),
+    ]
+}
+
+/// Elsewhere an `OsString` can't be built from arbitrary bytes: no such cases.
+#[cfg(not(unix))]
+fn unix_cases() -> Vec<Built> {
+    Vec::new()
 }
