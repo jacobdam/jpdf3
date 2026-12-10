@@ -109,11 +109,15 @@ pub enum Tolerance {
     /// A revision 3 or 4 `/U` of 16 to 31 bytes, read by its leading 16, the bytes Algorithm 6
     /// compares (§7.6.4.4, Table 21: 32 bytes; specs/core/security-handler.md item 7).
     UserFieldShort,
+    // jpdf-filters
+    /// An ASCIIHexDecode stream with no `>` whose data ends after a whole number of pairs and
+    /// holds no NUL, read to its end (§7.4.2; specs/core/filters.md item 3).
+    FilterEodMissing,
 }
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -139,6 +143,7 @@ impl Tolerance {
         Self::PermsLength,
         Self::CryptFilterLength,
         Self::UserFieldShort,
+        Self::FilterEodMissing,
     ];
 
     const fn bit(self) -> u32 {
@@ -168,6 +173,7 @@ impl Tolerance {
             Self::StreamDataStart => 22,
             Self::EndstreamGlued => 23,
             Self::StreamLengthRecovered => 24,
+            Self::FilterEodMissing => 25,
         }
     }
 }

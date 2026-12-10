@@ -7,7 +7,9 @@ filters, Table 6), §7.4.2 (ASCIIHexDecode), §7.4.3 (ASCII85Decode), §7.4.4.2 
 (RunLengthDecode), §8.9.7 (the inline-image abbreviations, Table 92)
 Journeys: none directly (no UI); every journey that shows page content needs it (content
 streams, fonts and images are filtered)
-Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; FlateDecode's fuzz part: #1005)
+Status: implemented (parts 1 to 3 of 3: issues #572, #573 and #574; FlateDecode's fuzz part: #1005);
+ASCIIHexDecode's missing `>` is #985 (part 1 of 3); ASCII85Decode's lenient readings are #1323,
+RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324
 
 ## Behavior
 Issue #572 (PLAN.md §8, M1 "all filters"). Before it, `crates/jpdf-filters` was an empty crate
@@ -58,12 +60,18 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
      allocated through `jpdf-mem`. The previous stage's buffer is dropped once the new one is
      written.
 3. **The decoders.** Each follows its clause exactly; what follows its end-of-data marker is not
-   read. Every deviation is `Malformed` with the offset in the stage's input (no tolerance yet:
-   see Consensus behavior).
+   read. Every deviation is `Malformed` with the offset in the stage's input, except two
+   tolerances (Consensus behavior): ASCIIHexDecode's missing `>` below, the only measured one,
+   and FlateDecode's wrong Adler-32, which is accepted unmeasured.
    - **ASCIIHexDecode** (§7.4.2): pairs of hexadecimal digits (`0`–`9`, `a`–`f`, `A`–`F`), white
      space (Table 1: NUL, HT, LF, FF, CR, SP) ignored anywhere, `>` ends the data. An odd final
      digit is followed by an implied `0` (`4>` gives 0x40). `Malformed`: any other byte (VT,
-     0x0B, included), or no `>`.
+     0x0B, included). No `>`: the input is read to its end, noting `FilterEodMissing` in
+     `Decoded::tolerances`, when it ends after a whole number of pairs, holds no NUL (qpdf
+     refuses a NUL anywhere, mutool skips it), and no stage of the chain has a parameter
+     dictionary (qpdf decodes no chain whose ASCIIHexDecode stage has one, even `<< >>`; a
+     null `/DecodeParms` or entry is none); otherwise `Malformed("ASCIIHexDecode: no > at the
+     end")` at the input's length. An empty input is an empty output, noted.
    - **ASCII85Decode** (§7.4.3): five characters `!` (0) to `u` (84) give four bytes, base 85
      with the first character most significant; `z` in place of a whole group gives four zero
      bytes; white space ignored; `~>` ends the data. A final partial group of n characters (2 to
@@ -163,9 +171,12 @@ crate decodes them. Nothing on the open path or in `jpdf-cli` calls it yet.
 Real files break these encodings (a missing EOD marker, a leading `<~`, a RunLength stream cut
 short, a `/DecodeParms` array of the wrong length, an abbreviated filter name). Each lenient
 reading is a tolerance (P11), which P14 (ADR 0025) admits only as an exact pattern measured
-against qpdf and mutool over its whole neighborhood, with a committed script and table. This
-part ships none: every such input is `Malformed`, and the measurement is #985. Refusing is
-safe meanwhile, since nothing on the open path decodes yet. The same holds for LZWDecode and the
+against qpdf and mutool over its whole neighborhood, with a committed script and table. #985
+measured ASCIIHexDecode's missing `>` (The engine table, below) and admits exactly the inputs
+the engines agree on there. Every other such input is `Malformed`: ASCII85Decode's are #1323,
+and RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324 (PR #1322's first round
+showed their neighborhoods cross the filter and the output length). Refusing is safe meanwhile,
+since nothing on the open path decodes yet. The same holds for LZWDecode and the
 predictors (part 2): a missing 257, a code past the table, a full table with no 256, a PNG
 algorithm byte above 4, a last row cut short and an out-of-range or mistyped Table 8 entry are
 `Malformed`, and their measurement is #997. Issue #573's text asked for a code past the table to
@@ -182,6 +193,39 @@ miniz adapter doesn't compare it and the stage can't see it (item 3). It is a to
 without its P14 table, listed in specs/core/recovery.md's tolerances with no kind yet; #1006
 measures it, and refuses it if the engines don't agree on it. Nothing on the open path decodes
 streams yet.
+
+#### The engine table (#985)
+`crates/jpdf-filters/tests/engines/filters.py` builds each input as an ASCIIHexDecode stream in
+a file, reads it with qpdf 12.4.2 (`--json=2 --decode-level=all`, decoded when `/Filter` is gone
+from its dictionary) and mutool 1.28.6 (`readStream`; a reading with a warning is no reading:
+mutool may return the bytes it decoded before an error, in 256-byte steps, where qpdf, which
+keeps the stream unfiltered, gives none),
+and computes ISO 32000-2's strict reading (item 3 as it was before #985) on its own. Its output
+`filters.tsv` (2026-12-11, 21,284 inputs) is read by `crates/jpdf-filters/tests/engine_table.rs`,
+which first checks that the table holds exactly the script's inputs, in order, then decodes each
+through jpdf-syntax and jpdf-filters: an input ISO reads gives that reading and no kind; one ISO
+refuses that both engines decode to the same bytes gives those bytes and `FilterEodMissing`;
+every other one is `Malformed`. The neighborhood (ADR 0025 point 2):
+
+| Family | Inputs | ISO reads | Agreed where ISO refuses |
+|---|---|---|---|
+| `hex-sweep` | the 256 values in 5 places: first, inside a pair, between pairs, last after a pair, last after a lone digit | 89 | 27 |
+| `hex-long` | the last two places after 254, 255 and 256 pairs, so the decoded length straddles 256 bytes | 6 | 81 |
+| `hex-pairs` | every pair of the 22 digits, no `>` | 0 | 484 |
+| `hex-seq` | every sequence of 0 to 4 bytes over `4`, `a`, `F`, SP, NUL, BS, VT, `g` and `>` (digits by role; `hex-pairs` covers their values), alone and before 8 spaces | 3,300 | 352 |
+| `hex-ws` | every sequence of 0 to 3 of those bytes with 8 spaces in each gap, first and last included | 648 | 145 |
+| `hex-parms` | `/DecodeParms` null, `<< >>`, `<< /Foo 1 >>`, `<< /Predictor 1 >>` after the name; `[null]`, `[<< >>]` and `<< >>` after `[/ASCIIHexDecode]`; `[null null]`, `[<< >> null]`, `[null << >>]` after two stages; data with and without `>` | 10 | 8 |
+
+The pattern admitted: no `>`, a whole number of pairs, no NUL, white space being HT, LF, FF,
+CR and SP, and no parameter dictionary in the chain (item 3); it matches every row, the two
+`hex-parms` rows with a dictionary on the other stage included (qpdf refuses those). Where the engines split, the input is refused,
+unless ISO reads it (a strict reading is not a tolerance): every strict input that splits holds
+a NUL (which qpdf refuses though it is Table 1 white space) or a parameter dictionary (which
+qpdf doesn't decode with). Not covered (refused when they hold no `>`, unmeasured): a chain
+in which any other filter has a parameter dictionary (qpdf decodes some of these, such as
+FlateDecode with `<< /Predictor 1 >>`, and refuses others), and inputs longer
+than the sequences other than the `hex-long` leads and the 8-space runs (ADR 0025
+Verification).
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
@@ -349,13 +393,20 @@ pipeline (not yet).
 - **A caller with a resolver** (jpdf-cos) that wants indirect `/Filter` or `/DecodeParms` values
   resolves them into a direct dictionary first; this crate never resolves.
 - **A lenient reading** of any item 3 or item 4 rule comes with its P14 table (Consensus
-  behavior; #985, #997).
+  behavior; #997, #1006, #1323, #1324). A change to #985's pattern reruns `filters.py` and
+  updates the table and its test in the same PR (ADR 0025 Requirements on future callers 2).
+- **The kind** (`Decoded::tolerances`) goes into the document's report once a caller decodes on
+  the open's path (specs/core/recovery.md); nothing does yet.
 
 ## Security
 - Hostile bytes reach only the four decoders, the predictors, the chain and parameter readers,
   and the `Inflate` backend the caller passes (its own suite, specs/core/backend-flate.md); all
   are safe Rust with no panicking index (`get`, `get_mut`, iterators, chunks of a
   checked nonzero size), no `unwrap` or `expect`.
+- **The tolerance** (#985) reads no byte the strict decoder doesn't: a missing `>` ends the
+  data where the input ends, so the counting pass, the charge and the exact allocation are
+  unchanged (`a_missing_hex_eod_meets_the_caps`), and the decoder keeps one more flag (a NUL
+  seen).
 - **Arithmetic:** `Count::add` uses `checked_add` and compares with the cap; `Fill::next`
   uses `checked_add` and `get_mut` (a fill past the counted length is an error, not a panic);
   RunLength offsets use `saturating_add` and are read through `get`; the ASCII85 group cannot
@@ -471,6 +522,10 @@ yet: the decoders are not on any hot path until content streams are decoded (M3)
 - `crates/jpdf-filters/tests/flate.rs`: FlateDecode through the miniz adapter (round trips of
   streams its `Deflate` wrote, after ASCIIHexDecode too; the caps; a bomb; `damaged_streams`;
   `a_png_predictor_after_flate`).
+- `crates/jpdf-filters/tests/engine_table.rs` (`rows_read_as_iso_or_where_both_engines_agree`):
+  every row of #985's engine table, the inputs and the counts per family pinned. In
+  `src/tests.rs`, `a_missing_hex_eod_is_read_where_the_engines_agree` (the kind, and its keeping
+  across the image filter's early return) and `a_missing_hex_eod_meets_the_caps`.
 - `crates/jpdf-filters/src/mem.rs`: every `MemError` is `LimitExceeded("memory")`.
 - `crates/jpdf-filters/tests/global_meter.rs`: the public API under the process's gauge.
 - Fuzz: #986 (part 2 of #572) adds the `filters` target, with a structure template that

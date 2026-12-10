@@ -23,7 +23,7 @@ mod tests_lzw;
 
 use std::borrow::Cow;
 
-use jpdf_syntax::Cancel;
+use jpdf_syntax::{Cancel, Tolerances};
 use jpdf_traits::{Inflate, Limits};
 
 pub use chain::{ALL_FILTERS, Chain, Filter, MAX_FILTERS, Stage, chain};
@@ -87,11 +87,13 @@ impl DecodeBudget {
 /// A stream's data after the pipeline: `data` decoded by every stage before the first image
 /// filter, and `rest`, the stages not run (that image filter and every stage after it, with
 /// their parameters; empty when the whole chain ran). `data` borrows the raw bytes when no
-/// stage ran.
+/// stage ran. `tolerances` are the kinds the stages that ran applied (`FilterEodMissing`); nothing on the open's path decodes yet,
+/// so no document report holds them (specs/core/recovery.md).
 #[derive(Debug, PartialEq)]
 pub struct Decoded<'s, 'd> {
     pub data: Cow<'s, [u8]>,
     pub rest: Chain<'d>,
+    pub tolerances: Tolerances,
 }
 
 /// Runs `chain` over a stream's raw bytes (ISO 32000-2 §7.4), stage by stage.
@@ -139,18 +141,25 @@ pub fn decode<'s, 'd>(
     inflate: &dyn Inflate,
 ) -> Result<Decoded<'s, 'd>, FilterError> {
     let mut data = Cow::Borrowed(raw);
+    let mut tolerances = Tolerances::NONE;
+    // qpdf decodes no chain whose ASCIIHexDecode stage has a parameter dictionary, so a missing
+    // `>` is read only in a chain with none (#985; PR #1322 R2.1).
+    let parms = chain.stages().iter().any(|s| s.parms.is_some());
     for (at, stage) in chain.stages().iter().enumerate() {
         let decoder = match stage.filter {
-            Filter::AsciiHex => Decoder::AsciiHex,
+            Filter::AsciiHex => Decoder::AsciiHex { parms },
             Filter::Ascii85 => Decoder::Ascii85,
             Filter::RunLength => Decoder::RunLength,
             Filter::Lzw | Filter::Flate => {
                 let p = predict::parms(stage.parms)?;
                 let out = match stage.filter {
                     Filter::Flate => flate::flate(&data, inflate, limits, budget)?,
-                    _ => step(&data, limits, budget, &mut |input, sink| {
-                        lzw::lzw(input, p.early_change, sink)
-                    })?,
+                    _ => {
+                        step(&data, limits, budget, &mut |input, sink| {
+                            lzw::lzw(input, p.early_change, sink).map(|()| Tolerances::NONE)
+                        })?
+                        .0
+                    }
                 };
                 data = Cow::Owned(out);
                 if let Some(predictor) = p.predictor {
@@ -163,53 +172,62 @@ pub fn decode<'s, 'd>(
                 return Ok(Decoded {
                     data,
                     rest: chain.tail_from(at),
+                    tolerances,
                 });
             }
         };
-        let out = step(&data, limits, budget, &mut |input, sink| {
+        let (out, noted) = step(&data, limits, budget, &mut |input, sink| {
             run(decoder, input, sink)
         })?;
+        tolerances = tolerances.union(noted);
         data = Cow::Owned(out);
     }
     Ok(Decoded {
         data,
         rest: Chain::empty(),
+        tolerances,
     })
 }
 
 /// The decoders that take no parameters.
 #[derive(Clone, Copy)]
 enum Decoder {
-    AsciiHex,
+    /// `parms`: a stage of the chain has a parameter dictionary, so a missing `>` is not read
+    /// (qpdf decodes no chain whose ASCIIHexDecode stage has one; #985, PR #1322 R2.1).
+    AsciiHex {
+        parms: bool,
+    },
     Ascii85,
     RunLength,
 }
 
-/// A decoder over one input, into either pass's sink.
-trait Pass: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<(), FilterError> {}
-impl<F: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<(), FilterError>> Pass for F {}
+/// A decoder over one input, into either pass's sink, returning the tolerance kinds it applied.
+trait Pass: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<Tolerances, FilterError> {}
+impl<F: FnMut(&[u8], &mut dyn ascii::Sink) -> Result<Tolerances, FilterError>> Pass for F {}
 
 /// One stage: counts `decoder`'s output over `input` up to the cap, charges the count to
-/// `budget`, allocates exactly that much and fills it with a second run.
+/// `budget`, allocates exactly that much and fills it with a second run. Returns the output and
+/// the kinds the counting pass applied (the filling pass reads the same input the same way).
 fn step(
     input: &[u8],
     limits: &Limits,
     budget: &mut DecodeBudget,
     decoder: &mut impl Pass,
-) -> Result<Vec<u8>, FilterError> {
+) -> Result<(Vec<u8>, Tolerances), FilterError> {
     budget.checkpoint()?;
     let cap = limits.decode_limits(budget.remaining).max_output_bytes;
     let mut count = ascii::Count { n: 0, cap };
-    if let Err(e) = decoder(input, &mut count) {
-        return Err(failed(e, &count, limits, budget));
-    }
+    let noted = match decoder(input, &mut count) {
+        Ok(noted) => noted,
+        Err(e) => return Err(failed(e, &count, limits, budget)),
+    };
     let mut out = charge(count.n, budget)?;
     let mut fill = ascii::Fill {
         buf: &mut out,
         pos: 0,
     };
     decoder(input, &mut fill)?;
-    Ok(out)
+    Ok((out, noted))
 }
 
 /// The predictor step after LZWDecode: the same sequence as [`step`], with the predictor's own
@@ -238,9 +256,13 @@ fn charge(n: usize, budget: &mut DecodeBudget) -> Result<Vec<u8>, FilterError> {
 }
 
 /// One stage's decoder (only the filters [`decode`] runs reach it).
-fn run(decoder: Decoder, input: &[u8], sink: &mut dyn ascii::Sink) -> Result<(), FilterError> {
+fn run(
+    decoder: Decoder,
+    input: &[u8],
+    sink: &mut dyn ascii::Sink,
+) -> Result<Tolerances, FilterError> {
     match decoder {
-        Decoder::AsciiHex => ascii::ascii_hex(input, sink),
+        Decoder::AsciiHex { parms } => ascii::ascii_hex(input, !parms, sink),
         Decoder::Ascii85 => ascii::ascii85(input, sink),
         Decoder::RunLength => ascii::run_length(input, sink),
     }

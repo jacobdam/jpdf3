@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use jpdf_mem::Gauge;
-use jpdf_syntax::{Dict, ObjRef, Object};
+use jpdf_syntax::{Dict, ObjRef, Object, Tolerance, Tolerances};
 use jpdf_traits::{BackendError, DecodeLimits, Decoded as Inflated, FlateFormat, Inflate, Limits};
 
 use crate::{ALL_FILTERS, Chain, DecodeBudget, Decoded, Filter, FilterError, MAX_FILTERS, chain};
@@ -367,10 +367,87 @@ fn ascii_hex() {
             (b"4g>", what, 1),
             (b"41\x0b42>", what, 2),
             (b"<41>", what, 0),
-            (b"", "ASCIIHexDecode: no > at the end", 0),
+            // No `>`: refused after an odd digit, or with a NUL anywhere (#985's engine table).
             (b"414", "ASCIIHexDecode: no > at the end", 3),
+            (b"4 ", "ASCIIHexDecode: no > at the end", 2),
+            (b"41\x00", "ASCIIHexDecode: no > at the end", 3),
+            (b"\x0041", "ASCIIHexDecode: no > at the end", 3),
         ],
     );
+}
+
+/// The tolerance kinds one filter's decode of `input` reported, or its error.
+fn noted(filter: &str, input: &[u8]) -> Result<Vec<Tolerance>, FilterError> {
+    let d = dict(vec![("Filter", name(filter))]);
+    let l = Limits::default();
+    let out = crate::decode(&chain(&d)?, input, &l, &mut DecodeBudget::new(&l), &NoFlate)?;
+    Ok(out.tolerances.iter().collect())
+}
+
+/// #985: ASCIIHexDecode with no `>` is read to the end where qpdf and mutool agree, and
+/// reported; the strict inputs and the other decoders report nothing.
+#[test]
+fn a_missing_hex_eod_is_read_where_the_engines_agree() {
+    accepts(
+        "ASCIIHexDecode",
+        &[
+            (b"", b""),
+            (b"414243", b"ABC"),
+            (b"af", b"\xaf"),
+            (b" 4 1\t\n\x0c\r", b"A"),
+        ],
+    );
+    let eod = Ok(vec![Tolerance::FilterEodMissing]);
+    for input in [&b"41"[..], b"", b" "] {
+        assert_eq!(noted("ASCIIHexDecode", input), eod, "{input:?}");
+    }
+    for (filter, input) in [
+        ("ASCIIHexDecode", &b"41>"[..]),
+        ("ASCIIHexDecode", b"4>"),
+        ("RunLengthDecode", b"\x00a\x80"),
+        ("ASCII85Decode", b"5l~>"),
+    ] {
+        assert_eq!(noted(filter, input), Ok(vec![]), "{filter} {input:?}");
+    }
+    // The image filter's early return keeps the kind of the stage before it.
+    let d = dict(vec![("Filter", names("ASCIIHexDecode DCTDecode"))]);
+    let l = Limits::default();
+    let out = chain(&d).and_then(|c| {
+        crate::decode(&c, b"41", &l, &mut DecodeBudget::new(&l), &NoFlate)
+            .map(|o| (o.data.into_owned(), o.tolerances, o.rest.stages().len()))
+    });
+    assert_eq!(
+        out,
+        Ok((
+            b"A".to_vec(),
+            Tolerances::NONE.with(Tolerance::FilterEodMissing),
+            1
+        ))
+    );
+}
+
+/// #985 (S1.8 of PR #1322): a stage with no `>` is counted, charged and capped as a terminated
+/// one: at the per-stream cap and the job budget it passes, one byte below it fails.
+#[test]
+fn a_missing_hex_eod_meets_the_caps() {
+    for input in [&b"4142"[..], b"4142>"] {
+        assert_eq!(
+            run("ASCIIHexDecode", input, &limits(2, 10)),
+            Ok((b"AB".to_vec(), 8))
+        );
+        assert_eq!(
+            run("ASCIIHexDecode", input, &limits(10, 2)),
+            Ok((b"AB".to_vec(), 0))
+        );
+        assert_eq!(
+            run("ASCIIHexDecode", input, &limits(1, 10)),
+            Err(FilterError::LimitExceeded("decoded bytes per stream"))
+        );
+        assert_eq!(
+            run("ASCIIHexDecode", input, &limits(10, 1)),
+            Err(FilterError::LimitExceeded("decoded bytes per job"))
+        );
+    }
 }
 
 #[test]
@@ -454,7 +531,8 @@ fn an_empty_chain_borrows_the_raw_bytes_and_charges_nothing() {
         out,
         Ok(Decoded {
             data: Cow::Borrowed(&b"raw"[..]),
-            rest: Chain::empty()
+            rest: Chain::empty(),
+            tolerances: Tolerances::NONE,
         })
     );
     assert!(matches!(
@@ -687,8 +765,8 @@ fn a_failed_counting_pass_is_charged_its_work() -> Result<(), FilterError> {
         ),
         (
             "ASCIIHexDecode",
-            b"414243",
-            malformed("ASCIIHexDecode: no > at the end", 6),
+            b"4142434",
+            malformed("ASCIIHexDecode: no > at the end", 7),
             3,
         ),
         (
