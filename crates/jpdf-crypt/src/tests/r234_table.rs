@@ -12,7 +12,8 @@
 //! - the table has exactly the script's rows, in its order;
 //! - each row both engines open, and decrypt the content stream of to its plain text, is one
 //!   jpdf opens (`XrefDocument::open`, then `unlock`) as qpdf does: the same password kind, the
-//!   whole file key the content stream is encrypted with (qpdf's cell holds its first 4 bytes), the row's tolerance kinds (`kinds`), and for a `/P` row its low 32 bits;
+//!   whole file key the content stream is encrypted with (qpdf's cell holds its first 4
+//!   bytes), the row's tolerance kinds (`kinds`), and for a `/P` row its low 32 bits;
 //! - each other row (refused by both, or split) is one jpdf does not unlock: a wrong password
 //!   (`IncorrectPassword`, or `PasswordRequired` with none) when both engines open its file with
 //!   another password, else a dictionary jpdf refuses (`Malformed` or `Unsupported` from reading

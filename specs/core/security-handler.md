@@ -172,20 +172,22 @@ reviewers check.
        leading 16 (`UserFieldShort`); any other length is `Malformed`.
      - A `/V2` or `/AESV2` crypt filter's `/Length` (Table 25: bytes for the standard handler,
        16 for `/V 4`'s 16-byte key), every integer from -1 to 1024, the integer extremes, reals
-       around 5, 16 and 128, each other type holding 16 or 128, `null` and `6 0 R` (a reference
-       to 16), on `r4rc4` and `r4aes`: with the user and the owner password, qpdf opens every
-       row (it ignores the entry), and mutool reads an integer as bytes below 40 and as bits
-       from 40: it opens 16 and 128, refuses 5 to 15 and the multiples of 8 from 40 to 120 as
-       a wrong password, and refuses every other integer (-1 to 4, 17 to 39, the rest from 41,
-       the extremes) as an invalid key length. Of the reals it opens 16.0 and 128.0 and refuses 5.0, 16.5, 128.5, .5, 0.0 and
-       -1.0, and it opens every name, string, array, dictionary and boolean (`/16`, `/128`,
-       `/Foo`, `(16)`, `(128)`, `<10>`, `[16]`, `[128]`, `[]`, `<<>>`, `<< /Length 128 >>`,
-       `true`, `false`), `null` and `5 0 R` (a reference to the content stream). jpdf reads exactly the agreed values: 16, none and `null`
-       (no entry, P22) as they are, and 128, 16.0, 128.0 (compared bit for bit) and any name,
-       string, array, dictionary, boolean or stream as no `/Length` (`CryptFilterLength`, the kind of
-       the `/AESV3` reading below); every other integer or real is `Unsupported`, and a
-       reference stays `Unsupported` (the caller resolves the dictionary's references, item 1;
-       the test resolves `6 0 R` as the open's caller will).
+       around 5, 16 and 128, each other type holding 16 or 128, `null`, `6 0 R` (a reference to
+       16) and `5 0 R` (a reference to the content stream), on `r4rc4` and `r4aes`: with the
+       user and the owner password, qpdf opens every row (it ignores the entry), and mutool
+       reads an integer as bytes below 40 and as bits from 40: it opens 16 and 128, refuses 5 to
+       15 and the multiples of 8 from 40 to 120 as a wrong password, and refuses every other
+       integer (-1 to 4, 17 to 39, the rest from 41, the extremes) as an invalid key length. Of
+       the reals it opens 16.0 and 128.0 and refuses 5.0, 16.5, 128.5, .5, 0.0 and -1.0, and it
+       opens every name, string, array, dictionary and boolean (`/16`, `/128`, `/Foo`, `(16)`,
+       `(128)`, `<10>`, `[16]`, `[128]`, `[]`, `<<>>`, `<< /Length 128 >>`, `true`, `false`),
+       `null` and `5 0 R` (a reference to the content stream). jpdf reads exactly the agreed
+       values: 16, none and `null` (no entry, P22) as they are, and 128, 16.0, 128.0 (compared
+       bit for bit) and any name, string, array, dictionary, boolean or stream as no `/Length`
+       (`CryptFilterLength`, the kind of the `/AESV3` reading below); every other integer or
+       real is `Unsupported`, and a reference stays `Unsupported` (the caller resolves the
+       dictionary's references, item 1; the test resolves `6 0 R` and `5 0 R` as the open's
+       caller will).
    - Algorithm 3 step c: ISO 32000-2 runs its 50 MD5 runs over the whole previous digest;
      qpdf and mutool run them over its first n bytes. The two agree for a 16-byte key and
      differ for a shorter one (revision 3 with `/V 1`, or `/V 2` with `/Length` under 128).
