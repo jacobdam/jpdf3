@@ -86,10 +86,11 @@ every file but the index must exist. Live runs don't save their inputs.
   their files, not their title: a commit whose every changed path is a record file (under
   `ops/journal/`, a file under `ops/lessons/pending/` other than its `README.md`, or
   `ops/STATUS.md`, which records PRs changed until PR #401 deleted it; a path git quoted is no
-  record file). 21 of the 109 records-only commits with entries on main at 6cbef344 have no
-  `Records:` title, and 8 `Records:` commits also changed `ops/STATUS.md` (audit 0007 AC.106). Only commits on or before `--until` count, from the earliest twelve-week
-  Monday on: `prs` (commits with at least one entry), `median`, `max` (`null` with none) and
-  `histogram`, four objects `{"entries": 1|2|3|4, "prs": n}`, where 4 means 4 or more.
+  record file). 24 of the 112 records-only commits with entries on main at 6cbef344 have no
+  `Records:` title, and 8 `Records:` commits also changed `ops/STATUS.md` (audit 0007 AC.106).
+  Only commits on or before `--until` count, from the earliest twelve-week Monday on: `prs`
+  (commits with at least one entry), `median`, `max` (`null` with none) and `histogram`, four
+  objects `{"entries": 1|2|3|4, "prs": n}`, where 4 means 4 or more.
 - `blocked`: open issues labeled `blocked`, `{number, title, age_days}`, `age_days` from
   `createdAt` to `--until` (never below 0), oldest first, then by number.
 - `milestones`: one object per milestone title that any issue in `issues.json` carries, in the
@@ -176,9 +177,9 @@ Not applicable (a generated report; `git checkout` the previous snapshot).
   or fails, an output passes the 16 MiB cap, a required input file is missing, a JSON list
   doesn't parse or lacks a required field (`number`, `mergedAt`; in `issues.json` `number`,
   `title`, `state`, `createdAt`, and `closedAt` when `state` is `CLOSED`; timestamps exactly as
-  metrics parses them), a `journal-log.txt` header line isn't `@@<digits>\t<subject>` or a path line isn't
-  `<one uppercase status letter>\t<path>`, or the
-  output can't be written. A `milestone` that isn't an object with a string `title` counts as no
+  metrics parses them), a `journal-log.txt` header line isn't `@@<digits>\t<subject>` or a
+  path line isn't `<one uppercase status letter>\t<path>`, or the output can't be written. A
+  `milestone` that isn't an object with a string `title` counts as no
   milestone.
 - `cargo xtask dashboard`, judge history: exit 1 when a `runs-<event>.json` doesn't parse or an
   entry lacks `databaseId` or a `createdAt` timestamp; when a downloaded artifact has no
@@ -247,7 +248,9 @@ Not applicable (a generated report; `git checkout` the previous snapshot).
     in; the next Monday out), `--until` (that day in, the next out), the 28-day window (day
     −27 in, day −28 out), the `blocked` label (open in, closed out, `blocked-x` out), journal
     paths (`ops/journal/2026-11-24/x.md` in, `ops/journal/2026-11-24.md` out), the `(#N)`
-    subject (at the end in, `(#N) more` out).
+    subject (at the end in, `(#N) more` out), records PRs (a commit of journal files with a
+    pending lesson, or with `ops/STATUS.md`, out; one that also changes the pending `README.md`,
+    a quoted path or `ops/lessons/all.md` in).
   - A run where nothing was checked: an empty `issues.json` and no PRs gives zero counts and
     `null` medians, which is the truth; a missing required input fails the run (test).
   - Judge history, what broken implementation still passes? Taking the oldest run of a week:
