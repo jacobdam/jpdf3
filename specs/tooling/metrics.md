@@ -113,7 +113,9 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      - Only comments whose body starts (after leading whitespace, as the guard strips it:
        `xtask/src/tag.rs`, #217) with `🤖 jpdf-agent` count;
        the agent and the owner share one account, so the author can't tell them apart.
-     - Headers are read from the first line only. Rounds: the highest K in a
+     - Headers are read only at the start of the first line, right after the tag and any
+       whitespace: a tagged reply that quotes a header later on its first line is no header
+       (audit 0007 AC.113). Rounds: the highest K in a
        `**AI review, round K` header on that PR. K counts across PRs for one issue (ops/tick/review.md),
        so a replacement PR can start above 1.
      - Final check: a `**AI review, round C+1 (final check)` header, C the lane's cap: round 5
@@ -151,7 +153,8 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      Infra and real failures are not told apart: `gh run list` shows only a run's latest
      attempt, and a failed job's name doesn't say why it failed. The report says so.
   4. *Stuck:* open issues labeled `blocked` and open issues labeled `flaky`, each with its age
-     in days from `createdAt` to `--until` (the label's own date isn't in this data).
+     in days from `createdAt` to `--until`, never below 0 (an issue created after a past
+     `--until` is 0 days old; the label's own date isn't in this data).
   5. *Audit and retro lag* (all history, not only the period): each audit record
      (`docs/audits/NNNN.md`) with the date its commit added it and the merges since the
      previous audit record; merges since the last audit record up to the tip of `origin/main`

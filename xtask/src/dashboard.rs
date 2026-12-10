@@ -99,12 +99,10 @@ pub fn issues_args() -> String {
 pub const JOURNAL_LOG_ARGS: &[&str] = &[
     "log",
     "--first-parent",
-    "--diff-filter=A",
-    "--name-only",
+    "--no-renames",
+    "--name-status",
     "--format=@@%ct%x09%s",
     "origin/main",
-    "--",
-    "ops/journal/",
 ];
 
 /// The events whose `ci` runs are nightlies (`.github/workflows/ci.yml`'s `NIGHTLY`).
@@ -286,6 +284,17 @@ fn is_session_entry(path: &str) -> bool {
     parse_date(day).is_some() && name.len() > 3 && name.ends_with(".md") && !name.contains('/')
 }
 
+/// A record file (ops/tick/record.md): a journal file, a pending lesson, or `ops/STATUS.md`,
+/// which records PRs changed until PR #401 deleted it. A path git quoted (an unusual byte) is
+/// never one, so its commit counts as work (the safe side).
+fn is_record_path(path: &str) -> bool {
+    path.starts_with("ops/journal/")
+        || path == "ops/STATUS.md"
+        || path
+            .strip_prefix("ops/lessons/pending/")
+            .is_some_and(|name| name != "README.md")
+}
+
 /// A squash-merge subject ends in `(#N)`.
 fn subject_pr(subject: &str) -> Option<u64> {
     let n = subject.strip_suffix(')')?.rsplit_once("(#")?.1;
@@ -294,16 +303,29 @@ fn subject_pr(subject: &str) -> Option<u64> {
         .flatten()
 }
 
-/// Journal entries per merged PR, for commits dated `since..=until` (UTC days).
+/// The commit being read: whether its date and subject count, its entries, and whether every
+/// path it changes is a record file.
+struct LogCommit {
+    counted: bool,
+    entries: u64,
+    records_only: bool,
+}
+
+impl LogCommit {
+    /// Its entry count when it is a task PR's commit with at least one entry; a records PR
+    /// (only record files, ops/tick/record.md) is a session with no task, so it is left out.
+    fn sessions(&self) -> Option<u64> {
+        (self.counted && !self.records_only && self.entries > 0).then_some(self.entries)
+    }
+}
+
+/// Journal entries per merged task PR, for commits dated `since..=until` (UTC days).
 fn journal_entries(text: &str, since: i64, until: i64) -> Result<Vec<u64>, String> {
     let mut out = Vec::new();
-    // (counted, entries) of the commit being read.
-    let mut cur: Option<(bool, u64)> = None;
+    let mut cur: Option<LogCommit> = None;
     for (i, line) in text.lines().enumerate() {
         if let Some(rest) = line.strip_prefix("@@") {
-            if let Some((true, n)) = cur.take()
-                && n > 0
-            {
+            if let Some(n) = cur.take().as_ref().and_then(LogCommit::sessions) {
                 out.push(n);
             }
             let bad = || {
@@ -315,26 +337,40 @@ fn journal_entries(text: &str, since: i64, until: i64) -> Result<Vec<u64>, Strin
             let (secs, subject) = rest.split_once('\t').ok_or_else(bad)?;
             let day = crate::metrics::utc_day(secs).ok_or_else(bad)?;
             let counted = (since..=until).contains(&day) && subject_pr(subject).is_some();
-            cur = Some((counted, 0));
+            cur = Some(LogCommit {
+                counted,
+                entries: 0,
+                records_only: true,
+            });
             continue;
         }
         if line.is_empty() {
             continue;
         }
-        match cur.as_mut() {
-            Some((_, n)) if is_session_entry(line) => *n = n.saturating_add(1),
-            Some(_) => {}
-            None => {
+        let Some(c) = cur.as_mut() else {
+            return Err(format!(
+                "journal-log.txt line {}: a path before any commit",
+                i.saturating_add(1)
+            ));
+        };
+        // `--name-status --no-renames`: one status letter, a tab, the path.
+        let (status, path) = match line.split_once('\t') {
+            Some((s, p)) if s.len() == 1 && s.bytes().all(|b| b.is_ascii_uppercase()) => (s, p),
+            _ => {
                 return Err(format!(
-                    "journal-log.txt line {}: a path before any commit",
+                    "journal-log.txt line {}: not `<status>\\t<path>`: `{line}`",
                     i.saturating_add(1)
                 ));
             }
+        };
+        if status == "A" && is_session_entry(path) {
+            c.entries = c.entries.saturating_add(1);
+        }
+        if !is_record_path(path) {
+            c.records_only = false;
         }
     }
-    if let Some((true, n)) = cur
-        && n > 0
-    {
+    if let Some(n) = cur.as_ref().and_then(LogCommit::sessions) {
         out.push(n);
     }
     Ok(out)
@@ -945,7 +981,7 @@ mod tests {
         );
         assert_eq!(
             JOURNAL_LOG_ARGS.join(" "),
-            "log --first-parent --diff-filter=A --name-only --format=@@%ct%x09%s origin/main -- ops/journal/"
+            "log --first-parent --no-renames --name-status --format=@@%ct%x09%s origin/main"
         );
     }
 
@@ -1017,27 +1053,41 @@ mod tests {
 
     #[test]
     fn journal_entries_per_merged_pr() {
-        // git log prints newest first: header, blank line, the added paths.
-        let log = "@@1795651200\tthree sessions (#30)\n\nops/journal/2026-11-25/0100-30-a.md\nops/journal/2026-11-25/0200-30-b.md\nops/journal/2026-11-26/0300-30-c.md\n\
-@@1795564800\tday file only (#29)\n\nops/journal/2026-11-24.md\n\
-@@1795564800\tnot a squash subject (#28) more\n\nops/journal/2026-11-24/x.md\n\
-@@1795564800\tone (#27)\n\nops/journal/2026-11-24/x.md\nops/journal/2026-11-24/sub/y.md\nops/journal/notes/z.md\n\
-@@1788739200\tbefore the first week (#26)\n\nops/journal/2026-09-07/x.md\n\
-@@1788652800\ttoo old (#25)\n\nops/journal/2026-09-06/x.md\n";
+        // git log prints newest first: header, blank line, `<status>\t<path>` lines.
+        let log = "@@1795651200\tthree sessions (#30)\n\nA\tops/journal/2026-11-25/0100-30-a.md\nA\tops/journal/2026-11-25/0200-30-b.md\nA\tops/journal/2026-11-26/0300-30-c.md\nM\txtask/src/main.rs\n\
+@@1795564800\tday file only (#29)\n\nA\tops/journal/2026-11-24.md\nM\tREADME.md\n\
+@@1795564800\tnot a squash subject (#28) more\n\nA\tops/journal/2026-11-24/x.md\nM\tREADME.md\n\
+@@1795564800\tone (#27)\n\nA\tops/journal/2026-11-24/x.md\nA\tops/journal/2026-11-24/sub/y.md\nA\tops/journal/notes/z.md\nM\tspecs/a.md\n\
+@@1795564800\tchanged, not added (#24)\n\nM\tops/journal/2026-11-24/w.md\nD\tops/journal/2026-11-24/v.md\nM\tspecs/a.md\n\
+@@1795564800\trecords only (#23)\n\nA\tops/journal/2026-11-24/r.md\nA\tops/lessons/pending/2026-11-24-r.md\nM\tops/journal/2026-11-23/q.md\n\
+@@1795564800\trecords and the old status file (#22)\n\nA\tops/journal/2026-11-24/s.md\nM\tops/STATUS.md\n\
+@@1795564800\tthe pending README is no record (#21)\n\nA\tops/journal/2026-11-24/t.md\nM\tops/lessons/pending/README.md\n\
+@@1795564800\ta quoted path is no record (#20)\n\nA\tops/journal/2026-11-24/u.md\nA\t\"ops/lessons/pending/\\303\\251.md\"\n\
+@@1795564800\tlessons next to pending (#19)\n\nA\tops/journal/2026-11-24/v.md\nM\tops/lessons/all.md\n\
+@@1788739200\tbefore the first week (#26)\n\nA\tops/journal/2026-09-07/x.md\nM\tdocs/x.md\n\
+@@1788652800\ttoo old (#25)\n\nA\tops/journal/2026-09-06/x.md\nM\tdocs/x.md\n";
         // 1795651200 = 2026-11-26 (after --until), 1795564800 = 2026-11-25, 1788739200 = 2026-09-07.
         let until = d(UNTIL);
         let first = d("2026-09-07");
         let got = journal_entries(log, first, until).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             got,
-            vec![1, 1],
-            "#27 (sub/ and a non-date directory are no entries) and #26 (first Monday) count"
+            vec![1, 1, 1, 1, 1],
+            "#27 (sub/ and a non-date directory are no entries), #21, #20, #19 (a path outside the \
+             records) and #26 (first Monday) count; #24 adds no entry; #23 and #22 are records PRs"
         );
         let later = journal_entries(log, first, d("2026-11-26")).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(later, vec![3, 1, 1]);
-        assert!(journal_entries("ops/journal/2026-11-24/x.md\n", first, until).is_err());
-        assert!(journal_entries("@@+1\t(#1)\n", first, until).is_err());
-        assert!(journal_entries("@@1795564800 (#1)\n", first, until).is_err());
+        assert_eq!(later, vec![3, 1, 1, 1, 1, 1]);
+        for bad in [
+            "A\tops/journal/2026-11-24/x.md\n",
+            "@@+1\t(#1)\n",
+            "@@1795564800 (#1)\n",
+            "@@1795564800\tx (#1)\n\nops/journal/2026-11-24/x.md\n",
+            "@@1795564800\tx (#1)\n\nAM\tops/journal/2026-11-24/x.md\n",
+            "@@1795564800\tx (#1)\n\na\tops/journal/2026-11-24/x.md\n",
+        ] {
+            assert!(journal_entries(bad, first, until).is_err(), "{bad:?}");
+        }
         assert_eq!(subject_pr("x (#12)"), Some(12));
         assert_eq!(subject_pr("x (#)"), None);
         assert_eq!(subject_pr("x (#1a)"), None);
@@ -1179,26 +1229,38 @@ mod tests {
                 None,
             )
         };
-        let pr_n = |i: usize| pr(u64::try_from(i).unwrap_or(0), "2026-09-08", None);
+        let empty = |prs: Vec<String>, issues: String| Inputs {
+            prs,
+            issues,
+            journal_log: String::new(),
+            index_tsv: None,
+            ..Inputs::default()
+        };
         for (n, flagged) in [(LIST_LIMIT - 1, false), (LIST_LIMIT, true)] {
-            let mut prs = prs_for(until, &[]);
-            if let Some(first) = prs.first_mut() {
-                *first = many(n, &pr_n);
+            // Each week's list at the limit alone, so a check that reads only some weeks (the
+            // first, say) fails for the others (audit 0007 AC.114).
+            for (w, &(start, _)) in weeks(until).iter().enumerate() {
+                let monday = fmt_day(start);
+                let mut prs = prs_for(until, &[]);
+                let slot = prs.get_mut(w).unwrap_or_else(|| panic!("week {w}"));
+                *slot = many(n, &|i| pr(u64::try_from(i).unwrap_or(0), &monday, None));
+                let snap = compute(&empty(prs, "[]".to_owned()), until, until)
+                    .unwrap_or_else(|e| panic!("{e}"));
+                let want = if flagged {
+                    vec![format!("prs-{monday}")]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(snap.truncated, want, "{n} entries in week {w}");
             }
-            let inp = Inputs {
-                prs,
-                issues: many(n, &issue_n),
-                journal_log: String::new(),
-                index_tsv: None,
-                ..Inputs::default()
-            };
-            let snap = compute(&inp, until, until).unwrap_or_else(|e| panic!("{e}"));
-            let want: Vec<String> = if flagged {
-                vec!["prs-2026-09-07".to_owned(), "issues".to_owned()]
+            let snap = compute(&empty(prs_for(until, &[]), many(n, &issue_n)), until, until)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let want = if flagged {
+                vec!["issues".to_owned()]
             } else {
                 Vec::new()
             };
-            assert_eq!(snap.truncated, want, "{n} entries");
+            assert_eq!(snap.truncated, want, "{n} issues");
         }
     }
 

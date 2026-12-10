@@ -508,16 +508,18 @@ enum Header {
     Triage,
 }
 
-/// The review header on the first line of a tagged comment.
+/// The review header that starts a tagged comment's first line, right after the tag and any
+/// whitespace (ops/tick/review.md writes it there). A first line that only quotes a header
+/// later on (a reply naming `**AI review, round 2`) is no header (audit 0007 AC.113).
 fn header(body: &str) -> Option<Header> {
-    let first = after_tag(body)?.lines().next()?;
-    if first.contains("**AI review triage, round ") {
+    let first = after_tag(body)?.lines().next()?.trim_start();
+    if first.starts_with("**AI review triage, round ") {
         return Some(Header::Triage);
     }
-    if first.contains("**AI review (second reviewer), round ") {
+    if first.starts_with("**AI review (second reviewer), round ") {
         return Some(Header::Second);
     }
-    let rest = first.split_once("**AI review, round ")?.1;
+    let rest = first.strip_prefix("**AI review, round ")?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let k = digits.parse().ok()?;
     let after = rest.get(digits.len()..).unwrap_or_default();
@@ -897,7 +899,10 @@ fn compute(inp: &Inputs, commits: &[Commit], since: i64, until: i64) -> Result<R
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            age_days: until.saturating_sub(day_of(i, "createdAt", "issues-open.json")?),
+            // An issue created after `--until` (a past period) is 0 days old, as on the dashboard.
+            age_days: until
+                .saturating_sub(day_of(i, "createdAt", "issues-open.json")?)
+                .max(0),
         };
         let labels = label_names(i);
         if labels.contains(&"flaky") {
@@ -1904,6 +1909,12 @@ mod tests {
             comment(
                 "🤖 jpdf-agent note\n**AI review, round 8** not on the first line\nR8.1 [blocker] x",
             ),
+            // Tagged replies that quote a header mid-line are no headers (audit 0007 AC.113).
+            comment("🤖 jpdf-agent re **AI review, round 6** of x\nR6.1 [blocker] quoted"),
+            comment(
+                "🤖 jpdf-agent re **AI review (second reviewer), round 1**\nS1.3 [blocker] quoted",
+            ),
+            comment("🤖 jpdf-agent re **AI review triage, round 1**\nR1.2: regraded minor: quoted"),
             Value::Object(vec![]),
         ];
         let r = review_of(7, &comments).unwrap();
@@ -1920,6 +1931,12 @@ mod tests {
         )
         .unwrap();
         assert!(fc.final_check && fc.rounds == 5);
+        // Any whitespace between the tag and the header.
+        let spaced = review_of(
+            1,
+            &[comment("🤖 jpdf-agent \t **AI review, round 3** of x")],
+        );
+        assert_eq!(spaced.map(|r| r.rounds), Some(3));
         let r4 = review_of(
             1,
             &[comment(
@@ -2049,6 +2066,22 @@ mod tests {
             }]
         );
         assert_eq!(rep.flaky.len(), 1);
+        // #5 was created on 2026-11-12: a period ending before it gives 0, never a negative age.
+        for (until, age) in [
+            ("2026-11-05", 0),
+            ("2026-11-11", 0),
+            ("2026-11-12", 0),
+            ("2026-11-13", 1),
+        ] {
+            let past = compute(&inputs(), &commits, d("2026-11-01"), d(until)).unwrap();
+            let ages: Vec<i64> = past
+                .blocked
+                .iter()
+                .chain(&past.flaky)
+                .map(|i| i.age_days)
+                .collect();
+            assert_eq!(ages, [age, age], "{until}");
+        }
         let ci = &rep.ci;
         assert_eq!(ci.runs, 9); // 15 and 16 outside the period, the second 12 a repeat
         assert_eq!(

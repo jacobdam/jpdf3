@@ -45,8 +45,9 @@ Read-only commands, run from the current directory (the repo root):
   below the 16 MiB capture cap (a day of merges is about 0.2 MB) → `prs-<monday>.json`.
 - `gh issue list --state all --limit 1000 --json number,title,state,createdAt,closedAt,labels,milestone`
   → `issues.json`.
-- `git log --first-parent --diff-filter=A --name-only --format=@@%ct%x09%s origin/main -- ops/journal/`
-  → `journal-log.txt` (the local `origin/main`, so `git fetch` first).
+- `git log --first-parent --no-renames --name-status --format=@@%ct%x09%s origin/main`
+  → `journal-log.txt` (the local `origin/main`, so `git fetch` first; every path each commit
+  changes, about 0.2 MB in 2026-12, so a records PR can be told from a task PR).
 - For each nightly event, `schedule` and `workflow_dispatch` (`NIGHTLY_EVENTS`: the events
   `.github/workflows/ci.yml` runs as `NIGHTLY`, so a manual rerun counts):
   `gh run list --workflow ci.yml --event <event> --branch main --status completed --limit 200 --json databaseId,createdAt`
@@ -81,7 +82,12 @@ every file but the index must exist. Live runs don't save their inputs.
   merged PR, the session journal files its squash commit added (`ops/journal/YYYY-MM-DD/*.md`,
   one per session since retro 0002, ops/tick/record.md: each session records into its work PR).
   Commits whose subject doesn't end in `(#N)` and the older per-day `ops/journal/YYYY-MM-DD.md`
-  files don't count. Only commits on or before `--until` count, from the earliest twelve-week
+  files don't count. Nor do records PRs (ops/tick/record.md: a session with no task PR), told by
+  their files, not their title: a commit whose every changed path is a record file (under
+  `ops/journal/`, a file under `ops/lessons/pending/` other than its `README.md`, or
+  `ops/STATUS.md`, which records PRs changed until PR #401 deleted it; a path git quoted is no
+  record file). 21 of the 109 records-only commits with entries on main at 6cbef344 have no
+  `Records:` title, and 8 `Records:` commits also changed `ops/STATUS.md` (audit 0007 AC.106). Only commits on or before `--until` count, from the earliest twelve-week
   Monday on: `prs` (commits with at least one entry), `median`, `max` (`null` with none) and
   `histogram`, four objects `{"entries": 1|2|3|4, "prs": n}`, where 4 means 4 or more.
 - `blocked`: open issues labeled `blocked`, `{number, title, age_days}`, `age_days` from
@@ -126,7 +132,9 @@ invalid.` and shows no section).
 
 The page validates `data.json` before rendering: `version` must be 1 and every field has its
 type (counts are non-negative integers, dates match `YYYY-MM-DD`), with exactly twelve weeks of
-distinct `start` dates and four histogram objects whose `entries` are 1, 2, 3, 4 in order; any
+distinct `start` dates, four histogram objects whose `entries` are 1, 2, 3, 4 in order, and
+no two `blocked` entries with one `number` or `milestones` with one `title` (the tables key
+their rows by them; titles compare exactly, so `M1` and `m1` are two; audit 0007 AC.6); any
 other document is the "missing or invalid" state. Text from the snapshot (issue titles) is
 rendered as React text nodes only. The snapshot frames the page: in its missing or invalid
 state no section is shown, the two judge sections included.
@@ -168,7 +176,8 @@ Not applicable (a generated report; `git checkout` the previous snapshot).
   or fails, an output passes the 16 MiB cap, a required input file is missing, a JSON list
   doesn't parse or lacks a required field (`number`, `mergedAt`; in `issues.json` `number`,
   `title`, `state`, `createdAt`, and `closedAt` when `state` is `CLOSED`; timestamps exactly as
-  metrics parses them), a `journal-log.txt` header line isn't `@@<digits>\t<subject>`, or the
+  metrics parses them), a `journal-log.txt` header line isn't `@@<digits>\t<subject>` or a path line isn't
+  `<one uppercase status letter>\t<path>`, or the
   output can't be written. A `milestone` that isn't an object with a string `title` counts as no
   milestone.
 - `cargo xtask dashboard`, judge history: exit 1 when a `runs-<event>.json` doesn't parse or an
@@ -250,7 +259,8 @@ Not applicable (a generated report; `git checkout` the previous snapshot).
     that shows a failed report fetch as zeros: the 404 and invalid tests assert the messages
     and no table.
   - Parser of another tool's output: `journal-log.txt` lines are the shapes git prints with
-    that format (header, blank, path); a test pins the arguments of the command run.
+    that format (header, blank, `<status>\t<path>`); a test pins the arguments of the command
+    run, and one per bad shape (a bare path, `AM`, a lowercase status) is an error.
 - Not visible to these tests: live `gh` output (the tests use `--from` and in-memory inputs;
   the command arguments are pinned by a test), and the real Pages deploy (the CI assembly step
   copies `e2e-linux/site/` as a whole, so `site/dashboard/` ships when `ci linux` wrote it).
