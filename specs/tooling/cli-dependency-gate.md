@@ -6,7 +6,7 @@ Journeys: none
 Status: implemented
 
 ## Behavior
-specs/core/memory-budget.md ("Phases run one at a time", **Gate**) says no decode or raster phase
+specs/core/memory-budget.md (Behavior item 6, **Gate**) says no decode or raster phase
 runs on the jpdf-cli path until that phase's own hostile cases are in the limits harness and pass
 on Linux and macOS (ADR 0017, Requirements on future callers 3; restated by #517, which measured
 the parse-only part of #146 and closed it).
@@ -140,8 +140,8 @@ generate-lockfile` and two (about 150 ms). The target-path tests run one `cargo 
 
 ## Security
 - Threat: a decode or raster backend reaching the jpdf-cli binary before its harness cases are
-  measured, so the parse heap's high-water mark and a decode's mappings can add up past the 2 GiB
-  the judge allows (specs/core/memory-budget.md).
+  measured, so a hostile file's decode could pass the 2 GiB the judge allows with no case that
+  shows it (specs/core/memory-budget.md, Gate).
 - Arithmetic: none.
 - What broken implementation still passes?
   - **Code, not packages:** the gate sees crates, not what is in them. Decode or raster code written

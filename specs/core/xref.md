@@ -64,7 +64,7 @@ since #575, a cross-reference stream (crates/jpdf-syntax/src/xref_stream.rs).
      of its own, so no file fails to open on it, and resolving it is `Unsupported("object
      stream index past 65535")` (`Entry` keeps the index in 16 bits);
    - any other type: free, a reference to the null object (§7.5.8.3).
-   `Entry` stays 12 bytes (`kind` in the padding), so the memory model is unchanged.
+   `Entry` stays 12 bytes (`kind` in the padding), so the entry table's size is unchanged.
 8. **The trailer.** The stream's dictionary is the section's trailer (§7.5.8.2): `/Root`,
    `/Size`, `/Prev`, `/Encrypt` and `/ID` are read from it by the same code as a table's
    trailer, so `/Prev` chains mix tables and streams in either direction, the newest entry for

@@ -98,9 +98,7 @@ pub fn flat_page_tree(
         return Err(CosError::Malformed("catalog is its own page tree root"));
     }
     let (kids, root_type, count) = root_kids(doc, pages_ref, limits, &mut tolerances)?;
-    // `kids` and `seen` stay alive while every kid is resolved. The memory budget counts them
-    // as `jpdf_syntax::PAGE_WALK_BYTES` per page, assuming this exact-capacity set (no resize
-    // peak); change both together (specs/core/memory-budget.md). Both are charged to the
+    // `kids` and `seen` stay alive while every kid is resolved. Both are charged to the
     // process's meter, and the walk checkpoints once per kid (ADR 0017 §2, P8;
     // specs/core/runtime-memory.md item 2). `seen` is a map to `()` because `jpdf-mem` charges
     // map growth; reserved once, it never grows in the loop.

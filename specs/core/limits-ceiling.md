@@ -42,15 +42,13 @@ and operations budget) and #107 (object resolve cache).
      `max_retained_bytes_per_document`), per job (each job starts at zero: the lexing
      budget's two fields, `max_objects_per_job`, `max_decoded_bytes_per_job`) or per call,
      listed by `Limits::kinds()`. The clamp is the same for every kind.
-   - Budgeted terms: the full process budget, with every uncharged term and a 256 MiB
-     reserve, is specs/core/memory-budget.md (`jpdf_syntax::MemoryBudget`, #109). #109 lowered
-     `max_xref_entries` to 2^22, `max_objects_per_parse` to 2^20, `max_raster_working_bytes`
-     to 512 MiB and `max_canvas_pixels` to 2^23. #146 counts the heap an earlier phase leaves
-     mapped and lowered `max_xref_entries` to 2^21, this field to 128 MiB,
-     `max_string_bytes_per_parse` to 32 MiB, `max_decoded_bytes_per_stream` to 128 MiB,
-     `max_raster_working_bytes` to 256 MiB and `max_canvas_pixels` to 2^22, so the defaults fit
-     with about 138 MiB to spare by the one-earlier-phase estimate (not a proven bound; heap
-     holes several phases leave are a known gap, #146).
+   - Lowered defaults: #109 lowered `max_xref_entries` to 2^22, `max_objects_per_parse` to
+     2^20, `max_raster_working_bytes` to 512 MiB and `max_canvas_pixels` to 2^23. #146 lowered
+     `max_xref_entries` to 2^21, this field to 128 MiB, `max_string_bytes_per_parse` to 32 MiB,
+     `max_decoded_bytes_per_stream` to 128 MiB, `max_raster_working_bytes` to 256 MiB and
+     `max_canvas_pixels` to 2^22. Both fitted the defaults to a memory model that ADR 0017
+     replaced with a cap at the allocator and a measurement; the lowered values stay
+     (specs/core/memory-budget.md, Lowered defaults).
    - Charged by the object resolve cache only (specs/core/resolve-cache.md). Docs say the
      future face cache "must" charge it, through one counter shared with the object cache
      (#138).
@@ -86,9 +84,9 @@ give `LimitExceeded("nesting depth")` even with `max_nesting_depth = 10_000_000`
 - `max_retained_bytes_per_document`: the at-limit / one-past tests are in
   specs/core/resolve-cache.md (`retained_budget_boundary_for_one_object`,
   `retained_budget_adds_up_across_objects`).
-- `charged_budgets_do_not_exceed_the_process_budget` checks the four budgeted terms sum to at
-  most 2 GiB; the full budget with the uncharged terms is checked in jpdf-syntax
-  (specs/core/memory-budget.md).
+- The defaults are pinned as literals (`lowered_defaults_are_pinned`); ADR 0017 task 11 (#520)
+  deleted the check that the budgeted terms sum to at most 2 GiB with the rest of the memory
+  model (specs/core/memory-budget.md).
 
 ## Security
 - Trust boundary: the clamp sits in each of `Document::open`, `open_slice` and `open_vec`,
@@ -124,8 +122,7 @@ One struct copy per `Document::open`; no measurable cost.
 ## Tests
 - `crates/jpdf-traits/src/limits.rs`: `clamping_lowers_every_looser_field_to_the_ceiling`,
   `clamping_keeps_every_tighter_field`, `clamping_works_per_field_one_past_the_ceiling`,
-  `clamping_uses_each_field_of_the_ceiling`,
-  `charged_budgets_do_not_exceed_the_process_budget`.
+  `clamping_uses_each_field_of_the_ceiling`, `lowered_defaults_are_pinned`.
 - `crates/jpdf-engine/tests/open.rs`: `caller_limits_cannot_loosen_the_defaults`,
   `caller_limits_can_tighten_the_defaults`, `caller_xref_section_limit_is_clamped`.
 - No E2E IDs (no UI).
