@@ -635,6 +635,10 @@ fn judge_entries() {
         let v = judge(&two, &[entry("f", CatchAll, count, Why::Reason("r"))]);
         assert_eq!(v.problems.len(), 3, "count {count}: {v:?}");
     }
+    // A function whose name ends with the entry's is another function.
+    let pre = report(vec![site("pre_f", CatchAll)]);
+    let v = judge(&pre, &[entry("f", CatchAll, 0, Why::Reason("r"))]);
+    assert_eq!(v.problems.len(), 1, "{v:?}");
     // A stale entry's problem names it and its reason.
     let v = judge(&two, &[entry("f", CatchAll, 3, Why::Reason("r"))]);
     let stale = "entry `crates/jpdf-syntax/src/x.rs f catch-all` (r) expects 3 site(s), found 2";

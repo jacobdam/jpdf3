@@ -88,7 +88,11 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
      `SyntaxError` and of `EngineError`, which write the message and handle nothing;
    - `xref.rs` `read` and `rebuilt_by_scan`, `catch-all`: `Err(e)` goes on unchanged inside a
      `ReadFailure` with the store, which the engine's supply loop takes `NeedData` out of
-     (`From<ReadFailure> for Stop`);
+     (`From<ReadFailure> for Stop`). The ADR allows neither by name (their error is a
+     `SyntaxError`, outside the supply loop): like `stopped`, they are allowed by analogy, as the
+     supply loop's carrier. The lint can't see an edit that keeps one arm and swallows `NeedData`
+     there (an entry is a count per function); the starved opens of
+     crates/jpdf-engine/tests/supply.rs can;
    - `xref.rs` `rebuild` and `jpdf-engine` `lib.rs` `open_store` (one of its two),
      `catch-all`: the `Err` of a `Result<_, FileBytes>` holds the store when the scan finds no
      root, not an error;
@@ -138,8 +142,8 @@ and `include!`, whose file the lint doesn't read. Rewriting the code (a `let` be
 `match`) clears them.
 
 ## Limits
-Files: at most 4 MiB each (the largest source on main is under 200 KiB) and 512 per crate (20
-on main), both checked before reading; the walk visits each file once (a second visit is an
+Files: at most 4 MiB each (the largest source on main is under 200 KiB) and 512 per crate (19
+in all on main), both checked before reading; the walk visits each file once (a second visit is an
 error), so it ends. Every scan moves forward over a token list built once per file, skipping
 bracket groups by their precomputed closing index, so a file is linted in time linear in its
 tokens times its `fn`s (for the function names) and its `match` arms. Below an `Err(…)`, the
@@ -147,7 +151,10 @@ lint reads the pattern down to level `MAX_PATTERN_DEPTH` = 8: removing a pair of
 splitting at `|` and reading past a `b @` each go one level down, so the levels read are 0 to 8
 (9 levels), each at most three linear passes over its tokens (the parenthesis check, the `|`
 split, then the wildcard or binding check), with bounded stack. A pattern that reaches level 9
-is a `catch-all` site (fail-closed). A parenthesized or-group costs two levels, so `Err(A | (B | (C | (D | E))))` is read to its end, while
+matches anything to the lint (fail-closed): directly under `Err(…)` it is a `catch-all` site,
+and after `b @` it makes `b` a binding of the whole error, so the arm is a site unless it
+returns `b` unchanged (item 3). A parenthesized or-group costs two levels, so
+`Err(A | (B | (C | (D | E))))` is read to its end, while
 `Err(A | (B | (C | (D | (E | F)))))`, with one group more, is a site
 (`deep_patterns_are_bounded`: both of these, the cap and one past it, and 20000 levels of each
 form; R4.1 and R5.2 of PR #1258).
