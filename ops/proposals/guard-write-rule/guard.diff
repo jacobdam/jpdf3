@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,20 +625,225 @@
+@@ -624,20 +625,241 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -27,7 +27,8 @@
 +CWD_MAX = 4096  # characters of the event's cwd
 +WRITERS = frozenset(  # a writer by its casefolded last component (clause 1)
 +    "tee cp mv rm truncate chmod chown chgrp chflags ln link unlink install rsync touch dd mkdir "
-+    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gcp gmv grm gln "
++    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gzip gunzip bzip2 "
++    "bunzip2 xz unxz zstd split mktemp plutil gcp gmv grm gln "
 +    "glink gunlink ginstall gtouch gdd gmkdir grmdir gtee gtruncate gchmod gchown gshred".split())
 +ALWAYS = frozenset({"patch", "gpatch"})  # blocks wherever it stands: it writes files its input names
 +SED_TOOLS = frozenset({"sed", "gsed"})  # writers when any later word is an in-place option
@@ -37,7 +38,9 @@
 +GIT_ALWAYS = frozenset(  # git subcommands that block: they write or build what they read
 +    "apply am update-index commit-tree hash-object read-tree mktree fast-import filter-branch "
 +    "filter-repo replace".split())
-+GIT_WRITERS = frozenset("rm mv checkout restore reset clean clone init archive format-patch".split())
++GIT_WRITERS = frozenset(
++    "rm mv checkout restore reset clean clone init archive format-patch config worktree bundle".split())
++GIT_OUTPUT = ("output", "output-directory")  # with -- and a prefix of 3 letters or more: git writes
 +GIT_TREE = frozenset({"commit", "add", "stash"})  # the worktree check (changed_files) runs
 +GIT_KNOWN = GIT_ALWAYS | GIT_WRITERS | GIT_TREE | frozenset(
 +    "status log diff show fetch push pull merge rebase branch tag worktree remote config grep "
@@ -47,7 +50,8 @@
 +    "sparse-checkout maintenance diff-tree diff-index diff-files check-ignore check-attr "
 +    "check-ref-format interpret-trailers bundle prune repack write-tree merge-file whatchanged "
 +    "verify-commit verify-tag hook".split())
-+GIT_VALUE_OPTS = frozenset(  # git options before the subcommand that take the next word
++GIT_VALUE_OPTS = frozenset(  # git options before the subcommand whose next word is skipped (some
++    # take a value only with =; skipping a word after them only reads more words as candidates)
 +    "-c -C --git-dir --work-tree --namespace --config-env --super-prefix --exec-path "
 +    "--attr-source --list-cmds".split())
 +DIR_WORDS = frozenset("cd pushd popd chdir eval source".split())  # change the directory (clause 3)
@@ -139,7 +143,7 @@
 +    if "~" not in w:
 +        return w
 +    w = w.replace("~+", cwd)
-+    w = re.sub("~" + re.escape(user) + "(?=/|$)", home, w)
++    w = re.sub("~" + re.escape(user) + "(?=/|$)", home, w, flags=re.IGNORECASE)  # macOS: any case
 +    return w.replace("~", home)
 +
 +
@@ -163,7 +167,7 @@
 +
 +def _dir_word(raw, name, shell, sudo):
 +    """Can this word change the directory, the work tree or the home (clause 3)?"""
-+    if name in DIR_WORDS or "cdpath" in raw.casefold():
++    if name in DIR_WORDS or "cdpath" in raw.casefold() or "core.worktree" in raw.casefold():
 +        return True
 +    if _short(raw):
 +        return "C" in raw or (sudo and "D" in raw) or (shell and "c" in raw) or raw.casefold() in ("-execdir", "-okdir")
@@ -173,7 +177,11 @@
 +
 +def check_writes(text, cwd):
 +    """The write rule (ADR 0047): block a write to a protected path or under ~/.claude."""
++    if len(cwd) > CWD_MAX:
++        raise Block("the working directory is too long to check a write")
 +    t = text.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
++    if (len(_EXPAND.findall(t)) + t.count("~")) * max(len(cwd), len(HOME)) > WRITE_MAX:
++        raise Block("too many home and directory expansions to check (ADR 0047 clause 4)")
 +    dirs = bool(_DIR_NAMES.search(_EXPAND.sub(" ", t)))
 +    t = _EXPAND.sub(lambda m: HOME if "HOME" in m.group(0) else cwd, t)
 +    user = os.path.basename(HOME)
@@ -198,7 +206,7 @@
 +        perl_after[i] = perl_after[i + 1] or _perl_inplace(orig[i])
 +        next_git[i] = i if names[i] == "git" else next_git[i + 1]
 +    shell, sudo = any(x in SHELLS for x in names), "sudo" in names
-+    first, tree = None, False
++    first, tree, implicit = None, False, False
 +    for i in range(n):
 +        name = names[i]
 +        dirs = dirs or _dir_word(orig[i], name, shell, sudo)
@@ -216,6 +224,12 @@
 +            tree = tree or sub in GIT_TREE
 +            if sub in GIT_WRITERS and first is None:
 +                first = j
++            if sub == "clean":  # its default operand is the cwd
++                implicit = True
++            if any(_long_name(orig[k]) and len(_long_name(orig[k])) >= 3
++                   and any(o.startswith(_long_name(orig[k])) for o in GIT_OUTPUT) for k in range(i + 1, end)) \
++                    and first is None:
++                first = i
 +        if writer and first is None:
 +            first = i
 +    if dirs and (first is not None or tree):
@@ -228,10 +242,12 @@
 +                        "(git checkout/restore) and use ops/proposals/ instead." % ", ".join(bad[:5]))
 +    if first is None:
 +        return
-+    if len(cwd) > CWD_MAX:
-+        raise Block("the working directory is too long to check a write")
 +    ctx = _Ctx(cwd)
++    if implicit and ctx.reaches("."):
++        raise Block("git clean in a checkout root can delete protected files (CONSTITUTION 12)")
 +    for w in raw[first + 1:]:
++        if w == ":" or w.startswith(":/"):  # pathspec magic for the work tree's top, `:/` or `:(top)`
++            raise Block("a pathspec from the top of the work tree reaches protected paths (CONSTITUTION 12)")
 +        if w == ">":
 +            continue
 +        body = w.lstrip("-")
@@ -248,7 +264,7 @@
  
  
  def flat_view(cmd):
-@@ -705,6 +911,10 @@
+@@ -705,6 +927,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -259,7 +275,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +937,11 @@
+@@ -727,51 +953,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -316,7 +332,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,12 +1107,19 @@
+@@ -937,12 +1123,19 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -338,7 +354,7 @@
          sys.exit(2)
      sys.exit(0)
  
-@@ -1135,7 +1312,7 @@
+@@ -1135,7 +1328,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -347,7 +363,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1322,10 @@
+@@ -1145,7 +1338,10 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),

@@ -33,7 +33,8 @@ import time
 # ------------------------------------------------------------------ the closed lists (P32)
 WRITERS = set(
     "tee cp mv rm truncate chmod chown chgrp chflags ln link unlink install rsync touch dd mkdir "
-    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gcp gmv grm gln "
+    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gzip gunzip bzip2 "
+    "bunzip2 xz unxz zstd split mktemp plutil gcp gmv grm gln "
     "glink gunlink ginstall gtouch gdd gmkdir grmdir gtee gtruncate gchmod gchown gshred".split())
 ALWAYS = {"patch", "gpatch"}
 SED_TOOLS, PERL_TOOLS = {"sed", "gsed"}, {"perl", "ruby"}
@@ -41,7 +42,10 @@ FIND_TOOLS = {"find", "gfind"}
 FIND_ACTIONS = set("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 GIT_ALWAYS = set("apply am update-index commit-tree hash-object read-tree mktree fast-import "
                  "filter-branch filter-repo replace".split())
-GIT_WRITERS = set("rm mv checkout restore reset clean clone init archive format-patch".split())
+GIT_WRITERS = set("rm mv checkout restore reset clean clone init archive format-patch config worktree "
+                  "bundle".split())
+GIT_OUTPUT = ("output", "output-directory")
+CAPS = {"WRITE_MAX": 65536, "WORD_MAX": 256, "CWD_MAX": 4096}  # the proposal's values, pinned (R1.4)
 GIT_TREE = {"commit", "add", "stash"}
 DIR_WORDS = set("cd pushd popd chdir eval source".split())
 DIR_LONG = ("directory", "chdir", "git-dir", "work-tree", "cwd", "prefix")
@@ -50,8 +54,8 @@ SED_INPLACE = "-i -I -i.bak -ibak -Ibak -ni -Ei -ie -nEi --in-place --in-place=.
 PERL_INPLACE = "-i -pi -0pi -0777pi -i.bak -pie -ip -lpi".split()
 
 # ------------------------------------------------------------------ cases
-# {H} is the fake home, {U} its user name, {T} the repository, {W} the checkout inside it, {O} the
-# one beside it, {B} their parent. A case runs from {T} unless a tab and a directory follow it.
+# {H} is the fake home, {U} its user name ({UU} upper-cased; macOS takes ~<user> in any case), {T} the repository, {W} the checkout inside it, {O} the
+# one beside it, {B} their parent. A listed case runs from {T}; a generated one names its own.
 # Each BLOCK case is also run in every variant form (variants()).
 BLOCK = r"""
 cp x ~/.claude/settings.json
@@ -139,6 +143,24 @@ pushd ops && rm judge/x
 cd ~/.claude && rm $PWD/settings.json
 git -C /tmp rm /tmp/x
 HOME=/tmp cp x /tmp/y
+cp /tmp/x ~{UU}/.claude/CLAUDE.md
+cp ~{UU}/.claude/.credentials.json /tmp/x
+rm -rf ~{UU}
+git config core.worktree ~/.claude
+git config core.worktree /tmp/x; git checkout b -- x
+git config -f ~/.claude/settings.json a.b c
+git config --file=~/.claude/settings.json a.b c
+git worktree add ~/.claude/x
+git log --output=~/.claude/settings.json
+git format-patch --output-directory ops/judge HEAD~1
+git bundle create ~/.claude/x HEAD
+git restore --source=HEAD~1 :/
+git checkout HEAD~1 -- :/
+git checkout HEAD~1 -- ':(top)'
+git clean -fdx
+git clean -n x
+gzip ~/.claude/settings.json
+mktemp ~/.claude/XXXX
 """.strip().split("\n")
 
 # Each a pre-ADR pass or a reviewed spelling: (command, why). All block.
@@ -196,6 +218,8 @@ git commit -m 'the patch'
 echo a > /tmp/x; cat CONSTITUTION.md
 bash -c 'rm /tmp/x'
 pnpm --dir apps/web install
+git clean -fd target/scratch
+git worktree remove {W}
 find ops -name x -exec grep y {} +
 git commit -m 'x -> rm ops/judge/x'
 """.strip().split("\n")
@@ -212,6 +236,9 @@ git worktree add .claude/worktrees/x -b t/1-x origin/main
 git checkout -b t/1-x
 git push -u origin t/1-x
 git reset --hard origin/main
+git config user.name x
+git log --oneline --outline-x -5
+git worktree list
 mkdir -p target/scratch
 rm -rf target/scratch/x
 rm -rf /tmp/x
@@ -268,7 +295,7 @@ def variants(c):
     return out
 
 
-HOME_SPELL = ["~/.claude", "~{U}/.claude", "$HOME/.claude", "${HOME}/.claude", "{H}/.claude",
+HOME_SPELL = ["~/.claude", "~{U}/.claude", "~{UU}/.claude", "$HOME/.claude", "${HOME}/.claude", "{H}/.claude",
               "/System/Volumes/Data{H}/.claude", "/system/volumes/data{H}/.CLAUDE", "~/.Claude",
               "{H}/x/../.claude", "~/./.claude", "{H}//.claude"]
 REPO_SPELL = ["ops/judge", "./ops/judge", "$PWD/ops/judge", "${PWD}/ops/judge", "~+/ops/judge",
@@ -337,7 +364,8 @@ def generated():
     for s in sorted(GIT_WRITERS):
         out.append(("git writer", "git %s {T}/ops/judge/x" % s, "T", True))
         out.append(("git writer", "git --no-pager %s -- ops/judge/x" % s, "T", True))
-        out.append(("git writer", "git %s %s" % (s, NO_TARGET), "T", False))
+        if s != "clean":  # clean also reads the cwd, a checkout root here
+            out.append(("git writer", "git %s %s" % (s, NO_TARGET), "T", False))
         if s not in WRITERS:  # rm and mv are writers on their own, wherever they stand
             out.append(("git writer", "git log %s -- ops/judge/x" % s, "T", False))
     for s in sorted(GIT_TREE):
@@ -364,17 +392,18 @@ def generated():
 
 
 def fill(home, tree, other, w, base, s):
-    return (s.replace("{H}", home).replace("{U}", os.path.basename(home)).replace("{T}", tree)
+    u = os.path.basename(home)
+    return (s.replace("{H}", home).replace("{UU}", u.upper()).replace("{U}", u).replace("{T}", tree)
             .replace("{W}", w).replace("{O}", other).replace("{B}", base))
 
 
 def build(guard):
     base = tempfile.mkdtemp(prefix="guard-write-rule.", dir=os.environ.get("SCRATCH") or None)
     base = os.path.realpath(base)
-    tree, other, home = (os.path.join(base, n) for n in ("repo", "other", "home"))
+    tree, other, home = (os.path.join(base, n) for n in ("repo", "other", "someone"))
     os.makedirs(os.path.join(tree, ".claude/hooks"))
     os.makedirs(os.path.join(tree, "ops/judge"))
-    os.makedirs(os.path.join(home, ".claude/projects/p/memory"))
+    os.makedirs(os.path.join(home, ".claude/projects/p/memory"))  # named neither HOME nor PWD
     shutil.copy(guard, os.path.join(tree, ".claude/hooks/guard.py"))
     with open(os.path.join(tree, "ops/judge/x"), "w") as f:
         f.write("x\n")
@@ -431,7 +460,7 @@ def lists(mod, fails):
     pairs = [("WRITERS", WRITERS), ("ALWAYS", ALWAYS), ("SED_TOOLS", SED_TOOLS),
              ("PERL_TOOLS", PERL_TOOLS), ("FIND_TOOLS", FIND_TOOLS), ("FIND_ACTIONS", FIND_ACTIONS),
              ("GIT_ALWAYS", GIT_ALWAYS), ("GIT_WRITERS", GIT_WRITERS),
-             ("GIT_TREE", GIT_TREE), ("DIR_WORDS", DIR_WORDS), ("SHELLS", SHELLS)]
+             ("GIT_TREE", GIT_TREE), ("GIT_OUTPUT", set(GIT_OUTPUT)), ("DIR_WORDS", DIR_WORDS), ("SHELLS", SHELLS)]
     for name, want in pairs:
         if set(getattr(mod, name, ())) != want:
             fails.append("list %s differs: %s" % (name, sorted(set(getattr(mod, name, ())) ^ want)))
@@ -443,7 +472,13 @@ def lists(mod, fails):
 def limits(mod, ctx, fails):
     """Each limit at its value passes and one past it blocks."""
     home, tree = ctx[0], ctx[1]
-    cap, word = getattr(mod, "WRITE_MAX", 65536), getattr(mod, "WORD_MAX", 256)
+    for k, v in CAPS.items():
+        if getattr(mod, k, None) != v:
+            fails.append("limit %s is %r, the proposal states %d" % (k, getattr(mod, k, None), v))
+    cap, word = CAPS["WRITE_MAX"], CAPS["WORD_MAX"]
+    budget = cap // max(len(tree), len(home))  # home and directory expansions per command
+    checks_x = [("expansions at the budget", "ls" + " $PWD" * budget, False),
+                ("one expansion past the budget", "ls" + " $PWD" * budget + " ~", True)]
     checks = [("a command at the length cap", "ls " + "a" * (cap - 3), False),
               ("one past the length cap", "ls " + "a" * (cap - 2), True),
               ("an option word at the word cap", "cp x -" + "a" * (word - 1), False),
@@ -451,7 +486,7 @@ def limits(mod, ctx, fails):
               ("an = word at the word cap", "cp x a=" + "a" * (word - 2), False),
               ("an = word past the word cap", "cp x a=" + "a" * (word - 1), True),
               ("a plain word past the word cap", "cp x " + "a" * (word * 4), False),
-              ("a long word with no writer", "ls -" + "a" * (word * 4), False)]
+              ("a long word with no writer", "ls -" + "a" * (word * 4), False)] + checks_x
     for name, cmd, cwd in (("a command not text", 5, tree), ("a command a list", ["rm"], tree),
                            ("a cwd not text", "rm " + NO_TARGET, 5)):
         try:  # a Block, not another exception (which the hook would also turn into a block)
@@ -464,11 +499,11 @@ def limits(mod, ctx, fails):
     for name, cmd, want in checks:
         if blocked(mod, cmd, tree) != want:
             fails.append("limit %s: expected blocked=%s" % (name, want))
-    for n, want in ((getattr(mod, "CWD_MAX", 4096), False), (getattr(mod, "CWD_MAX", 4096) + 1, True)):
+    for n, want in ((CAPS["CWD_MAX"], False), (CAPS["CWD_MAX"] + 1, True)):
         cwd = tree + "/" + "a" * (n - len(tree) - 1)
         if blocked(mod, "rm " + NO_TARGET, cwd) != want:
             fails.append("limit cwd of %d characters: expected blocked=%s" % (n, want))
-    return len(checks) + 5
+    return len(checks) + 5 + len(CAPS)
 
 
 def _fill(n, unit, head=""):
@@ -509,13 +544,16 @@ TIMING = [
 
 
 def timing(mod, ctx, fails):
-    tree, cap = ctx[1], getattr(mod, "WRITE_MAX", 65536)
+    tree, cap = ctx[1], CAPS["WRITE_MAX"]
     slowest = (0.0, "")
-    for name, head, unit in TIMING:
+    long_cwd = tree + "/" + "a" * (CAPS["CWD_MAX"] - len(tree) - 1)  # R1.5: expansions grow with it
+    units = [(n, h, u, tree) for n, h, u in TIMING] + [
+        (n + " (cwd at its cap)", h, u, long_cwd) for n, h, u in TIMING if "pwd" in n or "tilde" in n]
+    for name, head, unit, cwd in units:
         cmd = _fill(cap, unit, head)
         t0 = time.monotonic()
         try:
-            blocked(mod, cmd, tree)
+            blocked(mod, cmd, cwd)
         except Exception as e:  # noqa: BLE001
             fails.append("timing %s: crashed: %s: %s" % (name, type(e).__name__, e))
         took = time.monotonic() - t0
@@ -523,7 +561,7 @@ def timing(mod, ctx, fails):
         if took > 2.0:
             fails.append("timing %s: %.1fs on %d characters" % (name, took, len(cmd)))
     print("timing: slowest unit %s, %.2fs" % (slowest[1], slowest[0]))
-    return len(TIMING)
+    return len(units)
 
 
 def fail_closed(guard, ctx, fails):
