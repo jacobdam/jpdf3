@@ -15,6 +15,7 @@ libfuzzer-sys = "0.4"
 jpdf-alloc = { path = "../crates/jpdf-alloc" }
 jpdf-backends = { path = "../crates/jpdf-backends" }
 jpdf-engine = { path = "../crates/jpdf-engine" }
+jpdf-filters = { path = "../crates/jpdf-filters" }
 jpdf-mem = { path = "../crates/jpdf-mem" }
 jpdf-syntax = { path = "../crates/jpdf-syntax" }
 jpdf-testgen = { path = "../tools/jpdf-testgen" }
@@ -66,6 +67,13 @@ bench = false
 [[bin]]
 name = "backend_crypto"
 path = "fuzz_targets/backend_crypto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filters"
+path = "fuzz_targets/filters.rs"
 test = false
 doc = false
 bench = false

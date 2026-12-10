@@ -68,6 +68,8 @@ pub fn seeds_for(target: &str, arlington: &[(String, Vec<u8>)]) -> Vec<(String, 
         "syntax_file_bytes" => named(jpdf_testgen::store_seeds()).collect(),
         // The crypto_from_fuzz_bytes header, then a payload.
         "backend_crypto" => named(jpdf_testgen::crypto_seeds()).collect(),
+        // Raw bytes, decoded as they are and encoded by the template.
+        "filters" => named(jpdf_testgen::filters_seeds()).collect(),
         _ => Vec::new(),
     };
     if matches!(target, "engine_objects" | "syntax_resolve") {
@@ -834,7 +836,8 @@ mod tests {
                 "syntax_resolve",
                 "syntax_file_bytes",
                 "backend_flate",
-                "backend_crypto"
+                "backend_crypto",
+                "filters"
             ]
         );
         for n in names {
@@ -859,6 +862,10 @@ mod tests {
         assert_eq!(
             seeds_for("syntax_file_bytes", &a),
             named(jpdf_testgen::store_seeds())
+        );
+        assert_eq!(
+            seeds_for("filters", &a),
+            named(jpdf_testgen::filters_seeds())
         );
         assert_eq!(seeds_for("engine_open", &a), open);
         assert_eq!(seeds_for("engine_objects", &a), [&objects[..], &a].concat());
@@ -902,7 +909,7 @@ mod tests {
             .filter_map(|l| l.strip_suffix('"'))
             .filter(|p| p.starts_with("fuzz_targets/"))
             .collect();
-        assert_eq!(paths.len(), 6, "{paths:?}");
+        assert_eq!(paths.len(), 7, "{paths:?}");
         let alloc = [
             "#[global_allocator]",
             "static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);",
