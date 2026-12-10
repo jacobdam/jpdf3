@@ -657,7 +657,7 @@ a counting wrapper:
   `version_4_crypt_filters`: item 3's table.
 - `r234_table` (`src/tests/r234_table.rs`): item 7's revision 2 to 4 engine table,
   `crates/jpdf-crypt/tests/engines/r234.tsv`, written by `python3 -I
-  crates/jpdf-crypt/probe/r234.py probe <empty scratch dir>` (8,829 rows, about 8 minutes; it
+  crates/jpdf-crypt/probe/r234.py probe <empty scratch dir>` (8,829 rows, about 3 minutes; it
   needs qpdf, mutool and `openssl`; the script is an independent implementation of Algorithms
   1, 2 and 5 on hashlib, its own RC4 and `openssl enc`, written from ISO 32000-2, not from
   jpdf): `table_has_the_scripts_rows` and `rows_read_as_the_engines_agree` (231 rows both
