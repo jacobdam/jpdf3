@@ -558,6 +558,21 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
         String::from_utf8_lossy(&o.stderr),
         "jpdf-cli: flag \"--bad\\xFF=…\" is not valid UTF-8\n"
     );
+    // A `"` right before the `=` keeps its escape: only the closing quote of the name's `{:?}`
+    // is dropped, so trimming every trailing `"` would leave a stray `\` (S4.2 of PR #737, #738).
+    let quoted = format!("--bad\"={marker}");
+    let o = cli(&["info", pdf.to_str().unwrap(), &quoted])?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert_eq!(err, "jpdf-cli: info: unknown flag \"--bad\\\"=…\"\n");
+    let o = cli(&[&quoted, "info", pdf.to_str().unwrap()])?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert!(
+        err.starts_with("jpdf-cli: unknown command \"--bad\\\"=…\"; usage: "),
+        "{err}"
+    );
+    assert!(!err.contains(marker), "{err}");
     let mut bad = b"--password=".to_vec();
     bad.extend_from_slice(marker.as_bytes());
     bad.push(0xff);
@@ -569,6 +584,34 @@ fn a_flag_value_after_equals_is_never_shown() -> io::Result<()> {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(code(&o), Some(2), "{err}");
     assert_eq!(err, "jpdf-cli: flag \"--password=…\" is not valid UTF-8\n");
+    std::fs::remove_file(&pdf)?;
+    Ok(())
+}
+
+/// R4.1 of PR #737 (#738): on Windows a flag name holding an unpaired surrogate keeps its `{:?}`
+/// escape (`\u{d800}`), not a lossy U+FFFD, and the value after `=` is still never shown. No CI
+/// runner is Windows, so it never runs there: #738 checked it builds by hand with
+/// `cargo check --tests --target x86_64-pc-windows-gnu`.
+#[cfg(windows)]
+#[test]
+fn a_windows_flag_name_keeps_its_surrogate_escape() -> io::Result<()> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let pdf = temp_file(&minimal_pdf(1))?;
+    let mut wide: Vec<u16> = "--bad".encode_utf16().collect();
+    wide.push(0xD800);
+    wide.extend("=hunter2=marker".encode_utf16());
+    let o = jpdf_cli()
+        .arg("info")
+        .arg(&pdf)
+        .arg(OsString::from_wide(&wide))
+        .output()?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(2), "{err}");
+    assert_eq!(
+        err,
+        "jpdf-cli: flag \"--bad\\u{d800}=…\" is not valid UTF-8\n"
+    );
     std::fs::remove_file(&pdf)?;
     Ok(())
 }

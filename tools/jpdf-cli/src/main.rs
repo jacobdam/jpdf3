@@ -220,16 +220,11 @@ impl fmt::Display for OneLine<'_> {
 
 /// How a flag argument is named in a message: up to its first `=`, so a `--name=value` form
 /// never shows the value, which may be a password (P12). Only the name is formatted (the value
-/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8).
+/// is not copied), the way `{:?}` shows it (`\xFF` for a byte that is not UTF-8 on Unix, `\u{d800}`
+/// for an unpaired surrogate on Windows).
 fn flag_shown(arg: &OsStr) -> String {
-    let bytes = arg.as_encoded_bytes();
-    match bytes
-        .iter()
-        .position(|&b| b == b'=')
-        .and_then(|i| bytes.get(..i))
-    {
-        Some(name) => {
-            let mut shown = debug_bytes(name);
+    match name_before_equals(arg) {
+        Some(mut shown) => {
             shown.pop(); // the closing quote
             shown.push_str("=…\"");
             shown
@@ -238,17 +233,32 @@ fn flag_shown(arg: &OsStr) -> String {
     }
 }
 
-/// `{:?}` of a byte prefix of an argument.
+/// `{:?}` of the part of an argument before its first `=`, or `None` without one.
 #[cfg(unix)]
-fn debug_bytes(bytes: &[u8]) -> String {
+fn name_before_equals(arg: &OsStr) -> Option<String> {
     use std::os::unix::ffi::OsStrExt;
-    format!("{:?}", OsStr::from_bytes(bytes))
+    let bytes = arg.as_bytes();
+    let name = bytes.get(..bytes.iter().position(|&b| b == b'=')?)?;
+    Some(format!("{:?}", OsStr::from_bytes(name)))
 }
 
-/// `{:?}` of a byte prefix of an argument (bad bytes replaced where `OsStr` can't be rebuilt).
-#[cfg(not(unix))]
-fn debug_bytes(bytes: &[u8]) -> String {
-    format!("{:?}", String::from_utf8_lossy(bytes))
+/// `{:?}` of the part of an argument before its first `=`, or `None` without one: the UTF-16
+/// units before it, rebuilt as an `OsString`, so an unpaired surrogate keeps its escape.
+#[cfg(windows)]
+fn name_before_equals(arg: &OsStr) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = arg.encode_wide().collect();
+    let name = wide.get(..wide.iter().position(|&u| u == u16::from(b'='))?)?;
+    Some(format!("{:?}", OsString::from_wide(name)))
+}
+
+/// `{:?}` of the part of an argument before its first `=`, or `None` without one (elsewhere an
+/// `OsStr` can't be rebuilt from a prefix, so a sequence that is not UTF-8 shows as U+FFFD).
+#[cfg(not(any(unix, windows)))]
+fn name_before_equals(arg: &OsStr) -> Option<String> {
+    let bytes = arg.as_encoded_bytes();
+    let name = bytes.get(..bytes.iter().position(|&b| b == b'=')?)?;
+    Some(format!("{:?}", String::from_utf8_lossy(name)))
 }
 
 fn run(args: &[OsString]) -> Result<(), Failure> {
