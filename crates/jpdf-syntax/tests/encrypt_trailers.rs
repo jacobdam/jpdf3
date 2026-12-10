@@ -19,10 +19,11 @@
 //!   below read each duplicate shape so (`last_entry`);
 //! - every row is pinned (S5.3 of PR #870), so a reader that swaps two rows' answers fails:
 //!   the newest `/Root` `2 0 R` (one reference, which the engines can't open: `x x x` or, with
-//!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`) gets the answer of the same row
-//!   with `1 0 R`; any other newest `/Root` that is not a reference (absent, null, another type,
-//!   or a last entry that is not a reference) gets "opened" exactly when no trailer has an
-//!   `/Encrypt` value, since without a `/Root` reference a null decides nothing (the reader
+//!   `/Encrypt 9 0 R` as the last `/Encrypt` there, `e e e`), `99 0 R` (a missing object) or
+//!   `1 1 R` (a generation object 1 doesn't have; #871) gets the answer of the same row with
+//!   `1 0 R`; any other newest `/Root` that is not a reference (absent, null, another type, a
+//!   last entry that is not a reference, or `0 0 R`, which names no object and which pdfinfo
+//!   reads as no `/Root`, #871) gets "opened" exactly when no trailer has an `/Encrypt` value, since without a `/Root` reference a null decides nothing (the reader
 //!   then keeps no `/Root`: since ADR 0039 point 3 an older trailer's is not read, so the open
 //!   refuses such a file later, in jpdf-cos, with `trailer /Root is not a reference`);
 //! - the set of combinations and the counts of files opened are pinned, as a second check;
@@ -146,7 +147,8 @@ fn refused_before_encryption_is_read(old: &str, new: &str) -> bool {
 /// The shape names of the script's `SHAPES` and `ROOTS`, in its order.
 const SHAPES: &str = "absent null ref missing-ref bool int real string name array dict null-null \
                       ref-null null-ref";
-const ROOTS: &str = "ref absent null string ref-null null-ref ref2 dict bool int real name array";
+const ROOTS: &str =
+    "ref absent null string ref-null null-ref ref2 dict bool int real name array zero missing gen";
 
 /// The update trailer's `/Root` of each shape name, as in the script's `ROOTS`.
 fn root(name: &str) -> Option<&'static str> {
@@ -164,6 +166,9 @@ fn root(name: &str) -> Option<&'static str> {
         "real" => "/Root 1.5",
         "name" => "/Root /Catalog",
         "array" => "/Root [1 0 R]",
+        "zero" => "/Root 0 0 R",
+        "missing" => "/Root 99 0 R",
+        "gen" => "/Root 1 1 R",
         _ => return None,
     })
 }
@@ -401,14 +406,16 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
             opened_without_root += 1;
         }
     }
-    // Every row whose newest /Root is not a reference to the catalog (S5.3): `2 0 R` answers
-    // as the same row with `1 0 R`, which the checks above pin to the engines; any other /Root
-    // opens exactly when no trailer has an /Encrypt value (no key, or a null last entry).
+    // Every row whose newest /Root is not a reference to the catalog (S5.3): `2 0 R`, `99 0 R`
+    // (a missing object) and `1 1 R` (a generation object 1 doesn't have) answer as the same
+    // row with `1 0 R`, which the checks above pin to the engines; any other /Root, `0 0 R`
+    // included (object 0 is no object, #871), opens exactly when no trailer has an /Encrypt
+    // value (no key, or a null last entry).
     for (&(old, mid, new, root_name), &opened_row) in &answers {
         let at = format!("{old} | {mid} | {new} | /Root {root_name}");
         let want = match last_entry(root_name) {
             "ref" => continue,
-            "ref2" => answers.get(&(old, mid, new, "ref")).copied(),
+            "ref2" | "missing" | "gen" => answers.get(&(old, mid, new, "ref")).copied(),
             _ => Some(
                 [old, mid, new]
                     .iter()
@@ -418,8 +425,8 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
         assert_eq!(Some(opened_row), want, "{at}");
     }
     duplicates_read_as_their_last_entry(&engines_of, &wholes);
-    // Every combination, once: 14 x 14 shapes x 13 /Root shapes in two revisions, and
-    // 3 x 3 x 3 x 13 in three.
+    // Every combination, once: 14 x 14 shapes x 16 /Root shapes in two revisions, and
+    // 3 x 3 x 3 x 16 in three.
     let mut expected = BTreeSet::new();
     let shapes: Vec<&str> = SHAPES.split_whitespace().collect();
     for root in ROOTS.split_whitespace() {
@@ -445,26 +452,27 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
     assert_eq!(
         kinds,
         [
-            ("direct", 182),
-            ("not a dictionary", 1274),
-            ("object 9", 481),
-            ("older", 500),
-            ("plain", 462)
+            ("direct", 224),
+            ("not a dictionary", 1568),
+            ("object 9", 592),
+            ("older", 550),
+            ("plain", 634)
         ]
     );
-    assert_eq!(keys.len(), 14 * 14 * 13 + 3 * 3 * 3 * 13);
+    assert_eq!(keys.len(), 14 * 14 * 16 + 3 * 3 * 3 * 16);
     // Opened (#976: a duplicate reads as its last entry, `last_entry`), with "no value" an
     // /Encrypt shape that is absent or whose last entry is null (4 shapes: `absent`, `null`,
     // `null-null`, `ref-null`). Two revisions, the update's /Root `1 0 R` or `null 1 0 R`
     // (2 shapes): an update with no value over each older shape (4 x 14 per /Root shape). With
-    // `2 0 R`, the same 56. With each of the 10 other /Root shapes, an update with no value over
-    // an older trailer with no value (4 x 4). Three revisions, the newest /Root one of the 2
-    // shapes: a newest `absent` or `null` over any 9 older pairs (18 per /Root shape); with
-    // `2 0 R`, the same 18; with the 10 others, a newest `absent` or `null` over older and
-    // middle ones `absent` or `null` (2 newest shapes times 4 pairs).
+    // each of `2 0 R`, `99 0 R` and `1 1 R`, the same 56. With each of the 11 other /Root shapes
+    // (`0 0 R` among them), an update with no value over an older trailer with no value (4 x 4).
+    // Three revisions, the newest /Root one of the 2 shapes: a newest `absent` or `null` over any
+    // 9 older pairs (18 per /Root shape); with each of the 3 unresolved references, the same 18;
+    // with the 11 others, a newest `absent` or `null` over older and middle ones `absent` or
+    // `null` (2 newest shapes times 4 pairs).
     assert_eq!(
         (opened, opened_without_root, opened_three),
-        (2 * 56, 56 + 10 * 16, 2 * 18 + 18 + 10 * 2 * 4)
+        (2 * 56, 3 * 56 + 11 * 16, 2 * 18 + 3 * 18 + 11 * 2 * 4)
     );
     // Each listed refusal is a file the engines open: a listed row that isn't would be a
     // refusal the list hides nothing for.
@@ -482,7 +490,7 @@ fn trailer_encrypt_reading_matches_the_engine_table() {
 /// last entry alone (`one_entry`), in each engine and in jpdf (`parse`'s answer and kinds, and
 /// `open`'s answer): in two revisions, every row with one of the 3 duplicate `/Encrypt` shapes
 /// in either trailer or one of the 2 duplicate `/Root` shapes in the newest (all but the
-/// 11 x 11 x 11 rows without); in three, the rows with a duplicate `/Root` (3 x 3 x 3 x 2).
+/// 11 x 11 x 14 rows without); in three, the rows with a duplicate `/Root` (3 x 3 x 3 x 2).
 fn duplicates_read_as_their_last_entry(
     engines_of: &BTreeMap<Row<'_>, [&str; 3]>,
     wholes: &BTreeMap<Row<'_>, String>,
@@ -497,5 +505,5 @@ fn duplicates_read_as_their_last_entry(
         assert_eq!(wholes.get(&single), wholes.get(&row), "jpdf: {row:?}");
         rows = rows.saturating_add(1);
     }
-    assert_eq!(rows, 14 * 14 * 13 - 11 * 11 * 11 + 3 * 3 * 3 * 2);
+    assert_eq!(rows, 14 * 14 * 16 - 11 * 11 * 14 + 3 * 3 * 3 * 2);
 }

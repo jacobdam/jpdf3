@@ -53,7 +53,10 @@ After validation every command except `info` exits **3** (not implemented) witho
   `Dict::get` reads it (below: a repeated key's last entry, none when that is null; P22,
   #976). A non-null `/Encrypt` value there is `not implemented: encrypted documents`
   (exit 3). No `/Encrypt` value there (no key, or a null, alone or as the last entry), when
-  that trailer's `/Root` is a reference, makes the document unencrypted:
+  that trailer's `/Root` is a reference, makes the document unencrypted (`/Root 0 0 R` is no
+  reference here: an object number is positive, §7.3.10, and pdfinfo reads it as no `/Root`,
+  #871; a reference to a missing object, or with a generation its object doesn't have, is
+  one, not resolved here):
   older trailers' `/Encrypt` are not read, and the older revisions' objects are read as they
   are written, undecrypted. These are lenient reads that follow qpdf, mutool and pdfinfo
   (CONSTITUTION 17): by §7.5.6 an update trailer repeats the previous trailer's entries, and
@@ -482,7 +485,10 @@ Self-check (#77):
   its `/EncryptX` rows); deciding without the `/Root` check and deciding on the first `/Root`
   entry of a duplicate key (`newest_trailer_with_encrypt_decides`,
   `encrypt_comes_from_the_newest_trailer` and `trailer_encrypt_reading_matches_the_engine_table`;
-  the first also `null_values_in_update_trailers`). Since #869 the decision has no key gate and
+  the first also `null_values_in_update_trailers`); taking `/Root 0 0 R` as a reference (the
+  code before #871) fails `newest_trailer_with_encrypt_decides`,
+  `a_root_to_object_zero_decides_nothing` (the rebuild scan's) and the engine table, and no
+  other test in the workspace. Since #869 the decision has no key gate and
   no older trailer can decide (above), so the #861 mutants "treating any trailer as having the
   key" and "deciding in an older trailer" no longer exist as distinct code. The check adds no
   allocation and at most three linear scans over a trailer's entries (the key count, its value,
@@ -491,7 +497,8 @@ Self-check (#77):
   limits at 2 and 1, and an overlapping older section, in `newest_trailer_with_encrypt_decides`).
   The engine table: crates/jpdf-syntax/tests/engines/encrypt_trailers.py writes
   `encrypt_trailers.tsv` beside it (qpdf 12.4.2, mutool 1.28.6, pdfinfo 26.11.0, run on
-  2026-12-05). Its classifiers match each engine's own lines, an authentication error or a
+  2026-12-05, and again on 2026-12-10 for #871's three `/Root` shapes, with every earlier row
+  unchanged). Its classifiers match each engine's own lines, an authentication error or a
   document opened encrypted with the empty password, and the script stops unless they read
   three control files right (a plain file, one no password opens, one encrypted with the
   empty user password), both in a directory named after the diagnostic lines and in one whose
@@ -500,12 +507,13 @@ Self-check (#77):
   two-revision files for each pair of 14 `/Encrypt` shapes (absent, a lone null, a reference
   to a `/Standard` dictionary no password opens, a reference to a missing object, a boolean,
   an integer, a real, a string, a name, an array, a dictionary, and three duplicate-key
-  forms) in the older trailer and the update, times 13 shapes of the update's `/Root` (the
+  forms) in the older trailer and the update, times 16 shapes of the update's `/Root` (the
   catalog reference `1 0 R`, absent, null, the key twice in each order, a second reference
-  `2 0 R`, the catalog as a direct dictionary, and a boolean, an integer, a real, a string, a
-  name and an array), 2548 files; and three-revision files with a middle update (its own
-  `/Root` reference) for the first three shapes in each trailer, times the 13 `/Root`
-  shapes, 351 files.
+  `2 0 R`, the catalog as a direct dictionary, a boolean, an integer, a real, a string, a
+  name and an array, and since #871 three references no engine resolves to the catalog:
+  `0 0 R`, `99 0 R` to a missing object and `1 1 R` with a generation object 1 doesn't have),
+  3136 files; and three-revision files with a middle update (its own `/Root` reference) for
+  the first three shapes in each trailer, times the 16 `/Root` shapes, 432 files.
   `trailer_encrypt_reading_matches_the_engine_table` (crates/jpdf-syntax/tests/encrypt_trailers.rs)
   builds the same files (the table's `fnv` column, FNV-1a of the file, ties them), checks
   that the table holds exactly the expected set of combinations, once each, and checks the reader against the table: no file it
@@ -524,12 +532,17 @@ Self-check (#77):
   files all three engines open unencrypted (four of them were refused before #869). Every other row
   is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
-  or after a null), the reader answers as for the same row with `/Root 1 0 R`; with any other
-  newest `/Root`, it opens a file exactly when no trailer has an `/Encrypt` value (no key, or a
-  null last entry); when that newest trailer has no `/Root` reference, it keeps no `/Root`
-  then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it. The counts
-  are pinned as a second check (112 and 216 in two revisions, 134 in three; 28, 72 and 124
-  before #976). Here "opens" is the cross-reference
+  or after a null), `/Root 99 0 R` or `/Root 1 1 R` (#871: no engine reads these as encrypted
+  either, but for that same `e e e`), the reader
+  answers as for the same row with `/Root 1 0 R`; with any other newest `/Root`, `0 0 R`
+  included (pdfinfo reads an older `/Encrypt 9 0 R` there, `x x e`, so a reader that took it
+  as a reference fails the first check), it opens a file exactly when no trailer has an
+  `/Encrypt` value (no key, or a null last entry); when that newest trailer has no `/Root` reference, it keeps no `/Root`
+  then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it. It keeps
+  `/Root 0 0 R`, `99 0 R` and `1 1 R` as they are, and `info` exits 2 on each of their opened
+  files (the catalog is not a dictionary). The counts
+  are pinned as a second check (112 and 344 in two revisions, 178 in three; 112, 216 and 134
+  before #871's rows; 28, 72 and 124 before #976). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no
   catalog `/Pages`).
   The xref-stream check parses one object at the section offset through the normal `Parser`, so

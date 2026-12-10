@@ -110,6 +110,27 @@ fn a_lone_null_at_the_resume_point_decides() {
     }
 }
 
+/// #871: a newest trailer whose `/Root` references object 0, which names no object (ISO 32000-2
+/// §7.3.10), is a trailer without a `/Root` reference (`xref::root_is_ref`), so its lone null
+/// decides nothing and the older value refuses the file. The near miss, object 1, the lowest
+/// object number, decides.
+#[test]
+fn a_root_to_object_zero_decides_nothing() {
+    let failed: &[u8] = b"9 0 obj [\n";
+    let tolerances = |data: &[u8]| outcome(data).map(|o| o.map(|(_, _, t)| t));
+    let zero: &[u8] = b"trailer << /Root 0 0 R /Encrypt null >>\n";
+    let one: &[u8] = b"trailer << /Root 1 0 R /Encrypt null >>\n";
+    let over = Tolerances::of(&[Tolerance::EncryptNullOverOlder]);
+    assert_eq!(
+        tolerances(&cat(&[TWO, ENCRYPTED, failed, zero])),
+        Err(ENCRYPTED_ERR)
+    );
+    assert_eq!(
+        tolerances(&cat(&[TWO, ENCRYPTED, failed, one])),
+        Ok(Some(over))
+    );
+}
+
 /// Rule 6, the refusal after an earlier stream with no `endstream` (specs/core/rebuild.md item
 /// 4): the later stream is refused at the byte after its `stream`, the end-of-line marker
 /// before the trailer; a scan that jumped past the rest of the file after the refusal would open

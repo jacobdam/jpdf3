@@ -108,9 +108,14 @@ impl Entry {
 /// The trailer `d`'s `/Root`, as `Dict::get` reads it (P22: a repeated key's last entry), is a
 /// reference: ADR 0022 point 5's condition for the newest trailer to decide when it has no
 /// `/Encrypt` value, read the same way by the chain read and the rebuild scan
-/// (specs/core/rebuild.md item 5).
+/// (specs/core/rebuild.md item 5). A reference to object 0 is none: an object number is a
+/// positive integer (ISO 32000-2 §7.3.10), and pdfinfo reads `/Root 0 0 R` as no `/Root`,
+/// reading an older trailer's `/Encrypt` (#871). A reference to a missing object or with a
+/// generation its object doesn't have is one: the chain read decides before its table is
+/// complete, and no engine reads such a file as encrypted unless the newest trailer has its own
+/// `/Encrypt` value (tests/engines/encrypt_trailers.tsv, the `zero`, `missing` and `gen` rows).
 pub(crate) fn root_is_ref(d: &Dict) -> bool {
-    matches!(d.get(b"Root"), Some(Object::Ref(_)))
+    matches!(d.get(b"Root"), Some(Object::Ref(r)) if r.num > 0)
 }
 
 /// Sorts `entries` by number and keeps the first of each number: the stable sort keeps their
@@ -3209,12 +3214,18 @@ mod tests {
             "/Size 2 /Root 1 0 R /Encrypt null",
         );
         assert!(XrefDocument::parse(&data, &Limits::default()).is_ok());
-        // A null or no key in a trailer whose own /Root is absent, null, not a reference, or a
-        // duplicate key whose last entry is null decides nothing, so the older /Encrypt is
-        // refused. A duplicate /Root whose last entry is a reference decides, as one reference
-        // does (P22, #976; before it, any duplicate /Root key decided nothing, R2.1 of PR #870).
+        // A null or no key in a trailer whose own /Root is absent, null, not a reference, a
+        // reference to object 0 (#871), or a duplicate key whose last entry is null decides
+        // nothing, so the older /Encrypt is refused. A duplicate /Root whose last entry is a
+        // reference decides, as one reference does (P22, #976; before it, any duplicate /Root key
+        // decided nothing, R2.1 of PR #870), and so does a reference the table can't resolve.
         let roots = [
             ("", false),
+            ("/Root 0 0 R", false),
+            ("/Root 1 0 R /Root 0 0 R", false),
+            ("/Root 0 0 R /Root 1 0 R", true),
+            ("/Root 99 0 R", true),
+            ("/Root 1 1 R", true),
             ("/Root null", false),
             ("/Root (x)", false),
             ("/Root 1", false),
