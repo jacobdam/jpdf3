@@ -61,7 +61,8 @@ the first committed shard are planned (ADR 0023, issues #941 and #1182; see Plan
    reader takes exactly three columns; each git row's URL names its source repository and
    commit (an archive row's names its archive, item 2's archive rows).
 3. **Sources** (`tools/corpus/src/sources.rs`). Each source pins a repository URL, an exact
-   commit, a raw-file URL prefix and a license note. The regress tier (part 1) takes every
+   commit, a raw-file URL prefix, a license note and its extras (below, none for most). The
+   regress tier (part 1) takes every
    `*.pdf` (case-insensitive) regular-file blob of 1 byte to 16 MiB from, in this order:
    mozilla/pdf.js, veraPDF/veraPDF-corpus (includes the Isartor suite),
    qpdf/qpdf, apache/pdfbox, poppler/test (freedesktop GitLab), apache/tika,
@@ -74,16 +75,17 @@ the first committed shard are planned (ADR 0023, issues #941 and #1182; see Plan
      another extension it takes, under the same mode and size rules: a file directly in the
      directory (not in a subdirectory), named a non-empty stem and the extension (ASCII
      case-insensitive; the directory is matched exactly). The one extra is qpdf's
-     `fuzz/qpdf_extra/*.fuzz`: the inputs qpdf adds to its `qpdf_fuzzer` seed corpus for
-     OSS-Fuzz (its `fuzz/CMakeLists.txt`, `CORPUS_OTHER`, zipped into the seed corpus by
-     `seed_corpus_zips`), most named by the OSS-Fuzz issue they reproduce; 78 files at the
-     pinned commit, up to 1 MiB (one is empty, which the size rule skips), many not starting
-     with `%PDF`. The source's header
-     line names each extra as ` also=<dir>*<ext>` before ` license:`. A non-UTF-8 listing entry
-     ending in `.pdf` or an extra's extension is an error, as for a `*.pdf`.
+     `fuzz/qpdf_extra/*.fuzz`: the inputs qpdf adds to the seed corpus of its six `qpdf_*`
+     whole-document fuzzers for OSS-Fuzz (its `fuzz/CMakeLists.txt`, `CORPUS_OTHER`, zipped
+     into each one's seed corpus by `seed_corpus_zips`), most named by the OSS-Fuzz issue they
+     reproduce; 78 files at the pinned commit, up to 1 MiB (one is empty, which the size rule
+     skips), many not starting with `%PDF`. The source's header line names each extra as
+     `also=<dir>*<ext>`, before `license:`. A non-UTF-8 listing entry ending in `.pdf` or an
+     extra's extension is an error, as for a `*.pdf`.
    - **OSS-Fuzz seed corpora and CVE samples** (PLAN §6.1, #654), what the sources hold and
      what was left out, checked on 2026-12-09: the OSS-Fuzz seed inputs come from qpdf's extra
-     above, plus files already taken as `*.pdf`: pdfplumber's `tests/pdfs/from-oss-fuzz/`
+     above, plus files already taken as `*.pdf`: the rest of that seed corpus, qpdf's
+     `CORPUS_FROM_TEST` files from `qpdf/qtest/qpdf/`, pdfplumber's `tests/pdfs/from-oss-fuzz/`
      (19 files) and pdf.js's `*-fuzzed.pdf` files. Known exploit samples come from
      luigigubello/PayloadsAllThePDFs (Apache-2.0, pinned at its commit of 2024-10-04): 11
      crafted PDFs that try to run JavaScript or reach a URL in a reader, among them the
@@ -92,8 +94,9 @@ the first committed shard are planned (ADR 0023, issues #941 and #1182; see Plan
      those paths stay inert. Left out: OSS-Fuzz's own corpus backups (Google Cloud Storage
      objects rewritten as fuzzing runs, so nothing to pin, on a host not in item 4), PDFium's
      `testing/resources` (on `pdfium.googlesource.com`, not in item 4; adding it needs an ADR),
-     and qpdf's filter fuzzers' seeds (`fuzz/*_fuzzer_seed_corpus/`: stream bodies for one
-     filter, not documents). No other repository found collects CVE sample PDFs under a stated
+     and the seeds of qpdf's other fuzzers (`fuzz/*_fuzzer_seed_corpus/`: stream bodies for one
+     filter, and qpdf JSON for `json_fuzzer`; none is a PDF document). A web search on
+     2026-12-09 found no other repository that collects CVE sample PDFs under a stated
      license.
 4. **Allowed hosts:** the git hosts `raw.githubusercontent.com` and `gitlab.freedesktop.org`,
    and the archive host `digitalcorpora.s3.amazonaws.com` (ADR 0023 item 4;
@@ -484,6 +487,9 @@ shard (item 11): about 62 000 rows (under the 200 000-row cap) and about 14 MB o
   its twin. Accepted in ADR 0023 (Alternatives, "A SHA-256 column"): the archives are static,
   and a swap could show as one file's result changing in the nightly (it shows nothing when both
   twins give the same results, since the nightly keys results by blob id).
+- **Exploit samples:** regress holds files made to attack readers (item 3: JavaScript and
+  `/URI` payloads and reader proofs of concept), fetched into the cache as
+  `<blob>.pdf`. Open cache files only with the engines under test, never in a desktop reader.
 - **Transport:** HTTPS only; no redirects, so every host contacted is an allowed host; no
   user `.curlrc`; the URL is passed with `--url` after encoding, so it can't be read as a
   curl option. git: HTTPS only (`protocol.allow=never`), no hooks, an allow-listed cache
@@ -616,7 +622,8 @@ Unit tests (`cargo nextest run -p jpdf-corpus`):
   directory ending in `/` and an extension other than `.pdf`
   (`sources_are_pinned_https_on_allowed_hosts`);
 - the committed `regress.tsv` parses, every row's URL belongs to exactly one pinned git source
-  or sampled archive (an archive row is a `#zip=` row of a sampled archive, its member in its
+  or sampled archive (a git row's path is a `*.pdf` or a file its source's extra takes; an
+  archive row is a `#zip=` row of a sampled archive, its member in its
   set's sample, and ends inside the archive's pinned length), more than 5 000 git rows and
   15 000 archive rows, and the header names every source;
 - the committed `regress.tsv`: header source lines in `REGRESS` then `REGRESS_ARCHIVES` order,

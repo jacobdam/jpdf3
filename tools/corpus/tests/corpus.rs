@@ -403,6 +403,18 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
             e.url
         );
         assert!(e.size <= sources::MAX_BUILD_FILE, "{}", e.url);
+        // A git row is a `*.pdf` or a file its own source's extra takes (item 3).
+        if let Some(s) = src {
+            let prefix = format!("{}{}/", s.raw_prefix, s.commit);
+            let path = e.url.strip_prefix(&prefix).unwrap();
+            assert!(
+                path.to_ascii_lowercase().ends_with(".pdf")
+                    || s.extra.iter().any(|x| x.takes(path)),
+                "{} is neither a .pdf nor an extra of {}",
+                e.url,
+                s.name
+            );
+        }
     }
     // Header source lines follow REGRESS order and their counts add up to the rows.
     let counts: Vec<(String, usize)> = m

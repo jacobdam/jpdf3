@@ -2,7 +2,7 @@
 //!
 //! Bumping a pin: change `commit`, run `jpdf-corpus build regress`, review the manifest diff.
 
-/// One pinned git repository whose `*.pdf` blobs feed a tier.
+/// One pinned git repository whose `*.pdf` blobs and [`Source::extra`] files feed a tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Source {
     /// Short name: the cache directory and the manifest header use it.
