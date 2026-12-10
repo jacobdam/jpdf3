@@ -3,14 +3,15 @@
 
 usage: reference.py MANIFEST CORPUS_DIR OUT_DIR [--probes PROBE_DIR] [--limit N]
 
-OUT_DIR/reference.json, OUT_DIR/png/*, OUT_DIR/txt/*        (stay in the judge job)
+OUT_DIR/reference.json, OUT_DIR/png/*, OUT_DIR/txt/*        (for the verdict job; ci.yml uploads
+                                                              them before the untrusted job runs,
+                                                              so they hold nothing a run draws)
 PROBE_DIR/probe-plan.json + PROBE_DIR/inputs/*                (handed to the untrusted job;
                                                               contains no reference renders)
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import random
@@ -199,14 +200,15 @@ def build_unlock(refout: Path, inputs: Path) -> list[dict]:
     """The "unlock" probes: decryption scored through `info --password`, without a renderer.
 
     Each input is a fixture made here with a page count drawn on this run, encrypted by qpdf
-    with --object-streams=generate, so the page tree sits in an encrypted object stream; the
-    counts go to OUT_DIR/unlock.json with each input's sha256 (verdict.py stops on a mismatch:
-    inputs and counts from two draws), and it stays in the judge job. Every revision R2 to R6
-    gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf; one
-    that fails stops the reference job as an infra failure, so no revision goes unscored.
+    with --object-streams=generate, so the page tree sits in an encrypted object stream. The
+    count is written nowhere (#1133): this job's OUT_DIR is uploaded before the untrusted job
+    runs, so verdict.py reads it back from the input itself with qpdf and the plan's password,
+    and unlock_problem below checks here that qpdf reads exactly the drawn count. Every revision
+    R2 to R6 gets an equal share of PROBE_COUNTS["unlock"], and every input is checked with qpdf;
+    one that fails stops the reference job as an infra failure, so no revision goes unscored.
     """
     rng = random.SystemRandom()
-    plan, want = [], {}
+    plan = []
     refout.mkdir(parents=True, exist_ok=True)
     for i in range(PROBE_COUNTS["unlock"]):
         name, args = UNLOCK_REVS[i % len(UNLOCK_REVS)]
@@ -221,11 +223,9 @@ def build_unlock(refout: Path, inputs: Path) -> list[dict]:
         why = unlock_problem(dst, name, n) if r.returncode in (0, 3) else f"qpdf exit {r.returncode}"
         if why:
             C.infra_fail(f"unlock input {dst.name}: {why}")
-        want[dst.name] = {"pages": n, "sha256": hashlib.sha256(dst.read_bytes()).hexdigest()}
         for who, pw, expect in (("user", USER_PW, "open"), ("owner", OWNER_PW, "open"), ("wrong", WRONG_PW, "refuse")):
             plan.append({"id": f"unlock-{name}-{who}-{i}", "kind": "unlock", "input": f"probe:{dst.name}",
                          "password": pw, "expect": expect})
-    C.dump(refout / "unlock.json", want)
     return plan
 
 
