@@ -95,9 +95,9 @@ the first committed shard are planned (ADR 0023, issues #941 and #1182; see Plan
      objects rewritten as fuzzing runs, so nothing to pin, on a host not in item 4), PDFium's
      `testing/resources` (on `pdfium.googlesource.com`, not in item 4; adding it needs an ADR),
      and the seeds of qpdf's other fuzzers (`fuzz/*_fuzzer_seed_corpus/`: stream bodies for one
-     filter, and qpdf JSON for `json_fuzzer`; none is a PDF document). A web search on
-     2026-12-09 found no other repository that collects CVE sample PDFs under a stated
-     license.
+     filter, and JSON (mostly qpdf JSON) for `json_fuzzer`; none is a PDF document). A web
+     search on 2026-12-09 found no other repository that collects CVE sample PDFs under a
+     stated license.
 4. **Allowed hosts:** the git hosts `raw.githubusercontent.com` and `gitlab.freedesktop.org`,
    and the archive host `digitalcorpora.s3.amazonaws.com` (ADR 0023 item 4;
    `downloads.digitalcorpora.org` only redirects there, so it is not listed). A manifest row
