@@ -1,0 +1,9 @@
+## 03:04 UTC #750 Test strength: nine near misses from PR #749 round 3
+- Session: worker ready #750
+- Picked: i because the capacity split chose the product queue (3 of the newest 12 work records Ops, against a share of 1 in 4), no exit-path issue was ready, and #750 was the lowest-numbered ready product issue. Its dependency #559 is closed and the tests it names are on main (`dict_get_returns_the_first_duplicate_key` renamed `..._last_...` by #976).
+- Did: removed the merged t/738-flag-name worktree (brief Notes). PR #1270, tests only: the empty key of `<< / 1 / 2 >>` answers `2` (the last entry since #976, not the issue's `1`); a repeated key is charged again at a string room of 3; the white-space run stop runs over all six Table 1 bytes; `(\9)`; `[/%c\n2]`; `1 -00 R`; an empty `0 0` subsection at the end of the newer section and the start of the older one; `/Prev false` in an older trailer at offset 9; `--color 1,2,3`. Seven hand mutants (tab and form-feed budget checks, `count == 0` reset, `\9` as octal, empty stored keys skipped, older `/Prev false` as no `/Prev`, `--color` edge-only) each fail their test. specs/cli/jpdf-cli.md's #559 inventory lists the cases and its stale duplicate-key line now matches the test (R1.1).
+- Result: round 1 approved with one minor (R1.1, spec inventory) and one nit (R1.2, a test comment), both fixed in 21bff59e; no round 2 (wording only). `ai-review` success posted on this commit, auto-merge on. Local: clippy workspace clean, workspace nextest 1584/1584 at 27cc9446, check-specs ok, `dpi_and_color_bounds_are_exact` at 21bff59e.
+- Cost: about 25% of context; review rounds 1/4; regraded 0, overturned 0; deferred: none.
+- Codex: unavailable: codex exit 1 (its usage limit, retry after 2026-12-11); B/M/m/n = 0/0/0/0; unique confirmed: none; Opus-only: R1.1, R1.2; disputed: 0
+- Lesson: none.
+- Ignored: none.

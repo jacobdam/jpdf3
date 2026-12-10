@@ -2942,6 +2942,35 @@ mod tests {
                 "{n} sections"
             );
         }
+        // An empty `0 0` subsection resets nothing (#750, S3.9 of PR #749): at the end of the
+        // newer section, after its 1 entry, or at the start of the older one, after the newer
+        // section's entry, 3 entries in all still exceed a limit of 2.
+        for (old_empty, new_empty) in [("0 0\n", ""), ("", "0 0\n")] {
+            let mut data = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+            let first = data.len();
+            data.extend(format!("xref\n{old_empty}0 2\n").as_bytes());
+            data.extend(b"0000000000 65535 f\r\n0000000009 00000 n\r\n");
+            data.extend(b"trailer\n<< /Size 2 /Root 1 0 R >>\n");
+            let second = data.len();
+            data.extend(format!("xref\n0 1\n0000000000 65535 f\r\n{new_empty}").as_bytes());
+            data.extend(
+                format!("trailer\n<< /Size 2 /Prev {first} >>\nstartxref\n{second}\n%%EOF\n")
+                    .as_bytes(),
+            );
+            let at = |max_xref_entries| {
+                let limits = Limits {
+                    max_xref_entries,
+                    ..Limits::default()
+                };
+                XrefDocument::parse(&data, &limits).map(|_| ())
+            };
+            assert_eq!(at(3), Ok(()), "{old_empty:?} {new_empty:?}");
+            assert_eq!(
+                at(2),
+                Err(SyntaxError::LimitExceeded("cross-reference entries")),
+                "{old_empty:?} {new_empty:?}"
+            );
+        }
     }
 
     /// #559 item 10: a `/Prev` that is not a non-negative integer is malformed at the section
@@ -2971,6 +3000,13 @@ mod tests {
         assert_eq!(
             XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
             Err(malformed("negative /Prev offset", at))
+        );
+        // In an older trailer too, at that older section's offset, 9, after the header (#750,
+        // S3.10 of PR #749).
+        let data = chain(&["/Size 1 /Prev false", "/Size 1"]);
+        assert_eq!(
+            XrefDocument::parse(&data, &Limits::default()).map(|_| ()),
+            Err(malformed("/Prev is not an integer", 9))
         );
     }
 

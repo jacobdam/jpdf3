@@ -849,6 +849,8 @@ fn dpi_and_color_bounds_are_exact() -> io::Result<()> {
     for (color, want) in [
         ("0,0,0", 3),
         ("255,255,255", 3),
+        // Three distinct, non-edge components (#750, S3.11 of PR #749).
+        ("1,2,3", 3),
         ("1,2", 2),
         ("1,2,3,4", 2),
         ("-1,0,0", 2),
