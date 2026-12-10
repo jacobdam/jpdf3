@@ -158,16 +158,17 @@ except for a file whose open the report's own resolves (the catalog's `/Type` an
   the rebuild (exit 0 when it repairs the file, as for the one-page files of
   `crates/jpdf-engine/tests/open.rs`; exit 3 when the scan finds an `/Encrypt` value it
   refuses; exit 2 with the chain read's error when it finds no root). An update's lone
-  `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's non-null `/Encrypt` is an
-  unencrypted document (#861; exit 3 before it), as the three engines open it; without that
-  `/Root`, it is still exit 3. Likewise, an update without `/Encrypt`, with its `/Root`
-  reference, over an older non-null `/Encrypt`, whatever trailers lie between, is an
-  unencrypted document (#869, the owner's ruling, option 1; exit 3 before it, unless a lone
-  null between decided); without that `/Root`, it is still exit 3. A newest
-  `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate `/Encrypt`
-  key whose last entry is a value in the trailer that decides. An indirect `/Encrypt` is not resolved: any
-  reference counts as present (exit 3), even one to a free object, which the three engines
-  open as unencrypted. Refusing is the safer answer until encryption is read (M1, PLAN §8).
+  `/Encrypt null` in the newest trailer, with its `/Root` reference, over an older trailer's
+  non-null `/Encrypt` is an unencrypted document (#861; exit 3 before it), as the three
+  engines open it; without that `/Root`, it is still exit 3. Likewise, an update without
+  `/Encrypt`, with its `/Root` reference, over an older non-null `/Encrypt`, whatever trailers
+  lie between, is an unencrypted document (#869, the owner's ruling, option 1; exit 3 before
+  it, unless a lone null between decided); without that `/Root`, it is still exit 3. A newest
+  `/Encrypt 9 0 R` over an older `/Encrypt null` is still exit 3, and so is a duplicate
+  `/Encrypt` key whose last entry is a value in the trailer that decides. An indirect
+  `/Encrypt` is not resolved: any reference counts as present (exit 3), even one to a free
+  object, which the three engines open as unencrypted. Refusing is the safer answer until
+  encryption is read (M1, PLAN §8).
 - **Hybrid files** (§7.5.8.4: a classic table whose trailer has `/XRefStm`). The stream's
   entries come after the table's and before `/Prev`'s, so a table entry wins (#575;
   specs/core/xref.md, Hybrid files). An `/XRefStm` that isn't a readable unfiltered stream is
@@ -436,23 +437,31 @@ Self-check (#77):
   and returning the first non-null value (round 1's rule, which accepted duplicates refused
   before, S3.1: the unit test, `null_first_duplicate_reads_as_before`,
   `null_values_in_update_trailers` and `only_an_xref_stream_object_at_prev_is_unsupported`);
-  returning `None` whenever the first entry is null, even with a duplicate after it (the
-  unit test, `null_trailer_values_are_no_entry`'s duplicate rows,
-  `null_values_in_update_trailers`). The change adds no arithmetic and no allocation: `get`
-  is one linear scan over the entries, as before. #976 replaced the first-entry rule these
-  mutants were judged against with the last entry (P22): its tests are
+  returning `None` whenever the first entry is null, even with a duplicate after it (the unit
+  test, `null_trailer_values_are_no_entry`'s duplicate rows,
+  `null_values_in_update_trailers`); `None` when every entry for the key is null (round 3's
+  rule, cc49b4b; the unit test and the two all-null rows of
+  `null_trailer_values_are_no_entry`, R5.2). The change adds no arithmetic and no allocation:
+  `get` is one linear scan over the entries, as before. #976 replaced the first-entry rule
+  these mutants were judged against with the last entry (P22): its tests are
   `get_reads_the_last_entry_and_a_null_as_no_entry` (which replaces
   `get_reads_a_null_value_as_no_entry`), `get_answers_the_last_entry_for_every_short_sequence`
   and `a_duplicate_key_reads_as_its_last_entry` (which replaces
   `null_first_duplicate_reads_as_before`), and the engine tables of
-  specs/core/repeated-keys.md. The `/Root` reads of the stored trailer
-  (crates/jpdf-cos/src/lib.rs, fuzz/fuzz_targets/syntax_resolve.rs) see no null, since
-  `fill_from` keeps none. Before #976, the other callers of `Dict::get` (the catalog's `/Pages`, a page
-  tree node's `/Kids` and `/Type`, the xref-stream check's `/Type`) answered as before #558,
-  for a lone null since none of them accepts a null, and for a null-first duplicate since the
-  first entry then won; `null_first_duplicate_reads_as_before` had one null-first row per
-  caller (now `a_duplicate_key_reads_as_its_last_entry`, with both orders), and the `/Prev`-offset classification had one in
-  `only_an_xref_stream_object_at_prev_is_unsupported`.
+  specs/core/repeated-keys.md. Under that rule round 3's answer holds again (a last null is no
+  entry), and its opposite, answering the null for an all-null duplicate as #558's merged code
+  did, fails `get_reads_the_last_entry_and_a_null_as_no_entry`,
+  `get_answers_the_last_entry_for_every_short_sequence`, the two all-null rows of
+  `null_trailer_values_are_no_entry`, `a_newer_null_encrypt_decides_in_the_scan`,
+  `newest_trailer_with_encrypt_decides` and `trailer_encrypt_reading_matches_the_engine_table`
+  (a hand mutant, #741). The `/Root` reads of the stored trailer (crates/jpdf-cos/src/lib.rs,
+  fuzz/fuzz_targets/syntax_resolve.rs) see no null, since `fill_from` keeps none. Before #976,
+  the other callers of `Dict::get` (the catalog's `/Pages`, a page tree node's `/Kids` and
+  `/Type`, the xref-stream check's `/Type`) answered as before #558, for a lone null since
+  none of them accepts a null, and for a null-first duplicate since the first entry then won;
+  `null_first_duplicate_reads_as_before` had one null-first row per caller (now
+  `a_duplicate_key_reads_as_its_last_entry`, with both orders), and the `/Prev`-offset
+  classification had one in `only_an_xref_stream_object_at_prev_is_unsupported`.
   #861: what an update's `/Encrypt null` lets through is what the three reference engines
   read too: the older revisions' objects as they are written, so an older revision that a
   producer did encrypt reads as ciphertext, never as decrypted text, and no password is asked.
