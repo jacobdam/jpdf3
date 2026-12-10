@@ -47,7 +47,8 @@ of an indirect object, so a stream object resolved to its dictionary and its dat
    and then the bytes `endstream`, whatever follows them (`endstreamendobj` is accepted; no
    byte after them is read for the data). The data is then exactly `start..start + n`, even
    when it holds the bytes `endstream`. A regular byte right after them (§7.2.3: the keyword
-   runs on) reports `Tolerance::EndstreamGlued` (#980); that one byte is looked at, not charged.
+   runs on) reports `Tolerance::EndstreamGlued` (#980); that one byte is looked at, not charged,
+   and the rebuild scan's check doesn't look at it (specs/core/rebuild.md item 4).
 6. **Indirect `/Length`** (§7.3.8.2). The referenced object's value is parsed (header checked,
    overlap checked) **without** looking for a stream body after it. So reading a length never
    reads another stream, and a length that names the stream itself, or names a stream whose own

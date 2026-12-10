@@ -58,7 +58,8 @@ pub(crate) fn length_of(
 /// `stream` ([`Tolerance::StreamDataStart`]), a regular byte right after the `endstream` of
 /// step 2 ([`Tolerance::EndstreamGlued`]), and step 3 itself
 /// ([`Tolerance::StreamLengthRecovered`]). They are noted only for a body read; a resolve that
-/// then fails takes them back with its other notes.
+/// then fails takes them back with its other notes. With a `gap` (the rebuild scan) the glued
+/// check is not made.
 pub(crate) fn read_body(
     lexer: &mut Lexer<'_, '_>,
     length: impl FnOnce() -> Result<Length, SyntaxError>,
@@ -113,8 +114,10 @@ pub(crate) fn read_body_within(
         }
         if lexer.eat_literal(ENDSTREAM)? {
             // §7.2.3: a token ends at white space or a delimiter; `endstreamendobj` is one
-            // token, which this step reads as `endstream` (ADR 0025 point 3's exception).
-            let glued = lexer.at_regular()?;
+            // token, which this step reads as `endstream` (ADR 0025 point 3's exception). The
+            // rebuild scan (`gap`) doesn't look: its check reads at most `gap` + 9 bytes, and
+            // its kinds are dropped with the chain's view (specs/core/rebuild.md item 6).
+            let glued = gap.is_none() && lexer.at_regular()?;
             note(lexer, glued.then_some(Tolerance::EndstreamGlued));
             return Ok(start..end);
         }

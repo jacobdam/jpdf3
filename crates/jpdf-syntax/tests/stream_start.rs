@@ -82,7 +82,9 @@ fn read(data: &[u8]) -> Result<(Option<usize>, bool), SyntaxError> {
 /// each of the 3 terminators, and the empty one before `a`: 1,201.
 const KEYWORD_ROWS: usize = 2_288 + 1_201;
 
-/// Agreed rows whose data starts right after CR LF or LF after `stream`, so that report no kind:
+/// Agreed rows whose data starts right after CR LF or LF after `stream`, so that report no
+/// `StreamDataStart` (some report `StreamLengthRecovered`: after LF CR the CR is data, and
+/// `/Length 23` ends before the data does):
 /// every row with no leading spaces that starts with LF or CR LF. In the sweep, the prefixes LF
 /// (256), LF and one more byte (7 × 256) and CR LF (256), and the values LF after the empty
 /// prefix and after CR (2): 2,306. In the sequences, the 400 that start with LF and the 57 that

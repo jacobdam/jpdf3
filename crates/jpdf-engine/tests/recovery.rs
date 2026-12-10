@@ -246,11 +246,6 @@ fn swap(data: Vec<u8>, from: &str, to: &str, nth: usize) -> Option<Vec<u8>> {
     )
 }
 
-/// The object stream's own `/Length` in [`stream_file`], as written there.
-fn objstm_length() -> String {
-    OBJSTM_LENGTH.clone()
-}
-
 /// A fixture: its name (as in specs/core/recovery.md), the file, the kinds it sets.
 type Case = (&'static str, Vec<u8>, Vec<Tolerance>);
 
@@ -806,8 +801,8 @@ fn cases() -> Option<Vec<Case>> {
             "stream-length-missing",
             swap(
                 stream_file("", "", None),
-                &objstm_length(),
-                &" ".repeat(objstm_length().len()),
+                &OBJSTM_LENGTH,
+                &" ".repeat(OBJSTM_LENGTH.len()),
                 0,
             )?,
             vec![StreamLengthRecovered],

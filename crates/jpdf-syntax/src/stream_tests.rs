@@ -745,9 +745,18 @@ fn each_stream_reading_notes_its_kind() {
             body(&format!("/Length {}", n + 5), "\n", ""),
             vec![Recovered],
         ),
+        (
+            "past the end",
+            body("/Length 100000", "\n", ""),
+            vec![Recovered],
+        ),
         ("negative", body("/Length -1", "\n", ""), vec![Recovered]),
         ("recovered glued", body("", "\n", "endobj"), vec![Recovered]),
-        ("all three", body("", " \n", "x"), vec![Start, Recovered]),
+        (
+            "start, search, glued",
+            body("", " \n", "x"),
+            vec![Start, Recovered],
+        ),
         ("start glued", body(&usable, "\r", "x"), vec![Start, Glued]),
     ];
     for (name, body, kinds) in cases {
@@ -770,10 +779,21 @@ fn each_stream_reading_notes_its_kind() {
 /// so does one that fails in the body (no `endstream` after a tolerated start).
 #[test]
 fn a_failed_stream_resolve_notes_no_stream_kind() {
-    use crate::Tolerances;
-    for (dict, eol, end) in [
-        ("<< /Length 25 >>", " \n", "\nendstreamx"),
-        ("<< >>", "\r", "\nendstream"),
+    use crate::{Recovery, Tolerance, Tolerances};
+    use Tolerance::{EndstreamGlued, StreamDataStart, StreamLengthRecovered};
+    for (dict, eol, end, kinds) in [
+        (
+            "<< /Length 25 >>",
+            " \n",
+            "\nendstreamx",
+            [StreamDataStart, EndstreamGlued],
+        ),
+        (
+            "<< >>",
+            "\r",
+            "\nendstream",
+            [StreamDataStart, StreamLengthRecovered],
+        ),
     ] {
         let mut f = b"%PDF-1.7\n".to_vec();
         let one = f.len();
@@ -792,19 +812,66 @@ fn a_failed_stream_resolve_notes_no_stream_kind() {
         );
         let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
         let whole = XrefDocument::parse(&f, &Limits::default()).expect("parses");
-        // The control: resolved alone, the stream notes its kinds.
+        // The control: resolved alone, the stream notes exactly its kinds.
         whole.resolve(obj(1)).expect("resolves");
-        assert_ne!(whole.recovery().tolerances(), Tolerances::NONE, "{dict}");
+        assert_eq!(
+            whole.recovery(),
+            Recovery::with_tolerances(Tolerances::of(&kinds)),
+            "{dict}"
+        );
         doc.resolve(obj(2)).expect("resolves");
-        assert!(doc.resolve(obj(1)).is_err(), "{dict}");
-        assert_eq!(doc.recovery().tolerances(), Tolerances::NONE, "{dict}");
+        assert_eq!(
+            doc.resolve(obj(1)).map(|_| ()),
+            Err(SyntaxError::Malformed {
+                what: "indirect objects overlap",
+                offset: one,
+            }),
+            "{dict}"
+        );
+        assert_eq!(doc.recovery(), Recovery::default(), "{dict}");
     }
     let mut no_end = stream_body("", " \n", "\n");
     no_end.truncate(no_end.len() - b"endstream".len());
     let f = file(&[&no_end]);
     let doc = XrefDocument::parse(&f, &Limits::default()).expect("parses");
-    assert!(doc.resolve(obj(1)).is_err());
-    assert_eq!(doc.recovery().tolerances(), Tolerances::NONE);
+    let start = f
+        .windows(8)
+        .position(|w| w == b"stream \n")
+        .expect("the keyword")
+        .saturating_add(8);
+    assert_eq!(
+        doc.resolve(obj(1)).map(|_| ()),
+        Err(SyntaxError::Malformed {
+            what: "stream without endstream",
+            offset: start,
+        })
+    );
+    assert_eq!(doc.recovery(), Recovery::default());
+}
+
+/// PR #1320 S1.1: the rebuild scan's check at a usable length's end (`gap`) reads at most
+/// `gap` + 9 bytes and makes no glued check: with 4 spaces and `endstreamx`, it charges the
+/// marker, the 4 spaces and `endstream` (14 bytes) and notes no `EndstreamGlued`; with no gap,
+/// the same body notes it, for the same charge.
+#[test]
+fn the_scans_length_check_makes_no_glued_check() {
+    use crate::Tolerance;
+    use crate::lexer::{LexBudget, Parser};
+    use crate::stream::{Length, read_body_within};
+    let limits = Limits::default();
+    let data = b"\nabc    endstreamx";
+    for (gap, glued) in [(Some(4), false), (None, true)] {
+        let budget = LexBudget::new(data.len(), &limits);
+        let mut p = Parser::new(&data[..], 0, &limits, &budget);
+        let got = read_body_within(&mut p.lexer, || Ok(Length::Value(3)), gap);
+        assert!(matches!(got, Ok(ref r) if *r == (1..4)), "{gap:?}: {got:?}");
+        assert_eq!(budget.used(), 14, "{gap:?}");
+        assert_eq!(
+            budget.noted().contains(Tolerance::EndstreamGlued),
+            glued,
+            "{gap:?}"
+        );
+    }
 }
 
 /// #980: the glued `endstream` check, on the lexer: a regular byte runs the keyword on; white
