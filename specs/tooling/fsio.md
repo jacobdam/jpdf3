@@ -21,8 +21,9 @@ file whose type they have just checked (#115 items 2 and 5, audit 0002).
   arm of `OPEN_FLAGS` or an architecture dropped from `LINUX_GENERIC`. A FIFO test that needs
   the non-blocking open returns early where `OPEN_FLAGS` is `None`, but fails there when
   `OPEN_FLAGS_KNOWN` is `true`, so a filtered or per-package run can't skip on such a target
-  (#661). A target dropped from both lists at once is caught only by
-  `flags_are_known_on_ci_targets` (its own third copy), in a run that includes jpdf-fsio.
+  (#661). A target dropped from both lists at once is caught only by jpdf-fsio's own tests
+  (`flags_are_known_on_ci_targets` and `open_never_blocks_on_a_fifo`, which read the test
+  file's third copy of the list), in a run that includes jpdf-fsio.
 - `open_nonblocking(path) -> io::Result<File>`: a read-only open with `OPEN_FLAGS` added (plain
   flags when `None`, and on non-unix targets). A FIFO with no writer then opens at once instead
   of blocking, and a terminal never becomes the controlling terminal. Regular-file reads are
