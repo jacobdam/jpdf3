@@ -38,7 +38,8 @@ task 9, #518). Since #426 the order is decided by one driver,
    Linux ones. It needs nothing the app's steps write and runs whatever failed before them
    ("after the app tests", ADR 0014 task 4).
 6. `limits`: `cargo xtask limits` at `--mib 64` into `DIR/limits` (specs/tooling/limits.md,
-   `limits::run_at`), against the `macos` entry of `ops/metrics/limits-peaks.json`: on a macOS
+   `limits::run_at`), against the host's `macos-<major>` entry of
+   `ops/metrics/limits-peaks.json` (`macos-15` on the hosted runner, limits.md item 6): on a macOS
    host each run goes through `/usr/bin/time -l`, its footprint is checked against the
    2 GiB − 64 MiB ceiling and its baseline, and `re-resolve` (#165) runs (limits.md items 4 to
    6). It is `Finding` when a case fails (exit 4) and `Failed` on a tool failure, as `ci

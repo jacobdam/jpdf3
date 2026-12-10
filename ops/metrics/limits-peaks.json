@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "linux": {
     "64": {
       "nested-strings": {"counted": 105383936},
@@ -34,7 +34,26 @@
       "rebuild-used": {"counted": 557843355}
     }
   },
-  "macos": {
+  "macos-15": {
+    "64": {
+      "nested-strings": {"counted": 105435496, "footprint": 91522176},
+      "shared-body": {"counted": 106090848, "footprint": 97633408},
+      "stacked-prev": {"counted": 100716028, "footprint": 91866304},
+      "xref-entries": {"counted": 92326896, "footprint": 87409664},
+      "max-per-object": {"counted": 106328806, "footprint": 103662912},
+      "dense-kids": {"counted": 202072913, "footprint": 205672512},
+      "long-comment": {"counted": 67226366, "footprint": 68535232},
+      "memory-cap": {"counted": 2008, "footprint": 1049344},
+      "cache-history": {"counted": 234908072, "footprint": 244729280},
+      "many-small": {"counted": 192944902, "footprint": 228657920},
+      "rebuild-entries": {"counted": 104909864, "footprint": 102188032},
+      "rebuild-entries-over": {"counted": 92326959, "footprint": 87475200},
+      "rebuild-strings": {"counted": 100715560, "footprint": 94012608},
+      "rebuild-used": {"counted": 100715456, "footprint": 94012608},
+      "re-resolve": {"counted": 502597676, "footprint": 498403200}
+    }
+  },
+  "macos-26": {
     "64": {
       "nested-strings": {"counted": 105384119, "footprint": 96649648},
       "shared-body": {"counted": 106039471, "footprint": 107708848},

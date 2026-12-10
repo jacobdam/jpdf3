@@ -1064,23 +1064,58 @@ impl Host {
             Host::Other
         }
     }
+}
 
-    /// The host's key in the baseline: `linux`, `macos`, or `other` (which the file never
-    /// holds).
-    pub fn key(self) -> &'static str {
-        match self {
-            Host::Linux => "linux",
-            Host::Macos => "macos",
-            Host::Other => "other",
+/// The host's key in the baseline (spec item 6): `linux`, `macos-<major>` from `version` (the
+/// output of `sw_vers -productVersion`, [`macos_major`]), or `other` (which the file never
+/// holds). `Err`: a macOS host whose version is missing or not that shape.
+pub fn platform_key(host: Host, version: Option<&str>) -> Result<String, String> {
+    match host {
+        Host::Linux => Ok("linux".into()),
+        Host::Other => Ok("other".into()),
+        Host::Macos => {
+            let text = version.ok_or("cannot read the macOS version")?;
+            let major =
+                macos_major(text).ok_or_else(|| format!("{text:?} is not a macOS version"))?;
+            Ok(format!("macos-{major}"))
         }
     }
+}
+
+/// The major version in `sw_vers -productVersion`'s output: `M`, `M.N` or `M.N.P`, then one
+/// optional `\n` and nothing else; `M` is [`major_digits`], `N` and `P` ASCII digits with no
+/// leading zero (`0` itself is one: `15.0`).
+pub fn macos_major(text: &str) -> Option<u64> {
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let mut parts = line.split('.');
+    let major = major_digits(parts.next()?)?;
+    let rest: Vec<&str> = parts.collect();
+    let minor_ok = |p: &&str| digits(p).is_some() && (*p == "0" || !p.starts_with('0'));
+    (rest.len() <= 2 && rest.iter().all(minor_ok)).then_some(major)
+}
+
+/// Digits with no leading zero, 1 or more, so each version has one spelling.
+fn major_digits(s: &str) -> Option<u64> {
+    digits(s).filter(|&n| n > 0 && !s.starts_with('0'))
+}
+
+/// Whether a baseline platform key is a macOS one: `Some(false)` for `linux`, `Some(true)` for
+/// `macos-<major>` ([`major_digits`]), `None` for anything else.
+fn platform_is_macos(key: &str) -> Option<bool> {
+    if key == "linux" {
+        return Some(false);
+    }
+    key.strip_prefix("macos-")
+        .and_then(major_digits)
+        .map(|_| true)
 }
 
 /// One case's baseline: its counted peak and, on macOS, its footprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peaks {
     pub counted: u64,
-    /// `Some` exactly under `macos` (the parser requires it there and refuses it elsewhere).
+    /// `Some` exactly under a `macos-<major>` key (the parser requires it there and refuses it
+    /// under `linux`).
     pub footprint: Option<u64>,
 }
 
@@ -1142,16 +1177,43 @@ pub const BASELINE: &str = "ops/metrics/limits-peaks.json";
 /// Largest baseline file read.
 const MAX_BASELINE_BYTES: u64 = 1 << 20;
 
-/// The platform key of this build's host in the baseline ([`Host::key`]).
-pub fn platform() -> &'static str {
-    Host::current().key()
+/// The platform key of this build's host in the baseline ([`platform_key`]); on macOS it runs
+/// `sw_vers -productVersion`. `Err`: that run failed or wrote no version.
+pub fn platform() -> Result<String, String> {
+    let host = Host::current();
+    let version = match host {
+        Host::Macos => Some(macos_version()?),
+        Host::Linux | Host::Other => None,
+    };
+    platform_key(host, version.as_deref())
 }
 
+/// `sw_vers -productVersion`'s output (at most 64 bytes of it are needed: longer is refused).
+fn macos_version() -> Result<String, String> {
+    let shown = |e: String| format!("cannot read the macOS version: {SW_VERS}: {e}");
+    let o = std::process::Command::new(SW_VERS)
+        .arg("-productVersion")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| shown(e.to_string()))?;
+    if !o.status.success() {
+        return Err(shown(o.status.to_string()));
+    }
+    if o.stdout.len() > 64 {
+        return Err(shown("more than 64 bytes of output".into()));
+    }
+    String::from_utf8(o.stdout).map_err(|_| shown("output is not UTF-8".into()))
+}
+
+/// macOS `sw_vers`, which prints the OS version.
+const SW_VERS: &str = "/usr/bin/sw_vers";
+
 /// The peaks of `platform` at `mib` from the baseline file's text:
-/// `{"schema":2,"<platform>":{"<mib>":{"<case>":{"counted":N},…},…},…}`, each `macos` case
-/// `{"counted":N,"footprint":F}` (spec item 6). `Ok(None)`: no entry for that platform and
-/// `mib`. `Err`: the text is not that shape (a number that is not a plain `u64`, a case without
-/// `counted`, a `macos` case without `footprint` or a `linux` one with it, an unknown member).
+/// `{"schema":3,"<platform>":{"<mib>":{"<case>":{"counted":N},…},…},…}`, the platforms `linux`
+/// and `macos-<major>`, each `macos-<major>` case `{"counted":N,"footprint":F}` (spec item 6).
+/// `Ok(None)`: no entry for that platform and `mib`. `Err`: the text is not that shape (a
+/// number that is not a plain `u64`, a case without `counted`, a `macos-<major>` case without
+/// `footprint` or a `linux` one with it, an unknown member).
 pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, String> {
     use jpdf_testgen::json::{self, Value};
     let root = json::parse(text)?;
@@ -1161,14 +1223,14 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
     let mut found = None;
     for (key, v) in members {
         if key == "schema" {
-            if *v != Value::Number("2".into()) {
-                return Err("schema is not 2".into());
+            if *v != Value::Number("3".into()) {
+                return Err("schema is not 3".into());
             }
             continue;
         }
-        if key != "linux" && key != "macos" {
+        let Some(macos) = platform_is_macos(key) else {
             return Err(format!("unknown member {key:?}"));
-        }
+        };
         let Value::Object(targets) = v else {
             return Err(format!("{key}: not an object"));
         };
@@ -1182,8 +1244,8 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
             };
             let mut peaks = std::collections::BTreeMap::new();
             for (id, c) in cases {
-                let p = case_peaks(c, key == "macos").ok_or_else(|| {
-                    let want = if key == "macos" {
+                let p = case_peaks(c, macos).ok_or_else(|| {
+                    let want = if macos {
                         "{\"counted\":N,\"footprint\":F}"
                     } else {
                         "{\"counted\":N}"
@@ -1203,7 +1265,7 @@ pub fn baselines(text: &str, platform: &str, mib: u64) -> Result<Baselines, Stri
     Ok(found)
 }
 
-/// One case's entry: exactly `{"counted":N}`, or with `macos` exactly
+/// One case's entry: exactly `{"counted":N}`, or under `macos-<major>` exactly
 /// `{"counted":N,"footprint":F}` in that order, each a plain `u64`.
 fn case_peaks(c: &jpdf_testgen::json::Value, macos: bool) -> Option<Peaks> {
     use jpdf_testgen::json::Value;
@@ -1401,7 +1463,8 @@ pub fn run_results(
     mib: u64,
 ) -> Result<Vec<CaseResult>, String> {
     let target = mib.saturating_mul(MIB);
-    let platform = platform();
+    let platform = platform()?;
+    let platform = platform.as_str();
     let base = read_baselines(root, platform, mib)?;
     if base.is_none() {
         eprintln!(

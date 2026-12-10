@@ -475,10 +475,10 @@ fn results_json_has_the_spec_shape() {
          {\"id\":\"a\",\"bytes\":10,\"status\":\"pass\",\"exit\":2,\"signal\":null,\"ms\":5,\"counted_peak\":7,\"os_peak\":4096,\"baseline\":6,\"footprint\":3,\"footprint_baseline\":2},\
          {\"id\":\"b\",\"bytes\":11,\"status\":\"crash\",\"exit\":null,\"signal\":6,\"ms\":9,\"counted_peak\":null,\"os_peak\":null,\"baseline\":null,\"footprint\":null,\"footprint_baseline\":null,\"stderr\":\"boom \\\"x\\\"\\n\"}]}\n"
     );
-    let empty = results_json(&[], 1, false, "macos", false);
+    let empty = results_json(&[], 1, false, "macos-26", false);
     assert!(empty.contains("\"memory_limit_kib\":null,"), "{empty}");
     assert!(
-        empty.contains("\"platform\":\"macos\",\"baseline\":false,"),
+        empty.contains("\"platform\":\"macos-26\",\"baseline\":false,"),
         "{empty}"
     );
 }
@@ -528,7 +528,10 @@ fn run_with_a_fake_cli_writes_the_results() {
     let write_base = |cases: &str| {
         std::fs::write(
             root.join(BASELINE),
-            format!("{{\"schema\":2,\"{}\":{{\"64\":{{{cases}}}}}}}", platform()),
+            format!(
+                "{{\"schema\":3,\"{}\":{{\"64\":{{{cases}}}}}}}",
+                platform().unwrap()
+            ),
         )
         .unwrap();
     };
@@ -999,10 +1002,11 @@ fn re_resolve_sizes_sit_where_the_spec_says() {
 /// The baseline lookup takes the platform and `--mib` keys it is given, and nothing else.
 #[test]
 fn baselines_are_keyed_by_platform_and_target() {
-    let text = "{\"schema\":2,\
+    let text = "{\"schema\":3,\
         \"linux\":{\"64\":{\"a\":{\"counted\":100}},\"500\":{\"a\":{\"counted\":200}}},\
-        \"macos\":{\"64\":{\"a\":{\"counted\":300,\"footprint\":30},\
-                           \"b\":{\"counted\":7,\"footprint\":8}}}}";
+        \"macos-26\":{\"64\":{\"a\":{\"counted\":300,\"footprint\":30},\
+                              \"b\":{\"counted\":7,\"footprint\":8}}},\
+        \"macos-15\":{\"64\":{\"a\":{\"counted\":301,\"footprint\":9}}}}";
     let get = |p: &str, m: u64| {
         baselines(text, p, m).unwrap().map(|b| {
             b.into_iter()
@@ -1014,56 +1018,82 @@ fn baselines_are_keyed_by_platform_and_target() {
     assert_eq!(get("linux", 64), one("a", 100));
     assert_eq!(get("linux", 500), one("a", 200));
     assert_eq!(
-        get("macos", 64),
+        get("macos-26", 64),
         Some(vec![
             ("a".to_owned(), 300, Some(30)),
             ("b".to_owned(), 7, Some(8))
         ])
     );
+    assert_eq!(
+        get("macos-15", 64),
+        Some(vec![("a".to_owned(), 301, Some(9))])
+    );
     assert_eq!(get("linux", 65), None);
-    assert_eq!(get("macos", 500), None);
-    assert_eq!(get("other", 64), None);
-    assert_eq!(baselines("{\"schema\":2}", "linux", 64), Ok(None));
+    assert_eq!(get("macos-26", 500), None);
+    // Another macOS version, or the bare platform name schema 2 used, has no entry.
+    for p in "macos-14 macos-27 macos-1 macos other".split(' ') {
+        assert_eq!(get(p, 64), None, "{p}");
+    }
+    assert_eq!(baselines("{\"schema\":3}", "linux", 64), Ok(None));
     // A lone `0` is a value with one spelling; `00` and `064` are refused below.
     assert_eq!(
-        baselines("{\"schema\":2,\"linux\":{\"0\":{}}}", "linux", 64),
+        baselines("{\"schema\":3,\"linux\":{\"0\":{}}}", "linux", 64),
         Ok(None)
     );
-    for bad in [
-        "",
+    assert_eq!(
+        baselines("{\"schema\":3,\"macos-9\":{\"64\":{}}}", "macos-9", 64),
+        Ok(Some(std::collections::BTreeMap::new()))
+    );
+    let mut bad: Vec<String> = "_ [] {} {\"schema\":1} {\"schema\":2} {\"schema\":4}"
+        .split(' ')
+        .map(|s| {
+            if s == "_" {
+                String::new()
+            } else {
+                s.to_owned()
+            }
+        })
+        .collect();
+    let linux = [
         "[]",
-        "{}",
-        "{\"schema\":1}",
-        "{\"schema\":3}",
-        "{\"schema\":2,\"linux\":[]}",
-        "{\"schema\":2,\"linux\":{\"64\":[]}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":5}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":\"5\"}}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":-5}}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5.5}}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"x\":1}}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"peak\":5}}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":6}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"footprint\":6,\"counted\":5}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":\"6\"}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":-6}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"footprint\":6,\"x\":1}}}}",
-        "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5,\"os\":6}}}}",
-        "{\"schema\":2,\"windows\":{\"64\":{}}}",
-        "{\"schema\":2,\"Linux\":{\"64\":{}}}",
-        "{\"schema\":2,\"linux\":{\"sixty-four\":{}}}",
-        "{\"schema\":2,\"linux\":{\" 64\":{}}}",
-        "{\"schema\":2,\"linux\":{\"\":{}}}",
-        "{\"schema\":2,\"linux\":{\"64\":{},\"064\":{}}}",
-        "{\"schema\":2,\"linux\":{\"0\":{},\"00\":{}}}",
-    ] {
-        assert!(baselines(bad, "linux", 64).is_err(), "{bad:?}");
+        "{\"64\":[]}",
+        "{\"64\":{\"a\":5}}",
+        "{\"64\":{\"a\":{\"counted\":\"5\"}}}",
+        "{\"64\":{\"a\":{\"counted\":-5}}}",
+        "{\"64\":{\"a\":{\"counted\":5.5}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"x\":1}}}",
+        "{\"64\":{\"a\":{\"peak\":5}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"footprint\":6}}}",
+        "{\"sixty-four\":{}}",
+        "{\" 64\":{}}",
+        "{\"\":{}}",
+        "{\"64\":{},\"064\":{}}",
+        "{\"0\":{},\"00\":{}}",
+    ];
+    bad.extend(linux.map(|v| format!("{{\"schema\":3,\"linux\":{v}}}")));
+    let macos = [
+        "{\"64\":{\"a\":{\"counted\":5}}}",
+        "{\"64\":{\"a\":{\"footprint\":6,\"counted\":5}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"footprint\":\"6\"}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"footprint\":-6}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"footprint\":6,\"x\":1}}}",
+        "{\"64\":{\"a\":{\"counted\":5,\"os\":6}}}",
+    ];
+    bad.extend(macos.map(|v| format!("{{\"schema\":3,\"macos-26\":{v}}}")));
+    // Every platform key but `linux` and `macos-<major>` (digits, no leading zero, not 0).
+    let keys = "macos windows Linux linux- macos- macos-0 macos-015 macos-26.5 macos-x macos-+26 \
+        Macos-26 macos_26 macos--26 macos-26- macos-99999999999999999999 macos-\u{662}\u{666}";
+    let spaced = [" macos-26", "macos-26 ", "macos- 26"];
+    for k in keys.split(' ').chain(spaced) {
+        bad.extend([format!("{{\"schema\":3,\"{k}\":{{\"64\":{{}}}}}}")]);
+    }
+    for b in &bad {
+        assert!(baselines(b, "linux", 64).is_err(), "{b:?}");
     }
     // A bad entry under another key still fails: the whole file is checked.
     assert!(
         baselines(
-            "{\"schema\":2,\"macos\":{\"64\":{\"a\":{\"counted\":5}}},\"linux\":{\"64\":{}}}",
+            "{\"schema\":3,\"macos-15\":{\"64\":{\"a\":{\"counted\":5}}},\"linux\":{\"64\":{}}}",
             "linux",
             64
         )
@@ -1071,32 +1101,82 @@ fn baselines_are_keyed_by_platform_and_target() {
     );
 }
 
+/// The host's baseline key: `linux`, `other`, or `macos-` and the major version that
+/// `sw_vers -productVersion` printed, read exactly.
+#[test]
+fn the_macos_version_gives_the_platform_key() {
+    let good = "15:15 15.0:15 15.7.4:15 26.5.1:26 26.0.1:26 26.10:26 9.0.0:9 26\n:26 15.0\n:15";
+    for case in good.split(' ') {
+        let (text, want) = case.rsplit_once(':').unwrap();
+        assert_eq!(macos_major(text), Some(want.parse().unwrap()), "{text:?}");
+        let key = platform_key(Host::Macos, Some(text));
+        assert_eq!(key, Ok(format!("macos-{want}")), "{text:?}");
+    }
+    let bad = "0 0.1 015.0 15.01 15.0.01 15. .15 15..0 15.0.0.0 15.0.0. v15 15a 15,0 -15 +15 \
+        \u{661}\u{665} 99999999999999999999.0";
+    let mut bad: Vec<&str> = bad.split(' ').collect();
+    bad.extend(["", "\n", " 15", "15 ", "15\n\n", "\n15", "15\r\n", "15.0\t"]);
+    for text in bad {
+        assert_eq!(macos_major(text), None, "{text:?}");
+        let e = platform_key(Host::Macos, Some(text)).unwrap_err();
+        assert!(e.ends_with("is not a macOS version"), "{e}");
+    }
+    assert_eq!(
+        platform_key(Host::Macos, None),
+        Err("cannot read the macOS version".into())
+    );
+    // Off macOS the version is not read.
+    for v in [None, Some("26.5.1"), Some("junk")] {
+        assert_eq!(platform_key(Host::Linux, v), Ok("linux".into()));
+        assert_eq!(platform_key(Host::Other, v), Ok("other".into()));
+    }
+    // This host's key: on macOS from the real `sw_vers`.
+    let key = platform().unwrap();
+    match Host::current() {
+        Host::Linux => assert_eq!(key, "linux"),
+        Host::Other => assert_eq!(key, "other"),
+        Host::Macos => {
+            let major = key
+                .strip_prefix("macos-")
+                .and_then(|m| m.parse::<u64>().ok());
+            assert!(major.is_some_and(|m| m >= 11), "{key}");
+        }
+    }
+}
+
 /// The committed baseline holds every case for the runs that check it: `ci linux` (64) and the
-/// nightly (500) on Linux, `ci macos` (64) and the same sizes on macOS, with the macOS-only
-/// cases on macOS alone and a footprint for every macOS case.
+/// nightly (500) on Linux; `ci macos` (64) on the hosted `macos-15` runner; and 64 and 500 on
+/// macOS 26 (the Mac mini), with the macOS-only cases under the `macos-` keys alone and a
+/// footprint for every case there.
 #[test]
 fn the_committed_baseline_covers_every_case() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for host in [Host::Linux, Host::Macos] {
-        for mib in [MIN_MIB, DEFAULT_MIB] {
-            let platform = host.key();
-            let base = read_baselines(&root, platform, mib)
-                .unwrap()
-                .unwrap_or_else(|| panic!("{BASELINE}: no entry for {platform} at {mib}"));
-            let ids: Vec<&str> = base.keys().map(String::as_str).collect();
-            let mut want: Vec<&str> = CASES
-                .iter()
-                .filter(|c| host == Host::Macos || !c.macos_only)
-                .map(|c| c.id)
-                .collect();
-            want.sort_unstable();
-            assert_eq!(ids, want, "{platform} {mib}");
-            for (id, p) in &base {
-                assert!(p.counted > 0, "{platform} {mib} {id}");
-                match host {
-                    Host::Macos => assert!(p.footprint > Some(0), "{platform} {mib} {id}"),
-                    _ => assert_eq!(p.footprint, None, "{platform} {mib} {id}"),
-                }
+    let entries = [
+        ("linux", MIN_MIB),
+        ("linux", DEFAULT_MIB),
+        ("macos-15", MIN_MIB),
+        ("macos-26", MIN_MIB),
+        ("macos-26", DEFAULT_MIB),
+    ];
+    for (platform, mib) in entries {
+        let macos = platform.starts_with("macos-");
+        let base = read_baselines(&root, platform, mib)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{BASELINE}: no entry for {platform} at {mib}"));
+        let ids: Vec<&str> = base.keys().map(String::as_str).collect();
+        let mut want: Vec<&str> = CASES
+            .iter()
+            .filter(|c| macos || !c.macos_only)
+            .map(|c| c.id)
+            .collect();
+        want.sort_unstable();
+        assert_eq!(ids, want, "{platform} {mib}");
+        for (id, p) in &base {
+            assert!(p.counted > 0, "{platform} {mib} {id}");
+            if macos {
+                assert!(p.footprint > Some(0), "{platform} {mib} {id}");
+            } else {
+                assert_eq!(p.footprint, None, "{platform} {mib} {id}");
             }
         }
     }
@@ -1110,7 +1190,7 @@ fn the_baseline_file_is_capped_at_one_mib_and_required() {
     std::fs::create_dir_all(root.join("ops/metrics")).unwrap();
     let e = read_baselines(&root, "linux", 64).unwrap_err();
     assert!(e.starts_with("cannot read "), "{e}");
-    let body = "{\"schema\":2,\"linux\":{\"64\":{\"a\":{\"counted\":5}}}}";
+    let body = "{\"schema\":3,\"linux\":{\"64\":{\"a\":{\"counted\":5}}}}";
     let mib = usize::try_from(MIB).unwrap();
     let padded = |n: usize| format!("{body}{}", " ".repeat(n - body.len()));
     std::fs::write(root.join(BASELINE), padded(mib)).unwrap();
