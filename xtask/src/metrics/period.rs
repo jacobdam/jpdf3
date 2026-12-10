@@ -578,21 +578,26 @@ mod tests {
 
     #[test]
     fn the_grep_has_no_column_field() {
-        // `grep.column=true` would print `<path>:<line>:<col>:<text>` (PR #1278 R1.2).
-        // An option after the revision is read as a revision (PR #1278 R2.1).
-        let at = |w: &str| RECORD_GREP_ARGS.iter().position(|a| *a == w);
-        assert!(at("--no-column").is_some());
-        assert!(at("--no-column") < at("-e"));
-        assert_eq!(at("origin/main").map(|i| i + 1), at("--"));
-        // Every option, and the values of `-m` and `-e`, before the revision (R3.2).
-        let rev = at("origin/main").unwrap_or(0);
-        for w in ["--no-color", "--no-column", "-n", "-m", "3", "-e", "^"] {
-            assert!(at(w).is_some_and(|i| i < rev), "{w}");
-        }
-        let options = RECORD_GREP_ARGS
-            .iter()
-            .filter(|a| a.starts_with('-') && **a != "--");
-        assert_eq!(options.count(), 5);
+        // The exact list (R4.1): `grep.column=true` would add a column field without
+        // `--no-column` (R1.2); an option after the revision is read as a revision or a
+        // pathspec (R2.1, R3.2); `-m` and `-e` take the next word as their value. The live
+        // order was checked by hand with `git -c grep.column=true grep ...` (PR #1278).
+        assert_eq!(
+            RECORD_GREP_ARGS,
+            [
+                "grep",
+                "--no-color",
+                "--no-column",
+                "-n",
+                "-m",
+                "3",
+                "-e",
+                "^",
+                "origin/main",
+                "--",
+                "docs/retros/"
+            ]
+        );
     }
 
     #[test]
