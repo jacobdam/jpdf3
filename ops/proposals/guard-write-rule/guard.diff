@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,20 +625,221 @@
+@@ -624,20 +625,225 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -32,6 +32,8 @@
 +ALWAYS = frozenset({"patch", "gpatch"})  # blocks wherever it stands: it writes files its input names
 +SED_TOOLS = frozenset({"sed", "gsed"})  # writers when any later word is an in-place option
 +PERL_TOOLS = frozenset({"perl", "ruby"})
++FIND_TOOLS = frozenset({"find", "gfind"})  # writers when any later word is one of their actions
++FIND_ACTIONS = frozenset("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 +GIT_ALWAYS = frozenset(  # git subcommands that block: they write or build what they read
 +    "apply am update-index commit-tree hash-object read-tree mktree fast-import filter-branch "
 +    "filter-repo replace".split())
@@ -189,7 +191,9 @@
 +        names.append(fold(w).rstrip("/").rsplit("/", 1)[-1])
 +    n = len(raw)
 +    sed_after, perl_after, next_git = [False] * (n + 1), [False] * (n + 1), [n] * (n + 1)
++    find_after = [False] * (n + 1)
 +    for i in range(n - 1, -1, -1):
++        find_after[i] = find_after[i + 1] or fold(orig[i]) in FIND_ACTIONS
 +        sed_after[i] = sed_after[i + 1] or _sed_inplace(orig[i])
 +        perl_after[i] = perl_after[i + 1] or _perl_inplace(orig[i])
 +        next_git[i] = i if names[i] == "git" else next_git[i + 1]
@@ -201,7 +205,7 @@
 +        if name in ALWAYS:
 +            raise Block("patch can rewrite protected files unseen; edit files directly instead")
 +        writer = raw[i] == ">" or name in WRITERS or (name in SED_TOOLS and sed_after[i + 1]) \
-+            or (name in PERL_TOOLS and perl_after[i + 1])
++            or (name in PERL_TOOLS and perl_after[i + 1]) or (name in FIND_TOOLS and find_after[i + 1])
 +        if name == "git":  # its subcommand: the first known one before the next git word
 +            end, j = next_git[i + 1], i + 1
 +            while j < end and names[j] not in GIT_KNOWN:
@@ -244,7 +248,7 @@
  
  
  def flat_view(cmd):
-@@ -705,6 +907,10 @@
+@@ -705,6 +911,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -255,7 +259,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +933,11 @@
+@@ -727,51 +937,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -312,7 +316,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,12 +1103,19 @@
+@@ -937,12 +1107,19 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -334,7 +338,7 @@
          sys.exit(2)
      sys.exit(0)
  
-@@ -1135,7 +1308,7 @@
+@@ -1135,7 +1312,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -343,7 +347,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1318,10 @@
+@@ -1145,7 +1322,10 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),

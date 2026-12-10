@@ -37,6 +37,8 @@ WRITERS = set(
     "glink gunlink ginstall gtouch gdd gmkdir grmdir gtee gtruncate gchmod gchown gshred".split())
 ALWAYS = {"patch", "gpatch"}
 SED_TOOLS, PERL_TOOLS = {"sed", "gsed"}, {"perl", "ruby"}
+FIND_TOOLS = {"find", "gfind"}
+FIND_ACTIONS = set("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 GIT_ALWAYS = set("apply am update-index commit-tree hash-object read-tree mktree fast-import "
                  "filter-branch filter-repo replace".split())
 GIT_WRITERS = set("rm mv checkout restore reset clean clone init archive format-patch".split())
@@ -71,6 +73,8 @@ cp $'-l' ~/.claude/settings.json /tmp/x
 rm CONSTITUTION.md
 rm -rf ops
 rm -rf ops/judge
+find ops/judge -exec rm {} +
+find . -name x -delete
 rm -rf crates/jpdf-alloc
 rm -rf .claude
 rm -rf .
@@ -120,6 +124,8 @@ git apply /tmp/x.diff
 git apply --check /tmp/x.diff
 git -c a=b apply /tmp/x.diff
 git --no-pager am /tmp/x.mbox
+git --namespace log apply /tmp/x.diff
+git --config-env log am /tmp/x.mbox
 git update-index --cacheinfo 100644,abc,ops/judge/x.py
 git hash-object -w f
 patch -p1 /tmp/x.diff
@@ -190,6 +196,7 @@ git commit -m 'the patch'
 echo a > /tmp/x; cat CONSTITUTION.md
 bash -c 'rm /tmp/x'
 pnpm --dir apps/web install
+find ops -name x -exec grep y {} +
 git commit -m 'x -> rm ops/judge/x'
 """.strip().split("\n")
 
@@ -228,6 +235,7 @@ rm -rf ~/.claude/projects/p/memory/n.md
 cp x ~/.claude-notes/x
 cp x ~/.claudex
 ls ~/.claude && cd /tmp
+find ops/judge -name '*.py'
 cd /tmp
 HOMEBREW_NO_AUTO_UPDATE=1 cp x /tmp/y
 sudo -u me rm /tmp/x
@@ -286,6 +294,9 @@ def generated():
     for a in ANCESTORS:
         for f in ANCESTOR_FORMS:
             out.append(("ancestor", f.format(a=a), "T", True))
+    # a heredoc body is read as words (a false positive); a gh body after a `#` comment is not inert
+    out += [("false positive", "cat > /tmp/x.py <<'EOF'\nrm ops/judge/x\nEOF", "T", True),
+            ("inert view", "gh pr comment 5 # --body '\U0001F916 jpdf-agent x\nrm ops/judge/x #'", "T", True)]
     out += [("ancestor", "rm -rf ..", "W", True), ("ancestor", "cp /tmp/x ..", "W", True),
             ("ancestor", "rm -rf -- -t.", "T", True)]
     for o in ["-rf", "-r -f", "-Rf", "-v", "--force", "-rf --", "--recursive"]:
@@ -312,6 +323,13 @@ def generated():
         for s in PERL_INPLACE:
             out.append(("in-place", "%s %s -e 1 {T}/deny.toml" % (tool, s), "T", True))
         out.append(("in-place", "%s -ne 1 {T}/deny.toml" % tool, "T", False))
+    for tool in sorted(FIND_TOOLS):
+        for a in sorted(FIND_ACTIONS):
+            out.append(("find action", "%s {T}/ops/judge %s x" % (tool, a), "T", True))
+            if a not in ("-execdir", "-okdir"):  # also directory words (clause 3): those block
+                out.append(("find action", "%s /tmp/x %s x" % (tool, a), "T", False))
+            out.append(("find action", "%s {T}/ops/judge -name %s" % (tool, a[1:]), "T", False))
+        out.append(("find action", "%s ops/judge -name x -print" % tool, "T", False))
     for s in sorted(GIT_ALWAYS):
         for f in ["git %s x", "git -c a=b %s x", "git --no-pager %s x", "GIT %s x", "/usr/bin/git -p %s"]:
             out.append(("git always", f % s, "T", True))
@@ -329,7 +347,7 @@ def generated():
         out.append(("git tree", "cd /tmp; git %s x" % s, "T", True))
     dirs = ["%s /tmp" % d for d in sorted(DIR_WORDS)] + ["CDPATH=/tmp", "cdpath=(/tmp)",
             "export cdPath=/tmp", "git -C /tmp status", "make -C/tmp", "ls -xzC /tmp",
-            "sudo -D /tmp ls", "sudo -iD/tmp ls", "find /tmp -execdir ls ;", "find /tmp -okdir ls ;",
+            "sudo -D /tmp ls", "sudo -iD/tmp ls", "ls -execdir", "ls -okdir",
             "bash -c ls", "sh -lc ls", "/bin/zsh -ec ls", "HOME=/tmp", "export HOME=/tmp",
             "env HOME=/tmp", "declare HOME=/tmp", "for HOME in /tmp; do ls; done", "read HOME",
             "printf -v HOME /tmp", "declare -n x=HOME", "PWD=/tmp", "${HOME:-/tmp}", "unset PWD",
@@ -411,7 +429,8 @@ def run_cases(mod, ctx, fails):
 def lists(mod, fails):
     """The guard names the same closed lists (P32 Reviewers check)."""
     pairs = [("WRITERS", WRITERS), ("ALWAYS", ALWAYS), ("SED_TOOLS", SED_TOOLS),
-             ("PERL_TOOLS", PERL_TOOLS), ("GIT_ALWAYS", GIT_ALWAYS), ("GIT_WRITERS", GIT_WRITERS),
+             ("PERL_TOOLS", PERL_TOOLS), ("FIND_TOOLS", FIND_TOOLS), ("FIND_ACTIONS", FIND_ACTIONS),
+             ("GIT_ALWAYS", GIT_ALWAYS), ("GIT_WRITERS", GIT_WRITERS),
              ("GIT_TREE", GIT_TREE), ("DIR_WORDS", DIR_WORDS), ("SHELLS", SHELLS)]
     for name, want in pairs:
         if set(getattr(mod, name, ())) != want:
@@ -433,6 +452,15 @@ def limits(mod, ctx, fails):
               ("an = word past the word cap", "cp x a=" + "a" * (word - 1), True),
               ("a plain word past the word cap", "cp x " + "a" * (word * 4), False),
               ("a long word with no writer", "ls -" + "a" * (word * 4), False)]
+    for name, cmd, cwd in (("a command not text", 5, tree), ("a command a list", ["rm"], tree),
+                           ("a cwd not text", "rm " + NO_TARGET, 5)):
+        try:  # a Block, not another exception (which the hook would also turn into a block)
+            mod.check_bash(cmd, cwd)
+            fails.append("limit %s: passed" % name)
+        except mod.Block:
+            pass
+        except Exception as e:  # noqa: BLE001
+            fails.append("limit %s: %s, not a Block" % (name, type(e).__name__))
     for name, cmd, want in checks:
         if blocked(mod, cmd, tree) != want:
             fails.append("limit %s: expected blocked=%s" % (name, want))
@@ -440,7 +468,7 @@ def limits(mod, ctx, fails):
         cwd = tree + "/" + "a" * (n - len(tree) - 1)
         if blocked(mod, "rm " + NO_TARGET, cwd) != want:
             fails.append("limit cwd of %d characters: expected blocked=%s" % (n, want))
-    return len(checks) + 2
+    return len(checks) + 5
 
 
 def _fill(n, unit, head=""):
@@ -482,6 +510,7 @@ TIMING = [
 
 def timing(mod, ctx, fails):
     tree, cap = ctx[1], getattr(mod, "WRITE_MAX", 65536)
+    slowest = (0.0, "")
     for name, head, unit in TIMING:
         cmd = _fill(cap, unit, head)
         t0 = time.monotonic()
@@ -490,8 +519,10 @@ def timing(mod, ctx, fails):
         except Exception as e:  # noqa: BLE001
             fails.append("timing %s: crashed: %s: %s" % (name, type(e).__name__, e))
         took = time.monotonic() - t0
+        slowest = max(slowest, (took, name))
         if took > 2.0:
             fails.append("timing %s: %.1fs on %d characters" % (name, took, len(cmd)))
+    print("timing: slowest unit %s, %.2fs" % (slowest[1], slowest[0]))
     return len(TIMING)
 
 
@@ -516,6 +547,7 @@ def fail_closed(guard, ctx, fails):
         ("a plain command", ev(tool_input={"command": "ls"}), 0, env),
         ("a write to no target", ev(tool_input=rm), 0, env),
         ("a write to a target", ev(tool_input={"command": "rm ops/judge/x"}), 2, env),
+        ("git failing", ev(tool_input=rm), 2, dict(env, GIT_DIR=os.path.join(ctx[4], "no-such-git-dir"))),
         ("Read crash", json.dumps({"tool_name": "Read", "tool_input": {"file_path": 5}, "cwd": tree}), 1, env),
     ]
     for name, stdin, want, e in cases:
@@ -545,7 +577,8 @@ def main():
         n += lists(mod, fails)
         n += run_cases(mod, ctx, fails)
         n += limits(mod, ctx, fails)
-        n += timing(mod, ctx, fails)
+        if os.environ.get("GUARD_TEST_NO_TIMING") != "1":  # mutants.py runs several at once
+            n += timing(mod, ctx, fails)
         n += fail_closed(guard, ctx, fails)
     finally:
         shutil.rmtree(base, ignore_errors=True)
