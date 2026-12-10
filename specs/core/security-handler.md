@@ -447,7 +447,9 @@ bounds (ADR 0022 point 11), each with its exact-boundary test:
 - The first `/ID` element (revisions 2 to 4): 1024 bytes are hashed, 1025 are `Malformed`
   with no hash run (`id_boundary`); revisions 5 and 6 don't read it, so 1025 bytes open
   (`aes_id_and_order`).
-- `/O` and `/U`: 32 bytes pass, 31 and 33 are `Malformed` for revisions 2 to 4. For 5 and 6
+- `/O` and `/U`: 32 bytes pass and 33 are `Malformed` for revisions 2 to 4; 31 are
+  `Malformed` for `/O` and for a revision 2 `/U`, while a revision 3 or 4 `/U` of 31 and of 16
+  bytes passes and one of 15 is `Malformed` (item 7; `r3` and `r4rc4`). For 5 and 6
   (item 7), `/U` of 48 and 64 bytes passes and 47 and 32 fail; `/O` of 32, 48 and 64 passes
   and 31, 33 and 47 fail; at `MAX_AES_FIELD_BYTES` (32 MiB, the parser's default string
   limit) the parser stops the file first (`r56_table`'s tails); a longer one never reaches
@@ -654,7 +656,7 @@ a counting wrapper:
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
   `id_boundary`, `the_first_failure_in_order_is_the_result`, `dictionary_entry_bounds`: the
   errors, bounds and order above.
-- `dictionary_edits` (78 rows), `permissions_are_the_low_32_bits` and
+- `dictionary_edits` (81 rows), `permissions_are_the_low_32_bits` and
   `version_4_crypt_filters`: item 3's table.
 - `r234_table` (`src/tests/r234_table.rs`): item 7's revision 2 to 4 engine table,
   `crates/jpdf-crypt/tests/engines/r234.tsv`, written by `python3 -I

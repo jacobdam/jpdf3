@@ -146,8 +146,11 @@ pub fn flat_page_tree(
             NodeType::Other => return Err(CosError::Malformed("page tree kid has no valid /Type")),
         }
     }
-    // Tolerances (specs/core/recovery.md), read once the walk has succeeded and never failing
-    // the open, so every file opens as it did before they were reported: §7.7.2 and §7.7.3.2
+    // Tolerances (specs/core/recovery.md), read once the walk has succeeded. A malformed object
+    // they read is the answer "not the expected value", so a malformed file opens as it did
+    // before they were reported; any other error is passed on as it is (`read_for_report`,
+    // item 4): a limit fails the open, and a request for more bytes or a cancel stops it as any
+    // other read does. §7.7.2 and §7.7.3.2
     // require the catalog's /Type /Catalog and the root's /Type /Pages, and neither decides
     // anything here. §7.7.3.2 requires /Count to equal the number of leaves. Real files get it
     // wrong; read leniently (CONSTITUTION 17) and trust the kids we actually found.

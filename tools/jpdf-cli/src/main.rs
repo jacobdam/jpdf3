@@ -727,6 +727,43 @@ mod tests {
         }
     }
 
+    /// Answers each `read` call with the next step: bytes (one step per call, each shorter
+    /// than a chunk) or an error of that kind; then end of file.
+    struct Script(std::collections::VecDeque<Result<&'static [u8], io::ErrorKind>>);
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(kind)) => Err(io::Error::from(kind)),
+                Some(Ok(data)) => (&*data).read(buf),
+            }
+        }
+    }
+
+    /// An interrupted `read` is retried (#971), first or after bytes were read: every byte
+    /// after it is read. Any other error kind ends the read as that I/O error, not retried.
+    #[test]
+    fn read_retries_an_interrupted_read_only() {
+        use io::ErrorKind::{Interrupted, WouldBlock};
+        let run = |steps: Vec<Result<&'static [u8], io::ErrorKind>>| {
+            read_capped(Script(steps.into()), 3, 100)
+        };
+        let first = run(vec![Err(Interrupted), Ok(b"abc")]);
+        assert_eq!(first.ok(), Some(b"abc".to_vec()));
+        let later = run(vec![Ok(b"ab"), Err(Interrupted), Ok(b"c")]);
+        assert_eq!(later.ok(), Some(b"abc".to_vec()));
+        for steps in [
+            vec![Err(WouldBlock), Ok(&b"abc"[..])],
+            vec![Ok(b"ab"), Err(WouldBlock)],
+        ] {
+            match run(steps) {
+                Err(Capped::Io(e)) => assert_eq!(e.kind(), WouldBlock),
+                other => panic!("expected the I/O error, got {other:?}"),
+            }
+        }
+    }
+
     /// The `stat` check refuses FIFOs before opening, but the path can be swapped between the
     /// two calls; the open itself must then not block, and the check on the opened file must
     /// refuse it (#77). Opening a FIFO with no writer blocks without `O_NONBLOCK`, so a wrong
