@@ -91,9 +91,9 @@ Its record is `docs/retros/NNNN.md`: line 1 its title, line 2 `Kind: daily`, `Ki
      the final check), regrades per PR and how many the next reviewer overturned; re-read every
      issue deferred from a review since the last weekly retro and count the ones that were real
      bugs that should have blocked their merge. `cargo xtask metrics` prints the throughput,
-     review-round, stuck and audit/retro-lag numbers. Count the light-lane PRs' rounds, caps
-     and final checks by hand from their `Lane:` lines and review headers (`cargo xtask
-     metrics` counts the strict cap and final check only, until #328);
+     review-round, stuck and audit/retro-lag numbers; its review numbers are per lane (ADR
+     0012: the `Lane:` line, cap 4 strict and 2 light, final check round 5 or 3), and its
+     at-cap share counts each PR against its own lane's cap (before #328, 4 rounds for all);
    - the other inputs of AUTOMATION.md §11: reopened issues, review rejections by reason, top
      failing CI checks, flaky tests, infra failures, blocked issues and their age, sessions per
      task vs estimate, judge metric trends, UX scores and the mutation score;
