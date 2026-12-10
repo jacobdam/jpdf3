@@ -145,12 +145,15 @@ ratios (M2's `smoke_probe_decrypt`) also jump with which files a kind happens to
 5. Set this file's Status to applied, and leave only `probe-ids.md` and `probe-ids/judge.diff`
    (P5).
 
-On the first main run after the apply most corpus probe ids change once (the new order), and
-the note lists the old passing ids as not judged; no regression is reported.
+On the first main run after the apply most corpus probe ids change once (the new order), and the
+note lists the old passing ids as not judged; no regression is reported. Until that run passes
+and writes the baseline, no new-order id is in it, so a PR judged in that window has no corpus
+probe ratcheted (the `smoke_probe_*` gate ratios still apply): apply when no PR is in flight,
+and let the main run finish before merging others.
 
 ## Tests run (session of 2026-12-10, macOS, qpdf 12.4.2, Python 3.14 venv with pillow, numpy and pyhanko)
 
-- `test-probe-ids.py` against the patched copies: **44/44 passed**; against main's files 19/46
+- `test-probe-ids.py` against the patched copies: **62/62 passed**; against main's files 19/54
   (the failures are the changed behaviour: no `ranked`/`not_judged`, the churn, the repeats, no
   stop on a bad plan, no pass-over).
 - Hand mutants of the patched copies, each failing at least one case: the old ratchet line;
