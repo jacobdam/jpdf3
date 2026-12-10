@@ -1,0 +1,9 @@
+## 09:20 UTC #871 Encrypt trailer table: /Root 0 0 R, 99 0 R and 1 1 R measured; object 0 is no /Root reference
+- Session: worker ready #871
+- Picked: i because the capacity split chose the product queue (3 of the newest 12 work records Ops, against a share of 1 in 4), no exit-path issue was ready, and #871 was the lowest-numbered ready product issue; its files are on main.
+- Did: removed the merged t/770-coverage-clauses worktree (brief Notes). Claimed #871. PR #1288: three update `/Root` shapes in encrypt_trailers.py (`zero` 0 0 R, `missing` 99 0 R, `gen` 1 1 R), table regenerated (3568 rows, every earlier row unchanged). Decision on the issue's question: no resolution in the gate; `xref::root_is_ref` requires an object number above 0, since pdfinfo reads `/Root 0 0 R` as no `/Root` and reads the older `/Encrypt` (`x x e` rows the old gate opened), while `99 0 R` and `1 1 R` are read as encrypted by no engine unless the update has its own value. Tests: encrypt_trailers.rs (new shapes, counts), five `/Root` rows in `newest_trailer_with_encrypt_decides`, new `scan_tests::a_root_to_object_zero_decides_nothing`; specs/cli/jpdf-cli.md and specs/core/rebuild.md item 5. Moved pending lesson 0821-770 into ops/lessons/review.md; left the 12-09 ones to PR #1258.
+- Result: round 1 approved with one minor and two nits (spec and doc wording), fixed in de99932e; no round 2 (wording only). `ai-review` success posted on this commit, auto-merge on. Local: workspace nextest 1629/1629, clippy clean, check-specs and check-instructions ok; hand mutant (old predicate) fails exactly 3 workspace tests.
+- Cost: about 40% of context; review rounds 1/4; regraded 0, overturned by the next reviewer 0; deferred: none.
+- Codex: unavailable: usage limit (codex exit 1, retry offered 2026-12-11 22:30); B/M/m/n = 0/0/0/0; unique confirmed: none; Opus-only: R1.1, R1.2, R1.3; disputed: 0
+- Lesson: none.
+- Ignored: none.
