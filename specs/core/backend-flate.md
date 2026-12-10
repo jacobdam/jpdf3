@@ -60,8 +60,9 @@ Status: implemented (#446)
    for an input, format and level doesn't depend on the limits. A stop with no refusal
    (`Okay`, or `Done` short of the input) is `Err(InvalidArgument("flate compressor stopped
    early"))`, `BadParam` is `Err(InvalidArgument("flate compressor parameters"))`. Neither is
-   reached: miniz_oxide 0.8.9 returns `BadParam` only to a compressor whose previous call did
-   not return `Okay`, and each call builds a fresh one, and `Finish` returns `Done` only once
+   reached: miniz_oxide 0.8.9 returns `BadParam` only to a compressor that was already called
+   (after a return other than `Okay`, or a `Finish` followed by another flush), and each call
+   builds a fresh one, and `Finish` returns `Done` only once
    all the input is read. They are defensive, and no test decides them (the mutants deleting
    the `BadParam` arm and replacing the `Done` guard with `true` survive).
 
@@ -115,10 +116,10 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
 - **Charges, in order** (each read of the gauge is one charge; tests/flate_memory.rs refuses
   each one alone at one byte short of its size and grants it at exactly its size, and pins the
   number of reads per call): deflate admits the 320 KiB, boxes the compressor (its 65 712
-  bytes, with the 320 KiB still held), creates the output buffer (the 320 KiB still held), and
-  grows it on a push that doesn't fit (a push that fills it exactly doesn't grow it); inflate
-  creates the first buffer, then on each pass checkpoints and, when the decoder has more
-  output, grows the buffer.
+  bytes on 64-bit targets, with the 320 KiB still held), creates the output buffer (the
+  320 KiB still held), and grows it on a push that doesn't fit (a push that fills it exactly
+  doesn't grow it); inflate creates the first buffer, then on each pass checkpoints and, when
+  the decoder has more output and the buffer is below the cap, grows the buffer.
 - **Bombs:** 1 GiB of zeros (6.5 MiB of fixed-Huffman input) and 16 MiB of zeros deflated at
   `Best`, each under a 64 KiB cap, end with `LimitExceeded` (the conformance suite's
   `flate.large_bomb` and `flate.zip_bomb`). The suite sees only that variant (and, indirectly,

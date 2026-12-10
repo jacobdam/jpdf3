@@ -7,7 +7,10 @@
 //! The fake gauge reports 0 counted bytes except at one read, chosen per call, where it reports
 //! a set value: each charge is refused or granted alone (a refusal from read k on would also
 //! pass if a later charge were the one refused), and the count of reads pins the number of
-//! charging calls per operation, so a charge moved off the path or added to it fails.
+//! charging calls per operation, so a charge moved off the path or added to it fails. That
+//! count assumes each `admit` reads the gauge once: its `compare_exchange_weak` can fail
+//! spuriously on a load-linked/store-conditional target and retry with a second read, which
+//! x86_64 and Apple aarch64 (an atomic compare-and-swap) don't do.
 #![cfg(feature = "miniz-oxide")]
 
 use jpdf_backends::MinizFlate;
