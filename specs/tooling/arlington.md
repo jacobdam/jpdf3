@@ -224,16 +224,17 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       over 16 MiB (read no further than one byte past it), not UTF-8, or not in plain
       `target: inputs` lines (inputs split at ASCII spaces only; a `\` escape or a line with
       no target `:` fails closed). A failing
-      `cargo check` fails the test, and so does one still running after 600 s: rustc writes
+      `cargo check` fails the test, and so does one still running after 240 s: rustc writes
       a unit's dep-info into the test's target directory before this read, so a FIFO planted
       there in place of a dirty unit's cached file blocks rustc, and the check then kills
       the process group it started cargo in (cargo and its rustc; a kill of cargo alone
       leaves that rustc blocked; the compiled check's fixture
       `a_cargo_run_that_hangs_is_killed_with_its_group` plants the FIFO and runs it with a
-      5 s limit). CI's nextest profile ends a test after 300 s anyway; the timeout bounds a
-      run where no runner does. Positive controls require every shipped package to have
-      a unit that read a file in its directory, and jpdf-engine's lib unit to list its
-      `src/lib.rs`.
+      5 s limit). The limit is below the 300 s after which CI's nextest profile ends a test,
+      since nextest then kills only the test's own process group, which cargo was moved out
+      of; it also bounds a run where no runner ends the test. Positive controls require
+      every shipped package to have a unit that read a file in its directory, and
+      jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
     `#[cfg(test)]` modules in `src/`, and engine sources can't mention Arlington even in
     comments. Not seen: an edited or embedded copy of a TSV in any unit's package directory
@@ -714,9 +715,10 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   the name would have passed) is refused as not a regular file, while the same open with no
   swap reads it (`a_fifo_swapped_in_before_the_open_is_refused`, where `OPEN_FLAGS` is set);
   a FIFO in place of a dirty unit's cached dep-info file makes the next `cargo check` time
-  out with a 5 s limit, the error names the killed process group, and no process naming the
-  fixture is left (`a_cargo_run_that_hangs_is_killed_with_its_group`, which also pins the
-  real limit at 600 s); the member control passes nested members (`bindings/native/demo`) and names each
+  out with a 5 s limit, the error names the killed process group, and no process is left in
+  that group or naming the fixture's own path
+  (`a_cargo_run_that_hangs_is_killed_with_its_group`, which also pins the real limit at
+  240 s); the member control passes nested members (`bindings/native/demo`) and names each
   `crates/*` or `bindings/*` manifest directory that isn't one. The cells
   (`each_cell_compiles_only_its_own_read`, ADR 0024 Verification): `Cell::all()` has 12
   cells, an exhaustive match with no wildcard arm maps each to its own read, and the 12 read

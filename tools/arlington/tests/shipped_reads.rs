@@ -27,9 +27,11 @@ use shipped_set::{SHIPPED_TOOLS, is_shipped};
 const MAX_DEPINFO_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Longest one `cargo check` of [`shipped_reads`] may run before [`run_bounded`] kills it.
-/// CI's nextest profile ends a test after 300 s anyway; this bounds a hang where no runner
-/// does (nextest's default profile, `cargo test`).
-const CARGO_TIMEOUT: Duration = Duration::from_secs(600);
+/// Below the 300 s after which CI's nextest profile ends a test: nextest kills the test's own
+/// process group, which [`run_bounded`] moved cargo out of, so a later limit would leave a
+/// hung cargo and its rustc running. It also bounds a hang where no runner ends the test
+/// (nextest's default profile, `cargo test`).
+const CARGO_TIMEOUT: Duration = Duration::from_secs(240);
 
 #[cfg(test)]
 /// The repository root (two levels above this crate).
@@ -192,10 +194,12 @@ fn check_cells(
 }
 
 /// Runs `cmd` in a process group of its own, stdin closed and stdout and stderr captured, and
-/// waits at most `timeout` for it. Past that, the whole group is killed ([`kill_group`]) and
-/// the run is an `Err`: cargo and every rustc it started, since a rustc blocked on writing its
-/// dep-info file to a FIFO planted in the target directory outlives a kill of cargo alone
-/// (`a_cargo_run_that_hangs_is_killed_with_its_group`).
+/// waits at most `timeout` for it to exit. Past that, the whole group is killed
+/// ([`kill_group`]) and the run is an `Err`: cargo and every rustc it started, since a rustc
+/// blocked on writing its dep-info file to a FIFO planted in the target directory outlives a
+/// kill of cargo alone (`a_cargo_run_that_hangs_is_killed_with_its_group`). Once it has
+/// exited, its output is read to the end with no limit: a process it left behind holding
+/// the output pipes open would hold that read.
 fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
     let deadline = Instant::now()
         .checked_add(timeout)
@@ -1136,9 +1140,9 @@ fn files_named(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-/// The ids of the processes whose command line contains `word` (`pgrep -f`).
-fn processes_naming(word: &str) -> Vec<u32> {
-    let out = Command::new("pgrep").args(["-f", word]).output().unwrap();
+/// The ids of the processes `pgrep` lists for `args` (`-f <pattern>`, `-g <pgid>`).
+fn processes(args: &[&str]) -> Vec<u32> {
+    let out = Command::new("pgrep").args(args).output().unwrap();
     assert!(
         matches!(out.status.code(), Some(0 | 1)),
         "pgrep failed: {out:?}"
@@ -1174,24 +1178,50 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
     assert!(Command::new("mkfifo").arg(d).status().unwrap().success());
     std::fs::write(ws.join("shipped/src/lib.rs"), "pub const A: u8 = 2;\n").unwrap();
 
-    // The real limit, which only a hang reaches: 600 s.
-    assert_eq!(CARGO_TIMEOUT, Duration::from_secs(600));
+    // The real limit, which only a hang reaches: 240 s.
+    assert_eq!(CARGO_TIMEOUT, Duration::from_secs(240));
     let started = Instant::now();
     let timeout = Duration::from_secs(5);
     let r = check_cells(&ws, &shipped, &target, false, &[cell], timeout);
     let elapsed = started.elapsed();
-    // Nothing of the run is left: its rustc named the workspace in its arguments. Looked at
-    // (and anything found killed, pid by pid) before any assertion, so a failing run leaves
-    // no blocked rustc behind.
-    let mut left = processes_naming("shipped-reads-hang");
+    // Nothing of this run is left, looked at (and killed) before any assertion, so a failing
+    // run leaves no blocked rustc behind: no process in the group the error names, and none
+    // naming this fixture's own path (its rustc does, in `--out-dir`; another worktree's or
+    // target directory's run of this test has another path).
+    let pgid = r.as_ref().err().and_then(|e| {
+        let n = e.split("process group ").nth(1)?;
+        n.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u32>()
+            .ok()
+    });
+    let path = ws.to_str().unwrap();
+    let pattern: String = path
+        .chars()
+        .flat_map(|c| {
+            let meta = !c.is_ascii_alphanumeric() && !"/-_ ".contains(c);
+            meta.then_some('\\').into_iter().chain([c])
+        })
+        .collect();
+    let leftovers = || {
+        let mut left = processes(&["-f", &pattern]);
+        if let Some(g) = pgid {
+            left.extend(processes(&["-g", &g.to_string()]));
+        }
+        left
+    };
+    let mut left = leftovers();
     for _ in 0..50 {
         if left.is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
-        left = processes_naming("shipped-reads-hang");
+        left = leftovers();
     }
-    for pid in left.iter().filter(|p| **p > 1) {
+    if let Some(g) = pgid {
+        kill_group(g);
+    }
+    for pid in processes(&["-f", &pattern]).iter().filter(|p| **p > 1) {
         let _ = Command::new("kill")
             .args(["-KILL", &pid.to_string()])
             .status();
@@ -1202,5 +1232,6 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
         e.contains("still running after 5s; killed its process group"),
         "{e}"
     );
+    assert!(pgid.is_some_and(|g| g > 1), "{e}");
     assert!(left.is_empty(), "left running: {left:?}");
 }
