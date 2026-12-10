@@ -1248,8 +1248,12 @@ enum Entry4 {
 /// `build`'s table is `xref`, the line `0 N`, then 20-byte entries from object 0 (§7.5.4), so
 /// object 4's entry starts `4 × 20` bytes after that line. `None` when the entry is not where
 /// that layout puts it (no `n` type byte there), so a layout change fails the test instead of
-/// editing another byte.
-fn open_entry4(objs: &[&str], entry: Entry4) -> Option<Result<usize, EngineError>> {
+/// editing another byte. Returns the page count and the rebuild's cause; every entry point
+/// (`each_open`) must agree on the count.
+fn open_entry4(
+    objs: &[&str],
+    entry: Entry4,
+) -> Option<Result<(usize, Option<RebuildCause>), EngineError>> {
     let (mut file, xref_at) = build(b"%PDF-1.7\n", 1, objs, "");
     let header = format!("xref\n0 {}\n", objs.len().saturating_add(1));
     let at = xref_at.checked_add(header.len())?.checked_add(4 * 20)?;
@@ -1260,13 +1264,18 @@ fn open_entry4(objs: &[&str], entry: Entry4) -> Option<Result<usize, EngineError
     if let Entry4::Free = entry {
         field.copy_from_slice(b"0000000000 00001 f");
     }
-    Some(open(&file))
+    let opened = open_cause(&file);
+    let count = each_open(&file, &Limits::default()).map(|(n, _)| n);
+    assert_eq!(count, opened.clone().map(|(n, _)| n), "each entry point");
+    Some(opened)
 }
 
 /// #735 (PR #734 R1.5): a reference to a free entry or with another generation than its
 /// entry's is null (§7.3.10), as a missing one is, for each indirect value the page tree walk
 /// resolves (#555). Object 4 holds a value that changes the answer when it is read, so each
-/// null case differs from its in-use `4 0 R` near miss.
+/// null case differs from its in-use `4 0 R` near miss. No case starts the rebuild
+/// (specs/core/rebuild.md item 1): a free entry or another generation is null, not an in-use
+/// entry that fails to hold its object.
 #[test]
 fn indirect_page_tree_references_to_free_or_other_generation_are_null() {
     let root = |kids: &str| format!("<< /Type /Pages /Kids {kids} /Count 1 >>");
@@ -1324,6 +1333,8 @@ fn indirect_page_tree_references_to_free_or_other_generation_are_null() {
             open_entry4(&objs, entry)
         };
         let case = format!("{two} {three} {four}");
+        let no_rebuild = |r: &Result<usize, EngineError>| r.clone().map(|n| (n, None));
+        let (read, null) = (no_rebuild(read), no_rebuild(null));
         assert_eq!(
             with("0", Entry4::InUse),
             Some(read.clone()),
