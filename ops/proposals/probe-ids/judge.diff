@@ -1,0 +1,246 @@
+--- a/ops/judge/reference.py
++++ b/ops/judge/reference.py
+@@ -12,6 +12,7 @@
+ from __future__ import annotations
+ 
+ import argparse
++import hashlib
+ import json
+ import os
+ import random
+@@ -242,6 +243,32 @@
+         if got != opens or (not opens and r.returncode == 0):
+             return f"qpdf with {pw}: exit {r.returncode}, {r.stdout.strip()!r}"
+     return ""
++
++
++def ranked(el: list[str], kind: str) -> list[str]:
++    """The eligible files in `kind`'s own fixed order: by the sha256 of the kind and the blob (#753).
++
++    A file's place depends on its blob and the kind only, never on the other files, so adding or
++    removing a corpus file moves no other file: a kind's picks change only where that one file
++    ranks among them, and a probe id (kind, variant and blob) names the same input on every run.
++    """
++    return sorted(el, key=lambda b: (hashlib.sha256(f"{kind}\n{b}".encode()).digest(), b))
++
++
++def first(el: list[str], kind: str, n: int, make) -> list[dict]:
++    """The probes `make` gives for the first `n` files in `kind`'s order that it gives any for.
++
++    A file it gives none for (an input a tool can't make, no text field, no word to redact) is
++    passed over for the next one, so a kind keeps its count while the corpus has enough files.
++    """
++    out, got = [], 0
++    for blob in ranked(el, kind):
++        if got >= n:
++            break
++        items = make(blob)
++        out += items
++        got += bool(items)
++    return out
+ 
+ 
+ def build_probes(ref: dict, corpus: Path, refout: Path, pdir: Path) -> dict:
+@@ -250,60 +277,59 @@
+     el = eligible(ref)
+     plan: list[dict] = []
+ 
+-    def take(kind, start):
+-        n = PROBE_COUNTS[kind]
+-        return [el[(start + i * 7) % len(el)] for i in range(min(n, len(el)))] if el else []
+-
+-    for blob in take("annotate", 0):
++    def annotate(blob):
+         w, h = page_size(refout / "png" / f"{blob}_1_mu.png")
+-        plan.append({"id": f"annotate-{blob}", "kind": "annotate", "input": f"corpus:{blob}",
+-                     "page": 1, "rect": [round(w * .3, 1), round(h * .4, 1), round(w * .7, 1), round(h * .5, 1)],
+-                     "color": [255, 230, 0]})
+-    for blob in take("rewrite", 1):
+-        plan.append({"id": f"rewrite-{blob}", "kind": "rewrite", "input": f"corpus:{blob}"})
+-    for blob in take("encrypt", 2):
+-        plan.append({"id": f"encrypt-{blob}", "kind": "encrypt", "input": f"corpus:{blob}",
+-                     "user_password": USER_PW, "owner_password": OWNER_PW})
+-    variants = [("r2", ["--allow-weak-crypto", "--bits=40"]), ("r4", ["--bits=128", "--use-aes=y"]), ("r6", ["--bits=256"])]
+-    for i, blob in enumerate(take("decrypt", 3)):
+-        name, args = variants[i % 3]
+-        dst = inputs / f"dec-{name}-{blob}.pdf"
+-        weak = [a for a in args if a == "--allow-weak-crypto"]
+-        enc = [a for a in args if a != "--allow-weak-crypto"]
+-        r = C.run_tool(["qpdf", *weak, "--encrypt", f"--user-password={USER_PW}", f"--owner-password={OWNER_PW}",
+-                        *enc, "--", str(corpus / f"{blob}.pdf"), str(dst)], 120)
+-        if r.returncode in (0, 3):
+-            plan.append({"id": f"decrypt-{name}-{blob}", "kind": "decrypt", "input": f"probe:{dst.name}",
+-                         "password": USER_PW, "expect_like": blob})
+-    plan += build_unlock(refout, inputs)
+-    n = 0
+-    for blob in el:
+-        if n >= PROBE_COUNTS["fill"]:
+-            break
++        return [{"id": f"annotate-{blob}", "kind": "annotate", "input": f"corpus:{blob}",
++                 "page": 1, "rect": [round(w * .3, 1), round(h * .4, 1), round(w * .7, 1), round(h * .5, 1)],
++                 "color": [255, 230, 0]}]
++
++    plan += first(el, "annotate", PROBE_COUNTS["annotate"], annotate)
++    plan += first(el, "rewrite", PROBE_COUNTS["rewrite"],
++                  lambda blob: [{"id": f"rewrite-{blob}", "kind": "rewrite", "input": f"corpus:{blob}"}])
++    plan += first(el, "encrypt", PROBE_COUNTS["encrypt"],
++                  lambda blob: [{"id": f"encrypt-{blob}", "kind": "encrypt", "input": f"corpus:{blob}",
++                                 "user_password": USER_PW, "owner_password": OWNER_PW}])
++    variants = [("r2", ["--allow-weak-crypto", "--bits=40"]), ("r4", ["--bits=128", "--use-aes=y"]), ("r6", ["--bits=256"])]
++    for name, args in variants:  # an equal share each, every variant in its own order
++        def decrypt(blob, name=name, args=args):
++            dst = inputs / f"dec-{name}-{blob}.pdf"
++            weak = [a for a in args if a == "--allow-weak-crypto"]
++            enc = [a for a in args if a != "--allow-weak-crypto"]
++            r = C.run_tool(["qpdf", *weak, "--encrypt", f"--user-password={USER_PW}", f"--owner-password={OWNER_PW}",
++                            *enc, "--", str(corpus / f"{blob}.pdf"), str(dst)], 120)
++            if r.returncode not in (0, 3):
++                return []
++            return [{"id": f"decrypt-{name}-{blob}", "kind": "decrypt", "input": f"probe:{dst.name}",
++                     "password": USER_PW, "expect_like": blob}]
++
++        plan += first(el, f"decrypt-{name}", PROBE_COUNTS["decrypt"] // len(variants), decrypt)
++    plan += build_unlock(refout, inputs)
++
++    def fill(blob):
+         fs = text_fields(corpus / f"{blob}.pdf")
+-        if fs:
+-            plan.append({"id": f"fill-{blob}", "kind": "fill", "input": f"corpus:{blob}",
+-                         "field": fs[0]["fullname"], "value": "JPDF judge 4711"})
+-            n += 1
+-    n = 0
+-    for blob in el[5:] + el[:5]:
+-        if n >= PROBE_COUNTS["redact"]:
+-            break
++        return [{"id": f"fill-{blob}", "kind": "fill", "input": f"corpus:{blob}",
++                 "field": fs[0]["fullname"], "value": "JPDF judge 4711"}] if fs else []
++
++    def redact(blob):
+         pick = pick_redaction(corpus / f"{blob}.pdf")
+-        if pick:
+-            plan.append({"id": f"redact-{blob}", "kind": "redact", "input": f"corpus:{blob}", "page": 1, **pick})
+-            n += 1
++        return [{"id": f"redact-{blob}", "kind": "redact", "input": f"corpus:{blob}", "page": 1, **pick}] if pick else []
++
++    plan += first(el, "fill", PROBE_COUNTS["fill"], fill)
++    plan += first(el, "redact", PROBE_COUNTS["redact"], redact)
+     keydir = pdir / "inputs" / "signer"
+     if make_sign_material(keydir):
+-        for blob in take("sign", 4):
+-            plan.append({"id": f"sign-{blob}", "kind": "sign", "input": f"corpus:{blob}",
+-                         "p12": "probe:signer/signer.p12", "p12_password": P12_PW, "field": "JpdfSig"})
+-        for blob in take("verify", 5)[: PROBE_COUNTS["verify"] // 2]:
++        def verify(blob):
+             good = inputs / f"signed-{blob}.pdf"
+             bad = inputs / f"tampered-{blob}.pdf"
+-            if pyhanko_sign(corpus / f"{blob}.pdf", good, keydir) and tamper(good, bad):
+-                plan.append({"id": f"verify-good-{blob}", "kind": "verify", "input": f"probe:{good.name}", "expect": "valid"})
+-                plan.append({"id": f"verify-bad-{blob}", "kind": "verify", "input": f"probe:{bad.name}", "expect": "invalid"})
++            if not (pyhanko_sign(corpus / f"{blob}.pdf", good, keydir) and tamper(good, bad)):
++                return []
++            return [{"id": f"verify-good-{blob}", "kind": "verify", "input": f"probe:{good.name}", "expect": "valid"},
++                    {"id": f"verify-bad-{blob}", "kind": "verify", "input": f"probe:{bad.name}", "expect": "invalid"}]
++
++        plan += first(el, "sign", PROBE_COUNTS["sign"],
++                      lambda blob: [{"id": f"sign-{blob}", "kind": "sign", "input": f"corpus:{blob}",
++                                     "p12": "probe:signer/signer.p12", "p12_password": P12_PW, "field": "JpdfSig"}])
++        plan += first(el, "verify", PROBE_COUNTS["verify"] // 2, verify)  # two probes per file
+     (keydir / "key.pem").unlink(missing_ok=True)  # untrusted side only needs the p12
+     return {"probes": plan}
+ 
+--- a/ops/judge/verdict.py
++++ b/ops/judge/verdict.py
+@@ -352,7 +352,10 @@
+         if "text_f1" in v and c is not None and c.get("text_f1", 0.0) < v["text_f1"] - C.TEXT_DROP_TOLERANCE:
+             reg.append(f"text score dropped on {k}: {v['text_f1']} -> {c.get('text_f1')}")
+     for k, v in base.get("probes", {}).items():
+-        if v and not cur["probes"].get(k, False):
++        # An id not in this run's plan is not judged (#753): main() stops unless the trusted
++        # reference job's plan was read, and grades every id in it (no result is a failure), so
++        # only a corpus change, or an input that job couldn't make, leaves a baseline id out.
++        if v and k in cur["probes"] and not cur["probes"][k]:
+             reg.append(f"probe regressed: {k}")
+     for k, v in base.get("journeys", {}).items():
+         if v and cur["journeys"].get(k, False) is False:
+@@ -362,6 +365,11 @@
+         why = f" (owner approved at most {allowed_drop})" if allowed_drop else " (owner can approve: /allow-test-drop N on the PR)"
+         reg.append(f"passing test count dropped: {base['tests_passed']} -> {cur['tests_passed']}{why}")
+     return reg
++
++
++def not_judged(cur: dict, base: dict | None) -> list[str]:
++    """The baseline's passing probe ids that this run's plan doesn't hold (#753)."""
++    return sorted(k for k, v in (base or {}).get("probes", {}).items() if v and k not in cur["probes"])
+ 
+ 
+ def approved_drop(cur: dict, base: dict | None, allowed_drop: int) -> int:
+@@ -434,7 +442,15 @@
+ 
+     tmp = a.out / "tmp"
+     tmp.mkdir(exist_ok=True)
+-    plan = C.load(a.probes / "probe-plan.json", {"probes": []})["probes"] if a.probes else []
++    # The ratchet judges only the ids in this plan (#753), so a smoke verdict without the trusted
++    # plan, or with one that holds no probe, is the judge's failure, not a pass.
++    try:
++        plan = C.load(a.probes / "probe-plan.json") if a.probes else None
++        plan = plan.get("probes") if isinstance(plan, dict) else None
++    except (OSError, ValueError):
++        plan = None
++    if not isinstance(plan, list) or not plan or not all(isinstance(pr, dict) for pr in plan):
++        C.infra_fail("probe plan missing, unreadable or empty")
+     ctx = {"corpus": a.corpus, "probes": a.probes, "resdir": a.results, "refdir": a.ref, "ref": ref, "tmp": tmp}
+     probes, pcrash = grade_probes(plan, res, ctx)
+     e2e: dict = {}
+@@ -468,6 +484,10 @@
+     notes = [f"passing test count dropped {base['tests_passed']} -> {cur['tests_passed']}, approved by the owner: "
+              + ", ".join(f"PR #{s.get('pr')} /allow-test-drop {s.get('allowed')} ({s.get('comment')})" for s in td.get("sources", []))] if approved else []
+     notes += [f"test-drop approval lookup error (counted as no approval): {e}" for e in td.get("errors", [])]
++    gone = not_judged(cur, base)
++    if gone:
++        notes.append(f"{len(gone)} passing baseline probe(s) not in this run's plan, not judged (#753): "
++                     + ", ".join(gone[:20]) + (", ..." if len(gone) > 20 else ""))
+     if regressions:
+         failures.append(f"{len(regressions)} ratchet regression(s)")
+ 
+--- a/ops/judge/selftest.py
++++ b/ops/judge/selftest.py
+@@ -75,6 +75,11 @@
+     expect(any("text score" in r for r in reg), "ratchet: text drop detected")
+     expect(any("test count" in r for r in reg), "ratchet: test count drop detected")
+     expect(V.ratchet(base, base) == [], "ratchet: identical is clean")
++    pb = {**base, "probes": {"p": True, "gone": True, "never": False}}
++    expect(V.ratchet({**base, "probes": {"p": True}}, pb) == [], "ratchet: a probe id not in this plan is not judged (#753)")
++    expect(V.not_judged({**base, "probes": {"p": True}}, pb) == ["gone"], "ratchet: not-judged lists passing ids only")
++    expect(any("probe regressed: gone" in r for r in V.ratchet({**base, "probes": {"p": True, "gone": False}}, pb)),
++           "ratchet: a probe id in the plan that fails regresses")
+     merged = V.merge_best(base, cur)
+     expect(merged["files"]["b"] and merged["pages"]["a#1"]["text_f1"] == 0.95 and merged["tests_passed"] == 11, "baseline keeps best-ever")
+     test_drop_unit(cur, base)
+@@ -515,6 +520,27 @@
+     subprocess.run([sys.executable, str(HERE / "verdict.py"), "--tier", "smoke", "--ref", str(ref), "--results", str(work / "res-good"),
+                     "--corpus", str(corpus), "--probes", str(probes), "--baseline-status", "missing", "--out", str(out)], stdout=subprocess.DEVNULL)
+     expect(not C.load(out / "report.json")["pass"], "missing baseline fails (tamper guard)")
++    # #753: a passing baseline id the plan doesn't hold is noted, not regressed; no plan stops
++    gb = C.load(work / "out-good" / "baseline.json")
++    gb["probes"]["annotate-not-in-plan"] = True
++    C.dump(work / "gone-baseline.json", gb)
++    out = work / "out-gone"
++    subprocess.run([sys.executable, str(HERE / "verdict.py"), "--tier", "smoke", "--ref", str(ref), "--results", str(work / "res-good"),
++                    "--corpus", str(corpus), "--probes", str(probes), "--baseline-status", "found",
++                    "--baseline", str(work / "gone-baseline.json"), "--out", str(out)], stdout=subprocess.DEVNULL)
++    r = C.load(out / "report.json")
++    expect(r["pass"] and any("annotate-not-in-plan" in n and "not judged" in n for n in r["notes"]),
++           "a baseline probe not in the plan is noted, not regressed")
++    for what, plan in (("missing", None), ("empty", {"probes": []}), ("not a list", {"probes": {}})):
++        pd = work / f"plan-{what.replace(' ', '-')}"
++        pd.mkdir()
++        if plan is not None:
++            C.dump(pd / "probe-plan.json", plan)
++        rc = subprocess.run([sys.executable, str(HERE / "verdict.py"), "--tier", "smoke", "--ref", str(ref), "--results", str(work / "res-good"),
++                             "--corpus", str(corpus), "--probes", str(pd), "--baseline-status", "found",
++                             "--baseline", str(work / "out-good" / "baseline.json"), "--out", str(work / f"out-{pd.name}")],
++                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
++        expect(rc == 75, f"{what} probe plan is an infra failure ({rc})")
+ 
+ 
+ def main() -> None:
