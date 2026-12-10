@@ -12,7 +12,8 @@
 //!   tolerance), and both engines' readings are that reading too;
 //! - every other input is `Malformed`, and the table holds no input ISO refuses that both
 //!   engines decode to the same bytes (a tolerance P14 would admit): the counts pin that number
-//!   at 0 in every family. With no EOD code qpdf decodes the whole codes, while mutool warns
+//!   at 0 in every family. With no EOD code and no code that adds an entry to a full table,
+//!   qpdf decodes the whole codes, while mutool warns
 //!   ("premature end in lzw decode"), and a mutool reading with a warning is no reading (#985's
 //!   rule, specs/core/filters.md); mutool reads a code into a full table with a warning where
 //!   qpdf gives no data. So no reading past ISO's is agreed.

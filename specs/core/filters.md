@@ -264,8 +264,9 @@ bytes and only the warning keeps it from being agreed (#985's rule above, which 
 applies: `lzw.py` writes a warned reading as `x`). A code into a full table mutool reads with a
 warning ("tolerating a single out of range code", read by hand) and qpdf refuses ("table
 full"); a code past the table both refuse. Data after a 257 is not read (item 3): the table
-measures only a second 257 (the `lzw-first` row `257 257`, read as empty by both engines and
-this decoder); other bytes after it are unmeasured, and read the same way. A stream that doesn't
+measures only a second 257 (the four rows ending `257 257`, one in each of `lzw-first`,
+`lzw-second`, `lzw-third` and `lzw-clear`, each read by both engines and this decoder as the
+bytes before the first 257); other bytes after it are unmeasured, and read the same way. A stream that doesn't
 begin with a 256 is read (item 3, as before #997; every row here but the `lzw-first` row
 `256 257` begins without one, and both engines read the rows ISO reads with no warning); whether ISO 32000-2's encoder
 description makes that reading a tolerance (P11) is not decided here. Not covered (refused,
