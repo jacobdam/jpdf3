@@ -61,13 +61,13 @@ reviewers check.
    | `/V`, `/R` | integers (`/V` defaults to 0) forming one of the pairs (1, 2), (1, 3), (2, 3), (4, 4), (5, 5), (5, 6) | `/R` above 6: `Unsupported`; `/V 3`: `Unsupported`; `/R` missing: `Malformed`; any other pair, `/V 0` included: `Malformed` |
    | `/Length` (`/V 2` only) | an integer, a multiple of 8 from 40 to 128; default 40 | `Malformed` |
    | `/P` | any integer, read by its low 32 bits in two's complement (item 7) | missing or not an integer: `Malformed` |
-   | `/O`, `/U` (`/R` 2 to 4) | strings of exactly 32 bytes | `Malformed` |
+   | `/O`, `/U` (`/R` 2 to 4) | strings of exactly 32 bytes, or for `/R` 3 and 4 a `/U` of 16 to 31 bytes, read by its leading 16 (item 7) | `Malformed` |
    | `/O`, `/U` (`/R` 5 and 6) | `/U`: a string of 48 bytes up to `MAX_AES_FIELD_BYTES` (32 MiB), read by its leading 48; `/O`: the same, or of exactly 32 bytes, which no owner password unlocks (item 7) | `Malformed` |
    | `/OE`, `/UE` (`/R` 5 and 6) | strings of exactly 32 bytes | `Malformed` |
    | `/Perms` (`/R` 5 and 6) | a string of 0 to 33 bytes: from 16 bytes, read by its leading 16; shorter, not checked (item 7) | missing, longer or not a string: `Malformed` |
    | `/EncryptMetadata` (`/V` 4 and 5) | a boolean; default `true` | `Malformed` |
    | `/StmF`, `/StrF`, `/EFF` (`/V` 4 and 5) | `/Identity` (the default; `/EFF` defaults to `/StmF`'s filter), or a key of `/CF` whose value is a dictionary with `/CFM` `/None` (or no `/CFM`), or, for `/V 4`, `/V2` or `/AESV2`, for `/V 5`, `/AESV3` | not a name, not in `/CF`, `/CF` not a dictionary, an entry not a dictionary, another `/CFM`: `Malformed` |
-   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`; for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, one of the reals -2.0, -1.5, 0.0, 0.5, 16.0, 32.0, 32.5, 47.9, 256.0 and 4294967296.0, or a name, string, array, dictionary or boolean (item 7) | another integer or real: `Unsupported`; a reference: `Unsupported`; for `/V2` and `/AESV2`, not an integer: `Malformed` |
+   | `/CF` entry `/Length` (`/CFM` `/V2`, `/AESV2` or `/AESV3` only) | absent, or 16 for `/V2` and `/AESV2`, or the values their engine table marks agreed: 128, the reals 16.0 and 128.0, or a name, string, array, dictionary or boolean (item 7); for `/AESV3`, 32 or 256, or the values its engine table marks agreed: an integer from -1 to 40, a multiple of 8 from 48 to 1024, -2^63, -2^31, 2^31, 2^32 − 1, 2^32 or 2^63 − 1, one of the reals -2.0, -1.5, 0.0, 0.5, 16.0, 32.0, 32.5, 47.9, 256.0 and 4294967296.0, or a name, string, array, dictionary or boolean (item 7) | another integer or real: `Unsupported`; a reference: `Unsupported` |
 
    The file key is 5 bytes for `/V 1`, `/Length`/8 for `/V 2`, 16 for `/V 4` and 32 for `/V
    5`; the dictionary `/Length` of `/V` 4 and 5 is not read (Table 20 defines it for `/V` 2 and
@@ -148,50 +148,80 @@ reviewers check.
    (Algorithm 1) and decryption #581's.
 7. **Where this differs from ADR 0022's or ISO 32000-2's text, and why** (each measured on
    files we made, with qpdf 12.4.2 and mutool 1.28.6, the engines P14 names):
-   - Point 11 reads an `/O` or `/U` longer than 32 bytes by its leading bytes, as a tolerance
-     kind. qpdf 12.4.2 and mutool 1.28.6 both refuse a revision 4 file whose `/O` or `/U` has 33
-     or 48 bytes (qpdf: "incorrect length for /O and/or /U"; mutool: "encryption dictionary
-     missing owner password", or "user password" for `/U`), so P14 (a tolerance accepts only
-     what the engines agree on) rules that tolerance out: both are `Malformed`, and jpdf-crypt
-     has no tolerance kind yet. ADR 0022 carries the correction. A `/U` of 31 bytes, which both
-     engines open for revision 4 (they compare 16 bytes), is `Malformed` here too: no newly
-     accepted malformed input without a P14 measurement (#881).
-   - A crypt filter `/Length` other than 16 is `Unsupported`, not read: the engines disagree
-     (on a `/V2` filter of a qpdf-made file, mutool refuses `/Length 5` and opens `/Length
-     128`, qpdf opens both), so no reading is chosen here (#881).
+   - Revisions 2 to 4 are read by their engine table (P14, ADR 0025; #881):
+     `crates/jpdf-crypt/tests/engines/r234.tsv`, the output of the `probe` mode of
+     `crates/jpdf-crypt/probe/r234.py` with qpdf 12.4.2 and mutool 1.28.6. Each row is one
+     file, a vector of the tests' table (`r2`, `r3`, `r4rc4`, `r4aes`; `r3l40`, `r3l40t` and
+     `r3l48t` unchanged, the `=` rows) with one entry of its encryption dictionary changed,
+     whose content stream is encrypted with the vector's key (Algorithm 1), read with the
+     vector's user, owner and no password: each engine's cell is the password kind and file
+     key qpdf shows, whether the stream decrypts to its plain text, or a refusal (an exact
+     diagnostic with its exit status; any other output stops the probe). The test
+     `r234_table` builds the same files (a SHA-256 column ties them) and checks every row
+     through `XrefDocument::open` and `unlock`: where both engines open it and decrypt the
+     stream, jpdf opens it with qpdf's password kind and key and the row's tolerance kinds; a
+     refused row of a file both open with another password is jpdf's wrong password; every
+     other file is a dictionary jpdf refuses (`Malformed` or `Unsupported`).
+     - `/O` and `/U`, every length from 0 to 66 (the vector's leading bytes, then 0 bytes; 33
+       to 66 also with 0xFF bytes): both engines refuse every `/O` but 32 bytes, every `/U`
+       longer than 32 bytes, every revision 2 `/U` but 32 bytes and every revision 3 or 4 `/U`
+       under 16, and both open a revision 3 or 4 `/U` of 16 to 31 bytes with the user and the
+       owner password to the vector's key (mutool warns; Algorithm 6 compares 16 bytes). So
+       point 11's reading of a longer value by its leading bytes is ruled out (ADR 0022
+       carries the correction), and jpdf reads a revision 3 or 4 `/U` of 16 to 31 bytes by its
+       leading 16 (`UserFieldShort`); any other length is `Malformed`.
+     - A `/V2` or `/AESV2` crypt filter's `/Length` (Table 25: bytes for the standard handler,
+       16 for `/V 4`'s 16-byte key), every integer from -1 to 1024, the integer extremes, reals
+       around 5, 16 and 128, each other type holding 16 or 128, `null` and `6 0 R` (a reference
+       to 16), on `r4rc4` and `r4aes`: with the user and the owner password, qpdf opens every
+       row (it ignores the entry), and mutool reads an integer as bytes below 40 and as bits
+       from 40: it opens 16 and 128, refuses 5 to 15 and the multiples of 8 from 40 to 120 as
+       a wrong password, and refuses every other integer (-1 to 4, 17 to 39, the rest from 41,
+       the extremes) as an invalid key length.
+ Of the reals it opens 16.0 and 128.0 and refuses 5.0, 16.5, 128.5, .5, 0.0 and
+       -1.0, and it opens every name, string, array, dictionary and boolean (`/16`, `/128`,
+       `/Foo`, `(16)`, `(128)`, `<10>`, `[16]`, `[128]`, `[]`, `<<>>`, `<< /Length 128 >>`,
+       `true`, `false`) and `null`. jpdf reads exactly the agreed values: 16, none and `null`
+       (no entry, P22) as they are, and 128, 16.0, 128.0 (compared bit for bit) and any name,
+       string, array, dictionary or boolean as no `/Length` (`CryptFilterLength`, the kind of
+       the `/AESV3` reading below); every other integer or real is `Unsupported`, and a
+       reference stays `Unsupported` (the caller resolves the dictionary's references, item 1;
+       the test resolves `6 0 R` as the open's caller will).
    - Algorithm 3 step c: ISO 32000-2 runs its 50 MD5 runs over the whole previous digest;
      qpdf and mutool run them over its first n bytes. The two agree for a 16-byte key and
      differ for a shorter one (revision 3 with `/V 1`, or `/V 2` with `/Length` under 128).
      jpdf reads it as both engines do (P14: their agreed reading), so an `/O` computed their
      way opens with the owner password (`r3l40t`, `r3l48t`) and one computed the ISO way opens
-     with the user password only, as in both engines (`r3l40`). Trying both readings would
-     make an owner check four derivations, over ADR 0022 point 11's two. Which producers write
-     which, and what other readers do, is #881's.
+     with the user password only, as in both engines (`r3l40`): the engine table's `=` rows
+     of `r3l40`, `r3l40t` and `r3l48t`. Trying both readings would make an owner check four
+     derivations, over ADR 0022 point 11's two. Which producers write which, and what pdf.js
+     and Acrobat read, is not measured (neither is installed with the engines, and qpdf
+     writes a 40-bit key with revision 2 only); a file of the ISO reading still opens with its
+     user password.
    - `/P` (Table 21; §7.6.4.2 reads it as an unsigned 32-bit quantity, written as a signed
      integer): any integer is read by its low 32 bits, the tolerance J-SC-02 asks for ("a `/P`
      written unsigned (`4294967292`) is read leniently as `-4`"), over the neighborhood both
-     engines read the same way. The probe: a revision 3 file per `/P` spelling, whose `/O`
-     and `/U` an independent Python implementation computed from the low 32 bits, opened with
-     its user password; qpdf's `--show-encryption` `P =` line and mutool's result:
+     engines read the same way. The probe is the engine table's `/P` rows: `r3` with each
+     spelling, its `/U` and the key of its content stream computed by the script from the
+     low 32 bits (Algorithms 2 and 5; `/O` doesn't depend on `/P`), so an engine that read
+     other bits would derive another key and fail the user password and the stream:
 
      | `/P` written | qpdf | mutool | jpdf |
      |---|---|---|---|
-     | -4 | opens, P = -4 | opens | low bits FFFFFFFC |
-     | 4294967292 | opens, P = -4 | opens | FFFFFFFC |
-     | 2147483647 | opens, P = 2147483647 | opens | 7FFFFFFF |
-     | 2147483648 | opens, P = -2147483648 | opens | 80000000 |
-     | 4294967295 | opens, P = -1 | opens | FFFFFFFF |
-     | -2147483648 | opens, P = -2147483648 | opens | 80000000 |
-     | -2147483649 | opens, P = 2147483647 | opens | 7FFFFFFF |
-     | 4294967296 | opens, P = 0 | opens | 00000000 |
-     | 8589934588 | opens, P = -4 | opens | FFFFFFFC |
-     | -4294967300 | opens, P = -4 | opens | FFFFFFFC |
-     | 1.5 | refuses | refuses ("missing owner password") | `Malformed` |
+     | -4, 4294967292, 8589934588, -4294967300 | opens | opens | low bits FFFFFFFC |
+     | 2147483647, -2147483649 | opens | opens | 7FFFFFFF |
+     | 2147483648, -2147483648 | opens | opens | 80000000 |
+     | 4294967295, 9223372036854775807 | opens | opens | FFFFFFFF |
+     | 4294967296, -9223372036854775808 | opens | opens | 00000000 |
+     | 1 | opens | opens | 00000001 |
+     | 1.5 | refuses | opens, warns | `Malformed` |
 
-     `dictionary_edits` drives the qpdf-made `r3` (`/P -4`) through every integer spelling:
-     those with the low bits FFFFFFFC open it, the others are valid dictionaries it doesn't
-     open; `permissions_are_the_low_32_bits` checks the jpdf column for each. The probe script
-     and its output are not committed yet (#881).
+     "Opens" is with the user and the owner password, to the same key in both engines, the
+     stream decrypted. `r234_table` checks each opened row's key, password kind and
+     `scheme().permissions` (an odd `/P`, 2147483647, included), and `1.5`, which splits them,
+     refused; `dictionary_edits` drives the qpdf-made `r3` (`/P -4`) through the integer
+     spellings: those with the low bits FFFFFFFC open it, the others are valid dictionaries it
+     doesn't open; `permissions_are_the_low_32_bits` checks the jpdf column for each.
      A `/P` outside the signed 32-bit range is the tolerance kind `PermissionsOutOfRange`, in
      `Scheme::tolerances` (P11; its row is in specs/core/recovery.md).
    - Revisions 5 and 6 read the values ISO 32000-2 gives (ADR 0033 Decision point 4) and the
@@ -623,8 +653,18 @@ a counting wrapper:
 - `a_wrong_or_missing_password_fails_after_the_bounded_work`, `password_input_boundary`,
   `id_boundary`, `the_first_failure_in_order_is_the_result`, `dictionary_entry_bounds`: the
   errors, bounds and order above.
-- `dictionary_edits` (73 rows), `permissions_are_the_low_32_bits` and
+- `dictionary_edits` (78 rows), `permissions_are_the_low_32_bits` and
   `version_4_crypt_filters`: item 3's table.
+- `r234_table` (`src/tests/r234_table.rs`): item 7's revision 2 to 4 engine table,
+  `crates/jpdf-crypt/tests/engines/r234.tsv`, written by `python3 -I
+  crates/jpdf-crypt/probe/r234.py probe <empty scratch dir>` (8,829 rows, about 8 minutes; it
+  needs qpdf, mutool and `openssl`; the script is an independent implementation of Algorithms
+  1, 2 and 5 on hashlib, its own RC4 and `openssl enc`, written from ISO 32000-2, not from
+  jpdf): `table_has_the_scripts_rows` and `rows_read_as_the_engines_agree` (231 rows both
+  engines open, opened by jpdf with qpdf's password kind and key, the row's kinds and, for a
+  `/P` row, its low 32 bits; a refused row of a file both open with another password a wrong
+  password; every other file a dictionary jpdf refuses).
+
 - `a_backend_returning_the_wrong_length_is_an_error`, `password_candidates`,
   `pdfdoc_specials`, `nothing_formatted_holds_a_secret`, `secret_storage`.
 

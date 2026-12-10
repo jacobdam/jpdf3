@@ -1024,14 +1024,16 @@ fn repeats_read_as_the_rebuilt_dictionary() {
             }
         }
     }
-    // 40 rows of 13 shapes and 5 rows of 4, each with 3 passwords. 772 of the 1 620 unlocks
-    // open, and 783 read otherwise than the dictionary with the first entry alone (a test
+    // 40 rows of 13 shapes and 5 rows of 4, each with 3 passwords. 776 of the 1 620 unlocks
+    // open, and 779 read otherwise than the dictionary with the first entry alone (a test
     // that only built repeats read as their first entry couldn't tell the rules apart); both
     // counts are this crate's, pinned so that a change of reading shows here (#912's engine
     // table moved them from 763 and 793: a 1025-byte `/O` or `/U` and a `/Length` of 16 now
-    // open).
+    // open; #881's from 772 and 783: an `r4rc4` `/StdCF` `/Length` whose last entry is a
+    // dictionary (`ad`) or a string (`as`) now opens with the user and the owner password, as
+    // both engines open a `/V2` filter's `/Length` of either type, `r234_table`).
     assert_eq!(compared, (40 * 13 + 5 * 4) * 3);
-    assert_eq!((compared, opened, not_first), (1620, 772, 783));
+    assert_eq!((compared, opened, not_first), (1620, 776, 779));
 }
 
 /// The entry bound counts stored entries, a repeat included (ADR 0033 Enforcement 3), in the

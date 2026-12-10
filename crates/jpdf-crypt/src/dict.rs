@@ -39,7 +39,8 @@ pub struct Scheme {
     pub embedded_files: CryptFilter,
     /// The tolerance kinds reading the dictionary applied (specs/core/recovery.md).
     pub tolerances: Tolerances,
-    /// `/O` and `/U`: 32 bytes for revisions 2 to 4, whose last 16 are zero here; the
+    /// `/O` and `/U`: 32 bytes for revisions 2 to 4, whose last 16 are zero here (and the
+    /// bytes past a shorter revision 3 or 4 `/U`, `UserFieldShort`); the
     /// leading 48 bytes for revisions 5 and 6 (a 32-byte revision 5 or 6 `/O` is all zero
     /// here, and `owner_short` set).
     pub(crate) owner: [u8; 48],
@@ -159,21 +160,17 @@ pub(crate) fn parse(encrypt: &Dict) -> Result<Scheme, CryptError> {
         }
         (owner, user, owner_short)
     } else {
-        (
-            leading(&field::<32>(
-                encrypt,
-                b"O",
-                "/O missing",
-                "/O not 32 bytes",
-            )?),
-            leading(&field::<32>(
-                encrypt,
-                b"U",
-                "/U missing",
-                "/U not 32 bytes",
-            )?),
-            false,
-        )
+        let owner = field::<32>(encrypt, b"O", "/O missing", "/O not 32 bytes")?;
+        // Revisions 3 and 4 compare the first 16 bytes of `/U` (Algorithm 6), and both engines
+        // open a `/U` of 16 to 31 bytes with either password (the engine table, P14); revision
+        // 2 compares all 32, and every other length is refused by both.
+        let u = aes_string(encrypt, b"U", "/U missing", "/U not 32 bytes")?;
+        match (revision, u.len()) {
+            (_, 32) => {}
+            (3 | 4, 16..32) => tolerances = tolerances.with(Tolerance::UserFieldShort),
+            _ => return Err(CryptError::Malformed("/U not 32 bytes")),
+        }
+        (leading(&owner), leading(u), false)
     };
     let aes = if revision >= 5 {
         let owner_key = field(encrypt, b"OE", "/OE missing", "/OE not 32 bytes")?;
@@ -275,6 +272,10 @@ const AESV3_LENGTH_REALS: [f64; 10] = [
     256.0,
     4_294_967_296.0,
 ];
+
+/// The `/V2` and `/AESV2` crypt filter `/Length` reals both engines read as 16 bytes: the
+/// engine table's agreed real rows, compared bit for bit (16.5 and 128.5 split them).
+const V4_LENGTH_REALS: [f64; 2] = [16.0, 128.0];
 
 /// The longest crypt filter name looked up in `/CF` (the 127-byte name limit of ISO 32000-2
 /// Annex C).
@@ -379,8 +380,9 @@ fn aesv3_length_agreed(n: i64) -> bool {
 /// name of an entry of `/CF` whose `/CFM` is `/None` or, for `/V 4`, `/V2` or `/AESV2` with a
 /// `/Length` of 16 if present, for `/V 5`, `/AESV3` with a `/Length` of 32 (bytes, the
 /// standard handler's unit, §7.6.5 Table 25) or 256 (bits, the same table) if present, or
-/// one the engine table marks agreed (an integer `aesv3_length_agreed` accepts, a real of
-/// `AESV3_LENGTH_REALS`, or a direct value of another type but a reference), which adds
+/// one the engine table of its version marks agreed (for `/V 4`, the integer 128, a real of
+/// `V4_LENGTH_REALS`; for `/V 5`, an integer `aesv3_length_agreed` accepts, a real of
+/// `AESV3_LENGTH_REALS`; for both, a direct value of another type but a reference), which adds
 /// `CryptFilterLength` to `tolerances`.
 fn filter(
     d: &Dict,
@@ -463,13 +465,30 @@ fn filter(
             true
         }
         (CryptFilter::AesV3, Some(_)) => true,
+        // `/V2` and `/AESV2` (`r234_table`, specs/core/security-handler.md item 7): qpdf
+        // ignores `/Length` and mutool reads it as bytes below 40 and as bits from 40, so they
+        // agree on 16 and 128 (the 16-byte key), the reals 16.0 and 128.0, and every value of
+        // another type, which both open to the 16-byte key; they split on every other number
+        // (mutool refuses 5 to 15 and 40 to 120 as a wrong password, the rest as an invalid
+        // key length).
         (_, Some(Object::Integer(16))) => false,
-        (_, Some(Object::Integer(_))) => {
+        (_, Some(Object::Integer(128))) => true,
+        (_, Some(Object::Real(r)))
+            if V4_LENGTH_REALS.iter().any(|a| a.to_bits() == r.to_bits()) =>
+        {
+            true
+        }
+        (_, Some(Object::Integer(_) | Object::Real(_))) => {
             return Err(CryptError::Unsupported(
-                "crypt filter /Length other than 16 bytes",
+                "crypt filter /Length not in the engine table",
             ));
         }
-        (_, Some(v)) => return Err(not_a(v, "crypt filter /Length is not an integer")),
+        (_, Some(Object::Ref(_))) => {
+            return Err(CryptError::Unsupported(
+                "indirect value in the encryption dictionary",
+            ));
+        }
+        (_, Some(_)) => true,
     };
     if tolerated {
         *tolerances = tolerances.with(Tolerance::CryptFilterLength);
