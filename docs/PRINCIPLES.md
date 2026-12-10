@@ -122,17 +122,19 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   `cargo xtask ci macos` at `--mib 64`, pushes to main only (task 9, #518); every fuzz target
   under `CappedAlloc` at 1024 MiB with its gauge (`every_target_installs_the_capped_allocator`
   in `xtask/src/fuzz.rs`) and the nightly's replay of each corpus without a sanitizer under
-  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13). Not yet:
-  jpdf-cli's failure messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint`
-  in `cargo xtask ci linux` (task 6); for replayed fuzz inputs, the counted peak against a
+  `ulimit -v 2097152` (task 10, #519; specs/tooling/nightly.md item 13); jpdf-cli's failure
+  messages and `validate_flag` (task 5 part 2, #802); `cargo xtask mem-lint` in `cargo xtask ci
+  linux`, clippy's `disallowed_methods` at `forbid` over the gated code with the std methods of
+  `xtask/mem-lint/clippy.toml` (task 6, #515; specs/tooling/mem-lint.md). Not yet: for replayed
+  fuzz inputs, the counted peak against a
   baseline and the OS peak under 2 GiB − 64 MiB (the replay checks only each exit status, under
   the 1024 MiB cap and the 2 GiB address-space limit).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
   stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
   (specs/core/memory-budget.md, Gate; specs/tooling/cli-dependency-gate.md).
-- **Reviewers check:** an allocation in the gated code goes through `jpdf-mem` (from task 6 the
-  lint sees the std methods it lists; a method it misses is still a finding); input-sized data
+- **Reviewers check:** an allocation in the gated code goes through `jpdf-mem` (the lint sees
+  the std methods it lists; a method it misses is still a finding); input-sized data
   isn't copied through `clone`, `to_owned`, `From`/`Into` or `extend` outside `jpdf-mem`; each
   loop over input that allocates calls `checkpoint()`; a backend call runs inside a reservation
   of its output plus working bytes; a binary or fuzz target that holds the engine installs

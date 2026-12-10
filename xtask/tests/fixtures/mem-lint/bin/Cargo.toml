@@ -1,0 +1,9 @@
+[package]
+name = "mem-lint-fixture-bin"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "mem-lint-fixture-bin"
+path = "main.rs"

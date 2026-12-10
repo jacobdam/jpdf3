@@ -35,11 +35,11 @@ static GAUGE: Fake = Fake {
 fn start_is_refused_one_byte_below_the_state_size() {
     assert_eq!(jpdf_mem::install(&GAUGE), Ok(()));
     let cases = [
-        (HashAlgorithm::Md5, 112),
-        (HashAlgorithm::Sha1, 112),
-        (HashAlgorithm::Sha256, 128),
-        (HashAlgorithm::Sha384, 224),
-        (HashAlgorithm::Sha512, 224),
+        (HashAlgorithm::Md5, 128),
+        (HashAlgorithm::Sha1, 144),
+        (HashAlgorithm::Sha256, 144),
+        (HashAlgorithm::Sha384, 240),
+        (HashAlgorithm::Sha512, 240),
     ];
     for (algorithm, size) in cases {
         GAUGE.counted.store(S - size, Ordering::SeqCst);

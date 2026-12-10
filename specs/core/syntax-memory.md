@@ -128,8 +128,9 @@ the parser, whenever the meter refuses a charge or a checkpoint. No new variant,
   - A site that allocates outside `jpdf-mem` while the charge count is unchanged (a second,
     uncounted allocation next to a counted one). `every_allocation_site_is_a_charge` pins the
     count of each operation, so a site moved off the path fails it; a new uncharged allocation
-    next to the existing ones does not. ADR 0017 task 6's lint (`cargo xtask mem-lint`) is what
-    makes the std methods it lists fail; until then this is a P8 reviewer check.
+    next to the existing ones does not. ADR 0017 task 6's lint (`cargo xtask mem-lint`,
+    specs/tooling/mem-lint.md) makes the std methods it lists fail; an allocation through a
+    method it doesn't list is a P8 reviewer check.
   - A copy of input-sized data through `Clone`, `ToOwned`, `From`/`Into` or `Extend`, which
     neither the counter nor the lint sees (ADR 0017 §3). The crate's non-test code has none
     (the `Arc::clone` of a cached object copies a pointer); new ones are a P8 reviewer check.
