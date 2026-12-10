@@ -125,7 +125,8 @@ def kind(pid: str) -> str:
 
 
 def gone_by_kind(a: list[str], b: list[str]) -> Counter:
-    return Counter(kind(p) for p in set(a) - set(b))
+    """How many files each kind (decrypt by variant) no longer picks: verify's two ids are one file."""
+    return Counter(k for k, _ in {(kind(p), p.split("-")[-1]) for p in set(a) - set(b)})
 
 
 def test_reference(r) -> None:
@@ -148,21 +149,20 @@ def test_reference(r) -> None:
     check({p.rsplit("-", 1)[0] for p in a if p.startswith(("decrypt", "verify"))}
           == {"decrypt-r2", "decrypt-r4", "decrypt-r6", "verify-good", "verify-bad"}, "id prefixes keep today's form")
 
-    for k, n in want.items():  # an added file that ranks among k's picks: exactly one of k's ids moves
-        per_file = 2 if k == "verify" else 1
-        add = next((x for x in blobs(5000, f"added-{k}") if x in r.ranked(el + [x], k)[: n // per_file]), None)
+    for k, n in want.items():  # an added file that ranks among k's picks: exactly one of k's files moves
+        add = next((x for x in blobs(5000, f"added-{k}") if x in r.ranked(el + [x], k)[: n // (2 if k == "verify" else 1)]), None)
         if add is None:
             check(False, f"{k}: an added file ranking among its picks exists")
             continue
         b = plan_ids(r, el + [add])
         gk, fresh = gone_by_kind(a, b), set(b) - set(a)
-        check(gk.get(k) == per_file and all(v <= per_file for v in gk.values()),
+        check(gk.get(k) == 1 and all(v <= 1 for v in gk.values()),
               f"{k}: an added file among its picks displaces exactly one file, and at most one in any kind ({dict(gk)})")
         check(bool(fresh) and all(p.endswith(add) for p in fresh), f"{k}: every new id names the added file")
     low = ["0" * 39 + str(i) for i in range(3)]  # sorts before every other blob, the old position-based worst case
     c = plan_ids(r, el + low)
     gk = gone_by_kind(a, c)
-    check(sum(gk.values()) <= 3 * len(want), f"three files sorting first remove at most three ids per kind ({sum(gk.values())})")
+    check(sum(gk.values()) <= 3 * len(want), f"three files sorting first displace at most three files per kind ({sum(gk.values())})")
     check(all(v <= 3 for v in gk.values()), f"... and at most three in any one kind ({dict(gk)})")
     picked = {p.split("-")[-1] for p in a}
     unpicked = next(x for x in el if x not in picked)
