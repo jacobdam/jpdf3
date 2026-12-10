@@ -251,10 +251,11 @@ a. **Owner instructions:** any untagged owner issue or comment you haven't handl
      until the owner writes there again or the label comes off. So when an item waits on the
      owner, add that label (§0); if it is already on, remove it and add it again (GitHub records
      no event for a label added twice).
-   - **`worker owner-repeat <item>`**: the two newest picks named the same owner item and nothing
+   - **`worker owner-repeat <item>`**: the two newest picks named the same owner item (or the
+     same route, `owner-routed #N`, #689) and nothing
      it covers changed since (its `Notes:` line says when; specs/tooling/next-session.md step 1).
      Post "picked up" for a comment item if it has none, then one tagged comment on the item's
-     issue (the issue it is on; for a PR, the issue the PR closes, else the PR) whose first line
+     issue (the issue it is on, or the route issue; for a PR, the issue the PR closes, else the PR) whose first line
      is `🤖 jpdf-agent picked 3 times with no change: <item>`, saying what it waits on (per the
      last session's journal) and `waiting on owner: <action>`; then add `owner-todo` there
      (remove and re-add it if on). Write no journal, open no PR, exit (the pick log is its
