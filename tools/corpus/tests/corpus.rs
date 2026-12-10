@@ -403,6 +403,18 @@ fn committed_regress_manifest_matches_the_pinned_sources() {
             e.url
         );
         assert!(e.size <= sources::MAX_BUILD_FILE, "{}", e.url);
+        // A git row is a `*.pdf` or a file its own source's extra takes (item 3).
+        if let Some(s) = src {
+            let prefix = format!("{}{}/", s.raw_prefix, s.commit);
+            let path = e.url.strip_prefix(&prefix).unwrap();
+            assert!(
+                path.to_ascii_lowercase().ends_with(".pdf")
+                    || s.extra.iter().any(|x| x.takes(path)),
+                "{} is neither a .pdf nor an extra of {}",
+                e.url,
+                s.name
+            );
+        }
     }
     // Header source lines follow REGRESS order and their counts add up to the rows.
     let counts: Vec<(String, usize)> = m
@@ -513,6 +525,12 @@ fn sources_are_pinned_https_on_allowed_hosts() {
         assert!(s.repo.starts_with("https://"), "{}", s.name);
         manifest::check_url(&s.url("x.pdf")).unwrap();
         assert!(s.raw_prefix.ends_with('/'), "{}", s.name);
+        for x in s.extra {
+            assert!(x.dir.ends_with('/') && !x.dir.starts_with('/'), "{x:?}");
+            assert!(x.ext.starts_with('.') && x.ext.len() > 1, "{x:?}");
+            assert!(!x.ext.eq_ignore_ascii_case(".pdf"), "{x:?}");
+            manifest::check_url(&s.url(&format!("{}1{}", x.dir, x.ext))).unwrap();
+        }
     }
     for s in sources::REGRESS_ARCHIVES {
         assert!(names.insert(s.name), "duplicate source name {}", s.name);
