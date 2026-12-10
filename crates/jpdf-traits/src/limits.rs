@@ -1016,7 +1016,7 @@ mod tests {
     }
 
     #[test]
-    fn default_raster_limits_fit_the_memory_budget() {
+    fn default_raster_limits_fit_the_working_bytes() {
         // A full-size canvas (4 bytes per pixel) with 4 soft-masked layers (5 each), 32 clips
         // (1 each) and one canvas-sized image (4 per pixel) stays within the working bytes:
         // 2^22 x 60 = 240 MiB. This is `check_scene`'s formula, `pixels x (4 + S) + 4 x I`.

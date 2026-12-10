@@ -313,8 +313,8 @@ pipeline (not yet).
   bytes are borrowed), less than three per-stream caps (384 MiB at the defaults) during that step,
   against memory-budget.md's requirement that a jpdf-filters buffer never holds 1.5 × the cap during
   a reallocation. #1008 reconciles them; nothing on the open path decodes streams yet. Its window
-  and tables are on the stack. All of these are charged to the process cap (P8); the image path keeps every allocated
-  input and intermediate buffer within the shared 128 MiB allowance instead, while an input borrowed
+  and tables are on the stack. On top of the process cap (P8), the image path will keep every allocated
+  input and intermediate buffer within the shared 128 MiB allowance, while an input borrowed
   from the file is not charged, as `ImageInputBudget` says (Requirements on future callers). The
   decoder loops allocate nothing (the filling pass writes into the buffer), so they need no
   `checkpoint()`. LZWDecode's code table and string buffer are fixed arrays on the stack (4096

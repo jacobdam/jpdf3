@@ -322,7 +322,7 @@ integer operations per allocation counted by `retained_cost`, which already walk
 ## Tests
 - crates/jpdf-traits/src/limits.rs: `lowered_defaults_are_pinned` (now also `max_file_size`,
   `max_objects_per_parse`, `max_xref_sections`, `max_pages`), `per_parse_objects_hold_a_flat_page_tree`,
-  `default_raster_limits_fit_the_memory_budget` (`check_scene`'s formula within the working
+  `default_raster_limits_fit_the_working_bytes` (`check_scene`'s formula within the working
   bytes); `image_inputs_share_one_allowance`, `default_image_input_allowance_is_exact`,
   `image_input_cap_lowers_only_the_output_cap`, `image_input_budget_saturates`,
   `image_input_budget_charges_capacity`, `image_input_budget_release_returns_dropped_stages`

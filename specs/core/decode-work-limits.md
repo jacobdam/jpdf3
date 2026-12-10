@@ -120,11 +120,12 @@ still renders (specs/core/backend-traits.md, Errors).
 - Memory: one image decode holds at most its working bytes, output included; the decoder's input
   is not in `working_bytes`. In a filter chain such as `[/FlateDecode /DCTDecode]`, or with
   Flate-compressed `JBIG2Globals`, the up-to-128 MiB Flate output that feeds the image decoder is
-  still alive while it runs. Every decoded input buffer alive during one image decode (JBIG2 page
-  data and globals, and intermediate stage outputs) shares one 128 MiB allowance,
-  `Limits::image_input_budget` (#168); the caller's steps are in specs/core/memory-budget.md
-  (Requirements on future code). Above both, the process cap applies (ADR 0017, P8): every buffer
-  goes through `jpdf-mem` and a backend call runs inside an `admit` reservation.
+  still alive while it runs. No image decode call site exists yet (#231). When it lands, every
+  decoded input buffer alive during one image decode (JBIG2 page data and globals, and
+  intermediate stage outputs) must share one 128 MiB allowance, `Limits::image_input_budget`
+  (#168; the caller's steps are in specs/core/memory-budget.md, Requirements on future code), its
+  buffers go through `jpdf-mem` and the backend call runs inside an `admit` reservation (ADR 0017,
+  Requirements on future callers 4), so the process cap applies on top.
 - The toy decoder in the suite's tests charges one operation per output sample plus 64 per
   unit of value in the bytes after the samples (a "repeat count"); its heavy fixtures end in a
   count of 4, and their lighter input is the same length with a count of 0. Its loops run over the input once, so they need no step cap.

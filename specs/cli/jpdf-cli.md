@@ -262,8 +262,8 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   denied"); 512 MiB + 1 is refused with the limit error without being opened;
 - `max_nesting_depth` 256 for arrays/dictionaries (stack-overflow guard);
 - `max_objects_per_parse` 1 048 576 (2^20) objects produced while parsing one indirect object
-  (memory bound for huge arrays/dictionaries; lowered from 2 000 000 by #109 because a parsed
-  object can hold up to 272 bytes of allocator chunks, specs/core/memory-budget.md);
+  (memory bound for huge arrays/dictionaries; lowered from 2 000 000 by #109 for the memory
+  model ADR 0017 retired; the lowered value stays, specs/core/memory-budget.md);
 - `max_objects_per_job` 20 000 000 objects across all parses of the command's one job
   (ADR 0046 point 2: each command is one job, specs/core/job-tally.md; time bound: `[]` is 2 bytes
   but costs an allocation). This is the effective ceiling for very large documents: 1 M
