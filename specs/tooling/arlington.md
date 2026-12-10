@@ -776,7 +776,8 @@ files (about 4.2 MB) in under 1 s in a release build. Generation writes about 2.
   `helper`'s `extra` turned on and for the example moved to `src/bin/`, a graph one naming
   `a` once `helper` depends on `jpdf-arlington`, a scan and a compiled one for a symlink in
   place of the hard link, and two compiled ones for a build script in `helper`
-  (`seen_findings`, an exhaustive match with no wildcard arm).
+  (`seen_findings`, an exhaustive match with no wildcard arm; `seen_cases!` defines `Seen`
+  and each case's test from one list, so a case can't exist without its test).
 - `tools/arlington/src/values.rs` unit tests (item 11), on invented rows: decimals parse
   exactly and print back, 18 digits pass and 19 fail; literals by type (a numeric-looking
   name, each typed miss and each `<type> literal`); gates in order, exactly 8 pass and a 9th is

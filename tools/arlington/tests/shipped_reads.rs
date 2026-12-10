@@ -1061,36 +1061,52 @@ const FIXTURE_TSV: &str = "Key\tType\nA\tinteger\n";
 const OUTSIDE_READ: &str = "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \
      \"/../../tools/arl\", \"ington/data/tsv/T.tsv\"))";
 
-/// The nearest seen neighbour of a "Not seen" case of item 10: [`coverage_tree`] with that one
-/// case changed, so that exactly the findings [`seen_findings`] lists appear.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seen {
+/// Defines [`Seen`] and, for each of its cases, the test that runs it ([`assert_seen`]), from
+/// one list, so a case can't exist without its test.
+macro_rules! seen_cases {
+    ($($(#[$doc:meta])* $case:ident => $test:ident,)*) => {
+        /// The nearest seen neighbour of a "Not seen" case of item 10: [`coverage_tree`] with
+        /// that one case changed, so that exactly the findings [`seen_findings`] lists appear.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Seen {
+            $($(#[$doc])* $case,)*
+        }
+        $(
+            #[test]
+            fn $test() {
+                assert_seen(Seen::$case);
+            }
+        )*
+    };
+}
+
+seen_cases! {
     /// `crates/a/data/edited.tsv` holds the TSV unedited.
-    EditedCopyWhole,
+    EditedCopyWhole => coverage_seen_edited_copy_whole,
     /// `crates/a/data/embedded.txt` holds the TSV with nothing around it.
-    EmbeddedCopyWhole,
+    EmbeddedCopyWhole => coverage_seen_embedded_copy_whole,
     /// `b` also reads `a`'s copy in `crates/a/tests`.
-    OwnTestsCopyReadByAnother,
+    OwnTestsCopyReadByAnother => coverage_seen_own_tests_copy_read_by_another,
     /// `a`'s copy is in `crates/a/sub/tests`, a `tests` directory below the crate's own.
-    NestedTestsCopy,
+    NestedTestsCopy => coverage_seen_nested_tests_copy,
     /// `helper` depends on `jpdf-arlington` (and still reads its own copy).
-    HelperDependsOnArlington,
+    HelperDependsOnArlington => coverage_seen_helper_depends_on_arlington,
     /// The read is under `cfg(not(target_os = "redox"))`.
-    HostTarget,
+    HostTarget => coverage_seen_host_target,
     /// The read is under `cfg(feature = "f2")`.
-    FeatureInAMode,
+    FeatureInAMode => coverage_seen_feature_in_a_mode,
     /// `a` enables `helper`'s feature `extra`.
-    HelperFeatureEnabled,
+    HelperFeatureEnabled => coverage_seen_helper_feature_enabled,
     /// The read is under `cfg(panic = "unwind")`.
-    PanicUnwind,
+    PanicUnwind => coverage_seen_panic_unwind,
     /// The read is under `cfg(not(test))`.
-    NotTest,
+    NotTest => coverage_seen_not_test,
     /// The example's read is in `src/bin/e.rs`.
-    ExampleAsBin,
+    ExampleAsBin => coverage_seen_example_as_bin,
     /// `crates/a/data/link.txt` is a symlink, not a hard link.
-    SymlinkForHardLink,
+    SymlinkForHardLink => coverage_seen_symlink_for_hard_link,
     /// `helper` has a build script.
-    HelperBuildScript,
+    HelperBuildScript => coverage_seen_helper_build_script,
 }
 
 #[cfg(test)]
@@ -1256,7 +1272,7 @@ fn coverage_findings(name: &str, seen: Option<Seen>) -> (Vec<String>, Reads) {
     let r = root.display().to_string();
     let mut all = Vec::new();
 
-    let graph = not_shipped::graph_check(&root, true).unwrap();
+    let graph = not_shipped::graph_check(&root).unwrap();
     // Positive controls: the graph check reads the fixture's own workspace.
     assert!(
         graph.tree.starts_with("jpdf-arlington v0.0.0"),
@@ -1357,71 +1373,6 @@ fn seen_findings(seen: Seen) -> Vec<String> {
 fn assert_seen(seen: Seen) {
     let (all, _) = coverage_findings(&format!("coverage-seen-{seen:?}"), Some(seen));
     assert_eq!(all, seen_findings(seen), "{seen:?}");
-}
-
-#[test]
-fn coverage_seen_edited_copy_whole() {
-    assert_seen(Seen::EditedCopyWhole);
-}
-
-#[test]
-fn coverage_seen_embedded_copy_whole() {
-    assert_seen(Seen::EmbeddedCopyWhole);
-}
-
-#[test]
-fn coverage_seen_own_tests_copy_read_by_another() {
-    assert_seen(Seen::OwnTestsCopyReadByAnother);
-}
-
-#[test]
-fn coverage_seen_nested_tests_copy() {
-    assert_seen(Seen::NestedTestsCopy);
-}
-
-#[test]
-fn coverage_seen_helper_depends_on_arlington() {
-    assert_seen(Seen::HelperDependsOnArlington);
-}
-
-#[test]
-fn coverage_seen_host_target() {
-    assert_seen(Seen::HostTarget);
-}
-
-#[test]
-fn coverage_seen_feature_in_a_mode() {
-    assert_seen(Seen::FeatureInAMode);
-}
-
-#[test]
-fn coverage_seen_helper_feature_enabled() {
-    assert_seen(Seen::HelperFeatureEnabled);
-}
-
-#[test]
-fn coverage_seen_panic_unwind() {
-    assert_seen(Seen::PanicUnwind);
-}
-
-#[test]
-fn coverage_seen_not_test() {
-    assert_seen(Seen::NotTest);
-}
-
-#[test]
-fn coverage_seen_example_as_bin() {
-    assert_seen(Seen::ExampleAsBin);
-}
-
-#[test]
-fn coverage_seen_symlink_for_hard_link() {
-    assert_seen(Seen::SymlinkForHardLink);
-}
-
-#[test]
-fn coverage_seen_helper_build_script() {
-    assert_seen(Seen::HelperBuildScript);
 }
 
 #[cfg(test)]

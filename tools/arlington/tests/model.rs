@@ -1006,7 +1006,7 @@ fn cli_checks_the_vendored_copy_by_default() {
 /// Owner ruling on #60: the data is for tests and tools only.
 /// 1. Through the resolved dependency graph (`cargo tree`, normal and build edges, so
 ///    transitive paths and any manifest syntax count): no package in the shipped set
-///    (a workspace member under a [`SHIPPED_TOOLS`] directory or outside the
+///    (a workspace member under a `shipped_set::SHIPPED_TOOLS` directory or outside the
 ///    `shipped_set::TOOLING_DIRS`) depends on `jpdf-arlington`. Dev-dependencies are
 ///    allowed.
 /// 2. No shipped file names Arlington or is a copy of a vendored TSV ([`shipped_hits`]).
@@ -1019,7 +1019,7 @@ fn no_shipped_crate_uses_the_arlington_data() {
         tree,
         members,
         found,
-    } = graph_check(&root, true).unwrap();
+    } = graph_check(&root).unwrap();
     assert!(tree.contains("/tools/arlington)"), "{tree}");
     // Positive control: a known dependent shows up with the same path prefix.
     assert!(

@@ -67,16 +67,18 @@ pub struct Graph {
 /// The resolved-graph check of item 10 on the workspace at `root` (a canonical path, as cargo
 /// prints package paths): `cargo tree --workspace --target all --all-features -e normal,build
 /// -i jpdf-arlington` and the members from `cargo tree --workspace --depth 0`, both
-/// `--offline`, and `--locked` when `locked` (a fixture workspace has no lockfile). `Err` when
-/// either run fails or prints something other than UTF-8.
-pub fn graph_check(root: &Path, locked: bool) -> Result<Graph, String> {
+/// `--offline --locked`. `Err` when either run fails or prints something other than UTF-8.
+pub fn graph_check(root: &Path) -> Result<Graph, String> {
     let run = |args: &[&str]| -> Result<String, String> {
-        let mut cmd = Command::new(env!("CARGO"));
-        cmd.args(["tree", "--workspace", "--offline", "--prefix", "none"]);
-        if locked {
-            cmd.arg("--locked");
-        }
-        let out = cmd
+        let out = Command::new(env!("CARGO"))
+            .args([
+                "tree",
+                "--workspace",
+                "--offline",
+                "--locked",
+                "--prefix",
+                "none",
+            ])
             .args(args)
             .current_dir(root)
             .output()
