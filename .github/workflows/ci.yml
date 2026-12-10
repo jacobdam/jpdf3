@@ -498,12 +498,16 @@ jobs:
       - name: Verdict (smoke)
         id: verdict
         run: |
+          # --test-drop only with a judge copy that has test_drop.py: the PR that adds it runs this
+          # workflow against main's older verdict.py, which does not know the flag.
+          drop=()
+          [ -f judge/ops/judge/test_drop.py ] && drop=(--test-drop test-drop/test-drop.json)
           python3 judge/ops/judge/verdict.py --tier smoke --ref judge-ref/ref/smoke --results results/smoke \
             --corpus corpus/smoke --probes judge-ref/probes \
             --baseline-status "${{ steps.base.outputs.status }}" --baseline baseline/baseline.json \
             --journeys pr/specs/journeys --base-journeys judge/specs/journeys \
             --e2e e2e/e2e-linux/e2e.json e2e/e2e-macos/e2e.json \
-            --junit results/smoke/junit.xml --test-drop test-drop/test-drop.json --out report
+            --junit results/smoke/junit.xml "${drop[@]}" --out report
       - if: always()
         run: cat report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Download exam results (nightly)
