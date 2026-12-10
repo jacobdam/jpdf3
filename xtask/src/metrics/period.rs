@@ -568,6 +568,12 @@ mod tests {
         .unwrap_err();
         assert!(e.starts_with("retros.txt line 2: unexpected"), "{e}");
         assert!(e.ends_with(": two lines 2 for docs/retros/0004.md"), "{e}");
+        let e = parse_heads(
+            "origin/main:docs/retros/0004.md:3:Period: none\n\
+             origin/main:docs/retros/0004.md:3:x:1:y\n",
+        )
+        .unwrap_err();
+        assert!(e.ends_with(": two lines 3 for docs/retros/0004.md"), "{e}");
     }
 
     #[test]
@@ -578,6 +584,15 @@ mod tests {
         assert!(at("--no-column").is_some());
         assert!(at("--no-column") < at("-e"));
         assert_eq!(at("origin/main").map(|i| i + 1), at("--"));
+        // Every option, and the values of `-m` and `-e`, before the revision (R3.2).
+        let rev = at("origin/main").unwrap_or(0);
+        for w in ["--no-color", "--no-column", "-n", "-m", "3", "-e", "^"] {
+            assert!(at(w).is_some_and(|i| i < rev), "{w}");
+        }
+        let options = RECORD_GREP_ARGS
+            .iter()
+            .filter(|a| a.starts_with('-') && **a != "--");
+        assert_eq!(options.count(), 5);
     }
 
     #[test]
