@@ -54,6 +54,7 @@ const UPAD: &str = "0021446990b9e4114071a4d9104984c1";
 /// can't lose its last digit and shrink by a byte unseen (#971).
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "odd hex digit count: {s}");
+    assert!(s.bytes().all(|b| b.is_ascii_hexdigit()), "not hex: {s}");
     (0..s.len())
         .step_by(2)
         .map(|i| {

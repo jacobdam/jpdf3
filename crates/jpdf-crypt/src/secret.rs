@@ -120,8 +120,8 @@ pub(crate) fn wipe(v: &mut Vec<u8>) {
 
 /// `Drop`'s wipe has no test, and the mutant that empties it survives (audit 0009, #971): Rust
 /// forbids calling `drop` directly, and reading the bytes after the value is gone takes code
-/// the crate forbids (CONSTITUTION 3), so no safe test can observe it. Review guards it, and the
-/// `black_box` keeps the compiler from removing the store.
+/// the crate forbids (CONSTITUTION 3), so no safe test can observe it. Review guards it; the
+/// `black_box` makes removing the store less likely, best effort only (docs/PRINCIPLES.md P12).
 #[cfg(test)]
 mod tests {
     use super::Secret;

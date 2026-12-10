@@ -31,7 +31,8 @@ const PATH: [PathSegment; 1] = [PathSegment::MoveTo(Point { x: 0.0, y: 0.0 })];
 
 /// `check_scene`'s stack grows once for one clip, to 4 entries of 16 bytes: a soft cap of
 /// exactly 64 bytes checks the scene, 63 is the memory limit (the unit test
-/// `the_clip_stack_needs_each_growth_exactly` pins the same growth on a test meter).
+/// `the_clip_stack_needs_each_growth_exactly` pins the same growth on a test meter), and so is
+/// 64 while another byte is reserved on the process's meter.
 #[test]
 fn the_process_gauge_bounds_the_scene_check() {
     jpdf_mem::install(&GAUGE).expect("the only install in this process");
@@ -53,4 +54,11 @@ fn the_process_gauge_bounds_the_scene_check() {
         GAUGE.0.store(room, SeqCst);
         assert_eq!(check(), want, "room {room}");
     }
+    // The check sees the process's other reservations: with one byte held, 64 bytes of room
+    // are the memory limit, and the same room checks the scene once it is released.
+    GAUGE.0.store(64, SeqCst);
+    let held = jpdf_mem::admit(1).expect("one byte of room");
+    assert_eq!(check(), Err(BackendError::LimitExceeded("memory")));
+    drop(held);
+    assert_eq!(check(), Ok(()));
 }

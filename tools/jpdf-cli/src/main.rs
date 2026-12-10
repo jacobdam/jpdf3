@@ -727,28 +727,40 @@ mod tests {
         }
     }
 
-    /// Fails its first `read` call with `kind`, then gives `data`.
-    struct FailsOnce(Option<io::ErrorKind>, &'static [u8]);
+    /// Answers each `read` call with the next step: bytes (one step per call, each shorter
+    /// than a chunk) or an error of that kind; then end of file.
+    struct Script(std::collections::VecDeque<Result<&'static [u8], io::ErrorKind>>);
 
-    impl Read for FailsOnce {
+    impl Read for Script {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            match self.0.take() {
-                Some(kind) => Err(io::Error::from(kind)),
-                None => self.1.read(buf),
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(kind)) => Err(io::Error::from(kind)),
+                Some(Ok(data)) => (&*data).read(buf),
             }
         }
     }
 
-    /// An interrupted `read` is retried (#971): the bytes after it are all read. Any other
-    /// error kind ends the read as that I/O error, not retried.
+    /// An interrupted `read` is retried (#971), first or after bytes were read: every byte
+    /// after it is read. Any other error kind ends the read as that I/O error, not retried.
     #[test]
     fn read_retries_an_interrupted_read_only() {
-        let got = read_capped(FailsOnce(Some(io::ErrorKind::Interrupted), b"abc"), 3, 100);
-        assert_eq!(got.ok(), Some(b"abc".to_vec()));
-        let got = read_capped(FailsOnce(Some(io::ErrorKind::WouldBlock), b"abc"), 3, 100);
-        match got {
-            Err(Capped::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::WouldBlock),
-            other => panic!("expected the I/O error, got {other:?}"),
+        use io::ErrorKind::{Interrupted, WouldBlock};
+        let run = |steps: Vec<Result<&'static [u8], io::ErrorKind>>| {
+            read_capped(Script(steps.into()), 3, 100)
+        };
+        let first = run(vec![Err(Interrupted), Ok(b"abc")]);
+        assert_eq!(first.ok(), Some(b"abc".to_vec()));
+        let later = run(vec![Ok(b"ab"), Err(Interrupted), Ok(b"c")]);
+        assert_eq!(later.ok(), Some(b"abc".to_vec()));
+        for steps in [
+            vec![Err(WouldBlock), Ok(&b"abc"[..])],
+            vec![Ok(b"ab"), Err(WouldBlock)],
+        ] {
+            match run(steps) {
+                Err(Capped::Io(e)) => assert_eq!(e.kind(), WouldBlock),
+                other => panic!("expected the I/O error, got {other:?}"),
+            }
         }
     }
 

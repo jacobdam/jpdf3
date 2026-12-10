@@ -1921,8 +1921,9 @@ mod tests {
     /// nothing or one end of line; and the keyword at a line start.
     #[test]
     fn the_startxref_layout_needs_every_part() {
-        let cases: [(&[u8], bool); 12] = [
+        let cases: [(&[u8], bool); 13] = [
             (b"startxref\n\n%%EOF\n", false),
+            (b"startxref\n12%%EOF\n", false),
             (b"startxref\n0\n%%EOF", true),
             (b"startxref\r\n123\r\n%%EOF\r\n", true),
             (b"startxref\r12\r%%EOF\r", true),

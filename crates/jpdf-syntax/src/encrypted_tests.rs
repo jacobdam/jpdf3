@@ -530,14 +530,23 @@ fn encrypt_comes_from_the_newest_trailer() {
 /// 432 of `<< /Filter /Standard >>`: the entry overhead (64), the `Arc` of a 32-byte `Object`
 /// and its two counters (48 bytes, a 64-byte chunk), the entry buffer of 4 entries of 56 bytes
 /// (224 bytes, a 240-byte chunk) and the two 32-byte chunks of `Filter` and `Standard`; the 144
-/// of the 100-byte `/ID`, the lexer's 128-byte buffer as a 144-byte chunk.
+/// of the 100-byte `/ID`, the lexer's 128-byte buffer as a 144-byte chunk; the 512 of the same
+/// dictionary with a 17-byte `/O`: 80 more, the 32-byte chunk of `O` and the 48-byte chunk of
+/// the string's 32-byte buffer (by its length, 17 bytes, it would be a 32-byte chunk, S1.5 of
+/// PR #1319).
 #[test]
 fn the_locked_documents_data_is_retained_bytes() {
-    assert_eq!(size_of::<Object>(), 32);
-    assert_eq!(size_of::<(Vec<u8>, Object)>(), 56);
+    // The literal costs are those of a 64-bit layout; elsewhere the measured costs alone are
+    // checked against the open and the limit (S1.4 of PR #1319).
+    let layout64 = cfg!(target_pointer_width = "64");
+    if layout64 {
+        assert_eq!(size_of::<Object>(), 32);
+        assert_eq!(size_of::<(Vec<u8>, Object)>(), 56);
+    }
     let direct = "<< /Filter /Standard /CF << /StdCF 5 0 R >> >>";
     let long = "ab".repeat(100);
     let long_id = format!("/ID [<{long}> <00>]");
+    let short_o = format!("<< /Filter /Standard /O <{}> >>", "ab".repeat(17));
     // (trailer, dictionary, its cost, the /ID's hex, its cost, exempt entries, total)
     for (trailer, dict, dict_cost, id_hex, id_cost, exempt, total) in [
         (
@@ -585,13 +594,25 @@ fn the_locked_documents_data_is_retained_bytes() {
             3,
             2064,
         ),
+        (
+            format!("{ID} /Encrypt {short_o}"),
+            &short_o,
+            512,
+            "0011",
+            32,
+            0,
+            544,
+        ),
     ] {
         let (data, _) = one(&trailer);
         let cost = encrypted(&data).retained_bytes();
-        assert_eq!(parsed_cost(dict), dict_cost, "{trailer}");
-        assert_eq!(string_cost(id_hex), id_cost, "{trailer}");
+        let (dict_measured, id_measured) = (parsed_cost(dict), string_cost(id_hex));
         assert_eq!(dict_cost + id_cost + 64 * exempt, total, "{trailer}");
-        assert_eq!(cost, total, "{trailer}");
+        assert_eq!(cost, dict_measured + id_measured + 64 * exempt, "{trailer}");
+        if layout64 {
+            let pinned = (dict_cost, id_cost, total);
+            assert_eq!((dict_measured, id_measured, cost), pinned, "{trailer}");
+        }
         let with = |max_retained_bytes_per_document| Limits {
             max_retained_bytes_per_document,
             ..Limits::default()
@@ -600,8 +621,8 @@ fn the_locked_documents_data_is_retained_bytes() {
         assert_eq!(doc.retained_bytes(), cost, "{trailer}");
         // S4.1: one byte below the dictionary's cache cost, the most at which the cache
         // declines it, an uncached dictionary is still charged in full.
-        let declined = dict_cost - 1;
-        for max in [cost - 1, declined, id_cost + 64 * exempt, 0] {
+        let declined = dict_measured - 1;
+        for max in [cost - 1, declined, id_measured + 64 * exempt, 0] {
             assert_eq!(
                 XrefDocument::open(&data, &with(max)).map(|_| ()),
                 Err(SyntaxError::LimitExceeded("retained bytes")),
