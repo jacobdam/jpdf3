@@ -13,14 +13,16 @@ file whose type they have just checked (#115 items 2 and 5, audit 0002).
 - `OPEN_FLAGS: Option<i32>`: macOS `O_NONBLOCK` (`0x0004`; an open never acquires a
   controlling terminal there, so no `O_NOCTTY`); Linux on x86, x86_64, arm, aarch64, riscv64,
   powerpc64 and s390x `O_NONBLOCK | O_NOCTTY` (`0o4000 | 0o400`, the generic `<fcntl.h>`
-  values); `None` everywhere else (mips, sparc, alpha and parisc use other values). The Linux
-  architecture list exists once, in a private `LINUX_GENERIC` constant that this and
-  `OPEN_FLAGS_KNOWN` read.
+  values); `None` everywhere else (mips, sparc, alpha and parisc use other values). One
+  `cfg!` chain over a private `LINUX_GENERIC` list selects it.
 - `OPEN_FLAGS_KNOWN: bool`: `true` on macOS and the listed Linux architectures, the targets
-  whose values the crate knows, and set apart from `OPEN_FLAGS`. A FIFO test that needs the
-  non-blocking open returns early where `OPEN_FLAGS` is `None`, but fails there when
-  `OPEN_FLAGS_KNOWN` is `true`, so a filtered or per-package run can't skip on a target whose
-  flags regressed to `None` (#661).
+  whose values the crate knows. It has its own copy of the target list, not `LINUX_GENERIC`, so
+  that it stays `true` when `OPEN_FLAGS` regresses to `None` on one of them, whether through an
+  arm of `OPEN_FLAGS` or an architecture dropped from `LINUX_GENERIC`. A FIFO test that needs
+  the non-blocking open returns early where `OPEN_FLAGS` is `None`, but fails there when
+  `OPEN_FLAGS_KNOWN` is `true`, so a filtered or per-package run can't skip on such a target
+  (#661). A target dropped from both lists at once is caught only by
+  `flags_are_known_on_ci_targets` (its own third copy), in a run that includes jpdf-fsio.
 - `open_nonblocking(path) -> io::Result<File>`: a read-only open with `OPEN_FLAGS` added (plain
   flags when `None`, and on non-unix targets). A FIFO with no writer then opens at once instead
   of blocking, and a terminal never becomes the controlling terminal. Regular-file reads are

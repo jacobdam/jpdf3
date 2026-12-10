@@ -27,11 +27,26 @@ const LINUX_GENERIC: bool = cfg!(all(
 ));
 
 /// Whether this crate knows the flag values of the target it is built for: macOS and the
-/// listed Linux architectures. Set apart from [`OPEN_FLAGS`], so a test that needs the
-/// non-blocking open can fail, instead of skipping, when it finds `OPEN_FLAGS` `None` where
-/// this is `true`: a filtered or per-package run then can't hide a regression of the flags
+/// Linux architectures of `LINUX_GENERIC`. It keeps its own copy of the list, on purpose: a
+/// test that needs the non-blocking open fails, instead of skipping, when it finds
+/// `OPEN_FLAGS` `None` where this is `true`, so a filtered or per-package run can't hide a
+/// regression of `OPEN_FLAGS`, whether in its arms or in `LINUX_GENERIC`
 /// (specs/tooling/fsio.md).
-pub const OPEN_FLAGS_KNOWN: bool = cfg!(target_os = "macos") || LINUX_GENERIC;
+pub const OPEN_FLAGS_KNOWN: bool = cfg!(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "powerpc64",
+            target_arch = "s390x"
+        )
+    )
+));
 
 /// The flags [`open_nonblocking`] adds to a read-only open, or `None` where we don't know the
 /// values (the open then uses plain flags, and only the caller's `stat` checks guard against
