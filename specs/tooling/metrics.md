@@ -20,7 +20,7 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   - line 2 `Kind: daily` or `Kind: weekly` and line 3 `Period: YYYY-MM-DD..YYYY-MM-DD` (real
     dates, the first not after the last): its period ends on the second date;
   - line 2 `Kind: incident` and line 3 `Period: none`: no dated end, so both lookups skip it;
-  - a line 2 that, after leading spaces and in any case, doesn't start with `kind` (retros
+  - a line 2 that, after leading whitespace and in any case, doesn't start with `kind` (retros
     0001–0003, whose line 2 is empty): weekly, its period ending the UTC day before its commit
     (`%ct`);
   - a line 2 that does (`Kind: monthly`, `kind: daily`, ` Kind: daily`, `Kind : daily`) but
@@ -51,7 +51,9 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      `grep.column` setting from adding a field). A line without the `origin/main:` prefix is
      an error. Only lines of a record path (`docs/retros/NNNN.md`, then `:`) are split, so
      another file's name, one holding `:` included, is skipped; a record line without a
-     digits-only line number and its `:` is an error. Only lines 2 and 3 of a record are
+     digits-only line number and its `:` is an error, and so is a second line 2 or 3 for one
+     record (a file named after a record path and `:`, such as `0004.md:2:x`, would print
+     one). Only lines 2 and 3 of a record are
      read, and only as the forms under Period;
   3. the driver's session index: `--index FILE`, default `ops/logs/index.tsv`. The file is
      git-ignored and exists only in the main checkout, so a session in a worktree passes the
@@ -332,7 +334,7 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   `None`, a missing line 3) refused with its record and line, next to its nearest misses
   (a one-day period, an exact incident line); and malformed `retros.txt` lines (no
   `origin/main:` prefix, no line number, a non-digit or empty line number, a record path with
-  nothing after it), with a colon in the text kept and the lines of README.md,
+  nothing after it), with a colon in the text kept, a second line 2 for one record refused, and the lines of README.md,
   0000-pilot.md, a name holding `:` and `0004.md.bak` skipped.
 - xtask/tests/metrics.rs runs `cargo xtask metrics --from <fixture>` end to end: the report's
   numbers for xtask/tests/fixtures/metrics/ (the CI section and `metrics.json` included), the

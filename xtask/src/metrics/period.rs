@@ -118,10 +118,15 @@ fn parse_heads(text: &str) -> Result<BTreeMap<&str, [Option<&str>; 2]>, String> 
             return Err(bad());
         }
         let slot = out.entry(path).or_default();
-        match no {
-            "2" => slot[0] = Some(body),
-            "3" => slot[1] = Some(body),
-            _ => {}
+        let cell = match no {
+            "2" => &mut slot[0],
+            "3" => &mut slot[1],
+            _ => continue,
+        };
+        // A second line with the same number comes from another file whose name starts with
+        // the record path and `:` (`0004.md:2:x`); refuse it rather than pick one.
+        if cell.replace(body).is_some() {
+            return Err(format!("{}: two lines {no} for {path}", bad()));
         }
     }
     Ok(out)
@@ -555,14 +560,24 @@ mod tests {
         .unwrap();
         assert_eq!(h.len(), 1);
         assert_eq!(h.get(R4), Some(&[Some("Kind: daily"), None]));
+        // A file named after a record path and `:` gives a second line 2: refused (R2.2).
+        let e = parse_heads(
+            "origin/main:docs/retros/0004.md:2:Kind: daily\n\
+             origin/main:docs/retros/0004.md:2:Kind: weekly:1:x\n",
+        )
+        .unwrap_err();
+        assert!(e.starts_with("retros.txt line 2: unexpected"), "{e}");
+        assert!(e.ends_with(": two lines 2 for docs/retros/0004.md"), "{e}");
     }
 
     #[test]
     fn the_grep_has_no_column_field() {
         // `grep.column=true` would print `<path>:<line>:<col>:<text>` (PR #1278 R1.2).
-        assert!(RECORD_GREP_ARGS.contains(&"--no-column"));
-        let i = RECORD_GREP_ARGS.iter().position(|a| *a == "--no-column");
-        assert!(i < RECORD_GREP_ARGS.iter().position(|a| *a == "--"));
+        // An option after the revision is read as a revision (PR #1278 R2.1).
+        let at = |w: &str| RECORD_GREP_ARGS.iter().position(|a| *a == w);
+        assert!(at("--no-column").is_some());
+        assert!(at("--no-column") < at("-e"));
+        assert_eq!(at("origin/main").map(|i| i + 1), at("--"));
     }
 
     #[test]
