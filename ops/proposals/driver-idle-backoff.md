@@ -39,7 +39,8 @@ After `run_session`, the driver reads the session's own pick from the pick log a
   session whose pick is not `idle` (no pick line, an exit 2 line and a failed session included).
 - The three settings (`JPDF_IDLE_PAUSE_MIN`, `JPDF_IDLE_PAUSE_MAX`, `JPDF_IDLE_POLL`) must each be a
   whole number from 1 to 999999; anything else (0, empty, a word, negative) is its default, so a
-  0 step can't make the wait spin.
+  0 step can't make the wait spin. `IDLE_PAUSE_MIN` is expected to be at most `IDLE_PAUSE_MAX`;
+  nothing compares them, so a larger MIN makes the first idle wait MIN, and the later ones MAX.
 - `idle_sleep <wait> <started>` sleeps in steps of `IDLE_POLL` (120 s). After each step it
   returns early when `ops/HALT` exists (the loop's halt check then exits) or when
   `owner_active <started>` finds owner text since the session started.
@@ -93,7 +94,7 @@ agree on which text is the owner's.
 **Security** (the pick log is unprotected, specs/tooling/next-session.md, Security): a session can
 write any line, so the driver compares field 3 with the literal `idle` and uses nothing else from
 the file; no field reaches a command. A forged `idle` line makes the driver wait at most
-`IDLE_PAUSE_MAX` (30 min) per session, never stops the loop: the next session runs after it and
+the larger of the two settings (`IDLE_PAUSE_MAX`, 30 min, by default) per session, never stops the loop: the next session runs after it and
 its real pick resets the wait. The owner-text check reads only from GitHub, through the owner's
 login and the tag rule `owner-issues.sh` uses; a stranger's comment or a tagged one never ends a
 wait (and ending a wait early is harmless: the next session's pick decides).
