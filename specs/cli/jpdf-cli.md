@@ -109,7 +109,7 @@ tolerance the reader applies, with its kind in `Document::recovery()`, its fixtu
 miss and how qpdf, mutool and pdfinfo read it (ADR 0021 points 1 and 7); this list explains
 those a user of the CLI meets. The report changes no output and no exit code, except for a
 file whose open the report's own resolves (the catalog's `/Type` and the root's `/Type` and
-`/Count` as references, above) take over a limit: that file prints no `info` output and exits
+`/Count` as references, above) take over a limit: that file writes nothing to stdout and exits
 2 with `limit exceeded: …` on stderr, as for any limit (specs/core/recovery.md, Behavior
 item 4).
 - **Update trailers that omit entries.** §7.5.6 says an update's trailer should repeat the
