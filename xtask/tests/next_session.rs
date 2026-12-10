@@ -8029,6 +8029,152 @@ fn step1_repeat_pick_of_a_pr_comment() {
     assert_eq!(pick(&[feed, set("picks.tsv", after)]), first);
 }
 
+/// The pick's state (`item_state`) when the pick is `first` and has one; else `None`.
+fn state_of(changes: &[(&str, Option<String>)], first: &str) -> Option<String> {
+    let out = String::from_utf8(run_with(changes).ok()?.stdout).ok()?;
+    out.starts_with(&format!("{first}\n"))
+        .then(|| item_state(&out))
+        .flatten()
+}
+
+/// #689: a route issue's pick (`<type> owner-routed #N`, each of the three types) that repeats
+/// with nothing changed turns into `worker owner-repeat #N`, as an owner item's does (#680);
+/// a label on the route, a PR closing it, or another item between breaks the row; once the
+/// alarm's `owner-todo` is on the route, it is no longer picked.
+#[test]
+fn step1_repeat_pick_of_a_route_issue() {
+    const T1: &str = "2026-11-29T03:28:00Z";
+    const T2: &str = "2026-11-29T03:38:00Z";
+    let feed = feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]);
+    let line = format!("{TAG} w\nOwner instruction: {ROUTED}");
+    // The route issue in both inputs (it is open, so `issues.json` lists it with its labels),
+    // and `prs` as `prs.json`'s extra entries.
+    let changes = |l: &[&str], prs: &[String], log: Option<String>| {
+        let mut c = vec![
+            feed.clone(),
+            works(&[work(52, Some("jacobdam"), &line, l)]),
+            plus("issues.json", &[issue(52, "w", l)]),
+            plus("prs.json", prs),
+        ];
+        if let Some(t) = log {
+            c.push(set("picks.tsv", t));
+        }
+        c
+    };
+    let twice =
+        |first: &str, s: &str| format!("{}{}", log_pick(T1, first, s), log_pick(T2, first, s));
+    for (l, first) in [
+        (&["owner-work"][..], "worker owner-routed #52"),
+        (
+            &["owner-work", "design"][..],
+            "design-technical owner-routed #52",
+        ),
+        (
+            &["owner-work", "design-product", "design"][..],
+            "design owner-routed #52",
+        ),
+    ] {
+        let s = state_of(&changes(l, &[], None), first).expect(first);
+        let o = run_with(&changes(l, &[], Some(twice(first, &s)))).unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert!(
+            out.starts_with("worker owner-repeat #52\n"),
+            "{first}: {out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "- owner item #52 was picked at {T1} and at {T2} with the same state {s} "
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains("- ops/TICK.md §2 rule a (a repeated pick)\n"),
+            "{out}"
+        );
+        assert!(!out.contains("- ops/tick/"), "{out}");
+    }
+
+    let first = "worker owner-routed #52";
+    let s = state_of(&changes(&["owner-work"], &[], None), first).expect(first);
+    // Near misses: a label on the route (a claim), a PR closing it (closed unmerged, so the
+    // route is still picked), another pick between, the same state under another route.
+    let log = Some(twice(first, &s));
+    assert_eq!(
+        pick(&changes(&["owner-work", "in-progress"], &[], log.clone())),
+        first
+    );
+    let closed = pr(345, "CLOSED", "Closes #52", "t/52-q", &[], "[]");
+    assert_eq!(
+        pick(&changes(&["owner-work"], &[closed], log.clone())),
+        first
+    );
+    let between = format!(
+        "{}{}{}",
+        log_pick(T1, first, &s),
+        log_pick("2026-11-29T03:30:00Z", "worker ready #19", ""),
+        log_pick(T2, first, &s)
+    );
+    assert_eq!(pick(&changes(&["owner-work"], &[], Some(between))), first);
+    let other = twice("worker owner-routed #53", &s);
+    assert_eq!(pick(&changes(&["owner-work"], &[], Some(other))), first);
+    // An unrelated PR doesn't change the state.
+    let unrelated = pr(700, "OPEN", "Closes #701", "t/701-z", &[], "[]");
+    assert_eq!(
+        pick(&changes(&["owner-work"], &[unrelated], log.clone())),
+        "worker owner-repeat #52"
+    );
+    // The alarm's label parks the route: neither the route nor an alarm is picked.
+    let parked = pick(&changes(&["owner-work", "owner-todo"], &[], log));
+    assert!(!parked.contains("#52"), "{parked}");
+}
+
+/// #689: a PR route (`worker owner-routed #<PR>`, #686) repeats into `worker owner-repeat
+/// #<PR>`; the issue it closes is a subject, so a label there changes the state, and the
+/// alarm's `owner-todo` there parks the PR.
+#[test]
+fn step1_repeat_pick_of_a_pr_route() {
+    const T1: &str = "2026-11-29T03:28:00Z";
+    const T2: &str = "2026-11-29T03:38:00Z";
+    let first = "worker owner-routed #340";
+    let changes = |l: &[&str], rollup: &str, log: Option<String>| {
+        let mut c = vec![
+            feed_plus(&[feed_comment("comment", ROUTED, FLOOR)]),
+            set("issues.json", format!("[{}]", issue(301, "f", l))),
+            set(
+                "prs.json",
+                route_line(
+                    &format!(
+                        "[{}]",
+                        pr(340, "OPEN", "Closes #301", "t/301-y", &[], rollup)
+                    ),
+                    ROUTED,
+                ),
+            ),
+        ];
+        if let Some(t) = log {
+            c.push(set("picks.tsv", t));
+        }
+        c
+    };
+    let s = state_of(&changes(&[], "[]", None), first).expect(first);
+    let log = Some(format!(
+        "{}{}",
+        log_pick(T1, first, &s),
+        log_pick(T2, first, &s)
+    ));
+    assert_eq!(
+        pick(&changes(&[], "[]", log.clone())),
+        "worker owner-repeat #340"
+    );
+    // The PR's checks changed (still failing), or a label on #301: picked as before.
+    let bad = r#"[{"__typename":"CheckRun","name":"j","conclusion":"FAILURE"}]"#;
+    assert_eq!(pick(&changes(&[], bad, log.clone())), first);
+    assert_eq!(pick(&changes(&["bug"], "[]", log.clone())), first);
+    // The alarm's `owner-todo` on #301 parks the PR.
+    let parked = pick(&changes(&["owner-todo"], "[]", log));
+    assert!(!parked.contains("#340"), "{parked}");
+}
+
 /// An entry of `owner-work.json` (ADR 0020, #685): an open issue with its author (`null` for
 /// none), body and labels.
 fn work(n: u64, login: Option<&str>, body: &str, l: &[&str]) -> String {

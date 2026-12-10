@@ -44,6 +44,7 @@ records* (owner sessions included) classed by their issue's `area:` kind, the sp
 `[capacity]` in `ops/areas.toml`, the override, the product queue (`exit-path` first) and the Ops
 queue, rule d's ops terms (step 4), the work mix over work records, and the pick log's sixth
 field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json` (input 19).
+#689 extends step 1's repeat-pick alarm to route picks (`owner-routed #N`, an issue or a PR).
 
 - **Output.** Exit 0 and, on stdout, a first line (the **pick**) and a brief:
   - first line: `<type> <step> <reference>`, `audit due`, `retro due`, `planner due`,
@@ -54,7 +55,7 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
 
     | Step | TICK rule | First line |
     |---|---|---|
-    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
+    | 1 | a | `worker owner-routed #N` (an issue or a PR), `design-technical owner-routed #N`, `design owner-routed #N`, `owner-feed` (#694), `worker owner-comment <url>` (a review body), `worker owner-repeat <url>` or `worker owner-repeat #N` (a route, #689) (`worker owner-done #N` is gone since #695: closed owner issues are `owner-feed` items) |
     | 2 | b | `worker main-red run <databaseId>` |
     | 3 | c | `worker own-pr #N`, `worker scheduler-bug #N`, `worker design-window #N` (the lowest of every due design PR it lists, #896) |
     | 4 | d | `worker crash-security #N` |
@@ -324,7 +325,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        routed item's URL, `gh pr list --state all --search '"Closes #<n>" in:body'`. A route
        that waits (a skip label, or an open PR linking it) keeps its items routed, so nothing
        in step 1 picks them; a linking PR is a PR route (below). This term comes after the
-       review bodies (#687);
+       review bodies (#687). A route's pick, issue or PR, is an item pick for the repeat-pick
+       alarm below (#689);
      - **PR routes**, in the same term (#686, ADR 0020 invariant 3). An open PR of `prs.json`
        (an agent PR: tagged, by the owner account) is a *PR route* when its body has a line
        `Owner instruction: <URL>` naming a routable comment, as a route issue's line does (each
@@ -410,12 +412,15 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        wait for the next owner-feed pick (at most 25 per brief, ADR 0020 step 1.3)`. The pick
        names no single item, so it has no state and the repeat-pick alarm never applies to it
        (Limits);
-     - **the repeat-pick alarm** (#667 ask 2, #680), applied to the pick the two terms above
+     - **the repeat-pick alarm** (#667 ask 2, #680), applied to the pick the terms above
        make (#694: the review body's `owner-comment <url>`, as `owner-issue #N` and the
-       comment's `owner-comment <url>` were before #694; never `owner-feed` or `owner-done`). The pick's *item* is
+       comment's `owner-comment <url>` were before #694; #689: a route's `<type> owner-routed
+       #N`, `<type>` `worker`, `design-technical` or `design`; never `owner-feed` or
+       `owner-done`). The pick's *item* is
        `#N` or `<url>`; its *state* is FNV-1a 64 (16 lowercase hex digits) of a text that lists
-       the item, then the labels (sorted) of each of its subjects (step 1's parked term: `N`;
-       for a URL, its number and the issue an agent PR with that number links; `-` for one
+       the item, then the labels (sorted) of each of its subjects (step 1's parked term: `N`,
+       or for a URL its number, and the issue an agent PR with that number links, which for a
+       PR route `#N` is the issue it closes, #689; `-` for one
        `issues.json` doesn't list), then, for each agent PR in `prs.json` of any state that is
        a subject, links one, or (for a URL) names the URL in its body, the PR's number and the
        FNV-1a 64 of its whole parsed object but `mergeable`, which GitHub recomputes lazily
@@ -427,8 +432,8 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        as the pick log's fifth field. When the two newest exit-0 lines of input 24 (lines with
        exit 1 or 2 are skipped: no session worked a pick; outcome lines, #711, are no exit-0
        lines either) are both well-formed five-field lines
-       whose first line is this pick (`owner-issue` or `owner-comment` of this item, not
-       `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
+       whose first line is this pick (`owner-issue` or `owner-comment` of this item, or
+       `owner-routed` of it in any of its three types, not `owner-repeat`) and whose state is this state, and no `owner-repeat` line of this item
        with this state is anywhere in input 24 (the alarm fires once per item and state), the
        pick becomes `worker owner-repeat
        <item>` with Rule `a (the same owner item picked twice before with nothing changed: …)`,
@@ -438,7 +443,9 @@ field; it retires `pr-files.json` (input 18) and adds labels to `all-issues.json
        or state) means no alarm. The session posts one tagged note and adds `owner-todo` (TICK
        §2 rule a), which takes the item out of rule a: an owner issue by its skip label, an
        owner comment by the parked term (a `labeled` event after its picked up reply) when the
-       label is on an open issue or open agent PR among its subjects. Where it parks nothing (a
+       label is on an open issue or open agent PR among its subjects, a route issue by its
+       skip label, and a PR route by the skip label on the issue it closes (or on the PR when
+       it closes none), which stops step 3's test (#689). Where it parks nothing (a
        subject closed, or an owner PR, which `prs.json` leaves out), or once the owner takes the
        label off with no comment (the state is the alarmed one again), the item is picked as
        before #680 and no second note is posted until its state changes; an alarm session that
@@ -968,8 +975,8 @@ is four, five or six tab-separated fields and a newline:
    into a space and cut to 512 bytes at a character boundary; empty on exit 1 or 2 (the error
    text stays on stderr);
 4. for an `idle` pick, the waiting issues (step 11) as `#A,#B`, lowest first; else empty;
-5. for a step 1 pick of an owner item (`owner-comment`, `owner-repeat`; `owner-issue` before
-   #694; never `owner-feed`, which names no item), the item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
+5. for a step 1 pick of an owner item (`owner-comment`, `owner-repeat`, `owner-routed` since
+   #689; `owner-issue` before #694; never `owner-feed`, which names no item), the item's state (16 lowercase hex digits, step 1's repeat-pick alarm, #680); else empty.
    Lines written before #680 have four fields.
 6. only for a step 10 pick (ADR 0027, #807): `queue=<override|product|ops> n=<n> o=<o>
    product=<p> ops=<q> exit-path=<e>` (step 10), so ADR 0027's success check can test each pick
@@ -1176,12 +1183,16 @@ never 2 (no command ran).
   owner's edits don't change: an edited conversation or inline review comment is pending again
   (TICK §0; a review body is read once, #263) with its old time,
   so it is past the quiet period at once.
-- The repeat-pick alarm (#680) reads only `owner-issue`, `owner-comment` and `owner-repeat`
-  picks (no `owner-issue` pick is made since #694), so an `owner-routed` pick that repeats with nothing changed (a route whose sessions
-  keep dying, a dead claim) is picked every run until the route changes; #689 tracks it.
-  #686 moves one case out of the alarm: a failing agent PR whose body has the line for a
-  comment was `worker owner-comment <url>` (alarmed after two unchanged picks) and is now
-  `worker owner-routed #<PR>` (not alarmed), so it waits for #689 too.
+- The repeat-pick alarm reads `owner-comment`, `owner-routed` (#689) and `owner-repeat`
+  picks (and `owner-issue`, of which none is made since #694). A route's state covers the
+  route issue's labels and the agent PRs that close it, not its body: a session that only adds
+  an `Owner instruction:` line to the route, or only comments on it, leaves the state as it
+  was (one alarm early at worst, as for an owner item). A routed design PR out of draft in its
+  24-hour window is not parked by `owner-todo` on its issue (step 3's window rule), so the
+  alarm's label parks nothing there; the label changes the state, so a second alarm needs two
+  more unchanged picks, as on a merged PR (step 1). The item of a route on an owner issue is
+  its number `#N`, as a legacy `worker owner-issue #N` line's: a log holding both counts them
+  as one item, which only the lines from before #694 can bring.
 
 ## Security
 - **Who gives instructions.** The feed is the protected `owner-issues.sh`; the scheduler only
@@ -1720,12 +1731,21 @@ of inputs where no step before 11 applies (→ `planner`):
   #300 repeats, and a label on #301 (the issue it closes) or owner text on #301 changes its
   state; a comment on merged PR #299 (its issue closed, so the alarm's label parks nothing)
   alarms once, then is picked as before after two more unchanged picks.
+  `step1_repeat_pick_of_a_route_issue` (#689): route #52's pick, as `worker`,
+  `design-technical` and `design`, repeats into `worker owner-repeat #52` with the times
+  note, the TICK load line and no `ops/tick/` line; an unrelated PR leaves the state. Near
+  misses: `in-progress` on #52, a closed PR closing #52, another pick between, the same state
+  under route #53; with `owner-todo` on #52 nothing names #52.
+  `step1_repeat_pick_of_a_pr_route` (#689): PR route #340 (closes #301) repeats into
+  `worker owner-repeat #340`; a changed check rollup (still failing) or a label on #301 keeps
+  the route pick, and `owner-todo` on #301 parks the PR.
   (#694: these two use review bodies, the only per-item comment pick left; the comment and
   issue forms they used are owner-feed picks.) `step1_repeat_pick_of_an_owner_issue` (#694):
   an owner issue's `owner-feed` pick gets no state note and no alarm after two legacy
   `worker owner-issue #900` lines with a state, or two `owner-feed` lines; a `planner` pick
   logged twice gets no state note. `picks_tsv_not_utf8_exit_1`. Unit tests in
-  `xtask/src/next_session/repeat.rs`: the item of each first line (and eleven that name none),
+  `xtask/src/next_session/repeat.rs`: the item of each first line, the three route types
+  included (and 22 that name none),
   the row (exit 1 and 2 lines skipped, no final newline; an earlier alarm with this state, with
   another state, of another item) and its near misses (a bad time, an uppercase, short, long or
   non-hex state, a sixth field), and the FNV-1a 64 test vectors; in

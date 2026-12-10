@@ -4,6 +4,8 @@
 //! did on 2026-11-29. The scheduler then picks `worker owner-repeat <item>` instead: that
 //! session posts one note and labels the item's issue `owner-todo`, so the item waits for the
 //! owner (step 1's skip label for an owner issue; the parked term of #679 for an owner comment).
+//! A route's pick (`owner-routed #N`, #689) is an item too: a route whose sessions keep dying
+//! with nothing changed is alarmed the same way, and the label parks the route.
 //!
 //! The *state* of an item is a fingerprint (FNV-1a 64, 16 hex digits) of what a session working
 //! it changes: the labels of its subjects, every agent PR that is a subject, closes one or names
@@ -17,6 +19,8 @@ use super::{Feed, Issue, Pick, Pr, linked_issue, names_url, parked, pick, valid_
 pub(super) const LOG_TAIL: u64 = 65_536;
 /// The step a repeated pick turns into.
 const REPEAT: &str = "owner-repeat";
+/// The step of a route's pick (ADR 0020 invariant 3), alarmed like an owner item's (#689).
+const ROUTED: &str = "owner-routed";
 
 /// FNV-1a, 64 bits: a fixed, dependency-free digest. Not a security boundary: the pick log is
 /// forgeable anyway (Security).
@@ -30,36 +34,41 @@ pub(super) fn fnv(text: &str) -> u64 {
 }
 
 /// The item a pick's first line names: `<url>` for `worker owner-comment <url>`, `#N` for
-/// `worker owner-issue #N`, and either for `worker owner-repeat <item>`. `None` for any other
-/// line, and for an item that is empty, holds whitespace, or (`#…`) isn't `#` and digits.
+/// `worker owner-issue #N` and for a route's `<type> owner-routed #N` (`worker`,
+/// `design-technical` or `design`; #689), and either for `worker owner-repeat <item>`. `None`
+/// for any other line, and for an item that is empty, holds whitespace, or (`#…`) isn't `#` and
+/// digits.
 pub(super) fn item(first: &str) -> Option<&str> {
-    let (step, item) = first.strip_prefix("worker ")?.split_once(' ')?;
-    if !matches!(step, "owner-comment" | "owner-issue" | REPEAT)
-        || item.is_empty()
-        || item.contains(char::is_whitespace)
-    {
+    let (kind, rest) = first.split_once(' ')?;
+    let (step, item) = rest.split_once(' ')?;
+    let known = match kind {
+        "worker" => matches!(step, "owner-comment" | "owner-issue" | ROUTED | REPEAT),
+        "design-technical" | "design" => step == ROUTED,
+        _ => false,
+    };
+    if !known || item.is_empty() || item.contains(char::is_whitespace) {
         return None;
     }
     if let Some(d) = item.strip_prefix('#') {
         if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) || step == "owner-comment" {
             return None;
         }
-    } else if step == "owner-issue" {
+    } else if step == "owner-issue" || step == ROUTED {
         return None;
     }
     Some(item)
 }
 
-/// The issue or PR numbers an item is about: `N` for `#N`; for a comment URL, its number and
-/// the issue an agent PR with that number closes (`parked::subjects`); none for a URL with no
-/// number of this repository.
+/// The issue or PR numbers an item is about: for `#N` and for a comment URL's number `N`, `N`
+/// and the issue an agent PR numbered `N` closes (`parked::subjects`: a PR route's issue,
+/// #689); none for a URL with no number of this repository.
 fn subjects(item: &str, prs: &[Pr]) -> Vec<u64> {
     match item.strip_prefix('#') {
-        Some(d) => d.parse().ok().into_iter().collect(),
-        None => parked::url_number(item)
-            .map(|n| parked::subjects(n, prs))
-            .unwrap_or_default(),
+        Some(d) => d.parse().ok(),
+        None => parked::url_number(item),
     }
+    .map(|n| parked::subjects(n, prs))
+    .unwrap_or_default()
 }
 
 /// The item's state as 16 lowercase hex digits (module docs): the item; each subject's labels
@@ -219,11 +228,14 @@ mod tests {
             ("worker owner-issue #12".to_owned(), "#12"),
             ("worker owner-repeat #12".to_owned(), "#12"),
             (format!("worker owner-repeat {URL}"), URL),
+            ("worker owner-routed #52".to_owned(), "#52"),
+            ("design-technical owner-routed #52".to_owned(), "#52"),
+            ("design owner-routed #52".to_owned(), "#52"),
         ];
         for (first, want) in &ok {
             assert_eq!(item(first), Some(*want), "{first}");
         }
-        let bad = "worker owner-done #12|worker ready #12|worker owner-issue #|worker owner-issue #1a|worker owner-issue 12|worker owner-comment #12|worker owner-comment |worker owner-comment a b|planner|qc owner-issue #1|worker owner-issue";
+        let bad = "worker owner-done #12|worker ready #12|worker owner-issue #|worker owner-issue #1a|worker owner-issue 12|worker owner-comment #12|worker owner-comment |worker owner-comment a b|planner|qc owner-issue #1|worker owner-issue|worker owner-routed #|worker owner-routed 52|worker owner-routed #5x|planner owner-routed #52|qc owner-routed #52|design-product owner-routed #52|design owner-comment #52|design-technical owner-repeat #52|design-technical owner-issue #52|worker owner-routed #52 x|worker owner-routed https://github.com/jacobdam/jpdf3/issues/1#issuecomment-2";
         for first in bad.split('|') {
             assert_eq!(item(first), None, "{first:?}");
         }

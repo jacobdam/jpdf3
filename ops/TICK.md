@@ -189,7 +189,7 @@ Then run the scheduler (§2) and read what its brief's `Load:` list names, nothi
 ## 2. Pick exactly one thing (strict priority)
 From the main checkout, run `cargo xtask next-session` once a session (ADR 0011 §2;
 specs/tooling/next-session.md): each live run logs a pick in `ops/state/picks.tsv` (ADR 0018),
-and two unchanged picks of an owner item make the next one `owner-repeat`. To check a pick again,
+and two unchanged picks of an owner item or route make the next one `owner-repeat`. To check a pick again,
 or from an owner interactive session, use `cargo xtask status` or `--from`. It prints a pick
 (first line) and a brief.
 - **Exit 0, a pick:** do that item; its `Rule:` line says why. Steps 1–5 are rules a–f below;
@@ -251,10 +251,11 @@ a. **Owner instructions:** any untagged owner issue or comment you haven't handl
      until the owner writes there again or the label comes off. So when an item waits on the
      owner, add that label (§0); if it is already on, remove it and add it again (GitHub records
      no event for a label added twice).
-   - **`worker owner-repeat <item>`**: the two newest picks named the same owner item and nothing
+   - **`worker owner-repeat <item>`**: the two newest picks named the same owner item (or the
+     same route, `owner-routed #N`, #689) and nothing
      it covers changed since (its `Notes:` line says when; specs/tooling/next-session.md step 1).
      Post "picked up" for a comment item if it has none, then one tagged comment on the item's
-     issue (the issue it is on; for a PR, the issue the PR closes, else the PR) whose first line
+     issue (the issue it is on, or the route issue; for a PR, the issue the PR closes, else the PR) whose first line
      is `🤖 jpdf-agent picked 3 times with no change: <item>`, saying what it waits on (per the
      last session's journal) and `waiting on owner: <action>`; then add `owner-todo` there
      (remove and re-add it if on). Write no journal, open no PR, exit (the pick log is its
