@@ -58,8 +58,8 @@ passes and only std's `try_reserve` can refuse, so a file that opened before ope
    | the encrypted open's direct encryption dictionary (#720) | `arc` |
    | the encrypted open's exempt set, one entry per reference (#720) | `btree_insert`, after a `checkpoint` |
 
-   The sort allocates its own scratch buffer, of at most `len` entries
-   (specs/core/memory-budget.md: "its scratch buffer is at most one length"), so it runs inside
+   The sort allocates its own scratch buffer, of at most `len` entries (std's stable sort),
+   so it runs inside
    an admission of that bound (ADR 0017 §2, `admit`), which can only refuse it early.
    `Limits` is copied with `clone`, which allocates nothing (every field is a number).
 5. **A refused charge mid-operation** leaves the document as it was, apart from the per-document

@@ -47,8 +47,8 @@ pub struct Limits {
     /// Width or height of one decoded image, in pixels.
     pub max_image_dimension: u32,
     /// Peak bytes one image decode may hold at once, output included (JPEG, JPEG 2000, JBIG2,
-    /// CCITT; specs/core/decode-work-limits.md). The decode term of the 2 GiB budget is this plus
-    /// `max_decoded_bytes_per_stream`, the decoder's inputs together ([`Limits::image_input_budget`],
+    /// CCITT; specs/core/decode-work-limits.md). The decoder's inputs are bounded apart from it,
+    /// together, by `max_decoded_bytes_per_stream` ([`Limits::image_input_budget`],
     /// specs/core/memory-budget.md).
     pub max_decode_working_bytes: u64,
     /// Operations one image decode may perform: at least one per output sample, plus work that
@@ -303,10 +303,9 @@ impl Limits {
     }
 }
 
-/// The defaults fit the judge's 2 GiB address space by the estimate in
-/// specs/core/memory-budget.md, which counts the heap one earlier phase leaves mapped (#146
-/// lowered the string, xref, decoded-stream, retained and raster defaults for it). It is not a
-/// proven bound: holes several phases leave are a known gap (#146).
+/// The defaults #109 and #146 lowered stay lowered (CONSTITUTION 4; specs/core/memory-budget.md,
+/// Lowered defaults). They are per-call and per-document work limits; the process's memory is
+/// capped at the allocator and measured, not summed from them (ADR 0017, P8).
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -374,8 +373,7 @@ impl Limits {
     /// The allowance the decoded inputs of one image decode share: `max_decoded_bytes_per_stream`
     /// in total, not per input. [`crate::Jbig2Decoder::decode`] takes the page data and the
     /// decoded `/JBIG2Globals` together; if each could use the whole per-stream cap, the decode
-    /// phase would hold two caps of input, which the memory budget's decode term does not
-    /// count (specs/core/memory-budget.md, #168).
+    /// call would hold two caps of input (specs/core/memory-budget.md, #168).
     pub fn image_input_budget(&self) -> ImageInputBudget {
         ImageInputBudget {
             allowance: self.max_decoded_bytes_per_stream,
@@ -968,12 +966,16 @@ mod tests {
         assert_eq!(d.max_ops, 1 << 32);
     }
 
-    /// The defaults #146 lowered, plus `max_decode_working_bytes` (kept at 256 MiB; the decode
-    /// term depends on it), as literals (specs/core/memory-budget.md). Raising one makes the
-    /// memory budget be re-checked.
+    /// The defaults #109 and #146 lowered, and the others the deleted memory model summed
+    /// (ADR 0017 task 11), as literals (specs/core/memory-budget.md, Lowered defaults): raising
+    /// one fails here (CONSTITUTION 4).
     #[test]
     fn lowered_defaults_are_pinned() {
         let l = Limits::default();
+        assert_eq!(l.max_file_size, 512 << 20);
+        assert_eq!(l.max_objects_per_parse, 1 << 20);
+        assert_eq!(l.max_xref_sections, 1024);
+        assert_eq!(l.max_pages, 1_000_000);
         assert_eq!(l.max_xref_entries, 1 << 21);
         assert_eq!(l.max_retained_bytes_per_document, 128 << 20);
         assert_eq!(l.max_string_bytes_per_parse, 32 << 20);
@@ -1021,7 +1023,7 @@ mod tests {
         let r = RasterLimits::default();
         let px = r.max_canvas_pixels;
         assert!(px * (4 + 4 * 5 + 32) + 4 * px <= r.max_working_bytes);
-        // An eighth of the 2 GiB process budget (#146; jpdf_syntax::MemoryBudget checks the sum).
+        // Lowered from 1 GiB by #109 and from 512 MiB by #146 (specs/core/memory-budget.md).
         assert_eq!(r.max_working_bytes, 256 * 1024 * 1024);
         // The canvas default: 2^22 pixels, e.g. a 2048 x 2048 tile.
         assert_eq!(r.max_canvas_pixels, 1 << 22);
@@ -1185,26 +1187,6 @@ mod tests {
         };
         assert_eq!(all_fields(u16::MAX).clamped_to(&ceiling), ceiling);
         assert_eq!(all_fields(0).clamped_to(&ceiling), all_fields(0));
-    }
-
-    #[test]
-    fn charged_budgets_do_not_exceed_the_process_budget() {
-        // The four budgeted terms (the file held in memory, what a document
-        // retains, one decode's working memory or output, whichever is larger, and one
-        // render's working memory) sum to at most the judge's 2 GiB address-space cap
-        // (PLAN §2.2). This is a coarse ceiling on the budgeted terms only; the full budget,
-        // with the xref table, spans, one parse, the decoder's input and a reserve, is
-        // `jpdf_syntax::MemoryBudget` (specs/core/memory-budget.md, #109).
-        let l = Limits::default();
-        let file = u64::try_from(l.max_file_size).unwrap_or(u64::MAX);
-        let stream = u64::try_from(l.max_decoded_bytes_per_stream)
-            .unwrap_or(u64::MAX)
-            .max(l.max_decode_working_bytes);
-        let total = file
-            .saturating_add(l.max_retained_bytes_per_document)
-            .saturating_add(stream)
-            .saturating_add(l.max_raster_working_bytes);
-        assert!(total <= 2 << 30, "{total} bytes");
     }
 
     /// Lowering `max_objects_per_parse` (#109) must keep `max_pages` reachable: a flat

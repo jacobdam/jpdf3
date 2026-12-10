@@ -25,8 +25,7 @@ use crate::xref_stream;
 const STARTXREF_WINDOW: usize = 64 * 1024;
 
 /// One xref entry (ISO 32000-2 §7.5.4, §7.5.8.3), packed into 12 bytes (`kind` fits in the
-/// padding) so the default 2^21 entries take 24 MiB (the memory model allows 72 MiB for the
-/// table's growth; specs/core/memory-budget.md).
+/// padding) so the default 2^21 entries take 24 MiB.
 /// Offsets fit in `u32` because files are far below 4 GiB (`Limits::max_file_size`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -1350,7 +1349,7 @@ impl XrefDocument {
 
 /// Fixed cost of one cache entry in the map: the key and the `Arc` pointer (16 bytes) in a
 /// B-tree node at least 5/11 full, plus internal nodes and the node's allocator header (about
-/// 54 bytes; specs/core/memory-budget.md).
+/// 54 bytes; specs/core/resolve-cache.md).
 pub(crate) const CACHE_ENTRY_OVERHEAD: u64 = 64;
 
 /// Bytes the allocator really holds for a heap allocation of `n` bytes. This is glibc's
@@ -1466,7 +1465,7 @@ impl TrailerParts {
     /// the earlier entries, and every engine reads an older `/Size` (#78).
     /// A trailer's entry for a key is the one `Dict::get` reads (P22: the last, and none when
     /// that is null); it is usable when `/Root` is a reference and `/Size` an integer. So at
-    /// most 2 entries are kept, each key in an exact buffer (specs/core/memory-budget.md): a
+    /// most 2 entries are kept, each key in an exact buffer: a
     /// charged copy of its bytes, and the parsed trailer is dropped. A trailer is read for a
     /// key while that entry is missing (for `/Root`, the newest trailer only): then two or more
     /// entries for it there set `repeated`, whatever their values.
@@ -2056,61 +2055,6 @@ mod tests {
             doc.recovery().tolerances(),
             Tolerances::of(&[Tolerance::SizeMissing, Tolerance::RepeatedKey])
         );
-    }
-
-    /// Objects and string bytes in `o` the way the parser counts them: every object once, and
-    /// string, name and key bytes.
-    fn parse_counts(o: &Object) -> (u64, u64) {
-        match o {
-            Object::String(s) | Object::Name(s) => (1, size_u64(s.len())),
-            Object::Array(items) => items.iter().fold((1, 0), |(n, b), item| {
-                let (n2, b2) = parse_counts(item);
-                (n.saturating_add(n2), b.saturating_add(b2))
-            }),
-            Object::Dict(d) => d.0.iter().fold((1, 0), |(n, b), (k, v)| {
-                let (n2, b2) = parse_counts(v);
-                (
-                    n.saturating_add(n2),
-                    b.saturating_add(size_u64(k.len())).saturating_add(b2),
-                )
-            }),
-            _ => (1, 0),
-        }
-    }
-
-    /// `budget::PARSE_OBJECT_BYTES` bounds what real parsed objects hold, as allocator chunks:
-    /// the worst shape (nested one-entry dictionaries) costs exactly 272 bytes per dictionary,
-    /// and other shapes stay below `objects × 272 + 3 × string bytes`.
-    #[cfg(target_pointer_width = "64")]
-    #[test]
-    fn parse_object_bytes_bound_real_objects() {
-        use crate::budget::PARSE_OBJECT_BYTES;
-        let nested = [b"<</a ".repeat(200), b"null".to_vec(), b">>".repeat(200)].concat();
-        let many_names = [b"[".to_vec(), b"/a ".repeat(1000), b"]".to_vec()].concat();
-        let many_keys = [b"<<".to_vec(), b"/k 1 ".repeat(1000), b">>".to_vec()].concat();
-        let small_arrays = [b"[".to_vec(), b"[1] ".repeat(1000), b"]".to_vec()].concat();
-        let short_strings = [
-            b"[".to_vec(),
-            b"(abcdefghijklmnopqrstuv) ".repeat(500),
-            b"]".to_vec(),
-        ]
-        .concat();
-        let bodies = [nested, many_names, many_keys, small_arrays, short_strings];
-        let data = file(&bodies);
-        let doc = XrefDocument::parse(&data, &Limits::default()).expect("parses");
-        for n in 1..=5 {
-            let o = doc.resolve(obj(n)).expect("resolves");
-            let held = heap_bytes(&o);
-            let (objects, strings) = parse_counts(&o);
-            assert!(
-                held <= objects * PARSE_OBJECT_BYTES + 3 * strings,
-                "object {n}: {held} bytes for {objects} objects, {strings} string bytes"
-            );
-            if n == 1 {
-                // 200 dictionaries, each a 240-byte buffer chunk and a 32-byte key chunk.
-                assert_eq!((objects, held), (201, 200 * 272));
-            }
-        }
     }
 
     /// The default `max_objects_per_parse` (2^20, lowered by #109) at its exact boundary: an

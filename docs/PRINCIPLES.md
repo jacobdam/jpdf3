@@ -131,8 +131,10 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   the 1024 MiB cap and the 2 GiB address-space limit).
   Checkpoints in input loops, reservations around backend calls, copies
   through trait methods the lint can't list, and the allocator's installation in each binary
-  stay reviewer vigilance. Until task 8 is merged, decode and raster stay off the jpdf-cli path
-  (specs/core/memory-budget.md, Gate; specs/tooling/cli-dependency-gate.md).
+  stay reviewer vigilance. Decode and raster stay off the jpdf-cli path until their own harness
+  cases pass (specs/core/memory-budget.md, Gate; specs/tooling/cli-dependency-gate.md). The
+  model these replace, `jpdf_syntax::MemoryBudget`, is deleted (task 11, #520), so nothing argues
+  the budget from a sum of limits.
 - **Reviewers check:** an allocation in the gated code goes through `jpdf-mem` (the lint sees
   the std methods it lists; a method it misses is still a finding); input-sized data
   isn't copied through `clone`, `to_owned`, `From`/`Into` or `extend` outside `jpdf-mem`; each

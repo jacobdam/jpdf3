@@ -55,7 +55,7 @@ defaults:
 | `max_retained_bytes_per_document` | 128 MiB (`u64`; 256 MiB before #146) | What one document keeps alive between calls (cached decoded streams, font programs held by cached faces, cached objects). Charged by the object resolve cache (specs/core/resolve-cache.md); every other cache added must charge it too, through one shared counter (#138), and evict or recompute instead of exceeding it (#79, specs/core/limits-ceiling.md) |
 | `max_image_pixels` | 100,000,000 | Header check before any allocation; binds first for 1-byte pixels, while the 128 MiB output cap binds first at 2 or more bytes per pixel (256 MiB before #146: 1–2 byte pixels) |
 | `max_image_dimension` | 2^20 | Long strips stay legal; the pixel limit does the real bounding |
-| `max_decode_working_bytes` | 256 MiB (`u64`) | Peak memory of one image decode, output included; the decode term of the 2 GiB budget (specs/core/decode-work-limits.md) |
+| `max_decode_working_bytes` | 256 MiB (`u64`) | Peak memory of one image decode, output included (specs/core/decode-work-limits.md) |
 | `max_decode_ops` | 2^32 (`u64`) | Operations one image decode may perform, work that produces no output included (specs/core/decode-work-limits.md) |
 | `max_image_components` | 33 | ISO 32000-2 Annex C: DeviceN has at most 32 colorants, plus one alpha channel (`SMaskInData`) |
 | `max_font_program_bytes` | 64 MiB | Large CJK fonts are 20–30 MB; checked before parsing |
@@ -66,7 +66,7 @@ defaults:
 | `max_path_segments` | 1,048,576 | Segments in one path, and dashes one dashed stroke may produce (a dash array of tiny lengths otherwise turns one segment into millions) |
 | `max_clip_depth` | 64 | Nested clips; each is one 8-bit mask the size of the canvas |
 | `max_layer_depth` | 32 | Nested transparency groups; each is one RGBA buffer the size of the canvas |
-| `max_raster_working_bytes` | 256 MiB | `pixels × (4 + S) + 4 × I`, an eighth of the 2 GiB process budget (lowered from 1 GiB by #109 and from 512 MiB by #146; specs/core/memory-budget.md). `S` is the most bytes per pixel the clip/layer stack holds at once (1 per clip mask, 4 per layer buffer, 5 per layer with a soft mask, counting the adapter's copy of the mask); `I` is the largest image's pixel count (the adapter's premultiplied copy). Buffers the caller owns (the display list's images) aren't counted, so a maximum-size image plus a deep stack on a full tile needs a smaller tile. Depth and canvas size trade off: deep nesting needs smaller tiles, which the engine can choose |
+| `max_raster_working_bytes` | 256 MiB | `pixels × (4 + S) + 4 × I`, lowered from 1 GiB by #109 and from 512 MiB by #146 (specs/core/memory-budget.md, Lowered defaults). `S` is the most bytes per pixel the clip/layer stack holds at once (1 per clip mask, 4 per layer buffer, 5 per layer with a soft mask, counting the adapter's copy of the mask); `I` is the largest image's pixel count (the adapter's premultiplied copy). Buffers the caller owns (the display list's images) aren't counted, so a maximum-size image plus a deep stack on a full tile needs a smaller tile. Depth and canvas size trade off: deep nesting needs smaller tiles, which the engine can choose |
 
 `Limits::decode_limits(remaining_document_bytes)` builds the `DecodeLimits` for one call.
 Its output cap is the smaller of the per-stream limit and what the document has left.

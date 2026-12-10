@@ -110,7 +110,8 @@ an uncached object too often still fails with `LimitExceeded("bytes lexed per jo
     map's real per-entry cost (the 64 bytes are reasoned from std's B-tree layout, not
     measured).
   - What the tests can't see: fragmentation and other allocators (macOS, wasm). The chunk
-    model is glibc's; fragmentation is in the reserve of specs/core/memory-budget.md (#109).
+    model is glibc's; fragmentation is outside every charge and is checked by the limits
+    harness's OS-peak and footprint rules (specs/core/memory-budget.md, ADR 0017 §4).
 
 ## Accessibility
 Not applicable (no UI).

@@ -279,7 +279,7 @@ is given to these defaults, so a caller can only tighten them (specs/core/limits
   `string_room_is_shared_and_exact_across_tokens`; `string_room_stops_the_scan_early` shows an
   over-long string, name or hex string fails after ≤ 16 lexed bytes, not at its end.
 - `max_xref_entries` 2 097 152 (2^21) across all sections (lowered from 10 000 000 by #109
-  and from 2^22 by #146 so the entry table and the overlap map fit the memory budget,
+  and from 2^22 by #146 for the memory model ADR 0017 retired; the lowered value stays,
   specs/core/memory-budget.md);
 - `max_xref_sections` 1 024 sections, so 1 023 `/Prev` hops (plus cycle detection on offsets);
 - `max_pages` 1 000 000 kids;
@@ -335,8 +335,8 @@ trailer keeps one usable `/Root`, from the newest trailer only (ADR 0039 point 3
 page-tree walk keeps at most one uncached parsed object alive. Since #107 the resolve cache
 (specs/core/resolve-cache.md) keeps every resolved object that fits
 `max_retained_bytes_per_document`, so the catalog, `/Pages` and the kid dictionaries can stay
-alive for the whole walk, within that budget. The full peak-memory model, with every term and a reserve,
-is specs/core/memory-budget.md.
+alive for the whole walk, within that budget. The process's memory is capped at the allocator and
+measured, not modelled (specs/core/memory-budget.md, ADR 0017).
 Measured before #109 lowered the defaults (Linux, release, real `ulimit -v 2097152` as in the
 judge): every adversarial file
 from review — 512 MiB with 10 M xref entries and four maximal objects, 500 MiB nested
