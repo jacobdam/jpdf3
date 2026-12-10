@@ -142,7 +142,8 @@ of every crate under `crates/` and of `tools/jpdf-cli`, except `jpdf-mem` and `j
 `--lib --bins --no-deps` with the default features, so `#[cfg(test)]` code isn't compiled,
 `jpdf-cli`'s binary target is linted (it has no library target, and `--lib` alone skips it), and
 the dependencies `jpdf-mem` and `jpdf-alloc` aren't linted through the crates that use them. It
-uses its own configuration (`CLIPPY_CONF_DIR`), at `-D clippy::disallowed_methods`.
+uses its own configuration (`CLIPPY_CONF_DIR`), at `-D clippy::disallowed_methods` (task 6 runs it
+at `-F`, which also makes an `allow` of it an error: specs/tooling/mem-lint.md).
 `jpdf-traits`' conformance suites and toy backends (`pub mod conformance`, test support that the
 backends' tests call and the engine never does) move behind
 `#[cfg(any(test, feature = "conformance"))]` (task 5): jpdf-traits' own tests still compile them

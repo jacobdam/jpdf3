@@ -246,6 +246,15 @@ fn the_configuration_must_be_there_and_list_something() {
     );
     fs::write(
         d.join(CONF_DIR).join("clippy.toml"),
+        b"disallowed-methods = [\n  \"std::vec::Vec::push\",\n]\n# \xff\n",
+    )
+    .unwrap();
+    assert_eq!(
+        conf_dir(&d),
+        Err("xtask/mem-lint/clippy.toml: not UTF-8".to_owned())
+    );
+    fs::write(
+        d.join(CONF_DIR).join("clippy.toml"),
         "disallowed-methods = []\n",
     )
     .unwrap();

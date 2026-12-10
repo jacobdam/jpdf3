@@ -17,6 +17,8 @@ disallowed-methods = [
   "std::vec::Vec::extend_from_slice",
   "std::vec::Vec::extend_from_within",
   "std::vec::Vec::append",
+  "std::vec::Vec::splice",
+  "std::vec::Vec::split_off",
   # VecDeque.
   "std::collections::VecDeque::with_capacity",
   "std::collections::VecDeque::reserve",
@@ -27,6 +29,7 @@ disallowed-methods = [
   "std::collections::VecDeque::push_front",
   "std::collections::VecDeque::insert",
   "std::collections::VecDeque::append",
+  "std::collections::VecDeque::split_off",
   # String.
   "std::string::String::with_capacity",
   "std::string::String::reserve",
@@ -36,6 +39,8 @@ disallowed-methods = [
   "std::string::String::insert",
   "std::string::String::insert_str",
   "std::string::String::extend_from_within",
+  "std::string::String::replace_range",
+  "std::string::String::split_off",
   # Hash maps and sets: the sized constructors, reserve, and every way to add an entry.
   "std::collections::HashMap::with_capacity",
   "std::collections::HashMap::with_capacity_and_hasher",
@@ -60,18 +65,28 @@ disallowed-methods = [
   "slice::concat",
   "slice::join",
   "str::repeat",
-  # Collecting into a collection (every `collect`: the target type is not in the path).
+  # Collecting into a collection (every `collect`: the target type is not in the path), and
+  # the other ways to build collections from an iterator.
   "std::iter::Iterator::collect",
+  "std::iter::FromIterator::from_iter",
+  "std::iter::Iterator::unzip",
+  "std::iter::Iterator::partition",
   # Boxes and reference counts.
   "std::boxed::Box::new",
   "std::sync::Arc::new",
   "std::rc::Rc::new",
+  "std::boxed::Box::pin",
+  "std::boxed::Box::new_uninit_slice",
+  "std::sync::Arc::new_uninit_slice",
+  "std::rc::Rc::new_uninit_slice",
   # Formatting: `format!` expands to `std::fmt::format`.
   "std::fmt::format",
   "std::string::ToString::to_string",
-  # Reading a whole stream or file (#141).
+  # Reading a whole stream, line or file (#141).
   "std::io::Read::read_to_end",
   "std::io::Read::read_to_string",
   "std::fs::read",
   "std::fs::read_to_string",
+  "std::io::BufRead::read_until",
+  "std::io::BufRead::read_line",
 ]

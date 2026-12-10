@@ -5,7 +5,7 @@
 // Each function returns what it built, so nothing is optimised into a different call.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -51,6 +51,14 @@ pub fn vec_append(mut v: Vec<u8>, mut w: Vec<u8>) -> Vec<u8> {
     v.append(&mut w);
     v
 }
+pub fn vec_splice(mut v: Vec<u8>, s: &[u8]) -> Vec<u8> {
+    let n = v.len();
+    v.splice(n.., s.iter().copied());
+    v
+}
+pub fn vec_split_off(mut v: Vec<u8>, n: usize) -> Vec<u8> {
+    v.split_off(n)
+}
 
 pub fn deque_with_capacity(n: usize) -> VecDeque<u8> {
     VecDeque::with_capacity(n)
@@ -87,6 +95,9 @@ pub fn deque_append(mut d: VecDeque<u8>, mut e: VecDeque<u8>) -> VecDeque<u8> {
     d.append(&mut e);
     d
 }
+pub fn deque_split_off(mut d: VecDeque<u8>, n: usize) -> VecDeque<u8> {
+    d.split_off(n)
+}
 
 pub fn string_with_capacity(n: usize) -> String {
     String::with_capacity(n)
@@ -118,6 +129,13 @@ pub fn string_insert_str(mut s: String, t: &str) -> String {
 pub fn string_extend_from_within(mut s: String) -> String {
     s.extend_from_within(..);
     s
+}
+pub fn string_replace_range(mut s: String, t: &str) -> String {
+    s.replace_range(0..0, t);
+    s
+}
+pub fn string_split_off(mut s: String, n: usize) -> String {
+    s.split_off(n)
 }
 
 pub fn hash_map_with_capacity(n: usize) -> HashMap<u8, u8> {
@@ -201,6 +219,15 @@ pub fn str_repeat(s: &str, n: usize) -> String {
 pub fn iterator_collect(n: u8) -> Vec<u8> {
     (0..n).collect()
 }
+pub fn from_iter(n: u8) -> Vec<u8> {
+    Vec::from_iter(0..n)
+}
+pub fn iterator_unzip(n: u8) -> (Vec<u8>, Vec<u8>) {
+    (0..n).map(|i| (i, i)).unzip()
+}
+pub fn iterator_partition(n: u8) -> (Vec<u8>, Vec<u8>) {
+    (0..n).partition(|i| i % 2 == 0)
+}
 
 pub fn box_new(n: u8) -> Box<u8> {
     Box::new(n)
@@ -210,6 +237,18 @@ pub fn arc_new(n: u8) -> Arc<u8> {
 }
 pub fn rc_new(n: u8) -> Rc<u8> {
     Rc::new(n)
+}
+pub fn box_pin(n: u8) -> std::pin::Pin<Box<u8>> {
+    Box::pin(n)
+}
+pub fn box_new_uninit_slice(n: usize) -> Box<[std::mem::MaybeUninit<u8>]> {
+    Box::new_uninit_slice(n)
+}
+pub fn arc_new_uninit_slice(n: usize) -> Arc<[std::mem::MaybeUninit<u8>]> {
+    Arc::new_uninit_slice(n)
+}
+pub fn rc_new_uninit_slice(n: usize) -> Rc<[std::mem::MaybeUninit<u8>]> {
+    Rc::new_uninit_slice(n)
 }
 
 pub fn fmt_format(n: u8) -> String {
@@ -234,6 +273,16 @@ pub fn fs_read(p: &str) -> Vec<u8> {
 }
 pub fn fs_read_to_string(p: &str) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
+}
+pub fn bufread_read_until(mut r: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    let _ = r.read_until(b'\n', &mut v);
+    v
+}
+pub fn bufread_read_line(mut r: &[u8]) -> String {
+    let mut s = String::new();
+    let _ = r.read_line(&mut s);
+    s
 }
 
 /// Calls the gate must not reject (ADR 0017 §3, "What it can't list", and the fallible API).

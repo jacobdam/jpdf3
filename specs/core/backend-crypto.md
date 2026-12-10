@@ -130,11 +130,11 @@ the output buffer. No error carries key or data bytes (ADR 0022 point 3). Caller
   fixed-size value (a block buffer of 64 or 128 bytes, the chaining value, two counters and
   the digest buffer's `Vec`: 128 bytes for MD5, 144 for SHA-1 and SHA-256, 240 for SHA-384 and
   SHA-512 on 64-bit macOS, aarch64 and x86_64), boxed through `jpdf_mem::try_box`, which charges
-  exactly that. Exact-boundary test: with the state's size left under the soft cap `start`
-  succeeds, with one byte less it is `LimitExceeded("memory")`
-  (crates/jpdf-backends/tests/crypto_memory.rs; the test's gauge doesn't count the first
-  allocation, so it pins the box's charge, and the digest buffer's is the `cargo xtask
-  mem-lint` gate's: an uncharged one fails it, specs/tooling/mem-lint.md). Hashing allocates
+  exactly that. Exact-boundary tests (crates/jpdf-backends/tests/crypto_memory.rs, whose fake
+  gauge sets the room left for each charge): with the state's size left `start` succeeds, with
+  one byte less it is `LimitExceeded("memory")`; and with exactly the digest length left for the
+  first charge (the state's size for the second) it succeeds, with one byte less it fails, so the
+  buffer is charged first and at its length. Hashing allocates
   nothing else: `finish` fills the digest buffer and returns it (#515: it was a `to_vec` of the
   chaining value, which the gate denies).
 - **Loops:** `update` compresses each whole block of its input once, in one pass;

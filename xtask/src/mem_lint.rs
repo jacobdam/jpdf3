@@ -256,11 +256,18 @@ fn conf_dir(repo: &Path) -> Result<PathBuf, String> {
 pub fn run(repo: &Path) -> Outcome {
     let o = match run_in(repo) {
         Ok((n, success, report)) => {
-            for f in &report.findings {
-                eprint!("{}", f.rendered);
-            }
-            for e in &report.errors {
-                eprint!("{e}");
+            for text in report
+                .findings
+                .iter()
+                .map(|f| &f.rendered)
+                .chain(&report.errors)
+            {
+                // Rendered diagnostics end with a newline; the other texts don't.
+                if text.ends_with('\n') {
+                    eprint!("{text}");
+                } else {
+                    eprintln!("{text}");
+                }
             }
             let o = outcome(success, &report);
             if o == Outcome::Ok {

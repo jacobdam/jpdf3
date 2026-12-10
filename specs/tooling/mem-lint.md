@@ -41,16 +41,19 @@ PR on it without a protected change.
    - `--keep-going`: every package whose own dependencies passed is linted in the one run. A
      package that depends on a failing one is not checked in that run (cargo can't build it);
      the gate still fails, and the next run shows what is left.
-3. **The list** (`xtask/mem-lint/clippy.toml`, 59 paths, resolved by clippy, so a renamed import
+3. **The list** (`xtask/mem-lint/clippy.toml`, 73 paths, resolved by clippy, so a renamed import
    or a re-export doesn't bypass it, PR #151): the sized constructors (`with_capacity`, and
    `with_capacity_and_hasher` for the hash maps and sets), `vec![x; n]` (`std::vec::from_elem`),
-   the reserve and resize methods, the growth methods of `Vec`, `VecDeque` and `String` (`push`,
-   `push_back`, `push_front`, `push_str`, `insert`, `insert_str`, `extend_from_slice`,
-   `extend_from_within`, `append`), every way to add an entry to the hash and B-tree maps and
+   the reserve and resize methods, the growth and split methods of `Vec`, `VecDeque` and
+   `String` (`push`, `push_back`, `push_front`, `push_str`, `insert`, `insert_str`,
+   `extend_from_slice`, `extend_from_within`, `append`, `splice`, `replace_range`,
+   `split_off`), every way to add an entry to the hash and B-tree maps and
    sets (`insert`, `replace`, `entry`, `append`), the slice and `str` copies and repeats
    (`to_vec`, `repeat`, `concat`, `join`), `Iterator::collect` (any target: the target type isn't
-   part of the path), `Box::new`, `Arc::new`, `Rc::new`, `format!` (`std::fmt::format`),
-   `ToString::to_string`, and `Read::read_to_end`, `Read::read_to_string`, `fs::read` and
+   part of the path), `FromIterator::from_iter`, `Iterator::unzip` and `Iterator::partition`,
+   `Box::new`, `Box::pin`, `Arc::new`, `Rc::new`, the `new_uninit_slice` of `Box`, `Arc` and
+   `Rc`, `format!` (`std::fmt::format`), `ToString::to_string`, and `Read::read_to_end`,
+   `Read::read_to_string`, `BufRead::read_until`, `BufRead::read_line`, `fs::read` and
    `fs::read_to_string` (the #141 path). A call inside a first-party `macro_rules!` expansion
    is linted where the macro is expanded (checked by hand on 2026-12-10: a macro that calls
    `push` is rejected), as are the std macros `vec!` and `format!` (the fixture).
