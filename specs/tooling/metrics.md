@@ -20,9 +20,11 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   - line 2 `Kind: daily` or `Kind: weekly` and line 3 `Period: YYYY-MM-DD..YYYY-MM-DD` (real
     dates, the first not after the last): its period ends on the second date;
   - line 2 `Kind: incident` and line 3 `Period: none`: no dated end, so both lookups skip it;
-  - a line 2 that doesn't start with `Kind:` (retros 0001–0003): weekly, its period ending the
-    UTC day before its commit (`%ct`);
-  - a line 2 that starts with `Kind:` but isn't one of the three forms exactly, or a line 3 that
+  - a line 2 that, after leading spaces and in any case, doesn't start with `kind` (retros
+    0001–0003, whose line 2 is empty): weekly, its period ending the UTC day before its commit
+    (`%ct`);
+  - a line 2 that does (`Kind: monthly`, `kind: daily`, ` Kind: daily`, `Kind : daily`) but
+    isn't one of the three forms exactly, or a line 3 that
     doesn't fit its kind (a dated period on an incident, `none` on a daily or weekly record, a
     missing line), is an error (exit 1, naming the record and line).
 
@@ -43,10 +45,14 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      → `raw/git-log.txt` (it reads the local `origin/main`, so `git fetch` first). `%ct` is
      Unix seconds, so a commit's day is its UTC day; `%cs` would use the committer's own time
      zone, and some commits on main are `+0700` (PR #220 R1.1);
-  2. `git grep --no-color -n -m 3 -e ^ origin/main -- docs/retros/` → `raw/retros.txt`: the
-     first three lines of every file there, as `origin/main:<path>:<line>:<text>` (`^`
-     matches empty lines too). Only lines 2 and 3 of a record are read, and only as the forms
-     under Period; a line not in that `origin/main:` form is an error;
+  2. `git grep --no-color --no-column -n -m 3 -e ^ origin/main -- docs/retros/` →
+     `raw/retros.txt`: the first three lines of every file there, as
+     `origin/main:<path>:<line>:<text>` (`^` matches empty lines too; `--no-column` keeps a
+     `grep.column` setting from adding a field). A line without the `origin/main:` prefix is
+     an error. Only lines of a record path (`docs/retros/NNNN.md`, then `:`) are split, so
+     another file's name, one holding `:` included, is skipped; a record line without a
+     digits-only line number and its `:` is an error. Only lines 2 and 3 of a record are
+     read, and only as the forms under Period;
   3. the driver's session index: `--index FILE`, default `ops/logs/index.tsv`. The file is
      git-ignored and exists only in the main checkout, so a session in a worktree passes the
      main checkout's path. A missing file means no session data, and the report says so
@@ -314,17 +320,20 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   daily period after a `Period:` ending 2 days before yesterday; a weekly period of 7 days
   next to a daily one of 1 (the weekly lookup skips daily records); an incident record after
   a daily one the same day, skipped by both lookups (alone, the fallback); a record with no
-  `Kind:` line (weekly, ending the day before its commit), and a line 2 with a space before
-  `Kind:` read as no `Kind:` line; a record added two days after `--until` skipped and one
-  added the day after it seen; a record in the log but not in the tree skipped; the UTC
+  `Kind:` line (weekly, ending the day before its commit), a `- **When:**` line 2 read as no
+  `Kind:` line, and near misses (a leading space, lower or upper case, a space before the
+  colon, `Kinds`) refused; a record added two days after `--until` skipped and one
+  added the day after it seen; a record in the log but not in the tree skipped; the report
+  line of each source (given, both fallbacks, a record); `--no-column` in the grep; the UTC
   commit day at 23:59:59Z and 00:00:00Z; an empty period (the newest end equal to `--until`)
   refused and the next day accepted; the newest end chosen whatever the record order; each
   malformed form (wrong case, a trailing space, no space, an unknown kind, `none` on a daily
   record, a reversed range, a single date, an impossible date, two spaces, a dated incident,
   `None`, a missing line 3) refused with its record and line, next to its nearest misses
   (a one-day period, an exact incident line); and malformed `retros.txt` lines (no
-  `origin/main:` prefix, no line number, a non-digit or empty line number), with a colon in
-  the text kept.
+  `origin/main:` prefix, no line number, a non-digit or empty line number, a record path with
+  nothing after it), with a colon in the text kept and the lines of README.md,
+  0000-pilot.md, a name holding `:` and `0004.md.bak` skipped.
 - xtask/tests/metrics.rs runs `cargo xtask metrics --from <fixture>` end to end: the report's
   numbers for xtask/tests/fixtures/metrics/ (the CI section and `metrics.json` included), the
   default `--since` and its report line, `--index`, no `raw/` with `--from`, the daily and

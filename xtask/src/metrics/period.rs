@@ -16,6 +16,8 @@ use super::{DEFAULT_DAYS, fmt_day, parse_date};
 pub(crate) const RECORD_GREP_ARGS: &[&str] = &[
     "grep",
     "--no-color",
+    // A `grep.column` setting would add a column field after the line number.
+    "--no-column",
     "-n",
     "-m",
     "3",
@@ -98,10 +100,19 @@ fn parse_heads(text: &str) -> Result<BTreeMap<&str, [Option<&str>; 2]>, String> 
             )
         };
         let rest = line.strip_prefix(TREE).ok_or_else(bad)?;
-        let mut f = rest.splitn(3, ':');
-        let (path, no, body) = match (f.next(), f.next(), f.next()) {
-            (Some(p), Some(n), Some(b)) => (p, n, b),
-            _ => return Err(bad()),
+        // Only a record path (`docs/retros/NNNN.md`, a fixed 19 bytes) is split, so another
+        // file's name (README.md, 0000-pilot.md, a name holding `:`) can't shift the fields;
+        // its lines are skipped.
+        let Some(path) = rest.get(..19).filter(|p| super::is_record(p, "retros")) else {
+            continue;
+        };
+        let (no, body) = match rest.get(19..) {
+            Some("") => return Err(bad()),
+            Some(r) => match r.strip_prefix(':') {
+                Some(r) => r.split_once(':').ok_or_else(bad)?,
+                None => continue, // a longer name, such as `0004.md.bak`
+            },
+            None => continue,
         };
         if no.is_empty() || !no.bytes().all(|c| c.is_ascii_digit()) {
             return Err(bad());
@@ -154,7 +165,11 @@ pub(crate) fn records(
             Some("Kind: daily") => Kind::Daily,
             Some("Kind: weekly") => Kind::Weekly,
             Some("Kind: incident") => Kind::Incident,
-            Some(l) if l.starts_with("Kind:") => return Err(bad(2, Some(l))),
+            // A near miss (`kind: daily`, ` Kind: daily`, `Kind : daily`) is an error, not a
+            // record with no `Kind:` line: retros 0001–0003 have an empty line 2.
+            Some(l) if l.trim_start().to_ascii_lowercase().starts_with("kind") => {
+                return Err(bad(2, Some(l)));
+            }
             _ => {
                 out.push(Record {
                     path: path.clone(),
@@ -366,8 +381,22 @@ mod tests {
                 d("2026-11-28")
             );
         }
-        // A line 2 that only looks like a Kind line further in is still no Kind line.
-        let r = build(&[(R4, "2026-11-28", " Kind: daily", "x")], "2026-12-01").unwrap();
+        // Near misses of a Kind line are errors, not records with no Kind line.
+        for k in [
+            " Kind: daily",
+            "kind: daily",
+            "Kind : daily",
+            "KIND: weekly",
+            "Kinds",
+        ] {
+            let e = build(&[(R4, "2026-11-28", k, "x")], "2026-12-01").unwrap_err();
+            assert!(
+                e.starts_with(&format!("{R4} line 2: unexpected `")),
+                "{k}: {e}"
+            );
+        }
+        // Other text on line 2 (the When bullet one line early) is no Kind line.
+        let r = build(&[(R4, "2026-11-28", "- **When:** x", "x")], "2026-12-01").unwrap();
         assert_eq!(r[0].end, Some(d("2026-11-27")));
     }
 
@@ -506,6 +535,7 @@ mod tests {
             "origin/main:docs/retros/0004.md",
             "origin/main:docs/retros/0004.md:x:Kind: daily",
             "origin/main:docs/retros/0004.md::Kind: daily",
+            "origin/main:docs/retros/0004.md:2",
         ] {
             let e = records(bad, &[], 0).unwrap_err();
             assert!(e.starts_with("retros.txt line 1: unexpected"), "{bad}: {e}");
@@ -514,6 +544,42 @@ mod tests {
         let h = parse_heads("origin/main:docs/retros/0004.md:3:Period: a:b\n").unwrap();
         assert_eq!(h.get(R4), Some(&[None, Some("Period: a:b")]));
         assert!(records("", &[], 0).unwrap().is_empty());
+        // Other files' lines are skipped, a name holding `:` included.
+        let h = parse_heads(
+            "origin/main:docs/retros/README.md:2:x\n\
+             origin/main:docs/retros/0000-pilot.md:2:Kind: x\n\
+             origin/main:docs/retros/a:b.md:2:Kind: x\n\
+             origin/main:docs/retros/0004.md.bak:2:Kind: x\n\
+             origin/main:docs/retros/0004.md:2:Kind: daily\n",
+        )
+        .unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.get(R4), Some(&[Some("Kind: daily"), None]));
+    }
+
+    #[test]
+    fn the_grep_has_no_column_field() {
+        // `grep.column=true` would print `<path>:<line>:<col>:<text>` (PR #1278 R1.2).
+        assert!(RECORD_GREP_ARGS.contains(&"--no-column"));
+        let i = RECORD_GREP_ARGS.iter().position(|a| *a == "--no-column");
+        assert!(i < RECORD_GREP_ARGS.iter().position(|a| *a == "--"));
+    }
+
+    #[test]
+    fn each_source_has_its_report_line() {
+        assert_eq!(Source::Given.line(), "Period: given (`--since`).");
+        assert_eq!(
+            Source::Fallback(Which::Daily).line(),
+            "Period: daily, no retro record qualifies, so `--until` minus 7 days."
+        );
+        assert_eq!(
+            Source::Fallback(Which::Weekly).line(),
+            "Period: weekly, no retro record qualifies, so `--until` minus 7 days."
+        );
+        assert_eq!(
+            Source::After(Which::Weekly, R4.to_owned(), d("2026-12-04")).line(),
+            "Period: weekly, from the day after docs/retros/0004.md's `Period:` end (2026-12-04)."
+        );
     }
 
     #[test]
