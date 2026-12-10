@@ -27,9 +27,11 @@ use shipped_set::{SHIPPED_TOOLS, is_shipped};
 const MAX_DEPINFO_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Longest one `cargo check` of [`shipped_reads`] may run before [`run_bounded`] kills it.
-/// Below the 300 s after which CI's nextest profile ends a test: nextest kills the test's own
-/// process group, which [`run_bounded`] moved cargo out of, so a later limit would leave a
-/// hung cargo and its rustc running. It also bounds a hang where no runner ends the test
+/// The limit is per run, not for the whole test: a run that hangs after starting within the
+/// test's first 60 s is killed here before the 300 s after which CI's nextest profile ends a
+/// test, but a hang in a later run reaches nextest's limit first, and nextest kills only the
+/// test's own process group, which [`run_bounded`] moved cargo out of, so that cargo and its
+/// blocked rustc keep running. It also bounds a hang where no runner ends the test
 /// (nextest's default profile, `cargo test`).
 const CARGO_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -1218,7 +1220,7 @@ fn a_cargo_run_that_hangs_is_killed_with_its_group() {
         std::thread::sleep(Duration::from_millis(100));
         left = leftovers();
     }
-    if let Some(g) = pgid {
+    if let Some(g) = pgid.filter(|_| !left.is_empty()) {
         kill_group(g);
     }
     for pid in processes(&["-f", &pattern]).iter().filter(|p| **p > 1) {

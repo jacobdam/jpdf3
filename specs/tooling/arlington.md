@@ -230,9 +230,13 @@ Status: implemented (tables; vendored data since #60; typed value columns since 
       the process group it started cargo in (cargo and its rustc; a kill of cargo alone
       leaves that rustc blocked; the compiled check's fixture
       `a_cargo_run_that_hangs_is_killed_with_its_group` plants the FIFO and runs it with a
-      5 s limit). The limit is below the 300 s after which CI's nextest profile ends a test,
-      since nextest then kills only the test's own process group, which cargo was moved out
-      of; it also bounds a run where no runner ends the test. Positive controls require
+      5 s limit). The limit is per run, not for the whole test: a run that hangs after
+      starting within the test's first 60 s is killed before the 300 s after which CI's
+      nextest profile ends a test, but a hang in a later run reaches nextest's limit first,
+      and nextest kills only the test's own process group, which cargo was moved out of, so
+      that cargo and its blocked rustc keep running (compiled check; no fixture builds this
+      case, since it needs nextest's own timeout). The limit also bounds a run where no
+      runner ends the test. Positive controls require
       every shipped package to have a unit that read a file in its directory, and
       jpdf-engine's lib unit to list its `src/lib.rs`.
     So dev-dependencies are usable only from `tests/` integration tests, not from
