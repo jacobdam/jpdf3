@@ -551,6 +551,14 @@ pub(crate) fn review_of(pr: u64, comments: &[Value]) -> Option<Review> {
 }
 
 /// The review of a PR from its description (`body`, for its `Lane:` line) and conversation.
+/// ops/tick/review.md, Lanes: the first round's reviewer answers `lane: strict, because <file
+/// or term>`, and that answer is final. The second reviewer gets the same brief, so its answer
+/// counts too.
+fn strict_answer(body: &str) -> bool {
+    body.lines()
+        .any(|l| l.trim_start().starts_with("lane: strict"))
+}
+
 pub(crate) fn review_of_pr(pr: u64, body: Option<&str>, comments: &[Value]) -> Option<Review> {
     let mut rev = Review {
         pr,
@@ -570,15 +578,12 @@ pub(crate) fn review_of_pr(pr: u64, body: Option<&str>, comments: &[Value]) -> O
                 seen_review = true;
                 rev.rounds = rev.rounds.max(k);
                 checks.push((k, check));
-                // ops/tick/review.md, Lanes: the first round's reviewer answers
-                // `lane: strict, because <file or term>`, and that answer is final.
-                answered_strict |= body
-                    .lines()
-                    .any(|l| l.trim_start().starts_with("lane: strict"));
+                answered_strict |= strict_answer(body);
                 true
             }
             Some(Header::Second) => {
                 seen_review = true;
+                answered_strict |= strict_answer(body);
                 true
             }
             Some(Header::Triage) => {
@@ -2422,6 +2427,22 @@ mod tests {
         );
         assert!(md.contains("| #1 | strict | 6 | no | yes |"), "{md}");
         assert!(md.contains("| #1 | strict | 2 | no | no |"), "{md}");
+        // No light PR: its row has no median and empty shares, its JSON median is null.
+        assert!(
+            md.contains("| light (cap 2, final check round 3) | 0 | n/a | 0/0 | 0/0 | 0/0 |\n"),
+            "{md}"
+        );
+        let light_lane = json::parse(&render_json(&rep))
+            .ok()
+            .and_then(|v| v.get("review")?.get("lanes")?.get("light").cloned());
+        assert_eq!(
+            light_lane.as_ref().and_then(|l| l.get("median_rounds")),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            light_lane.as_ref().and_then(|l| l.get("prs")),
+            Some(&Value::Number("0".into()))
+        );
         let v = json::parse(&render_json(&rep)).unwrap();
         let review = v.get("review").unwrap();
         let n = |key: &str| match review.get(key) {
@@ -2507,11 +2528,18 @@ mod tests {
         ]);
         assert_eq!(moved.lane, Lane::Strict);
         assert!(!moved.final_check);
-        // Near misses: the answer in a triage, a second reviewer's or an untagged comment.
+        // An indented answer and the second reviewer's answer count too.
+        for other in [
+            "🤖 jpdf-agent **AI review, round 1** of a\n  lane: strict, because x",
+            "🤖 jpdf-agent **AI review (second reviewer), round 1**\nlane: strict, because x",
+        ] {
+            assert_eq!(light(&[r1, other]).lane, Lane::Strict, "{other:?}");
+        }
+        // Near misses: the answer in a triage or an untagged comment, the phrase mid-line.
         for other in [
             "🤖 jpdf-agent **AI review triage, round 1**\nlane: strict, because x",
-            "🤖 jpdf-agent **AI review (second reviewer), round 1**\nlane: strict, because x",
             "**AI review, round 1** of a\nlane: strict, because x",
+            "🤖 jpdf-agent **AI review, round 2** of a\nR2.1 [nit] x: lane: strict, because y",
         ] {
             assert_eq!(light(&[r1, other]).lane, Lane::Light, "{other:?}");
         }

@@ -75,7 +75,8 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      - Lane (ADR 0012 §1, ops/tick/review.md Lanes): **light** when the description is tagged,
        its first non-blank line after the tag starts `Lane: ` and the next word (up to a space
        or `(`) is `light` (`Lane: light (ADR 0012)`), and no review comment (a `**AI review,
-       round K` header) has a line starting `lane: strict` after leading whitespace (the
+       round K` or `**AI review (second reviewer), round K` header; both reviewers get the
+       same brief) has a line starting `lane: strict` after leading whitespace (the
        first-round reviewer's `lane: strict, because …`, which is final); **strict** otherwise:
        `Lane: strict`, no `Lane:` line, another word (`lightweight`), the line not first, an
        untagged description. The lane decides the cap: **4** rounds strict, **2** light, and the
@@ -298,8 +299,9 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   `lightweight`, lowercase `lane:`, no space, untagged, a second line, no description), the
   light lane's final check in round 3 only (near misses: rounds 2, 4, 5) and design final
   check from round 3 on (near miss: round 2), a reviewer's `lane: strict` answer making a light
-  PR strict (near misses: the answer in a triage, a second reviewer's or an untagged comment),
-  the summary's at-cap count per lane and the per-lane table and JSON, finding IDs counted once, restatements and audit IDs ignored, regrades,
+  PR strict, indented or from the second reviewer (near misses: the answer in a triage or an
+  untagged comment, the phrase mid-line), the summary's at-cap count per lane and the per-lane
+  table and JSON, an empty lane (`n/a`, `0/0`, `null`), finding IDs counted once, restatements and audit IDs ignored, regrades,
   a regrade of an ID no review reported not counted),
   the period filter for merges, PRs, closed issues and CI runs, the CI counts (conclusions,
   main vs other branches including a pull request from a branch named `main`, re-runs,
