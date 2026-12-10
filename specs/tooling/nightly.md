@@ -116,7 +116,7 @@ archive rows and `--all-regress` (#941))
    and `complete` is `false`. A run that started keeps its own limit, so the overshoot is at
    most one run's limit (60 s) plus the kill.
 8. **Results** `DIR/regress.json` (written to `regress.json.tmp`, then renamed; keys in this
-   order):
+   order; the numbers are from a night of the git rows only, before #941):
    ```json
    {"schema":1,"tier":"regress","rows":5250,"memory_limit_kib":2097152,"max_minutes":120,
     "complete":true,
@@ -628,8 +628,17 @@ Linux (the judge's CI) and macOS. On macOS the address-space limit is not applie
 like the judge's own helper; the fuzz replay (item 13) runs there without it.
 
 ## Performance
-Today `jpdf-cli` answers `info` and exits 3 for the rest, so the 5250-file tier takes a few
-minutes (2 min 39 s on a local run). The budget (item 7) bounds the run once commands are
+Today `jpdf-cli` answers `info` and exits 3 for the rest, so the runs take little time: 41 s
+of runs for the 7406 files of the fixed part (item 3) in a local run on 2026-12-10 (#941, with
+`--bench-minutes 0 --fuzz-seconds 0`, a fresh cache: 0 crashes, timeouts or missing files).
+The fetch is the night's longer part. That run fetched all 7406 rows (2.1 GB on disk) in about
+62 min over a home connection (about 0.6 MB/s), out of 64 min for the whole command. On CI the
+night of 2026-12-09 fetched the 5250 git rows (438 MB), with the release build, in under 4 min,
+and the whole job took 27 min of its 240. At that rate (at least 1.8 MB/s), the archive part's 1.75 GB
+adds at most about 16 min. That is an estimate: the archive part's fetch time on the runner is
+unmeasured until the first night with it, and the 30 min reserve below includes it. If a night
+runs out of time, the divisor (`ARCHIVE_DIVISOR`) goes up and this section says so (ADR 0023
+item 9). The budget (item 7) bounds the run once commands are
 implemented. The limits part (item 11) adds about 15 s before the regress runs (at most 140 s of
 runs). The CI job has 240 min (`timeout-minutes`). With the defaults the worst case of the
 budgeted parts is 120 + 1 (one run past the budget) + 20 (bench) + ⌈6 targets × 600 s / 60⌉ =
