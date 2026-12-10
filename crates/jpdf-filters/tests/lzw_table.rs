@@ -9,12 +9,13 @@
 //! holds exactly those inputs, in order. Then it builds each input's file and reads the stream
 //! with jpdf-syntax and jpdf-filters. It checks the reader against the table:
 //! - an input ISO reads decodes to that reading and reports no kind (a strict reading is not a
-//!   tolerance);
+//!   tolerance), and both engines' readings are that reading too;
 //! - every other input is `Malformed`, and the table holds no input ISO refuses that both
 //!   engines decode to the same bytes (a tolerance P14 would admit): the counts pin that number
-//!   at 0 in every family. qpdf reads data with no EOD code where mutool warns ("premature end
-//!   in lzw decode") and adds a byte, and mutool reads a code into a full table with a warning
-//!   where qpdf gives no data, so no reading past ISO's is agreed.
+//!   at 0 in every family. With no EOD code qpdf decodes the whole codes, while mutool warns
+//!   ("premature end in lzw decode"), and a mutool reading with a warning is no reading (#985's
+//!   rule, specs/core/filters.md); mutool reads a code into a full table with a warning where
+//!   qpdf gives no data. So no reading past ISO's is agreed.
 
 #![forbid(unsafe_code)]
 
@@ -245,6 +246,8 @@ mod table {
             );
             if let Some(iso) = iso {
                 counts[at].2 += 1;
+                let engines = (qpdf.as_ref(), mutool.as_ref());
+                assert_eq!(engines, (Some(&iso), Some(&iso)), "engines: {line}");
                 assert_eq!(got, Ok((iso, Tolerances::NONE)), "strict: {line}");
             } else {
                 if qpdf.is_some() && qpdf == mutool {

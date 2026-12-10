@@ -24,8 +24,9 @@ Families (the `family` column):
   1022 to 1024, 2046 to 2048, 4094, 4095), the codes `n - 1`, `n`, `n + 1` and the widest value
   of the width (those that fit the width), then 257, with /EarlyChange 0 and 1: 70 inputs.
 - `lzw-full`: after a lead that fills the table (4,096 entries), a code that would add an entry
-  (65, 4095, 258), with and without 257 or a clear after it, and the controls (257 alone, a
-  clear then codes, no code): 26 inputs (`FULL_TAILS`, /EarlyChange 0 and 1).
+  (65 or 4095 with and without 257 or a clear after it, `258 257`, `65 65 257`), and the
+  controls (257 alone, a clear then codes, a clear alone, no code): 26 inputs (`FULL_TAILS`,
+  /EarlyChange 0 and 1).
 - `lzw-eod`: 0 to 8 valid codes (`EOD_CODES`) with no 257, every value of the bits left in the
   last byte: 256 inputs.
 - `lzw-cut`: codes, then one byte of every value and the zero bits up to a byte boundary, fewer

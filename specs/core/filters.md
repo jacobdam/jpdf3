@@ -246,18 +246,23 @@ is `Malformed`, and the counts pin at 0 the inputs ISO refuses that both engines
 | `lzw-third` | each 9-bit value after two codes, then 257 | 260 | 0 |
 | `lzw-clear` | each 9-bit value right after a clear, then 257 | 258 | 0 |
 | `lzw-edge` | with the next free entry `n` at each width change (510 to 512, 1022 to 1024, 2046 to 2048, 4094, 4095): `n - 1`, `n`, `n + 1` and the width's top value, then 257; `/EarlyChange` 0 and 1 | 44 | 0 |
-| `lzw-full` | after a lead that fills the table: a code that adds an entry (65, 4095, 258) with and without 257 or a clear after it; 257 alone; a clear then codes; no code | 4 | 0 |
+| `lzw-full` | after a lead that fills the table: a code that adds an entry, 65 or 4095 with and without 257 or a clear after it, 258 then 257, two 65s then 257; 257 alone; a clear then codes; a clear alone; no code | 4 | 0 |
 | `lzw-eod` | 0 to 8 valid codes and no 257, every value of the bits left in the last byte | 0 | 0 |
 | `lzw-cut` | a last code cut short (one byte of every value, fewer bits than the width) and no 257: after no codes, 8 nine-bit codes, and leads ending at widths 10, 11 and 12, `/EarlyChange` 0 and 1 | 0 | 0 |
 
 Where ISO reads an input, both engines give the same bytes. Where ISO refuses, they split in
-three ways and agree nowhere: with no 257 (`lzw-eod`, `lzw-cut`, the `lzw-full` rows with none),
+three ways and agree nowhere: with no 257 and no code that adds an entry to a full table
+(`lzw-eod`, `lzw-cut`, and the `lzw-full` rows with no code or a clear alone after the lead),
 qpdf decodes the whole codes and drops a code cut short, while mutool warns ("premature end in
-lzw decode"; on the two files read by hand it also added a byte `ff`); a code into a full table
-mutool reads with a warning ("tolerating a single out of range code", read by hand) and qpdf
-refuses; a code past the table both refuse. Not covered
-(refused, unmeasured): codes past the table at widths other than those of `lzw-edge`, and
-data after 257, which ISO and this decoder don't read.
+lzw decode"), which makes its reading none. Read by hand, mutool's bytes there are qpdf's when
+the codes end on a byte boundary (the empty stream, and 8 nine-bit codes), and it adds a byte
+`ff` when bits are left after the last whole code; so on byte-aligned data the two give the same
+bytes and only the warning keeps it from being agreed (#985's rule above, which the table
+applies: `lzw.py` writes a warned reading as `x`). A code into a full table mutool reads with a
+warning ("tolerating a single out of range code", read by hand) and qpdf refuses ("table
+full"); a code past the table both refuse. Not covered (refused, unmeasured): codes past the
+table at next free entries other than those of the families above, and data after 257, which
+ISO and this decoder don't read.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.
