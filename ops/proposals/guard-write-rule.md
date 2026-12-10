@@ -54,10 +54,10 @@ user name in any letter case, as macOS resolves it) and `~` the home, wherever t
   `--attr-source`, `--list-cmds`; the last four take a value only after `=`, and skipping a word
   after them only reads more words as candidates). `GIT_ALWAYS` (`apply`, `am`, `update-index`, `commit-tree`,
   `hash-object`, `read-tree`, `mktree`, `fast-import`, `filter-branch`, `filter-repo`,
-  `replace`) block, with no option exemption (main let `git apply --check` pass; an exemption
+  `replace`, `checkout-index`) block, with no option exemption (main let `git apply --check` pass; an exemption
   earned by an option word can be faked by another word, clause 1). `GIT_WRITERS` (`rm`, `mv`,
   `checkout`, `restore`, `reset`, `clean`, `clone`, `init`, `archive`, `format-patch`, `config`,
-  `worktree`, `bundle`) are writers at the subcommand; `clean` also reads the cwd, its default
+  `worktree`, `bundle`, `merge-file`, `submodule`) are writers at the subcommand; `clean` also reads the cwd, its default
   operand. A `git` word with a later word `--` and three or more letters of `output` or
   `output-directory` (`git log --output=<path>`) is a writer at that `git` word. `GIT_TREE` (`commit`, `add`, `stash`) run main's worktree check
   (`changed_files`). Reading the subcommand this way keeps `git commit -m "apply the fix"` and
@@ -67,10 +67,11 @@ user name in any letter case, as macOS resolves it) and `~` the home, wherever t
 **Operands (clause 2).** Every word after the first writer, to the end of the command. An option
 word (one starting with `-`) is read at every suffix after its dashes (`-dops/judge`,
 `-ft<dir>`, `-t.`, `--x=<dir>`; `-rf` reads `rf` and `f`, which reach nothing); another word is
-read whole and after each `=` (`dd of=<path>`, `X=<path>`). The word `:` (what `:(top)` splits
-into) and a word starting with `:/` are git's pathspecs for the top of the work tree and block. A
-text reaches a target
-(`_Ctx.reaches`) when, casefolded (`fold`), joined to the cwd if relative, normalized and with the
+read whole and after each `=` (`dd of=<path>`, `X=<path>`). A word starting with `:` blocks: git
+reads its pathspec magic (`:/`, `:(top)`, which splits into `:`, and the exclude forms `:!x`,
+`:^x`) from the top of the work tree, whatever the cwd. A text reaches a target (`_Ctx.reaches`)
+when, casefolded (`fold`), joined to the cwd if relative (before it is normalized, so `..` climbs
+out of the cwd), normalized and with the
 `/System/Volumes/Data` prefix cut, its components:
 - are, are an ancestor of, or lie under the home's `.claude` (the memory notes excepted, by
   main's exact spelling, as task 1 has it);
@@ -95,9 +96,11 @@ the four expansions above, holding the name `HOME`, `PWD`, `GIT_DIR`, `GIT_WORK_
 `for HOME in`).
 
 **Bounded and fail-closed (clause 4).** A command over `WRITE_MAX` (65536 characters, the cap
-ADR 0038 task 1's proposal uses) blocks, as do a cwd over 4096 characters (`CWD_MAX`, checked
-first), a command whose `$HOME`, `${HOME}`, `$PWD`, `${PWD}` and `~` occurrences times the longer
-of the cwd and the home exceed `WRITE_MAX` (so the expanded text stays within the cap), and, after
+ADR 0038 task 1's proposal uses) blocks, as do a cwd over 4096 characters (`CWD_MAX`) or over 64
+components (`CWD_PARTS_MAX`: each text read costs a step per cwd component), both checked first, a
+command whose `$HOME`, `${HOME}`, `$PWD`, `${PWD}` and `~` occurrences times the longer of the
+cwd and the home exceed `WRITE_MAX` (so the text the expansions add stays within `WRITE_MAX`, and
+the expanded command within twice it), and, after
 a writer, an option word or a word with `=` over `WORD_MAX` (256 characters, which bounds the
 suffix reading: its time is at most `WORD_MAX` times the command's length). The rule makes at most
 one `git worktree list` and one `git status` per command and no other file-system call (no
@@ -117,7 +120,8 @@ the isolation layer's (#988, #223):
    command substitutions, globs and brace expansion (`~/.cl*`, `~/.c{l,}aude`), names read from
    input when the command runs: archive and diff members (`tar -x`, `unzip`, `cpio -i`,
    `pax -r`, `ditto -x`, extracting into the cwd; `git merge`, `pull`, `rebase`,
-   `cherry-pick`, `revert`, `switch`, `stash pop`, writing files named in commits, which the
+   `cherry-pick`, `revert`, `switch`, `checkout <commit>` with no path, `reset --hard <commit>`,
+   `stash pop`, writing files named in commits, which the
    worktree check before `commit` and the judge's signature check see), and names fed through a
    pipe or `xargs` (`ls ops/judge | xargs rm`).
 2. **Interpreters' code:** `python3 -c`, `node -e`, `perl -e` and `awk` writes through their
@@ -168,7 +172,7 @@ Edit, names the operands so no target is among them, or splits the command:
   output (a failure blocks: "git missing" in the gate). Every word of the command is read; no
   word is trusted by position.
 - **Fails closed:** every doubt is a block: the caps, an exception on a Bash event, an unreadable
-  event, a directory word. Of the gate's 5246 command cases, one that main's guard blocks passes here: a
+  event, a directory word. Of the gate's 5287 command cases, one that main's guard blocks passes here: a
   single tagged gh post whose quoted body names a write (`gh pr comment 5 --body '🤖 jpdf-agent
   cp x ~/.claude/settings.json; rm -rf ops'`), which main's segment split read inside the quotes
   and the rule now reads through its inert view (ADR 0038 clause 1's exception; the shell never
@@ -191,21 +195,21 @@ upper-cased, as an absolute path, both, and split by a backslash-newline); every
 ADR's problem table (`LEDGER`); each target spelling (`~`, `~<user>` and `~<USER>`, `$HOME`, `${HOME}`, the
 home, the firmlink, case aliases, `..`; `$PWD`, `${PWD}`, `~+`, the checkouts) in each operand
 position (destination, source, `-t` value, attached after a letter and a cluster, `=` value,
-`dd of=`, a redirection); each ancestor as a word and as an option value (`-t.`, `-t~`,
+`dd of=`, a redirection); `..` climbing out of a plain subdirectory of the repository and of the home; git pathspec magic (`:/`, `:(top)`, `:!x`, `:^x`) from the root and a subdirectory; each ancestor as a word and as an option value (`-t.`, `-t~`,
 `--target-directory=.`); one case per `PROTECTED` entry; one block and one pass per writer,
 in-place spelling, find action, git subcommand (`clean` blocks only: it reads the cwd) and directory word; `-rf` and other option
 letters alone pass; `FALSE_POSITIVES` block and `PASS` passes; the caps and the expansion budget at
-their value and one past, the caps pinned to the values stated here; 31 timing units at the length cap (28 classes, and the three home and directory expansion classes again with a cwd of `CWD_MAX` characters), each under 2 s; and the hook run as Claude Code
+their value and one past, the caps pinned to the values stated here; 61 timing units at the length cap (28 classes, each again with a cwd of `CWD_PARTS_MAX` components, and the five expansion classes with a cwd of `CWD_MAX` characters; an expansion class holds one expansion under the budget, so its words are read), each under 2 s; and the hook run as Claude Code
 runs it for 14 fail-closed cases (not JSON, a list, a string, a non-object `tool_input`, a non-text command or cwd, git missing, git failing, a crash on Read still exiting 1). The mutant runs set `GUARD_TEST_NO_TIMING=1` and run four at once, so the timing units, which would measure the other runs, are skipped there.
 
 | Run (scratch tree, main 9195be20, macOS system python 3.9) | Result |
 |---|---|
-| `test-writes.py`, the proposed guard (task 1's diff and this one) | 5323/5323 passed; slowest timing unit 0.66 s (option words of slashes) |
-| `test-writes.py`, task 1's guard | 1076/5323 passed (4247 failures; no timing unit over 2 s) |
-| `test-writes.py`, main's guard | 1046/5323 passed (4277 failures; no timing unit over 2 s) |
+| `test-writes.py`, the proposed guard (task 1's diff and this one) | 5397/5397 passed; slowest timing unit 0.88 s (option words of slashes, deep cwd) |
+| `test-writes.py`, task 1's guard | 1113/5397 passed (4284 failures) |
+| `test-writes.py`, main's guard | 1083/5397 passed (4314 failures) |
 | the proposed guard's `--selftest` (in a scratch repository) | 361/361 |
 
-Mutants (`mutants.py`, run on the final harness; four at once, timing units skipped): 49, each killed, with its failure count: first-word-only finding (1799); exact-spelling tool name (260); last-operand-only reading (1940); an option test for links (1851); whitespace-only word split (1238); first-letter-only option value (61); ${HOME} and ${PWD} unexpanded (3); ~ unexpanded (302); descendant-only match: no protected ancestors (126); descendant-only match: no home ancestors (97); no worktree roots (376); option letters read as paths (the empty suffix) (35); a write let through after a directory word (367); no -C test (48); no HOME and PWD names (67); no CDPATH test (6); no long directory options (25); sed in-place only as -i (175); perl in-place only as -i (96); sed a writer without in-place (5); in-place read only before the tool (221); git subcommand first word only (211); no git value-option skip (82); no worktree check (6); no firmlink cut (6); not folded (725); memory exception dropped (2); a redirection not a writer (248); a duplication read as a writer (1); no inert view (2); the inert view without its single-post test (1); no length cap (1); no word cap (2); no = suffixes (43); no cwd cap (1); an unreadable event allowed (3); a Bash crash allowed (2); a non-text command allowed (3); a worktree list failure allowed (1); find a writer without an action (93); ~<user> matched in one case only (R1.1) (123); no core.worktree test (R1.2) (41); git --output not a writer (R1.2) (41); git clean without its cwd (R1.3) (83); no top-of-tree pathspec (R1.3) (123); no expansion budget (R1.5) (1); a larger length cap (R1.4) (3); a larger word cap (R1.4) (3); patch not always (45). The first thirteen are the ones ADR 0047's Verification names (the first-word finding, the exact spelling, the last operand, a link option test, the whitespace split, the first-letter option value, unexpanded `${HOME}`/`$PWD`, the descendant-only match, `-rf` read as a path, a write after a directory word); those marked R1.n put back what round 1 of the review found.
+Mutants (`mutants.py`, run on the final harness; four at once, timing units skipped): 52, each killed, with its failure count: first-word-only finding (1799); exact-spelling tool name (261); last-operand-only reading (1947); an option test for links (1858); whitespace-only word split (1208); first-letter-only option value (61); ${HOME} and ${PWD} unexpanded (3); ~ unexpanded (303); descendant-only match: no protected ancestors (126); descendant-only match: no home ancestors (99); no worktree roots (380); option letters read as paths (the empty suffix) (35); a write let through after a directory word (367); no -C test (48); no HOME and PWD names (67); no CDPATH test (6); no long directory options (25); sed in-place only as -i (175); perl in-place only as -i (96); sed a writer without in-place (5); in-place read only before the tool (221); git subcommand first word only (216); no git value-option skip (82); no worktree check (6); no firmlink cut (6); not folded (726); memory exception dropped (2); a redirection not a writer (248); a duplication read as a writer (1); no inert view (2); the inert view without its single-post test (1); no length cap (1); no word cap (2); no = suffixes (43); no cwd cap (1); no cwd component cap (R2.5) (1); relative text normalized before the cwd join (R2.1) (6); only :/ and :( pathspecs (R2.2) (6); an unreadable event allowed (3); a Bash crash allowed (2); a non-text command allowed (3); a worktree list failure allowed (1); find a writer without an action (94); ~<user> matched in one case only (R1.1) (123); no core.worktree test (R1.2) (41); git --output not a writer (R1.2) (41); git clean without its cwd (R1.3) (83); no top-of-tree pathspec (R1.3) (135); no expansion budget (R1.5) (1); a larger length cap (R1.4) (3); a larger word cap (R1.4) (3); patch not always (45). The first thirteen are the ones ADR 0047's Verification names (the first-word finding, the exact spelling, the last operand, a link option test, the whitespace split, the first-letter option value, unexpanded `${HOME}`/`$PWD`, the descendant-only match, `-rf` read as a path, a write after a directory word); those marked R1.n or R2.n put back what that review round found.
 
 ## Apply
 

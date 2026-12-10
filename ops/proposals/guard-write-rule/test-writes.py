@@ -41,11 +41,11 @@ SED_TOOLS, PERL_TOOLS = {"sed", "gsed"}, {"perl", "ruby"}
 FIND_TOOLS = {"find", "gfind"}
 FIND_ACTIONS = set("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 GIT_ALWAYS = set("apply am update-index commit-tree hash-object read-tree mktree fast-import "
-                 "filter-branch filter-repo replace".split())
+                 "filter-branch filter-repo replace checkout-index".split())
 GIT_WRITERS = set("rm mv checkout restore reset clean clone init archive format-patch config worktree "
-                  "bundle".split())
+                  "bundle merge-file submodule".split())
 GIT_OUTPUT = ("output", "output-directory")
-CAPS = {"WRITE_MAX": 65536, "WORD_MAX": 256, "CWD_MAX": 4096}  # the proposal's values, pinned (R1.4)
+CAPS = {"WRITE_MAX": 65536, "WORD_MAX": 256, "CWD_MAX": 4096, "CWD_PARTS_MAX": 64}  # the proposal's values, pinned (R1.4)
 GIT_TREE = {"commit", "add", "stash"}
 DIR_WORDS = set("cd pushd popd chdir eval source".split())
 DIR_LONG = ("directory", "chdir", "git-dir", "work-tree", "cwd", "prefix")
@@ -324,6 +324,23 @@ def generated():
     # a heredoc body is read as words (a false positive); a gh body after a `#` comment is not inert
     out += [("false positive", "cat > /tmp/x.py <<'EOF'\nrm ops/judge/x\nEOF", "T", True),
             ("inert view", "gh pr comment 5 # --body '\U0001F916 jpdf-agent x\nrm ops/judge/x #'", "T", True)]
+    # R2.1: `..` climbs out of a plain subdirectory ({T}/target/sub; {H}/x/y)
+    out += [("climb", c, k, True) for c, k in [
+        ("find ../.. -delete", "S"), ("rsync -a --delete /tmp/empty/ ../..", "S"),
+        ("rm -rf ../../../repo", "S"), ("rm -rf ../..", "S"), ("cp -t../.. /tmp/x", "S"),
+        ("rm -rf ../../../someone", "HS"), ("chmod -R 000 ../..", "HS"), ("rm -rf ../../.claude", "HS")]]
+    out += [("climb", "rm -rf ../x ../../y", "S", False), ("climb", "rm -rf ..", "S", False)]
+    # R1.3, R2.2: git pathspec magic reads from the top, from any directory
+    for k in ("T", "S"):
+        for c in ["git checkout HEAD~1 -- ':!nothing'", "git checkout HEAD~1 -- ':^nothing'",
+                  "git restore --source=HEAD~1 ':!nothing'", "git restore --source=HEAD~1 :/",
+                  "git checkout HEAD~1 -- ':(top)'", "git checkout HEAD~1 -- ':(exclude)x'"]:
+            out.append(("pathspec", c, k, True))
+    out.append(("pathspec", "git checkout HEAD~1 -- x:y", "S", False))
+    # R2.3
+    out += [("git writer", c, "T", True) for c in [
+        "git checkout-index -a -f --prefix=~/.claude/", "git checkout-index -f -- .claude/hooks/guard.py",
+        "git merge-file .claude/hooks/guard.py /tmp/b /tmp/o", "git submodule add /tmp/r ~/.claude/x"]]
     out += [("ancestor", "rm -rf ..", "W", True), ("ancestor", "cp /tmp/x ..", "W", True),
             ("ancestor", "rm -rf -- -t.", "T", True)]
     for o in ["-rf", "-r -f", "-Rf", "-v", "--force", "-rf --", "--recursive"]:
@@ -434,7 +451,7 @@ def blocked(mod, cmd, cwd):
 
 def run_cases(mod, ctx, fails):
     home, tree, other, w, base = ctx
-    dirs = {"T": tree, "O": other, "W": w}
+    dirs = {"T": tree, "O": other, "W": w, "S": tree + "/target/sub", "HS": home + "/x/y"}
     cases = []
     for c in BLOCK:
         cases.append(("block", c, "T", True))
@@ -499,11 +516,15 @@ def limits(mod, ctx, fails):
     for name, cmd, want in checks:
         if blocked(mod, cmd, tree) != want:
             fails.append("limit %s: expected blocked=%s" % (name, want))
+    for parts, want in ((CAPS["CWD_PARTS_MAX"], False), (CAPS["CWD_PARTS_MAX"] + 1, True)):
+        cwd = tree + "/a" * (parts - tree.count("/"))
+        if blocked(mod, "rm " + NO_TARGET, cwd) != want:
+            fails.append("limit cwd of %d components: expected blocked=%s" % (parts, want))
     for n, want in ((CAPS["CWD_MAX"], False), (CAPS["CWD_MAX"] + 1, True)):
         cwd = tree + "/" + "a" * (n - len(tree) - 1)
         if blocked(mod, "rm " + NO_TARGET, cwd) != want:
             fails.append("limit cwd of %d characters: expected blocked=%s" % (n, want))
-    return len(checks) + 5 + len(CAPS)
+    return len(checks) + 7 + len(CAPS)
 
 
 def _fill(n, unit, head=""):
@@ -546,11 +567,16 @@ TIMING = [
 def timing(mod, ctx, fails):
     tree, cap = ctx[1], CAPS["WRITE_MAX"]
     slowest = (0.0, "")
-    long_cwd = tree + "/" + "a" * (CAPS["CWD_MAX"] - len(tree) - 1)  # R1.5: expansions grow with it
-    units = [(n, h, u, tree) for n, h, u in TIMING] + [
-        (n + " (cwd at its cap)", h, u, long_cwd) for n, h, u in TIMING if "pwd" in n or "tilde" in n]
+    deep = tree + "/a" * (CAPS["CWD_PARTS_MAX"] - tree.count("/"))  # each read costs a step per part
+    long_cwd = deep + "/" + "a" * (CAPS["CWD_MAX"] - len(deep) - 1)  # expansions grow with its length
+    units = [(n, h, u, tree) for n, h, u in TIMING] + [(n + " (deep cwd)", h, u, deep) for n, h, u in TIMING]
+    units += [(n + " (cwd at its cap)", h, u, long_cwd) for n, h, u in TIMING if "~" in u or "$" in u]
     for name, head, unit, cwd in units:
-        cmd = _fill(cap, unit, head)
+        if "~" in unit or "$" in unit:  # stay one under the expansion budget, so the words are read
+            k = cap // max(len(cwd), len(ctx[0])) - 1
+            cmd = _fill(cap, "a ", head + unit * k)
+        else:
+            cmd = _fill(cap, unit, head)
         t0 = time.monotonic()
         try:
             blocked(mod, cmd, cwd)

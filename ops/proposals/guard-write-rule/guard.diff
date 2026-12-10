@@ -12,7 +12,7 @@
  
  Owner override: start Claude with JPDF_OWNER=1 in the environment. Agents can't set it,
  because hooks inherit the Claude process environment, not a Bash command's environment.
-@@ -624,20 +625,241 @@
+@@ -624,22 +625,246 @@
  
  
  # ---------------------------------------------------------------- bash
@@ -25,6 +25,7 @@
 +WRITE_MAX = 65536  # characters; a longer Bash command is blocked (clause 4)
 +WORD_MAX = 256  # characters; a longer word whose suffixes are read, after a writer, is blocked
 +CWD_MAX = 4096  # characters of the event's cwd
++CWD_PARTS_MAX = 64  # components of the event's cwd: each operand read costs one step per component
 +WRITERS = frozenset(  # a writer by its casefolded last component (clause 1)
 +    "tee cp mv rm truncate chmod chown chgrp chflags ln link unlink install rsync touch dd mkdir "
 +    "rmdir mkfifo shred xattr pax ditto cpio tar bsdtar gtar unzip zip curl wget gzip gunzip bzip2 "
@@ -37,9 +38,10 @@
 +FIND_ACTIONS = frozenset("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 +GIT_ALWAYS = frozenset(  # git subcommands that block: they write or build what they read
 +    "apply am update-index commit-tree hash-object read-tree mktree fast-import filter-branch "
-+    "filter-repo replace".split())
++    "filter-repo replace checkout-index".split())
 +GIT_WRITERS = frozenset(
-+    "rm mv checkout restore reset clean clone init archive format-patch config worktree bundle".split())
++    "rm mv checkout restore reset clean clone init archive format-patch config worktree bundle "
++    "merge-file submodule".split())
 +GIT_OUTPUT = ("output", "output-directory")  # with -- and a prefix of 3 letters or more: git writes
 +GIT_TREE = frozenset({"commit", "add", "stash"})  # the worktree check (changed_files) runs
 +GIT_KNOWN = GIT_ALWAYS | GIT_WRITERS | GIT_TREE | frozenset(
@@ -95,10 +97,10 @@
 +class _Ctx:
 +    """What a command's operands are compared with: the event's cwd and home, folded and as
 +    written, and the components of every worktree root (one `git worktree list`)."""
-+
+ 
 +    def __init__(self, cwd):
 +        self.cwd, self.home = cwd, HOME
-+        self.cwd_f = _components(fold(cwd))
++        self.cwd_fold = fold(cwd)
 +        self.claude = _components(fold(os.path.join(HOME, ".claude")))
 +        self.memory = re.compile(re.escape(os.path.join(HOME, ".claude", "projects")) + r"/[^/]+/memory(/|$)")
 +        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -108,14 +110,15 @@
 +            raise Block("could not list the worktrees, so a write can't be checked")
 +        roots = [root] + [ln[9:] for ln in p.stdout.splitlines() if ln.startswith("worktree ")]
 +        self.roots = [_components(fold(r)) for r in roots]
-+
+ 
 +    def reaches(self, s):
 +        """Does the text s, read as a path (clause 2), reach a target: is it, is it an ancestor
 +        of, or does it lie under the home's .claude (the memory notes excepted) or a PROTECTED
 +        entry (as whole components, wherever the repository root is), or is it a worktree root
 +        or an ancestor of one?"""
 +        f = fold(s)
-+        q = _components(f) if f.startswith("/") else self.cwd_f + _components(f)
++        # a relative text is joined to the cwd before it is normalized, so `..` climbs out of it
++        q = _components(f if f.startswith("/") else self.cwd_fold + "/" + f)
 +        if q[:len(_FIRM)] == _FIRM:
 +            q = q[len(_FIRM):]
 +        c = self.claude
@@ -177,7 +180,7 @@
 +
 +def check_writes(text, cwd):
 +    """The write rule (ADR 0047): block a write to a protected path or under ~/.claude."""
-+    if len(cwd) > CWD_MAX:
++    if len(cwd) > CWD_MAX or cwd.count("/") > CWD_PARTS_MAX:
 +        raise Block("the working directory is too long to check a write")
 +    t = text.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
 +    if (len(_EXPAND.findall(t)) + t.count("~")) * max(len(cwd), len(HOME)) > WRITE_MAX:
@@ -246,7 +249,7 @@
 +    if implicit and ctx.reaches("."):
 +        raise Block("git clean in a checkout root can delete protected files (CONSTITUTION 12)")
 +    for w in raw[first + 1:]:
-+        if w == ":" or w.startswith(":/"):  # pathspec magic for the work tree's top, `:/` or `:(top)`
++        if w.startswith(":"):  # git pathspec magic (`:/`, `:(top)`, `:!x`, `:^x`) reads from the top
 +            raise Block("a pathspec from the top of the work tree reaches protected paths (CONSTITUTION 12)")
 +        if w == ">":
 +            continue
@@ -261,10 +264,12 @@
 +        for s in cands:
 +            if ctx.reaches(s):
 +                raise Block("modifying protected paths is not allowed (CONSTITUTION 12): '%s'" % w[:200])
- 
- 
++
++
  def flat_view(cmd):
-@@ -705,6 +927,10 @@
+     """The command with backslash-newlines, quotes and backslashes removed and whitespace
+     collapsed (#182). The shell drops them from a word, so `"gh"`, `g\\h` and `g''h` read as gh
+@@ -705,6 +930,10 @@
  
  
  def check_bash(cmd, cwd):
@@ -275,7 +280,7 @@
      c = " ".join(cmd.split())
      # Each text rule runs on the raw view and on the flat one (#182): quoting or escaping a
      # word (`"gh" repo delete`, `git push origin "main"`) dodged the raw match. Not a sandbox:
-@@ -727,51 +953,11 @@
+@@ -727,51 +956,11 @@
          raise Block("run Codex only through ops/driver/codex-review.sh (fixed sandbox flags)")
      if re.search(r"\bunsafe\b", inert_c) and re.search(r"\.rs\b", inert_c) and re.search(r"(>|\btee\b|sed\s+-i|perl\s+-[a-z]*i)", inert_c):
          raise Block("writing `unsafe` into Rust sources is forbidden (CONSTITUTION 3)")
@@ -332,7 +337,7 @@
  
  
  # ADR 0020 invariant 4 and Verification (#563): the only gh api write to an issue or comment
-@@ -937,12 +1123,19 @@
+@@ -937,13 +1126,20 @@
          sys.exit(0)
      try:
          event = json.load(sys.stdin)
@@ -346,15 +351,16 @@
          check(event)
      except Block as b:
          print("jpdf guard: BLOCKED: %s" % b, file=sys.stderr)
-+        sys.exit(2)
+         sys.exit(2)
 +    except Exception as e:  # on a Bash command any exception blocks (clause 4); else it exits 1
 +        if not bash:
 +            raise
 +        print("jpdf guard: BLOCKED: the check of this command failed (%s)" % type(e).__name__, file=sys.stderr)
-         sys.exit(2)
++        sys.exit(2)
      sys.exit(0)
  
-@@ -1135,7 +1328,7 @@
+ 
+@@ -1135,7 +1331,7 @@
          ("Bash", {"command": "sed -i '' 's/a/b/' deny.toml"}, True),
          ("Bash", {"command": "sed -n 1,5p deny.toml"}, False),
          ("Bash", {"command": "cp /tmp/x .claude/hooks/guard.py"}, True),
@@ -363,7 +369,7 @@
          ("Bash", {"command": "rm -rf supply-chain"}, True),
          ("Bash", {"command": "cargo vet certify foo 1.0"}, True),
          ("Bash", {"command": "cargo nextest run --workspace"}, False),
-@@ -1145,7 +1338,10 @@
+@@ -1145,7 +1341,10 @@
          ("Bash", {"command": "git checkout -b t/1-x"}, False),
          ("Bash", {"command": "security find-generic-password -s x"}, True),
          ("Bash", {"command": "git apply /tmp/p.diff"}, True),
