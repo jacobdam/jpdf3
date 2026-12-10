@@ -1,14 +1,17 @@
 //! The decode pipeline (`jpdf_filters`, specs/core/filters.md) for ASCIIHexDecode,
-//! ASCII85Decode and RunLengthDecode. The bytes are decoded raw by each twice: under a 1 MiB
-//! output cap, and under a cap of 0 to 65,535 bytes that bytes 1 and 2 give, which a RunLength
-//! or `z` bomb from a 4 KiB input passes (up to 256 KiB) and which cuts any stream at any output
-//! byte. The two results must agree: the same bytes when the uncapped output fits, the
-//! per-stream limit when it doesn't, and the same error (or the limit, if the cap comes first)
-//! when the stream is refused. A returned buffer over its cap or with spare capacity is a crash.
+//! ASCII85Decode and RunLengthDecode. The bytes after the first three are decoded raw by each
+//! twice: under a 1 MiB output cap, and under a cap of 0 to 65,535 bytes that bytes 1 and 2
+//! give (not stream bytes, so any cap goes with any stream), which a RunLength or `z` bomb from
+//! a 4 KiB input passes (up to 256 KiB) and which can cut a stream at any output byte. The two
+//! results must agree: the same bytes when the uncapped output fits, the per-stream limit when
+//! it doesn't, and the same error (or the limit, if the cap comes first) when the stream is
+//! refused. A returned buffer over its cap or with spare capacity is a crash.
 //! Then the structure template, over the first 64 KiB of the bytes: they are encoded with each
 //! filter (`jpdf_testgen::*_encode`), and with two of them chained (the first byte picks the
 //! pair), and must decode back to them at their exact output cap and fail with the per-stream
-//! limit one below. LZWDecode and the predictors (#996) and FlateDecode (#1005) join later.
+//! limit one below; each one-filter encoding, with its end marker replaced by a byte refused
+//! after all the data is out, must be refused at that cap and hit the limit one below.
+//! LZWDecode and the predictors (#996) and FlateDecode (#1005) join later.
 //! Spec: specs/tooling/fuzz.md.
 #![no_main]
 #![forbid(unsafe_code)]
@@ -37,6 +40,29 @@ fn encode(filter: &str, data: &[u8]) -> Vec<u8> {
         "ASCII85Decode" => jpdf_testgen::ascii85_encode(data),
         _ => jpdf_testgen::run_length_encode(data),
     }
+}
+
+/// `encode(filter, data)` with its end marker replaced by a byte the decoder refuses after all of
+/// `data` is out: a non-hex `G`, a `v` above `u` (only for whole ASCII85 groups, since a partial
+/// group's bytes come out at the end marker), or a literal run cut short.
+fn broken(filter: &str, data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = encode(filter, data);
+    match filter {
+        "ASCIIHexDecode" => {
+            out.pop();
+            out.push(b'G');
+        }
+        "ASCII85Decode" if data.len().is_multiple_of(4) => {
+            out.truncate(out.len().saturating_sub(2));
+            out.push(b'v');
+        }
+        "ASCII85Decode" => return None,
+        _ => {
+            out.pop();
+            out.push(5);
+        }
+    }
+    Some(out)
 }
 
 /// `input` through the named filters (first decodes first) with a per-stream cap of `cap`.
@@ -85,9 +111,10 @@ static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc:
 fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
     let at = |i: usize| data.get(i).copied().unwrap_or(0);
     let cap = usize::from(u16::from_le_bytes([at(1), at(2)]));
+    let raw = data.get(3..).unwrap_or_default();
     for f in FILTERS {
         // Hostile bytes: any result is fine as long as the capped run agrees with it.
-        match (run(&[f], data, CAP), run(&[f], data, cap)) {
+        match (run(&[f], raw, CAP), run(&[f], raw, cap)) {
             (Ok(full), Ok(capped)) => assert_eq!(full, capped, "{f} under the cap"),
             (Ok(full), Err(e)) => {
                 assert!(full.len() > cap && e == OVER, "{f}: {e:?} for {} bytes", full.len())
@@ -101,6 +128,15 @@ fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: 
     let data = data.get(..TEMPLATE_MAX).unwrap_or(data);
     for f in FILTERS {
         round_trip(&[f], &encode(f, data), data, data.len());
+        // A stream refused after all of `data` is out: the refusal at a cap that holds `data`,
+        // the per-stream limit one below, so a cap checked only after the parse fails here.
+        if let Some(bad) = broken(f, data) {
+            let at = run(&[f], &bad, data.len());
+            assert!(matches!(at, Err(FilterError::Malformed { .. })), "{f}: {at:?}");
+            if let Some(below) = data.len().checked_sub(1) {
+                assert_eq!(run(&[f], &bad, below), Err(OVER), "{f} refused, one below");
+            }
+        }
     }
     // Two stages: `inner` encodes the data, `outer` encodes that; the chain lists `outer`
     // first, since it decodes first.
