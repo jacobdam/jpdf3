@@ -73,8 +73,6 @@ pub struct Site {
 pub enum Why {
     /// Allowed, for this reason (spec item 6).
     Reason(&'static str),
-    /// A known finding the open issue `#N` removes, printed on every run (spec item 7).
-    Open(u32),
 }
 
 /// An entry: exactly `count` sites of `rule` in `function` of `file`.
@@ -99,9 +97,13 @@ const fn entry(file: &'static str, function: &'static str, rule: Rule, why: Why)
 
 const XREF: &str = "crates/jpdf-syntax/src/xref.rs";
 const TRY_FROM: Why = Why::Reason("a `try_from`, whose error is `TryFromIntError`");
+const ENGINE: &str = "crates/jpdf-engine/src/lib.rs";
+/// A `ReadFailure` carries the error with the store to the engine's supply loop, which takes
+/// `NeedData` out of it (ADR 0045 point 11; `From<ReadFailure> for Stop`).
+const TO_LOOP: Why = Why::Reason("`Err(e)` goes on unchanged in a `ReadFailure` with the store");
 
-/// The allow list and the known findings (spec items 6 and 7).
-pub const ENTRIES: [Entry; 8] = [
+/// The allow list (spec items 6 and 7).
+pub const ENTRIES: [Entry; 17] = [
     entry(XREF, "compressed", Rule::CatchAll, TRY_FROM),
     entry(XREF, "read_chain", Rule::CatchAll, TRY_FROM),
     entry(XREF, "parse_section", Rule::CatchAll, TRY_FROM),
@@ -110,12 +112,6 @@ pub const ENTRIES: [Entry; 8] = [
         "reference_tail",
         Rule::CatchAll,
         Why::Reason("`classify_regular` reads a lexed word from memory, no byte of the file"),
-    ),
-    entry(
-        "crates/jpdf-engine/src/lib.rs",
-        "open_bytes",
-        Rule::CatchAll,
-        Why::Reason("`walk => (first, walk)` keeps the `Result` whole for the `walk?` after it"),
     ),
     entry(
         XREF,
@@ -129,12 +125,78 @@ pub const ENTRIES: [Entry; 8] = [
         Rule::NeedDataArm,
         Why::Reason("`Display` of the error itself: it writes the message, handles nothing"),
     ),
+    entry(XREF, "read", Rule::CatchAll, TO_LOOP),
+    entry(XREF, "rebuilt_by_scan", Rule::CatchAll, TO_LOOP),
     entry(
-        "crates/jpdf-engine/src/lib.rs",
-        "from",
-        Rule::NeedDataArm,
-        Why::Open(1159),
+        XREF,
+        "rebuild",
+        Rule::CatchAll,
+        Why::Reason("`Err(bytes)` holds the store when the scan finds no root, not an error"),
     ),
+    entry(
+        ENGINE,
+        "fmt",
+        Rule::NeedDataArm,
+        Why::Reason("`Display` of `EngineError`: it writes the message, handles nothing"),
+    ),
+    Entry {
+        count: 2,
+        ..entry(
+            ENGINE,
+            "from",
+            Rule::NeedDataArm,
+            Why::Reason(
+                "the supply loop's conversions: `NeedData` becomes `EngineError::NeedData` and \
+                 `Stop::NeedData` with the same chunks",
+            ),
+        )
+    },
+    entry(
+        ENGINE,
+        "from",
+        Rule::CatchAll,
+        Why::Reason("`From<ReadFailure> for Stop`: the arm before it takes every `NeedData`"),
+    ),
+    entry(
+        ENGINE,
+        "walk",
+        Rule::NeedDataArm,
+        Why::Reason(
+            "the supply loop: the walk's `NeedData` becomes `Stop::NeedData` with the store",
+        ),
+    ),
+    entry(
+        ENGINE,
+        "walk",
+        Rule::CatchAll,
+        Why::Reason("`walk => Ok((xref, walk))`: the arm before it takes every `NeedData`"),
+    ),
+    entry(
+        ENGINE,
+        "run",
+        Rule::NeedDataArm,
+        Why::Reason(
+            "the supply loop itself (`Opening::run`): `Stop::NeedData` asks for the chunks",
+        ),
+    ),
+    entry(
+        ENGINE,
+        "run_once",
+        Rule::NeedDataArm,
+        Why::Reason("the supply loop's one run: `Step::NeedData` becomes `EngineError::NeedData`"),
+    ),
+    Entry {
+        count: 2,
+        ..entry(
+            ENGINE,
+            "open_store",
+            Rule::CatchAll,
+            Why::Reason(
+                "`Err(_)` holds the store when the scan finds no root, not an error; \
+                 `walk => (first, walk)` keeps a walk whose `NeedData` `walk` took out",
+            ),
+        )
+    },
 ];
 
 /// What one run read and found.
@@ -146,11 +208,10 @@ pub struct Report {
     pub sites: Vec<Site>,
 }
 
-/// What [`judge`] makes of a report: problems fail the run, known findings are printed.
+/// What [`judge`] makes of a report: problems fail the run.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
     pub problems: Vec<String>,
-    pub known: Vec<String>,
 }
 
 /// Runs the lint in `repo` and prints its findings (spec item 8); exit 0 or 1.
@@ -163,9 +224,6 @@ pub fn run(repo: &Path) -> ExitCode {
         }
     };
     let v = judge(&report, &ENTRIES);
-    for k in &v.known {
-        eprintln!("reader-lint: known: {k}");
-    }
     for p in &v.problems {
         eprintln!("reader-lint: {p}");
     }
@@ -196,18 +254,13 @@ pub fn judge(report: &Report, entries: &[Entry]) -> Verdict {
             .collect();
         if hits.len() != e.count {
             let (f, n, r) = (e.file, e.function, e.rule.name());
-            let (want, got) = (e.count, hits.len());
+            let (want, got, Why::Reason(why)) = (e.count, hits.len(), e.why);
             v.problems.push(format!(
-                "entry `{f} {n} {r}` expects {want} site(s), found {got}"
+                "entry `{f} {n} {r}` ({why}) expects {want} site(s), found {got}"
             ));
             continue;
         }
-        for s in hits {
-            covered.insert(s);
-            if let Why::Open(n) = e.why {
-                v.known.push(format!("{} (open issue #{n})", show(s)));
-            }
-        }
+        covered.extend(hits);
     }
     let open = report.sites.iter().filter(|s| !covered.contains(s));
     v.problems.extend(open.map(show));
@@ -825,9 +878,11 @@ fn or_wildcard(inner: &[Tok]) -> Option<String> {
     nested_wildcard(inner, 0)
 }
 
-/// Parentheses, `@` and alternatives read below an `Err(…)`, at most (spec, Limits): each level
-/// scans its tokens once, so an arm is scanned at most this many times, and a deeper pattern
-/// is a catch-all to the lint (fail-closed).
+/// The deepest level [`nested_wildcard`] reads below an `Err(…)` (spec, Limits). Removing a pair
+/// of parentheses, splitting at `|` and reading past a `b @` each go one level down, so levels 0
+/// to 8 are read: 9 levels, each at most three linear passes over its tokens (the
+/// parenthesis check, the `|` split, then [`wildcard`] or the binding check). A pattern that
+/// reaches level 9 is a catch-all to the lint (fail-closed).
 const MAX_PATTERN_DEPTH: usize = 8;
 
 fn nested_wildcard(inner: &[Tok], depth: usize) -> Option<String> {

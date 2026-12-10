@@ -38,8 +38,8 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
    `if x && let …` included; a match guard's `let`s are read from the arm, from its `if` to its
    `=>`, with the arm's body as theirs), that names `NeedData` (any path ending in it, `SyntaxError::NeedData`
    and `Self::NeedData` alike) and does anything but return it unchanged (item 3). ADR 0045 names
-   one exception, the engine's supply loop (task 9, #1159), which goes on the allow list by file
-   and function when it lands.
+   one exception, the engine's supply loop (task 9, #1159), which is on the allow list by file
+   and function (item 6).
 3. **Returned unchanged.** The arm binds the whole error, as `b @ …` (the pattern is the error)
    or `Err(b @ …)` spanning the pattern, and its body, after an optional `{ … }` around it and an
    optional `return` (with its `;`), is exactly one of: `Err(b)`, `Err(b.into())`; or, for
@@ -80,23 +80,35 @@ allow list doesn't cover. It is also a step of `cargo xtask ci linux`
      `try_from` sites, whose error is `TryFromIntError`, not a `SyntaxError`;
    - `lexer.rs` `reference_tail`, `catch-all`: `_` over `classify_regular`, which reads a word
      already lexed from memory and no byte of the file, so it can't return `NeedData`;
-   - `jpdf-engine` `lib.rs` `open_bytes`, `catch-all`: `walk => (first, walk)` keeps the walk's
-     `Result` whole, and the `walk?` after the `match` returns its error unchanged;
    - `xref.rs` `stopped`, `need-data-arm`: the restore of ADR 0045 point 4, which puts `DocState`
      back to the last commit point and returns `got`, the `NeedData` unchanged, after the
      `if let` (task 5 put it in `jpdf-syntax`; it is the operation boundary, like the supply
      loop);
-   - `error.rs` `fmt`, `need-data-arm`: `Display` of the error itself, which writes its message
-     and handles nothing.
-7. **Known findings** are entries whose reason is an open issue (`Why::Open`): the run prints
-   each site as `reader-lint: known: <site> (open issue #N)` and doesn't fail on it. The one on
-   main is `jpdf-engine` `lib.rs` `from`, `need-data-arm`: `From<SyntaxError> for EngineError`
-   maps `NeedData` to `Unsupported("reading a file in chunks")` until the supply loop of task 9
-   (#1159) passes it on. It is a finding, not an allowance (#1158's note from PR #1221 R1.4):
-   #1159's PR removes the arm, and with it the entry, whose count then fails the run.
-8. **Output** (stderr): `reader-lint: known: …` per known site, then
-   `reader-lint: <file>:<line>: <function>: <rule>: <what>` per site that is a problem and
-   `reader-lint: entry `<file> <function> <rule>` expects N site(s), found M` per entry whose
+   - `error.rs` `fmt` and `jpdf-engine` `lib.rs` `fmt`, `need-data-arm`: `Display` of
+     `SyntaxError` and of `EngineError`, which write the message and handle nothing;
+   - `xref.rs` `read` and `rebuilt_by_scan`, `catch-all`: `Err(e)` goes on unchanged inside a
+     `ReadFailure` with the store, which the engine's supply loop takes `NeedData` out of
+     (`From<ReadFailure> for Stop`);
+   - `xref.rs` `rebuild` and `jpdf-engine` `lib.rs` `open_store` (one of its two),
+     `catch-all`: the `Err` of a `Result<_, FileBytes>` holds the store when the scan finds no
+     root, not an error;
+   - the engine's supply loop (ADR 0045 point 11; task 9, #1159, PR #1261), in
+     `jpdf-engine` `lib.rs`: `from`, two `need-data-arm` sites (`From<SyntaxError> for
+     EngineError` and `From<ReadFailure> for Stop` carry `NeedData` on with the same chunks) and
+     one `catch-all` (the second's `e =>`, after the arm that takes every `NeedData`); `walk`,
+     one `need-data-arm` (the walk's `NeedData` becomes `Stop::NeedData` with the store) and
+     one `catch-all` (`walk => Ok((xref, walk))`, after it); `run`, `need-data-arm`
+     (`Opening::run` asks for the chunks); `run_once`, `need-data-arm` (`Step::NeedData`
+     becomes `EngineError::NeedData`); and `open_store`'s other `catch-all`,
+     `walk => (first, walk)`, whose `NeedData` `walk` took out.
+7. **No known findings.** Every entry has a reason. Before #1159 merged, this lint's draft
+   held `From<SyntaxError> for EngineError`, which mapped `NeedData` to `Unsupported`, as a
+   known finding naming #1159 (#1158's note from PR #1221 R1.4); PR #1261 replaced that arm with
+   one that passes `NeedData` on, so the draft's known-finding kind went with it and the arm is
+   an allowance of the supply loop (item 6). An entry whose count is off prints its
+   reason (item 8).
+8. **Output** (stderr): `reader-lint: <file>:<line>: <function>: <rule>: <what>` per site that is a problem and
+   `reader-lint: entry `<file> <function> <rule>` (<reason>) expects N site(s), found M` per entry whose
    count is off, then `reader-lint: N problem(s)` (exit 1), or
    `reader-lint: ok (<files> files, <matches> matches)` (exit 0).
 
@@ -131,10 +143,14 @@ on main), both checked before reading; the walk visits each file once (a second 
 error), so it ends. Every scan moves forward over a token list built once per file, skipping
 bracket groups by their precomputed closing index, so a file is linted in time linear in its
 tokens times its `fn`s (for the function names) and its `match` arms. Below an `Err(…)`, the
-lint reads at most `MAX_PATTERN_DEPTH` = 8 levels of parentheses, `@` and alternatives, each
-level one scan of its tokens, so a pattern costs at most 9 scans and bounded stack; a deeper
-pattern is a `catch-all` site (fail-closed; `deep_patterns_are_bounded`, at the cap and one
-past it, and 20000 levels of each form; R4.1 of PR #1258).
+lint reads the pattern down to level `MAX_PATTERN_DEPTH` = 8: removing a pair of parentheses,
+splitting at `|` and reading past a `b @` each go one level down, so the levels read are 0 to 8
+(9 levels), each at most three linear passes over its tokens (the parenthesis check, the `|`
+split, then the wildcard or binding check), with bounded stack. A pattern that reaches level 9
+is a `catch-all` site (fail-closed). A parenthesized or-group costs two levels, so `Err(A | (B | (C | (D | E))))` is read to its end, while
+`Err(A | (B | (C | (D | (E | F)))))`, with one group more, is a site
+(`deep_patterns_are_bounded`: both of these, the cap and one past it, and 20000 levels of each
+form; R4.1 and R5.2 of PR #1258).
 
 ## Security
 Inputs are the repository's own source files; it writes nothing and runs nothing. A file whose
@@ -166,7 +182,7 @@ Not applicable (a command-line check).
 Any host with the Rust toolchain; it is plain Rust with no external tool. `ci linux` runs it.
 
 ## Performance
-About 0.1 s of CPU on the three crates (20 files, 116 `match` expressions on main, measured
+About 0.1 s of CPU on the three crates (19 files, 123 `match` expressions on main, measured
 on the Mac mini), after the xtask build.
 
 ## Tests

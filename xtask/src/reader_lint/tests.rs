@@ -592,6 +592,11 @@ fn deep_patterns_are_bounded() {
     let at = |k: usize| format!("Err({}A{}) => 0", "(".repeat(k), ")".repeat(k));
     assert_eq!(rules(&arms(&at(MAX_PATTERN_DEPTH))), []);
     assert_eq!(rules(&arms(&at(MAX_PATTERN_DEPTH + 1))), [CatchAll]);
+    // The spec's example: a parenthesized or-group is two levels (parentheses, then `|`).
+    let groups = "Err(A | (B | (C | (D | E)))) => 0";
+    assert_eq!(rules(&arms(groups)), []);
+    let deeper = "Err(A | (B | (C | (D | (E | F))))) => 0";
+    assert_eq!(rules(&arms(deeper)), [CatchAll]);
 }
 
 fn site(function: &str, rule: Rule) -> Site {
@@ -630,6 +635,10 @@ fn judge_entries() {
         let v = judge(&two, &[entry("f", CatchAll, count, Why::Reason("r"))]);
         assert_eq!(v.problems.len(), 3, "count {count}: {v:?}");
     }
+    // A stale entry's problem names it and its reason.
+    let v = judge(&two, &[entry("f", CatchAll, 3, Why::Reason("r"))]);
+    let stale = "entry `crates/jpdf-syntax/src/x.rs f catch-all` (r) expects 3 site(s), found 2";
+    assert_eq!(v.problems.first().map(String::as_str), Some(stale));
     // Another function, rule or file covers nothing; the entry is stale.
     let other_file = Entry {
         file: "crates/jpdf-cos/src/lib.rs",
@@ -643,11 +652,6 @@ fn judge_entries() {
         let v = judge(&two, &[e]);
         assert_eq!(v.problems.len(), 3, "{e:?}: {v:?}");
     }
-    // A known finding is printed, not failed.
-    let v = judge(&two, &[entry("f", CatchAll, 2, Why::Open(1159))]);
-    assert_eq!(v.problems, Vec::<String>::new());
-    assert_eq!(v.known.len(), 2);
-    assert!(v.known[0].ends_with("(open issue #1159)"), "{v:?}");
     // No sites: ok; nothing read: a problem.
     assert_eq!(judge(&report(vec![]), &[]), Verdict::default());
     let empty = Report::default();
@@ -662,11 +666,10 @@ fn the_repository_passes() {
     let report = lint(&repo, &SCOPE).unwrap();
     let v = judge(&report, &ENTRIES);
     assert_eq!(v.problems, Vec::<String>::new());
-    assert!(report.files >= 20, "{}", report.files);
+    assert!(report.files >= 19, "{}", report.files);
     for e in ENTRIES {
         assert_ne!(e.rule, Unreadable);
-        if let Why::Reason(r) = e.why {
-            assert!(!r.trim().is_empty());
-        }
+        let Why::Reason(r) = e.why;
+        assert!(!r.trim().is_empty());
     }
 }
