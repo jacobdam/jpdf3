@@ -269,6 +269,30 @@ test("the committed snapshot (cargo xtask dashboard's output) is valid", async (
   await expect(page.getByText(INVALID)).toHaveCount(0);
 });
 
+test("blocked issues sharing a title and milestones differing in case each get a row", async ({
+  page,
+}) => {
+  // The nearest valid neighbours of the repeated-key cases below (audit 0007 AC.6).
+  await serve(
+    page,
+    snapshot({
+      blocked: [
+        { number: 7, title: "same", age_days: 1 },
+        { number: 8, title: "same", age_days: 2 },
+      ],
+      milestones: [
+        { title: "M1", open: 1, closed: 0, closed_28d: 0, forecast: null },
+        { title: "m1", open: 2, closed: 0, closed_28d: 0, forecast: null },
+      ],
+    }),
+  );
+  await page.goto("./dashboard/");
+  await expect(page.getByText(INVALID)).toHaveCount(0);
+  const rows = (name: string) => page.getByRole("table", { name }).locator("tbody tr");
+  await expect(rows("Blocked issues")).toHaveCount(2);
+  await expect(rows("Milestone forecast")).toHaveCount(2);
+});
+
 test("a snapshot without a session index shows sessions as missing", async ({ page }) => {
   const s = snapshot({ sessions: "missing", blocked: [], malformed_index_rows: 0 });
   for (const w of s.weeks as Record<string, unknown>[]) w.sessions = null;
@@ -404,6 +428,24 @@ for (const [name, body] of [
   ["a judge rate that is text", withJudgeWeek({ text_f1: "0.5" })],
   ["a judge day that isn't a date", withJudgeWeek({ day: "today" })],
   ["a judge field that is an array", snapshot({ judge: [] })],
+  [
+    "two blocked issues with one number",
+    snapshot({
+      blocked: [
+        { number: 7, title: "a", age_days: 1 },
+        { number: 7, title: "b", age_days: 2 },
+      ],
+    }),
+  ],
+  [
+    "two milestones with one title",
+    snapshot({
+      milestones: [
+        { title: "M1", open: 1, closed: 0, closed_28d: 0, forecast: null },
+        { title: "M1", open: 2, closed: 0, closed_28d: 0, forecast: null },
+      ],
+    }),
+  ],
 ] as const) {
   test(`an invalid snapshot (${name}) shows the invalid state`, async ({ page }) => {
     await serve(page, body);
