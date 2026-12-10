@@ -129,7 +129,8 @@ fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: 
     for f in FILTERS {
         round_trip(&[f], &encode(f, data), data, data.len());
         // A stream refused after all of `data` is out: the refusal at a cap that holds `data`,
-        // the per-stream limit one below, so a cap checked only after the parse fails here.
+        // the per-stream limit one below, so a cap checked only after a parse that succeeds
+        // fails here (reading past the cap is #1333's).
         if let Some(bad) = broken(f, data) {
             let at = run(&[f], &bad, data.len());
             assert!(matches!(at, Err(FilterError::Malformed { .. })), "{f}: {at:?}");
