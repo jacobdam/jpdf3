@@ -425,6 +425,48 @@ def signed_unit(tmp: Path) -> None:
     expect(run(base, commit("ops/judge/z.py", other)) != [], "protected change signed by another key fails")
 
 
+def unlock_unit(work: Path, ref: Path, probes: Path) -> None:
+    """#1133: no unlock answers in the reference job's OUT_DIR (ci.yml uploads it before the
+    untrusted job runs); verdict.py reads each count from the input with qpdf. Needs qpdf, so it
+    runs with --e2e. The fixture's count is known here, not read back by the code under test."""
+    import reference as R
+    files = {f.relative_to(ref).as_posix() for f in ref.rglob("*") if f.is_file()}
+    expect(files and all(f == "reference.json" or f.startswith(("png/", "txt/")) for f in files),
+           "OUT_DIR holds only reference.json, png/* and txt/* (no unlock file)")
+    expect(set(C.load(ref / "reference.json", {})) == {"tools", "files"}, "reference.json holds only tools and files")
+    plan = C.load(probes / "probe-plan.json", {"probes": []})["probes"]
+    expect(sum(p["kind"] == "unlock" for p in plan) == 3 * R.PROBE_COUNTS["unlock"], "the plan holds every unlock probe")
+    pdir = work / "unlock-unit"
+    (pdir / "inputs").mkdir(parents=True)
+    src, dst = pdir / "src.pdf", pdir / "inputs" / "u.pdf"
+    R.unlock_fixture(src, 7, 3)
+    r = C.run_tool(["qpdf", "--object-streams=generate", "--encrypt", f"--user-password={R.USER_PW}",
+                    f"--owner-password={R.OWNER_PW}", "--bits=256", "--", str(src), str(dst)], 120)
+    expect(r.returncode in (0, 3) and R.unlock_problem(dst, "r6", 7) == "", "unlock unit: fixture of 7 pages made")
+
+    def grade(pw: str, expect_: str, res: dict, name: str = "u.pdf") -> tuple[bool, str] | str:
+        pr = {"id": "unlock-unit", "kind": "unlock", "input": f"probe:{name}", "password": pw, "expect": expect_}
+        try:
+            return V.check_unlock(pr, res, pdir)
+        except SystemExit as e:
+            return f"exit {e.code}"
+
+    out = lambda pages: {"status": "ok", "stdout": json.dumps({"pages": pages})}  # noqa: E731
+    for pw in (R.USER_PW, R.OWNER_PW):
+        expect(grade(pw, "open", out(7)) == (True, ""), f"unlock unit: 7 pages with {pw} passes")
+        expect(all(grade(pw, "open", out(v))[0] is False for v in (8, True, "7", 7.0)),
+               f"unlock unit: 8 pages, true, \"7\" or 7.0 with {pw} fails")
+        expect(grade(pw, "open", {"status": "ok", "stdout": "pages: 7"}) == (False, "bad output"),
+               f"unlock unit: non-JSON output with {pw} fails")
+        expect(grade(pw, "open", {"status": "error"}) == (False, "error"), f"unlock unit: exit 2 with {pw} fails")
+    expect(grade(R.WRONG_PW, "refuse", {"status": "error"}) == (True, ""), "unlock unit: wrong password refused passes")
+    expect(grade(R.WRONG_PW, "refuse", out(7))[0] is False, "unlock unit: wrong password accepted fails")
+    expect(grade(R.USER_PW, "open", out(7), "gone.pdf") == "exit 75", "unlock unit: a missing input is an infra failure")
+    expect(grade(R.WRONG_PW, "refuse", {"status": "error"}, "gone.pdf") == "exit 75",
+           "unlock unit: a missing input is an infra failure for a refuse probe too")
+    expect(grade(R.WRONG_PW, "open", out(7)) == "exit 75", "unlock unit: a count qpdf can't read is an infra failure")
+
+
 def e2e(corpus: Path, manifest: Path, work: Path) -> None:
     print("e2e:")
     sample = work / "sample.tsv"
@@ -433,6 +475,7 @@ def e2e(corpus: Path, manifest: Path, work: Path) -> None:
     ref, probes = work / "ref", work / "probes"
     subprocess.run([sys.executable, str(HERE / "reference.py"), str(sample), str(corpus), str(ref), "--probes", str(probes)],
                    check=True, stderr=subprocess.DEVNULL)
+    unlock_unit(work, ref, probes)
 
     def run_mode(mode: str) -> dict:
         wrapper = work / f"fake-{mode}"

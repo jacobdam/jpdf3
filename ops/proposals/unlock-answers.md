@@ -1,6 +1,8 @@
 # Proposal: the unlock probe's answers are written nowhere; the verdict reads them from the input
 
-Status: proposed for #1133 (`ops-security`, `ops-sev:high`; audit 0010 AS.2), 2026-12-09.
+Status: **applied** by the owner for #1133 (#1257), 2026-12-10, in one signed commit: `judge.diff`
+as is, and `test-unlock.py` copied over `ops/protected-tests/m1-decrypt-probe/test-unlock.py`.
+Proposed for #1133 (`ops-security`, `ops-sev:high`; audit 0010 AS.2), 2026-12-09.
 Against main bf86b19, after judge-cache-scope was applied (#1132, PR #1151).
 It touches protected files (CONSTITUTION 12): `.github/workflows/ci.yml`, `ops/judge/reference.py`,
 `ops/judge/verdict.py` and `ops/judge/selftest.py`. It also replaces one unprotected test,

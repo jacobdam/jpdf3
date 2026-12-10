@@ -16,7 +16,6 @@ within it is no regression, and the baseline then takes the new count (not the b
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -99,38 +98,47 @@ def pdftotext_words(pdf: Path, page: int | None = None) -> dict:
     return C.words(C.run_tool(["pdftotext", "-q", "-enc", "UTF-8", *rng, str(pdf), "-"], 120).stdout.decode("utf-8", "replace"))
 
 
-def check_unlock(pr: dict, r: dict, refdir: Path, probes: Path) -> tuple[bool, str]:
+def check_unlock(pr: dict, r: dict, probes: Path) -> tuple[bool, str]:
     """`info FILE --password PW` on a fixture whose page tree is in an encrypted object stream.
 
-    The user and owner passwords must print the page count reference.py drew for that input
-    (OUT_DIR/unlock.json, never handed to the untrusted job); a wrong password must be a clean
-    typed error (exit 2), not "unsupported" (3) and not a success. An input whose sha256 isn't
-    the one recorded with its count comes from another draw (a reference cache saved by a
-    concurrent run): that is the judge's fault, not the CLI's, so it stops as an infra failure.
+    The user and owner passwords must print the input's page count; a wrong password must be a
+    clean typed error (exit 2), not "unsupported" (3) and not a success. The count is read here
+    from the input with qpdf and the plan's password (#1133): reference.py draws it and writes
+    it nowhere, since everything that job uploads can be read by the untrusted job, and it
+    checked there that qpdf reads exactly the drawn count. Input and plan come from the reference
+    job's own upload (by id, #252), so a missing input or a qpdf failure is the judge's fault,
+    not the CLI's: it stops as an infra failure.
     """
     name = pr["input"].split(":", 1)[1]
-    rec = C.load(refdir / "unlock.json", {}).get(name)
     f = probes / "inputs" / name
-    if isinstance(rec, dict) and f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() != rec.get("sha256"):
-        C.infra_fail(f"unlock input {name} is not the one its count was drawn for (reference cache from another run)")
+    if not f.is_file():
+        C.infra_fail(f"unlock input {name} is missing")
+    want = None
+    if pr["expect"] != "refuse":
+        q = C.run_tool(["qpdf", f"--password={pr['password']}", "--show-npages", str(f)], 60)
+        try:
+            want = int(q.stdout.decode("ascii").strip()) if q.returncode == 0 else None
+        except (UnicodeDecodeError, ValueError):
+            want = None
+        if want is None:
+            C.infra_fail(f"unlock input {name}: qpdf can't read its page count (exit {q.returncode})")
     st = r.get("status", "missing")
     if pr["expect"] == "refuse":
         return st == "error", "" if st == "error" else f"wrong password gave {st}, expected exit 2"
     if st != "ok":
         return False, st
-    want = rec.get("pages") if isinstance(rec, dict) else None
     try:
         got = json.loads(r.get("stdout", ""))["pages"]
     except (ValueError, KeyError, TypeError):
         return False, "bad output"
-    if type(got) is not int or type(want) is not int or got != want:
+    if type(got) is not int or got != want:
         return False, f"pages {got!r}, expected {want!r}"
     return True, ""
 
 
 def check_probe(pr: dict, r: dict, ctx: dict) -> tuple[bool, str]:
     if pr["kind"] == "unlock":
-        return check_unlock(pr, r, ctx["refdir"], ctx["probes"])
+        return check_unlock(pr, r, ctx["probes"])
     if r.get("status") != "ok":
         return False, r.get("status", "missing")
     k = pr["kind"]
