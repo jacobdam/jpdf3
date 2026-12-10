@@ -192,8 +192,9 @@ Status: implemented
    nine of the fifteen). Those counted peaks sit 1 031 (`memory-cap`) to 251 649 bytes
    (`re-resolve`) above `macos-26`'s because main grew since the `macos-26` entries were
    measured, not because of the runner: a run on the Mac mini (macOS 26.5.1) of main 897bfe7b,
-   the commit of the newest of those runs, gave counted peaks 33 to 61 bytes above
-   `macos-15`'s for every case.
+   the commit of the newest of those runs, gave counted peaks under 100 bytes above
+   `macos-15`'s for every case (33 to 61 with `--out target/scratch/lim`; the work-file path
+   moves them).
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
@@ -382,7 +383,8 @@ Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go w
 and has no baseline entry. The judge runs on Linux. The baseline is per platform, and on macOS
 per major version (item 6): the committed `linux` and `macos-26` entries, measured on one
 build, differ in their counted peaks by a few hundred bytes (the work file's path and the
-platform's runtime: 183 bytes for nine cases and 234 for `memory-cap`), which the 1 MiB term
+platform's runtime: 183 bytes for nine cases, 202 for the four `rebuild-` cases and 234 for
+`memory-cap`), which the 1 MiB term
 covers. `macos-15`'s counted peaks were measured on a later main and sit 1 031 to 251 649
 bytes above `macos-26`'s (item 6).
 
