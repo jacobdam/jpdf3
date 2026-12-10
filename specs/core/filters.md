@@ -222,7 +222,8 @@ CR and SP, and no parameter dictionary in the chain (item 3); it matches every r
 unless ISO reads it (a strict reading is not a tolerance): every strict input that splits holds
 a NUL (which qpdf refuses though it is Table 1 white space) or a parameter dictionary (which
 qpdf doesn't decode with). Not covered (refused when they hold no `>`, unmeasured): a chain
-whose other filters (FlateDecode, LZWDecode) have a parameter dictionary, and inputs longer
+in which any other filter has a parameter dictionary (qpdf decodes some of these, such as
+FlateDecode with `<< /Predictor 1 >>`, and refuses others), and inputs longer
 than the sequences other than the `hex-long` leads and the 8-space runs (ADR 0025
 Verification).
 

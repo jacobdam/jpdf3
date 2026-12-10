@@ -31,7 +31,7 @@ Families (the `family` column):
   space) put in each gap, first and last included: 3,178 inputs.
 - `hex-parms`: the stage with a parameter dictionary or null (`/DecodeParms` null, empty, with
   an unknown entry, with a default entry; in a `/Filter` array of one and of two stages), with
-  data ending with and without `>`: 52 inputs.
+  data ending with and without `>`: 44 inputs.
 
 Many inputs go into one file (one object each, a correct cross-reference table); a fixed sample
 is also read one object per file, and the script stops if any reading differs, so batching
