@@ -1,0 +1,11 @@
+# The `cargo xtask mem-lint` fixture (specs/tooling/mem-lint.md): a workspace of its own,
+# outside the root one, with no dependencies. The library and the binary are separate
+# packages, since a binary depends on its own package's library and cargo skips it once the
+# library fails; here each target is checked on its own.
+[workspace]
+members = ["lib", "bin"]
+resolver = "3"
+
+# The judge requires `[lints] workspace = true` in every package (ops/judge/policy.py).
+[workspace.lints.rust]
+unsafe_code = "forbid"

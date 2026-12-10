@@ -14,6 +14,7 @@ mod instructions;
 mod issue_lint;
 mod limits;
 mod macos;
+mod mem_lint;
 mod metrics;
 mod next_session;
 mod nightly;
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask ci <linux|macos> --out DIR \
-     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | arlington | check-specs [--root DIR] | check-instructions \
+     | nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M] [--bench-minutes B] [--fuzz-seconds S] [--file-issues] | limits [--out DIR] [--mib N] | mem-lint | arlington | check-specs [--root DIR] | check-instructions \
      | fuzz [--short] [--seconds N] [--target NAME] \
      | bench [--out DIR] [--corpus DIR] [--sample N] [--runs R] [--warmup W] [--mutool PATH|none] [--pdfium PATH|none] \
      | dashboard [--until YYYY-MM-DD] [--out FILE] [--from DIR] [--index FILE] \
@@ -272,6 +273,15 @@ fn main() -> ExitCode {
             }
         }
         (Some("arlington"), None) => arlington_cmd(Path::new(".")),
+        // specs/tooling/mem-lint.md (ADR 0017 §3): exit 1 = a disallowed call or a failed run.
+        (Some("mem-lint"), None) => match mem_lint::run(Path::new(".")) {
+            steps::Outcome::Ok => ExitCode::SUCCESS,
+            _ => ExitCode::from(1),
+        },
+        (Some("mem-lint"), Some(_)) => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
         (Some("arlington"), Some(_)) => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

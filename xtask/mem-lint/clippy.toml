@@ -1,0 +1,92 @@
+# The configuration of `cargo xtask mem-lint` (specs/tooling/mem-lint.md, ADR 0017 §3, P8):
+# the std methods that allocate a runtime-sized or growing buffer, denied in the non-test code
+# of the gated crates, which allocate such buffers through `jpdf-mem`. Every entry has a call in
+# xtask/tests/fixtures/mem-lint/src/calls.rs that the gate must reject (the fixture test reads
+# this list). Not the workspace's clippy.toml: `CLIPPY_CONF_DIR` points clippy here for this
+# gate only.
+disallowed-methods = [
+  # Vec: the sized constructor, `vec![x; n]`, reserve and resize, growth.
+  "std::vec::Vec::with_capacity",
+  "std::vec::from_elem",
+  "std::vec::Vec::reserve",
+  "std::vec::Vec::reserve_exact",
+  "std::vec::Vec::resize",
+  "std::vec::Vec::resize_with",
+  "std::vec::Vec::push",
+  "std::vec::Vec::insert",
+  "std::vec::Vec::extend_from_slice",
+  "std::vec::Vec::extend_from_within",
+  "std::vec::Vec::append",
+  "std::vec::Vec::splice",
+  "std::vec::Vec::split_off",
+  # VecDeque.
+  "std::collections::VecDeque::with_capacity",
+  "std::collections::VecDeque::reserve",
+  "std::collections::VecDeque::reserve_exact",
+  "std::collections::VecDeque::resize",
+  "std::collections::VecDeque::resize_with",
+  "std::collections::VecDeque::push_back",
+  "std::collections::VecDeque::push_front",
+  "std::collections::VecDeque::insert",
+  "std::collections::VecDeque::append",
+  "std::collections::VecDeque::split_off",
+  # String.
+  "std::string::String::with_capacity",
+  "std::string::String::reserve",
+  "std::string::String::reserve_exact",
+  "std::string::String::push",
+  "std::string::String::push_str",
+  "std::string::String::insert",
+  "std::string::String::insert_str",
+  "std::string::String::extend_from_within",
+  "std::string::String::replace_range",
+  "std::string::String::split_off",
+  # Hash maps and sets: the sized constructors, reserve, and every way to add an entry.
+  "std::collections::HashMap::with_capacity",
+  "std::collections::HashMap::with_capacity_and_hasher",
+  "std::collections::HashMap::reserve",
+  "std::collections::HashMap::insert",
+  "std::collections::HashMap::entry",
+  "std::collections::HashSet::with_capacity",
+  "std::collections::HashSet::with_capacity_and_hasher",
+  "std::collections::HashSet::reserve",
+  "std::collections::HashSet::insert",
+  "std::collections::HashSet::replace",
+  # B-tree maps and sets.
+  "std::collections::BTreeMap::insert",
+  "std::collections::BTreeMap::entry",
+  "std::collections::BTreeMap::append",
+  "std::collections::BTreeSet::insert",
+  "std::collections::BTreeSet::replace",
+  "std::collections::BTreeSet::append",
+  # Slice and str copies and repeats.
+  "slice::to_vec",
+  "slice::repeat",
+  "slice::concat",
+  "slice::join",
+  "str::repeat",
+  # Collecting into a collection (every `collect`: the target type is not in the path), and
+  # the other ways to build collections from an iterator.
+  "std::iter::Iterator::collect",
+  "std::iter::FromIterator::from_iter",
+  "std::iter::Iterator::unzip",
+  "std::iter::Iterator::partition",
+  # Boxes and reference counts.
+  "std::boxed::Box::new",
+  "std::sync::Arc::new",
+  "std::rc::Rc::new",
+  "std::boxed::Box::pin",
+  "std::boxed::Box::new_uninit_slice",
+  "std::sync::Arc::new_uninit_slice",
+  "std::rc::Rc::new_uninit_slice",
+  # Formatting: `format!` expands to `std::fmt::format`.
+  "std::fmt::format",
+  "std::string::ToString::to_string",
+  # Reading a whole stream, line or file (#141).
+  "std::io::Read::read_to_end",
+  "std::io::Read::read_to_string",
+  "std::fs::read",
+  "std::fs::read_to_string",
+  "std::io::BufRead::read_until",
+  "std::io::BufRead::read_line",
+]
