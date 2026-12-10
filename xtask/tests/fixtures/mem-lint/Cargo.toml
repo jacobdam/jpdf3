@@ -5,3 +5,7 @@
 [workspace]
 members = ["lib", "bin"]
 resolver = "3"
+
+# The judge requires `[lints] workspace = true` in every package (ops/judge/policy.py).
+[workspace.lints.rust]
+unsafe_code = "forbid"
