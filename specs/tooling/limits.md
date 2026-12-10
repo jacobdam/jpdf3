@@ -376,8 +376,9 @@ Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go w
 (item 2) and the OS peak is the footprint from `/usr/bin/time -l` (`jpdf-cli`'s report has no
 `VmPeak` there; ADR 0017 task 9, #518), and `re-resolve` runs. Another host reads no OS peak
 and has no baseline entry. The judge runs on Linux. The baseline is per platform, and on macOS
-per major version (item 6): the counted peaks of Linux and macOS differ by a few hundred bytes (the work file's path and the platform's runtime:
-183 bytes for nine cases and 234 for `memory-cap` in the committed file), which the 1 MiB term
+per major version (item 6): the counted peaks of Linux and macOS differ by a few hundred bytes
+(the work file's path and the platform's runtime: 183 bytes for nine cases and 234 for
+`memory-cap` between the committed `linux` and `macos-26` entries), which the 1 MiB term
 covers.
 
 ## Performance
