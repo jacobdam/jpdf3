@@ -48,3 +48,4 @@ journal links are relative to `ops/`, as they were there.
   comment, ask the owner for an untagged `/allow-test-drop N` (N = the drop), add `owner-todo`, and move on; the
   owner's comment reruns the verdict, which then passes and resets the baseline count. A drop with no deleted
   test behind it is a lost test: fix it, never ask (PR #1291, #520).
+- Committing a cargo fixture workspace of its own (a package under `xtask/tests/fixtures/` with its own `[workspace]`) → the judge's `policy` job walks every `Cargo.toml` in the tree outside `fuzz/` and fails a package without exactly `[lints] workspace = true`, so give each fixture package that line, its root a `[workspace.lints.rust] unsafe_code = "forbid"`, its crate roots `#![forbid(unsafe_code)]`, and run `/opt/homebrew/bin/python3.14 -I ops/judge/policy.py --root .` before round 1: PR #1290 found it on CI after round 2 and needed a third round ([journal](journal/2026-12-10/1005-515-mem-lint.md)).
