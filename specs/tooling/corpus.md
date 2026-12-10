@@ -8,8 +8,9 @@ ranged fetch, ADR 0023 items 1 to 4, #651; the bounded zip reader, item 9, #652;
 GovDocs1/SafeDocs sample and its pins, item 10, #1071; `build regress` reading the sampled
 members and writing their rows through checked outputs, ADR 0044 task 3, #1072; `build` and
 `fetch` of the `wide` shards, item 11, #1181; qpdf's OSS-Fuzz seed inputs and the
-PayloadsAllThePDFs exploit samples, item 3, #654); the nightly's part of the archive rows and
-the first committed shard are planned (ADR 0023, issues #941 and #1182; see Planned)
+PayloadsAllThePDFs exploit samples, item 3, #654; `cargo xtask nightly` taking a fixed part
+of the archive rows, specs/tooling/nightly.md item 3, #941); the first committed shard and the
+weekly run of the whole tier are planned (ADR 0023, issues #1182 and #583; see Planned)
 
 ## Behavior
 1. **Tiers.** PLAN §6.1 names four tiers. `smoke` and the sealed tier belong to the judge
@@ -386,11 +387,11 @@ the first committed shard are planned (ADR 0023, issues #941 and #1182; see Plan
 
 ## Planned
 Not on main yet; docs/adr/0023-archive-member-corpus-rows.md decides it, and the Behavior items
-above stay true until each part lands. The committed `regress.tsv` has the archive rows; until
-#941, `cargo xtask nightly` leaves them out and runs the git rows only
-(specs/tooling/nightly.md item 3).
-- `cargo xtask nightly` running a fixed part of the archive rows each night and the whole tier
-  weekly (ADR 0023 item 9; #941);
+above stay true until each part lands. The committed `regress.tsv` has the archive rows, and
+`cargo xtask nightly` runs every git row and a fixed seventh of them each night
+(specs/tooling/nightly.md item 3, #941).
+- the whole tier run weekly, `cargo xtask nightly --all-regress`, with the shard run on the
+  machine it chooses (ADR 0023 item 9; #583);
 - the first committed shard manifest, `tools/corpus/manifests/wide/0001.tsv`, and its pins
   (item 11; #1182).
 

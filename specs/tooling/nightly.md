@@ -6,21 +6,23 @@ Journeys: none (development tool; ops/judge/CONTRACT.md §2, PLAN §6.1 "Corpora
 Status: implemented (the regress tier and the diff (#300), the bench and extra fuzz time
 (#301), and filing issues (item 16) in two parts: limits cases and regress files (#302), the
 fuzz pass and the bench (#383); a previous file of another schema counts as no previous
-(#500); the fuzz corpus replay under the address-space limit (#519))
+(#500); the fuzz corpus replay under the address-space limit (#519); the fixed part of the
+archive rows and `--all-regress` (#941))
 
 ## Behavior
 1. **Usage.**
    ```
    cargo xtask nightly [--out DIR] [--cache DIR] [--limit N] [--previous FILE] [--max-minutes M]
-                       [--bench-minutes B] [--fuzz-seconds S] [--file-issues]
+                       [--bench-minutes B] [--fuzz-seconds S] [--file-issues] [--all-regress]
    ```
    - `--out DIR`: where the results go (default `target/xtask-out`, like the other tasks). The
      judge's CI runs `cargo xtask nightly --out ../nightly` (CONTRACT §2).
    - `--cache DIR`: the corpus cache, resolved exactly as `jpdf-corpus` resolves it
      (specs/tooling/corpus.md item 7: `--cache`, `$JPDF_CORPUS_CACHE`, `$HOME/.cache/jpdf-corpus`;
      never inside a git working tree).
-   - `--limit N` (1 ≤ N ≤ 200 000): only the first N manifest rows in blob-id order
-     (`jpdf_corpus::fetch::select`, the same rows `jpdf-corpus fetch regress --limit N` takes).
+   - `--limit N` (1 ≤ N ≤ 200 000): only the first N of the night's rows (item 3) in blob-id
+     order (`jpdf_corpus::fetch::select`; with `--all-regress`, the same rows
+     `jpdf-corpus fetch regress --limit N` takes).
    - `--previous FILE`: the `regress.json` of an earlier night, for the diff (item 7).
    - `--max-minutes M` (1 ≤ M ≤ 1440, default 120): the time budget for the runs (item 7).
    - `--bench-minutes B` (0 ≤ B ≤ 120, default 20): the bench's time limit (item 12); 0 skips
@@ -29,6 +31,9 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
      the fuzz time per target (item 13); 0 skips the fuzz pass.
    - `--file-issues` (no value): the `issues` step files with `gh` (item 16); without it the
      step only counts the findings, so a local run never writes to GitHub.
+   - `--all-regress` (no value): the night takes every row of the tier, not its fixed part
+     (item 3). It is for the weekly run of the whole tier (ADR 0023 item 9), which the shard
+     run's issue (#583) schedules on the machine it chooses; the nightly CI job doesn't pass it.
    - Each flag at most once; an unknown flag, a missing value, a value out of range or not a
      plain decimal number is a usage error (exit 2) before anything runs.
 2. **Build.** `$CARGO build --release --locked -p jpdf-cli` (the judge's build, CONTRACT §1), then
@@ -40,9 +45,14 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
 3. **Files.** The tier is always `regress` (`tools/corpus/manifests/regress.tsv`, through
    `jpdf_corpus::Tier::Regress`); there is no flag that names a manifest or another tier, so the
    sealed corpus is never read (CONSTITUTION 13). The manifest is loaded with the corpus tool's
-   parser and limits; its archive rows (ADR 0023, `#zip=` members) are left out until #941 picks
-   the fixed part of them a night runs, so a night never downloads the whole sample (`--limit`
-   counts the git rows only); the rows are selected (item 1), and `jpdf_corpus::fetch::fetch`
+   parser and limits. A night takes the tier's **fixed part** (ADR 0023 item 9): every git row,
+   and the archive rows (`#zip=` members) whose blob id, read as a 160-bit number, is divisible
+   by 7 (`ARCHIVE_DIVISOR`; an archive row whose blob id is not 40 hex digits is never taken,
+   and the parser allows none). The blob ids don't change from night to night, so every night
+   takes the same files and the diff (item 9) compares like with like; the regress manifest of
+   2026-12-10 gives 5337 git rows (449 MB) and 2069 of its 15 340 archive rows (1.75 GB).
+   With `--all-regress` it takes every row. Then `--limit` (item 1) keeps the first N of those
+   rows in blob-id order, archive rows included, and `jpdf_corpus::fetch::fetch`
    downloads what the cache lacks (8 jobs, its usual checks and retries). Then every row's
    `<cache>/regress/<blob>.pdf` is checked again with `jpdf_corpus::fetch::is_verified` (a
    regular file with the manifest's size and git blob id; a FIFO doesn't block it). A row that
@@ -106,7 +116,7 @@ fuzz pass and the bench (#383); a previous file of another schema counts as no p
    and `complete` is `false`. A run that started keeps its own limit, so the overshoot is at
    most one run's limit (60 s) plus the kill.
 8. **Results** `DIR/regress.json` (written to `regress.json.tmp`, then renamed; keys in this
-   order):
+   order; the numbers are from a night of the git rows only, before #941):
    ```json
    {"schema":1,"tier":"regress","rows":5250,"memory_limit_kib":2097152,"max_minutes":120,
     "complete":true,
@@ -618,8 +628,17 @@ Linux (the judge's CI) and macOS. On macOS the address-space limit is not applie
 like the judge's own helper; the fuzz replay (item 13) runs there without it.
 
 ## Performance
-Today `jpdf-cli` answers `info` and exits 3 for the rest, so the 5250-file tier takes a few
-minutes (2 min 39 s on a local run). The budget (item 7) bounds the run once commands are
+Today `jpdf-cli` answers `info` and exits 3 for the rest, so the runs take little time: 41 s
+of runs for the 7406 files of the fixed part (item 3) in a local run on 2026-12-10 (#941, with
+`--bench-minutes 0 --fuzz-seconds 0`, a fresh cache: 0 crashes, timeouts or missing files).
+The fetch is the night's longer part. That run fetched all 7406 rows (2.1 GB on disk) in about
+62 min over a home connection (about 0.6 MB/s), out of 64 min for the whole command. On CI the
+night of 2026-12-09 fetched the 5250 git rows (438 MB), with the release build, in under 4 min,
+and the whole job took 27 min of its 240. At that rate (at least 1.8 MB/s), the archive part's 1.75 GB
+adds at most about 16 min. That is an estimate: the archive part's fetch time on the runner is
+unmeasured until the first night with it, and the 30 min reserve below includes it. If a night
+runs out of time, the divisor (`ARCHIVE_DIVISOR`) goes up and this section says so (ADR 0023
+item 9). The budget (item 7) bounds the run once commands are
 implemented. The limits part (item 11) adds about 15 s before the regress runs (at most 140 s of
 runs). The CI job has 240 min (`timeout-minutes`). With the defaults the worst case of the
 budgeted parts is 120 + 1 (one run past the budget) + 20 (bench) + ⌈6 targets × 600 s / 60⌉ =
@@ -651,8 +670,12 @@ missing binary that stops it before any run, no replay with no target started, a
 into the pass's report in a table (no double entry, target order, a replay error kept only
 when the pass had none)), `xtask/src/nightly.rs` unit tests (argument parsing and boundaries, the deadline, the classifier
 and memory wrapper with fake `jpdf-cli` scripts, missing files, the results JSON, the previous-file
-validator, the diff, the git rows a night takes and `--limit` over them, an archive row
-sorting first, `the_night_takes_git_rows_only`), `tools/bench/src/engine.rs`
+validator, the diff; the fixed part in
+`the_night_takes_every_git_row_and_a_seventh_of_the_archive_rows`: git rows at remainders 0,
+1 and 6, an archive row at 0, 6, 7, 8, 13 and 14, the top digit's place, the largest multiple
+of 7 below 2^160 and blob ids that are not 40 hex digits; and in
+`night_rows_select_then_limit_in_blob_order` the fixed part and `--all-regress`, each with and
+without `--limit`), `tools/bench/src/engine.rs`
 `run_child_reports_the_exit_code_or_the_signal`, `tools/corpus/tests/corpus.rs`
 `is_verified_accepts_only_the_exact_file`. The limits part (item 11): `xtask/src/limits/tests.rs`
 (specs/tooling/limits.md "Tests"). The order and the exit code (items 10, 11, 12 and 15):
