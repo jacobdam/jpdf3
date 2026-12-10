@@ -13,6 +13,7 @@ use std::process::Command;
 
 use jpdf_testgen::json::{self, Value};
 
+mod not_shipped;
 mod shipped_set;
 use shipped_set::{SHIPPED_TOOLS, is_shipped};
 
@@ -911,4 +912,379 @@ fn depinfo_reads_stop_one_byte_past_the_cap() {
     assert_eq!(read_capped(&mut src, 1000).unwrap_err(), "over 1000 bytes");
     assert_eq!(src.0, 1001, "read past max + 1");
     assert_eq!(read_capped(&[7u8; 1000][..], 1000).unwrap().len(), 1000);
+}
+
+// Item 10's coverage text (ADR 0024 invariant 2): the four checks on one fixture tree.
+
+#[cfg(test)]
+/// The fixture's vendored TSV, `tools/arlington/data/tsv/T.tsv` (without the scan's word).
+const FIXTURE_TSV: &str = "Key\tType\nA\tinteger\n";
+
+#[cfg(test)]
+/// A read of the fixture's vendored TSV from a package two directories below the root, by a
+/// path the word scan doesn't match (the word split in two).
+const OUTSIDE_READ: &str = "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \
+     \"/../../tools/arl\", \"ington/data/tsv/T.tsv\"))";
+
+/// The nearest seen neighbour of a "Not seen" case of item 10: [`coverage_tree`] with that one
+/// case changed, so that exactly the findings [`seen_findings`] lists appear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    /// `crates/a/data/edited.tsv` holds the TSV unedited.
+    EditedCopyWhole,
+    /// `crates/a/data/embedded.txt` holds the TSV with nothing around it.
+    EmbeddedCopyWhole,
+    /// `b` also reads `a`'s copy in `crates/a/tests`.
+    OwnTestsCopyReadByAnother,
+    /// `a`'s copy is in `crates/a/sub/tests`, a `tests` directory below the crate's own.
+    NestedTestsCopy,
+    /// `helper` depends on `jpdf-arlington` (and still reads its own copy).
+    HelperDependsOnArlington,
+    /// The read is under `cfg(not(target_os = "redox"))`.
+    HostTarget,
+    /// The read is under `cfg(feature = "f2")`.
+    FeatureInAMode,
+    /// `a` enables `helper`'s feature `extra`.
+    HelperFeatureEnabled,
+    /// The read is under `cfg(panic = "unwind")`.
+    PanicUnwind,
+    /// The read is under `cfg(not(test))`.
+    NotTest,
+    /// The example's read is in `src/bin/e.rs`.
+    ExampleAsBin,
+    /// `crates/a/data/link.txt` is a symlink, not a hard link.
+    SymlinkForHardLink,
+    /// `helper` has a build script.
+    HelperBuildScript,
+}
+
+#[cfg(test)]
+/// Writes the coverage fixture at `root`, every "Not seen" case of item 10 at once, or with
+/// `seen`'s case changed. A workspace of shipped `crates/a` (features `f1`, `f2`, default
+/// `f1`) and `crates/b`, and outside the shipped set `tools/arlington` (package
+/// `jpdf-arlington`, with `data/tsv/T.tsv`) and `tools/helper` (feature `extra`), which `a`
+/// depends on; empty `tools/jpdf-cli`, `apps/web` and `apps/macos`, the scan's other roots.
+/// `a` reads an edited and an embedded copy of the TSV in `data/`, a whole copy in its own
+/// `tests/` and a hard link to `tools/helper/notes.txt`; `helper` reads a whole copy in its
+/// own `data/`; and the TSV itself is read by `a` under `cfg(target_os = "redox")`,
+/// `cfg(all(feature = "f2", not(feature = "f1")))`, `cfg(panic = "abort")` and `cfg(test)`,
+/// by `a`'s example `examples/e.rs`, and by `helper` under `cfg(feature = "extra")`.
+fn coverage_tree(root: &Path, seen: Option<Seen>) {
+    use Seen::*;
+    let is = |s: Seen| seen == Some(s);
+    let _ = std::fs::remove_dir_all(root);
+    let write = |f: &str, body: &str| {
+        let p = root.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    for d in ["tools/jpdf-cli", "apps/web", "apps/macos"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n")
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/a\", \"crates/b\", \"tools/arlington\", \
+         \"tools/helper\"]\nresolver = \"3\"\n",
+    );
+    write("tools/arlington/Cargo.toml", &package("jpdf-arlington"));
+    write("tools/arlington/src/lib.rs", "");
+    write("tools/arlington/data/tsv/T.tsv", FIXTURE_TSV);
+
+    let helper_deps = if is(HelperDependsOnArlington) {
+        "[dependencies]\njpdf-arlington = { path = \"../arlington\" }\n"
+    } else {
+        ""
+    };
+    write(
+        "tools/helper/Cargo.toml",
+        &format!("{}[features]\nextra = []\n{helper_deps}", package("helper")),
+    );
+    write(
+        "tools/helper/src/lib.rs",
+        &format!(
+            "pub const COPY: &str = include_str!(\"../data/T.tsv\");\n\
+             #[cfg(feature = \"extra\")]\npub const EXTRA: &str = {OUTSIDE_READ};\n"
+        ),
+    );
+    write("tools/helper/data/T.tsv", FIXTURE_TSV);
+    write("tools/helper/notes.txt", "notes\n");
+    if is(HelperBuildScript) {
+        write("tools/helper/build.rs", "fn main() {}\n");
+    }
+
+    let extra = if is(HelperFeatureEnabled) {
+        ", features = [\"extra\"]"
+    } else {
+        ""
+    };
+    write(
+        "crates/a/Cargo.toml",
+        &format!(
+            "{}[features]\ndefault = [\"f1\"]\nf1 = []\nf2 = []\n\
+             [dependencies]\nhelper = {{ path = \"../../tools/helper\"{extra} }}\n",
+            package("a")
+        ),
+    );
+    let edited = if is(EditedCopyWhole) {
+        FIXTURE_TSV.to_owned()
+    } else {
+        format!("{FIXTURE_TSV}B\tboolean\n")
+    };
+    write("crates/a/data/edited.tsv", &edited);
+    let embedded = if is(EmbeddedCopyWhole) {
+        FIXTURE_TSV.to_owned()
+    } else {
+        format!("before\n{FIXTURE_TSV}after\n")
+    };
+    write("crates/a/data/embedded.txt", &embedded);
+    let tests_dir = if is(NestedTestsCopy) {
+        "sub/tests"
+    } else {
+        "tests"
+    };
+    write(&format!("crates/a/{tests_dir}/T.tsv"), FIXTURE_TSV);
+    let link = root.join("crates/a/data/link.txt");
+    let notes = root.join("tools/helper/notes.txt");
+    if is(SymlinkForHardLink) {
+        std::os::unix::fs::symlink(&notes, &link).unwrap();
+    } else {
+        std::fs::hard_link(&notes, &link).unwrap();
+    }
+    let cfg = |s: Seen, unseen: &'static str, seen: &'static str| {
+        if is(s) { seen } else { unseen }
+    };
+    let target = cfg(
+        HostTarget,
+        "target_os = \"redox\"",
+        "not(target_os = \"redox\")",
+    );
+    let features = cfg(
+        FeatureInAMode,
+        "all(feature = \"f2\", not(feature = \"f1\"))",
+        "feature = \"f2\"",
+    );
+    let panic = cfg(PanicUnwind, "panic = \"abort\"", "panic = \"unwind\"");
+    let test = cfg(NotTest, "test", "not(test)");
+    write(
+        "crates/a/src/lib.rs",
+        &format!(
+            "pub const EDITED: &str = include_str!(\"../data/edited.tsv\");\n\
+             pub const EMBEDDED: &str = include_str!(\"../data/embedded.txt\");\n\
+             pub const OWN_TESTS: &str = include_str!(\"../{tests_dir}/T.tsv\");\n\
+             pub const LINK: &str = include_str!(\"../data/link.txt\");\n\
+             pub use helper::COPY;\n\
+             #[cfg({target})]\npub const TARGET: &str = {OUTSIDE_READ};\n\
+             #[cfg({features})]\npub const FEATURES: &str = {OUTSIDE_READ};\n\
+             #[cfg({panic})]\npub const PROFILE: &str = {OUTSIDE_READ};\n\
+             #[cfg({test})]\npub const TEST: &str = {OUTSIDE_READ};\n"
+        ),
+    );
+    let example = if is(ExampleAsBin) {
+        "crates/a/src/bin/e.rs"
+    } else {
+        "crates/a/examples/e.rs"
+    };
+    write(
+        example,
+        &format!("fn main() {{\n    let _ = {OUTSIDE_READ};\n}}\n"),
+    );
+
+    write("crates/b/Cargo.toml", &package("b"));
+    let b = if is(OwnTestsCopyReadByAnother) {
+        "pub const B: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \
+         \"/../a/tests/T.tsv\"));\n"
+    } else {
+        "pub const B: u8 = 1;\n"
+    };
+    write("crates/b/src/lib.rs", b);
+
+    let out = Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[cfg(test)]
+/// Runs item 10's four checks on the coverage fixture under `name` with `seen`'s case changed:
+/// the graph check, the word and blob-id scans (one function) and the compiled check, each on
+/// the fixture's own shipped set and vendored TSV. Returns every finding, prefixed with the
+/// check that made it and with the fixture's root written `R`, and the compiled check's units.
+fn coverage_findings(name: &str, seen: Option<Seen>) -> (Vec<String>, Reads) {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    coverage_tree(&root, seen);
+    let root = root.canonicalize().unwrap();
+    let r = root.display().to_string();
+    let mut all = Vec::new();
+
+    let graph = not_shipped::graph_check(&root, true).unwrap();
+    // Positive controls: the graph check reads the fixture's own workspace.
+    assert!(
+        graph.tree.starts_with("jpdf-arlington v0.0.0"),
+        "{}",
+        graph.tree
+    );
+    assert!(
+        graph.members.contains("crates/a") && graph.members.contains("tools/helper"),
+        "{:?}",
+        graph.members
+    );
+    all.extend(graph.found.iter().map(|f| format!("graph: {f}")));
+
+    let ids = not_shipped::blob_ids(&root.join("tools/arlington/data/tsv"));
+    let (files, hits) = not_shipped::shipped_hits(&root, &ids, not_shipped::SCAN_MAX_FILE_BYTES);
+    // Positive control: the scan walked the shipped crates.
+    assert!(
+        files.contains(&root.join("crates/a/src/lib.rs")),
+        "{files:#?}"
+    );
+    all.extend(hits.iter().map(|f| format!("scan: {f}")));
+
+    let packages: Vec<String> = shipped_packages(&root)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(packages, ["a", "b"]);
+    let reads = shipped_reads(&root, &packages, &root.join("target"), true).unwrap();
+    all.extend(reads.findings.iter().map(|f| format!("compiled: {f}")));
+    let all = all.iter().map(|f| f.replace(&r, "R")).collect();
+    (all, reads)
+}
+
+/// Every "Not seen" case of item 10 at once ([`coverage_tree`]): none of the four checks
+/// finds anything, while the compiled check saw `a` read each copy and the link in its own
+/// directory and `helper` its own copy (so those reads were checked and allowed, not skipped).
+#[test]
+fn coverage_not_seen_cases_give_no_finding() {
+    let (all, reads) = coverage_findings("coverage-not-seen", None);
+    assert_eq!(all, Vec::<String>::new());
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("coverage-not-seen")
+        .canonicalize()
+        .unwrap();
+    for f in [
+        "crates/a/data/edited.tsv",
+        "crates/a/data/embedded.txt",
+        "crates/a/tests/T.tsv",
+        "crates/a/data/link.txt",
+        "tools/helper/data/T.tsv",
+    ] {
+        let f = root.join(f);
+        assert!(
+            reads.units.iter().any(|(_, inputs)| inputs.contains(&f)),
+            "{} not read",
+            f.display()
+        );
+    }
+}
+
+#[cfg(test)]
+/// The findings of [`Seen`]'s case, as [`coverage_findings`] writes them. Exhaustive with no
+/// wildcard arm, so a new case doesn't compile until its findings are written down.
+fn seen_findings(seen: Seen) -> Vec<String> {
+    use Seen::*;
+    let tsv = "R/tools/arlington/data/tsv/T.tsv";
+    let reads = |unit: &str, file: &str, dir: &str| {
+        format!(
+            "compiled: path+file://R/{dir}#0.0.0 {unit}: reads {file} outside its package R/{dir}"
+        )
+    };
+    let copy = |file: &str| format!("scan: R/{file}: a copy of a vendored TSV");
+    let script = "a build script or proc-macro, whose reads dep-info doesn't list";
+    match seen {
+        EditedCopyWhole => vec![copy("crates/a/data/edited.tsv")],
+        EmbeddedCopyWhole => vec![copy("crates/a/data/embedded.txt")],
+        OwnTestsCopyReadByAnother => vec![reads("lib", "R/crates/a/tests/T.tsv", "crates/b")],
+        NestedTestsCopy => vec![copy("crates/a/sub/tests/T.tsv")],
+        HelperDependsOnArlington => vec!["graph: a v0.0.0 (R/crates/a)".to_owned()],
+        HostTarget | FeatureInAMode | PanicUnwind | NotTest => vec![reads("lib", tsv, "crates/a")],
+        HelperFeatureEnabled => vec![reads("lib", tsv, "tools/helper")],
+        ExampleAsBin => vec![reads("bin", tsv, "crates/a")],
+        SymlinkForHardLink => vec![
+            "scan: R/crates/a/data/link.txt: not a regular file or directory".to_owned(),
+            reads("lib", "R/tools/helper/notes.txt", "crates/a"),
+        ],
+        HelperBuildScript => vec![
+            format!("compiled: path+file://R/tools/helper#0.0.0 custom-build: {script}"),
+            "compiled: path+file://R/tools/helper#0.0.0: runs a build script, whose reads dep-info \
+             doesn't list"
+                .to_owned(),
+        ],
+    }
+}
+
+#[cfg(test)]
+/// [`coverage_findings`] of `seen`'s neighbour equals [`seen_findings`].
+fn assert_seen(seen: Seen) {
+    let (all, _) = coverage_findings(&format!("coverage-seen-{seen:?}"), Some(seen));
+    assert_eq!(all, seen_findings(seen), "{seen:?}");
+}
+
+#[test]
+fn coverage_seen_edited_copy_whole() {
+    assert_seen(Seen::EditedCopyWhole);
+}
+
+#[test]
+fn coverage_seen_embedded_copy_whole() {
+    assert_seen(Seen::EmbeddedCopyWhole);
+}
+
+#[test]
+fn coverage_seen_own_tests_copy_read_by_another() {
+    assert_seen(Seen::OwnTestsCopyReadByAnother);
+}
+
+#[test]
+fn coverage_seen_nested_tests_copy() {
+    assert_seen(Seen::NestedTestsCopy);
+}
+
+#[test]
+fn coverage_seen_helper_depends_on_arlington() {
+    assert_seen(Seen::HelperDependsOnArlington);
+}
+
+#[test]
+fn coverage_seen_host_target() {
+    assert_seen(Seen::HostTarget);
+}
+
+#[test]
+fn coverage_seen_feature_in_a_mode() {
+    assert_seen(Seen::FeatureInAMode);
+}
+
+#[test]
+fn coverage_seen_helper_feature_enabled() {
+    assert_seen(Seen::HelperFeatureEnabled);
+}
+
+#[test]
+fn coverage_seen_panic_unwind() {
+    assert_seen(Seen::PanicUnwind);
+}
+
+#[test]
+fn coverage_seen_not_test() {
+    assert_seen(Seen::NotTest);
+}
+
+#[test]
+fn coverage_seen_example_as_bin() {
+    assert_seen(Seen::ExampleAsBin);
+}
+
+#[test]
+fn coverage_seen_symlink_for_hard_link() {
+    assert_seen(Seen::SymlinkForHardLink);
+}
+
+#[test]
+fn coverage_seen_helper_build_script() {
+    assert_seen(Seen::HelperBuildScript);
 }
