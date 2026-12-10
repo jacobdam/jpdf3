@@ -28,8 +28,9 @@ resolve callers exist.
    `retained_cost(o)` bytes:
    - `CACHE_ENTRY_OVERHEAD` = 64 bytes (the map's key and pointer in a B-tree node, internal
      nodes and the chunk header). A std B-tree leaf is a 192-byte node holding up to 11 pairs;
-     nothing is removed, and a split leaves at least 5 pairs in each half, so every leaf holds
-     at least 5. Internal nodes add a geometric sum of about 58 bytes per leaf: about 50 bytes
+     a split leaves at least 5 pairs in each half and a removal (an operation's undo) rebalances
+     a leaf back to at least 5, so every leaf but a lone root holds at least 5 (a root leaf of
+     fewer entries is charged less than it holds). Internal nodes add a geometric sum of about 58 bytes per leaf: about 50 bytes
      per entry, about 54 with glibc chunk headers, so 64 leaves room above that (reasoned from
      std's layout, not measured);
    - plus the `Arc` allocation: two counters and the root `Object` (48 bytes, a 64-byte chunk);
