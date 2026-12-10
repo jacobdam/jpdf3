@@ -5,11 +5,18 @@
 //! `include_bytes!`, however the path was built); each must lie inside that unit's own package
 //! directory, so no shipped compilation reads `tools/arlington/data` (or any other package's
 //! files) by a path the word scan in `model.rs` misses.
+//!
+//! Helpers only the tests call carry `#[cfg(test)]`, so clippy reads them as test code, which
+//! may unwrap and panic; the check's own functions don't, so clippy holds them to the
+//! workspace's no-panic lints.
 
 use std::collections::BTreeSet;
-use std::io::Read as _;
+use std::fs::File;
+use std::io::{Read as _, Seek as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use jpdf_testgen::json::{self, Value};
 
@@ -20,6 +27,16 @@ use shipped_set::{SHIPPED_TOOLS, is_shipped};
 /// Largest dep-info file read; the real ones are a few KiB.
 const MAX_DEPINFO_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Longest one `cargo check` of [`shipped_reads`] may run before [`run_bounded`] kills it.
+/// The limit is per run, not for the whole test: a run that hangs after starting within the
+/// test's first 60 s is killed here before the 300 s after which CI's nextest profile ends a
+/// test, but a hang in a later run reaches nextest's limit first, and nextest kills only the
+/// test's own process group, which [`run_bounded`] moved cargo out of, so that cargo and its
+/// blocked rustc keep running. It also bounds a hang where no runner ends the test
+/// (nextest's default profile, `cargo test`).
+const CARGO_TIMEOUT: Duration = Duration::from_secs(240);
+
+#[cfg(test)]
 /// The repository root (two levels above this crate).
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -120,7 +137,14 @@ fn shipped_reads(
     target_dir: &Path,
     locked: bool,
 ) -> Result<Reads, String> {
-    check_cells(ws, packages, target_dir, locked, &Cell::all())
+    check_cells(
+        ws,
+        packages,
+        target_dir,
+        locked,
+        &Cell::all(),
+        CARGO_TIMEOUT,
+    )
 }
 
 /// Runs `cargo check --message-format=json` on `packages` of the workspace at `ws` (into
@@ -128,13 +152,15 @@ fn shipped_reads(
 /// ([`unit_inputs`]); a build script or a proc-macro anywhere in the graph is a finding: what
 /// they read when they run is not in any dep-info.
 ///
-/// `Err` when cargo fails or prints output of a shape this doesn't know.
+/// `Err` when cargo fails, runs longer than `timeout` ([`run_bounded`]) or prints output of a
+/// shape this doesn't know.
 fn check_cells(
     ws: &Path,
     packages: &[String],
     target_dir: &Path,
     locked: bool,
     cells: &[Cell],
+    timeout: Duration,
 ) -> Result<Reads, String> {
     let ws = ws
         .canonicalize()
@@ -152,10 +178,9 @@ fn check_cells(
             for p in set {
                 cmd.args(["-p", p]);
             }
-            let out = cmd
-                .current_dir(&ws)
-                .output()
-                .map_err(|e| format!("running cargo check: {e}"))?;
+            cmd.current_dir(&ws);
+            let out = run_bounded(&mut cmd, timeout)
+                .map_err(|e| format!("cargo check {cell:?} {set:?}: {e}"))?;
             if !out.status.success() {
                 return Err(format!(
                     "cargo check {cell:?} {set:?} failed ({}): {}",
@@ -169,6 +194,91 @@ fn check_cells(
         }
     }
     Ok(reads)
+}
+
+/// Runs `cmd` in a process group of its own, stdin closed and stdout and stderr captured, and
+/// waits at most `timeout` for it to exit. Past that, the whole group is killed
+/// ([`kill_group`]) and the run is an `Err`: cargo and every rustc it started, since a rustc
+/// blocked on writing its dep-info file to a FIFO planted in the target directory outlives a
+/// kill of cargo alone (`a_cargo_run_that_hangs_is_killed_with_its_group`). Once it has
+/// exited, its output is read to the end with no limit: a process it left behind holding
+/// the output pipes open would hold that read.
+fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| format!("timeout {timeout:?} out of range"))?;
+    let mut child = cmd
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("running: {e}"))?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let killed = kill_group(child.id());
+                // cargo itself too, should the group kill have failed: else the wait hangs.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("still running after {timeout:?}; {killed}"));
+            }
+            Err(e) => {
+                let killed = kill_group(child.id());
+                // cargo itself too, should the group kill have failed: else the wait hangs.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("waiting: {e}; {killed}"));
+            }
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: joined(stdout)?,
+        stderr: joined(stderr)?,
+    })
+}
+
+/// A captured output pipe's bytes, read to the end on a thread of their own, so a full pipe
+/// never stops the child while [`run_bounded`] waits for it.
+type Drained = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
+
+/// Starts reading `pipe` (`None` reads as empty) to the end.
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> Drained {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut p) = pipe {
+            p.read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    })
+}
+
+/// The bytes of a [`drain`] thread.
+fn joined(h: Drained) -> Result<Vec<u8>, String> {
+    h.join()
+        .map_err(|_| "a pipe reader panicked".to_owned())?
+        .map_err(|e| format!("reading output: {e}"))
+}
+
+/// Sends SIGKILL to the process group `pgid` with the `kill` program (std has no `killpg`),
+/// and says what happened. A `pgid` of 0 or 1 is refused: `kill` reads `-0` as its own group
+/// and `-1` as every process it may signal.
+fn kill_group(pgid: u32) -> String {
+    if pgid <= 1 {
+        return format!("refused to kill process group {pgid}");
+    }
+    match Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pgid}")])
+        .status()
+    {
+        Ok(s) if s.success() => format!("killed its process group {pgid}"),
+        other => format!("killing its process group {pgid} failed: {other:?}"),
+    }
 }
 
 /// Adds the units and findings of one `cargo check --message-format=json` output to `reads`.
@@ -259,7 +369,12 @@ fn unit_inputs(
             return inputs;
         }
     };
-    let raw = match depinfo_inputs(artifact) {
+    let raw = match depinfo_inputs(
+        artifact,
+        jpdf_fsio::open_nonblocking,
+        MAX_DEPINFO_BYTES,
+        &mut 0,
+    ) {
         Ok(raw) => raw,
         Err(e) => {
             findings.insert(format!("{unit}: dep-info: {e}"));
@@ -297,7 +412,18 @@ fn unit_inputs(
 /// and, for a library (`.rmeta`, `.rlib`, `.so`, `.dylib`, `.a`), without one `lib` prefix,
 /// plus `.d`. Returns every input named in it, once, (the right side of each `target: inputs` rule;
 /// `#` comment lines such as `# env-dep:` skipped).
-fn depinfo_inputs(artifact: &Path) -> Result<BTreeSet<String>, String> {
+///
+/// The file is opened with `open` ([`unit_inputs`] passes `jpdf_fsio::open_nonblocking`, so a
+/// FIFO doesn't wait for a writer where `jpdf_fsio::OPEN_FLAGS` is set), and the opened handle
+/// must be a regular file, so a swap after the name was built is refused. A file over `max`
+/// bytes is an error, read no further than `max + 1` bytes: `taken` gains how far the handle's
+/// offset moved during the read, the bytes the OS handed out, whatever read them.
+fn depinfo_inputs(
+    artifact: &Path,
+    open: impl FnOnce(&Path) -> std::io::Result<File>,
+    max: u64,
+    taken: &mut u64,
+) -> Result<BTreeSet<String>, String> {
     let name = artifact
         .file_name()
         .and_then(|n| n.to_str())
@@ -308,15 +434,18 @@ fn depinfo_inputs(artifact: &Path) -> Result<BTreeSet<String>, String> {
         None => name,
     };
     let d = artifact.with_file_name(format!("{stem}.d"));
-    // Non-blocking where `jpdf_fsio::OPEN_FLAGS` is set, so a FIFO doesn't wait for a writer.
-    let file = jpdf_fsio::open_nonblocking(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    let file = open(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     match file.metadata() {
         Ok(m) if m.is_file() => {}
         Ok(_) => return Err(format!("{}: not a regular file", d.display())),
         Err(e) => return Err(format!("{}: {e}", d.display())),
     }
-    let bytes =
-        read_capped(file, MAX_DEPINFO_BYTES).map_err(|e| format!("{}: {e}", d.display()))?;
+    let got = read_capped(&file, max);
+    let at = (&file)
+        .stream_position()
+        .map_err(|e| format!("{}: {e}", d.display()))?;
+    *taken = taken.saturating_add(at);
+    let bytes = got.map_err(|e| format!("{}: {e}", d.display()))?;
     let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", d.display()))?;
     parse_depinfo(&text).map_err(|e| format!("{}: {e}", d.display()))
 }
@@ -744,7 +873,7 @@ fn each_cell_compiles_only_its_own_read() {
     let shipped = ["a".to_owned(), "l".to_owned()];
     let target = ws.join("target");
     for cell in &cells {
-        let r = check_cells(&ws, &shipped, &target, false, &[*cell]).unwrap();
+        let r = check_cells(&ws, &shipped, &target, false, &[*cell], CARGO_TIMEOUT).unwrap();
         let f = only(&r.findings);
         assert!(f.ends_with(&finding(*cell)), "{cell:?}: {f}");
     }
@@ -801,9 +930,23 @@ fn unit_failures_are_findings() {
             "{text}"
         );
     }
+    // The size cap, through this path: a dep-info file of exactly 16 MiB (the crate root, then
+    // spaces) is read whole, one byte more is refused.
+    let mut text = "x.d: pkg/lib.rs".to_owned();
+    let pad = usize::try_from(MAX_DEPINFO_BYTES).unwrap() - text.len();
+    text.push_str(&" ".repeat(pad));
+    std::fs::write(d.join("u-1.d"), &text).unwrap();
+    let (inputs, f) = run();
+    assert!(f.is_empty(), "{f:?}");
+    assert_eq!(inputs.len(), 1);
+    text.push(' ');
+    std::fs::write(d.join("u-1.d"), &text).unwrap();
+    assert!(only(&run().1).ends_with("u-1.d: over 16777216 bytes"));
     // A FIFO in place of the dep-info file is refused without waiting for a writer, where
-    // the non-blocking open flags are known (elsewhere the open would wait).
+    // the non-blocking open flags are set (elsewhere the open would wait); where they are
+    // known, they must be set.
     std::fs::remove_file(d.join("u-1.d")).unwrap();
+    assert!(jpdf_fsio::OPEN_FLAGS.is_some() || !jpdf_fsio::OPEN_FLAGS_KNOWN);
     if jpdf_fsio::OPEN_FLAGS.is_some() {
         assert!(
             Command::new("mkfifo")
@@ -837,6 +980,8 @@ fn only(findings: &BTreeSet<String>) -> String {
     (*f).clone()
 }
 
+#[cfg(test)]
+/// The owned set of `items`.
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
@@ -873,32 +1018,22 @@ fn depinfo_is_found_next_to_each_artifact_kind() {
         ("libfoo-1", "libfoo-1.d"),
     ] {
         let _ = std::fs::remove_file(d.join(depfile));
-        assert!(depinfo_inputs(&d.join(artifact)).is_err(), "{artifact}");
+        assert!(depinfo(&d.join(artifact)).is_err(), "{artifact}");
         std::fs::write(d.join(depfile), "x.d: src/lib.rs\n").unwrap();
         assert_eq!(
-            depinfo_inputs(&d.join(artifact)).unwrap(),
+            depinfo(&d.join(artifact)).unwrap(),
             set(&["src/lib.rs"]),
             "{artifact}"
         );
         std::fs::remove_file(d.join(depfile)).unwrap();
     }
-    // The size cap: exactly at it is read, one byte past it is refused.
-    let at = d.join("big-1.d");
-    let mut text = "x.d: a".to_owned();
-    let pad = usize::try_from(MAX_DEPINFO_BYTES).unwrap() - text.len();
-    text.push_str(&"a".repeat(pad));
-    std::fs::write(&at, &text).unwrap();
-    assert!(depinfo_inputs(&d.join("big-1")).is_ok());
-    text.push('a');
-    std::fs::write(&at, &text).unwrap();
-    assert!(depinfo_inputs(&d.join("big-1")).is_err());
     // The real cap: 16 MiB.
     assert_eq!(MAX_DEPINFO_BYTES, 16 * 1024 * 1024);
 }
 
-/// An endless source is read no further than one byte past the cap.
+/// [`read_capped`] alone: an endless source is read no further than one byte past the cap.
 #[test]
-fn depinfo_reads_stop_one_byte_past_the_cap() {
+fn an_endless_source_is_read_one_byte_past_the_cap() {
     /// An endless source that counts the bytes it hands out.
     struct Counting(u64);
     impl std::io::Read for Counting {
@@ -1287,4 +1422,194 @@ fn coverage_seen_symlink_for_hard_link() {
 #[test]
 fn coverage_seen_helper_build_script() {
     assert_seen(Seen::HelperBuildScript);
+}
+
+#[cfg(test)]
+/// [`depinfo_inputs`] as [`unit_inputs`] calls it.
+fn depinfo(artifact: &Path) -> Result<BTreeSet<String>, String> {
+    depinfo_inputs(
+        artifact,
+        jpdf_fsio::open_nonblocking,
+        MAX_DEPINFO_BYTES,
+        &mut 0,
+    )
+}
+
+#[cfg(test)]
+/// A fresh empty directory `name` under `CARGO_TARGET_TMPDIR`.
+fn scratch(name: &str) -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The real read path stops one byte past the cap: the handle's offset after the read of a
+/// file over it is `max + 1`, so a read of the whole file (`std::fs::read`, a `read_to_end`
+/// before the length check) fails here even though it reports the same error.
+#[test]
+fn depinfo_reads_stop_one_byte_past_the_cap() {
+    let d = scratch("shipped-reads-cap");
+    let artifact = d.join("libu-1.rmeta");
+    std::fs::write(d.join("u-1.d"), format!("x.d: {}", "a".repeat(4995))).unwrap();
+    let mut taken = 0;
+    let e = depinfo_inputs(&artifact, jpdf_fsio::open_nonblocking, 1000, &mut taken).unwrap_err();
+    assert!(e.ends_with("u-1.d: over 1000 bytes"), "{e}");
+    assert_eq!(taken, 1001, "read past max + 1");
+    // Control: a file of exactly the cap reads whole, through the same path.
+    std::fs::write(d.join("u-1.d"), format!("x.d: {}", "a".repeat(995))).unwrap();
+    let mut taken = 0;
+    let inputs = depinfo_inputs(&artifact, jpdf_fsio::open_nonblocking, 1000, &mut taken).unwrap();
+    assert_eq!(inputs, set(&[&"a".repeat(995)]));
+    assert_eq!(taken, 1000);
+}
+
+/// A FIFO swapped in for the dep-info file after its name was built (here: inside the open)
+/// is refused by the check of the opened handle, where the open is non-blocking. A check of
+/// the name before the open (`std::fs::metadata`) still sees the regular file and passes.
+#[test]
+fn a_fifo_swapped_in_before_the_open_is_refused() {
+    assert!(jpdf_fsio::OPEN_FLAGS.is_some() || !jpdf_fsio::OPEN_FLAGS_KNOWN);
+    if jpdf_fsio::OPEN_FLAGS.is_none() {
+        return;
+    }
+    let d = scratch("shipped-reads-swap");
+    let artifact = d.join("libu-1.rmeta");
+    let dep = d.join("u-1.d");
+    std::fs::write(&dep, "x.d: src/lib.rs\n").unwrap();
+    let fifo = d.join("fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::fs::metadata(&dep).unwrap().is_file());
+    let mut swapped = false;
+    let open = |p: &Path| {
+        std::fs::rename(&fifo, p)?;
+        swapped = true;
+        jpdf_fsio::open_nonblocking(p)
+    };
+    let e = depinfo_inputs(&artifact, open, MAX_DEPINFO_BYTES, &mut 0).unwrap_err();
+    assert!(swapped);
+    assert!(e.ends_with("u-1.d: not a regular file"), "{e}");
+    // Control: without the swap the same file reads.
+    std::fs::remove_file(&dep).unwrap();
+    std::fs::write(&dep, "x.d: src/lib.rs\n").unwrap();
+    assert_eq!(depinfo(&artifact).unwrap(), set(&["src/lib.rs"]));
+}
+
+#[cfg(test)]
+/// The files under `dir` (recursively, no symlinks followed) whose name `keep` accepts.
+fn files_named(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let ft = e.file_type().unwrap();
+        if ft.is_dir() {
+            found.extend(files_named(&e.path(), keep));
+        } else if e.file_name().to_str().is_some_and(keep) {
+            found.push(e.path());
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+/// The ids of the processes `pgrep` lists for `args` (`-f <pattern>`, `-g <pgid>`).
+fn processes(args: &[&str]) -> Vec<u32> {
+    let out = Command::new("pgrep").args(args).output().unwrap();
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "pgrep failed: {out:?}"
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|p| p.parse().unwrap())
+        .collect()
+}
+
+/// A FIFO planted in place of the cached dep-info file of a dirty unit hangs `cargo check`
+/// itself: rustc blocks writing its dep-info there, before [`depinfo_inputs`] runs. The
+/// check's timeout ends the run with an error and kills cargo's whole process group, rustc
+/// included (a kill of cargo alone leaves that rustc blocked).
+#[test]
+fn a_cargo_run_that_hangs_is_killed_with_its_group() {
+    let ws = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-reads-hang");
+    fixture(&ws, "pub const A: u8 = 1;\n");
+    let target = ws.join("target");
+    let shipped = ["shipped".to_owned()];
+    let cell = Cell {
+        profile: Profile::Dev,
+        features: FeatureMode::Default,
+        set: PackageSet::Joint,
+    };
+    check_cells(&ws, &shipped, &target, false, &[cell], CARGO_TIMEOUT).unwrap();
+    let cached = files_named(&target, &|n| n.starts_with("shipped-") && n.ends_with(".d"));
+    let [d] = cached.as_slice() else {
+        panic!("not one cached dep-info file: {cached:#?}")
+    };
+    std::fs::remove_file(d).unwrap();
+    assert!(Command::new("mkfifo").arg(d).status().unwrap().success());
+    std::fs::write(ws.join("shipped/src/lib.rs"), "pub const A: u8 = 2;\n").unwrap();
+
+    // The real limit, which only a hang reaches: 240 s.
+    assert_eq!(CARGO_TIMEOUT, Duration::from_secs(240));
+    let started = Instant::now();
+    let timeout = Duration::from_secs(5);
+    let r = check_cells(&ws, &shipped, &target, false, &[cell], timeout);
+    let elapsed = started.elapsed();
+    // Nothing of this run is left, looked at (and killed) before any assertion, so a failing
+    // run leaves no blocked rustc behind: no process in the group the error names, and none
+    // naming this fixture's own path (its rustc does, in `--out-dir`; another worktree's or
+    // target directory's run of this test has another path).
+    let pgid = r.as_ref().err().and_then(|e| {
+        let n = e.split("process group ").nth(1)?;
+        n.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u32>()
+            .ok()
+    });
+    let path = ws.to_str().unwrap();
+    let pattern: String = path
+        .chars()
+        .flat_map(|c| {
+            let meta = !c.is_ascii_alphanumeric() && !"/-_ ".contains(c);
+            meta.then_some('\\').into_iter().chain([c])
+        })
+        .collect();
+    let leftovers = || {
+        let mut left = processes(&["-f", &pattern]);
+        if let Some(g) = pgid {
+            left.extend(processes(&["-g", &g.to_string()]));
+        }
+        left
+    };
+    let mut left = leftovers();
+    for _ in 0..50 {
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        left = leftovers();
+    }
+    if let Some(g) = pgid.filter(|_| !left.is_empty()) {
+        kill_group(g);
+    }
+    for pid in processes(&["-f", &pattern]).iter().filter(|p| **p > 1) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+    let e = r.unwrap_err();
+    assert!(elapsed < Duration::from_secs(60), "{e}");
+    assert!(
+        e.contains("still running after 5s; killed its process group"),
+        "{e}"
+    );
+    assert!(pgid.is_some_and(|g| g > 1), "{e}");
+    assert!(left.is_empty(), "left running: {left:?}");
 }
