@@ -256,13 +256,14 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   reason, and claims nothing more. Until ADR 0024's task 2 merges, item 10's text as task 1
   leaves it is exempt from naming checks and fixtures (not from being true).
 - **Decided in:** ADR 0024.
-- **Enforced by:** nothing yet; ADR 0024's tasks 1 and 2 add it. Then: the cells as a
-  product of three enums that the check iterates, mapped to distinct fixture reads by an
-  exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace with one read
-  per cell, each cell run alone reporting exactly its own read and the whole check all 12 (a
-  gate, in `cargo nextest`); a "Not seen" fixture and a seen neighbour per clause (task 2;
-  until it merges, item 10's text as task 1 leaves it is exempt).
-  That each prose clause names its fixture is reviewer vigilance.
+- **Enforced by:** the cells as a product of three enums that the check iterates
+  (`Cell::all()` in `tools/arlington/tests/shipped_reads.rs`), mapped to distinct fixture
+  reads by an exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace
+  with one read per cell, each cell run alone reporting exactly its own read and the whole
+  check all 12 (a gate, in `cargo nextest`: `each_cell_compiles_only_its_own_read`, ADR 0024
+  task 1). A "Not seen" fixture and a seen neighbour per clause: nothing yet, ADR 0024's task 2
+  adds them (until it merges, item 10's text as task 1 leaves it is exempt). That each prose
+  clause names its fixture is reviewer vigilance.
 - **Reviewers check:** a new configuration, axis value or package-set mode of the check has
   its cell and a read only it compiles (a read that two cells compile pins neither); a changed
   or new "Not seen" clause or limitation sentence in item 10 names its checks and its fixture
