@@ -18,8 +18,8 @@
 //! - every other input is `Malformed`, and the table holds no input item 3 refuses that both
 //!   engines decode to the same bytes: the counts pin that number at 0 in every family, for the
 //!   refusals measured here (a code past the table, a code into a full table, no EOD code).
-//!   With no EOD code and no code that adds an entry to a full table, qpdf decodes the whole
-//!   codes, while mutool warns ("premature end in lzw decode"), and a mutool reading with a
+//!   With valid codes (none past the table or into a full table) and no EOD code, qpdf decodes
+//!   the whole codes, while mutool warns ("premature end in lzw decode"), and a mutool reading with a
 //!   warning is no reading (#985's rule, specs/core/filters.md); mutool reads a code into a full
 //!   table with a warning where qpdf gives no data. So no reading past item 3's is agreed;
 //! - each `lzw-initial` row (`256 c 257`) has the same `iso`, `qpdf` and `mutool` cells as the
