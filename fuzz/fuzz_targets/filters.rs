@@ -1,10 +1,15 @@
 //! The decode pipeline (`jpdf_filters`, specs/core/filters.md) for ASCIIHexDecode,
-//! ASCII85Decode and RunLengthDecode. The bytes are decoded raw by each under a 1 MiB output
-//! cap: a result over the cap, or with spare capacity, is a crash. Then the structure template:
-//! the bytes encoded with each filter (`jpdf_testgen::*_encode`), and with two of them chained
-//! (the first byte picks the pair), must decode back to them at their exact output cap and fail
-//! with the per-stream limit one below. LZWDecode and the predictors (#996) and FlateDecode
-//! (#1005) join later. Spec: specs/tooling/fuzz.md.
+//! ASCII85Decode and RunLengthDecode. The bytes are decoded raw by each twice: under a 1 MiB
+//! output cap, and under a cap of 0 to 65,535 bytes that bytes 1 and 2 give, which a RunLength
+//! or `z` bomb from a 4 KiB input passes (up to 256 KiB) and which cuts any stream at any output
+//! byte. The two results must agree: the same bytes when the uncapped output fits, the
+//! per-stream limit when it doesn't, and the same error (or the limit, if the cap comes first)
+//! when the stream is refused. A returned buffer over its cap or with spare capacity is a crash.
+//! Then the structure template, over the first 64 KiB of the bytes: they are encoded with each
+//! filter (`jpdf_testgen::*_encode`), and with two of them chained (the first byte picks the
+//! pair), and must decode back to them at their exact output cap and fail with the per-stream
+//! limit one below. LZWDecode and the predictors (#996) and FlateDecode (#1005) join later.
+//! Spec: specs/tooling/fuzz.md.
 #![no_main]
 #![forbid(unsafe_code)]
 
@@ -14,9 +19,15 @@ use jpdf_syntax::{Dict, Object};
 use jpdf_traits::Limits;
 use libfuzzer_sys::fuzz_target;
 
-/// Output cap for the raw decodes: far above what a small input decodes to unless it is a
-/// RunLength bomb, which must stop at the cap.
+/// Output cap for the uncapped raw decodes: above the 256 KiB the largest bomb of a 4 KiB input
+/// (libFuzzer's default length) decodes to.
 const CAP: usize = 1 << 20;
+
+/// The template's input bound: every intermediate (hex doubles it) stays far below
+/// `Limits::default().max_decoded_bytes_per_stream`, so the exact caps only ever lower it.
+const TEMPLATE_MAX: usize = 1 << 16;
+
+const OVER: FilterError = FilterError::LimitExceeded("decoded bytes per stream");
 
 const FILTERS: [&str; 3] = ["ASCIIHexDecode", "ASCII85Decode", "RunLengthDecode"];
 
@@ -59,7 +70,7 @@ fn round_trip(filters: &[&str], encoded: &[u8], data: &[u8], largest: usize) {
     if let Some(below) = largest.checked_sub(1) {
         assert_eq!(
             run(filters, encoded, below),
-            Err(FilterError::LimitExceeded("decoded bytes per stream")),
+            Err(OVER),
             "{filters:?} one below"
         );
     }
@@ -72,9 +83,23 @@ fn round_trip(filters: &[&str], encoded: &[u8], data: &[u8], largest: usize) {
 static ALLOC: jpdf_alloc::CappedAlloc = jpdf_alloc::CappedAlloc::new(jpdf_alloc::FUZZ_CAP);
 
 fuzz_target!(init: jpdf_mem::install(&ALLOC).expect("the only install"), |data: &[u8]| {
+    let at = |i: usize| data.get(i).copied().unwrap_or(0);
+    let cap = usize::from(u16::from_le_bytes([at(1), at(2)]));
     for f in FILTERS {
-        // Hostile bytes: any result is fine as long as it holds the cap.
-        let _ = run(&[f], data, CAP);
+        // Hostile bytes: any result is fine as long as the capped run agrees with it.
+        match (run(&[f], data, CAP), run(&[f], data, cap)) {
+            (Ok(full), Ok(capped)) => assert_eq!(full, capped, "{f} under the cap"),
+            (Ok(full), Err(e)) => {
+                assert!(full.len() > cap && e == OVER, "{f}: {e:?} for {} bytes", full.len())
+            }
+            (Err(e), Ok(capped)) => panic!("{f}: {e:?} uncapped, {} bytes capped", capped.len()),
+            (Err(full), Err(capped)) => {
+                assert!(capped == full || capped == OVER, "{f}: {full:?} vs {capped:?}")
+            }
+        }
+    }
+    let data = data.get(..TEMPLATE_MAX).unwrap_or(data);
+    for f in FILTERS {
         round_trip(&[f], &encode(f, data), data, data.len());
     }
     // Two stages: `inner` encodes the data, `outer` encodes that; the chain lists `outer`

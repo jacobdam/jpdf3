@@ -4,7 +4,7 @@
 //! the decoder's output can be checked against the bytes. The ASCII85 vectors in the tests come
 //! from CPython's `base64.a85encode`, an independent implementation.
 
-/// `data` as ASCIIHexDecode data: upper-case digit pairs, a line feed after every 32 bytes, `>`.
+/// `data` as ASCIIHexDecode data: upper-case digit pairs, a line feed between 32-byte chunks, `>`.
 pub fn ascii_hex_encode(data: &[u8]) -> Vec<u8> {
     let digit =
         |d: u8| char::from_digit(u32::from(d), 16).map_or(b'?', |c| c.to_ascii_uppercase() as u8);
@@ -22,7 +22,7 @@ pub fn ascii_hex_encode(data: &[u8]) -> Vec<u8> {
 }
 
 /// `data` as ASCII85Decode data: `z` for a whole zero group, a final partial group of k bytes
-/// as k + 1 characters, a space after every 10 groups, then `~>`.
+/// as k + 1 characters, a space between every 10 groups, then `~>`.
 pub fn ascii85_encode(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (i, chunk) in data.chunks(4).enumerate() {
