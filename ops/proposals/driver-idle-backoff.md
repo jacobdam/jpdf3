@@ -40,9 +40,9 @@ After `run_session`, the driver reads the session's own pick from the pick log a
 - `idle_sleep <wait> <started>` sleeps in steps of `IDLE_POLL` (120 s). After each step it
   returns early when `ops/HALT` exists (the loop's halt check then exits) or when
   `owner_active <started>` finds owner text since the session started.
-- `owner_active <since>`: three GitHub reads, one page each: conversation comments
-  (`issues/comments?since=`) and inline review comments (`pulls/comments?since=`) by the owner
-  with `updated_at` at or after `since`, and issues or PRs the owner opened (`issues?creator=`)
+- `owner_active <since>`: three GitHub reads, one page each, newest first: conversation comments
+  (`issues/comments?since=…&sort=updated&direction=desc`) and inline review comments
+  (`pulls/comments?…`, the same) by the owner with `updated_at` at or after `since`, and issues or PRs the owner opened (`issues?creator=`)
   with `created_at` at or after it; a body that starts with the tag (after whitespace) doesn't
   count. A `gh` or `jq` error, or a non-string time, counts as none: the wait is capped anyway.
 - `backoff=300; limit_wait=1800` stays the loop's first line, as `driver-session-exit`'s test cuts
@@ -63,6 +63,29 @@ Each case and what follows:
 | rc ≠ 0 or 42 | `idle` line | failure back-off / usage-limit wait | unchanged |
 | rc ≠ 0 | another pick | failure back-off | reset |
 | judge alarm > 7 days | any | slow mode, 24 h | as the pick says |
+
+Owner text, by kind, during an idle wait (the session started at `since`):
+
+| Owner action | Seen by `owner_active` | Next step |
+|---|---|---|
+| a conversation comment on an issue or PR, open or closed (a `/hold`, `/release`, `/approve` or `/allow-test-drop` command included) | yes, `updated_at` | the wait ends at the next 120 s step; the next session's scheduler picks it |
+| such a comment edited | yes, `updated_at` moves | as above (an edited comment is pending again, ops/TICK.md §0) |
+| an inline review comment, or one edited | yes, `pulls/comments` | as above |
+| a review body | no (no repo-wide list; `owner-issues.sh` reads it per open PR) | picked after the wait, ≤ 30 min |
+| an issue or PR opened by the owner (an `owner/` branch PR) | yes, `created_at` | the wait ends at the next step |
+| a label, a close, a reopen, a merge by the owner | no | picked after the wait, ≤ 30 min |
+| a comment deleted | no | nothing to pick |
+| text by the account that starts with the tag (an owner interactive session's issue) | no: tagged text is data | picked after the wait if it makes work |
+| owner text between the session's start and its pick | yes | the wait ends at its first step; the scheduler already saw it, so the next session is likely idle again, with the doubled wait and a later `since` |
+| owner text at `since` exactly | yes (GitHub's `since` includes the second; the filter is `>=`) | the wait ends at its first step |
+| over 100 comments updated in the window, the owner's not among the newest 100 | no | the cap |
+
+Checked against GitHub on 2026-12-10 (the real data's newest owner comment, PR #1291's
+`/allow-test-drop` at 11:53:50Z): `owner_active` answered yes for `since` = 11:45:00Z, 11:53:39Z,
+11:53:40Z and 11:53:50Z, and no for 11:53:51Z and 12:00:00Z; for each hour of 2026-12-09 it
+matched an independent full listing (paginated, all three kinds) of the owner's untagged text.
+The tag filter (`^\s*` then the tag, in jq) is `owner-issues.sh`'s `untagged` rule, so the two
+agree on which text is the owner's.
 
 **Security** (the pick log is unprotected, specs/tooling/next-session.md, Security): a session can
 write any line, so the driver compares field 3 with the literal `idle` and uses nothing else from

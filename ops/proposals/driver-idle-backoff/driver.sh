@@ -336,9 +336,9 @@ session_pick() {
 }
 
 # Owner text created or edited at or after $1 (UTC): an untagged conversation comment or inline
-# review comment by the owner, or an untagged issue or PR the owner opened. One API page each;
-# a gh or jq error counts as none, since the wait is capped. A review body has no repo-wide list,
-# so it waits for the cap.
+# review comment by the owner, or an untagged issue or PR the owner opened. One API page each,
+# newest first; a gh or jq error counts as none, since the wait is capped. A review body has no
+# repo-wide list, so it waits for the cap.
 owner_count() {  # owner_count <API path> <time field> <since>: prints how many match
   gh api "repos/$GH_REPO/$1" 2>/dev/null | jq -r --arg o "$OWNER" --arg f "$2" --arg s "$3" \
     '[.[]? | objects | select(.user.login? == $o and (.[$f] | type) == "string" and .[$f] >= $s
@@ -346,8 +346,8 @@ owner_count() {  # owner_count <API path> <time field> <since>: prints how many 
 }
 owner_active() {
   local q n
-  for q in "issues/comments?since=$1&per_page=100 updated_at" \
-           "pulls/comments?since=$1&per_page=100 updated_at" \
+  for q in "issues/comments?since=$1&sort=updated&direction=desc&per_page=100 updated_at" \
+           "pulls/comments?since=$1&sort=updated&direction=desc&per_page=100 updated_at" \
            "issues?creator=$OWNER&state=all&sort=created&direction=desc&per_page=30 created_at"; do
     n=$(owner_count "${q% *}" "${q##* }" "$1")
     [[ "$n" =~ ^[1-9][0-9]*$ ]] && return 0

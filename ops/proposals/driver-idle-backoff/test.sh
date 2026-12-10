@@ -91,7 +91,7 @@ check "owner: a list for the time"          "$(active '[{"user":{"login":"jacobd
 check "owner: a number for the body"            "$(active "[$(c jacobdam updated_at "$A" 7)]" '[]' '[]')" yes
 active '[]' '[]' '[]' >/dev/null
 check "owner: the three API paths"              "$(tr '\n' '|' < "$W/gh/args")" \
-  "api repos/jacobdam/jpdf3/issues/comments?since=$T&per_page=100|api repos/jacobdam/jpdf3/pulls/comments?since=$T&per_page=100|api repos/jacobdam/jpdf3/issues?creator=jacobdam&state=all&sort=created&direction=desc&per_page=30|"
+  "api repos/jacobdam/jpdf3/issues/comments?since=$T&sort=updated&direction=desc&per_page=100|api repos/jacobdam/jpdf3/pulls/comments?since=$T&sort=updated&direction=desc&per_page=100|api repos/jacobdam/jpdf3/issues?creator=jacobdam&state=all&sort=created&direction=desc&per_page=30|"
 
 # 3. idle_sleep <total> with sleep stubbed; owner_active answers yes from its $ACTIVE_AT-th call
 # (0: never); STEP: IDLE_POLL; HALT_AT: the sleep call after which ops/HALT appears.
