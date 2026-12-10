@@ -73,3 +73,24 @@ overflow-checks = true
 # Overflow checks stay on (profile.dev).
 [profile.dev.package.jpdf-backends]
 opt-level = 3
+
+# The reader's hot loops run per byte (the lexer reads through Input over FileBytes since #1235),
+# and the tests drive them over large inputs: the limits harness, the R5/R6 tolerance table.
+# Unoptimized, xtask's every_case_ends_as_expected_on_the_engine took 169 s and each r56_table
+# tails test 36 s; optimized, 11 s and 5.5 s (local runs; in CI the first was the slowest test,
+# up to 273 s). Overflow checks and debug assertions stay on: package overrides inherit them
+# from profile.dev.
+[profile.dev.package.jpdf-syntax]
+opt-level = 3
+[profile.dev.package.jpdf-cos]
+opt-level = 3
+[profile.dev.package.jpdf-engine]
+opt-level = 3
+[profile.dev.package.jpdf-filters]
+opt-level = 3
+[profile.dev.package.jpdf-crypt]
+opt-level = 3
+[profile.dev.package.jpdf-mem]
+opt-level = 3
+[profile.dev.package.jpdf-alloc]
+opt-level = 3
