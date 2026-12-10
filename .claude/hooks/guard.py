@@ -899,12 +899,15 @@ def check(event):
     ti = event.get("tool_input") or {}
     cwd = event.get("cwd") or os.getcwd()
     if tool == "Read":
-        fp = ti.get("file_path", "")
-        if fp.endswith("exam.tsv") and "ops/judge/corpus" in fp:
-            raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+        fp = str(ti.get("file_path") or "")
         full = os.path.normpath(os.path.expanduser(fp))
-        if any(s in full + "/" for s in SECRET_READ):
-            raise Block("reading credentials is not allowed")
+        # Compare folded spellings (#1100): the Mac's volumes are case-insensitive, so
+        # ~/.SSH/x is ~/.ssh/x (casefold also maps the long s, U+017F, to s).
+        for p in (fp.casefold(), full.casefold()):
+            if p.endswith("exam.tsv") and "ops/judge/corpus" in p:
+                raise Block("the exam corpus is sealed (CONSTITUTION 13)")
+            if any(s in p + "/" for s in SECRET_READ):
+                raise Block("reading credentials is not allowed")
         return
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         fp = ti.get("file_path") or ti.get("notebook_path") or ""
@@ -1113,6 +1116,15 @@ def selftest():
         ("Read", {"file_path": R("ops/judge/corpus/exam.tsv")}, True),
         ("Read", {"file_path": R("ops/judge/verdict.py")}, False),
         ("Read", {"file_path": "~/.ssh/id_ed25519"}, True),
+        ("Read", {"file_path": "~/.SSH/id_ed25519"}, True),
+        ("Read", {"file_path": os.path.join(HOME, ".Config/GH/hosts.yml")}, True),
+        ("Read", {"file_path": os.path.join(HOME, ".CODEX/auth.json")}, True),
+        ("Read", {"file_path": "~/.\u017fsh/id_ed25519"}, True),
+        ("Read", {"file_path": R("OPS/Judge/Corpus/EXAM.tsv")}, True),
+        ("Read", {"file_path": R("ops/judge//corpus/exam.tsv")}, True),
+        ("Read", {"file_path": R("ops/judge/corpus/train.tsv")}, False),
+        ("Read", {"file_path": "~/.sshx/notes"}, False),
+        ("Read", {"file_path": ["~/.SSH/id_ed25519"]}, True),
         ("Bash", {"command": "cat ops/judge/corpus/exam.tsv | head"}, True),
         ("Bash", {"command": "git push --force origin t/12-x"}, True),
         ("Bash", {"command": "git push origin main"}, True),

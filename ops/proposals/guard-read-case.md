@@ -1,9 +1,11 @@
 # Proposal: the guard's Read rules compare folded spellings (#1100)
 
-Status: proposed for #1100, 2026-12-09. The diff
+Status: **applied** by the owner for #1100 (#1256), 2026-12-10, in one signed commit: `guard.diff`
+as is (on main after #1168's apply, with offsets; self-test 367/367), and the test moved to the
+manifest entry `guard-read-case`. Proposed for #1100, 2026-12-09. The diff
 [`guard-read-case/guard.diff`](guard-read-case/guard.diff) is against main 17e734b
 (`.claude/hooks/guard.py` last changed in ec7992d, the guard-dequote apply). The test is
-[`guard-read-case/test-read-case.py`](guard-read-case/test-read-case.py), with its hand mutants
+[`test-read-case.py`](../protected-tests/guard-read-case/test-read-case.py), with its hand mutants
 in [`guard-read-case/mutants.py`](guard-read-case/mutants.py).
 
 ## Problem
