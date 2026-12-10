@@ -59,7 +59,11 @@ Status: implemented (#446)
    the cap stops the compressor and the call returns `Err(LimitExceeded("output"))`. The output
    for an input, format and level doesn't depend on the limits. A stop with no refusal
    (`Okay`, or `Done` short of the input) is `Err(InvalidArgument("flate compressor stopped
-   early"))`, `BadParam` is `Err(InvalidArgument("flate compressor parameters"))`.
+   early"))`, `BadParam` is `Err(InvalidArgument("flate compressor parameters"))`. Neither is
+   reached: miniz_oxide 0.8.9 returns `BadParam` only to a compressor whose previous call did
+   not return `Okay`, and each call builds a fresh one, and `Finish` returns `Done` only once
+   all the input is read. They are defensive, and no test decides them (the mutants deleting
+   the `BadParam` arm and replacing the `Done` guard with `true` survive).
 
 ## Persistence
 Not applicable (no state). Streams written by `Deflate` are standard zlib or deflate: the
@@ -105,7 +109,16 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
   320 KiB is read from the source, not measured; a version bump re-reads it.
 - **Loop bound:** each pass of the inflate loop returns or at least doubles the buffer up to the
   cap, so it runs at most about `log2(cap / 4096) + 2` times; each pass calls
-  `jpdf_mem::checkpoint()`. Deflate is one call.
+  `jpdf_mem::checkpoint()`, and a gauge that passes the soft cap at any one pass's checkpoint
+  ends the call there with `LimitExceeded("memory")` (tests/flate_memory.rs). Deflate is one
+  call.
+- **Charges, in order** (each read of the gauge is one charge; tests/flate_memory.rs refuses
+  each one alone at one byte short of its size and grants it at exactly its size, and pins the
+  number of reads per call): deflate admits the 320 KiB, boxes the compressor (its 65 712
+  bytes, with the 320 KiB still held), creates the output buffer (the 320 KiB still held), and
+  grows it on a push that doesn't fit (a push that fills it exactly doesn't grow it); inflate
+  creates the first buffer, then on each pass checkpoints and, when the decoder has more
+  output, grows the buffer.
 - **Bombs:** 1 GiB of zeros (6.5 MiB of fixed-Huffman input) and 16 MiB of zeros deflated at
   `Best`, each under a 64 KiB cap, end with `LimitExceeded` (the conformance suite's
   `flate.large_bomb` and `flate.zip_bomb`). The suite sees only that variant (and, indirectly,
@@ -133,10 +146,15 @@ The mapping in Behavior items 2 and 3, plus `Err(LimitExceeded("memory"))` for a
     trips but not `compression_levels_differ`; one that treats a cap of 0 as unlimited fails
     the suite's zero probe and `a_zero_cap_accepts_only_empty_output`; one that returns
     `Complete` for a stream cut in the Adler-32 trailer fails `flate.truncated_salvage`.
-    Not seen by any test: an over-estimate of the admitted working bytes (a test can't read the
-    allocator), and a refusal of `jpdf_mem::admit` or of the output charge, which needs an
-    installed gauge (only `mem()`'s mapping is tested, and `jpdf-mem`'s own tests cover the
-    refusals).
+    Not seen by any test: the admitted working bytes being too small for what miniz_oxide
+    allocates. tests/flate_memory.rs pins the admission's size (320 KiB, refused one byte past
+    it), not that it covers the compressor's real heap use; audit 0008's reviewer measured
+    `CompressorOxide::new` with `jpdf_alloc::CappedAlloc` in a scratch binary at 253 614 heap
+    bytes plus the 65 712-byte box, at levels 1, 6 and 9 in both formats, inside it. A test
+    that measures it through `CappedAlloc`, so that a miniz_oxide bump that grows it fails, is
+    #1281. The inflate flags' `|` replaced with `^` is an equivalent mutant (the flags are
+    the disjoint bits 4 and 64). The probe's `Failed` branch is undecided (no input reaches
+    it, Behavior item 2), and so are deflate's `BadParam` arm and `Done` guard (item 3).
   - Filters, gates, parsers: none added; the status table above has one test per row the
     adapter can reach (`Done`, truncated with and without output, `HasMoreOutput` at the cap,
     `Failed`).
@@ -177,9 +195,21 @@ copied.
     complete at n; a hand sweep of every cap below the output for three streams at two levels
     found no cap where the probe's `Failed` branch decides),
     `a_zero_cap_accepts_only_empty_output`, `compression_levels_differ`, `sizes_grow_within_the_cap`,
-    `a_refused_charge_is_a_memory_limit`;
+    `a_refused_charge_is_a_memory_limit`; `inflate_errors_map_to_their_variants` also checks
+    that `Failed` with the buffer already at the cap (caps 1 and 2) is still `Malformed`, so
+    the probe runs only for `HasMoreOutput`;
   - `the_fuzz_template_decodes_to_its_ops`: the fuzz template's streams decode to what a
     direct model of its ops computes, or are `Malformed` when a copy reaches too far back.
+- `crates/jpdf-backends/tests/flate_memory.rs` (its own binary, with an installed fake gauge,
+  soft cap 1 GiB): `each_flate_charge_is_refused_one_byte_past_its_size`, every charge in
+  Limits' order, each refused alone one byte past its size (the call ends at that gauge read)
+  and granted at exactly its size (same output as with no limit, same number of reads):
+  deflate of 10 001 bytes of text (reads 1 to 3: 320 KiB, 320 KiB + the box, 320 KiB + the
+  10 000-byte buffer), of 30 000 bytes of noise (read 4: the growth of 30 000 bytes, with the
+  320 KiB held) and of an input whose output exactly fills the first buffer (3 reads, capacity
+  equal to the output); inflate of 20 000 zeros (8 reads: the 4096-byte first buffer, the
+  checkpoints of four passes, growths of 4096, 8192 and 16 384 bytes) and of 3000 bytes of
+  noise (a first buffer twice the input).
 - `tools/jpdf-testgen/src/flate.rs`: the template's stored-block layout byte for byte, and the
   seeds' stream fingerprints, both read once with CPython's `zlib.decompress(…, -15)`.
 - Fuzz: `fuzz/fuzz_targets/backend_flate.rs` (specs/tooling/fuzz.md): raw, zlib and templated

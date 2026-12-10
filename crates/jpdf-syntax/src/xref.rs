@@ -1741,9 +1741,10 @@ fn parse_section(
             };
             // Since #556 `next_token` checks the lexing budget before it returns a token or a
             // malformed error, so every byte read here was checked; this check before any answer
-            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. A limit
-            // error that the look-ahead already returned (nesting depth, string bytes) comes back
-            // unchanged (S5.1).
+            // stays as a guard (S2.1, S3.1), so a spent budget is always a limit error. No test
+            // observes it: no input reaches it with the budget spent (audit 0008 AC.3, #776). A
+            // limit error that the look-ahead already returned (nesting depth, string bytes)
+            // comes back unchanged (S5.1).
             p.lexer.check_budget()?;
             let Some(dict) = dict else {
                 return Err(match want {

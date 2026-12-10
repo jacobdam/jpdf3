@@ -536,7 +536,8 @@ Self-check (#77):
   every per-parse limit and the lexing budget apply to it, the bytes of its last token included:
   the lexer checks the budget before each token and before it returns a token or a
   malformed-token error (#556), and the section-offset classification still checks it once
-  more, as a guard, before any answer (the stream, a header mismatch, a dictionary that fails
+  more, as a guard that no test observes (since #556 no input reaches it with the budget
+  spent; #776), before any answer (the stream, a header mismatch, a dictionary that fails
   to parse, a first token that fails to lex, a keyword), so none of these answers is given with
   the budget spent; a limit error that the lexer or parser already returned (nesting depth,
   string bytes) comes back unchanged (`12 0 obj [` with depth 0 and a 12-byte budget, exactly

@@ -160,6 +160,21 @@ fn inflate_errors_map_to_their_variants() {
         MinizFlate.inflate(&bad_header, FlateFormat::Zlib, &unlimited()),
         Err(BackendError::Malformed("invalid flate data"))
     );
+    // With the buffer already at the cap (caps 1 and 2 are below the first buffer's 4096
+    // bytes), `Failed` is still `Malformed`: only `HasMoreOutput` at the cap runs the probe,
+    // which reports a failed state as output past the cap.
+    for cap in [1, 2] {
+        for (input, format) in [
+            (&[0x07][..], FlateFormat::Raw),
+            (&bad_header[..], FlateFormat::Zlib),
+        ] {
+            assert_eq!(
+                MinizFlate.inflate(input, format, &limits(cap)),
+                Err(BackendError::Malformed("invalid flate data")),
+                "{input:?} {format:?} cap {cap}"
+            );
+        }
+    }
     // Nothing decodable: `Truncated`, in both formats; a zlib header alone has no output.
     let zlib = deflated(b"abc", FlateFormat::Zlib);
     for (input, format) in [

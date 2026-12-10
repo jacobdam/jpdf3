@@ -16,7 +16,6 @@ const IV: [u32; 5] = [
 const K: [u32; 4] = [0x5a82_7999, 0x6ed9_eba1, 0x8f1b_bcdc, 0xca62_c1d6];
 
 /// The SHA-1 chaining value.
-#[derive(Debug, Clone)]
 pub(super) struct Sha1 {
     h: [u32; 5],
 }
