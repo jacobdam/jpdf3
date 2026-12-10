@@ -967,6 +967,13 @@ mod tests {
         );
         let a = p(&["build", "regress", "--repin", "--jobs", "32"]).unwrap();
         assert_eq!((a.jobs, a.repin), (32, true));
+        // Every value of --jobs's 1..=MAX_JOBS range is accepted, by both commands (#937).
+        for (cmd, tier) in [("fetch", "smoke"), ("build", "regress")] {
+            for n in 1..=fetch::MAX_JOBS {
+                let a = p(&[cmd, tier, "--jobs", &n.to_string()]).unwrap();
+                assert_eq!(a.jobs, n, "{cmd} --jobs {n}");
+            }
+        }
         let a = p(&["build", "wide-0001", "--repin"]).unwrap();
         assert_eq!(
             (a.command.as_str(), a.tier, a.repin),
