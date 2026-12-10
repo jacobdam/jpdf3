@@ -32,8 +32,9 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      git-ignored and exists only in the main checkout, so a session in a worktree passes the
      main checkout's path. A missing file means no session data, and the report says so
      → `raw/index.tsv`;
-  3. `gh pr list --state merged --search merged:<since>..<until> --limit 1000 --json number,title,mergedAt,comments`
-     → `raw/prs.json`;
+  3. `gh pr list --state merged --search merged:<since>..<until> --limit 1000 --json number,title,mergedAt,body,comments`
+     → `raw/prs.json` (`body` is the description, read for its `Lane:` line; a saved
+     `raw/prs.json` without it reads every PR as strict);
   4. `gh issue list --state closed --search closed:<since>..<until> --limit 1000 --json number,title,closedAt,labels`
      → `raw/issues-closed.json`;
   5. `gh issue list --state open --limit 1000 --json number,title,createdAt,labels` → `raw/issues-open.json`;
@@ -68,19 +69,31 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      index (rows whose start stamp `YYYYMMDDTHHMMSSZ` falls in the period): count, non-zero
      exits, total and median duration in whole minutes, and session minutes per merged PR (one
      decimal, rounded down).
-  2. *Review (ADR 0010):* for each merged PR with at least one review header, a row with its
-     rounds, whether a final check ran, whether a design final check ran, findings by severity
-     for each reviewer, and regrades.
+  2. *Review (ADR 0010, ADR 0012):* for each merged PR with at least one review header, a row
+     with its lane, rounds, whether a final check ran, whether a design final check ran,
+     findings by severity for each reviewer, and regrades.
+     - Lane (ADR 0012 §1, ops/tick/review.md Lanes): **light** when the description is tagged,
+       its first non-blank line after the tag starts `Lane: ` and the next word (up to a space
+       or `(`) is `light` (`Lane: light (ADR 0012)`), and no review comment (a `**AI review,
+       round K` header) has a line starting `lane: strict` after leading whitespace (the
+       first-round reviewer's `lane: strict, because …`, which is final); **strict** otherwise:
+       `Lane: strict`, no `Lane:` line, another word (`lightweight`), the line not first, an
+       untagged description. The lane decides the cap: **4** rounds strict, **2** light, and the
+       final check and design final check rounds below. A light PR that a light-lane round 2
+       moved to strict without a reviewer's answer (ops/tick/review.md step 5) still reads as
+       light unless its description was changed.
      - Only comments whose body starts (after leading whitespace, as the guard strips it:
        `xtask/src/tag.rs`, #217) with `🤖 jpdf-agent` count;
        the agent and the owner share one account, so the author can't tell them apart.
      - Headers are read from the first line only. Rounds: the highest K in a
        `**AI review, round K` header on that PR. K counts across PRs for one issue (ops/tick/review.md),
        so a replacement PR can start above 1.
-     - Final check: a `**AI review, round 5 (final check)` header (round 5 only, ops/tick/review.md step 6).
-     - Design final check: a `**AI review, round K (design final check)` header with K ≥ 5
-       (ops/tick/design-technical.md output 3; a design session runs only after round 4, ops/tick/review.md step 6), counted apart
-       from the final check: a PR can have both (#277).
+     - Final check: a `**AI review, round C+1 (final check)` header, C the lane's cap: round 5
+       only for a strict PR (ops/tick/review.md step 6), round 3 only for a light one (step 5).
+     - Design final check: a `**AI review, round K (design final check)` header with K ≥ C+1
+       (5 strict, 3 light; ops/tick/design-technical.md output 3; a design session runs only
+       after the cap round, ops/tick/review.md steps 5 and 6), counted apart from the final
+       check: a PR can have both (#277).
      - Findings: lines in review comments (`**AI review, round K` or
        `**AI review (second reviewer), round K` headers) that start with `R<K>.<n> [<severity>]`
        (subagent) or `S<K>.<n> [<severity>]` (second reviewer), severity one of blocker, major,
@@ -88,9 +101,11 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
      - Regrades: findings with a line in a triage comment (`**AI review triage, round K`) that
        starts with `<ID>: regraded`, each ID once, and only IDs a review comment reported as a
        finding (audit 0006 AC.4).
-     - Summary: PRs reviewed, median rounds, the share at 4 or more rounds and the share with a
-       final check and the share with a design final check, total findings by severity for
-       each reviewer, total regrades.
+     - Summary: PRs reviewed, median rounds, the share at its own lane's cap or above (4 or
+       more rounds strict, 2 or more light; before #328 this was 4 or more for every PR) and
+       the share with a final check and the share with a design final check, total findings by
+       severity for each reviewer, total regrades. Then a table with one row per lane (strict,
+       then light): PRs, median rounds, and the three shares over that lane's PRs.
   3. *CI* (workflow `ci.yml`, runs whose `createdAt` UTC day is in the period; each
      `databaseId` counts once, at its first entry):
      - runs, and runs by `conclusion` (an empty conclusion is shown as `in progress`);
@@ -127,7 +142,9 @@ its numbers from a command instead of counting by hand (#91, retro 0001; the CI 
   `closed_issues`, `sessions`: `null` without an index, else `count`, `nonzero`,
   `total_seconds`, `median_seconds`, `malformed`), `review` (`prs`, `median_rounds`, `at_cap`,
   `final_checks`, `design_final_checks`, `regrades`, `subagent` and `second` as `{blocker, major, minor, nit}`,
-  `per_pr`: one object per reviewed PR, with `pr`, `rounds`, `final_check`,
+  `lanes`: `{strict, light}`, each `{prs, median_rounds, at_cap, final_checks,
+  design_final_checks}` over that lane's PRs (`median_rounds` `null` with none),
+  `per_pr`: one object per reviewed PR, with `pr`, `lane` (`"strict"` or `"light"`), `rounds`, `final_check`,
   `design_final_check`, `subagent`, `second` and `regrades`), `ci` (`runs`, `by_conclusion` as an object,
   `failed_main`, `failed_other`, `reruns`, `reruns_success`, `jobs_read`, `jobs_unknown`,
   `jobs_capped`, `failing_jobs` as an object of name to count), `stuck` (`blocked` and
@@ -230,7 +247,7 @@ titles, job names and conclusions into the markdown report, with `|` replaced an
 characters and U+2028/U+2029 turned into spaces, so a value can't break a table or list. In
 `metrics.json` every string is escaped (Behavior), so a value can't end its string early.
 - **What could go wrong:** a stranger's comment starting with the agent tag would be counted
-  as a review. Accepted: the report is retro input, not a gate, and a forged comment can only
+  as a review, and a description edited to `Lane: light` would move a PR's cap to 2. Accepted: the report is retro input, not a gate, and a forged comment can only
   change numbers in a report that a session reads as data (CONSTITUTION 1).
 - **Commands:** fixed argument lists, no shell; the only interpolated values are the two
   validated dates and run ids parsed as `u64` (digits only, so `jobs-<id>.json` can't name
@@ -276,7 +293,13 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   counted; period edges; a signed exit code or duration), timestamps (nothing after the `Z`,
   time bounds), review parsing (tag check, header on the first line only, round K from review headers
   only, final check in round 5 only, design final check from round 5 on and counted apart
-  (near misses: round 4, other wordings, a missing space, not the first line), finding IDs counted once, restatements and audit IDs ignored, regrades,
+  (near misses: round 4, other wordings, a missing space, not the first line), the lane line
+  (light with the tag on its own line, bare `Lane: light`; near misses: `Lane: strict`,
+  `lightweight`, lowercase `lane:`, no space, untagged, a second line, no description), the
+  light lane's final check in round 3 only (near misses: rounds 2, 4, 5) and design final
+  check from round 3 on (near miss: round 2), a reviewer's `lane: strict` answer making a light
+  PR strict (near misses: the answer in a triage, a second reviewer's or an untagged comment),
+  the summary's at-cap count per lane and the per-lane table and JSON, finding IDs counted once, restatements and audit IDs ignored, regrades,
   a regrade of an ID no review reported not counted),
   the period filter for merges, PRs, closed issues and CI runs, the CI counts (conclusions,
   main vs other branches including a pull request from a branch named `main`, re-runs,
@@ -286,7 +309,9 @@ With it, 2026-11-21 to 2026-11-23 (82 merges, 410 CI runs, 5 failed runs read) t
   stale `raw/index.tsv`, escaping of titles, and
   `metrics.json` (it parses, its numbers match the report, and escaped strings round-trip).
 - xtask/tests/metrics.rs runs `cargo xtask metrics --from <fixture>` end to end: the report's
-  numbers for xtask/tests/fixtures/metrics/ (the CI section and `metrics.json` included), the
+  numbers for xtask/tests/fixtures/metrics/ (the CI section and `metrics.json` included;
+  its PRs: one without a `Lane:` line, one light with a round-3 final check, one declared
+  light that its reviewer moved to strict, and one light with no review), the
   default `--since`, `--index`, no `raw/` with `--from`, exit 1 (malformed and missing
   `prs.json`, missing `runs.json`, a malformed `jobs-<id>.json`) and exit 2 (an impossible
   date, `--since` after a given or the default `--until`, a flag without its value, an unknown
