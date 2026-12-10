@@ -14,6 +14,9 @@ Amended 2026-12-09 (#976, P22, ADR 0033): a repeated key is read by its last ent
 is gone: `/Root 7 /Root 1 0 R` is that trailer's own `/Root` (`duplicate-root-usable-last`,
 reported as `RepeatedKey`), `/Root 1 0 R /Root 7` has no `/Root` and is refused as
 `update-root-integer` is, and `TrailerEntryFallback` is only `/Size` from an older trailer.
+Amended 2026-12-10 (#995, wording only): point 1 (a)'s same-object test names a trailer's
+`/Root`; `/Size`, an integer, is judged by (a)'s main clause (point 3 keeps `update-no-size`
+because every engine opens it). No decision changes.
 
 ## The problem class
 #932 (found while listing the tolerances on main for #587, PR #931): five fixtures of
@@ -96,8 +99,8 @@ removes inputs from one must enumerate.**
    0025 Requirements on future callers 1 keeps its reading on an input of its pattern while:
    - (a) **qpdf or most engines read it so:** qpdf, or a majority of the engines on its row of
      `specs/core/recovery.md` (today qpdf, mutool and pdfinfo), give jpdf's reading (for a page
-     tree, the same pages, read from the same page objects; for a trailer reference, the same
-     object);
+     tree, the same pages, read from the same page objects; for a trailer's `/Root`, the same
+     catalog object);
    - (b) **one reading:** it never chooses between two objects for one reference (ADR 0021
      point 1, already true of every listed tolerance);
    - (c) **it hides no page:** every page an engine on its row shows, jpdf shows too.
