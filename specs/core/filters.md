@@ -179,7 +179,8 @@ and RunLengthDecode's, the abbreviated names' and `/DecodeParms`' #1324 (PR #132
 showed their neighborhoods cross the filter and the output length). Refusing is safe meanwhile,
 since nothing on the open path decodes yet. #997 measured LZWDecode (The LZW engine table,
 below): the engines agree on no reading past ISO 32000-2's, so a missing 257 (a last code cut
-short included), a code past the table and a full table with no 256 stay `Malformed`. Issue
+short included), a code past the table and a code that would add an entry to a full table
+(4,096 entries) instead of a 256 stay `Malformed`; a 257 still ends a full table. Issue
 #573's text asked for a code past the table to be read as the consensus engines do; both refuse
 it. A PNG algorithm byte above 4 and a last row cut short (#1336), and an out-of-range or
 mistyped Table 8 entry (#1337), are `Malformed` until measured. Every accepted input in
@@ -234,7 +235,8 @@ Verification).
 the widths a decoder reads them (item 3), then tail bits and zero bits up to a byte, in an
 LZWDecode stream (`/DecodeParms << /EarlyChange 0 >>` for the rows with 0), reads it with the
 same engines and rule as `filters.py` (a mutool reading with a warning is no reading), and
-computes ISO 32000-2's strict reading on its own. Its output `lzw.tsv` (2026-12-10, 4,448 inputs)
+computes ISO 32000-2's strict reading on its own (item 3's rule; the `iso` column). Its output
+`lzw.tsv` (2026-12-10, 4,518 inputs)
 is read by `crates/jpdf-filters/tests/lzw_table.rs`, which rebuilds the inputs, packing the codes
 on its own, then decodes each: an input ISO reads gives that reading and no kind; every other one
 is `Malformed`, and the counts pin at 0 the inputs ISO refuses that both engines decode alike.
@@ -246,6 +248,7 @@ is `Malformed`, and the counts pin at 0 the inputs ISO refuses that both engines
 | `lzw-third` | each 9-bit value after two codes, then 257 | 260 | 0 |
 | `lzw-clear` | each 9-bit value right after a clear, then 257 | 258 | 0 |
 | `lzw-edge` | with the next free entry `n` at each width change (510 to 512, 1022 to 1024, 2046 to 2048, 4094, 4095): `n - 1`, `n`, `n + 1` and the width's top value, then 257; `/EarlyChange` 0 and 1 | 44 | 0 |
+| `lzw-edge-b` | the same with the lead one code shorter and a 66 after it, so entries `n - 2`, `n - 1` and `n` read `AA`, `AB` and `BB` (a decoder that reads one for another gives other bytes) | 44 | 0 |
 | `lzw-full` | after a lead that fills the table: a code that adds an entry, 65 or 4095 with and without 257 or a clear after it, 258 then 257, two 65s then 257; 257 alone; a clear then codes; a clear alone; no code | 4 | 0 |
 | `lzw-eod` | 0 to 8 valid codes and no 257, every value of the bits left in the last byte | 0 | 0 |
 | `lzw-cut` | a last code cut short (one byte of every value, fewer bits than the width) and no 257: after no codes, 8 nine-bit codes, and leads ending at widths 10, 11 and 12, `/EarlyChange` 0 and 1 | 0 | 0 |
@@ -260,9 +263,13 @@ the codes end on a byte boundary (the empty stream, and 8 nine-bit codes), and i
 bytes and only the warning keeps it from being agreed (#985's rule above, which the table
 applies: `lzw.py` writes a warned reading as `x`). A code into a full table mutool reads with a
 warning ("tolerating a single out of range code", read by hand) and qpdf refuses ("table
-full"); a code past the table both refuse. Not covered (refused, unmeasured): codes past the
-table at next free entries other than those of the families above, and data after 257, which
-ISO and this decoder don't read.
+full"); a code past the table both refuse. Data after a 257 is not read (item 3): the table
+measures only a second 257 (the `lzw-first` row `257 257`, read as empty by both engines and
+this decoder); other bytes after it are unmeasured, and read the same way. A stream that doesn't
+begin with a 256 is read (item 3, as before #997; every row here but the `lzw-first` row
+`256 257` begins without one, and both engines read the rows ISO reads with no warning); whether ISO 32000-2's encoder
+description makes that reading a tolerance (P11) is not decided here. Not covered (refused,
+unmeasured): codes past the table at next free entries other than those of the families above.
 
 ## Persistence
 Read-only: nothing is written. The writer (M6) encodes with its own filters.

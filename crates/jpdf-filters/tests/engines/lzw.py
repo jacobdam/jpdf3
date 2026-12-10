@@ -23,6 +23,9 @@ Families (the `family` column):
 - `lzw-edge`: after leads that leave the next free entry `n` at each width change (510 to 512,
   1022 to 1024, 2046 to 2048, 4094, 4095), the codes `n - 1`, `n`, `n + 1` and the widest value
   of the width (those that fit the width), then 257, with /EarlyChange 0 and 1: 70 inputs.
+- `lzw-edge-b`: the same, with the lead one code shorter and a code 66 (`B`) after it, so entry
+  `n - 1` is `AB`, `n` (the code after another) `BB` and `n - 2` `AA`: a decoder that reads one
+  entry for another gives other bytes (PR #1338 S1.4): 70 inputs.
 - `lzw-full`: after a lead that fills the table (4,096 entries), a code that would add an entry
   (65 or 4095 with and without 257 or a clear after it, `258 257`, `65 65 257`), and the
   controls (257 alone, a clear then codes, a clear alone, no code): 26 inputs (`FULL_TAILS`,
@@ -178,6 +181,13 @@ def inputs():
                 if c <= top:
                     yield "lzw-edge", early, lead, [c, EOD], ""
     for early in (0, 1):
+        for n in EDGES:
+            lead = n - FIRST
+            top = (1 << width(n, early)) - 1
+            for c in sorted({n - 1, n, n + 1, top}):
+                if c <= top:
+                    yield "lzw-edge-b", early, lead, [66, c, EOD], ""
+    for early in (0, 1):
         for codes in FULL_TAILS:
             yield "lzw-full", early, FULL, codes, ""
     for k in range(9):
@@ -262,7 +272,7 @@ def mutool_batch(rows, path, script):
     with open(path, "wb") as f:
         f.write(build(rows))
     run = subprocess.run(["mutool", "run", script, path], capture_output=True)
-    got = ["x"] * len(rows)
+    got = [None] * len(rows)
     for line in run.stdout.decode().splitlines():
         num, hexed = line.split("\t")
         got[int(num) - 3] = hexed
@@ -270,13 +280,13 @@ def mutool_batch(rows, path, script):
 
 
 def mutool(rows, path, script):
-    """mutool's readings; every reading is read again alone, and a warning makes it `x`."""
+    """mutool's readings; every reading, and every object the batch printed no line for, is read
+    again alone, and a warning (or no line alone either) makes it `x` (PR #1338 S1.6)."""
     got, _ = mutool_batch(rows, path, script)
     for i, reading in enumerate(got):
         if reading != "x":
-            _, warned = mutool_batch([rows[i]], path, script)
-            if warned:
-                got[i] = "x"
+            alone, warned = mutool_batch([rows[i]], path, script)
+            got[i] = "x" if warned or alone[0] is None else alone[0]
     return got
 
 

@@ -151,6 +151,20 @@ mod table {
             }
         }
         for early in [0, 1] {
+            for n in EDGES {
+                // One code shorter, then a 66: entry `n - 1` is `AB`, `n` would be `BB`.
+                let lead = usize::from(n.wrapping_sub(FIRST));
+                let top = (1u16 << width(n, early)).wrapping_sub(1);
+                let mut cs = vec![n.wrapping_sub(1), n, n.wrapping_add(1), top];
+                cs.sort_unstable();
+                cs.dedup();
+                for c in cs.into_iter().filter(|&c| c <= top) {
+                    let codes = vec![66, c, EOD];
+                    out.push(("lzw-edge-b", early, lead, codes, String::new()));
+                }
+            }
+        }
+        for early in [0, 1] {
             for codes in full_tails() {
                 out.push(("lzw-full", early, FULL, codes, String::new()));
             }
@@ -188,12 +202,13 @@ mod table {
 
     /// Per family: rows, rows ISO reads, rows ISO refuses that both engines decode to the same
     /// bytes.
-    const COUNTS: [(&str, usize, usize, usize); 8] = [
+    const COUNTS: [(&str, usize, usize, usize); 9] = [
         ("lzw-first", 512, 258, 0),
         ("lzw-second", 512, 259, 0),
         ("lzw-third", 512, 260, 0),
         ("lzw-clear", 512, 258, 0),
         ("lzw-edge", 70, 44, 0),
+        ("lzw-edge-b", 70, 44, 0),
         ("lzw-full", 26, 4, 0),
         ("lzw-eod", 256, 0, 0),
         ("lzw-cut", 2_048, 0, 0),
@@ -204,7 +219,7 @@ mod table {
         let mut lines = TABLE.lines();
         let header = lines.next().unwrap_or_default();
         assert!(
-            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 4448 inputs"),
+            header.starts_with("# qpdf version 12.4.2; mutool version 1.28.6; 4518 inputs"),
             "{header}"
         );
         assert_eq!(
