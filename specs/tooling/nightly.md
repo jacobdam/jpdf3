@@ -212,7 +212,7 @@ archive rows and `--all-regress` (#941))
     fetch (so a night without network still runs them), the nightly runs the cases of
     specs/tooling/limits.md (fourteen, and `re-resolve` on macOS) at its default size (500 MiB) with the same `jpdf-cli` and memory
     wrapper, checks each run's memory report against the committed baseline
-    `ops/metrics/limits-peaks.json` at 500 for the host's platform (`linux` or `macos`, ADR 0017
+    `ops/metrics/limits-peaks.json` at 500 for the host's platform (`linux` or `macos-<major>`, ADR 0017
     §4), and writes `DIR/limits.json`. A failed
     case's issue (item 16) also lists its counted peak, OS peak and baseline when the run had a
     report. A failed case gives exit 4 (item 10). A tool failure

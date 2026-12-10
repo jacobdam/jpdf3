@@ -124,19 +124,27 @@ Status: implemented
    **The baseline** `ops/metrics/limits-peaks.json` (in the repository the command runs from;
    at most 1 MiB):
    ```json
-   {"schema": 2, "linux": {"64": {"nested-strings": {"counted": 105383936}, …}, "500": {…}},
-    "macos": {"64": {"nested-strings": {"counted": 105384119, "footprint": 96649648}, …}, …}}
+   {"schema": 3, "linux": {"64": {"nested-strings": {"counted": 105383936}, …}, "500": {…}},
+    "macos-15": {"64": {"nested-strings": {"counted": 105435496, "footprint": 91522176}, …}},
+    "macos-26": {"64": {"nested-strings": {"counted": 105384119, "footprint": 96649648}, …}, …}}
    ```
-   The top-level members are `schema` (2) and the platforms `linux` and `macos`; a platform's
-   members are `--mib` values in ASCII digits without a leading zero; every member under one is a
-   case with exactly `{"counted": N}` under `linux` and exactly `{"counted": N, "footprint": F}`
-   (in that order) under `macos`, each a plain `u64`. Anything else anywhere in the file
-   (another schema, a missing one, another platform key, a `--mib` key that isn't digits or has a
-   leading zero (`00`, `064`), a string or negative number, another member, a `macos` case
-   without `footprint` or a `linux` one with it) is a tool failure, and so is a missing file.
-   Schema 1 (#517) had no footprint. The host's platform is `linux` or `macos` (another OS reads no
-   entry). A case whose verdict is `pass` then gets the first of these that applies, in this
-   order, or stays `pass`:
+   The top-level members are `schema` (3) and the platforms: `linux`, and `macos-<major>` for
+   each macOS major version measured, the major in ASCII digits without a leading zero and not
+   0 (`macos-15`, `macos-26`); a platform's members are `--mib` values in ASCII digits without
+   a leading zero; every member under one is a case with exactly `{"counted": N}` under `linux`
+   and exactly `{"counted": N, "footprint": F}` (in that order) under a `macos-` key, each a
+   plain `u64`. Anything else anywhere in the file (another schema, a missing one, another
+   platform key, the bare `macos` of schema 2, `macos-0`, `macos-015`, a `--mib` key that isn't
+   digits or has a leading zero (`00`, `064`), a string or negative number, another member, a
+   `macos-` case without `footprint` or a `linux` one with it) is a tool failure, and so is a
+   missing file. Schema 1 (#517) had no footprint; schema 2 (#518) had one `macos` key for every
+   macOS version, though the hosted `macos-15` runner keeps far less after a free than macOS 26
+   (#983, below). The host's platform is `linux` on Linux, and on macOS `macos-` and the major
+   version that `/usr/bin/sw_vers -productVersion` prints, read exactly: `M`, `M.N` or `M.N.P`,
+   then one optional newline and nothing else, `M` as in the key, `N` and `P` ASCII digits
+   without a leading zero (`0` is one), at most 64 bytes; a `sw_vers` that can't start, exits
+   non-zero or prints anything else is a tool failure. Another OS reads no entry. A case whose
+   verdict is `pass` then gets the first of these that applies, in this order, or stays `pass`:
    - `no_report`: no report line, on Linux one without a `VmPeak` number, or on macOS no
      footprint line;
    - `wrong_cap`: the reported cap is not the one the case runs at (129 MiB for `memory-cap`,
@@ -152,9 +160,11 @@ Status: implemented
      footprint `F` (the same integer rule): the counter sees only live bytes, and memory
      libmalloc keeps after a free (#165) shows only in the footprint, so it gets a wide
      tolerance of its own (ADR 0017 §4).
-   With no entry for the platform at this `--mib` (a local run at another size), the last three
-   are not checked and stderr says so first. The committed file holds `linux` and `macos` at 64
-   and 500 for every case (`re-resolve` under `macos` only), measured for #517 on Linux in a
+   With no entry for the platform at this `--mib` (a local run at another size, or a macOS
+   version the file doesn't hold), the last three are not checked and stderr says so first. The
+   committed file holds `linux` and `macos-26` at 64 and 500 and `macos-15` at 64 for every case
+   (`re-resolve` under the `macos-` keys only). `macos-26` is schema 2's `macos`, renamed with
+   its numbers unchanged: measured for #517 on Linux in a
    `rust:1.100.0` container (with the pinned 1.100.1 toolchain) and on the Mac mini (macOS
    26); the footprints, and `re-resolve`'s counted peaks, for #518 on the Mac mini (macOS
    26.5.1), where the other cases' counted peaks matched #517's to the byte. The four `rebuild-`
@@ -172,11 +182,14 @@ Status: implemented
    (the Linux reruns measured matched to the byte), and three runs of each footprint at 64
    differed by at most 0.04 % (32 KiB of `nested-strings`' 96.6 MB); raising a baseline is
    like weakening an assertion, so the PR says why (CONSTITUTION 14). The hosted `macos-15`
-   runner, where `ci macos` checks them, keeps much less after a free: its footprints at 64
-   (run 47713636957) were from 70 % below the Mac mini's (`many-small` 220 MB, `re-resolve`
-   498 MB) to 2 % above (`memory-cap`), with counted peaks within 57 bytes. So on that runner
-   the footprint baseline catches only growth past the Mac mini's numbers, and the ceiling is
-   the check that matters; a baseline keyed by macOS version is #983.
+   runner, where `ci macos` checks the baseline, keeps much less after a free: its footprints
+   at 64 (run 47713636957) were from 70 % below the Mac mini's (`many-small` 220 MB,
+   `re-resolve` 498 MB) to 2 % above (`memory-cap`). So `macos-15` at 64 (#983) is that
+   runner's own: from the `limits.json` of the `ci macos` runs on the pushes to main
+   48582793595, 48598817075, 48602186672, 48605509337 and 48612796328 (main 2026-12-10, every
+   case `pass`), each case's counted peak (the same to the byte in all five) and its largest
+   footprint of the five, which were at most 8.1 % apart (`max-per-object`; under 0.6 % for
+   nine of the fifteen).
 7. **Results** `DIR/limits.json` (written to `limits.json.tmp`, then renamed; keys in this
    order):
    ```json
@@ -186,7 +199,8 @@ Status: implemented
               "counted_peak":618219009,"os_peak":627470336,"baseline":618219009,
               "footprint":null,"footprint_baseline":null}, …]}
    ```
-   `baseline` (top level) says whether the baseline had the platform's entry at this size;
+   `platform` is the host's baseline key (item 6: `linux`, `macos-26`, …); `baseline` (top
+   level) says whether the baseline had the platform's entry at this size;
    `counted_peak` and `os_peak` are null without a report (or, for `os_peak`, without a
    `VmPeak` number), and a case's `baseline` is null when there is none for it. `footprint` is
    the macOS footprint (null without one, and off macOS) and `footprint_baseline` its baseline
@@ -195,8 +209,8 @@ Status: implemented
    `cannot start jpdf-cli`). stderr gets one line per case (with its counted peak and
    baseline, and on macOS its footprint and footprint baseline) and a summary line.
 8. **Exit codes:** 2 usage; 1 a tool failure (no `tools/jpdf-cli/Cargo.toml` under the
-   working directory, build, probe, watchdog, the baseline file missing, unreadable, over
-   1 MiB or malformed, work directory, a file write
+   working directory, build, probe, watchdog, on macOS the version from `sw_vers`, the baseline
+   file missing, unreadable, over 1 MiB or malformed, work directory, a file write
    or size, writing `limits.json`); 4 a case did not pass; 0 every case passed. A tool failure
    in a case stops the run before the later cases, and nothing is written.
 
@@ -243,9 +257,17 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
   (`the_footprint_line_is_parsed_exactly`): the real `time -l` block parses, one space
   before the words, a tab, a sign, a group separator, a trailing word or space, or 2^64 is no
   footprint. The lookup under the wrong platform or `--mib` key
-  (`baselines_are_keyed_by_platform_and_target`, which also refuses another platform key, a
-  `--mib` key that isn't digits, schema 1, a `macos` case without a footprint or with its
-  members swapped, and a `linux` case with one). The baseline file: exactly 1 MiB is read, one
+  (`baselines_are_keyed_by_platform_and_target`: `macos-15` and `macos-26` each get their own
+  entry, and `macos-14`, `macos-27` and the bare `macos` none; it also refuses another platform
+  key (`macos`, `macos-`, `macos-0`, `macos-015`, `macos-26.5`, `Macos-26`, a space or a
+  non-ASCII digit in it, a major over `u64`), a `--mib` key that isn't digits, schemas 1, 2 and
+  4, a `macos-` case without a footprint or with its members swapped, and a `linux` case with
+  one). The host's key (`the_macos_version_gives_the_platform_key`): `15`, `15.0`, `15.7.4`,
+  `26.5.1` and either with one newline give `macos-15` or `macos-26`; `0`, a leading zero in
+  any part (`015.0`, `15.01`), an empty part, a fourth part, a sign, a letter, a space, a tab,
+  a carriage return, two newlines, a non-ASCII digit or a major over `u64` are refused; a
+  missing version is a failure on macOS and not read on Linux or another OS; and on a macOS
+  host the real `sw_vers` gives a key of 11 or more. The baseline file: exactly 1 MiB is read, one
   byte more is a tool failure, and so is no file
   (`the_baseline_file_is_capped_at_one_mib_and_required`). The reported cap: exactly the
   case's passes, one byte either way is `wrong_cap`.
@@ -317,8 +339,13 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
     `std::env::set_var` needs code CONSTITUTION 3 bans): reviewer vigilance.
   - A baseline lookup that ignores the platform or the `--mib` key fails
     `baselines_are_keyed_by_platform_and_target`; a committed file that loses a case or an entry
-    the CI runs need fails `the_committed_baseline_covers_every_case` (linux and macos at 64 and
-    500, `re-resolve` under macos only, and a footprint for every macos case).
+    the CI runs need fails `the_committed_baseline_covers_every_case` (`linux` and `macos-26`
+    at 64 and 500, `macos-15` at 64, `re-resolve` under the `macos-` keys only, and a footprint
+    for every case there).
+  - A macOS host keyed by something other than its own major version (a minor version, the
+    bare `macos`, a version text read loosely) fails
+    `the_macos_version_gives_the_platform_key`; what `sw_vers` prints on a version that isn't
+    released yet is not seen: such a host has no entry, records without checking, and says so.
   - Still passing: a hostile allocation history that no case reproduces (ADR 0017
     Verification), and a counted peak that grows by less than 10 % + 1 MiB.
   - A `jpdf-cli` without the rebuild exits 2 on the three exit-0 `rebuild-` cases
@@ -337,8 +364,9 @@ As item 8. Messages start with `xtask: limits:` (from the nightly, `xtask: night
 - What the tests can't see: the real peaks and times under the release build. The `ci linux`
   run at 64 MiB on each PR and the nightly at 500 MiB (both on Linux under the 2 GiB limit)
   measure them against the baseline and the ceiling; `ci macos` at 64 MiB on pushes to main
-  measures the macOS counted peaks and footprints, on the hosted `macos-15` runner, whose
-  macOS differs from the Mac mini's where the baseline was measured.
+  measures the macOS counted peaks and footprints, on the hosted `macos-15` runner, against
+  its own `macos-15` entry. When GitHub moves the `macos-15` label to a later major version,
+  the runner has no entry and records without checking until one is measured.
 
 ## Accessibility
 Not applicable (developer tool).
@@ -347,8 +375,8 @@ Not applicable (developer tool).
 Linux applies the 2 GiB limit; macOS refuses `RLIMIT_AS`, so there the runs go without it
 (item 2) and the OS peak is the footprint from `/usr/bin/time -l` (`jpdf-cli`'s report has no
 `VmPeak` there; ADR 0017 task 9, #518), and `re-resolve` runs. Another host reads no OS peak
-and has no baseline entry. The judge runs on Linux. The baseline is per platform: the counted peaks
-of the two differ by a few hundred bytes (the work file's path and the platform's runtime:
+and has no baseline entry. The judge runs on Linux. The baseline is per platform, and on macOS
+per major version (item 6): the counted peaks of Linux and macOS differ by a few hundred bytes (the work file's path and the platform's runtime:
 183 bytes for nine cases and 234 for `memory-cap` in the committed file), which the 1 MiB term
 covers.
 
@@ -372,7 +400,8 @@ eleven cases before #588. Disk: one file of ≤ 512 MiB at a time.
 `macos_footprint_rules_hold_at_their_exact_boundaries`, `the_footprint_line_is_parsed_exactly`,
 `runs_go_through_time_on_macos_only`, `re_resolve_parses_its_object_once_per_page`,
 `re_resolve_sizes_sit_where_the_spec_says`, `the_rebuild_classes_take_their_trigger`,
-`baselines_are_keyed_by_platform_and_target`, `the_committed_baseline_covers_every_case`. The
+`baselines_are_keyed_by_platform_and_target`, `the_macos_version_gives_the_platform_key`,
+`the_committed_baseline_covers_every_case`. The
 `ci linux` step: `xtask/src/ci_linux.rs` `limits_outcomes` and the step order tests; the
 `ci macos` step: `xtask/src/ci_macos/tests.rs` (specs/tooling/ci-macos.md, Tests). The nightly's exit
 codes with the limits cases: `xtask/src/nightly/tests/driver.rs`
