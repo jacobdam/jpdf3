@@ -533,14 +533,14 @@ Self-check (#77):
   is pinned too (S5.3 of PR #870), in two and three revisions: with the newest `/Root 2 0 R` (one
   reference, which no engine opens: `x x x`, or `e e e` for an `/Encrypt 9 0 R` there, alone
   or after a null), `/Root 99 0 R` or `/Root 1 1 R` (#871: no engine reads these as encrypted
-  either, but for that same `e e e`), the reader
-  answers as for the same row with `/Root 1 0 R`; with any other newest `/Root`, `0 0 R`
-  included (pdfinfo reads an older `/Encrypt 9 0 R` there, `x x e`, so a reader that took it
-  as a reference fails the first check), it opens a file exactly when no trailer has an
-  `/Encrypt` value (no key, or a null last entry); when that newest trailer has no `/Root` reference, it keeps no `/Root`
-  then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it. It keeps
-  `/Root 0 0 R`, `99 0 R` and `1 1 R` as they are, and `info` exits 2 on each of their opened
-  files (the catalog is not a dictionary). The counts
+  either, but for that same `e e e`), the reader answers as for the same row with
+  `/Root 1 0 R`; with any other newest `/Root`, `0 0 R` included (pdfinfo reads an older
+  `/Encrypt 9 0 R` there, `x x e`, so a reader that took it as a reference fails the first
+  check), it opens a file exactly when no trailer has an `/Encrypt` value (no key, or a null
+  last entry). When that newest `/Root` is not a reference at all, the reader keeps no
+  `/Root` then (an older trailer's is not read, ADR 0039 point 3), so `info` exits 2 on it.
+  It keeps `/Root 0 0 R`, `99 0 R` and `1 1 R` as they are, and `info` exits 2 on each of
+  their opened files (the catalog is not a dictionary). The counts
   are pinned as a second check (112 and 344 in two revisions, 178 in three; 112, 216 and 134
   before #871's rows; 28, 72 and 124 before #976). Here "opens" is the cross-reference
   read, `XrefDocument::parse`: with `/Root 2 0 R`, the page tree node, `info` then exits 2 (no

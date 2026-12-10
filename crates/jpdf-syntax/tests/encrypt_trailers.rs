@@ -23,9 +23,11 @@
 //!   `1 1 R` (a generation object 1 doesn't have; #871) gets the answer of the same row with
 //!   `1 0 R`; any other newest `/Root` that is not a reference (absent, null, another type, a
 //!   last entry that is not a reference, or `0 0 R`, which names no object and which pdfinfo
-//!   reads as no `/Root`, #871) gets "opened" exactly when no trailer has an `/Encrypt` value, since without a `/Root` reference a null decides nothing (the reader
-//!   then keeps no `/Root`: since ADR 0039 point 3 an older trailer's is not read, so the open
-//!   refuses such a file later, in jpdf-cos, with `trailer /Root is not a reference`);
+//!   reads as no `/Root`, #871) gets "opened" exactly when no trailer has an `/Encrypt` value,
+//!   since without a `/Root` reference a null decides nothing (the reader then keeps no
+//!   `/Root`: since ADR 0039 point 3 an older trailer's is not read, so the open refuses such a
+//!   file later, in jpdf-cos, with `trailer /Root is not a reference`; it keeps `0 0 R`, and
+//!   the open fails there with `catalog is not a dictionary`);
 //! - the set of combinations and the counts of files opened are pinned, as a second check;
 //! - `XrefDocument::open` (#720) reads each row as `parse` does: plain exactly when `parse`
 //!   opens it; otherwise the answer the newest trailer's `/Encrypt` shape gives (an encrypted

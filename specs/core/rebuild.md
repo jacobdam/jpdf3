@@ -186,8 +186,9 @@ P11 is the principle reviewers check. The report it sets is specs/core/recovery.
    entry is the one `Dict::get` reads (P22, #976: a repeated key's last entry, none when that
    is null), as in the chain read. When the newest trailer with an `/Encrypt` key has no value
    there (a null, alone or last) and the newest trailer's `/Root` is a reference (the chain
-   read's test, `xref::root_is_ref`; a reference to object 0 is none, #871), the document is unencrypted and older `/Encrypt` values
-   are not read (noted as `Tolerance::EncryptNullOverOlder` when one exists). Otherwise a null
+   read's test, `xref::root_is_ref`; a reference to object 0 is none, #871), the document is
+   unencrypted and older `/Encrypt` values are not read (noted as
+   `Tolerance::EncryptNullOverOlder` when one exists). Otherwise a null
    is no entry, and any `/Encrypt` value in any trailer makes the document
    `Unsupported("encrypted documents")`. The scan notes no `RepeatedKey` (item 6). Cross-reference streams and object streams are
    otherwise read as plain objects (#578).
