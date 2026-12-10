@@ -89,14 +89,19 @@ pub enum Tolerance {
     /// to 33 bytes read by its leading 16, a shorter one not checked (ADR 0033 Decision
     /// point 5).
     PermsLength,
-    /// An `/AESV3` crypt filter `/Length` other than 32 or 256, read as no `/Length`: the file
-    /// key of `/V 5` is 32 bytes whatever it says (§7.6.5, Table 25; ADR 0033 Decision point 5).
+    /// A crypt filter `/Length` other than the value Table 25 gives (an `/AESV3` one other
+    /// than 32 or 256, a `/V2` or `/AESV2` one other than 16), read as no `/Length`: the file
+    /// key of `/V 4` is 16 bytes and of `/V 5` 32 whatever it says (§7.6.5, Table 25; ADR 0033
+    /// Decision point 5; specs/core/security-handler.md item 7).
     CryptFilterLength,
+    /// A revision 3 or 4 `/U` of 16 to 31 bytes, read by its leading 16, the bytes Algorithm 6
+    /// compares (§7.6.4.4, Table 21: 32 bytes; specs/core/security-handler.md item 7).
+    UserFieldShort,
 }
 
 impl Tolerance {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::StartxrefLayout,
         Self::XrefEntryLayout,
         Self::OffsetBeforeToken,
@@ -118,6 +123,7 @@ impl Tolerance {
         Self::OwnerFieldShort,
         Self::PermsLength,
         Self::CryptFilterLength,
+        Self::UserFieldShort,
     ];
 
     const fn bit(self) -> u32 {
@@ -143,6 +149,7 @@ impl Tolerance {
             Self::OwnerFieldShort => 18,
             Self::PermsLength => 19,
             Self::CryptFilterLength => 20,
+            Self::UserFieldShort => 21,
         }
     }
 }

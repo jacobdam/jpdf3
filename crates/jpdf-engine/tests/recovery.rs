@@ -1066,7 +1066,8 @@ fn a_limit_in_a_report_read_fails_the_open() {
 /// Every kind the open can set has a fixture that sets it, so a kind no reader sets fails
 /// here. jpdf-crypt's kinds are not on the open's path until #581 wires the handler in; its own
 /// tests set them (`permissions_are_the_low_32_bits`, and the engine table's
-/// `rows_read_as_the_engines_agree` for the four of ADR 0033 Decision point 5).
+/// `rows_read_as_the_engines_agree` for the four of ADR 0033 Decision point 5, and `r234_table`'s
+/// `rows_read_as_the_engines_agree` for `UserFieldShort` and the revision 4 `CryptFilterLength`).
 #[test]
 fn every_kind_has_a_fixture() {
     let set = cases()
@@ -1084,6 +1085,7 @@ fn every_kind_has_a_fixture() {
                 Tolerance::OwnerFieldShort,
                 Tolerance::PermsLength,
                 Tolerance::CryptFilterLength,
+                Tolerance::UserFieldShort,
             ]
             .contains(k)
         })
