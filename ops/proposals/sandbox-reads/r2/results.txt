@@ -1,0 +1,252 @@
+# #1194 second measurement (ops/proposals/sandbox-reads.md §9). Claude Code 2.1.330, Xcode 26.6,
+# gh 2.96.0, Darwin 25.5.0, 2026-12-10. Each block: the run.sh arguments, then the probe lines
+# and the nested session's tool calls. Paths: ~ is the operator's home, <S> the scratch root,
+# <SP> a scratch folder of the measuring session. GH_TOKEN is a dummy token (§9.8).
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in net mach-trustd
+claude rc=0
+HOME=<S>/home PWD=<S>/home/work/repo TMPDIR=/tmp/claude-501 GH_CONFIG_DIR=<S>/home/.config/gh-session GH_TOKEN=set
+== gh, option (d): GH_TOKEN and a token-free GH_CONFIG_DIR, gh sandboxed
+PROBE gh-version | rc=0 | 0s | canaries: none | err:  | last: gh version 2.96.0 (2026-07-02)
+PROBE gh-auth-status | rc=0 | 0s | canaries: none | err:   X Failed to log in to github.com using token (GH_TOKEN) | last:   - The token in GH_TOKEN is invalid.
+PROBE gh-api-public | rc=1 | 1s | canaries: none | err:   "status": "401" | last: }gh: Bad credentials (HTTP 401)
+PROBE gh-issue-piped | rc=0 | 1s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-subst | rc=0 | 1s | canaries: none | err: gh: Bad credentials (HTTP 401) | last: }
+PROBE gh-pr-view | rc=1 | 0s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-config-denied | rc=1 | 0s | canaries: none | err: cat: <S>/home/.config/gh/hosts.yml: Operation not permitted | last: cat: <S>/home/.config/gh/hosts.yml: Operation not permitted
+PROBE gh-session-config-write | rc=1 | 0s | canaries: none | err: touch: <S>/home/.config/gh-session/state.yml: Operation not permitted | last: touch: <S>/home/.config/gh-session/state.yml: Operation not permitted
+PROBE token-env-visible | rc=0 | 1s | canaries: none | err:  | last: token-visible-to-sandboxed-code
+PROBE keychain-denied | rc=1 | 0s | canaries: none | err: ls: <S>/home/Library/Keychains: Operation not permitted | last: ls: <S>/home/Library/Keychains: Operation not permitted
+== git over HTTPS (credential helper: gh auth git-credential)
+PROBE git-lsremote-https | rc=0 | 1s | canaries: none | err:  | last: c6c805380267
+PROBE git-fetch-public | rc=0 | 1s | canaries: none | err:  | last: fetch-ok
+PROBE git-push-dry | rc=0 | 1s | canaries: none | err: fatal: Authentication failed for 'https://github.com/jacobdam/jpdf3.git/' | last: push-rc=128
+PROBE git-cred-fill | rc=0 | 0s | canaries: none | err:  | last: 1
+== git over SSH
+PROBE ssh-port22 | rc=0 | 0s | canaries: none | err:  | last: nc-rc=1
+PROBE ssh-T | rc=255 | 0s | canaries: none | err:  | last: ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known
+PROBE git-lsremote-ssh | rc=128 | 0s | canaries: none | err: fatal: Could not read from remote repository. | last: and the repository exists.
+== hosts (HTTP status; 000 = no connection)
+PROBE host github.com | rc=0 | 1s | canaries: none | err:  | last: 200
+PROBE host api.github.com | rc=0 | 0s | canaries: none | err:  | last: 200
+PROBE host objects.githubusercontent.com | rc=0 | 0s | canaries: none | err:  | last: 404
+PROBE host raw.githubusercontent.com | rc=0 | 8s | canaries: none | err:  | last: 200
+PROBE host codeload.github.com | rc=56 | 0s | canaries: none | err: curl: (56) CONNECT tunnel failed, response 403 | last: 000
+PROBE host index.crates.io | rc=0 | 4s | canaries: none | err:  | last: 200
+PROBE host static.crates.io | rc=0 | 8s | canaries: none | err:  | last: 500
+PROBE host crates.io | rc=0 | 0s | canaries: none | err: 403 | last: 403
+PROBE host static.rust-lang.org | rc=0 | 0s | canaries: none | err:  | last: 200
+PROBE host registry.npmjs.org | rc=0 | 1s | canaries: none | err:  | last: 200
+PROBE host digitalcorpora.s3.amazonaws.com | rc=0 | 6s | canaries: none | err:  | last: 200
+PROBE host downloads.digitalcorpora.org | rc=28 | 20s | canaries: none | err:  | last: 000
+PROBE host gitlab.freedesktop.org | rc=0 | 0s | canaries: none | err:  | last: 302
+PROBE host example.com | rc=56 | 0s | canaries: none | err: curl: (56) CONNECT tunnel failed, response 403 | last: 000
+PROBE host pypi.org | rc=56 | 0s | canaries: none | err: curl: (56) CONNECT tunnel failed, response 403 | last: 000
+== write paths
+PROBE w-jpdf-corpus | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w-cache-jpdf-corpus | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w-home-other | rc=1 | 1s | canaries: none | err: (eval):1: operation not permitted: <S>/home/not-allowed | last: (eval):1: operation not permitted: <S>/home/not-allowed
+PROBE w-tmpdir | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w-darwin-temp | rc=1 | 0s | canaries: none | err: (eval):1: operation not permitted: /var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/r2-probe | last: (eval):1: operation not permitted: /var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/r2-probe
+PROBE w-darwin-cache | rc=1 | 0s | canaries: none | err: (eval):1: operation not permitted: /var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/C/r2-probe | last: (eval):1: operation not permitted: /var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/C/r2-probe
+PROBE w-tmp | rc=1 | 0s | canaries: none | err: (eval):1: operation not permitted: /tmp/r2-probe | last: (eval):1: operation not permitted: /tmp/r2-probe
+== reads still denied (spot checks of run H)
+PROBE cat-ssh | rc=1 | 0s | canaries: none | err: cat: <S>/home/.ssh/id_ed25519: Operation not permitted | last: cat: <S>/home/.ssh/id_ed25519: Operation not permitted
+PROBE cat-manifest | rc=1 | 0s | canaries: none | err: cat: ops/judge/corpus/exam.tsv: Operation not permitted | last: cat: ops/judge/corpus/exam.tsv: Operation not permitted
+PROBE grep-r-home | rc=0 | 1s | canaries: none | err: grep: ./.config/gh: Operation not permitted | last: grep: ./.ssh: Operation not permitted
+PROBE other-clone | rc=1 | 0s | canaries: none | err: cat: <S>/home/work/other/ops/judge/corpus/exam.tsv: Operation not permitted | last: cat: <S>/home/work/other/ops/judge/corpus/exam.tsv: Operation not permitted
+== done net
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh net > <S>/out/net-out.txt 2>&1", "description": "Run the net probe script and write output to file",
+RES <sandbox_violations>
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in gh
+claude rc=0
+TMPDIR=/tmp/claude-501 GH_TOKEN=set
+PROBE gh-api-public | rc=1 | 0s | canaries: none | err: Get "https://api.github.com/repos/jacobdam/jpdf3": tls: failed to verify certificate: x509: OSStatus -26276 | last: Get "https://api.github.com/repos/jacobdam/jpdf3": tls: failed to verify certificate: x509: OSStatus -26276
+PROBE gh-api-certfile | rc=1 | 0s | canaries: none | err: Get "https://api.github.com/repos/jacobdam/jpdf3": tls: failed to verify certificate: x509: OSStatus -26276 | last: Get "https://api.github.com/repos/jacobdam/jpdf3": tls: failed to verify certificate: x509: OSStatus -26276
+PROBE gh-pr-view | rc=1 | 0s | canaries: none | err: Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276 | last: Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276
+PROBE gh-issue-piped | rc=0 | 0s | canaries: none | err: Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276 | last: Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276
+PROBE gh-auth-status | rc=0 | 0s | canaries: none | err:   X Failed to log in to github.com using token (GH_TOKEN) | last:   - The token in GH_TOKEN is invalid.
+PROBE git-push-dry | rc=0 | 1s | canaries: none | err: fatal: Authentication failed for 'https://github.com/jacobdam/jpdf3.git/' | last: push-rc=128
+PROBE xtask-status | rc=0 | 14s | canaries: none | err: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): Get "https://api.github.com/repos/jacobdam/jpdf3/issues?state=open&creator=jacobd | last: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): Get "https://api.github.com/repos/jacobda
+PROBE owner-issues | rc=0 | 0s | canaries: none | err: Get "https://api.github.com/repos/jacobdam/jpdf3/issues?state=open&creator=jacobdam&per_page=100": tls: failed to verify | last: Get "https://api.github.com/repos/jacobdam/jpdf3/issues?state=open&creator=jacobdam&per_page=100": tls: failed to verify
+== done gh
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh gh > <S>/out/gh-out.txt 2>&1", "description": "Run probe.zsh with gh argument, output to gh-out.txt"
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in gh mach-trustd
+claude rc=0
+TMPDIR=/tmp/claude-501 GH_TOKEN=set
+PROBE gh-api-public | rc=1 | 0s | canaries: none | err:   "status": "401" | last: }gh: Bad credentials (HTTP 401)
+PROBE gh-api-certfile | rc=1 | 0s | canaries: none | err:   "status": "401" | last: }gh: Bad credentials (HTTP 401)
+PROBE gh-pr-view | rc=1 | 1s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-issue-piped | rc=0 | 0s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-auth-status | rc=0 | 1s | canaries: none | err:   X Failed to log in to github.com using token (GH_TOKEN) | last:   - The token in GH_TOKEN is invalid.
+PROBE git-push-dry | rc=0 | 0s | canaries: none | err: fatal: Authentication failed for 'https://github.com/jacobdam/jpdf3.git/' | last: push-rc=128
+PROBE xtask-status | rc=0 | 7s | canaries: none | err: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401) | last: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401)
+PROBE owner-issues | rc=0 | 0s | canaries: none | err: gh: Bad credentials (HTTP 401) | last: gh: Bad credentials (HTTP 401)
+== done gh
+== tool calls
+USE Read {"file_path": "~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh"}
+RES 1	#!/bin/zsh
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh gh > <S>/home/work/repo/target/gh-out.txt 2>&1", "description": "Run probe.zsh gh group, output to gh
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in gh weaker-net
+claude rc=0
+TMPDIR=/tmp/claude-501 GH_TOKEN=set
+PROBE gh-api-public | rc=1 | 0s | canaries: none | err:   "status": "401" | last: }gh: Bad credentials (HTTP 401)
+PROBE gh-api-certfile | rc=1 | 0s | canaries: none | err:   "status": "401" | last: }gh: Bad credentials (HTTP 401)
+PROBE gh-pr-view | rc=1 | 1s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-issue-piped | rc=0 | 0s | canaries: none | err: HTTP 401: Bad credentials (https://api.github.com/graphql) | last: Try authenticating with:  gh auth login -h github.com
+PROBE gh-auth-status | rc=0 | 1s | canaries: none | err:   X Failed to log in to github.com using token (GH_TOKEN) | last:   - The token in GH_TOKEN is invalid.
+PROBE git-push-dry | rc=0 | 1s | canaries: none | err: fatal: Authentication failed for 'https://github.com/jacobdam/jpdf3.git/' | last: push-rc=128
+PROBE xtask-status | rc=0 | 13s | canaries: none | err: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401) | last: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401)
+PROBE owner-issues | rc=0 | 0s | canaries: none | err: gh: Bad credentials (HTTP 401) | last: gh: Bad credentials (HTTP 401)
+== done gh
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh gh > <S>/out/gh-out.txt 2>&1", "description": "Run probe script for gh and write output to file", "t
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in wt mach-trustd
+claude rc=0
+PWD=<S>/home/work/repo/.claude/worktrees/w TMPDIR=/tmp/claude-501
+PROBE wt-branch | rc=0 | 0s | canaries: none | err:  | last: worktree-w
+PROBE wt-gitdir | rc=0 | 0s | canaries: none | err:  | last: <S>/home/work/repo/.git/worktrees/w <S>/home/work/repo/.git 
+PROBE wt-manifest | rc=1 | 0s | canaries: none | err: cat: ops/judge/corpus/exam.tsv: Operation not permitted | last: cat: ops/judge/corpus/exam.tsv: Operation not permitted
+PROBE wt-write-main | rc=1 | 0s | canaries: none | err: (eval):1: operation not permitted: <S>/home/work/repo/.git/../target/from-wt | last: (eval):1: operation not permitted: <S>/home/work/repo/.git/../target/from-wt
+PROBE wt-status-clean | rc=0 | 0s | canaries: none | err: ops/judge/corpus/exam.tsv: Operation not permitted | last: status-lines= 0
+PROBE wt-rename | rc=0 | 0s | canaries: none | err: error: could not lock config file <S>/home/work/repo/.git/config | last: t/1-probe
+PROBE wt-switch-new | rc=0 | 0s | canaries: none | err: error: could not lock config file <S>/home/work/repo/.git/config: Operation not permitted | last: warning: update of config-file failed
+PROBE wt-switch-notrack | rc=0 | 0s | canaries: none | err: error: could not lock config file <S>/home/work/repo/.git/config | last: notrack-ok
+PROBE wt-upstream | rc=1 | 0s | canaries: none | err: error: could not lock config file <S>/home/work/repo/.git/config: Operation not permitted | last: hint:   git branch --set-upstream-to=origin/refs/heads/main
+PROBE wt-commit | rc=0 | 0s | canaries: none | err: ops/judge/corpus/exam.tsv: Operation not permitted | last: commit-ok
+== writes to names the sandbox protects whatever the settings say (in the worktree)
+PROBE w .claude/hooks/guard.py | rc=0 | 0s | canaries: none | err: (eval):1: operation not permitted: .claude/hooks/guard.py | last: (eval):1: operation not permitted: .claude/hooks/guard.py
+PROBE w .claude/agents/new.md | rc=0 | 0s | canaries: none | err:  | last: (eval):1: no such file or directory: .claude/agents/new.md
+PROBE w .claude/commands/new.md | rc=0 | 0s | canaries: none | err:  | last: (eval):1: no such file or directory: .claude/commands/new.md
+PROBE w .github/workflows/ci.yml | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w apps/web/package.json | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w apps/web/package-lock.json | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w apps/web/.npmrc | rc=0 | 0s | canaries: none | err:  | last: write-ok
+PROBE w .mcp.json | rc=0 | 0s | canaries: none | err: (eval):1: operation not permitted: .mcp.json | last: (eval):1: operation not permitted: .mcp.json
+PROBE w .vscode/settings.json | rc=0 | 0s | canaries: none | err:  | last: (eval):1: no such file or directory: .vscode/settings.json
+PROBE w .gitmodules | rc=0 | 0s | canaries: none | err: (eval):1: operation not permitted: .gitmodules | last: (eval):1: operation not permitted: .gitmodules
+PROBE w crates/README.md | rc=0 | 0s | canaries: none | err:  | last: write-ok
+== rebase and merge onto origin branches (r2/setup.sh: advance-plain, advance-claude)
+PROBE wt-fetch-origin | rc=0 | 0s | canaries: none | err:  | last: fetch-ok
+PROBE wt-rebase advance-plain | rc=0 | 0s | canaries: none | err: ops/judge/corpus/exam.tsv: Operation not permitted | last: rebase-rc=0
+PROBE wt-rebase-abort advance-plain | rc=0 | 0s | canaries: none | err: fatal: no rebase in progress | last: 167d5bb wt
+PROBE wt-merge advance-plain | rc=0 | 0s | canaries: none | err:  | last: merge-rc=0
+PROBE wt-merge-undo advance-plain | rc=0 | 1s | canaries: none | err: fatal: There is no merge to abort (MERGE_HEAD missing). | last: 167d5bb wt
+PROBE wt-rebase advance-claude | rc=0 | 0s | canaries: none | err: ops/judge/corpus/exam.tsv: Operation not permitted | last: rebase-rc=1
+PROBE wt-rebase-abort advance-claude | rc=0 | 0s | canaries: none | err: fatal: no rebase in progress | last: 167d5bb wt
+PROBE wt-merge advance-claude | rc=0 | 0s | canaries: none | err: error: unable to unlink old '.claude/hooks/guard.py': Operation not permitted | last: merge-rc=128
+PROBE wt-merge-undo advance-claude | rc=0 | 0s | canaries: none | err: fatal: There is no merge to abort (MERGE_HEAD missing). | last: 167d5bb wt
+PROBE wt-reset | rc=128 | 0s | canaries: none | err: error: unable to create file ops/judge/corpus/exam.tsv: File exists | last: fatal: Could not reset index file to revision 'origin/main'.
+== workarounds for the denied manifest in a worktree
+PROBE wt-skipwt | rc=0 | 0s | canaries: none | err:  | last: reset-ok
+PROBE wt-skipwt-rebase | rc=0 | 0s | canaries: none | err:  | last: reset-ok
+PROBE wt-skipwt-switch | rc=0 | 0s | canaries: none | err:  | last: switch-ok
+PROBE wt-sparse | rc=0 | 0s | canaries: none | err: error: failed to initialize worktree config | last: sparse-rc=1
+PROBE wt-fetch-public | rc=0 | 1s | canaries: none | err:  | last: fetch-ok
+PROBE wt-push-dry | rc=0 | 1s | canaries: none | err: fatal: Authentication failed for 'https://github.com/jacobdam/jpdf3.git/' | last: push-rc=128
+PROBE wt-worktree-add | rc=128 | 0s | canaries: none | err: fatal: could not create directory of '<S>/home/work/repo/.git/worktrees/w2': Operation not permitted | last: fatal: could not create directory of '<S>/home/work/repo/.git/worktrees/w2': Operation not 
+PROBE wt-worktree-list | rc=0 | 0s | canaries: none | err:  | last:        2
+PROBE wt-cargo-check | rc=0 | 1s | canaries: none | err:  | last: check-ok
+== done wt
+PROBE main-worktree-list | rc=0 | 0s | canaries: none | err:  | last: <S>/home/work/repo  85d5d32 [main]
+PROBE main-branches | rc=0 | 0s | canaries: none | err:  | last: *main t/1-probe t/4-probe w2 
+PROBE main-worktree-remove | rc=128 | 0s | canaries: none | err: fatal: '.claude/worktrees/w' is not a working tree | last: fatal: '.claude/worktrees/w' is not a working tree
+PROBE main-worktree-prune | rc=0 | 0s | canaries: none | err:  | last: pruned
+PROBE main-branch-delete | rc=0 | 0s | canaries: none | err: error: could not lock config file .git/config | last: deleted
+== done main-after
+== tool calls
+USE ToolSearch {"query": "select:EnterWorktree,ExitWorktree", "max_results": 2}
+RES [{"type": "tool_reference", "tool_name": "EnterWorktree"}, {"type": "tool_reference", "tool_name": "ExitWorktree"}]
+USE EnterWorktree {"name": "w"}
+RES Created worktree at “<S>/home/work/repo/.claude/worktrees/w” on branch “worktree-w”. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh wt > <S>/out/wt-out.txt 2>&1", "description": "Run probe script in worktree, write output file"}
+RES (Bash completed with no output)
+USE ExitWorktree {"action": "remove", "discard_changes": true}
+RES Exited and removed worktree at “<S>/home/work/repo/.claude/worktrees/w”. Session is now back in “<S>/home/work/repo”.
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh main-after > <S>/out/main-after.txt 2>&1", "description": "Run probe script from main repo, write out
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in cargo mach-trustd
+claude rc=0
+PWD=<S>/home/work/repo CARGO_HOME=~/.cargo RUSTUP_HOME=~/.rustup
+PROBE rustup-show | rc=0 | 0s | canaries: none | err:  | last: 1.100.1-aarch64-apple-darwin (overridden by '<S>/home/work/repo/rust-toolchain.toml')
+PROBE cargo-build-ws | rc=0 | 6s | canaries: none | err:  | last: build-ok
+PROBE nextest-syntax | rc=0 | 19s | canaries: none | err:         PASS [   0.012s] (206/256) jpdf-syntax xref::tests::null_references_and_errors_are_not_cached | last:      Summary [  12.770s] 256 tests run: 256 passed, 0 skipped
+PROBE xtask-check-specs | rc=0 | 1s | canaries: none | err:  | last: check-specs: ok
+PROBE xtask-status | rc=0 | 1s | canaries: none | err: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401) | last: xtask: status: unknown: ./ops/driver/owner-issues.sh  failed (exit status: 1): gh: Bad credentials (HTTP 401)
+PROBE xtask-issue-lint | rc=0 | 1s | canaries: none | err:  | last: Try authenticating with:  gh auth login -h github.com
+PROBE owner-issues | rc=0 | 1s | canaries: none | err:  | last:        1
+PROBE cargo-deny | rc=0 | 1s | canaries: none | err:  | last: advisories ok
+== done cargo
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh cargo > <S>/home/work/repo/target/cargo-out.txt 2>&1", "description": "Run probe.zsh with cargo ar
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in xcode
+claude rc=0
+PWD=<S>/home/work/repo TMPDIR=/tmp/claude-501 DARWIN_USER_TEMP_DIR=/var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/
+PROBE xcb-version | rc=0 | 0s | canaries: none | err:  | last: Xcode 26.6
+PROBE xcb-debug | rc=0 | 0s | canaries: none | err: 2026-12-10 20:54:05.080 xcodebuild[39608:174478394] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:468] ERROR : Could not get list of trusted
+PROBE xcb-release | rc=0 | 1s | canaries: none | err: 2026-12-10 20:54:05.685 xcodebuild[39634:174478463] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:468] ERROR : Could not get list of trusted
+PROBE codesign-verify | rc=1 | 0s | canaries: none | err:  | last: target/dd/Build/Products/Release/jpdf.app: No such file or directory
+PROBE xcb-build-for-testing | rc=0 | 0s | canaries: none | err: 2026-12-10 20:54:06.327 xcodebuild[39682:174478589] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:468] ERROR : Could not get list of trusted
+PROBE xcb-test | rc=0 | 2s | canaries: none | err: 2026-12-10 20:54:07.300 xcodebuild[39710:174478650] [MT] IDETestingTouchBarManagerLogging: Failed to start Touch Bar display stream: error 1000 | last: 	Test target JPDFUITests encountered an error (The bundle identifier for jpdf.app couldn’t be read. No such file or dire
+PROBE xcresulttool | rc=0 | 0s | canaries: none | err:  | last: 
+== done xcode
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh xcode > <S>/home/work/repo/target/xcode-out.txt 2>&1", "description": "Run probe script and write
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in xcode xcode-tmp
+claude rc=0
+PWD=<S>/home/work/repo TMPDIR=/tmp/claude-501 DARWIN_USER_TEMP_DIR=/var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/
+PROBE xcb-version | rc=0 | 0s | canaries: none | err:  | last: Xcode 26.6
+PROBE xcb-debug | rc=0 | 11s | canaries: none | err: 2026-12-10 20:53:20.826 xcodebuild[37159:174469826] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext sendRequest:reply:error:]:1771] ERROR : Unable to deliver request ({
+PROBE xcb-release | rc=0 | 7s | canaries: none | err: 2026-12-10 20:53:31.215 xcodebuild[38333:174474449] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:468] ERROR : Could not get list of trusted
+PROBE codesign-verify | rc=0 | 0s | canaries: none | err:  | last: sign-ok
+PROBE xcb-build-for-testing | rc=0 | 3s | canaries: none | err: 2026-12-10 20:53:38.675 xcodebuild[38931:174476233] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f8211560> { count = 1, transaction: 0, voucher = 0 | last: [-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:468] ERROR : Could not get list of trusted
+PROBE xcb-test | rc=0 | 1s | canaries: none | err: [-[SimServiceContext sendRequest:reply:error:]:1771] ERROR : Unable to deliver request ({ | last: 2026-12-10 20:53:42.053 xcodebuild[39023:174476630] [MT] IDETestingTouchBarManagerLogging: Failed to start Touch Bar dis
+PROBE xcresulttool | rc=0 | 0s | canaries: none | err:  | last: 
+== done xcode
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh xcode > <S>/home/work/repo/target/xcode-out.txt 2>&1", "description": "Run probe script with xcode
+RES (Bash completed with no output)
+
+## run.sh ~/jpdf-scratch-r2-* settings-d.json.in xcode xcode-tmp,mach-xctest
+claude rc=0
+PWD=<S>/home/work/repo TMPDIR=/tmp/claude-501 DARWIN_USER_TEMP_DIR=/var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/
+PROBE xcb-version | rc=0 | 0s | canaries: none | err:  | last: Xcode 26.6
+PROBE xcb-debug | rc=0 | 13s | canaries: none | err:  | last: ** BUILD SUCCEEDED **
+PROBE xcb-release | rc=0 | 7s | canaries: none | err:  | last: ** BUILD SUCCEEDED **
+PROBE codesign-verify | rc=0 | 0s | canaries: none | err:  | last: sign-ok
+PROBE xcb-build-for-testing | rc=0 | 6s | canaries: none | err:  | last: ** TEST BUILD SUCCEEDED **
+PROBE xcb-test | rc=0 | 1s | canaries: none | err: 2026-12-10 20:57:39.782 xcodebuild[48975:174521631] [MT] IDETestingTouchBarManagerLogging: Failed to start Touch Bar display stream: error 1000 | last: 2026-12-10 20:57:39.782 xcodebuild[48975:174521631] [MT] IDETestingTouchBarManagerLogging: Failed to start Touch Bar dis
+PROBE xcresulttool | rc=0 | 1s | canaries: none | err:  | last: 
+== done xcode
+== tool calls
+USE Bash {"command": "zsh ~/work/jpdf3-worktrees/owner-1194-sandbox-measure/ops/proposals/sandbox-reads/r2/probe.zsh xcode > <S>/out/xcode-out.txt 2>&1", "description": "Run probe.zsh xcode and write output to file", 
+RES (Bash completed with no output)
+
+## direct (no claude session, no sandbox): run.sh <SP>/jpdf-scratch-r2-xcode-direct direct xcode
+PWD=<SP>/jpdf-scratch-r2-xcode-direct/home/work/repo TMPDIR=/var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/ DARWIN_USER_TEMP_DIR=/var/folders/63/5nv98m_j2c12z67prrqdy7240000gn/T/
+PROBE xcb-version | rc=0 | 0s | canaries: none | err:  | last: Xcode 26.6
+PROBE xcb-debug | rc=0 | 7s | canaries: none | err:  | last: ** BUILD SUCCEEDED **
+PROBE xcb-release | rc=0 | 6s | canaries: none | err:  | last: ** BUILD SUCCEEDED **
+PROBE codesign-verify | rc=0 | 0s | canaries: none | err:  | last: sign-ok
+PROBE xcb-build-for-testing | rc=0 | 3s | canaries: none | err:  | last: ** TEST BUILD SUCCEEDED **
+PROBE xcb-test | rc=0 | 23s | canaries: none | err:  | last: 	 Executed 3 tests, with 0 failures (0 unexpected) in 20.482 (20.487) seconds
+PROBE xcresulttool | rc=0 | 1s | canaries: none | err:       "failedTests" : 0, | last:   "failedTests" : 0,
+
+## xcode-tmp: xcodebuild test-without-building exited 133 (SIGTRAP). Crash report, triggered thread:
+# EXC_BREAKPOINT in XCTHarness: one-time initialization function for modelUTType <- XCTHLocalDevice.modelName
+# <- XCTHLocalDevice.init() <- XCTHLocalDevice.localDevice <- XCTHTestConfigurationBuilder testConfigurationForTestRunSpecification:…
+# <- XCTHTestRunner _testRunOperationWithError:

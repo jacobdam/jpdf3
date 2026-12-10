@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.codex/**)",
+      "Read(./ops/judge/corpus/exam.tsv)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [],
+    "filesystem": {
+      "denyRead": [
+        "~/.ssh",
+        "~/.codex",
+        "~/.config/gh",
+        "~/Library/Keychains",
+        "~/**/ops/judge/corpus/exam.tsv"
+      ],
+      "allowWrite": [
+        "~/.cargo",
+        "~/.rustup",
+        "@REAL_HOME@/.cargo",
+        "@REAL_HOME@/.rustup",
+        "~/jpdf-corpus",
+        "~/.cache/jpdf-corpus",
+        "~/Library/Developer",
+        "~/Library/Caches"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "crates.io",
+        "index.crates.io",
+        "static.crates.io",
+        "static.rust-lang.org",
+        "registry.npmjs.org",
+        "digitalcorpora.s3.amazonaws.com",
+        "downloads.digitalcorpora.org",
+        "gitlab.freedesktop.org"
+      ]
+    }
+  }
+}
