@@ -261,9 +261,12 @@ improvising, ADR 0011 §6): isolation of the engine from the apps (#223).
   reads by an exhaustive `match` and pinned at 12 by a literal (types); a fixture workspace
   with one read per cell, each cell run alone reporting exactly its own read and the whole
   check all 12 (a gate, in `cargo nextest`: `each_cell_compiles_only_its_own_read`, ADR 0024
-  task 1). A "Not seen" fixture and a seen neighbour per clause: nothing yet, ADR 0024's task 2
-  adds them (until it merges, item 10's text as task 1 leaves it is exempt). That each prose
-  clause names its fixture is reviewer vigilance.
+  task 1). A "Not seen" fixture and a seen neighbour per clause (a gate, ADR 0024 task 2):
+  `coverage_tree` holds every "Not seen" case at once and
+  `coverage_not_seen_cases_give_no_finding` runs the four checks on it, and each
+  `coverage_seen_*` test changes one case and asserts its exact findings, listed by an
+  exhaustive `match` over `Seen` (`seen_findings`). That each prose clause names its fixture
+  is reviewer vigilance.
 - **Reviewers check:** a new configuration, axis value or package-set mode of the check has
   its cell and a read only it compiles (a read that two cells compile pins neither); a changed
   or new "Not seen" clause or limitation sentence in item 10 names its checks and its fixture
