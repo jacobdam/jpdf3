@@ -283,7 +283,10 @@ Mechanics (the guard wants one simple command with the text inline, no files):
     trigger only in a post that is chained or has another quoted argument (write labels and
     assignees bare); there, write them hyphenated (`un-safe`);
   - the sealed-corpus manifest name, the local settings file name, the GitHub API host;
-  - git push text with force or delete flags, a `+` word, or main; `-R <other repo>`;
+  - in a post that is not a single plain one (chained, or with another quoted argument), any
+    text naming `push`, `send-pack`, `mirror` or `remote.` (through quotes and in any case),
+    since the whole command must then be plain words (ADR 0041); in any post, git push text
+    naming main; `-R <other repo>`;
   - gh api writes to issue or comment endpoints, gh repo management, an admin merge, gh auth
     commands;
   - a body line, or text after a `;` or `|` in it, that starts with `patch`, `git apply` or a file-writing command (`rm`, `mv`,

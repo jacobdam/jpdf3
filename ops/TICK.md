@@ -152,7 +152,16 @@ ops/tick/worker.md step 2 and ops/tick/review.md).
   issue-lint` reports a missing or duplicate label, not a wrong one.
 - **The guard blocks** force pushes (never rebase a pushed branch; `git merge origin/main`),
   remote branch deletes, and any Bash call with a GitHub CLI write it can't parse (heredocs,
-  chains). Write files with Write/Edit; run each CLI write as its own single command.
+  chains). Write files with Write/Edit; run each CLI write as its own single command. A Bash
+  call whose text names `push`, `send-pack`, `mirror` or `remote.` (in any case, also inside a
+  path, a branch name or quotes; a single plain tagged gh post's title and body don't count,
+  up to 100 000 characters for the whole command)
+  may hold only letters, digits, spaces and `. _ / @ = + : -`, and no word starting with `+`,
+  `:` or `=`, no `--` option that is a prefix of `delete`, `force…`, `mirror` or `prune`, and no
+  `-` word holding `d` or `f` (ADR 0041). So push in a Bash call of its own, as plain words:
+  `git push -u origin t/<n>-<slug>`, with no `2>&1`, pipe, `&&` or quotes; write a commit
+  message that names a push or a mirror with `git commit -F <file>`; search for push text with
+  the Grep tool or an unquoted plain word.
 
 ## 1. Orient (keep it short)
 ```sh

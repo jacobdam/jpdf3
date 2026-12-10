@@ -1,6 +1,8 @@
 # Proposal: the guard's git push rule reads only plain words (ADR 0041 task 1, #1033)
 
-Status: **proposed** for #1033 (ADR 0041 task 1, design issue #1021; the gaps are #320's,
+Status: **applied** by the owner for #1033 (#1228), 2026-12-10, in one signed commit: `guard.diff`
+as is (on main after #1168's and #1100's guard applies, with offsets; self-test 575/575), with the
+ops/TICK.md §0 and ops/tick/review.md texts below. Proposed for #1033 (ADR 0041 task 1, design issue #1021; the gaps are #320's,
 `ops-security`, `ops-sev:high`), 2026-12-09. One diff:
 [`guard-push-delete/guard.diff`](guard-push-delete/guard.diff), against `.claude/hooks/guard.py`
 as of main 0022839 (last guard change ec7992d, the applied guard-dequote: #853 is closed, so the
