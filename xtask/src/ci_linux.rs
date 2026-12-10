@@ -1,5 +1,5 @@
 //! `cargo xtask ci linux --out DIR` (specs/tooling/ci-linux.md, ops/judge/CONTRACT.md §2):
-//! nine checks, each run even when an earlier one failed, in the order [`drive`] fixes
+//! ten checks, each run even when an earlier one failed, in the order [`drive`] fixes
 //! (ADR 0013, docs/PRINCIPLES.md P4). The exit code is `steps::exit_code` of the log.
 
 use crate::steps::{Log, Outcome};
@@ -24,6 +24,8 @@ pub trait Steps {
     fn check_specs(&mut self) -> Outcome;
     /// specs/tooling/check-instructions.md.
     fn instructions(&mut self) -> Outcome;
+    /// specs/tooling/reader-lint.md (ADR 0045 Enforcement 2).
+    fn reader_lint(&mut self) -> Outcome;
     /// specs/tooling/fuzz.md: the short fuzz run and the `fuzz/` format check.
     fn fuzz(&mut self) -> Outcome;
     /// specs/tooling/arlington.md.
@@ -46,6 +48,7 @@ pub fn drive(s: &mut dyn Steps, mut log: Log) -> Log {
     log.push("dashboard", s.dashboard());
     log.push("check-specs", s.check_specs());
     log.push("check-instructions", s.instructions());
+    log.push("reader-lint", s.reader_lint());
     log.push("fuzz", s.fuzz());
     log.push("arlington", s.arlington());
     log.push("protected-tests", s.protected_tests());
@@ -151,6 +154,11 @@ impl Steps for Real {
         )
     }
 
+    fn reader_lint(&mut self) -> Outcome {
+        // `reader_lint::run` prints its own findings.
+        failed_unless_success(crate::reader_lint::run(&self.repo), "reader-lint failed")
+    }
+
     fn fuzz(&mut self) -> Outcome {
         let o = match crate::fuzz::ci(&self.repo) {
             Ok(()) => {
@@ -229,11 +237,12 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const STEPS: [&str; 9] = [
+    const STEPS: [&str; 10] = [
         "web",
         "dashboard",
         "check-specs",
         "check-instructions",
+        "reader-lint",
         "fuzz",
         "arlington",
         "protected-tests",
@@ -270,6 +279,9 @@ mod tests {
         }
         fn instructions(&mut self) -> Outcome {
             self.step("check-instructions")
+        }
+        fn reader_lint(&mut self) -> Outcome {
+            self.step("reader-lint")
         }
         fn fuzz(&mut self) -> Outcome {
             self.step("fuzz")

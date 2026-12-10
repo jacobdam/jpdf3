@@ -88,6 +88,8 @@ fn ci_linux_runs_the_check_after_writing_e2e() {
     // The instruction lint runs right after check-specs (ADR 0028 Enforcement 2): the fixture
     // has no instruction files, so its fixed checks fail (6 Lessons: lines, no areas.toml), and
     // no decision records (ADR 0029: two ADR indexes and two principles files missing).
+    // The reader lint runs right after it (ADR 0045 Enforcement 2): the fixture has no
+    // `crates/jpdf-syntax/src/lib.rs`, so it fails at once.
     assert!(
         err.contains("check-specs: 14 problem(s)\ncheck-instructions: ops/tick/review.md:"),
         "{err}"
@@ -96,6 +98,7 @@ fn ci_linux_runs_the_check_after_writing_e2e() {
         err.ends_with(
             "check-instructions: ops/PRINCIPLES.md: missing (ADR 0029 clause 2)\n\
              check-instructions: 11 problem(s)\n\
+             reader-lint: crates/jpdf-syntax/src/lib.rs: No such file or directory (os error 2)\n\
              xtask: fuzz: ./fuzz/Cargo.toml not found (run from the repository root)\n\
              xtask: arlington: ./tools/arlington/Cargo.toml not found (run from the repository root)\n\
              xtask: protected-tests: ops/judge/protected.txt: cannot read: No such file or directory (os error 2)\n\
